@@ -71,6 +71,7 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,
@@ -152,6 +153,7 @@ func TestExecutor_Run_PollsOnWakeSignal(t *testing.T) {
 	defer func() { _ = pool.Shutdown(context.Background()) }()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Wake:              wake,
@@ -206,6 +208,7 @@ func TestExecutor_Run_DegradedModeShortensPollInterval(t *testing.T) {
 	defer func() { _ = pool.Shutdown(context.Background()) }()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:        testRunTokenKey,
 		Pool:                 pool,
 		Queue:                q,
 		Wake:                 wake,
@@ -288,6 +291,7 @@ func TestExecutor_DegradedRecoveryDoesNotReenterOnStaleChannel(t *testing.T) {
 	defer func() { _ = pool.Shutdown(context.Background()) }()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:        testRunTokenKey,
 		Pool:                 pool,
 		Queue:                q,
 		Wake:                 wake,
@@ -383,6 +387,7 @@ func TestExecutor_Shutdown_WaitsForInFlight(t *testing.T) {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Wake:              wake,
@@ -464,6 +469,7 @@ func TestExecutor_Shutdown_Timeout(t *testing.T) {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Wake:              wake,
@@ -533,6 +539,7 @@ func TestShutdown_WaitsForCallbacks(t *testing.T) {
 
 	pool := NewPool(4)
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,
@@ -575,6 +582,7 @@ func TestShutdown_NoCallbacksNoDelay(t *testing.T) {
 
 	pool := NewPool(4)
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,

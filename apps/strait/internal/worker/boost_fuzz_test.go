@@ -194,10 +194,11 @@ func FuzzHandleFailureRetryPriority(f *testing.F) {
 
 		store := &mockExecutorStore{}
 		exec := NewExecutor(ExecutorConfig{
-			Pool:         NewPool(4),
-			Queue:        &mockExecQueue{},
-			Store:        store,
-			PollInterval: 1<<63 - 1, // max duration, never poll
+			JWTSigningKey: testRunTokenKey,
+			Pool:          NewPool(4),
+			Queue:         &mockExecQueue{},
+			Store:         store,
+			PollInterval:  1<<63 - 1, // max duration, never poll
 		})
 
 		maxAttempts := attempt + 1 // ensure at least one retry is possible

@@ -70,11 +70,11 @@ func TestTryFallbackDispatch_CarriesSecretsTokenAndCheckpoint(t *testing.T) {
 	run := testRun(2)
 
 	// A timeout-class primary error qualifies for fallback dispatch.
-	result, dispErr, used := exec.tryFallbackDispatch(context.Background(), job, run, context.DeadlineExceeded)
+	fallbackCall := exec.tryFallbackDispatch(context.Background(), job, run, context.DeadlineExceeded, 5*time.Second)
 	require.True(t,
-		used)
-	require.NoError(t, dispErr)
-	require.NotEmpty(t, result)
+		fallbackCall.succeeded)
+	require.NoError(t, fallbackCall.err)
+	require.NotEmpty(t, fallbackCall.result)
 
 	headers := <-captured
 	assert.Equal(t,

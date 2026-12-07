@@ -1,11 +1,11 @@
-package worker
+package dispatch
 
 import (
 	"sync"
 	"time"
 )
 
-// CircuitBreaker implements a thread-safe circuit breaker for webhook delivery.
+// CircuitBreaker is a thread-safe in-memory circuit breaker.
 //
 // State machine:
 //
@@ -23,12 +23,21 @@ type CircuitBreaker struct {
 	now                 func() time.Time
 }
 
+// Defaults for a breaker, and for the endpoint circuit that follows the same
+// thresholds.
 const (
-	circuitClosed   = "closed"
-	circuitOpen     = "open"
-	circuitHalfOpen = "half_open"
+	DefaultCircuitFailureThreshold = 5
+	DefaultCircuitOpenDuration     = time.Minute
 )
 
+// The states State returns.
+const (
+	CircuitClosed   = "closed"
+	CircuitOpen     = "open"
+	CircuitHalfOpen = "half_open"
+)
+
+// CircuitBreakerConfig configures a breaker; zero fields use the defaults.
 type CircuitBreakerConfig struct {
 	FailureThreshold int
 	OpenDuration     time.Duration
@@ -37,14 +46,14 @@ type CircuitBreakerConfig struct {
 func NewCircuitBreaker(cfg CircuitBreakerConfig) *CircuitBreaker {
 	threshold := cfg.FailureThreshold
 	if threshold <= 0 {
-		threshold = defaultCircuitFailureThreshold
+		threshold = DefaultCircuitFailureThreshold
 	}
 	openDuration := cfg.OpenDuration
 	if openDuration <= 0 {
-		openDuration = defaultCircuitOpenDuration
+		openDuration = DefaultCircuitOpenDuration
 	}
 	return &CircuitBreaker{
-		state:        circuitClosed,
+		state:        CircuitClosed,
 		threshold:    threshold,
 		openDuration: openDuration,
 		now:          time.Now,
@@ -56,15 +65,15 @@ func (cb *CircuitBreaker) Allow() bool {
 	defer cb.mu.Unlock()
 
 	switch cb.state {
-	case circuitClosed:
+	case CircuitClosed:
 		return true
-	case circuitOpen:
+	case CircuitOpen:
 		if cb.now().Sub(cb.openedAt) >= cb.openDuration {
-			cb.state = circuitHalfOpen
+			cb.state = CircuitHalfOpen
 			return true
 		}
 		return false
-	case circuitHalfOpen:
+	case CircuitHalfOpen:
 		return true
 	default:
 		return true
@@ -76,8 +85,8 @@ func (cb *CircuitBreaker) RecordSuccess() {
 	defer cb.mu.Unlock()
 
 	cb.consecutiveFailures = 0
-	if cb.state == circuitHalfOpen {
-		cb.state = circuitClosed
+	if cb.state == CircuitHalfOpen {
+		cb.state = CircuitClosed
 	}
 }
 
@@ -87,14 +96,14 @@ func (cb *CircuitBreaker) RecordFailure() {
 
 	cb.consecutiveFailures++
 
-	if cb.state == circuitHalfOpen {
-		cb.state = circuitOpen
+	if cb.state == CircuitHalfOpen {
+		cb.state = CircuitOpen
 		cb.openedAt = cb.now()
 		return
 	}
 
 	if cb.consecutiveFailures >= cb.threshold {
-		cb.state = circuitOpen
+		cb.state = CircuitOpen
 		cb.openedAt = cb.now()
 	}
 }
@@ -114,7 +123,7 @@ func (cb *CircuitBreaker) ConsecutiveFailures() int {
 func (cb *CircuitBreaker) Reset() {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
-	cb.state = circuitClosed
+	cb.state = CircuitClosed
 	cb.consecutiveFailures = 0
 	cb.openedAt = time.Time{}
 }

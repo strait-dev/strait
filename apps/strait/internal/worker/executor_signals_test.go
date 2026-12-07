@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 	"strait/internal/telemetry"
@@ -28,7 +29,7 @@ func TestSuccessfulDispatchSignals_WithEndpoint(t *testing.T) {
 
 	signals := newSuccessfulDispatchSignals(job, transition, true)
 	require.Equal(t,
-		endpointStateKey(job.
+		dispatch.EndpointKey(job.
 			ProjectID,
 
 			job.EndpointURL), signals.
@@ -176,6 +177,7 @@ func TestRecordSuccessfulLatencyAnomaly_SwallowsStatsLookupError(t *testing.T) {
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey: testRunTokenKey,
 		Store: &mockExecutorStore{
 			getJobHealthStatsFn: func(context.Context, string, time.Time) (*orcstore.JobHealthStats, error) {
 				return nil, errors.New("stats unavailable")
@@ -199,7 +201,7 @@ func TestRecordSuccessfulLatencyAnomaly_RecordsMetricsWhenConfigured(t *testing.
 	t.Parallel()
 
 	m, _, _, _ := telemetry.InitMetrics("test-latency-anomaly", "test")
-	exec := NewExecutor(ExecutorConfig{Metrics: m})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Metrics: m})
 
 	require.NotPanics(t, func() {
 		exec.recordSuccessfulLatencyAnomaly(
@@ -224,7 +226,7 @@ func TestFailedDispatchSignalPayload_Failure(t *testing.T) {
 
 	payload := newFailedDispatchSignalPayload(job, failedDispatchSignalFailure, failedAt)
 	require.Equal(t,
-		endpointStateKey(job.
+		dispatch.EndpointKey(job.
 			ProjectID,
 
 			job.EndpointURL), payload.
@@ -304,7 +306,7 @@ func TestRecordFailedDispatchSignals_HandlesCircuitAndHealthErrors(t *testing.T)
 		},
 		recordHealthResultErr: errors.New("record health failure"),
 	}
-	exec := NewExecutor(ExecutorConfig{Store: store})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
 	job := &domain.Job{
 		ProjectID:   "project-signal-errors",
 		EndpointURL: "https://example.com/signal-errors",
@@ -314,15 +316,15 @@ func TestRecordFailedDispatchSignals_HandlesCircuitAndHealthErrors(t *testing.T)
 	require.NotPanics(t, func() {
 		exec.recordFailedDispatchSignals(context.Background(), job, failedDispatchSignalFailure)
 	})
-	require.Equal(t, []string{endpointStateKey(job.ProjectID, job.EndpointURL)}, store.healthResults())
+	require.Equal(t, []string{dispatch.EndpointKey(job.ProjectID, job.EndpointURL)}, store.healthResults())
 }
 
 func TestDeepSecEndpointStateKeyScopesByProject(t *testing.T) {
 	t.Parallel()
 
 	endpoint := "https://shared.example/run"
-	a := endpointStateKey("proj-a", endpoint)
-	b := endpointStateKey("proj-b", endpoint)
+	a := dispatch.EndpointKey("proj-a", endpoint)
+	b := dispatch.EndpointKey("proj-b", endpoint)
 	require.NotEqual(t, b, a)
 	require.False(t,
 		strings.Contains(a, "\x00") ||
@@ -333,7 +335,7 @@ func TestDeepSecEndpointStateKeyScopesByProject(t *testing.T) {
 			strings.Contains(b, endpoint))
 	require.Equal(t,
 		endpoint,
-		endpointStateKey("",
+		dispatch.EndpointKey("",
 
 			endpoint))
 }
@@ -348,10 +350,11 @@ func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	startedAt := time.Now().Add(-3 * time.Second)
@@ -378,10 +381,11 @@ func TestHandleSuccess_LatencyNormal(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	startedAt := time.Now().Add(-500 * time.Millisecond)
@@ -408,10 +412,11 @@ func TestHandleSuccess_NoStatsAvailable(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	startedAt := time.Now().Add(-3 * time.Second)

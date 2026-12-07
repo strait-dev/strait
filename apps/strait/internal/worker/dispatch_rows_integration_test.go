@@ -35,6 +35,7 @@ func newDispatchNode(t *testing.T, env *testutil.TestEnv, client *http.Client) *
 		PollInterval:       time.Hour,
 		HeartbeatInterval:  time.Hour,
 		WebhookMaxAttempts: 1,
+		JWTSigningKey:      integrationRunTokenKey,
 	})
 	t.Cleanup(func() {
 		exec.CloseCache()

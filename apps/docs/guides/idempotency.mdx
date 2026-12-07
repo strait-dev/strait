@@ -61,6 +61,15 @@ Any trigger with an identical payload within the window returns the existing run
 Use `X-Idempotency-Key` for critical operations where you control the caller. Use `dedup_window_secs` as a safety net against accidental double-submits or client retry loops.
 </Tip>
 
+## Calls to Your Code
+
+Strait delivers a run at least once: a retry, a fallback, or a recovery after a crash can call your code again for work it already did. Every call for one run carries the same key, so your code can recognize the repeat.
+
+- HTTP endpoints receive it in the `Strait-Idempotency-Key` header.
+- Workers receive it in the `idempotency_key` field of the task assignment.
+
+Record the key with the side effect it protects, and answer a repeat without doing the work again. A replayed run is a new run and has a new key.
+
 ## Webhook Delivery Headers
 
 Outbound webhook deliveries include two identity headers:

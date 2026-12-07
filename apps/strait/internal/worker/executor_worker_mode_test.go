@@ -122,6 +122,7 @@ func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher Wo
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             &mockExecQueue{},
 		Store:             store,

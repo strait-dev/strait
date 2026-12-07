@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,7 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(2),
 		Queue:             &mockExecQueue{},
 		Store:             store,
@@ -120,7 +122,7 @@ func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey(t *testing.T
 	run := testRun(1)
 	exec.execute(context.Background(), run)
 
-	want := endpointStateKey("proj-1", server.URL)
+	want := dispatch.EndpointKey("proj-1", server.URL)
 	require.Equal(t,
 		want, precheckKey,
 	)
@@ -153,7 +155,7 @@ func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
 
 	exec.handleTimeout(context.Background(), run, job, policy, nil)
 
-	want := endpointStateKey("proj-1", job.EndpointURL)
+	want := dispatch.EndpointKey("proj-1", job.EndpointURL)
 	require.Equal(t,
 		want, failureKey,
 	)

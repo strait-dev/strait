@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -72,9 +73,10 @@ func TestSecurityOutboundDispatchLimits(t *testing.T) {
 		defer srv.Close()
 
 		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 10 * time.Second})}
-		out, _ := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
+		out, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 
-		assert.LessOrEqual(t, len(out), 1<<20, "the stored result must stay within the response cap")
+		require.ErrorIs(t, err, dispatch.ErrResponseTooLarge)
+		assert.Empty(t, out, "nothing over the response cap is stored")
 		assert.Less(t, written.Load(), int64(256*1024*1024), "the sender is cut off before it finishes a 256 MiB body")
 	})
 

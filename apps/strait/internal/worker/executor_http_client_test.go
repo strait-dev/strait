@@ -49,7 +49,7 @@ func TestResolveExecutorHTTPClient_Defaults(t *testing.T) {
 		MaxIdleConnsPerHost,
 	)
 	require.Equal(t,
-		defaultExecutorIdleConnTimeout,
+		90*time.Second,
 
 		transport.IdleConnTimeout)
 	require.Equal(t,

@@ -395,11 +395,14 @@ func TestReadDispatchResponse(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			resp := &http.Response{
-				StatusCode: tt.statusCode,
-				Body:       io.NopCloser(strings.NewReader(tt.body)),
-			}
-			got, err := readDispatchResponse(context.Background(), resp)
+			exec := &Executor{httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tt.statusCode,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(tt.body)),
+				}, nil
+			})}}
+			got, err := exec.dispatchToEndpoint(context.Background(), "http://endpoint.example/hook", &domain.JobRun{ID: "run-1"}, nil)
 			if tt.wantErr {
 				var endpointErr *domain.EndpointError
 				require.ErrorAs(t,

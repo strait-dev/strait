@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
 
@@ -37,6 +38,7 @@ func newSigningTestExecutorHTTP(t *testing.T, store *mockExecutorStore, rdb *red
 	pool := NewPool(1)
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 	return NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            pool,
 		Store:           store,
 		PollInterval:    time.Millisecond,
@@ -61,6 +63,7 @@ func newSigningTestExecutorOn(t *testing.T, store *mockExecutorStore, rdb *redis
 	pool := NewPool(1)
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            pool,
 		Store:           store,
 		PollInterval:    time.Millisecond,
@@ -86,17 +89,16 @@ func signingTestJob(secret string) *domain.Job {
 	}
 }
 
-// requireSignedDispatch builds the headers a dispatch of job would send and
-// checks both signing headers are present and verify against the plaintext
-// secret.
+// requireSignedDispatch makes the call a dispatch of job would make and checks
+// both signing headers are present and verify against the plaintext secret.
 func requireSignedDispatch(t *testing.T, exec *Executor, job *domain.Job, run *domain.JobRun) {
 	t.Helper()
-	headers, err := exec.buildDispatchHeaders(job, run, nil, nil)
+	headers, err := sentCallHeaders(exec, job, run)
 	require.NoError(t, err)
-	ts := headers["X-Strait-Timestamp"]
+	ts := headers.Get("X-Strait-Timestamp")
 	require.NotEmpty(t, ts, "dispatch is missing X-Strait-Timestamp")
-	require.NotEmpty(t, headers["X-Strait-Signature"], "dispatch is missing X-Strait-Signature")
-	assert.Equal(t, SignHTTPDispatch(signingTestPlaintext, ts, run.Payload), headers["X-Strait-Signature"])
+	require.NotEmpty(t, headers.Get("X-Strait-Signature"), "dispatch is missing X-Strait-Signature")
+	assert.Equal(t, dispatch.SignHTTPDispatch(signingTestPlaintext, ts, run.Payload), headers.Get("X-Strait-Signature"))
 }
 
 func TestDispatchSigningFromJobCache(t *testing.T) {
@@ -288,7 +290,7 @@ func TestDispatchSignsEveryAttemptAndFallbackFromJobCache(t *testing.T) {
 	for i, c := range calls {
 		require.NotEmpty(t, c.timestamp, "call %d (%s) has no timestamp", i, c.path)
 		require.NotEmpty(t, c.signature, "call %d (%s) has no signature", i, c.path)
-		assert.Equal(t, SignHTTPDispatch(signingTestPlaintext, c.timestamp, c.body), c.signature, "call %d (%s)", i, c.path)
+		assert.Equal(t, dispatch.SignHTTPDispatch(signingTestPlaintext, c.timestamp, c.body), c.signature, "call %d (%s)", i, c.path)
 	}
 	assert.Equal(t, "/primary", calls[2].path)
 	assert.Equal(t, "/fallback", calls[3].path)

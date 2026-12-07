@@ -7,45 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
 )
-
-func BenchmarkCircuitBreakerAllow(b *testing.B) {
-	cb := NewCircuitBreaker(CircuitBreakerConfig{FailureThreshold: 1, OpenDuration: time.Second})
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	b.RunParallel(func(pb *testing.PB) {
-		for pb.Next() {
-			_ = cb.Allow()
-		}
-	})
-}
-
-func BenchmarkCircuitBreakerRecordSuccess(b *testing.B) {
-	cb := NewCircuitBreaker(CircuitBreakerConfig{FailureThreshold: 3, OpenDuration: time.Second})
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		cb.RecordSuccess()
-	}
-}
-
-func BenchmarkCircuitBreakerRecordFailure(b *testing.B) {
-	cb := NewCircuitBreaker(CircuitBreakerConfig{FailureThreshold: int(^uint(0) >> 1), OpenDuration: time.Second})
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		cb.RecordFailure()
-	}
-}
 
 func BenchmarkPoolSubmit(b *testing.B) {
 	p := NewPool(4)
@@ -81,9 +47,9 @@ func BenchmarkEndpointStateKey(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		key := endpointStateKey(projectID, endpoint)
+		key := dispatch.EndpointKey(projectID, endpoint)
 		if key == "" {
-			b.Fatal("endpointStateKey returned empty key")
+			b.Fatal("EndpointKey returned empty key")
 		}
 	}
 }
@@ -221,15 +187,9 @@ func BenchmarkRunStatusChangePayloadAndChannel(b *testing.B) {
 }
 
 func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
-	exec := &Executor{}
-	job := &domain.Job{
-		ID:          "job-1",
-		ProjectID:   "project-1",
-		TimeoutSecs: 30,
-	}
 	run := &domain.JobRun{
 		ID:      "run-1",
-		JobID:   job.ID,
+		JobID:   "job-1",
 		Attempt: 1,
 		Payload: []byte(`{"ok":true}`),
 	}
@@ -245,10 +205,7 @@ func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		headers, err := exec.buildDispatchHeaders(job, run, secrets, nil)
-		if err != nil {
-			b.Fatalf("buildDispatchHeaders() error = %v", err)
-		}
+		headers := buildDispatchHeaders(run, secrets, nil)
 		if len(headers) != len(secrets) {
 			b.Fatalf("buildDispatchHeaders() returned %d headers, want %d", len(headers), len(secrets))
 		}
@@ -264,9 +221,9 @@ func BenchmarkSignHTTPDispatch(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		signature := SignHTTPDispatch(secret, timestamp, body)
+		signature := dispatch.SignHTTPDispatch(secret, timestamp, body)
 		if len(signature) == 0 {
-			b.Fatal("SignHTTPDispatch() returned empty signature")
+			b.Fatal("dispatch.SignHTTPDispatch() returned empty signature")
 		}
 	}
 }
@@ -275,11 +232,11 @@ func TestSignHTTPDispatchDeterministic(t *testing.T) {
 	t.Parallel()
 
 	body := []byte(`{"event":"run.completed","run_id":"run-1","status":"completed"}`)
-	got := SignHTTPDispatch("endpoint-signing-secret", "1780839000", body)
-	require.Equal(t, got, SignHTTPDispatch("endpoint-signing-secret", "1780839000", body))
-	require.NotEqual(t, got, SignHTTPDispatch("different-secret", "1780839000", body))
-	require.NotEqual(t, got, SignHTTPDispatch("endpoint-signing-secret", "1780839001", body))
-	require.NotEqual(t, got, SignHTTPDispatch("endpoint-signing-secret", "1780839000", []byte(`{"event":"other"}`)))
+	got := dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839000", body)
+	require.Equal(t, got, dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839000", body))
+	require.NotEqual(t, got, dispatch.SignHTTPDispatch("different-secret", "1780839000", body))
+	require.NotEqual(t, got, dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839001", body))
+	require.NotEqual(t, got, dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839000", []byte(`{"event":"other"}`)))
 }
 
 func TestApplyWebhookSignatureReplacesExistingHeaderValues(t *testing.T) {

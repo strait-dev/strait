@@ -1,0 +1,108 @@
+package dispatch
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"sync"
+	"time"
+
+	"strait/internal/domain"
+)
+
+// EndpointKey is the key of an endpoint's circuit and health state. It is scoped
+// by project so one tenant's failures never open another's circuit, and it
+// hashes the URL so tokens in it are not stored.
+func EndpointKey(projectID, endpointURL string) string {
+	if projectID == "" {
+		return endpointURL
+	}
+	sum := sha256.Sum256([]byte(endpointURL))
+	const prefix = "project:"
+	const separator = ":endpoint:"
+	out := make([]byte, len(prefix)+len(projectID)+len(separator)+sha256.Size*2)
+	n := copy(out, prefix)
+	n += copy(out[n:], projectID)
+	n += copy(out[n:], separator)
+	hex.Encode(out[n:], sum[:])
+	return string(out)
+}
+
+// GuardState is the circuit and health answer for one endpoint.
+type GuardState struct {
+	CircuitAllowed bool
+	CircuitRetryAt *time.Time
+	HealthScore    *domain.EndpointHealthScore
+	HealthAllowed  bool
+}
+
+// GuardCache keeps "this endpoint may be called" for a short time. It never
+// keeps a refusal, so a recovered endpoint is not held back by the cache. A nil
+// cache caches nothing.
+type GuardCache struct {
+	ttl     time.Duration
+	mu      sync.Mutex
+	entries map[string]guardEntry
+}
+
+type guardEntry struct {
+	expiresAt time.Time
+	state     GuardState
+}
+
+// NewGuardCache returns nil, which disables caching, when ttl is not positive.
+func NewGuardCache(ttl time.Duration) *GuardCache {
+	if ttl <= 0 {
+		return nil
+	}
+	return &GuardCache{ttl: ttl, entries: make(map[string]guardEntry)}
+}
+
+// Get returns a copy of the cached state while it is fresh.
+func (c *GuardCache) Get(endpointKey string, now time.Time) (GuardState, bool) {
+	if c == nil || endpointKey == "" {
+		return GuardState{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[endpointKey]
+	if !ok {
+		return GuardState{}, false
+	}
+	if !now.Before(entry.expiresAt) {
+		delete(c.entries, endpointKey)
+		return GuardState{}, false
+	}
+	return cloneGuardState(entry.state), true
+}
+
+// SetAllowed stores state when both guards allow the call.
+func (c *GuardCache) SetAllowed(endpointKey string, now time.Time, state GuardState) {
+	if c == nil || endpointKey == "" || !state.CircuitAllowed || !state.HealthAllowed {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[endpointKey] = guardEntry{expiresAt: now.Add(c.ttl), state: cloneGuardState(state)}
+}
+
+// Invalidate drops what is cached for the endpoint.
+func (c *GuardCache) Invalidate(endpointKey string) {
+	if c == nil || endpointKey == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, endpointKey)
+}
+
+func cloneGuardState(state GuardState) GuardState {
+	if state.CircuitRetryAt != nil {
+		retryAt := *state.CircuitRetryAt
+		state.CircuitRetryAt = &retryAt
+	}
+	if state.HealthScore != nil {
+		score := *state.HealthScore
+		state.HealthScore = &score
+	}
+	return state
+}

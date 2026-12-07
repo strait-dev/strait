@@ -85,10 +85,11 @@ func TestPoll_DequeueUsesQueueDequeueN(t *testing.T) {
 	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         p,
-		Queue:        q,
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          p,
+		Queue:         q,
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
 	})
 
 	exec.poll(context.Background())
@@ -106,11 +107,12 @@ func TestPoll_PartitionsOverrideAutoSelect(t *testing.T) {
 	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         p,
-		Queue:        q,
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
-		Partitions:   []string{"proj-1"},
+		JWTSigningKey: testRunTokenKey,
+		Pool:          p,
+		Queue:         q,
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
+		Partitions:    []string{"proj-1"},
 	})
 
 	exec.poll(context.Background())

@@ -95,7 +95,7 @@ func TestMutationCoverage_ExecutorHTTPAndWebhookDefaults(t *testing.T) {
 	assert.Equal(t, defaultExecutorHTTPTimeout, client.Timeout)
 	transport, ok := client.Transport.(*http.Transport)
 	require.True(t, ok)
-	assert.Equal(t, defaultExecutorIdleConnTimeout, transport.IdleConnTimeout)
+	assert.Equal(t, 90*time.Second, transport.IdleConnTimeout)
 
 	webhookTransport := newSafeWebhookTransport()
 	assert.Equal(t, webhookMaxIdleConns, webhookTransport.MaxIdleConns)

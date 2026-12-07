@@ -294,10 +294,11 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			t.Parallel()
 			st := &mockExecutorStore{}
 			exec := NewExecutor(ExecutorConfig{
-				Pool:         NewPool(10),
-				Queue:        &mockExecQueue{},
-				Store:        st,
-				PollInterval: time.Hour,
+				JWTSigningKey: testRunTokenKey,
+				Pool:          NewPool(10),
+				Queue:         &mockExecQueue{},
+				Store:         st,
+				PollInterval:  time.Hour,
 			})
 
 			meta := map[string]string{}
@@ -353,10 +354,11 @@ func TestHandleFailure_PoisonPillDetected(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	threshold := 3
 	errBody := "fail"
@@ -376,10 +378,11 @@ func TestHandleFailure_PoisonPillNotTriggeredOnDifferentError(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	threshold := 3
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
@@ -397,10 +400,11 @@ func TestHandleFailure_PoisonPillNotTriggeredWhenDisabled(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	errMsg := "fail"
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
@@ -420,7 +424,8 @@ func TestPoisonPill_DisabledDoesNotWriteMetadata(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
@@ -453,7 +458,8 @@ func TestPoisonPill_DisabledNilMetadataDoesNotOverwrite(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// nil metadata with disabled poison pill must not overwrite DB metadata.
@@ -478,7 +484,8 @@ func TestPoisonPill_DLQWithoutPoisonPillDoesNotWriteMetadata(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Client error -> DLQ via class, no poison pill involved.
@@ -509,7 +516,8 @@ func TestPoisonPill_CorruptMetadataCount(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "500 internal server error"
@@ -545,7 +553,8 @@ func TestPoisonPill_NegativeCount(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "server error"
@@ -579,7 +588,8 @@ func TestPoisonPill_VeryLargeCount(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "error"
@@ -609,7 +619,8 @@ func TestPoisonPill_EmptyErrorString(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Empty error string: hash should be deterministic and count should work
@@ -639,7 +650,8 @@ func TestPoisonPill_NilMetadataMap(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
@@ -671,7 +683,8 @@ func TestPoisonPill_HashCollisionByDesign(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Two endpoint errors that share the same first 200 chars of Error() but differ after.
@@ -704,7 +717,8 @@ func TestPoisonPill_MetadataPreservesExistingKeys(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
@@ -738,7 +752,8 @@ func TestPoisonPill_SameClassDifferentMessage(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Previous error was "500: db timeout" (server class).
@@ -774,7 +789,8 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "500 internal server error"
@@ -839,7 +855,8 @@ func TestPoisonPill_DoesNotInterfereWithCircuitBreaker(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "server error"
@@ -869,7 +886,8 @@ func TestPoisonPill_TimeoutBypassesPoisonPill(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Run with metadata that would trigger poison pill in handleFailure
@@ -900,7 +918,8 @@ func TestPoisonPill_RetryPriorityBoostPreserved(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
@@ -946,7 +965,8 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{
@@ -1017,7 +1037,8 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{
@@ -1057,7 +1078,8 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{

@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 
+	"strait/internal/dispatch"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,7 +33,7 @@ func TestSignHTTPDispatchGoldenVectors(t *testing.T) {
 	for _, v := range file.Vectors {
 		t.Run("SDK-065 the dispatch signer matches the published vector for "+v.Name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, v.SignatureV1, SignHTTPDispatch(v.Secret, v.Timestamp, []byte(v.Body)))
+			assert.Equal(t, v.SignatureV1, dispatch.SignHTTPDispatch(v.Secret, v.Timestamp, []byte(v.Body)))
 		})
 	}
 }

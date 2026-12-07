@@ -441,7 +441,8 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		}))
 		queries := newFakeWorkerDispatchQueries()
 		d := &WorkerDispatcher{
-			registry: registry, queries: queries, resultChannels: NewResultChannelRegistry(),
+			jwtSigningKey: "test-jwt-key",
+			registry:      registry, queries: queries, resultChannels: NewResultChannelRegistry(),
 			cancelEnqueueTimeout: 30 * time.Millisecond,
 		}
 

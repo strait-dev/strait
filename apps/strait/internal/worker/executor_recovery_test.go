@@ -97,6 +97,7 @@ func TestExecutor_NilMetrics(t *testing.T) {
 	})
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(1),
 		Queue:             &mockExecQueue{},
 		Store:             &mockExecutorStore{},
@@ -135,6 +136,7 @@ func TestExecutor_PanicRecovery(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,
@@ -177,6 +179,7 @@ func TestExecutor_PanicRecovery_ErrorValue(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,

@@ -1,4 +1,4 @@
-package worker
+package dispatch
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ func TestCircuitBreaker_StartsInClosedState(t *testing.T) {
 	t.Parallel()
 	cb := NewCircuitBreaker(CircuitBreakerConfig{FailureThreshold: 3, OpenDuration: time.Minute})
 	require.Equal(t,
-		circuitClosed,
+		CircuitClosed,
 
 		cb.State())
 	require.True(t,
@@ -26,13 +26,13 @@ func TestCircuitBreaker_OpensAfterThreshold(t *testing.T) {
 	cb.RecordFailure()
 	cb.RecordFailure()
 	require.Equal(t,
-		circuitClosed,
+		CircuitClosed,
 
 		cb.State())
 
 	cb.RecordFailure()
 	require.Equal(t,
-		circuitOpen,
+		CircuitOpen,
 
 		cb.State())
 	require.False(t,
@@ -51,7 +51,7 @@ func TestCircuitBreaker_SuccessResetsFailureCount(t *testing.T) {
 	cb.RecordFailure()
 	cb.RecordFailure()
 	require.Equal(t,
-		circuitClosed,
+		CircuitClosed,
 
 		cb.State())
 }
@@ -64,7 +64,7 @@ func TestCircuitBreaker_TransitionsToHalfOpenAfterCooldown(t *testing.T) {
 
 	cb.RecordFailure()
 	require.Equal(t,
-		circuitOpen,
+		CircuitOpen,
 
 		cb.State())
 
@@ -76,7 +76,7 @@ func TestCircuitBreaker_TransitionsToHalfOpenAfterCooldown(t *testing.T) {
 	require.True(t,
 		cb.Allow())
 	require.Equal(t,
-		circuitHalfOpen,
+		CircuitHalfOpen,
 
 		cb.State())
 }
@@ -93,7 +93,7 @@ func TestCircuitBreaker_HalfOpenClosesOnSuccess(t *testing.T) {
 
 	cb.RecordSuccess()
 	require.Equal(t,
-		circuitClosed,
+		CircuitClosed,
 
 		cb.State())
 }
@@ -110,7 +110,7 @@ func TestCircuitBreaker_HalfOpenReopensOnFailure(t *testing.T) {
 
 	cb.RecordFailure()
 	require.Equal(t,
-		circuitOpen,
+		CircuitOpen,
 
 		cb.State())
 }
@@ -120,13 +120,13 @@ func TestCircuitBreaker_Reset(t *testing.T) {
 	cb := NewCircuitBreaker(CircuitBreakerConfig{FailureThreshold: 1, OpenDuration: time.Minute})
 	cb.RecordFailure()
 	require.Equal(t,
-		circuitOpen,
+		CircuitOpen,
 
 		cb.State())
 
 	cb.Reset()
 	require.Equal(t,
-		circuitClosed,
+		CircuitClosed,
 
 		cb.State())
 	require.Equal(t, 0, cb.ConsecutiveFailures())
@@ -136,12 +136,12 @@ func TestCircuitBreaker_DefaultConfig(t *testing.T) {
 	t.Parallel()
 	cb := NewCircuitBreaker(CircuitBreakerConfig{})
 	require.Equal(t,
-		defaultCircuitFailureThreshold,
+		DefaultCircuitFailureThreshold,
 
 		cb.threshold,
 	)
 	require.Equal(t,
-		defaultCircuitOpenDuration,
+		DefaultCircuitOpenDuration,
 
 		cb.openDuration,
 	)
@@ -169,6 +169,6 @@ func TestCircuitBreaker_ConcurrentAccess(t *testing.T) {
 	require.False(t,
 		state !=
 
-			circuitClosed && state != circuitOpen &&
-			state != circuitHalfOpen)
+			CircuitClosed && state != CircuitOpen &&
+			state != CircuitHalfOpen)
 }

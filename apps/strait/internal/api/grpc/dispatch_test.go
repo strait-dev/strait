@@ -520,7 +520,7 @@ func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 
 func TestBuildAssignment_DecryptsEndpointSigningSecret(t *testing.T) {
 	encrypted := "enc:v1:" + base64.StdEncoding.EncodeToString([]byte("encrypted:plain-endpoint-secret"))
-	dispatcher := (&WorkerDispatcher{}).WithSecretDecryptor(fakeDispatchSecretDecryptor{})
+	dispatcher := (&WorkerDispatcher{jwtSigningKey: "test-jwt-key"}).WithSecretDecryptor(fakeDispatchSecretDecryptor{})
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Payload: []byte(`{"ok":true}`)}
 	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30, EndpointSigningSecret: encrypted}
 
@@ -812,6 +812,7 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	resultChannels := NewResultChannelRegistry()
 	queries := newFakeWorkerDispatchQueries()
 	d := &WorkerDispatcher{
+		jwtSigningKey:  "test-jwt-key",
 		registry:       registry,
 		queries:        queries,
 		resultChannels: resultChannels,
@@ -913,6 +914,7 @@ func TestWorkerDispatch_RestoresSlotOnCreateWorkerTaskError(t *testing.T) {
 	queries := newFakeWorkerDispatchQueries()
 	queries.createErr = errors.New("insert failed")
 	d := &WorkerDispatcher{
+		jwtSigningKey:  "test-jwt-key",
 		registry:       registry,
 		queries:        queries,
 		resultChannels: NewResultChannelRegistry(),
@@ -937,6 +939,7 @@ func TestWorkerDispatch_DuplicateResultChannelMarksTaskFailed(t *testing.T) {
 	resultChannels.Register("run-1", "proj-a", "w1", "existing-task", 1)
 	queries := newFakeWorkerDispatchQueries()
 	d := &WorkerDispatcher{
+		jwtSigningKey:  "test-jwt-key",
 		registry:       registry,
 		queries:        queries,
 		resultChannels: resultChannels,
@@ -962,6 +965,7 @@ func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed(t *testing.T) {
 	registerDispatchTestWorker(t, registry, sendCh)
 	queries := newFakeWorkerDispatchQueries()
 	d := &WorkerDispatcher{
+		jwtSigningKey:  "test-jwt-key",
 		registry:       registry,
 		queries:        queries,
 		resultChannels: NewResultChannelRegistry(),
@@ -1013,6 +1017,7 @@ func TestWorkerDispatch_ResultReceivedMarkFailures(t *testing.T) {
 			queries := newFakeWorkerDispatchQueries()
 			tt.configure(queries)
 			d := &WorkerDispatcher{
+				jwtSigningKey:  "test-jwt-key",
 				registry:       registry,
 				queries:        queries,
 				resultChannels: resultChannels,

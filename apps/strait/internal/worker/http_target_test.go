@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -90,7 +91,7 @@ func TestDISP004_InvalidUTF8Body(t *testing.T) {
 
 	t.Run("DISP-004 a valid UTF-8 JSON body is kept as is", func(t *testing.T) {
 		t.Parallel()
-		out := normalizeDispatchResult([]byte(`{"name":"Zoë","ok":true}`))
+		out := dispatch.NormalizeResult([]byte(`{"name":"Zoë","ok":true}`))
 		assert.JSONEq(t, `{"name":"Zoë","ok":true}`, string(out))
 	})
 }
@@ -215,7 +216,8 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 			assert.Zero(t, fx.followed.Load(), "the redirect target must receive no request")
 			assert.NotContains(t, err.Error(), "secret", "the Location is not logged")
 			assert.NotContains(t, err.Error(), "token=abc")
-			assert.Equal(t, domain.ErrorClassUnknown, classifyError(err), "every 3xx code is classified the same way")
+			assert.Equal(t, domain.ErrorClassClient, classifyError(err), "every 3xx is a rejection that is not retried")
+			assert.False(t, shouldRetryForClass(classifyError(err)))
 		})
 	}
 
@@ -311,19 +313,23 @@ func TestDISP062_064_SignedCallHeaders(t *testing.T) {
 		})
 	}
 
-	t.Run("DISP-062 a job with no signing secret sends neither header", func(t *testing.T) {
+	t.Run("DISP-066 a job with no signing secret is refused before anything is sent", func(t *testing.T) {
 		t.Parallel()
-		var headers http.Header
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			headers = r.Header.Clone()
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
 			w.WriteHeader(http.StatusNoContent)
 		}))
 		t.Cleanup(srv.Close)
 
 		exec := newTargetExecutor(t, nil, srv.Client())
-		require.NoError(t, exec.dispatch(context.Background(), testJob(srv.URL, 1, 5), testRun(1)))
-		assert.Empty(t, headers.Values("X-Strait-Signature"))
-		assert.Empty(t, headers.Values("X-Strait-Timestamp"))
+		job := testJob(srv.URL, 1, 5)
+		job.EndpointSigningSecret = ""
+
+		err := exec.dispatch(context.Background(), job, testRun(1))
+
+		require.ErrorIs(t, err, dispatch.ErrNoSigningSecret)
+		assert.Zero(t, hits.Load(), "an unsigned call must never leave")
 	})
 }
 
@@ -344,7 +350,7 @@ func TestDISP063_GoldenSignatureVectors(t *testing.T) {
 	for i, v := range vectors {
 		t.Run(fmt.Sprintf("DISP-063 vector %d (body of %d bytes) matches the fixed signature", i, len(v.Body)), func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, v.Signature, SignHTTPDispatch(v.Secret, v.Timestamp, []byte(v.Body)))
+			assert.Equal(t, v.Signature, dispatch.SignHTTPDispatch(v.Secret, v.Timestamp, []byte(v.Body)))
 		})
 	}
 }
@@ -403,12 +409,12 @@ func TestDISP069_UnopenableSigningSecret(t *testing.T) {
 		job := testJob("https://example.com/hook", 1, 5)
 		job.EndpointSigningSecret = sealed
 
-		_, err := exec.buildDispatchHeaders(job, testRun(1), nil, nil)
+		_, err := sentCallHeaders(exec, job, testRun(1))
 
 		require.Error(t, err)
-		var setupErr *dispatchSetupError
+		var setupErr *dispatch.SetupError
 		require.ErrorAs(t, err, &setupErr)
-		assert.True(t, setupErr.permanent)
+		assert.True(t, setupErr.Permanent)
 		assert.Contains(t, err.Error(), "decrypt endpoint signing secret")
 		assert.NotContains(t, err.Error(), "c2VhbGVk")
 		assert.NotContains(t, err.Error(), "sealed-signing-material")
@@ -440,9 +446,9 @@ func TestDISP071_RunTokenExpiry(t *testing.T) {
 		run := testRun(2)
 		run.ExpiresAt = &runEnds
 
-		headers, err := exec.buildDispatchHeaders(testJob("https://example.com", 3, 30), run, nil, nil)
+		headers, err := sentCallHeaders(exec, testJob("https://example.com", 3, 30), run)
 		require.NoError(t, err)
-		token := headers["X-Run-Token"]
+		token := headers.Get("X-Run-Token")
 		require.NotEmpty(t, token)
 
 		claims, err := parse(t, token, runEnds.Add(-time.Second))
@@ -458,10 +464,10 @@ func TestDISP071_RunTokenExpiry(t *testing.T) {
 		t.Parallel()
 		exec := &Executor{jwtSigningKey: targetTestJWTKey}
 		before := time.Now()
-		headers, err := exec.buildDispatchHeaders(testJob("https://example.com", 3, 30), testRun(1), nil, nil)
+		headers, err := sentCallHeaders(exec, testJob("https://example.com", 3, 30), testRun(1))
 		require.NoError(t, err)
 
-		claims, err := parse(t, headers["X-Run-Token"], time.Now())
+		claims, err := parse(t, headers.Get("X-Run-Token"), time.Now())
 		require.NoError(t, err)
 		want := before.Add(90 * time.Second)
 		assert.InDelta(t, want.Unix(), claims.ExpiresAt.Unix(), 2)
@@ -483,6 +489,17 @@ func TestDISP072_RunTokenIsAlwaysSent(t *testing.T) {
 		exec := newTargetExecutor(t, nil, srv.Client())
 		require.NoError(t, exec.dispatch(context.Background(), testJob(srv.URL, 1, 5), testRun(1)))
 		assert.NotEmpty(t, token)
+	})
+
+	t.Run("DISP-072 no call leaves when there is no key to sign a token with", func(t *testing.T) {
+		t.Parallel()
+		headers, err := sentCallHeaders(&Executor{}, testJob("https://example.com", 3, 30), testRun(1))
+
+		require.ErrorIs(t, err, dispatch.ErrNoRunTokenKey)
+		var setupErr *dispatch.SetupError
+		require.ErrorAs(t, err, &setupErr)
+		assert.True(t, setupErr.Permanent)
+		assert.Nil(t, headers, "nothing may be sent without a run token")
 	})
 }
 
@@ -756,7 +773,7 @@ func TestDISP087_AttemptTimeoutOrder(t *testing.T) {
 func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 	t.Parallel()
 
-	const readLimit = (1 << 20) - 2
+	const readLimit = dispatch.MaxResponseBytes
 
 	t.Run("DISP-091 an endless body with no Content-Length stops at the limit, in bounded memory", func(t *testing.T) {
 		t.Parallel()
@@ -779,8 +796,8 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		started := time.Now()
 		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
 
-		require.NoError(t, err)
-		assert.LessOrEqual(t, len(result), readLimit+2, "the result is bounded by the limit")
+		require.ErrorIs(t, err, dispatch.ErrResponseTooLarge)
+		assert.Empty(t, result, "an oversize answer is never cut and stored")
 		assert.Less(t, time.Since(started), 5*time.Second, "reading stops at the limit; it does not wait for the timeout")
 	})
 
@@ -829,9 +846,9 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		e := &Executor{httpClient: client, logger: noopLogger()}
 		result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
 
-		require.NoError(t, err)
-		require.Less(t, wire, 1<<20, "the bomb is small on the wire")
-		assert.LessOrEqual(t, len(result), readLimit+2, "the limit applies to decompressed bytes")
+		require.ErrorIs(t, err, dispatch.ErrResponseTooLarge, "the limit applies to decompressed bytes")
+		require.Less(t, wire, dispatch.MaxResponseBytes, "the bomb is small on the wire")
+		assert.Empty(t, result)
 	})
 
 	t.Run("DISP-093 an error page of several megabytes keeps a capped body and none of it in the message", func(t *testing.T) {
@@ -848,7 +865,7 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		var endpointErr *domain.EndpointError
 		require.ErrorAs(t, err, &endpointErr)
 		assert.Equal(t, http.StatusInternalServerError, endpointErr.StatusCode)
-		assert.LessOrEqual(t, len(endpointErr.Body), maxEndpointErrorBodyBytes)
+		assert.LessOrEqual(t, len(endpointErr.Body), dispatch.MaxErrorBodyBytes)
 		assert.NotContains(t, err.Error(), "SECRET-PAGE", "the body is never part of the error text")
 	})
 }
@@ -1066,9 +1083,9 @@ func TestDISP133_134_FallbackCall(t *testing.T) {
 	_, _, primaryErr := exec.tracedDispatch(ctx, job, run)
 	require.Error(t, primaryErr)
 	time.Sleep(1100 * time.Millisecond) // a fresh unix-second timestamp for the fallback
-	_, fallbackErr, ok := exec.tryFallbackDispatch(ctx, job, run, primaryErr)
-	require.NoError(t, fallbackErr)
-	require.True(t, ok)
+	fallbackCall := exec.tryFallbackDispatch(ctx, job, run, primaryErr, 5*time.Second)
+	require.NoError(t, fallbackCall.err)
+	require.True(t, fallbackCall.succeeded)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -1140,10 +1157,11 @@ func TestDISP135_FallbackGoesThroughTheSameGuard(t *testing.T) {
 		job.FallbackEndpointURL = "http://169.254.169.254/latest/meta-data/"
 		primaryErr := &domain.EndpointError{StatusCode: http.StatusTooManyRequests}
 
-		_, err, ok := exec.tryFallbackDispatch(context.Background(), job, testRun(1), primaryErr)
+		fallbackCall := exec.tryFallbackDispatch(context.Background(), job, testRun(1), primaryErr, 5*time.Second)
+		err := fallbackCall.err
 
 		require.Error(t, err)
-		assert.False(t, ok)
+		assert.False(t, fallbackCall.succeeded)
 		assert.Contains(t, err.Error(), "ssrf: blocked private dial address")
 		assert.Contains(t, err.Error(), "endpoint returned 429", "the primary result is not hidden")
 		assert.NotContains(t, err.Error(), "169.254.169.254", "the address is not echoed")
@@ -1156,10 +1174,10 @@ func TestDISP135_FallbackGoesThroughTheSameGuard(t *testing.T) {
 		job := testJob("https://primary.example.com/hook", 1, 5)
 		job.FallbackEndpointURL = fx.target.URL
 
-		_, err, ok := exec.tryFallbackDispatch(context.Background(), job, testRun(1), &domain.EndpointError{StatusCode: http.StatusTooManyRequests})
+		fallbackCall := exec.tryFallbackDispatch(context.Background(), job, testRun(1), &domain.EndpointError{StatusCode: http.StatusTooManyRequests}, 5*time.Second)
 
-		require.Error(t, err)
-		assert.False(t, ok)
+		require.Error(t, fallbackCall.err)
+		assert.False(t, fallbackCall.succeeded)
 		assert.Zero(t, fx.followed.Load())
 	})
 }

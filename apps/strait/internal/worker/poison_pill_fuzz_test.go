@@ -133,10 +133,11 @@ func FuzzPoisonPillDetection(f *testing.F) {
 
 		st := &mockExecutorStore{}
 		exec := NewExecutor(ExecutorConfig{
-			Pool:         NewPool(10),
-			Queue:        &mockExecQueue{},
-			Store:        st,
-			PollInterval: time.Hour,
+			JWTSigningKey: testRunTokenKey,
+			Pool:          NewPool(10),
+			Queue:         &mockExecQueue{},
+			Store:         st,
+			PollInterval:  time.Hour,
 		})
 
 		var thresholdPtr *int
@@ -229,10 +230,11 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 	f.Fuzz(func(t *testing.T, errA, errB string) {
 		st := &mockExecutorStore{}
 		exec := NewExecutor(ExecutorConfig{
-			Pool:         NewPool(10),
-			Queue:        &mockExecQueue{},
-			Store:        st,
-			PollInterval: time.Hour,
+			JWTSigningKey: testRunTokenKey,
+			Pool:          NewPool(10),
+			Queue:         &mockExecQueue{},
+			Store:         st,
+			PollInterval:  time.Hour,
 		})
 
 		threshold := 2

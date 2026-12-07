@@ -26,11 +26,13 @@ Strait supports two execution modes that control where and how your job code run
 
 ## HTTP Mode
 
-HTTP is the default execution mode. Strait sends an HTTP POST to your job's `endpoint_url` with the run payload, headers (`X-Run-ID`, `X-Job-ID`, `X-Attempt`), and an SDK token. Your server processes the request and returns an HTTP response.
+HTTP is the default execution mode. Strait sends a signed HTTP POST to your job's `endpoint_url` with the run payload, headers that identify the run, and a run token. Your server processes the request and returns an HTTP response.
 
 - **2xx**: run succeeds.
-- **408, 429, 5xx**: transient failure, Strait retries.
-- **Other 4xx**: permanent failure, no retry.
+- **408, 425, 429, 5xx**: transient failure, Strait retries.
+- **3xx and other 4xx**: permanent failure, no retry.
+
+[What your endpoint receives](/concepts/jobs#what-your-endpoint-receives) lists the headers, the signature, and the response limits.
 
 ### When to use HTTP
 
@@ -59,7 +61,7 @@ In worker mode, Strait dispatches runs to a long-lived worker process that conne
 When Strait dequeues a worker run:
 
 1. **Match a worker.** Strait selects a connected worker whose registered queues include the job's `queue_name`.
-2. **Stream the run.** The run payload and an SDK token are streamed to the worker over the gRPC channel.
+2. **Stream the run.** The run payload, a run token, and an `idempotency_key` are streamed to the worker over the gRPC channel. The key is the same on every assignment of the run.
 3. **Wait for the result.** The worker executes your handler and streams the result back; Strait records duration and the final state on the run.
 4. **Recover.** If a worker disconnects, Strait returns unfinished work to the queue.
 

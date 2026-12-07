@@ -41,6 +41,7 @@ func newLimitedExecutor(t *testing.T, st *mockExecutorStore, httpClient *http.Cl
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        httpClient,
+		JWTSigningKey:     testRunTokenKey,
 	}
 	mutate(&cfg)
 	return NewExecutor(cfg)
