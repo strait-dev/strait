@@ -251,7 +251,7 @@ func (m *mockReaperStore) MoveRuns(ctx context.Context, moves []store.RunMove) (
 }
 
 // GetJobsByIDs reads each job through GetJob.
-func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope, ids []string) (map[string]*domain.Job, error) {
 	jobs := make(map[string]*domain.Job, len(ids))
 	for _, id := range ids {
 		job, err := m.GetJob(ctx, id)

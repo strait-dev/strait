@@ -78,7 +78,7 @@ type ReaperStore interface {
 // store lacks it ends every stale run.
 type staleRunRetryStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error)
+	GetJobsByIDs(ctx context.Context, system store.SystemScope, ids []string) (map[string]*domain.Job, error)
 }
 
 // DeadLetterCap bounds the dead-letter queue for the runs of one pass.
@@ -1142,7 +1142,7 @@ func (r *Reaper) staleRunJobs(ctx context.Context, runs []domain.JobRun) (jobs m
 		return nil, nil
 	}
 	ids := lo.Uniq(lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID }))
-	jobs, err := retryStore.GetJobsByIDs(ctx, ids)
+	jobs, err := retryStore.GetJobsByIDs(ctx, store.NewSystemScope("stale_run_reaper"), ids)
 	if err == nil {
 		return jobs, nil
 	}

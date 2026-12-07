@@ -59,7 +59,8 @@ func TestReaperSetReads(t *testing.T) {
 		second := mustCreateJob(t, ctx, q, project)
 		gone := newID()
 
-		jobs, err := q.GetJobsByIDs(ctx, []string{first.ID, second.ID, first.ID, gone, ""})
+		system := store.NewSystemScope("test")
+		jobs, err := q.GetJobsByIDs(ctx, system, []string{first.ID, second.ID, first.ID, gone, ""})
 		require.NoError(t, err)
 
 		require.Len(t, jobs, 2)
@@ -69,9 +70,12 @@ func TestReaperSetReads(t *testing.T) {
 			assert.Equal(t, want, jobs[id])
 		}
 
-		jobs, err = q.GetJobsByIDs(ctx, nil)
+		jobs, err = q.GetJobsByIDs(ctx, system, nil)
 		require.NoError(t, err)
 		assert.Empty(t, jobs)
+
+		_, err = q.GetJobsByIDs(ctx, store.SystemScope{}, []string{first.ID})
+		assert.ErrorIs(t, err, store.ErrMissingScope, "a read across projects names its background job")
 	})
 
 	t.Run("RUNS-142 depths of many jobs and projects match the single counts", func(t *testing.T) {

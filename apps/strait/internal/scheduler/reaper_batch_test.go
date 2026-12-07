@@ -29,12 +29,12 @@ type batchReaperStore struct {
 	canceledUnder [][]string
 }
 
-func (s *batchReaperStore) GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+func (s *batchReaperStore) GetJobsByIDs(ctx context.Context, system store.SystemScope, ids []string) (map[string]*domain.Job, error) {
 	s.jobReads = append(s.jobReads, ids)
 	if s.jobsErr != nil {
 		return nil, s.jobsErr
 	}
-	return s.mockReaperStore.GetJobsByIDs(ctx, ids)
+	return s.mockReaperStore.GetJobsByIDs(ctx, system, ids)
 }
 
 func (s *batchReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([]error, error) {
