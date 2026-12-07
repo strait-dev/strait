@@ -19,7 +19,7 @@ import (
 // activeRunReadMock implements activeRunMutationStore plus runTokenStateGetter.
 // It returns ErrRunConflict from every ForActiveRun method so the SDK guard
 // branches into revalidateRunTokenState, which then surfaces 410 (terminal)
-// or 401 (stale attempt) based on the configured token state.
+// or 409 (superseded claim) based on the configured token state.
 type activeRunReadMock struct {
 	*APIStoreMock
 	tokenStatus  domain.RunStateName
