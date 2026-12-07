@@ -8,6 +8,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -15,7 +16,7 @@ import (
 // lacks it enforces no run timeout.
 type runDeadlineStore interface {
 	ListRunsPastDeadline(ctx context.Context) ([]domain.JobRun, error)
-	CancelRunDescendants(ctx context.Context, parentID string, finishedAt time.Time, reason string) (int64, error)
+	CancelDescendantsOfRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
 }
 
 var _ runDeadlineStore = (*store.Queries)(nil)
@@ -39,23 +40,32 @@ func (r *Reaper) reapRunDeadlines(ctx context.Context) {
 	}
 	r.recordOperation(ctx, operation, "success")
 
-	for _, run := range runs {
-		from := run.Status
-		now := time.Now()
-		if err := r.store.UpdateRunStatus(ctx, run.ID, from, domain.RunStateTimedOut, map[string]any{
-			"finished_at":   now,
-			"next_retry_at": nil,
-			"error":         "run timeout exceeded",
-		}); err != nil {
-			slog.Error("failed to time out run", "run_id", run.ID, "job_id", run.JobID, "from_status", from, "error", err)
+	now := time.Now()
+	results := r.moveRuns(ctx, operation, lo.Map(runs, func(run domain.JobRun, _ int) store.RunMove {
+		return store.RunMove{
+			RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
+			Fields: map[string]any{"finished_at": now, "next_retry_at": nil, "error": "run timeout exceeded"},
+		}
+	}))
+	var timedOut []*domain.JobRun
+	for i := range results {
+		run := &runs[i]
+		if err := results[i]; err != nil {
+			slog.Error("failed to time out run", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status, "error", err)
 			continue
 		}
-		if _, err := deadlines.CancelRunDescendants(ctx, run.ID, now, "parent run timed out"); err != nil {
-			slog.Error("failed to cancel children of a timed out run", "run_id", run.ID, "error", err)
-		}
+		slog.Warn("run timed out", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status)
 		run.Status = domain.RunStateTimedOut
-		r.notifyWorkflowCallback(ctx, &run)
-
-		slog.Warn("run timed out", "run_id", run.ID, "job_id", run.JobID, "from_status", from)
+		timedOut = append(timedOut, run)
+	}
+	if len(timedOut) == 0 {
+		return
+	}
+	parents := lo.Map(timedOut, func(run *domain.JobRun, _ int) string { return run.ID })
+	if _, err := deadlines.CancelDescendantsOfRuns(ctx, parents, now, "parent run timed out"); err != nil {
+		slog.Error("failed to cancel children of timed out runs", "run_ids", parents, "error", err)
+	}
+	for _, run := range timedOut {
+		r.notifyWorkflowCallback(ctx, run)
 	}
 }

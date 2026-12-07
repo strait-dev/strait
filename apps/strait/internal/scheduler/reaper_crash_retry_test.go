@@ -11,12 +11,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// reapOne runs a stale pass over one run of job and returns where it moved.
+func reapOne(t *testing.T, run domain.JobRun, job *domain.Job, callback WorkflowCallback) (to domain.RunStateName, fields map[string]any) {
+	t.Helper()
+	store := &mockReaperStore{
+		listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) { return []domain.JobRun{run}, nil },
+		getJobFn:        func(context.Context, string) (*domain.Job, error) { return job, nil },
+		updateRunStatusFn: func(_ context.Context, id string, from, target domain.RunStateName, got map[string]any) error {
+			require.Equal(t, run.ID, id, "the same run is retried, so its idempotency key is kept")
+			require.Equal(t, domain.RunStateRunning, from)
+			reason, _ := got["failure_reason"].(domain.FailureReason)
+			_, err := domain.TransitionRun(from, target, reason)
+			require.NoError(t, err)
+			to, fields = target, got
+			return nil
+		},
+	}
+	NewReaper(store, time.Second, time.Minute, 0, 0, false, callback).reapStale(context.Background())
+	return to, fields
+}
+
 func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testing.T) {
 	t.Parallel()
 
-	var queuedAttempt any
-	var retryAt time.Time
-	var transitionedTo domain.RunStateName
 	callbackCalled := false
 	callback := &mockWorkflowCallback{
 		onJobRunTerminalFn: func(context.Context, *domain.JobRun) error {
@@ -24,67 +41,36 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testin
 			return nil
 		},
 	}
-	store := &mockReaperStore{
-		getJobFn: func(context.Context, string) (*domain.Job, error) {
-			return &domain.Job{MaxAttempts: 3}, nil
-		},
-		updateRunStatusFn: func(_ context.Context, runID string, from, to domain.RunStateName, fields map[string]any) error {
-			require.Equal(t, "run-1", runID)
-			require.Equal(t, domain.RunStateRunning, from)
-			require.NotContains(t, fields, "failure_reason")
+	run := domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}
 
-			transitionedTo = to
-			queuedAttempt = fields["attempt"]
-			retryAt, _ = fields["next_retry_at"].(time.Time)
-			return nil
-		},
-	}
-	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, callback)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}
+	to, fields := reapOne(t, run, &domain.Job{MaxAttempts: 3}, callback)
 
-	require.Equal(t, staleRetryRequeued, reaper.retryStaleRun(context.Background(), run))
-	require.EqualValues(t, 2, queuedAttempt)
+	require.Equal(t, domain.RunStateQueued, to)
+	require.NotContains(t, fields, "failure_reason")
+	require.EqualValues(t, 2, fields["attempt"])
+	retryAt, _ := fields["next_retry_at"].(time.Time)
 	require.True(t, retryAt.After(time.Now()), "the requeue write carries the retry time")
-	require.Equal(t, domain.RunStateQueued, transitionedTo)
 	require.False(t, callbackCalled)
 }
 
 func TestReaper_RetryStaleRunStopsWhenAttemptsExhausted(t *testing.T) {
 	t.Parallel()
 
-	store := &mockReaperStore{
-		getJobFn: func(context.Context, string) (*domain.Job, error) {
-			return &domain.Job{MaxAttempts: 2}, nil
-		},
-		updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
-			require.Fail(t, "the retry decision must not write when it cannot retry")
-			return nil
-		},
-	}
-	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 2}
-	require.Equal(t, staleRetryExhausted, reaper.
-		retryStaleRun(
-			context.
-				Background(), run))
+	run := domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 2}
+
+	to, _ := reapOne(t, run, &domain.Job{MaxAttempts: 2}, nil)
+
+	require.Equal(t, domain.RunStateDeadLetter, to)
 }
 
 func TestReaper_RetryStaleRunStopsWhenJobMissing(t *testing.T) {
 	t.Parallel()
 
-	store := &mockReaperStore{
-		getJobFn: func(context.Context, string) (*domain.Job, error) {
-			return nil, nil
-		},
-		updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
-			require.Fail(t, "the retry decision must not write when it cannot retry")
-			return nil
-		},
-	}
-	reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-missing", Status: domain.RunStateRunning, Attempt: 1}
+	run := domain.JobRun{ID: "run-1", JobID: "job-missing", Status: domain.RunStateRunning, Attempt: 1}
 
-	require.Equal(t, staleRetryExhausted, reaper.retryStaleRun(context.Background(), run))
+	to, _ := reapOne(t, run, nil, nil)
+
+	require.Equal(t, domain.RunStateDeadLetter, to)
 }
 
 func TestReaper_LostHeartbeat(t *testing.T) {
@@ -149,27 +135,19 @@ func TestReaper_RetryStaleRunUsesTheRunsAttemptBudget(t *testing.T) {
 		name        string
 		runBudget   int
 		jobAttempts int
-		want        staleRetryOutcome
+		want        domain.RunStateName
 	}{
-		{name: "RUNS-100 the run allows more than the job", runBudget: 5, jobAttempts: 3, want: staleRetryRequeued},
-		{name: "RUNS-100 the job was raised after the run was created", runBudget: 3, jobAttempts: 9, want: staleRetryExhausted},
+		{name: "RUNS-100 the run allows more than the job", runBudget: 5, jobAttempts: 3, want: domain.RunStateQueued},
+		{name: "RUNS-100 the job was raised after the run was created", runBudget: 3, jobAttempts: 9, want: domain.RunStateDeadLetter},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			store := &mockReaperStore{
-				getJobFn: func(context.Context, string) (*domain.Job, error) {
-					return &domain.Job{MaxAttempts: tt.jobAttempts}, nil
-				},
-				updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
-					return nil
-				},
-			}
-			reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
-			run := &domain.JobRun{
+			run := domain.JobRun{
 				ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 3, MaxAttempts: tt.runBudget,
 			}
-			assert.Equal(t, tt.want, reaper.retryStaleRun(context.Background(), run))
+			to, _ := reapOne(t, run, &domain.Job{MaxAttempts: tt.jobAttempts}, nil)
+			assert.Equal(t, tt.want, to)
 		})
 	}
 }

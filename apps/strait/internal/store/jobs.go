@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -185,18 +186,21 @@ func (q *Queries) createJobWithCronScheduleLimitLocked(ctx context.Context, job 
 	return q.CreateJob(ctx, job)
 }
 
-func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJob")
-	defer span.End()
-
-	query := `
+// jobSelect reads the columns scanJob expects.
+const jobSelect = `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
 		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
-		FROM jobs
+		FROM jobs`
+
+func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJob")
+	defer span.End()
+
+	query := jobSelect + `
 		WHERE id = $1`
 
 	job, err := scanJob(q.db.QueryRow(ctx, query, id))
@@ -208,6 +212,36 @@ func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	}
 
 	return job, nil
+}
+
+// GetJobsByIDs returns the jobs that exist among ids, keyed by ID. An empty or
+// unknown ID has no entry.
+func (q *Queries) GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobsByIDs")
+	defer span.End()
+
+	ids = lo.Compact(lo.Uniq(ids))
+	jobs := make(map[string]*domain.Job, len(ids))
+	if len(ids) == 0 {
+		return jobs, nil
+	}
+	rows, err := q.db.Query(ctx, jobSelect+`
+		WHERE id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get jobs by ids: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("get jobs by ids: %w", err)
+		}
+		jobs[job.ID] = job
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get jobs by ids: %w", err)
+	}
+	return jobs, nil
 }
 
 // GetJobBySlug returns the job of the scope that has this slug.

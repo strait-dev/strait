@@ -234,6 +234,37 @@ func (m *mockReaperStore) UpdateRunStatus(ctx context.Context, id string, from, 
 	return nil
 }
 
+// MoveRuns applies each move through UpdateRunStatus, under the fences it names.
+func (m *mockReaperStore) MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error) {
+	results := make([]error, len(moves))
+	for i, move := range moves {
+		moveCtx := ctx
+		if move.Claim != 0 {
+			moveCtx = store.WithRunClaim(moveCtx, move.RunID, move.Claim)
+		}
+		if move.Silence != nil {
+			moveCtx = store.WithRunSilentSince(moveCtx, move.RunID, move.Silence.LastBeat)
+		}
+		results[i] = m.UpdateRunStatus(moveCtx, move.RunID, move.From, move.To, move.Fields)
+	}
+	return results, nil
+}
+
+// GetJobsByIDs reads each job through GetJob.
+func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+	jobs := make(map[string]*domain.Job, len(ids))
+	for _, id := range ids {
+		job, err := m.GetJob(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if job != nil {
+			jobs[id] = job
+		}
+	}
+	return jobs, nil
+}
+
 func (m *mockReaperStore) RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
 	if m.requeueWaitingRunFn != nil {
 		return m.requeueWaitingRunFn(ctx, runID, payload)

@@ -59,6 +59,9 @@ func (baseReaperStore) UpdateWorkflowStepApproval(_ context.Context, _ string, _
 func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 	return nil
 }
+func (baseReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([]error, error) {
+	return make([]error, len(moves)), nil
+}
 func (baseReaperStore) DeleteWorkflowRunsFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }

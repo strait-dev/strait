@@ -32,7 +32,7 @@ npx everystate -workers auto -config specs/moves/MovesBroken.cfg specs/moves/Mov
 | `AnswerMoved` | the leader hands each waiter its result. |
 | `Explain` | `Queries.answerRefusedMoves`: reads the refused runs, and for a repeat of a move under the same claim writes the deliveries that are missing. |
 | `SdkComplete` | the SDK `complete` call (`internal/api/sdk_terminal.go`), which moves the run and writes no job webhook delivery. |
-| `ReapScan`, `ReapBatch` | the reaper's stale-run pass (`internal/scheduler`): one scan, then one batch that checks every row's generation again. |
+| `ReapScan`, `ReapBatch` | `Reaper.reapStale` (`internal/scheduler/reaper.go`): one scan, then one `Queries.MoveRuns` that checks every row's generation again; `Reaper.moveRuns` writes the rows alone when the statement fails. |
 | `Claim` | the next claim of a requeued run (modelled in full by [claim](../claim/README.md)). |
 | `Crash` | SIGKILL. The coalescer is memory; committed statements stay. |
 | `BeginShutdown`, `Exit` | `Executor.Shutdown`: drain mode, then waits for every batch to be answered. |

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -122,4 +124,112 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 		return "", fmt.Errorf("mask oldest dlq row: %w", err)
 	}
 	return id, nil
+}
+
+// DLQScope names the dead-letter queue a run enters: its job's, inside its project's.
+type DLQScope struct {
+	ProjectID string
+	JobID     string
+}
+
+// DLQCounts holds the visible dead_letter runs of a set of jobs and of their projects.
+type DLQCounts struct {
+	Jobs     map[DLQScope]int
+	Projects map[string]int
+}
+
+// DLQDepths is DLQDepth and DLQDepthByProject for many scopes in one statement.
+func (q *Queries) DLQDepths(ctx context.Context, scopes []DLQScope) (DLQCounts, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DLQDepths")
+	defer span.End()
+
+	counts := DLQCounts{Jobs: make(map[DLQScope]int), Projects: make(map[string]int)}
+	if len(scopes) == 0 {
+		return counts, nil
+	}
+	distinct := lo.Uniq(scopes)
+	projects := make([]string, len(distinct))
+	jobs := make([]string, len(distinct))
+	for i, scope := range distinct {
+		projects[i], jobs[i] = scope.ProjectID, scope.JobID
+	}
+	rows, err := q.db.Query(ctx, `
+		WITH scopes AS (
+			SELECT s.project, s.job, NULLIF(s.project, '')::uuid AS project_id, NULLIF(s.job, '')::uuid AS job_id
+			FROM unnest($1::text[], $2::text[]) AS s(project, job)
+		)
+		SELECT s.project, s.job, (
+			SELECT count(*) FROM runs r
+			WHERE r.project_id = s.project_id AND r.definition_id = s.job_id AND r.state = 'dead_letter' AND r.visible_until IS NULL
+			  AND `+dlqNotReplayed+`)
+		FROM scopes s
+		UNION ALL
+		SELECT p.project, NULL, (
+			SELECT count(*) FROM runs r
+			WHERE r.project_id = p.project_id AND r.state = 'dead_letter' AND r.visible_until IS NULL
+			  AND `+dlqNotReplayed+`)
+		FROM (SELECT DISTINCT project, project_id FROM scopes) p`,
+		projects, jobs,
+	)
+	if err != nil {
+		return DLQCounts{}, fmt.Errorf("dlq depths: %w", err)
+	}
+	var (
+		project string
+		job     *string
+		count   int
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&project, &job, &count}, func() error {
+		if job == nil {
+			counts.Projects[project] = count
+		} else {
+			counts.Jobs[DLQScope{ProjectID: project, JobID: *job}] = count
+		}
+		return nil
+	}); err != nil {
+		return DLQCounts{}, fmt.Errorf("dlq depths: %w", err)
+	}
+	return counts, nil
+}
+
+// MaskDLQOverflow soft-deletes, for each scope, its oldest visible dead_letter runs, up to the
+// number given for it, and returns how many it masked.
+func (q *Queries) MaskDLQOverflow(ctx context.Context, drop map[DLQScope]int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MaskDLQOverflow")
+	defer span.End()
+
+	if len(drop) == 0 {
+		return 0, nil
+	}
+	projects := make([]string, 0, len(drop))
+	jobs := make([]string, 0, len(drop))
+	limits := make([]int32, 0, len(drop))
+	for scope, n := range drop {
+		projects = append(projects, scope.ProjectID)
+		jobs = append(jobs, scope.JobID)
+		limits = append(limits, int32(min(n, math.MaxInt32))) //nolint:gosec // bounded by min.
+	}
+	// The choice is materialized: a limited, locking subquery joined straight to the update can be
+	// rescanned, and each rescan would pick further rows.
+	tag, err := q.db.Exec(ctx, `
+		WITH chosen AS MATERIALIZED (
+			SELECT oldest.id
+			FROM unnest($1::text[], $2::text[], $3::int[]) AS s(project, job, n)
+			CROSS JOIN LATERAL (
+				SELECT r.id FROM runs r
+				WHERE r.project_id = NULLIF(s.project, '')::uuid AND r.definition_id = NULLIF(s.job, '')::uuid
+				  AND r.state = 'dead_letter' AND r.visible_until IS NULL AND `+dlqNotReplayed+`
+				ORDER BY r.finished_at, r.id
+				LIMIT s.n
+				FOR UPDATE OF r
+			) oldest
+		)
+		UPDATE runs SET visible_until = now()
+		FROM chosen
+		WHERE runs.id = chosen.id AND runs.state = 'dead_letter' AND runs.visible_until IS NULL`,
+		projects, jobs, limits)
+	if err != nil {
+		return 0, fmt.Errorf("mask dlq overflow: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
