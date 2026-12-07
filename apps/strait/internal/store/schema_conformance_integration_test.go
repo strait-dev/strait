@@ -109,7 +109,8 @@ func TestSchemaConformance(t *testing.T) {
 			LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
 			WHERE c.relnamespace = 'public'::regnamespace
 			  AND c.relkind IN ('r', 'p') AND NOT c.relispartition
-			  AND c.relname <> 'strait_migrations'
+			  -- The runner's version table, and the one testutil's migrator keeps.
+			  AND c.relname NOT IN ('strait_migrations', 'schema_migrations')
 			GROUP BY c.relname`)
 		require.NoError(t, err)
 		defer rows.Close()
