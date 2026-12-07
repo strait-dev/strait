@@ -14,14 +14,16 @@ import (
 	"strait/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 type trigCronFixture struct {
-	st  *store.Queries
-	pq  queue.Queue
-	job *domain.Job
+	pool *pgxpool.Pool
+	st   *store.Queries
+	pq   queue.Queue
+	job  *domain.Job
 }
 
 func newTrigCronFixture(t *testing.T, ctx context.Context) trigCronFixture {
@@ -49,7 +51,7 @@ func newTrigCronFixture(t *testing.T, ctx context.Context) trigCronFixture {
 		Enabled:     true,
 	}
 	require.NoError(t, st.CreateJob(ctx, job))
-	return trigCronFixture{st: st, pq: pq, job: job}
+	return trigCronFixture{pool: tdb.Pool, st: st, pq: pq, job: job}
 }
 
 func (f trigCronFixture) activeRuns(t *testing.T, ctx context.Context) int {
