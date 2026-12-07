@@ -8,6 +8,8 @@ import (
 	"strait/internal/domain"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 var errPgQueNoMessages = errors.New("pgque: no messages available")
@@ -125,7 +127,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 			return claimed, nil
 		}
 
-		q.nackReserved(ctx, reservation.Batch.BatchID, reservation.Invalid, "invalid ready event")
+		q.nackReserved(ctx, reservation.Batch.BatchID, reservation.Invalid, pgQueReturnInvalid)
 		if len(reservation.Candidates) == 0 {
 			if err := q.finishBatchReservation(ctx, state, reservation.Batch, nil); err != nil {
 				if len(claimed) > 0 {
@@ -146,7 +148,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 		case len(result.Claimed) == 0:
 			// Nothing in the batch can run now: delay its queued runs so the
 			// batch can be acked and later events read.
-			q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(result.Waiting), "not claimable")
+			q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(result.Waiting), pgQueReturnNotClaimable)
 			returned = nil
 		}
 		for i := range result.Claimed {
@@ -177,15 +179,28 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 	return claimed, nil
 }
 
+// pgQueReturn is why a claim hands ready events back: text is stored on an event
+// that ends as a dead letter, label is the metric attribute.
+type pgQueReturn struct{ label, text string }
+
+var (
+	pgQueReturnInvalid      = pgQueReturn{label: "invalid", text: "invalid ready event"}
+	pgQueReturnNotClaimable = pgQueReturn{label: "not_claimable", text: "not claimable"}
+)
+
 // nackReserved returns events of a reserved batch for redelivery, all in one
 // statement: a batch that a concurrency limit holds back returns every event it
 // has. A failure is logged and the ready-run reconciler sends the runs again.
-func (q *PgQueQueue) nackReserved(ctx context.Context, batchID int64, msgIDs []int64, reason string) {
+func (q *PgQueQueue) nackReserved(ctx context.Context, batchID int64, msgIDs []int64, why pgQueReturn) {
 	if len(msgIDs) == 0 {
 		return
 	}
-	if err := q.pgque(q.db).nackMany(ctx, batchID, msgIDs, q.cfg.NackDelay, reason); err != nil {
-		q.logBackgroundError(ctx, "nack", "pgque nack failed", fmt.Errorf("%s (%d events): %w", reason, len(msgIDs), err))
+	if err := q.pgque(q.db).nackMany(ctx, batchID, msgIDs, q.cfg.NackDelay, why.text); err != nil {
+		q.logBackgroundError(ctx, "nack", "pgque nack failed", fmt.Errorf("%s (%d events): %w", why.text, len(msgIDs), err))
+		return
+	}
+	if qm, err := Metrics(); err == nil {
+		qm.PgQueReturnedEvents.Add(ctx, int64(len(msgIDs)), metric.WithAttributes(attribute.String("reason", why.label)))
 	}
 }
 

@@ -64,6 +64,11 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 | Return a batch that yields no claim | 1, however many events it holds |
 | Redeliver returned events | 1 for every 10 events |
 
+`strait_queue_pgque_returned_events_total` counts returned events by `reason`
+(`not_claimable`, `invalid`). A steady `not_claimable` rate is a backlog behind a limit;
+any `invalid` is a payload this binary cannot read. A return that fails counts in
+`strait_queue_pgque_background_errors_total{operation="nack"}` instead.
+
 ## Invariants and gotchas
 
 - An event whose run left the generation it names is stale and is dropped with the batch.
@@ -78,6 +83,7 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 - Advisory locks of limited jobs are taken in a statement before the claim statement, so the
   claim counts slots committed by whoever held the lock.
 - `specs/claim` models the claim, the acknowledgement, and the retry release.
+  `specs/returnbatch` models returning the rest of a batch, with a lost return and a crash.
 
 ## Testing
 

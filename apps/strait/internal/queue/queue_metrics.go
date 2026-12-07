@@ -49,6 +49,7 @@ type QueueMetrics struct {
 	OutboxClaimTableDeadTuples    metric.Int64Gauge
 	OutboxClaimTableLiveTuples    metric.Int64Gauge
 	PgQueBackgroundErrors         metric.Int64Counter
+	PgQueReturnedEvents           metric.Int64Counter
 	PgQueConsumerLag              metric.Int64Gauge
 	ExecutorDrainWakeRequested    metric.Int64Counter
 	ExecutorDrainWakeDelivered    metric.Int64Counter
@@ -268,6 +269,14 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgque background errors counter: %w", err)
 	}
+	pgqueReturnedEvents, err := meter.Int64Counter(
+		"strait_queue_pgque_returned_events_total",
+		metric.WithDescription("Ready events a claim returned for redelivery, grouped by bounded reason"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pgque returned events counter: %w", err)
+	}
 	pgqueConsumerLag, err := meter.Int64Gauge(
 		"strait_queue_pgque_consumer_lag_ticks",
 		metric.WithDescription("PgQue tick lag between the latest queue tick and this consumer's last acknowledged tick"),
@@ -332,6 +341,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		EventChannelSaturationRatio: eventChannelSaturation,
 		SchedulerShutdownTimeouts:   schedulerShutdownTimeouts,
 		PgQueBackgroundErrors:       pgqueBackgroundErrors,
+		PgQueReturnedEvents:         pgqueReturnedEvents,
 		PgQueConsumerLag:            pgqueConsumerLag,
 		ExecutorDrainWakeRequested:  executorDrainWakeRequested,
 		ExecutorDrainWakeDelivered:  executorDrainWakeDelivered,

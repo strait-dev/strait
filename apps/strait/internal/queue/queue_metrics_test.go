@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -324,4 +325,49 @@ func FuzzPartitionLabelCardinality(f *testing.F) {
 			HotUpdates:   4,
 		})
 	})
+}
+
+func pgQueReturnedEventsSum(t *testing.T, reader *sdkmetric.ManualReader, reason string) int64 {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	var total int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "strait_queue_pgque_returned_events_total" {
+				continue
+			}
+			data, ok := m.Data.(metricdata.Sum[int64])
+			require.Truef(t, ok, "returned events data = %T, want Sum[int64]", m.Data)
+			for _, dp := range data.DataPoints {
+				if queueMetricAttrEq(dp.Attributes, "reason", reason) {
+					total += dp.Value
+				}
+			}
+		}
+	}
+	return total
+}
+
+// TestPgQueReturnedEventsAreCounted pins RUNS-185: events a claim leaves behind
+// are counted by why they went back, and only once the return was written. It is
+// serial because it installs a global meter provider.
+func TestPgQueReturnedEventsAreCounted(t *testing.T) {
+	reader := setupQueueMetricsReader(t)
+	var execErr error
+	db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+		return pgconn.CommandTag{}, execErr
+	}}
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+
+	q.nackReserved(context.Background(), 7, []int64{1, 2, 3}, pgQueReturnNotClaimable)
+	q.nackReserved(context.Background(), 7, []int64{4}, pgQueReturnInvalid)
+	q.nackReserved(context.Background(), 7, nil, pgQueReturnInvalid)
+	execErr = errors.New("connection lost")
+	q.nackReserved(context.Background(), 7, []int64{5, 6}, pgQueReturnNotClaimable)
+
+	assert.Equal(t, int64(3), pgQueReturnedEventsSum(t, reader, "not_claimable"))
+	assert.Equal(t, int64(1), pgQueReturnedEventsSum(t, reader, "invalid"))
+	assert.Equal(t, int64(1), pgQueBackgroundErrorSum(t, reader, "nack"), "a failed return is a background error")
 }

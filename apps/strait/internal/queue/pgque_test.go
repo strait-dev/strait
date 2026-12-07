@@ -1075,7 +1075,7 @@ func TestPgQueNackReservedLogsFailure(t *testing.T) {
 	}
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{Logger: logger})
 
-	q.nackReserved(context.Background(), 34, []int64{12}, "invalid ready event")
+	q.nackReserved(context.Background(), 34, []int64{12}, pgQueReturnInvalid)
 
 	got := buf.String()
 	require.Contains(
@@ -1103,7 +1103,7 @@ func TestPgQueNackReservedSkipsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	q.nackReserved(ctx, 34, []int64{12}, "not claimable")
+	q.nackReserved(ctx, 34, []int64{12}, pgQueReturnNotClaimable)
 	require.Empty(t, buf.
 		String())
 }
