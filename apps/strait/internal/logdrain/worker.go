@@ -91,6 +91,9 @@ type Worker struct {
 	done     chan struct{}
 
 	eventsCounter metric.Int64Counter
+	logger        *slog.Logger
+	// reported holds the drains whose unknown level names were logged.
+	reported sync.Map
 }
 
 // NewWorker returns a worker that looks for new runs when it is woken, as soon
@@ -107,6 +110,7 @@ func NewWorker(drains DrainStore, service *Service, interval time.Duration) *Wor
 		wake:        make(chan struct{}, 1),
 		stop:        make(chan struct{}),
 		done:        make(chan struct{}),
+		logger:      slog.Default(),
 	}
 }
 
@@ -204,6 +208,23 @@ func (w *Worker) serve(ctx context.Context, claim domain.LogDrainClaim) {
 	}
 }
 
+// reportUnknownLevels logs, once per drain, the names in its filter that are not
+// levels. The API refuses them now; a filter stored earlier may still hold one.
+func (w *Worker) reportUnknownLevels(ctx context.Context, drain domain.LogDrain) {
+	unknown := slices.DeleteFunc(slices.Clone(drain.LevelFilter), func(name string) bool {
+		_, ok := domain.ParseLogLevel(name)
+		return ok
+	})
+	if len(unknown) == 0 {
+		return
+	}
+	if _, reported := w.reported.LoadOrStore(drain.ID, struct{}{}); reported {
+		return
+	}
+	w.logger.WarnContext(ctx, "log drain worker: level_filter holds unknown names, which match only entries spelled the same",
+		"drain_id", drain.ID, "project_id", drain.ProjectID, "unknown_levels", unknown)
+}
+
 // drainBatch is what one request carries.
 type drainBatch struct {
 	events []domain.RunEvent
@@ -218,6 +239,7 @@ type drainBatch struct {
 func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "logdrain.Deliver")
 	defer span.End()
+	w.reportUnknownLevels(ctx, claim.Drain)
 
 	batch, err := w.read(ctx, claim)
 	switch {
