@@ -1,12 +1,12 @@
 # Local setup
 
-Run the Go server on your machine against local Postgres, Redis, and Sequin. The full env var
+Run the Go server on your machine against local Postgres and Redis. The full env var
 list is in `.env.example` at the repo root; the self-host stack is
 `docker-compose.selfhost.yml`, also at the root.
 
 ## Steps
 
-1. Start the dependencies (PostgreSQL 19, Redis 8, Sequin v0.14.6) from
+1. Start the dependencies (PostgreSQL 19, Redis 8) from
    `apps/strait/docker-compose.yml`:
 
    ```bash
@@ -16,13 +16,15 @@ list is in `.env.example` at the repo root; the self-host stack is
    Done when `docker compose ps` shows every service running.
 
 2. Export the required env vars. `INTERNAL_SECRET` and `JWT_SIGNING_KEY` need 32 or more
-   characters each:
+   characters each, and `ENCRYPTION_KEY` is 32 random bytes in base64
+   (`openssl rand -base64 32`):
 
    ```bash
    export DATABASE_URL=postgres://strait:strait@localhost:15432/strait?sslmode=disable
    export REDIS_URL=redis://localhost:16379
    export INTERNAL_SECRET=<32+ chars>
    export JWT_SIGNING_KEY=<32+ chars>
+   export ENCRYPTION_KEY=<base64 of 32 bytes>
    ```
 
 3. Run the server in `all` mode. Migrations are embedded and applied on startup:

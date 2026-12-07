@@ -47,7 +47,7 @@ lists. A new table gets `id uuid DEFAULT uuidv7()` unless it belongs to one of t
 
 ## The baseline
 
-The schema starts from ten files in `apps/strait/migrations`, one per area, which build every
+The schema starts from eleven files in `apps/strait/migrations`, one per area, which build every
 table on an empty PostgreSQL 18 or newer. [Migrations](../contributing/migrations.md) lists
 the files and the rules for changing the schema.
 
@@ -116,3 +116,18 @@ with a jittered delay. If the last attempt fails too, the error is a `TxConflict
 matches `ErrTxConflict`. Any other error is returned after one attempt. A `RunInTx` inside an
 open transaction joins it and does not retry, because the outer transaction owns the retry. The
 function may run more than once, so it must have no effect outside the database.
+
+## The event outbox
+
+`event_outbox` holds changes that other parts of Strait react to. A row is written in the
+transaction that made the change, mostly by capture triggers on the run, workflow, event trigger,
+and cached tables, so an event exists exactly when its change committed. The relay in
+[`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
+
+- The payload holds ids, states, and times. Inputs, outputs, errors, tags, and secrets stay in
+  their own tables, and a sink reads what it needs when it delivers.
+- The table is partitioned by day on the time inside the UUIDv7 id. Published partitions are
+  dropped after a day; a partition with a failed event is kept for 14 days.
+- Its policy is in `000011_events_outbox`. Reads follow the rules above. An insert is also
+  allowed from a session that never set a project, because capture triggers fire for every
+  writer.

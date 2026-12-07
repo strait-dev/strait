@@ -314,7 +314,7 @@ _In code today_: `crash.ClockBinary`, built with `go build -overlay` over `time.
 offset comes from the file named by `STRAIT_CRASH_CLOCK_FILE` (`crash.Clock`).
 
 **Stack**:
-The set of engine processes plus the Postgres, Redis, fake Sequin, and fake customer endpoint
+The set of engine processes plus the Postgres, Redis, and fake customer endpoint
 a crash test runs against. The chaos suite's container version is built by
 `make loadtest-chaos-stack-up`.
 _Avoid_: Cluster, environment (that is a product word)

@@ -83,7 +83,7 @@ When adding a cloud-only feature: gate it with `domain.CurrentEdition().IsCloud(
 **Prerequisites:** Go 1.26, Docker (testcontainers + local infra), `golangci-lint`.
 
 ```bash
-# Start local infrastructure (Postgres, Redis, Sequin).
+# Start local infrastructure (Postgres, Redis).
 docker compose up -d
 
 # Build.
@@ -132,7 +132,7 @@ See `internal/config/config.go` for every supported env var and its default valu
 | `telemetry` | Initializes traces, metrics, profiling, and error reporting. |
 | `config` | Single config struct loaded from environment variables via `aconfig`. |
 | `scheduler` | Cron-style job triggering with timezone support. |
-| `cdc` | Change data capture via Sequin. Propagates Postgres row changes to pub/sub topics. |
+| `events` | Transactional event outbox and the relay that delivers committed changes. |
 | `cache` | In-memory TTL cache (Otter) for hot-path reads like quota snapshots. |
 | `testutil` | Test helpers: real Postgres containers, in-memory Redis, domain object factories. |
 | `apikeycache` | Versioned, negative-cache-aware lookup layer for API keys, shared by REST and worker-plane auth. |

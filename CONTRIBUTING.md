@@ -31,7 +31,7 @@ cp .env.example .env
 #   DATABASE_URL=postgres://strait:strait@localhost:15432/strait?sslmode=disable
 #   REDIS_URL=redis://localhost:16379
 
-# Start Postgres, Redis, and Sequin (CDC).
+# Start Postgres and Redis.
 # Postgres maps to host port 15432, Redis to 16379 (avoids clashing
 # with Postgres/Redis already running on your machine).
 cd apps/strait && docker compose up -d

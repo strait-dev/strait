@@ -1,8 +1,8 @@
 # Self-Hosting Strait
 
-This guide is for running Strait yourself. Use it when you need local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, Sequin, and the Strait process. If you want the hosted product, start with the [Cloud quickstart](apps/docs/quickstart.mdx).
+This guide is for running Strait yourself. Use it when you need local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, and the Strait process. If you want the hosted product, start with the [Cloud quickstart](apps/docs/quickstart.mdx).
 
-Strait runs as a single Go binary alongside PostgreSQL, Redis, and Sequin services. The fastest way to stand up the full stack on one host:
+Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest way to stand up the full stack on one host:
 
 ## Prerequisites
 
@@ -21,7 +21,7 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` generates secrets and starts the API, dashboard, PostgreSQL, Redis, and Sequin via `docker-compose.base.yml` plus `docker-compose.selfhost.yml`. Then check the API and open the dashboard:
+`make selfhost` generates secrets and starts the API, dashboard, PostgreSQL, and Redis via `docker-compose.base.yml` plus `docker-compose.selfhost.yml`. Then check the API and open the dashboard:
 
 ```bash
 curl http://localhost:8080/health
@@ -40,14 +40,14 @@ make selfhost-down    # stop containers, keep data
 make selfhost-reset   # stop and wipe data and secrets
 ```
 
-Strait fails fast when PostgreSQL, Redis, or Sequin is missing or unreachable. Self-hosted PostgreSQL must run with logical replication enabled (`wal_level=logical`) so Sequin can stream changes instead of forcing Strait into polling behavior.
+Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. If Strait reaches PostgreSQL through a transaction-mode pooler, also set `DATABASE_DIRECT_URL` to a direct connection for the event relay.
 
 ## Operations
 
 Useful commands:
 
 ```bash
-make selfhost                 # start API, dashboard, PostgreSQL, Redis, and Sequin
+make selfhost                 # start API, dashboard, PostgreSQL, and Redis
 make selfhost-core            # start API stack without the dashboard
 make selfhost-observability   # start with Prometheus
 make selfhost-down            # stop containers and keep volumes

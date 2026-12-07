@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
 </p>
 
-Strait runs background jobs and multi-step workflows. Strait Cloud hosts the control plane at `https://api.strait.dev`; your job code stays in your infrastructure. The same orchestration engine ships as a single Go binary backed by PostgreSQL, Redis, and Sequin CDC, so you can also run it yourself.
+Strait runs background jobs and multi-step workflows. Strait Cloud hosts the control plane at `https://api.strait.dev`; your job code stays in your infrastructure. The same orchestration engine ships as a single Go binary backed by PostgreSQL and Redis, so you can also run it yourself.
 
 - **Jobs and runs.** Trigger work over HTTP or a connected worker, then watch each run move from `queued` to `completed`, or to `dead_letter` when its retries run out, in a live dashboard.
 - **Your code, your infrastructure.** Strait never runs your code itself. It reaches the endpoint you expose over HTTP, or a long-lived worker you connect over gRPC, and streams the results back.
@@ -54,7 +54,7 @@ cd strait
 make selfhost
 ```
 
-That starts the Strait API, dashboard, PostgreSQL, Redis, and Sequin on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs locally, with no hosted Strait account required.
+That starts the Strait API, dashboard, PostgreSQL, and Redis on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs locally, with no hosted Strait account required.
 
 Full walkthrough and hardening guide: [`SELFHOST.md`](SELFHOST.md).
 

@@ -10,8 +10,9 @@ packages.
 Strait is one Go binary (module `strait`) inside a Bun and Turbo monorepo. PostgreSQL is the
 source of truth for run state, execution ownership, retries, pipelines, and workers. A vendored
 and modified SQL snapshot of PgQue is the ready-event log. Redis carries pub/sub, SSE, rate
-limits, and the cache bus. Sequin streams Postgres changes (CDC) to Strait's own webhook
-receiver.
+limits, and the cache bus. Changes other parts react to are written to a transactional outbox in
+Postgres, and a relay delivers them after the commit
+([`internal/events`](../../internal/events/README.md)).
 
 Strait never runs customer code. It reaches a job in one of two execution modes
 (`domain.ExecutionMode`):
@@ -19,7 +20,7 @@ Strait never runs customer code. It reaches a job in one of two execution modes
 - `http`: the executor POSTs a signed request to the job's HTTP endpoint.
 - `worker`: a customer worker holds a gRPC stream to the API and receives the run over it.
 
-Strait refuses to boot when Postgres, Redis, or Sequin is missing or unreachable.
+Strait refuses to boot when Postgres or Redis is missing or unreachable.
 
 ## Modes
 
@@ -30,11 +31,11 @@ per service, each returning early when the mode does not run it.
 | Mode | Starts |
 |---|---|
 | `api` | the HTTP API (chi and Huma, `internal/api`), and the gRPC worker plane (`internal/api/grpc`) when `GRPC_ENABLED` is set |
-| `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers |
+| `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers, the event relay (`internal/events`) |
 | `all` | everything above, for local development and small self-host |
 
-Every mode also starts the CDC consumer, the webhook delivery worker, the cache bus,
-maintenance, and the database and queue samplers.
+Every mode also starts the webhook delivery worker, the cache bus, maintenance, and the database
+and queue samplers.
 
 ## From trigger to run to dispatch
 
@@ -105,7 +106,7 @@ itself; check there first.
 | `domain/` | Types, run and pipeline FSMs, execution modes |
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
-| `cdc/` | Sequin-backed change data capture |
+| `events/` | Transactional event outbox and its relay |
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
 | `logdrain/` | Datadog, Splunk, and HTTP log forwarding |
 | `eventfilter/` | Event-trigger matching rules |

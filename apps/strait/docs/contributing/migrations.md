@@ -6,7 +6,7 @@ dangerous on a live database.
 
 ## The history
 
-Files `000001` to `000010` are the baseline: they build the whole schema on an empty database,
+Files `000001` to `000011` are the baseline: they build the whole schema on an empty database,
 one file per area. [Data and tenancy](../architecture/data-and-tenancy.md) says how its tables
 are keyed and isolated.
 
@@ -22,6 +22,7 @@ are keyed and isolated.
 | `000008_usage` | usage meters and cost tables |
 | `000009_insights_bundles_misc` | SLOs, health scores, statistics |
 | `000010_rls` | row level security policies |
+| `000011_events_outbox` | the event outbox, its capture triggers, and its relay fence |
 
 New migrations are numbered after the baseline. `migrations/v1/` holds the history of Strait
 v1. It is frozen: it is not embedded in the binary, nothing applies it to a deployment, and its
