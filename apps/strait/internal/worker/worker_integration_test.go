@@ -65,7 +65,7 @@ const (
 	integrationSigningValue = "integration-endpoint-signing-secret"
 )
 
-func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
+func mustCreateJob(t testing.TB, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
 	t.Helper()
 	job := &domain.Job{
 		ID:          newID(),

@@ -46,7 +46,7 @@ func newDispatchNode(t *testing.T, env *testutil.TestEnv, client *http.Client) *
 
 // dequeuedRun enqueues a run for job and moves it to running, the state the
 // executor expects when it is handed a claimed run.
-func dequeuedRun(t *testing.T, env *testutil.TestEnv, job *domain.Job) *domain.JobRun {
+func dequeuedRun(t testing.TB, env *testutil.TestEnv, job *domain.Job) *domain.JobRun {
 	t.Helper()
 	ctx := context.Background()
 	q := newWorkerQueue(t, env)
