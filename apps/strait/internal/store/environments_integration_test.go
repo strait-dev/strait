@@ -421,6 +421,54 @@ func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure(t *testing
 	require.Nil(t, resolved)
 }
 
+func TestLookupResolvedEnvironmentVariable(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	projectID := testutil.ID("proj-env-lookup-" + newID())
+	scope := scopedProject(projectID)
+	parent := &domain.Environment{ProjectID: projectID, Name: "Parent", Slug: "parent", Variables: map[string]string{
+		"ENDPOINT_URL": "https://parent.example.com",
+		"INHERITED":    "from-parent",
+	}}
+	require.NoError(t, q.CreateEnvironment(ctx, scope, parent))
+	child := &domain.Environment{ProjectID: projectID, Name: "Child", Slug: "child", ParentID: parent.ID, Variables: map[string]string{
+		"ENDPOINT_URL": "https://child.example.com",
+		"BROKEN":       "never-opened",
+	}}
+	require.NoError(t, q.CreateEnvironment(ctx, scope, child))
+	_, err := testDB.Pool.Exec(ctx,
+		`UPDATE secrets SET value_sealed = 'not-an-envelope' WHERE environment_id = $1 AND name = 'BROKEN'`, child.ID)
+	require.NoError(t, err)
+
+	for name, want := range map[string]string{
+		"ENDPOINT_URL": "https://child.example.com",
+		"INHERITED":    "from-parent",
+	} {
+		value, found, err := q.LookupResolvedEnvironmentVariable(ctx, scope, child.ID, name)
+		require.NoError(t, err, name)
+		require.True(t, found, name)
+		require.Equal(t, want, value, name)
+	}
+
+	value, found, err := q.LookupResolvedEnvironmentVariable(ctx, scope, child.ID, "MISSING")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Empty(t, value)
+
+	_, found, err = q.LookupResolvedEnvironmentVariable(ctx, scope, child.ID, "BROKEN")
+	require.ErrorIs(t, err, store.ErrValueNotOpened)
+	require.False(t, found)
+
+	_, err = q.GetResolvedEnvironmentVariables(ctx, scope, child.ID)
+	require.ErrorIs(t, err, store.ErrValueNotOpened)
+	require.ErrorContains(t, err, "variable BROKEN:")
+
+	_, _, err = q.LookupResolvedEnvironmentVariable(ctx, scopedProject(testutil.ID("proj-env-lookup-other")), child.ID, "ENDPOINT_URL")
+	require.ErrorIs(t, err, store.ErrEnvironmentNotFound)
+}
+
 func TestResolvedEnvironmentVariablesUseEncryptedParentChain(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

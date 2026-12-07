@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"strait/internal/crypto"
 	"strait/internal/store"
 )
 
@@ -40,4 +41,17 @@ func (s StoreSealer) OpenValue(ctx context.Context, scope Scope, envelope []byte
 		return nil, err
 	}
 	return s.sealer.Open(ctx, scope, sealed)
+}
+
+// OpenValues implements store.ValueSealer.
+func (s StoreSealer) OpenValues(ctx context.Context, scope Scope, envelopes [][]byte) ([][]byte, error) {
+	sealed := make([]Sealed, len(envelopes))
+	for i, envelope := range envelopes {
+		parsed, err := ParseSealed(envelope)
+		if err != nil {
+			return nil, &crypto.BatchError{Index: i, Err: err}
+		}
+		sealed[i] = parsed
+	}
+	return s.sealer.OpenAll(ctx, scope, sealed)
 }

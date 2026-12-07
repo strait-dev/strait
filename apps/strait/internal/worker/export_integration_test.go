@@ -4,6 +4,7 @@ package worker
 
 import (
 	"context"
+	"log/slog"
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
@@ -19,3 +20,20 @@ var EndpointStateKeyForTest = dispatch.EndpointKey
 func (e *Executor) ExecuteForTest(ctx context.Context, run *domain.JobRun) {
 	e.execute(ctx, run)
 }
+
+// OpenDispatchValuesForTest opens what a dispatch of run opens: the
+// environment's endpoint override, then the headers carrying the job's secrets.
+func (e *Executor) OpenDispatchValuesForTest(ctx context.Context, run *domain.JobRun, job *domain.Job) (map[string]string, error) {
+	if err := e.applyEnvironmentEndpointOverride(ctx, run, job); err != nil {
+		return nil, err
+	}
+	return e.dispatchHeaders(ctx, job, run)
+}
+
+// ResetSecretCacheForTest empties the dispatch secret cache.
+func (e *Executor) ResetSecretCacheForTest() {
+	e.dispatchSecretsCache = newExecutorMetadataCache(dispatchMetadataCacheTTL, cloneJobSecrets)
+}
+
+// SetLoggerForTest replaces the executor's logger.
+func (e *Executor) SetLoggerForTest(logger *slog.Logger) { e.logger = logger }

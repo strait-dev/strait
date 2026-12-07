@@ -658,16 +658,63 @@ func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, scope Ten
 	for _, v := range variables {
 		winners[v.name] = v
 	}
-	resolved := make(map[string]string, len(winners))
-	for name, v := range winners {
-		value, err := q.openValue(ctx, projectID, v.environmentID, v.envelope)
-		if err != nil {
-			return nil, fmt.Errorf("resolve environment variables: variable %s: %w", name, err)
+	names := slices.Sorted(maps.Keys(winners))
+	environmentIDs := make([]string, len(names))
+	envelopes := make([]domain.SealedValue, len(names))
+	for i, name := range names {
+		environmentIDs[i], envelopes[i] = winners[name].environmentID, winners[name].envelope
+	}
+	values, failed, err := q.openEnvironmentValues(ctx, projectID, environmentIDs, envelopes)
+	if err != nil {
+		if failed >= 0 {
+			return nil, fmt.Errorf("resolve environment variables: variable %s: %w", names[failed], err)
 		}
-		resolved[name] = string(value.Reveal())
-		value.Destroy()
+		return nil, fmt.Errorf("resolve environment variables: %w", err)
+	}
+	resolved := make(map[string]string, len(names))
+	for i, name := range names {
+		resolved[name] = string(values[i].Reveal())
+		values[i].Destroy()
 	}
 	return resolved, nil
+}
+
+// LookupResolvedEnvironmentVariable opens one variable of an environment,
+// inherited ones included, and no other. found is false when no environment of
+// the chain defines name.
+func (q *Queries) LookupResolvedEnvironmentVariable(
+	ctx context.Context, scope TenantScope, id, name string,
+) (value string, found bool, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LookupResolvedEnvironmentVariable")
+	defer span.End()
+
+	projectID, chain, err := q.environmentChain(ctx, scope, id)
+	if err != nil {
+		return "", false, fmt.Errorf("look up environment variable: %w", err)
+	}
+	// The chain is root first, so the last position is the nearest environment.
+	var environmentID string
+	var envelope []byte
+	err = q.db.QueryRow(ctx, `
+		SELECT s.environment_id::text, s.value_sealed
+		FROM secrets s
+		WHERE s.project_id = $1 AND s.scope_kind = 'environment' AND s.environment_id = ANY($2::uuid[]) AND s.name = $3
+		ORDER BY array_position($2::uuid[], s.environment_id) DESC
+		LIMIT 1`,
+		projectID, chain, name,
+	).Scan(&environmentID, &envelope)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("look up environment variable %s: %w", name, err)
+	}
+	secret, err := q.openValue(ctx, projectID, environmentID, domain.NewSealedValue(envelope))
+	if err != nil {
+		return "", false, fmt.Errorf("look up environment variable %s: %w", name, err)
+	}
+	defer secret.Destroy()
+	return string(secret.Reveal()), true, nil
 }
 
 // ListResolvedEnvironmentVariableNames names an environment's variables,

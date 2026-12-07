@@ -219,11 +219,18 @@ func (m *mockExecutorStore) GetJobHealthStats(ctx context.Context, jobID string,
 	return m.getJobHealthStatsFn(ctx, jobID, since)
 }
 
-func (m *mockExecutorStore) GetResolvedEnvironmentVariables(ctx context.Context, _ orcstore.TenantScope, id string) (map[string]string, error) {
+func (m *mockExecutorStore) LookupResolvedEnvironmentVariable(
+	ctx context.Context, _ orcstore.TenantScope, id, name string,
+) (string, bool, error) {
 	if m.getResolvedEnvVarsFn == nil {
-		return nil, nil
+		return "", false, nil
 	}
-	return m.getResolvedEnvVarsFn(ctx, id)
+	variables, err := m.getResolvedEnvVarsFn(ctx, id)
+	if err != nil {
+		return "", false, err
+	}
+	value, found := variables[name]
+	return value, found, nil
 }
 
 func (m *mockExecutorStore) GetLatestCheckpoint(ctx context.Context, runID string) (*domain.RunCheckpoint, error) {

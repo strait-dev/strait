@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -336,6 +338,211 @@ func TestSealKeyStoreFailures(t *testing.T) {
 	})
 }
 
+// batchCountingKeys counts how the local provider is asked to unwrap.
+type batchCountingKeys struct {
+	*crypto.LocalKeyProvider
+	batches, singles atomic.Int32
+}
+
+func (b *batchCountingKeys) UnwrapDataKey(ctx context.Context, scope crypto.KeyScope, w crypto.WrappedKey) (crypto.Secret, error) {
+	b.singles.Add(1)
+	return b.LocalKeyProvider.UnwrapDataKey(ctx, scope, w)
+}
+
+func (b *batchCountingKeys) UnwrapDataKeys(ctx context.Context, scope crypto.KeyScope, w []crypto.WrappedKey) ([]crypto.Secret, error) {
+	b.batches.Add(1)
+	return b.LocalKeyProvider.UnwrapDataKeys(ctx, scope, w)
+}
+
+// unwrapFunc is a provider without a batch form whose unwraps run unwrap.
+type unwrapFunc struct {
+	crypto.KeyProvider
+	unwrap func(context.Context, crypto.KeyScope, crypto.WrappedKey) (crypto.Secret, error)
+}
+
+func (u unwrapFunc) UnwrapDataKey(ctx context.Context, scope crypto.KeyScope, w crypto.WrappedKey) (crypto.Secret, error) {
+	return u.unwrap(ctx, scope, w)
+}
+
+func sealMany(t *testing.T, keys crypto.KeyProvider, n int) ([][]byte, []projects.Sealed) {
+	t.Helper()
+	sealer := projects.NewSealer(keys, fastRetry())
+	plains := make([][]byte, n)
+	sealed := make([]projects.Sealed, n)
+	for i := range n {
+		plains[i] = fmt.Appendf(nil, "value %d", i)
+		var err error
+		sealed[i], err = sealer.Seal(t.Context(), sealScope, plains[i])
+		require.NoError(t, err)
+	}
+	return plains, sealed
+}
+
+func assertFailedAt(t *testing.T, err error, index int) {
+	t.Helper()
+	var failed *crypto.BatchError
+	require.ErrorAs(t, err, &failed)
+	assert.Equal(t, index, failed.Index)
+}
+
+func TestSealerOpenAll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PROJ-056 a batching provider is asked once for all values", func(t *testing.T) {
+		t.Parallel()
+		keys := &batchCountingKeys{LocalKeyProvider: newLocalKeys(t)}
+		plains, sealed := sealMany(t, keys, 20)
+
+		got, err := projects.NewSealer(keys).OpenAll(t.Context(), sealScope, sealed)
+
+		require.NoError(t, err)
+		assert.Equal(t, plains, got)
+		assert.Equal(t, int32(1), keys.batches.Load())
+		assert.Zero(t, keys.singles.Load())
+	})
+
+	t.Run("PROJ-058 a provider without a batch form unwraps the data key of every value", func(t *testing.T) {
+		t.Parallel()
+		fake := kmsfake.New()
+		t.Cleanup(fake.Close)
+		keys, err := crypto.NewKMSKeyProvider(fake.Client(), fake.CreateKey())
+		require.NoError(t, err)
+		plains, sealed := sealMany(t, keys, 20)
+		before := len(fake.Requests())
+
+		got, err := projects.NewSealer(keys).OpenAll(t.Context(), sealScope, sealed)
+
+		require.NoError(t, err)
+		assert.Equal(t, plains, got)
+		assert.Len(t, fake.Requests()[before:], len(sealed))
+	})
+
+	t.Run("no values need no key store call", func(t *testing.T) {
+		t.Parallel()
+		keys := &batchCountingKeys{LocalKeyProvider: newLocalKeys(t)}
+
+		got, err := projects.NewSealer(keys).OpenAll(t.Context(), sealScope, nil)
+
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		assert.Zero(t, keys.batches.Load())
+	})
+
+	for name, keys := range map[string]crypto.KeyProvider{
+		"batching": newLocalKeys(t),
+		// The embedded interface hides the batch form of the local provider.
+		"one by one": &scriptedKeys{KeyProvider: newLocalKeys(t)},
+	} {
+		t.Run("PROJ-059 one damaged value fails the whole batch and is named, "+name, func(t *testing.T) {
+			t.Parallel()
+			for damage, apply := range map[string]func(*projects.Sealed){
+				"ciphertext":  func(s *projects.Sealed) { s.Ciphertext[0] ^= 0x01 },
+				"wrapped key": func(s *projects.Sealed) { s.WrappedKey[len(s.WrappedKey)-1] ^= 0x01 },
+			} {
+				_, sealed := sealMany(t, newLocalKeys(t), 5)
+				apply(&sealed[3])
+
+				got, err := projects.NewSealer(keys).OpenAll(t.Context(), sealScope, sealed)
+
+				require.ErrorIs(t, err, projects.ErrSealedInvalid, damage)
+				assertFailedAt(t, err, 3)
+				assert.Nil(t, got, damage)
+			}
+		})
+
+		t.Run("PROJ-060 values of another environment do not open, "+name, func(t *testing.T) {
+			t.Parallel()
+			_, sealed := sealMany(t, newLocalKeys(t), 3)
+			other := projects.Scope{ProjectID: sealScope.ProjectID, EnvironmentID: "environment-b"}
+
+			got, err := projects.NewSealer(keys).OpenAll(t.Context(), other, sealed)
+
+			require.ErrorIs(t, err, projects.ErrSealedInvalid)
+			assert.Nil(t, got)
+		})
+	}
+
+	t.Run("PROJ-072 a value another provider sealed is named without a key call", func(t *testing.T) {
+		t.Parallel()
+		keys := &batchCountingKeys{LocalKeyProvider: newLocalKeys(t)}
+		_, sealed := sealMany(t, keys, 3)
+		sealed[1].Provider = crypto.KMSKeyProviderName
+
+		got, err := projects.NewSealer(keys).OpenAll(t.Context(), sealScope, sealed)
+
+		require.ErrorIs(t, err, projects.ErrSealedByOtherProvider)
+		assertFailedAt(t, err, 1)
+		assert.Nil(t, got)
+		assert.Zero(t, keys.batches.Load())
+	})
+
+	t.Run("PROJ-061 a throttled unwrap in a batch is retried", func(t *testing.T) {
+		t.Parallel()
+		keys := &scriptedKeys{KeyProvider: newLocalKeys(t)}
+		plains, sealed := sealMany(t, keys, 4)
+		keys.fail = []error{crypto.ErrKeyStoreThrottled, crypto.ErrKeyStoreThrottled}
+
+		got, err := projects.NewSealer(keys, fastRetry()).OpenAll(t.Context(), sealScope, sealed)
+
+		require.NoError(t, err)
+		assert.Equal(t, plains, got)
+	})
+
+	t.Run("PROJ-069 a removed key version is named and alerts once", func(t *testing.T) {
+		t.Parallel()
+		for name, wrap := range map[string]func(*crypto.LocalKeyProvider) crypto.KeyProvider{
+			"batching":   func(keys *crypto.LocalKeyProvider) crypto.KeyProvider { return keys },
+			"one by one": func(keys *crypto.LocalKeyProvider) crypto.KeyProvider { return &scriptedKeys{KeyProvider: keys} },
+		} {
+			_, old := sealMany(t, newLocalKeys(t), 6)
+			current, err := crypto.NewLocalKeyProvider(crypto.NewSecretString("fedcba9876543210fedcba9876543210"))
+			require.NoError(t, err)
+			var logged bytes.Buffer
+			sealer := projects.NewSealer(wrap(current), projects.WithSealLogger(slog.New(slog.NewJSONHandler(&logged, nil))))
+
+			got, err := sealer.OpenAll(t.Context(), sealScope, old)
+
+			require.ErrorIs(t, err, projects.ErrKeyVersionUnavailable, name)
+			require.ErrorIs(t, err, projects.ErrOpenUnavailable, name)
+			assert.Nil(t, got, name)
+			assert.Equal(t, 1, strings.Count(logged.String(), "key version unavailable;"), name)
+		}
+	})
+
+	t.Run("PROJ-062 the first failure ends the calls still in flight", func(t *testing.T) {
+		t.Parallel()
+		_, sealed := sealMany(t, newLocalKeys(t), 30)
+		var inFlight, most atomic.Int32
+		broken := sealed[0].WrappedKey
+		keys := unwrapFunc{
+			KeyProvider: newLocalKeys(t),
+			unwrap: func(ctx context.Context, _ crypto.KeyScope, w crypto.WrappedKey) (crypto.Secret, error) {
+				running := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for seen := most.Load(); running > seen && !most.CompareAndSwap(seen, running); seen = most.Load() {
+				}
+				if bytes.Equal(w.Blob, broken) {
+					time.Sleep(20 * time.Millisecond)
+					return crypto.Secret{}, crypto.ErrKeyDisabled
+				}
+				<-ctx.Done()
+				return crypto.Secret{}, ctx.Err()
+			},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		started := time.Now()
+
+		got, err := projects.NewSealer(keys, projects.WithKeyCallTimeout(time.Minute)).OpenAll(ctx, sealScope, sealed)
+
+		require.ErrorIs(t, err, crypto.ErrKeyDisabled)
+		assertFailedAt(t, err, 0)
+		assert.Nil(t, got)
+		assert.Less(t, time.Since(started), 10*time.Second)
+		assert.Equal(t, int32(8), most.Load(), "calls in flight at once")
+	})
+}
+
 func TestNewKeyProvider(t *testing.T) {
 	t.Parallel()
 	key := crypto.NewSecretString("0123456789abcdef0123456789abcdef")
@@ -398,8 +605,10 @@ func TestSealingLeaksNothing(t *testing.T) {
 	require.Error(t, sealErr)
 	_, openErr := sealer.Open(t.Context(), sealScope, sealed)
 	require.Error(t, openErr)
+	_, batchErr := sealer.OpenAll(t.Context(), sealScope, []projects.Sealed{sealed, sealed})
+	require.Error(t, batchErr)
 
-	output := logged.String() + sealErr.Error() + openErr.Error()
+	output := logged.String() + sealErr.Error() + openErr.Error() + batchErr.Error()
 	for _, span := range recorder.Ended() {
 		output += fmt.Sprintf("%v %v %v", span.Attributes(), span.Events(), span.Status())
 	}

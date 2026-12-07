@@ -16,7 +16,8 @@ does not start without an application key.
 No default read returns a sealed value. Lists and lookups select names and metadata, the API
 answers an environment variable as `[redacted]`, and a value in memory is a
 `domain.SecretValue` or `domain.SealedValue`, which print `[sealed]`. Values are opened only
-to dispatch a run. A run whose value cannot be opened is not sent without it.
+to dispatch a run, which opens the job's secrets and the environment's `ENDPOINT_URL`. A run
+whose value cannot be opened is not sent without it.
 
 ## Sealing
 
@@ -31,6 +32,9 @@ to dispatch a run. A run whose value cannot be opened is not sent without it.
 The scope is a project and an environment. It is bound twice: the key provider refuses to
 unwrap the data key under another scope, and the ciphertext authenticates the scope and the
 whole envelope header. A value sealed for one environment does not open for another.
+
+`Sealer.OpenAll` opens several values of one scope. Each still has its own data key: the local
+provider unwraps them in one operation, and KMS gets one decrypt per value, a few at a time.
 
 ### Key providers
 

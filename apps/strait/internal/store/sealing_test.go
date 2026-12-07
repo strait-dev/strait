@@ -16,6 +16,8 @@ import (
 type recordingSealer struct {
 	sealed []crypto.KeyScope
 	opened []crypto.KeyScope
+	// failOn makes OpenValues fail on the envelope with these bytes.
+	failOn string
 }
 
 func (r *recordingSealer) SealValue(_ context.Context, scope crypto.KeyScope, _ []byte) ([]byte, string, error) {
@@ -26,6 +28,71 @@ func (r *recordingSealer) SealValue(_ context.Context, scope crypto.KeyScope, _ 
 func (r *recordingSealer) OpenValue(_ context.Context, scope crypto.KeyScope, _ []byte) ([]byte, error) {
 	r.opened = append(r.opened, scope)
 	return []byte("plain"), nil
+}
+
+// OpenValues returns each envelope as its own plain text.
+func (r *recordingSealer) OpenValues(_ context.Context, scope crypto.KeyScope, envelopes [][]byte) ([][]byte, error) {
+	r.opened = append(r.opened, scope)
+	plains := make([][]byte, len(envelopes))
+	for i, envelope := range envelopes {
+		if r.failOn != "" && string(envelope) == r.failOn {
+			return nil, &crypto.BatchError{Index: i, Err: errors.New("key store is unavailable")}
+		}
+		plains[i] = []byte(string(envelope))
+	}
+	return plains, nil
+}
+
+func TestOpenEnvironmentValuesUnit(t *testing.T) {
+	t.Parallel()
+	environments := []string{"parent", "child", "parent", "child"}
+	sealed := []domain.SealedValue{
+		domain.NewSealedValue([]byte("a")),
+		domain.NewSealedValue([]byte("b")),
+		domain.NewSealedValue([]byte("c")),
+		domain.NewSealedValue([]byte("d")),
+	}
+
+	t.Run("PROJ-060 each environment's values open in one batch under its own scope", func(t *testing.T) {
+		t.Parallel()
+		sealer := &recordingSealer{}
+		q := New(&mockDBTX{})
+		q.SetSealer(sealer)
+
+		values, failed, err := q.openEnvironmentValues(context.Background(), "project-1", environments, sealed)
+
+		require.NoError(t, err)
+		assert.Equal(t, -1, failed)
+		require.Len(t, values, len(sealed))
+		for i, want := range []string{"a", "b", "c", "d"} {
+			assert.Equal(t, want, string(values[i].Reveal()))
+		}
+		assert.Equal(t, []crypto.KeyScope{
+			{ProjectID: "project-1", EnvironmentID: "parent"},
+			{ProjectID: "project-1", EnvironmentID: "child"},
+		}, sealer.opened)
+	})
+
+	t.Run("PROJ-062 one value that cannot be opened returns none and names its position", func(t *testing.T) {
+		t.Parallel()
+		q := New(&mockDBTX{})
+		q.SetSealer(&recordingSealer{failOn: "d"})
+
+		values, failed, err := q.openEnvironmentValues(context.Background(), "project-1", environments, sealed)
+
+		require.ErrorIs(t, err, ErrValueNotOpened)
+		assert.Equal(t, 3, failed)
+		assert.Nil(t, values)
+	})
+
+	t.Run("PROJ-032 nothing opens without a sealer", func(t *testing.T) {
+		t.Parallel()
+		values, _, err := New(&mockDBTX{}).openEnvironmentValues(context.Background(), "project-1", environments, sealed)
+
+		require.ErrorIs(t, err, ErrSealerNotConfigured)
+		require.ErrorIs(t, err, ErrValueNotOpened)
+		assert.Nil(t, values)
+	})
 }
 
 func TestSealValueUnit(t *testing.T) {
