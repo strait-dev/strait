@@ -53,7 +53,7 @@ func rotationAdapters() []rotationSteps {
 				t.Cleanup(fake.Close)
 				arn := fake.CreateKey()
 				oldVersion := fake.CurrentMaterial(arn)
-				keys, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{Default: arn})
+				keys, err := crypto.NewKMSKeyProvider(fake.Client(), arn)
 				require.NoError(t, err)
 				return keys,
 					func() crypto.KeyProvider { fake.Rotate(arn); return keys },

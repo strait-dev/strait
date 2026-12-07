@@ -131,6 +131,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionProjectDeleted: {
 		Description: "Project deleted.",
 	},
+	AuditActionProjectSuspended: {
+		Description: "Project suspended: it takes no new runs or writes.",
+	},
+	AuditActionProjectResumed: {
+		Description: "Project suspension lifted.",
+	},
 	AuditActionProjectSettingsUpdated: {
 		Required:    []string{"changes"},
 		Description: "Project-level settings updated (default region, key lifetime, etc.).",
@@ -149,6 +155,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionEnvironmentDeleted: {
 		Description: "Environment deleted.",
+	},
+	AuditActionEnvironmentArchived: {
+		Description: "Environment archived: its jobs are paused.",
+	},
+	AuditActionEnvironmentUnarchived: {
+		Description: "Environment restored from the archive.",
 	},
 
 	// Jobs.
@@ -296,6 +308,11 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionSecretListRead: {
 		Description: "Secret list read.",
+	},
+	AuditActionSecretUpdated: {
+		Required:    []string{"secret_key"},
+		Forbidden:   []string{"value", "encrypted_value", "plaintext"},
+		Description: "Secret value replaced. Key name only; never the value.",
 	},
 	AuditActionSecretRead: {
 		Required:    []string{"secret_id", "name"},

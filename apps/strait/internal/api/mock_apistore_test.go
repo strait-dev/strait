@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"sync"
@@ -23,6 +24,9 @@ var _ APIStore = &APIStoreMock{}
 //
 //		// make and configure a mocked APIStore
 //		mockedAPIStore := &APIStoreMock{
+//			AddOrgMemberFunc: func(ctx context.Context, org store.OrgScope, userID string) error {
+//				panic("mock out the AddOrgMember method")
+//			},
 //			AggregateCostStatsHourlyFunc: func(ctx context.Context, hour time.Time) error {
 //				panic("mock out the AggregateCostStatsHourly method")
 //			},
@@ -31,6 +35,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			ApproveDeviceCodeByUserCodeFunc: func(ctx context.Context, userCode string, apiKeyID string, rawAPIKey string, projectID string, scopes []string) error {
 //				panic("mock out the ApproveDeviceCodeByUserCode method")
+//			},
+//			ArchiveEnvironmentFunc: func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
+//				panic("mock out the ArchiveEnvironment method")
 //			},
 //			AreAllDescendantsTerminalFunc: func(ctx context.Context, parentRunID string) (bool, error) {
 //				panic("mock out the AreAllDescendantsTerminal method")
@@ -173,7 +180,7 @@ var _ APIStore = &APIStoreMock{}
 //			CreateJobGroupFunc: func(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error {
 //				panic("mock out the CreateJobGroup method")
 //			},
-//			CreateJobSecretFunc: func(ctx context.Context, secret *domain.JobSecret) error {
+//			CreateJobSecretFunc: func(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error {
 //				panic("mock out the CreateJobSecret method")
 //			},
 //			CreateLogDrainFunc: func(ctx context.Context, drain *domain.LogDrain) error {
@@ -185,14 +192,14 @@ var _ APIStore = &APIStoreMock{}
 //			CreateNotificationDeliveryFunc: func(ctx context.Context, d *domain.NotificationDelivery) error {
 //				panic("mock out the CreateNotificationDelivery method")
 //			},
-//			CreateProjectFunc: func(ctx context.Context, project *domain.Project) error {
-//				panic("mock out the CreateProject method")
-//			},
 //			CreateProjectRoleFunc: func(ctx context.Context, role *domain.ProjectRole) error {
 //				panic("mock out the CreateProjectRole method")
 //			},
 //			CreateResourcePolicyFunc: func(ctx context.Context, p *domain.ResourcePolicy) error {
 //				panic("mock out the CreateResourcePolicy method")
+//			},
+//			CreateRotatedAPIKeyFunc: func(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
+//				panic("mock out the CreateRotatedAPIKey method")
 //			},
 //			CreateRunFunc: func(ctx context.Context, run *domain.JobRun) error {
 //				panic("mock out the CreateRun method")
@@ -257,7 +264,7 @@ var _ APIStore = &APIStoreMock{}
 //			DeleteJobMemoryFunc: func(ctx context.Context, jobID string, key string) error {
 //				panic("mock out the DeleteJobMemory method")
 //			},
-//			DeleteJobSecretFunc: func(ctx context.Context, id string, projectID string) error {
+//			DeleteJobSecretFunc: func(ctx context.Context, scope store.TenantScope, id string) error {
 //				panic("mock out the DeleteJobSecret method")
 //			},
 //			DeleteLogDrainFunc: func(ctx context.Context, drainID string, projectID string) error {
@@ -395,7 +402,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetJobMemoryFunc: func(ctx context.Context, jobID string, key string) (*domain.JobMemory, error) {
 //				panic("mock out the GetJobMemory method")
 //			},
-//			GetJobSecretFunc: func(ctx context.Context, id string, projectID string) (*domain.JobSecret, error) {
+//			GetJobSecretFunc: func(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error) {
 //				panic("mock out the GetJobSecret method")
 //			},
 //			GetJobVersionByVersionIDFunc: func(ctx context.Context, versionID string) (*domain.JobVersion, error) {
@@ -416,11 +423,17 @@ var _ APIStore = &APIStoreMock{}
 //			GetProjectFunc: func(ctx context.Context, scope store.ProjectScope) (*domain.Project, error) {
 //				panic("mock out the GetProject method")
 //			},
-//			GetProjectQuotaFunc: func(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+//			GetProjectQuotaFunc: func(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
 //				panic("mock out the GetProjectQuota method")
 //			},
 //			GetProjectRoleFunc: func(ctx context.Context, id string) (*domain.ProjectRole, error) {
 //				panic("mock out the GetProjectRole method")
+//			},
+//			GetProjectSettingsFunc: func(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error) {
+//				panic("mock out the GetProjectSettings method")
+//			},
+//			GetProjectStateFunc: func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
+//				panic("mock out the GetProjectState method")
 //			},
 //			GetResolvedEnvironmentVariablesFunc: func(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error) {
 //				panic("mock out the GetResolvedEnvironmentVariables method")
@@ -554,8 +567,11 @@ var _ APIStore = &APIStoreMock{}
 //			ListJobMemoryFunc: func(ctx context.Context, jobID string) ([]domain.JobMemory, error) {
 //				panic("mock out the ListJobMemory method")
 //			},
-//			ListJobSecretsFunc: func(ctx context.Context, projectID string, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+//			ListJobSecretsFunc: func(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
 //				panic("mock out the ListJobSecrets method")
+//			},
+//			ListJobSecretsByJobFunc: func(ctx context.Context, scope store.ProjectScope, jobID string, environment string) ([]domain.JobSecret, error) {
+//				panic("mock out the ListJobSecretsByJob method")
 //			},
 //			ListJobVersionsByJobFunc: func(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error) {
 //				panic("mock out the ListJobVersionsByJob method")
@@ -589,6 +605,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			ListProjectsByOrgFunc: func(ctx context.Context, org store.OrgScope) ([]domain.Project, error) {
 //				panic("mock out the ListProjectsByOrg method")
+//			},
+//			ListResolvedEnvironmentVariableNamesFunc: func(ctx context.Context, scope store.TenantScope, id string) ([]string, error) {
+//				panic("mock out the ListResolvedEnvironmentVariableNames method")
 //			},
 //			ListResourcePoliciesFunc: func(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error) {
 //				panic("mock out the ListResourcePolicies method")
@@ -686,6 +705,9 @@ var _ APIStore = &APIStoreMock{}
 //			PromoteDeploymentVersionFunc: func(ctx context.Context, deploymentID string, projectID string, environment string, updatedBy string) (*domain.DeploymentVersion, error) {
 //				panic("mock out the PromoteDeploymentVersion method")
 //			},
+//			ProvisionProjectFunc: func(ctx context.Context, project *domain.Project, admit func(ctx context.Context) error) (bool, error) {
+//				panic("mock out the ProvisionProject method")
+//			},
 //			PurgeDLQRunFunc: func(ctx context.Context, runID string) error {
 //				panic("mock out the PurgeDLQRun method")
 //			},
@@ -697,6 +719,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			RemoveMemberRoleFunc: func(ctx context.Context, projectID string, userID string) error {
 //				panic("mock out the RemoveMemberRole method")
+//			},
+//			RemoveOrgMemberFunc: func(ctx context.Context, org store.OrgScope, userID string) error {
+//				panic("mock out the RemoveOrgMember method")
 //			},
 //			ReplayDeadLetterRunFunc: func(ctx context.Context, runID string) (*domain.JobRun, error) {
 //				panic("mock out the ReplayDeadLetterRun method")
@@ -752,6 +777,9 @@ var _ APIStore = &APIStoreMock{}
 //			SetEventTriggerSentByFunc: func(ctx context.Context, id string, sentBy string) error {
 //				panic("mock out the SetEventTriggerSentBy method")
 //			},
+//			SetProjectSuspendedFunc: func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
+//				panic("mock out the SetProjectSuspended method")
+//			},
 //			StreamAuditEventsFunc: func(ctx context.Context, projectID string, actorID string, resourceType string, from time.Time, to time.Time, fn func(*domain.AuditEvent) error) error {
 //				panic("mock out the StreamAuditEvents method")
 //			},
@@ -778,6 +806,9 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			TryAcquireIdempotencyKeyFunc: func(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error) {
 //				panic("mock out the TryAcquireIdempotencyKey method")
+//			},
+//			UnarchiveEnvironmentFunc: func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
+//				panic("mock out the UnarchiveEnvironment method")
 //			},
 //			UnmaskDLQRunFunc: func(ctx context.Context, runID string) error {
 //				panic("mock out the UnmaskDLQRun method")
@@ -809,20 +840,23 @@ var _ APIStore = &APIStoreMock{}
 //			UpdateJobGroupFunc: func(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error {
 //				panic("mock out the UpdateJobGroup method")
 //			},
+//			UpdateJobSecretValueFunc: func(ctx context.Context, scope store.TenantScope, id string, value straitcrypto.Secret) (*domain.JobSecret, error) {
+//				panic("mock out the UpdateJobSecretValue method")
+//			},
 //			UpdateLogDrainFunc: func(ctx context.Context, drainID string, projectID string, patch map[string]any) error {
 //				panic("mock out the UpdateLogDrain method")
 //			},
 //			UpdateNotificationChannelFunc: func(ctx context.Context, ch *domain.NotificationChannel) error {
 //				panic("mock out the UpdateNotificationChannel method")
 //			},
-//			UpdateProjectDefaultRegionFunc: func(ctx context.Context, projectID string, defaultRegion string) error {
+//			UpdateProjectDefaultRegionFunc: func(ctx context.Context, scope store.ProjectScope, defaultRegion string) error {
 //				panic("mock out the UpdateProjectDefaultRegion method")
-//			},
-//			UpdateProjectMaxKeyLifetimeDaysFunc: func(ctx context.Context, projectID string, days int) error {
-//				panic("mock out the UpdateProjectMaxKeyLifetimeDays method")
 //			},
 //			UpdateProjectRoleFunc: func(ctx context.Context, role *domain.ProjectRole) error {
 //				panic("mock out the UpdateProjectRole method")
+//			},
+//			UpdateProjectSettingsFunc: func(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error {
+//				panic("mock out the UpdateProjectSettings method")
 //			},
 //			UpdateRunDebugModeFunc: func(ctx context.Context, runID string, debugMode bool) error {
 //				panic("mock out the UpdateRunDebugMode method")
@@ -882,6 +916,9 @@ var _ APIStore = &APIStoreMock{}
 //
 //	}
 type APIStoreMock struct {
+	// AddOrgMemberFunc mocks the AddOrgMember method.
+	AddOrgMemberFunc func(ctx context.Context, org store.OrgScope, userID string) error
+
 	// AggregateCostStatsHourlyFunc mocks the AggregateCostStatsHourly method.
 	AggregateCostStatsHourlyFunc func(ctx context.Context, hour time.Time) error
 
@@ -890,6 +927,9 @@ type APIStoreMock struct {
 
 	// ApproveDeviceCodeByUserCodeFunc mocks the ApproveDeviceCodeByUserCode method.
 	ApproveDeviceCodeByUserCodeFunc func(ctx context.Context, userCode string, apiKeyID string, rawAPIKey string, projectID string, scopes []string) error
+
+	// ArchiveEnvironmentFunc mocks the ArchiveEnvironment method.
+	ArchiveEnvironmentFunc func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
 
 	// AreAllDescendantsTerminalFunc mocks the AreAllDescendantsTerminal method.
 	AreAllDescendantsTerminalFunc func(ctx context.Context, parentRunID string) (bool, error)
@@ -1033,7 +1073,7 @@ type APIStoreMock struct {
 	CreateJobGroupFunc func(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
 
 	// CreateJobSecretFunc mocks the CreateJobSecret method.
-	CreateJobSecretFunc func(ctx context.Context, secret *domain.JobSecret) error
+	CreateJobSecretFunc func(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error
 
 	// CreateLogDrainFunc mocks the CreateLogDrain method.
 	CreateLogDrainFunc func(ctx context.Context, drain *domain.LogDrain) error
@@ -1043,9 +1083,6 @@ type APIStoreMock struct {
 
 	// CreateNotificationDeliveryFunc mocks the CreateNotificationDelivery method.
 	CreateNotificationDeliveryFunc func(ctx context.Context, d *domain.NotificationDelivery) error
-
-	// CreateProjectFunc mocks the CreateProject method.
-	CreateProjectFunc func(ctx context.Context, project *domain.Project) error
 
 	// CreateProjectRoleFunc mocks the CreateProjectRole method.
 	CreateProjectRoleFunc func(ctx context.Context, role *domain.ProjectRole) error
@@ -1117,7 +1154,7 @@ type APIStoreMock struct {
 	DeleteJobMemoryFunc func(ctx context.Context, jobID string, key string) error
 
 	// DeleteJobSecretFunc mocks the DeleteJobSecret method.
-	DeleteJobSecretFunc func(ctx context.Context, id string, projectID string) error
+	DeleteJobSecretFunc func(ctx context.Context, scope store.TenantScope, id string) error
 
 	// DeleteLogDrainFunc mocks the DeleteLogDrain method.
 	DeleteLogDrainFunc func(ctx context.Context, drainID string, projectID string) error
@@ -1255,7 +1292,7 @@ type APIStoreMock struct {
 	GetJobMemoryFunc func(ctx context.Context, jobID string, key string) (*domain.JobMemory, error)
 
 	// GetJobSecretFunc mocks the GetJobSecret method.
-	GetJobSecretFunc func(ctx context.Context, id string, projectID string) (*domain.JobSecret, error)
+	GetJobSecretFunc func(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error)
 
 	// GetJobVersionByVersionIDFunc mocks the GetJobVersionByVersionID method.
 	GetJobVersionByVersionIDFunc func(ctx context.Context, versionID string) (*domain.JobVersion, error)
@@ -1276,10 +1313,16 @@ type APIStoreMock struct {
 	GetProjectFunc func(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
 
 	// GetProjectQuotaFunc mocks the GetProjectQuota method.
-	GetProjectQuotaFunc func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	GetProjectQuotaFunc func(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 
 	// GetProjectRoleFunc mocks the GetProjectRole method.
 	GetProjectRoleFunc func(ctx context.Context, id string) (*domain.ProjectRole, error)
+
+	// GetProjectSettingsFunc mocks the GetProjectSettings method.
+	GetProjectSettingsFunc func(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
+
+	// GetProjectStateFunc mocks the GetProjectState method.
+	GetProjectStateFunc func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error)
 
 	// GetResolvedEnvironmentVariablesFunc mocks the GetResolvedEnvironmentVariables method.
 	GetResolvedEnvironmentVariablesFunc func(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error)
@@ -1414,7 +1457,10 @@ type APIStoreMock struct {
 	ListJobMemoryFunc func(ctx context.Context, jobID string) ([]domain.JobMemory, error)
 
 	// ListJobSecretsFunc mocks the ListJobSecrets method.
-	ListJobSecretsFunc func(ctx context.Context, projectID string, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	ListJobSecretsFunc func(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+
+	// ListJobSecretsByJobFunc mocks the ListJobSecretsByJob method.
+	ListJobSecretsByJobFunc func(ctx context.Context, scope store.ProjectScope, jobID string, environment string) ([]domain.JobSecret, error)
 
 	// ListJobVersionsByJobFunc mocks the ListJobVersionsByJob method.
 	ListJobVersionsByJobFunc func(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
@@ -1448,6 +1494,9 @@ type APIStoreMock struct {
 
 	// ListProjectsByOrgFunc mocks the ListProjectsByOrg method.
 	ListProjectsByOrgFunc func(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
+
+	// ListResolvedEnvironmentVariableNamesFunc mocks the ListResolvedEnvironmentVariableNames method.
+	ListResolvedEnvironmentVariableNamesFunc func(ctx context.Context, scope store.TenantScope, id string) ([]string, error)
 
 	// ListResourcePoliciesFunc mocks the ListResourcePolicies method.
 	ListResourcePoliciesFunc func(ctx context.Context, projectID string, resourceType string, resourceID string, limit int, cursor *time.Time) ([]domain.ResourcePolicy, error)
@@ -1545,6 +1594,9 @@ type APIStoreMock struct {
 	// PromoteDeploymentVersionFunc mocks the PromoteDeploymentVersion method.
 	PromoteDeploymentVersionFunc func(ctx context.Context, deploymentID string, projectID string, environment string, updatedBy string) (*domain.DeploymentVersion, error)
 
+	// ProvisionProjectFunc mocks the ProvisionProject method.
+	ProvisionProjectFunc func(ctx context.Context, project *domain.Project, admit func(ctx context.Context) error) (bool, error)
+
 	// PurgeDLQRunFunc mocks the PurgeDLQRun method.
 	PurgeDLQRunFunc func(ctx context.Context, runID string) error
 
@@ -1556,6 +1608,9 @@ type APIStoreMock struct {
 
 	// RemoveMemberRoleFunc mocks the RemoveMemberRole method.
 	RemoveMemberRoleFunc func(ctx context.Context, projectID string, userID string) error
+
+	// RemoveOrgMemberFunc mocks the RemoveOrgMember method.
+	RemoveOrgMemberFunc func(ctx context.Context, org store.OrgScope, userID string) error
 
 	// ReplayDeadLetterRunFunc mocks the ReplayDeadLetterRun method.
 	ReplayDeadLetterRunFunc func(ctx context.Context, runID string) (*domain.JobRun, error)
@@ -1611,6 +1666,9 @@ type APIStoreMock struct {
 	// SetEventTriggerSentByFunc mocks the SetEventTriggerSentBy method.
 	SetEventTriggerSentByFunc func(ctx context.Context, id string, sentBy string) error
 
+	// SetProjectSuspendedFunc mocks the SetProjectSuspended method.
+	SetProjectSuspendedFunc func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error)
+
 	// StreamAuditEventsFunc mocks the StreamAuditEvents method.
 	StreamAuditEventsFunc func(ctx context.Context, projectID string, actorID string, resourceType string, from time.Time, to time.Time, fn func(*domain.AuditEvent) error) error
 
@@ -1637,6 +1695,9 @@ type APIStoreMock struct {
 
 	// TryAcquireIdempotencyKeyFunc mocks the TryAcquireIdempotencyKey method.
 	TryAcquireIdempotencyKeyFunc func(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) (string, int, http.Header, []byte, error)
+
+	// UnarchiveEnvironmentFunc mocks the UnarchiveEnvironment method.
+	UnarchiveEnvironmentFunc func(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
 
 	// UnmaskDLQRunFunc mocks the UnmaskDLQRun method.
 	UnmaskDLQRunFunc func(ctx context.Context, runID string) error
@@ -1668,6 +1729,9 @@ type APIStoreMock struct {
 	// UpdateJobGroupFunc mocks the UpdateJobGroup method.
 	UpdateJobGroupFunc func(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
 
+	// UpdateJobSecretValueFunc mocks the UpdateJobSecretValue method.
+	UpdateJobSecretValueFunc func(ctx context.Context, scope store.TenantScope, id string, value straitcrypto.Secret) (*domain.JobSecret, error)
+
 	// UpdateLogDrainFunc mocks the UpdateLogDrain method.
 	UpdateLogDrainFunc func(ctx context.Context, drainID string, projectID string, patch map[string]any) error
 
@@ -1675,13 +1739,13 @@ type APIStoreMock struct {
 	UpdateNotificationChannelFunc func(ctx context.Context, ch *domain.NotificationChannel) error
 
 	// UpdateProjectDefaultRegionFunc mocks the UpdateProjectDefaultRegion method.
-	UpdateProjectDefaultRegionFunc func(ctx context.Context, projectID string, defaultRegion string) error
-
-	// UpdateProjectMaxKeyLifetimeDaysFunc mocks the UpdateProjectMaxKeyLifetimeDays method.
-	UpdateProjectMaxKeyLifetimeDaysFunc func(ctx context.Context, projectID string, days int) error
+	UpdateProjectDefaultRegionFunc func(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
 
 	// UpdateProjectRoleFunc mocks the UpdateProjectRole method.
 	UpdateProjectRoleFunc func(ctx context.Context, role *domain.ProjectRole) error
+
+	// UpdateProjectSettingsFunc mocks the UpdateProjectSettings method.
+	UpdateProjectSettingsFunc func(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error
 
 	// UpdateRunDebugModeFunc mocks the UpdateRunDebugMode method.
 	UpdateRunDebugModeFunc func(ctx context.Context, runID string, debugMode bool) error
@@ -1736,6 +1800,15 @@ type APIStoreMock struct {
 
 	// calls tracks calls to the methods.
 	calls struct {
+		// AddOrgMember holds details about calls to the AddOrgMember method.
+		AddOrgMember []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Org is the org argument value.
+			Org store.OrgScope
+			// UserID is the userID argument value.
+			UserID string
+		}
 		// AggregateCostStatsHourly holds details about calls to the AggregateCostStatsHourly method.
 		AggregateCostStatsHourly []struct {
 			// Ctx is the ctx argument value.
@@ -1772,6 +1845,15 @@ type APIStoreMock struct {
 			ProjectID string
 			// Scopes is the scopes argument value.
 			Scopes []string
+		}
+		// ArchiveEnvironment holds details about calls to the ArchiveEnvironment method.
+		ArchiveEnvironment []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// ID is the id argument value.
+			ID string
 		}
 		// AreAllDescendantsTerminal holds details about calls to the AreAllDescendantsTerminal method.
 		AreAllDescendantsTerminal []struct {
@@ -2178,6 +2260,8 @@ type APIStoreMock struct {
 		CreateJobSecret []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// Secret is the secret argument value.
 			Secret *domain.JobSecret
 		}
@@ -2201,13 +2285,6 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// D is the d argument value.
 			D *domain.NotificationDelivery
-		}
-		// CreateProject holds details about calls to the CreateProject method.
-		CreateProject []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Project is the project argument value.
-			Project *domain.Project
 		}
 		// CreateProjectRole holds details about calls to the CreateProjectRole method.
 		CreateProjectRole []struct {
@@ -2396,10 +2473,10 @@ type APIStoreMock struct {
 		DeleteJobSecret []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// ID is the id argument value.
 			ID string
-			// ProjectID is the projectID argument value.
-			ProjectID string
 		}
 		// DeleteLogDrain holds details about calls to the DeleteLogDrain method.
 		DeleteLogDrain []struct {
@@ -2790,10 +2867,10 @@ type APIStoreMock struct {
 		GetJobSecret []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// ID is the id argument value.
 			ID string
-			// ProjectID is the projectID argument value.
-			ProjectID string
 		}
 		// GetJobVersionByVersionID holds details about calls to the GetJobVersionByVersionID method.
 		GetJobVersionByVersionID []struct {
@@ -2849,8 +2926,8 @@ type APIStoreMock struct {
 		GetProjectQuota []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// ProjectID is the projectID argument value.
-			ProjectID string
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 		}
 		// GetProjectRole holds details about calls to the GetProjectRole method.
 		GetProjectRole []struct {
@@ -2858,6 +2935,20 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// ID is the id argument value.
 			ID string
+		}
+		// GetProjectSettings holds details about calls to the GetProjectSettings method.
+		GetProjectSettings []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+		}
+		// GetProjectState holds details about calls to the GetProjectState method.
+		GetProjectState []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 		}
 		// GetResolvedEnvironmentVariables holds details about calls to the GetResolvedEnvironmentVariables method.
 		GetResolvedEnvironmentVariables []struct {
@@ -3301,8 +3392,8 @@ type APIStoreMock struct {
 		ListJobSecrets []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// ProjectID is the projectID argument value.
-			ProjectID string
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// JobID is the jobID argument value.
 			JobID string
 			// Environment is the environment argument value.
@@ -3311,6 +3402,17 @@ type APIStoreMock struct {
 			Limit int
 			// Cursor is the cursor argument value.
 			Cursor *time.Time
+		}
+		// ListJobSecretsByJob holds details about calls to the ListJobSecretsByJob method.
+		ListJobSecretsByJob []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// JobID is the jobID argument value.
+			JobID string
+			// Environment is the environment argument value.
+			Environment string
 		}
 		// ListJobVersionsByJob holds details about calls to the ListJobVersionsByJob method.
 		ListJobVersionsByJob []struct {
@@ -3426,6 +3528,15 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Org is the org argument value.
 			Org store.OrgScope
+		}
+		// ListResolvedEnvironmentVariableNames holds details about calls to the ListResolvedEnvironmentVariableNames method.
+		ListResolvedEnvironmentVariableNames []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// ID is the id argument value.
+			ID string
 		}
 		// ListResourcePolicies holds details about calls to the ListResourcePolicies method.
 		ListResourcePolicies []struct {
@@ -3801,6 +3912,15 @@ type APIStoreMock struct {
 			// UpdatedBy is the updatedBy argument value.
 			UpdatedBy string
 		}
+		// ProvisionProject holds details about calls to the ProvisionProject method.
+		ProvisionProject []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Project is the project argument value.
+			Project *domain.Project
+			// Admit is the admit argument value.
+			Admit func(ctx context.Context) error
+		}
 		// PurgeDLQRun holds details about calls to the PurgeDLQRun method.
 		PurgeDLQRun []struct {
 			// Ctx is the ctx argument value.
@@ -3832,6 +3952,15 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
 			ProjectID string
+			// UserID is the userID argument value.
+			UserID string
+		}
+		// RemoveOrgMember holds details about calls to the RemoveOrgMember method.
+		RemoveOrgMember []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Org is the org argument value.
+			Org store.OrgScope
 			// UserID is the userID argument value.
 			UserID string
 		}
@@ -3989,6 +4118,15 @@ type APIStoreMock struct {
 			// SentBy is the sentBy argument value.
 			SentBy string
 		}
+		// SetProjectSuspended holds details about calls to the SetProjectSuspended method.
+		SetProjectSuspended []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Suspended is the suspended argument value.
+			Suspended bool
+		}
 		// StreamAuditEvents holds details about calls to the StreamAuditEvents method.
 		StreamAuditEvents []struct {
 			// Ctx is the ctx argument value.
@@ -4077,6 +4215,15 @@ type APIStoreMock struct {
 			Key string
 			// TTL is the ttl argument value.
 			TTL time.Duration
+		}
+		// UnarchiveEnvironment holds details about calls to the UnarchiveEnvironment method.
+		UnarchiveEnvironment []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// ID is the id argument value.
+			ID string
 		}
 		// UnmaskDLQRun holds details about calls to the UnmaskDLQRun method.
 		UnmaskDLQRun []struct {
@@ -4184,6 +4331,17 @@ type APIStoreMock struct {
 			// Group is the group argument value.
 			Group *domain.JobGroup
 		}
+		// UpdateJobSecretValue holds details about calls to the UpdateJobSecretValue method.
+		UpdateJobSecretValue []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// ID is the id argument value.
+			ID string
+			// Value is the value argument value.
+			Value straitcrypto.Secret
+		}
 		// UpdateLogDrain holds details about calls to the UpdateLogDrain method.
 		UpdateLogDrain []struct {
 			// Ctx is the ctx argument value.
@@ -4206,19 +4364,10 @@ type APIStoreMock struct {
 		UpdateProjectDefaultRegion []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// ProjectID is the projectID argument value.
-			ProjectID string
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 			// DefaultRegion is the defaultRegion argument value.
 			DefaultRegion string
-		}
-		// UpdateProjectMaxKeyLifetimeDays holds details about calls to the UpdateProjectMaxKeyLifetimeDays method.
-		UpdateProjectMaxKeyLifetimeDays []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// ProjectID is the projectID argument value.
-			ProjectID string
-			// Days is the days argument value.
-			Days int
 		}
 		// UpdateProjectRole holds details about calls to the UpdateProjectRole method.
 		UpdateProjectRole []struct {
@@ -4226,6 +4375,15 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Role is the role argument value.
 			Role *domain.ProjectRole
+		}
+		// UpdateProjectSettings holds details about calls to the UpdateProjectSettings method.
+		UpdateProjectSettings []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Patch is the patch argument value.
+			Patch domain.ProjectSettingsPatch
 		}
 		// UpdateRunDebugMode holds details about calls to the UpdateRunDebugMode method.
 		UpdateRunDebugMode []struct {
@@ -4381,9 +4539,11 @@ type APIStoreMock struct {
 			ProjectID string
 		}
 	}
+	lockAddOrgMember                                sync.RWMutex
 	lockAggregateCostStatsHourly                    sync.RWMutex
 	lockApproveDeviceCode                           sync.RWMutex
 	lockApproveDeviceCodeByUserCode                 sync.RWMutex
+	lockArchiveEnvironment                          sync.RWMutex
 	lockAreAllDescendantsTerminal                   sync.RWMutex
 	lockAreJobDependenciesSatisfied                 sync.RWMutex
 	lockAssignMemberRole                            sync.RWMutex
@@ -4435,7 +4595,6 @@ type APIStoreMock struct {
 	lockCreateLogDrain                              sync.RWMutex
 	lockCreateNotificationChannel                   sync.RWMutex
 	lockCreateNotificationDelivery                  sync.RWMutex
-	lockCreateProject                               sync.RWMutex
 	lockCreateProjectRole                           sync.RWMutex
 	lockCreateResourcePolicy                        sync.RWMutex
 	lockCreateRun                                   sync.RWMutex
@@ -4514,6 +4673,8 @@ type APIStoreMock struct {
 	lockGetProject                                  sync.RWMutex
 	lockGetProjectQuota                             sync.RWMutex
 	lockGetProjectRole                              sync.RWMutex
+	lockGetProjectSettings                          sync.RWMutex
+	lockGetProjectState                             sync.RWMutex
 	lockGetResolvedEnvironmentVariables             sync.RWMutex
 	lockGetResourcePolicies                         sync.RWMutex
 	lockGetRun                                      sync.RWMutex
@@ -4559,6 +4720,7 @@ type APIStoreMock struct {
 	lockListJobGroups                               sync.RWMutex
 	lockListJobMemory                               sync.RWMutex
 	lockListJobSecrets                              sync.RWMutex
+	lockListJobSecretsByJob                         sync.RWMutex
 	lockListJobVersionsByJob                        sync.RWMutex
 	lockListJobs                                    sync.RWMutex
 	lockListJobsByGroup                             sync.RWMutex
@@ -4570,6 +4732,7 @@ type APIStoreMock struct {
 	lockListProjectMembers                          sync.RWMutex
 	lockListProjectRoles                            sync.RWMutex
 	lockListProjectsByOrg                           sync.RWMutex
+	lockListResolvedEnvironmentVariableNames        sync.RWMutex
 	lockListResourcePolicies                        sync.RWMutex
 	lockListRunCheckpoints                          sync.RWMutex
 	lockListRunLineage                              sync.RWMutex
@@ -4602,10 +4765,12 @@ type APIStoreMock struct {
 	lockPauseJob                                    sync.RWMutex
 	lockPauseJobsByGroup                            sync.RWMutex
 	lockPromoteDeploymentVersion                    sync.RWMutex
+	lockProvisionProject                            sync.RWMutex
 	lockPurgeDLQRun                                 sync.RWMutex
 	lockQueueStats                                  sync.RWMutex
 	lockReceiveEventAndRequeueRun                   sync.RWMutex
 	lockRemoveMemberRole                            sync.RWMutex
+	lockRemoveOrgMember                             sync.RWMutex
 	lockReplayDeadLetterRun                         sync.RWMutex
 	lockReplayDeadLetterRunWithAudit                sync.RWMutex
 	lockReplayWebhookDelivery                       sync.RWMutex
@@ -4624,6 +4789,7 @@ type APIStoreMock struct {
 	lockSetAuditExportRowCap                        sync.RWMutex
 	lockSetAuditRetentionDays                       sync.RWMutex
 	lockSetEventTriggerSentBy                       sync.RWMutex
+	lockSetProjectSuspended                         sync.RWMutex
 	lockStreamAuditEvents                           sync.RWMutex
 	lockStreamJobs                                  sync.RWMutex
 	lockStreamRuns                                  sync.RWMutex
@@ -4633,6 +4799,7 @@ type APIStoreMock struct {
 	lockSumRunCostMicrousd                          sync.RWMutex
 	lockTouchAPIKeyLastUsed                         sync.RWMutex
 	lockTryAcquireIdempotencyKey                    sync.RWMutex
+	lockUnarchiveEnvironment                        sync.RWMutex
 	lockUnmaskDLQRun                                sync.RWMutex
 	lockUpdateCanaryDeploymentTraffic               sync.RWMutex
 	lockUpdateEnvironment                           sync.RWMutex
@@ -4643,11 +4810,12 @@ type APIStoreMock struct {
 	lockUpdateJob                                   sync.RWMutex
 	lockUpdateJobEndpoint                           sync.RWMutex
 	lockUpdateJobGroup                              sync.RWMutex
+	lockUpdateJobSecretValue                        sync.RWMutex
 	lockUpdateLogDrain                              sync.RWMutex
 	lockUpdateNotificationChannel                   sync.RWMutex
 	lockUpdateProjectDefaultRegion                  sync.RWMutex
-	lockUpdateProjectMaxKeyLifetimeDays             sync.RWMutex
 	lockUpdateProjectRole                           sync.RWMutex
+	lockUpdateProjectSettings                       sync.RWMutex
 	lockUpdateRunDebugMode                          sync.RWMutex
 	lockUpdateRunMetadata                           sync.RWMutex
 	lockUpdateRunStatus                             sync.RWMutex
@@ -4665,6 +4833,49 @@ type APIStoreMock struct {
 	lockUserHasProjectAccess                        sync.RWMutex
 	lockVerifyAuditChain                            sync.RWMutex
 	lockVerifyAuditChainIncremental                 sync.RWMutex
+}
+
+// AddOrgMember calls AddOrgMemberFunc.
+func (mock *APIStoreMock) AddOrgMember(ctx context.Context, org store.OrgScope, userID string) error {
+	callInfo := struct {
+		Ctx    context.Context
+		Org    store.OrgScope
+		UserID string
+	}{
+		Ctx:    ctx,
+		Org:    org,
+		UserID: userID,
+	}
+	mock.lockAddOrgMember.Lock()
+	mock.calls.AddOrgMember = append(mock.calls.AddOrgMember, callInfo)
+	mock.lockAddOrgMember.Unlock()
+	if mock.AddOrgMemberFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.AddOrgMemberFunc(ctx, org, userID)
+}
+
+// AddOrgMemberCalls gets all the calls that were made to AddOrgMember.
+// Check the length with:
+//
+//	len(mockedAPIStore.AddOrgMemberCalls())
+func (mock *APIStoreMock) AddOrgMemberCalls() []struct {
+	Ctx    context.Context
+	Org    store.OrgScope
+	UserID string
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Org    store.OrgScope
+		UserID string
+	}
+	mock.lockAddOrgMember.RLock()
+	calls = mock.calls.AddOrgMember
+	mock.lockAddOrgMember.RUnlock()
+	return calls
 }
 
 // AggregateCostStatsHourly calls AggregateCostStatsHourlyFunc.
@@ -4813,6 +5024,50 @@ func (mock *APIStoreMock) ApproveDeviceCodeByUserCodeCalls() []struct {
 	mock.lockApproveDeviceCodeByUserCode.RLock()
 	calls = mock.calls.ApproveDeviceCodeByUserCode
 	mock.lockApproveDeviceCodeByUserCode.RUnlock()
+	return calls
+}
+
+// ArchiveEnvironment calls ArchiveEnvironmentFunc.
+func (mock *APIStoreMock) ArchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
+	}
+	mock.lockArchiveEnvironment.Lock()
+	mock.calls.ArchiveEnvironment = append(mock.calls.ArchiveEnvironment, callInfo)
+	mock.lockArchiveEnvironment.Unlock()
+	if mock.ArchiveEnvironmentFunc == nil {
+		var (
+			environmentOut *domain.Environment
+			errOut         error
+		)
+		return environmentOut, errOut
+	}
+	return mock.ArchiveEnvironmentFunc(ctx, scope, id)
+}
+
+// ArchiveEnvironmentCalls gets all the calls that were made to ArchiveEnvironment.
+// Check the length with:
+//
+//	len(mockedAPIStore.ArchiveEnvironmentCalls())
+func (mock *APIStoreMock) ArchiveEnvironmentCalls() []struct {
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+	}
+	mock.lockArchiveEnvironment.RLock()
+	calls = mock.calls.ArchiveEnvironment
+	mock.lockArchiveEnvironment.RUnlock()
 	return calls
 }
 
@@ -6824,12 +7079,14 @@ func (mock *APIStoreMock) CreateJobGroupCalls() []struct {
 }
 
 // CreateJobSecret calls CreateJobSecretFunc.
-func (mock *APIStoreMock) CreateJobSecret(ctx context.Context, secret *domain.JobSecret) error {
+func (mock *APIStoreMock) CreateJobSecret(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error {
 	callInfo := struct {
 		Ctx    context.Context
+		Scope  store.TenantScope
 		Secret *domain.JobSecret
 	}{
 		Ctx:    ctx,
+		Scope:  scope,
 		Secret: secret,
 	}
 	mock.lockCreateJobSecret.Lock()
@@ -6841,7 +7098,7 @@ func (mock *APIStoreMock) CreateJobSecret(ctx context.Context, secret *domain.Jo
 		)
 		return errOut
 	}
-	return mock.CreateJobSecretFunc(ctx, secret)
+	return mock.CreateJobSecretFunc(ctx, scope, secret)
 }
 
 // CreateJobSecretCalls gets all the calls that were made to CreateJobSecret.
@@ -6850,10 +7107,12 @@ func (mock *APIStoreMock) CreateJobSecret(ctx context.Context, secret *domain.Jo
 //	len(mockedAPIStore.CreateJobSecretCalls())
 func (mock *APIStoreMock) CreateJobSecretCalls() []struct {
 	Ctx    context.Context
+	Scope  store.TenantScope
 	Secret *domain.JobSecret
 } {
 	var calls []struct {
 		Ctx    context.Context
+		Scope  store.TenantScope
 		Secret *domain.JobSecret
 	}
 	mock.lockCreateJobSecret.RLock()
@@ -6976,45 +7235,6 @@ func (mock *APIStoreMock) CreateNotificationDeliveryCalls() []struct {
 	mock.lockCreateNotificationDelivery.RLock()
 	calls = mock.calls.CreateNotificationDelivery
 	mock.lockCreateNotificationDelivery.RUnlock()
-	return calls
-}
-
-// CreateProject calls CreateProjectFunc.
-func (mock *APIStoreMock) CreateProject(ctx context.Context, project *domain.Project) error {
-	callInfo := struct {
-		Ctx     context.Context
-		Project *domain.Project
-	}{
-		Ctx:     ctx,
-		Project: project,
-	}
-	mock.lockCreateProject.Lock()
-	mock.calls.CreateProject = append(mock.calls.CreateProject, callInfo)
-	mock.lockCreateProject.Unlock()
-	if mock.CreateProjectFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.CreateProjectFunc(ctx, project)
-}
-
-// CreateProjectCalls gets all the calls that were made to CreateProject.
-// Check the length with:
-//
-//	len(mockedAPIStore.CreateProjectCalls())
-func (mock *APIStoreMock) CreateProjectCalls() []struct {
-	Ctx     context.Context
-	Project *domain.Project
-} {
-	var calls []struct {
-		Ctx     context.Context
-		Project *domain.Project
-	}
-	mock.lockCreateProject.RLock()
-	calls = mock.calls.CreateProject
-	mock.lockCreateProject.RUnlock()
 	return calls
 }
 
@@ -7962,15 +8182,15 @@ func (mock *APIStoreMock) DeleteJobMemoryCalls() []struct {
 }
 
 // DeleteJobSecret calls DeleteJobSecretFunc.
-func (mock *APIStoreMock) DeleteJobSecret(ctx context.Context, id string, projectID string) error {
+func (mock *APIStoreMock) DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error {
 	callInfo := struct {
-		Ctx       context.Context
-		ID        string
-		ProjectID string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}{
-		Ctx:       ctx,
-		ID:        id,
-		ProjectID: projectID,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockDeleteJobSecret.Lock()
 	mock.calls.DeleteJobSecret = append(mock.calls.DeleteJobSecret, callInfo)
@@ -7981,7 +8201,7 @@ func (mock *APIStoreMock) DeleteJobSecret(ctx context.Context, id string, projec
 		)
 		return errOut
 	}
-	return mock.DeleteJobSecretFunc(ctx, id, projectID)
+	return mock.DeleteJobSecretFunc(ctx, scope, id)
 }
 
 // DeleteJobSecretCalls gets all the calls that were made to DeleteJobSecret.
@@ -7989,14 +8209,14 @@ func (mock *APIStoreMock) DeleteJobSecret(ctx context.Context, id string, projec
 //
 //	len(mockedAPIStore.DeleteJobSecretCalls())
 func (mock *APIStoreMock) DeleteJobSecretCalls() []struct {
-	Ctx       context.Context
-	ID        string
-	ProjectID string
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx       context.Context
-		ID        string
-		ProjectID string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}
 	mock.lockDeleteJobSecret.RLock()
 	calls = mock.calls.DeleteJobSecret
@@ -9939,15 +10159,15 @@ func (mock *APIStoreMock) GetJobMemoryCalls() []struct {
 }
 
 // GetJobSecret calls GetJobSecretFunc.
-func (mock *APIStoreMock) GetJobSecret(ctx context.Context, id string, projectID string) (*domain.JobSecret, error) {
+func (mock *APIStoreMock) GetJobSecret(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error) {
 	callInfo := struct {
-		Ctx       context.Context
-		ID        string
-		ProjectID string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}{
-		Ctx:       ctx,
-		ID:        id,
-		ProjectID: projectID,
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
 	}
 	mock.lockGetJobSecret.Lock()
 	mock.calls.GetJobSecret = append(mock.calls.GetJobSecret, callInfo)
@@ -9959,7 +10179,7 @@ func (mock *APIStoreMock) GetJobSecret(ctx context.Context, id string, projectID
 		)
 		return jobSecretOut, errOut
 	}
-	return mock.GetJobSecretFunc(ctx, id, projectID)
+	return mock.GetJobSecretFunc(ctx, scope, id)
 }
 
 // GetJobSecretCalls gets all the calls that were made to GetJobSecret.
@@ -9967,14 +10187,14 @@ func (mock *APIStoreMock) GetJobSecret(ctx context.Context, id string, projectID
 //
 //	len(mockedAPIStore.GetJobSecretCalls())
 func (mock *APIStoreMock) GetJobSecretCalls() []struct {
-	Ctx       context.Context
-	ID        string
-	ProjectID string
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
 } {
 	var calls []struct {
-		Ctx       context.Context
-		ID        string
-		ProjectID string
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
 	}
 	mock.lockGetJobSecret.RLock()
 	calls = mock.calls.GetJobSecret
@@ -10239,13 +10459,13 @@ func (mock *APIStoreMock) GetProjectCalls() []struct {
 }
 
 // GetProjectQuota calls GetProjectQuotaFunc.
-func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
 	callInfo := struct {
-		Ctx       context.Context
-		ProjectID string
+		Ctx   context.Context
+		Scope store.ProjectScope
 	}{
-		Ctx:       ctx,
-		ProjectID: projectID,
+		Ctx:   ctx,
+		Scope: scope,
 	}
 	mock.lockGetProjectQuota.Lock()
 	mock.calls.GetProjectQuota = append(mock.calls.GetProjectQuota, callInfo)
@@ -10257,7 +10477,7 @@ func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, projectID string)
 		)
 		return projectQuotaOut, errOut
 	}
-	return mock.GetProjectQuotaFunc(ctx, projectID)
+	return mock.GetProjectQuotaFunc(ctx, scope)
 }
 
 // GetProjectQuotaCalls gets all the calls that were made to GetProjectQuota.
@@ -10265,12 +10485,12 @@ func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, projectID string)
 //
 //	len(mockedAPIStore.GetProjectQuotaCalls())
 func (mock *APIStoreMock) GetProjectQuotaCalls() []struct {
-	Ctx       context.Context
-	ProjectID string
+	Ctx   context.Context
+	Scope store.ProjectScope
 } {
 	var calls []struct {
-		Ctx       context.Context
-		ProjectID string
+		Ctx   context.Context
+		Scope store.ProjectScope
 	}
 	mock.lockGetProjectQuota.RLock()
 	calls = mock.calls.GetProjectQuota
@@ -10315,6 +10535,86 @@ func (mock *APIStoreMock) GetProjectRoleCalls() []struct {
 	mock.lockGetProjectRole.RLock()
 	calls = mock.calls.GetProjectRole
 	mock.lockGetProjectRole.RUnlock()
+	return calls
+}
+
+// GetProjectSettings calls GetProjectSettingsFunc.
+func (mock *APIStoreMock) GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+	}
+	mock.lockGetProjectSettings.Lock()
+	mock.calls.GetProjectSettings = append(mock.calls.GetProjectSettings, callInfo)
+	mock.lockGetProjectSettings.Unlock()
+	if mock.GetProjectSettingsFunc == nil {
+		var (
+			projectSettingsOut domain.ProjectSettings
+			errOut             error
+		)
+		return projectSettingsOut, errOut
+	}
+	return mock.GetProjectSettingsFunc(ctx, scope)
+}
+
+// GetProjectSettingsCalls gets all the calls that were made to GetProjectSettings.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetProjectSettingsCalls())
+func (mock *APIStoreMock) GetProjectSettingsCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}
+	mock.lockGetProjectSettings.RLock()
+	calls = mock.calls.GetProjectSettings
+	mock.lockGetProjectSettings.RUnlock()
+	return calls
+}
+
+// GetProjectState calls GetProjectStateFunc.
+func (mock *APIStoreMock) GetProjectState(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+	}
+	mock.lockGetProjectState.Lock()
+	mock.calls.GetProjectState = append(mock.calls.GetProjectState, callInfo)
+	mock.lockGetProjectState.Unlock()
+	if mock.GetProjectStateFunc == nil {
+		var (
+			projectStateOut store.ProjectState
+			errOut          error
+		)
+		return projectStateOut, errOut
+	}
+	return mock.GetProjectStateFunc(ctx, scope)
+}
+
+// GetProjectStateCalls gets all the calls that were made to GetProjectState.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetProjectStateCalls())
+func (mock *APIStoreMock) GetProjectStateCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}
+	mock.lockGetProjectState.RLock()
+	calls = mock.calls.GetProjectState
+	mock.lockGetProjectState.RUnlock()
 	return calls
 }
 
@@ -10556,10 +10856,10 @@ func (mock *APIStoreMock) GetRunStatus(ctx context.Context, id string) (domain.R
 	mock.lockGetRunStatus.Unlock()
 	if mock.GetRunStatusFunc == nil {
 		var (
-			runStatusOut domain.RunStateName
-			errOut       error
+			runStateNameOut domain.RunStateName
+			errOut          error
 		)
-		return runStatusOut, errOut
+		return runStateNameOut, errOut
 	}
 	return mock.GetRunStatusFunc(ctx, id)
 }
@@ -12341,17 +12641,17 @@ func (mock *APIStoreMock) ListJobMemoryCalls() []struct {
 }
 
 // ListJobSecrets calls ListJobSecretsFunc.
-func (mock *APIStoreMock) ListJobSecrets(ctx context.Context, projectID string, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+func (mock *APIStoreMock) ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID string, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
 	callInfo := struct {
 		Ctx         context.Context
-		ProjectID   string
+		Scope       store.TenantScope
 		JobID       string
 		Environment string
 		Limit       int
 		Cursor      *time.Time
 	}{
 		Ctx:         ctx,
-		ProjectID:   projectID,
+		Scope:       scope,
 		JobID:       jobID,
 		Environment: environment,
 		Limit:       limit,
@@ -12367,7 +12667,7 @@ func (mock *APIStoreMock) ListJobSecrets(ctx context.Context, projectID string, 
 		)
 		return jobSecretsOut, errOut
 	}
-	return mock.ListJobSecretsFunc(ctx, projectID, jobID, environment, limit, cursor)
+	return mock.ListJobSecretsFunc(ctx, scope, jobID, environment, limit, cursor)
 }
 
 // ListJobSecretsCalls gets all the calls that were made to ListJobSecrets.
@@ -12376,7 +12676,7 @@ func (mock *APIStoreMock) ListJobSecrets(ctx context.Context, projectID string, 
 //	len(mockedAPIStore.ListJobSecretsCalls())
 func (mock *APIStoreMock) ListJobSecretsCalls() []struct {
 	Ctx         context.Context
-	ProjectID   string
+	Scope       store.TenantScope
 	JobID       string
 	Environment string
 	Limit       int
@@ -12384,7 +12684,7 @@ func (mock *APIStoreMock) ListJobSecretsCalls() []struct {
 } {
 	var calls []struct {
 		Ctx         context.Context
-		ProjectID   string
+		Scope       store.TenantScope
 		JobID       string
 		Environment string
 		Limit       int
@@ -12393,6 +12693,54 @@ func (mock *APIStoreMock) ListJobSecretsCalls() []struct {
 	mock.lockListJobSecrets.RLock()
 	calls = mock.calls.ListJobSecrets
 	mock.lockListJobSecrets.RUnlock()
+	return calls
+}
+
+// ListJobSecretsByJob calls ListJobSecretsByJobFunc.
+func (mock *APIStoreMock) ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID string, environment string) ([]domain.JobSecret, error) {
+	callInfo := struct {
+		Ctx         context.Context
+		Scope       store.ProjectScope
+		JobID       string
+		Environment string
+	}{
+		Ctx:         ctx,
+		Scope:       scope,
+		JobID:       jobID,
+		Environment: environment,
+	}
+	mock.lockListJobSecretsByJob.Lock()
+	mock.calls.ListJobSecretsByJob = append(mock.calls.ListJobSecretsByJob, callInfo)
+	mock.lockListJobSecretsByJob.Unlock()
+	if mock.ListJobSecretsByJobFunc == nil {
+		var (
+			jobSecretsOut []domain.JobSecret
+			errOut        error
+		)
+		return jobSecretsOut, errOut
+	}
+	return mock.ListJobSecretsByJobFunc(ctx, scope, jobID, environment)
+}
+
+// ListJobSecretsByJobCalls gets all the calls that were made to ListJobSecretsByJob.
+// Check the length with:
+//
+//	len(mockedAPIStore.ListJobSecretsByJobCalls())
+func (mock *APIStoreMock) ListJobSecretsByJobCalls() []struct {
+	Ctx         context.Context
+	Scope       store.ProjectScope
+	JobID       string
+	Environment string
+} {
+	var calls []struct {
+		Ctx         context.Context
+		Scope       store.ProjectScope
+		JobID       string
+		Environment string
+	}
+	mock.lockListJobSecretsByJob.RLock()
+	calls = mock.calls.ListJobSecretsByJob
+	mock.lockListJobSecretsByJob.RUnlock()
 	return calls
 }
 
@@ -12909,6 +13257,50 @@ func (mock *APIStoreMock) ListProjectsByOrgCalls() []struct {
 	mock.lockListProjectsByOrg.RLock()
 	calls = mock.calls.ListProjectsByOrg
 	mock.lockListProjectsByOrg.RUnlock()
+	return calls
+}
+
+// ListResolvedEnvironmentVariableNames calls ListResolvedEnvironmentVariableNamesFunc.
+func (mock *APIStoreMock) ListResolvedEnvironmentVariableNames(ctx context.Context, scope store.TenantScope, id string) ([]string, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
+	}
+	mock.lockListResolvedEnvironmentVariableNames.Lock()
+	mock.calls.ListResolvedEnvironmentVariableNames = append(mock.calls.ListResolvedEnvironmentVariableNames, callInfo)
+	mock.lockListResolvedEnvironmentVariableNames.Unlock()
+	if mock.ListResolvedEnvironmentVariableNamesFunc == nil {
+		var (
+			stringsOut []string
+			errOut     error
+		)
+		return stringsOut, errOut
+	}
+	return mock.ListResolvedEnvironmentVariableNamesFunc(ctx, scope, id)
+}
+
+// ListResolvedEnvironmentVariableNamesCalls gets all the calls that were made to ListResolvedEnvironmentVariableNames.
+// Check the length with:
+//
+//	len(mockedAPIStore.ListResolvedEnvironmentVariableNamesCalls())
+func (mock *APIStoreMock) ListResolvedEnvironmentVariableNamesCalls() []struct {
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+	}
+	mock.lockListResolvedEnvironmentVariableNames.RLock()
+	calls = mock.calls.ListResolvedEnvironmentVariableNames
+	mock.lockListResolvedEnvironmentVariableNames.RUnlock()
 	return calls
 }
 
@@ -14487,6 +14879,50 @@ func (mock *APIStoreMock) PromoteDeploymentVersionCalls() []struct {
 	return calls
 }
 
+// ProvisionProject calls ProvisionProjectFunc.
+func (mock *APIStoreMock) ProvisionProject(ctx context.Context, project *domain.Project, admit func(ctx context.Context) error) (bool, error) {
+	callInfo := struct {
+		Ctx     context.Context
+		Project *domain.Project
+		Admit   func(ctx context.Context) error
+	}{
+		Ctx:     ctx,
+		Project: project,
+		Admit:   admit,
+	}
+	mock.lockProvisionProject.Lock()
+	mock.calls.ProvisionProject = append(mock.calls.ProvisionProject, callInfo)
+	mock.lockProvisionProject.Unlock()
+	if mock.ProvisionProjectFunc == nil {
+		var (
+			bOut   bool
+			errOut error
+		)
+		return bOut, errOut
+	}
+	return mock.ProvisionProjectFunc(ctx, project, admit)
+}
+
+// ProvisionProjectCalls gets all the calls that were made to ProvisionProject.
+// Check the length with:
+//
+//	len(mockedAPIStore.ProvisionProjectCalls())
+func (mock *APIStoreMock) ProvisionProjectCalls() []struct {
+	Ctx     context.Context
+	Project *domain.Project
+	Admit   func(ctx context.Context) error
+} {
+	var calls []struct {
+		Ctx     context.Context
+		Project *domain.Project
+		Admit   func(ctx context.Context) error
+	}
+	mock.lockProvisionProject.RLock()
+	calls = mock.calls.ProvisionProject
+	mock.lockProvisionProject.RUnlock()
+	return calls
+}
+
 // PurgeDLQRun calls PurgeDLQRunFunc.
 func (mock *APIStoreMock) PurgeDLQRun(ctx context.Context, runID string) error {
 	callInfo := struct {
@@ -14653,6 +15089,49 @@ func (mock *APIStoreMock) RemoveMemberRoleCalls() []struct {
 	mock.lockRemoveMemberRole.RLock()
 	calls = mock.calls.RemoveMemberRole
 	mock.lockRemoveMemberRole.RUnlock()
+	return calls
+}
+
+// RemoveOrgMember calls RemoveOrgMemberFunc.
+func (mock *APIStoreMock) RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error {
+	callInfo := struct {
+		Ctx    context.Context
+		Org    store.OrgScope
+		UserID string
+	}{
+		Ctx:    ctx,
+		Org:    org,
+		UserID: userID,
+	}
+	mock.lockRemoveOrgMember.Lock()
+	mock.calls.RemoveOrgMember = append(mock.calls.RemoveOrgMember, callInfo)
+	mock.lockRemoveOrgMember.Unlock()
+	if mock.RemoveOrgMemberFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.RemoveOrgMemberFunc(ctx, org, userID)
+}
+
+// RemoveOrgMemberCalls gets all the calls that were made to RemoveOrgMember.
+// Check the length with:
+//
+//	len(mockedAPIStore.RemoveOrgMemberCalls())
+func (mock *APIStoreMock) RemoveOrgMemberCalls() []struct {
+	Ctx    context.Context
+	Org    store.OrgScope
+	UserID string
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Org    store.OrgScope
+		UserID string
+	}
+	mock.lockRemoveOrgMember.RLock()
+	calls = mock.calls.RemoveOrgMember
+	mock.lockRemoveOrgMember.RUnlock()
 	return calls
 }
 
@@ -15422,6 +15901,50 @@ func (mock *APIStoreMock) SetEventTriggerSentByCalls() []struct {
 	return calls
 }
 
+// SetProjectSuspended calls SetProjectSuspendedFunc.
+func (mock *APIStoreMock) SetProjectSuspended(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
+	callInfo := struct {
+		Ctx       context.Context
+		Scope     store.ProjectScope
+		Suspended bool
+	}{
+		Ctx:       ctx,
+		Scope:     scope,
+		Suspended: suspended,
+	}
+	mock.lockSetProjectSuspended.Lock()
+	mock.calls.SetProjectSuspended = append(mock.calls.SetProjectSuspended, callInfo)
+	mock.lockSetProjectSuspended.Unlock()
+	if mock.SetProjectSuspendedFunc == nil {
+		var (
+			projectOut *domain.Project
+			errOut     error
+		)
+		return projectOut, errOut
+	}
+	return mock.SetProjectSuspendedFunc(ctx, scope, suspended)
+}
+
+// SetProjectSuspendedCalls gets all the calls that were made to SetProjectSuspended.
+// Check the length with:
+//
+//	len(mockedAPIStore.SetProjectSuspendedCalls())
+func (mock *APIStoreMock) SetProjectSuspendedCalls() []struct {
+	Ctx       context.Context
+	Scope     store.ProjectScope
+	Suspended bool
+} {
+	var calls []struct {
+		Ctx       context.Context
+		Scope     store.ProjectScope
+		Suspended bool
+	}
+	mock.lockSetProjectSuspended.RLock()
+	calls = mock.calls.SetProjectSuspended
+	mock.lockSetProjectSuspended.RUnlock()
+	return calls
+}
+
 // StreamAuditEvents calls StreamAuditEventsFunc.
 func (mock *APIStoreMock) StreamAuditEvents(ctx context.Context, projectID string, actorID string, resourceType string, from time.Time, to time.Time, fn func(*domain.AuditEvent) error) error {
 	callInfo := struct {
@@ -15829,6 +16352,50 @@ func (mock *APIStoreMock) TryAcquireIdempotencyKeyCalls() []struct {
 	mock.lockTryAcquireIdempotencyKey.RLock()
 	calls = mock.calls.TryAcquireIdempotencyKey
 	mock.lockTryAcquireIdempotencyKey.RUnlock()
+	return calls
+}
+
+// UnarchiveEnvironment calls UnarchiveEnvironmentFunc.
+func (mock *APIStoreMock) UnarchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
+	}
+	mock.lockUnarchiveEnvironment.Lock()
+	mock.calls.UnarchiveEnvironment = append(mock.calls.UnarchiveEnvironment, callInfo)
+	mock.lockUnarchiveEnvironment.Unlock()
+	if mock.UnarchiveEnvironmentFunc == nil {
+		var (
+			environmentOut *domain.Environment
+			errOut         error
+		)
+		return environmentOut, errOut
+	}
+	return mock.UnarchiveEnvironmentFunc(ctx, scope, id)
+}
+
+// UnarchiveEnvironmentCalls gets all the calls that were made to UnarchiveEnvironment.
+// Check the length with:
+//
+//	len(mockedAPIStore.UnarchiveEnvironmentCalls())
+func (mock *APIStoreMock) UnarchiveEnvironmentCalls() []struct {
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+	}
+	mock.lockUnarchiveEnvironment.RLock()
+	calls = mock.calls.UnarchiveEnvironment
+	mock.lockUnarchiveEnvironment.RUnlock()
 	return calls
 }
 
@@ -16294,6 +16861,54 @@ func (mock *APIStoreMock) UpdateJobGroupCalls() []struct {
 	return calls
 }
 
+// UpdateJobSecretValue calls UpdateJobSecretValueFunc.
+func (mock *APIStoreMock) UpdateJobSecretValue(ctx context.Context, scope store.TenantScope, id string, value straitcrypto.Secret) (*domain.JobSecret, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+		Value straitcrypto.Secret
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		ID:    id,
+		Value: value,
+	}
+	mock.lockUpdateJobSecretValue.Lock()
+	mock.calls.UpdateJobSecretValue = append(mock.calls.UpdateJobSecretValue, callInfo)
+	mock.lockUpdateJobSecretValue.Unlock()
+	if mock.UpdateJobSecretValueFunc == nil {
+		var (
+			jobSecretOut *domain.JobSecret
+			errOut       error
+		)
+		return jobSecretOut, errOut
+	}
+	return mock.UpdateJobSecretValueFunc(ctx, scope, id, value)
+}
+
+// UpdateJobSecretValueCalls gets all the calls that were made to UpdateJobSecretValue.
+// Check the length with:
+//
+//	len(mockedAPIStore.UpdateJobSecretValueCalls())
+func (mock *APIStoreMock) UpdateJobSecretValueCalls() []struct {
+	Ctx   context.Context
+	Scope store.TenantScope
+	ID    string
+	Value straitcrypto.Secret
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		ID    string
+		Value straitcrypto.Secret
+	}
+	mock.lockUpdateJobSecretValue.RLock()
+	calls = mock.calls.UpdateJobSecretValue
+	mock.lockUpdateJobSecretValue.RUnlock()
+	return calls
+}
+
 // UpdateLogDrain calls UpdateLogDrainFunc.
 func (mock *APIStoreMock) UpdateLogDrain(ctx context.Context, drainID string, projectID string, patch map[string]any) error {
 	callInfo := struct {
@@ -16381,14 +16996,14 @@ func (mock *APIStoreMock) UpdateNotificationChannelCalls() []struct {
 }
 
 // UpdateProjectDefaultRegion calls UpdateProjectDefaultRegionFunc.
-func (mock *APIStoreMock) UpdateProjectDefaultRegion(ctx context.Context, projectID string, defaultRegion string) error {
+func (mock *APIStoreMock) UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error {
 	callInfo := struct {
 		Ctx           context.Context
-		ProjectID     string
+		Scope         store.ProjectScope
 		DefaultRegion string
 	}{
 		Ctx:           ctx,
-		ProjectID:     projectID,
+		Scope:         scope,
 		DefaultRegion: defaultRegion,
 	}
 	mock.lockUpdateProjectDefaultRegion.Lock()
@@ -16400,7 +17015,7 @@ func (mock *APIStoreMock) UpdateProjectDefaultRegion(ctx context.Context, projec
 		)
 		return errOut
 	}
-	return mock.UpdateProjectDefaultRegionFunc(ctx, projectID, defaultRegion)
+	return mock.UpdateProjectDefaultRegionFunc(ctx, scope, defaultRegion)
 }
 
 // UpdateProjectDefaultRegionCalls gets all the calls that were made to UpdateProjectDefaultRegion.
@@ -16409,60 +17024,17 @@ func (mock *APIStoreMock) UpdateProjectDefaultRegion(ctx context.Context, projec
 //	len(mockedAPIStore.UpdateProjectDefaultRegionCalls())
 func (mock *APIStoreMock) UpdateProjectDefaultRegionCalls() []struct {
 	Ctx           context.Context
-	ProjectID     string
+	Scope         store.ProjectScope
 	DefaultRegion string
 } {
 	var calls []struct {
 		Ctx           context.Context
-		ProjectID     string
+		Scope         store.ProjectScope
 		DefaultRegion string
 	}
 	mock.lockUpdateProjectDefaultRegion.RLock()
 	calls = mock.calls.UpdateProjectDefaultRegion
 	mock.lockUpdateProjectDefaultRegion.RUnlock()
-	return calls
-}
-
-// UpdateProjectMaxKeyLifetimeDays calls UpdateProjectMaxKeyLifetimeDaysFunc.
-func (mock *APIStoreMock) UpdateProjectMaxKeyLifetimeDays(ctx context.Context, projectID string, days int) error {
-	callInfo := struct {
-		Ctx       context.Context
-		ProjectID string
-		Days      int
-	}{
-		Ctx:       ctx,
-		ProjectID: projectID,
-		Days:      days,
-	}
-	mock.lockUpdateProjectMaxKeyLifetimeDays.Lock()
-	mock.calls.UpdateProjectMaxKeyLifetimeDays = append(mock.calls.UpdateProjectMaxKeyLifetimeDays, callInfo)
-	mock.lockUpdateProjectMaxKeyLifetimeDays.Unlock()
-	if mock.UpdateProjectMaxKeyLifetimeDaysFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.UpdateProjectMaxKeyLifetimeDaysFunc(ctx, projectID, days)
-}
-
-// UpdateProjectMaxKeyLifetimeDaysCalls gets all the calls that were made to UpdateProjectMaxKeyLifetimeDays.
-// Check the length with:
-//
-//	len(mockedAPIStore.UpdateProjectMaxKeyLifetimeDaysCalls())
-func (mock *APIStoreMock) UpdateProjectMaxKeyLifetimeDaysCalls() []struct {
-	Ctx       context.Context
-	ProjectID string
-	Days      int
-} {
-	var calls []struct {
-		Ctx       context.Context
-		ProjectID string
-		Days      int
-	}
-	mock.lockUpdateProjectMaxKeyLifetimeDays.RLock()
-	calls = mock.calls.UpdateProjectMaxKeyLifetimeDays
-	mock.lockUpdateProjectMaxKeyLifetimeDays.RUnlock()
 	return calls
 }
 
@@ -16502,6 +17074,49 @@ func (mock *APIStoreMock) UpdateProjectRoleCalls() []struct {
 	mock.lockUpdateProjectRole.RLock()
 	calls = mock.calls.UpdateProjectRole
 	mock.lockUpdateProjectRole.RUnlock()
+	return calls
+}
+
+// UpdateProjectSettings calls UpdateProjectSettingsFunc.
+func (mock *APIStoreMock) UpdateProjectSettings(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Patch domain.ProjectSettingsPatch
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Patch: patch,
+	}
+	mock.lockUpdateProjectSettings.Lock()
+	mock.calls.UpdateProjectSettings = append(mock.calls.UpdateProjectSettings, callInfo)
+	mock.lockUpdateProjectSettings.Unlock()
+	if mock.UpdateProjectSettingsFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.UpdateProjectSettingsFunc(ctx, scope, patch)
+}
+
+// UpdateProjectSettingsCalls gets all the calls that were made to UpdateProjectSettings.
+// Check the length with:
+//
+//	len(mockedAPIStore.UpdateProjectSettingsCalls())
+func (mock *APIStoreMock) UpdateProjectSettingsCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Patch domain.ProjectSettingsPatch
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Patch domain.ProjectSettingsPatch
+	}
+	mock.lockUpdateProjectSettings.RLock()
+	calls = mock.calls.UpdateProjectSettings
+	mock.lockUpdateProjectSettings.RUnlock()
 	return calls
 }
 

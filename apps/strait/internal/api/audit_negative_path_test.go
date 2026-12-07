@@ -44,7 +44,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/secrets",
 			body:   `{"project_id":"proj-1","secret_key":"k","value":"v","environment":"production"}`,
 			setup: func(ms *APIStoreMock) {
-				ms.CreateJobSecretFunc = func(_ context.Context, _ *domain.JobSecret) error {
+				ms.CreateJobSecretFunc = func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {
 					return forcedErr
 				}
 			},
@@ -55,10 +55,10 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/secrets/sec-1",
 			body:   "",
 			setup: func(ms *APIStoreMock) {
-				ms.GetJobSecretFunc = func(_ context.Context, id string, _ string) (*domain.JobSecret, error) {
+				ms.GetJobSecretFunc = func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 					return &domain.JobSecret{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.DeleteJobSecretFunc = func(_ context.Context, _ string, _ string) error {
+				ms.DeleteJobSecretFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 					return forcedErr
 				}
 			},
@@ -72,7 +72,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.CreateAPIKeyFunc = func(_ context.Context, _ *domain.APIKey) error {
 					return forcedErr
 				}
-				ms.GetProjectQuotaFunc = func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+				ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 					return nil, nil
 				}
 			},

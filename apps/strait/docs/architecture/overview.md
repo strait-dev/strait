@@ -182,7 +182,8 @@ Much of the server does not fit the table yet: `api`, `worker`, `queue`, `schedu
 `workflow`, and the other packages that are not modules may use the shared packages, and each
 of their other internal imports is a line in
 [`allowlist.txt`](../../internal/depguardcheck/allowlist.txt) with the module whose work
-removes it. That list only shrinks.
+removes it. That list only shrinks. Two of them may also import a module of the home they
+move to: `api` imports `projects`, and `worker` imports `dispatch`.
 
 ### Queues
 

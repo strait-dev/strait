@@ -210,11 +210,11 @@ func TestJobs_UpdateProjectDefaultRegion_HappyPath(t *testing.T) {
 	projectID := testutil.ID("project-default-region-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
-	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
+	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, scopedProject(projectID),
 		"us-east-1",
 	))
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
 	require.Equal(t, "us-east-1",
@@ -233,14 +233,14 @@ func TestJobs_UpdateProjectDefaultRegion_Upsert(t *testing.T) {
 	projectID := testutil.ID("project-region-upsert-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
-	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
+	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, scopedProject(projectID),
 		"us-east-1",
 	))
-	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
+	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, scopedProject(projectID),
 		"eu-west-1",
 	))
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Equal(t, "eu-west-1",
 
@@ -260,11 +260,10 @@ func TestJobs_UpdateProjectMaxKeyLifetimeDays_HappyPath(t *testing.T) {
 	projectID := testutil.ID("project-key-lifetime-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
-	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
-		90,
-	))
+	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(90)}))
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
 	require.EqualValues(t, 90, quota.
@@ -281,14 +280,12 @@ func TestJobs_UpdateProjectMaxKeyLifetimeDays_Upsert(t *testing.T) {
 	projectID := testutil.ID("project-key-lifetime-upsert-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
-	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
-		30,
-	))
-	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
-		60,
-	))
+	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(30)}))
+	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(60)}))
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.EqualValues(t, 60, quota.
 		MaxKeyLifetimeDays,
@@ -315,7 +312,7 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 			Pool.QueryRow(ctx,
 			`
 			SELECT xmin::text, cache_version, COALESCE(default_region, ''), max_key_lifetime_days
-			FROM project_quotas
+			FROM project_settings
 			WHERE project_id = $1`,
 
 			projectID).Scan(&xmin, &cacheVersion, &defaultRegion,
@@ -323,12 +320,12 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 
 		return xmin, cacheVersion, defaultRegion, maxKeyLifetimeDays
 	}
-	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
+	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, scopedProject(projectID),
 		"us-east-1",
 	))
 
 	regionXminBefore, regionVersionBefore, _, _ := quotaState()
-	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
+	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, scopedProject(projectID),
 		"us-east-1",
 	))
 
@@ -345,7 +342,7 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 
 		regionVersionAfterNoOp,
 	)
-	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, projectID,
+	require.NoError(t, q.UpdateProjectDefaultRegion(ctx, scopedProject(projectID),
 		"eu-west-1",
 	))
 
@@ -361,14 +358,12 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 	require.False(t, regionVersionAfterUpdate <=
 		regionVersionBefore,
 	)
-	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
-		90,
-	))
+	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(90)}))
 
 	lifetimeXminBefore, lifetimeVersionBefore, _, _ := quotaState()
-	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
-		90,
-	))
+	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(90)}))
 
 	lifetimeXminAfterNoOp, lifetimeVersionAfterNoOp, _, lifetimeAfterNoOp := quotaState()
 	require.EqualValues(t, 90, lifetimeAfterNoOp)
@@ -380,9 +375,8 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 
 		lifetimeVersionAfterNoOp,
 	)
-	require.NoError(t, q.UpdateProjectMaxKeyLifetimeDays(ctx, projectID,
-		60,
-	))
+	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(60)}))
 
 	lifetimeXminAfterUpdate, lifetimeVersionAfterUpdate, _, lifetimeAfterUpdate := quotaState()
 	require.EqualValues(t, 60, lifetimeAfterUpdate)

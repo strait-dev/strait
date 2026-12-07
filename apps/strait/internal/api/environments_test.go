@@ -102,7 +102,7 @@ func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment(
 		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]string, error) {
 			require.Fail(t,
 
 				"resolved variables should not be loaded for a mismatched environment")
@@ -375,7 +375,7 @@ func TestHandleGetResolvedVariables_EnvironmentScopedCallerCannotReadOtherEnviro
 		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]string, error) {
 			require.Fail(t,
 
 				"resolved variables should not be loaded for a mismatched environment")
@@ -409,12 +409,8 @@ func TestHandleGetResolvedVariables_InheritedVariables(t *testing.T) {
 				UpdatedAt: now,
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
-			return map[string]string{
-				"LOCAL":     "value",
-				"INHERITED": "from-parent",
-				"DB_HOST":   "db.example.com",
-			}, nil
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]string, error) {
+			return []string{"DB_HOST", "INHERITED", "LOCAL"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -433,10 +429,10 @@ func TestHandleGetResolvedVariables_InheritedVariables(t *testing.T) {
 	vars, ok := resp["variables"]
 	require.True(
 		t, ok)
-	require.Equal(t, "from-parent",
+	require.Equal(t, maskedVariableValue,
 		vars["INHERITED"],
 	)
-	require.Equal(t, "value", vars["LOCAL"])
+	require.Equal(t, maskedVariableValue, vars["LOCAL"])
 	require.Len(t,
 		vars, 3)
 }

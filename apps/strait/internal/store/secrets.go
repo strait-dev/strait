@@ -2,21 +2,11 @@ package store
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"time"
 
-	"golang.org/x/crypto/hkdf"
-
 	"strait/internal/crypto"
-	"strait/internal/dbscan"
 	"strait/internal/domain"
 
 	"github.com/google/uuid"
@@ -25,403 +15,343 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-func (q *Queries) CreateJobSecret(ctx context.Context, secret *domain.JobSecret) error {
+// The secrets table holds one sealed value per name and scope. Scope kind
+// "environment" is an environment variable; scope kind "job" is a value one
+// job's dispatch carries. A domain.JobSecret with no JobID is an environment
+// variable.
+
+const (
+	secretScopeEnvironment = "environment"
+	secretScopeJob         = "job"
+
+	// defaultSecretEnvironmentSlug is the environment a job that names none
+	// reads its secrets from.
+	defaultSecretEnvironmentSlug = "production"
+)
+
+// secretColumns never include value_sealed: only a read that opens secrets
+// asks for the envelope.
+const secretColumns = `id::text, project_id::text, COALESCE(job_id::text, ''), COALESCE(environment_id::text, ''),
+	name, key_version, created_at, updated_at`
+
+// secretInScope filters on the scope's project ($1) and, for an
+// environment-bound scope, its environment ($2).
+func secretInScope() string {
+	return `project_id = $1
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+		  AND scope_kind IN ('` + secretScopeEnvironment + `', '` + secretScopeJob + `')
+		  AND ` + liveProject("$1")
+}
+
+func scanSecret(scanner scanTarget) (*domain.JobSecret, error) {
+	var secret domain.JobSecret
+	err := scanner.Scan(
+		&secret.ID, &secret.ProjectID, &secret.JobID, &secret.Environment,
+		&secret.SecretKey, &secret.KeyVersion, &secret.CreatedAt, &secret.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &secret, nil
+}
+
+// secretEnvironmentID turns an environment id or slug into the id of one of the
+// project's environments. "" and the default slug of a project that has no
+// environment mean the whole project, returned as "".
+func (q *Queries) secretEnvironmentID(ctx context.Context, projectID, environment string) (string, error) {
+	if environment == "" {
+		return "", nil
+	}
+	column := "slug"
+	if _, err := uuid.Parse(environment); err == nil {
+		column = "id::text"
+	}
+	var id string
+	err := q.db.QueryRow(ctx,
+		`SELECT id::text FROM environments WHERE project_id = $1 AND `+column+` = $2`,
+		projectID, environment,
+	).Scan(&id)
+	switch {
+	case err == nil:
+		return id, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return "", fmt.Errorf("resolve secret environment: %w", err)
+	case environment == defaultSecretEnvironmentSlug:
+		return "", nil
+	default:
+		return "", ErrEnvironmentNotFound
+	}
+}
+
+// CreateJobSecret seals secret.Value and stores it. On return Value is cleared
+// and Environment holds the environment id.
+func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret *domain.JobSecret) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobSecret")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create secret: %w", err)
+	}
+	if err := checkStamp("project_id", secret.ProjectID, projectID); err != nil {
+		return fmt.Errorf("create secret: %w", err)
+	}
+	secret.ProjectID = projectID
+	if err := q.requireWritableProject(ctx, projectID); err != nil {
+		return fmt.Errorf("create secret: %w", err)
+	}
+	target, err := q.secretEnvironmentID(ctx, projectID, secret.Environment)
+	if err != nil {
+		return fmt.Errorf("create secret: %w", err)
+	}
+	if environmentID != "" && target != environmentID {
+		return fmt.Errorf("create secret: %w", ErrScopeMismatch)
+	}
+
+	kind := secretScopeEnvironment
+	if secret.JobID != "" {
+		kind = secretScopeJob
+		if err := q.checkSecretJob(ctx, projectID, secret.JobID, target); err != nil {
+			return err
+		}
+	}
+	envelope, keyVersion, err := q.sealValue(ctx, projectID, target, crypto.NewSecret(secret.Value.Reveal()))
+	if err != nil {
+		return fmt.Errorf("create secret: %w", err)
+	}
 	if secret.ID == "" {
 		secret.ID = uuid.Must(uuid.NewV7()).String()
 	}
-	if secret.KeyVersion == 0 {
-		secret.KeyVersion = 1
-	}
-	if secret.JobID != "" && secret.Environment != "" {
-		var jobProjectID, jobEnvironmentID string
-		err := q.db.QueryRow(ctx, `SELECT project_id, COALESCE(environment_id::text, '') FROM jobs WHERE id = $1`, secret.JobID).Scan(&jobProjectID, &jobEnvironmentID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrJobNotFound
-			}
-			return fmt.Errorf("create job secret verify job: %w", err)
-		}
-		if jobProjectID != secret.ProjectID {
-			return fmt.Errorf("create job secret: job does not belong to project")
-		}
-		if jobEnvironmentID != "" && jobEnvironmentID != secret.Environment {
-			return fmt.Errorf("create job secret: secret environment does not match job environment")
-		}
-	}
 
-	encryptionKey, err := q.secretKey()
-	if err != nil {
-		return fmt.Errorf("create job secret: %w", err)
-	}
-
-	plaintext := secret.Value
-	if plaintext == "" {
-		plaintext = secret.EncryptedValue
-	}
-	encrypted, err := encryptSecret(plaintext, encryptionKey)
-	if err != nil {
-		return fmt.Errorf("create job secret: %w", err)
-	}
-
-	query := `
-		INSERT INTO job_secrets (id, project_id, job_id, environment, secret_key, encrypted_value, key_version)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING created_at, updated_at`
-
-	err = q.db.QueryRow(
-		ctx,
-		query,
-		secret.ID,
-		secret.ProjectID,
-		dbscan.NilIfEmptyString(secret.JobID),
-		secret.Environment,
-		secret.SecretKey,
-		encrypted,
-		secret.KeyVersion,
+	err = q.db.QueryRow(ctx, `
+		INSERT INTO secrets (id, project_id, environment_id, scope_kind, scope_id, name, value_sealed, key_version)
+		VALUES ($1, $2, NULLIF($3, '')::uuid, $4, NULLIF($5, '')::uuid, $6, $7, $8)
+		RETURNING created_at, updated_at`,
+		secret.ID, projectID, target, kind, secret.JobID, secret.SecretKey, envelope, keyVersion,
 	).Scan(&secret.CreatedAt, &secret.UpdatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return ErrJobSecretExists
 		}
-		return fmt.Errorf("create job secret: %w", err)
+		return fmt.Errorf("create secret: %w", err)
 	}
-
+	secret.Environment = target
+	secret.KeyVersion = keyVersion
+	secret.Value = domain.SecretValue{}
 	return nil
 }
 
-func (q *Queries) GetJobSecret(ctx context.Context, id, projectID string) (*domain.JobSecret, error) {
+// checkSecretJob refuses a secret for a job of another project, or in an
+// environment other than the one the job runs in.
+func (q *Queries) checkSecretJob(ctx context.Context, projectID, jobID, environmentID string) error {
+	var jobEnvironmentID string
+	err := q.db.QueryRow(ctx,
+		`SELECT COALESCE(environment_id::text, '') FROM jobs WHERE id = $1 AND project_id = $2`,
+		jobID, projectID,
+	).Scan(&jobEnvironmentID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrJobNotFound
+		}
+		return fmt.Errorf("create secret verify job: %w", err)
+	}
+	if jobEnvironmentID != "" && jobEnvironmentID != environmentID {
+		return errors.New("create secret: secret environment does not match job environment")
+	}
+	return nil
+}
+
+// GetJobSecret returns a secret's name and metadata, never its value.
+func (q *Queries) GetJobSecret(ctx context.Context, scope TenantScope, id string) (*domain.JobSecret, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobSecret")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, job_id, environment, secret_key, encrypted_value, key_version, created_at, updated_at
-		FROM job_secrets
-		WHERE id = $1 AND project_id = $2`
-
-	secret, err := scanJobSecret(q.db.QueryRow(ctx, query, id, projectID))
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get secret: %w", err)
+	}
+	secret, err := scanSecret(q.db.QueryRow(ctx,
+		`SELECT `+secretColumns+` FROM secrets WHERE id = $3 AND `+secretInScope(),
+		projectID, environmentID, id,
+	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrJobSecretNotFound
 		}
-		return nil, fmt.Errorf("get job secret: %w", err)
+		return nil, fmt.Errorf("get secret: %w", err)
 	}
-
-	decrypted, err := q.decryptSecretWithFallback(secret.EncryptedValue)
-	if err != nil {
-		return nil, fmt.Errorf("get job secret: %w", err)
-	}
-	secret.Value = decrypted
-
 	return secret, nil
 }
 
-func (q *Queries) ListJobSecrets(ctx context.Context, projectID, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
+// ListJobSecrets lists names and metadata, never values. environment is an id
+// or a slug.
+func (q *Queries) ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecrets")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, job_id, environment, secret_key, encrypted_value, key_version, created_at, updated_at
-		FROM job_secrets
-		WHERE project_id = $1`
-	args := []any{projectID}
-	param := 2
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list secrets: %w", err)
+	}
+	query := `SELECT ` + secretColumns + ` FROM secrets WHERE ` + secretInScope()
+	args := []any{projectID, environmentID}
 
 	if jobID != "" {
-		query += fmt.Sprintf(" AND job_id = $%d", param)
 		args = append(args, jobID)
-		param++
+		query += fmt.Sprintf(" AND job_id = $%d", len(args))
 	}
-
 	if environment != "" {
-		query += fmt.Sprintf(" AND environment = $%d", param)
-		args = append(args, environment)
-		param++
+		target, resolveErr := q.secretEnvironmentID(ctx, projectID, environment)
+		if resolveErr != nil {
+			if errors.Is(resolveErr, ErrEnvironmentNotFound) {
+				return []domain.JobSecret{}, nil
+			}
+			return nil, fmt.Errorf("list secrets: %w", resolveErr)
+		}
+		args = append(args, target)
+		query += fmt.Sprintf(" AND environment_id IS NOT DISTINCT FROM NULLIF($%d, '')::uuid", len(args))
 	}
-
 	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
 		args = append(args, *cursor)
-		param++
+		query += fmt.Sprintf(" AND created_at < $%d", len(args))
 	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
 	args = append(args, limit)
+	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", len(args))
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list job secrets: %w", err)
+		return nil, fmt.Errorf("list secrets: %w", err)
 	}
 	defer rows.Close()
 
 	secrets := make([]domain.JobSecret, 0, limit)
 	for rows.Next() {
-		secret, scanErr := scanJobSecret(rows)
+		secret, scanErr := scanSecret(rows)
 		if scanErr != nil {
-			return nil, fmt.Errorf("list job secrets scan: %w", scanErr)
+			return nil, fmt.Errorf("list secrets scan: %w", scanErr)
 		}
-
-		decrypted, decryptErr := q.decryptSecretWithFallback(secret.EncryptedValue)
-		if decryptErr != nil {
-			return nil, fmt.Errorf("list job secrets decrypt: %w", decryptErr)
-		}
-		secret.Value = decrypted
-
 		secrets = append(secrets, *secret)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list job secrets rows: %w", err)
+		return nil, fmt.Errorf("list secrets rows: %w", err)
 	}
-
 	return secrets, nil
 }
 
-func (q *Queries) DeleteJobSecret(ctx context.Context, id, projectID string) error {
+// UpdateJobSecretValue seals a new value under the current key and drops the
+// old one.
+func (q *Queries) UpdateJobSecretValue(ctx context.Context, scope TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobSecretValue")
+	defer span.End()
+
+	current, err := q.GetJobSecret(ctx, scope, id)
+	if err != nil {
+		return nil, err
+	}
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("update secret: %w", err)
+	}
+	envelope, keyVersion, err := q.sealValue(ctx, projectID, current.Environment, value)
+	if err != nil {
+		return nil, fmt.Errorf("update secret: %w", err)
+	}
+	secret, err := scanSecret(q.db.QueryRow(ctx, `
+		UPDATE secrets
+		SET value_sealed = $4, key_version = $5, rotated_at = NOW(), updated_at = NOW()
+		WHERE id = $3 AND `+secretInScope()+`
+		RETURNING `+secretColumns,
+		projectID, environmentID, id, envelope, keyVersion,
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrJobSecretNotFound
+		}
+		return nil, fmt.Errorf("update secret: %w", err)
+	}
+	return secret, nil
+}
+
+// DeleteJobSecret removes a secret.
+func (q *Queries) DeleteJobSecret(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobSecret")
 	defer span.End()
 
-	query := `DELETE FROM job_secrets WHERE id = $1 AND project_id = $2`
-	tag, err := q.db.Exec(ctx, query, id, projectID)
+	projectID, environmentID, err := bindScope(ctx, scope)
 	if err != nil {
-		return fmt.Errorf("delete job secret: %w", err)
+		return fmt.Errorf("delete secret: %w", err)
+	}
+	tag, err := q.db.Exec(ctx,
+		`DELETE FROM secrets WHERE id = $3 AND `+secretInScope(),
+		projectID, environmentID, id,
+	)
+	if err != nil {
+		return fmt.Errorf("delete secret: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrJobSecretNotFound
 	}
-
 	return nil
 }
 
-func (q *Queries) ListJobSecretsByJob(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error) {
+// ListJobSecretsByJob opens the secrets one job's dispatch carries: those of
+// the job's environment, else of environment, else of the production one. A
+// value that cannot be opened fails the whole call, and so does a deleted
+// project, so a run never starts with some of its secrets missing.
+func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, jobID, environment string) ([]domain.JobSecret, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecretsByJob")
 	defer span.End()
 
-	query := `
-		SELECT s.id, s.project_id, s.job_id, s.environment, s.secret_key, s.encrypted_value, s.key_version, s.created_at, s.updated_at
-			FROM job_secrets s
-			JOIN jobs j ON j.id = $1
-			WHERE s.project_id = j.project_id
-			  AND s.job_id = $1
-			  AND s.environment = COALESCE(
-			    j.environment_id::text,
-			    NULLIF($2, ''),
-			    (
-			      SELECT e.id::text
-			      FROM environments e
-			      WHERE e.project_id = j.project_id
-			        AND e.slug = $3
-			      LIMIT 1
-			    ),
-			    $3
-			  )
-			ORDER BY s.secret_key ASC, s.created_at ASC`
-
-	rows, err := q.db.Query(ctx, query, jobID, environment, "production")
+	projectID, _, err := bindScope(ctx, scope)
 	if err != nil {
-		return nil, fmt.Errorf("list job secrets by job: %w", err)
+		return nil, fmt.Errorf("list secrets by job: %w", err)
+	}
+	if err := q.requireWritableProject(ctx, projectID); err != nil {
+		return nil, fmt.Errorf("list secrets by job: %w", err)
+	}
+
+	rows, err := q.db.Query(ctx, `
+		SELECT s.id::text, COALESCE(s.environment_id::text, ''), s.name, s.value_sealed, s.key_version, s.created_at, s.updated_at
+		FROM jobs j
+		JOIN secrets s ON s.project_id = j.project_id AND s.job_id = j.id
+		WHERE j.id = $1
+		  AND j.project_id = $2
+		  AND s.environment_id IS NOT DISTINCT FROM COALESCE(
+		    j.environment_id,
+		    NULLIF($3, '')::uuid,
+		    (SELECT e.id FROM environments e WHERE e.project_id = j.project_id AND e.slug = $4)
+		  )
+		ORDER BY s.name ASC, s.created_at ASC`,
+		jobID, projectID, environment, defaultSecretEnvironmentSlug,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list secrets by job: %w", err)
 	}
 	defer rows.Close()
 
-	secrets := make([]domain.JobSecret, 0, 64)
+	var secrets []domain.JobSecret
+	var envelopes []domain.SealedValue
 	for rows.Next() {
-		secret, scanErr := scanJobSecret(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list job secrets by job scan: %w", scanErr)
+		secret := domain.JobSecret{ProjectID: projectID, JobID: jobID}
+		var envelope []byte
+		if err := rows.Scan(&secret.ID, &secret.Environment, &secret.SecretKey, &envelope, &secret.KeyVersion, &secret.CreatedAt, &secret.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("list secrets by job scan: %w", err)
 		}
-
-		decrypted, decryptErr := q.decryptSecretWithFallback(secret.EncryptedValue)
-		if decryptErr != nil {
-			return nil, fmt.Errorf("list job secrets by job decrypt: %w", decryptErr)
-		}
-		secret.Value = decrypted
-
-		secrets = append(secrets, *secret)
+		secrets = append(secrets, secret)
+		envelopes = append(envelopes, domain.NewSealedValue(envelope))
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list job secrets by job rows: %w", err)
+		return nil, fmt.Errorf("list secrets by job rows: %w", err)
 	}
+	rows.Close()
 
-	return secrets, nil
-}
-
-func (q *Queries) secretKey() ([]byte, error) {
-	return deriveSecretKey(q.secretEncryptionKey)
-}
-
-func deriveSecretKey(secretEncryptionKey string) ([]byte, error) {
-	if secretEncryptionKey == "" {
-		return nil, fmt.Errorf("secret encryption key is not configured")
-	}
-
-	hkdfReader := hkdf.New(sha256.New, []byte(secretEncryptionKey), []byte("secret-store-encryption"), nil)
-	derived := make([]byte, 32)
-	if _, err := io.ReadFull(hkdfReader, derived); err != nil {
-		return nil, fmt.Errorf("hkdf derive secret key: %w", err)
-	}
-	return derived, nil
-}
-
-// secretKeyLegacy returns the old SHA-256 derived key for backward-compatible
-// decryption of secrets encrypted before the HKDF migration.
-func deriveSecretKeyLegacy(secretEncryptionKey string) ([]byte, error) {
-	if secretEncryptionKey == "" {
-		return nil, fmt.Errorf("secret encryption key is not configured")
-	}
-
-	sum := sha256.Sum256([]byte(secretEncryptionKey))
-	return sum[:], nil
-}
-
-func (q *Queries) secretEncryptionKeyCandidates() []string {
-	if q.secretEncryptionKey == "" {
-		return nil
-	}
-	candidates := []string{q.secretEncryptionKey}
-	seen := map[string]struct{}{q.secretEncryptionKey: {}}
-	for _, key := range q.oldSecretEncryptionKeys {
-		if key == "" {
-			continue
-		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		candidates = append(candidates, key)
-	}
-	return candidates
-}
-
-func (q *Queries) secretEncryptor() (*crypto.KeyRotator, error) {
-	if q.secretEncryptionKey == "" {
-		return nil, fmt.Errorf("secret encryption key is not configured")
-	}
-	return crypto.NewKeyRotatorFromStrings(q.secretEncryptionKey, q.oldSecretEncryptionKeys...)
-}
-
-// decryptSecretWithFallback tries the HKDF-derived key first, then falls back
-// to old primary keys and legacy SHA-256 derivation for pre-migration secrets.
-func (q *Queries) decryptSecretWithFallback(ciphertext string) (string, error) {
-	var firstErr error
-	for i, candidate := range q.secretEncryptionKeyCandidates() {
-		primaryKey, err := deriveSecretKey(candidate)
+	for i := range secrets {
+		value, err := q.openValue(ctx, projectID, secrets[i].Environment, envelopes[i])
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
+			return nil, fmt.Errorf("list secrets by job: secret %s: %w", secrets[i].SecretKey, err)
 		}
-
-		plaintext, err := decryptSecret(ciphertext, primaryKey)
-		if err == nil {
-			if i > 0 {
-				slog.Warn("decrypted secret using old encryption key; re-encrypt to use primary key")
-			}
-			return plaintext, nil
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
-
-		legacyKey, legacyErr := deriveSecretKeyLegacy(candidate)
-		if legacyErr != nil {
-			continue
-		}
-
-		plaintext, legacyErr = decryptSecret(ciphertext, legacyKey)
-		if legacyErr == nil {
-			slog.Warn("decrypted secret using legacy SHA-256 key; re-encrypt to use HKDF-derived key")
-			return plaintext, nil
-		}
+		secrets[i].Value = domain.NewSecretValue(value.Reveal())
 	}
-
-	if firstErr != nil {
-		return "", firstErr
-	}
-	return "", fmt.Errorf("secret encryption key is not configured")
-}
-
-func encryptSecret(plaintext string, key []byte) (string, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf("encrypt secret: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("encrypt secret: %w", err)
-	}
-
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", fmt.Errorf("encrypt secret: %w", err)
-	}
-
-	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), nil)
-	payload := make([]byte, 0, len(nonce)+len(ciphertext))
-	payload = append(payload, nonce...)
-	payload = append(payload, ciphertext...)
-
-	return hex.EncodeToString(payload), nil
-}
-
-func decryptSecret(ciphertext string, key []byte) (string, error) {
-	raw, err := hex.DecodeString(ciphertext)
-	if err != nil {
-		return "", fmt.Errorf("decrypt secret: %w", err)
-	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf("decrypt secret: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("decrypt secret: %w", err)
-	}
-
-	nonceSize := gcm.NonceSize()
-	if len(raw) < nonceSize {
-		return "", fmt.Errorf("decrypt secret: ciphertext too short")
-	}
-
-	nonce := raw[:nonceSize]
-	encrypted := raw[nonceSize:]
-	plaintext, err := gcm.Open(nil, nonce, encrypted, nil)
-	if err != nil {
-		return "", fmt.Errorf("decrypt secret: %w", err)
-	}
-
-	return string(plaintext), nil
-}
-
-func scanJobSecret(scanner scanTarget) (*domain.JobSecret, error) {
-	var secret domain.JobSecret
-	var jobID *string
-
-	err := scanner.Scan(
-		&secret.ID,
-		&secret.ProjectID,
-		&jobID,
-		&secret.Environment,
-		&secret.SecretKey,
-		&secret.EncryptedValue,
-		&secret.KeyVersion,
-		&secret.CreatedAt,
-		&secret.UpdatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	if jobID != nil {
-		secret.JobID = *jobID
-	}
-
-	return &secret, nil
+	return secrets, nil
 }

@@ -194,7 +194,7 @@ func (m *mockSchedulerStore) InsertDebouncePendingIfAbsent(_ context.Context, _ 
 func (m *mockSchedulerStore) GetJob(_ context.Context, _ string) (*domain.Job, error) {
 	return nil, nil
 }
-func (m *mockSchedulerStore) GetProjectQuota(context.Context, string) (*store.ProjectQuota, error) {
+func (m *mockSchedulerStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 	return nil, nil
 }
 func (m *mockSchedulerStore) CountProjectQueuedRuns(context.Context, string) (int, error) {

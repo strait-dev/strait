@@ -39,7 +39,7 @@ func TestTryFallbackDispatch_CarriesSecretsTokenAndCheckpoint(t *testing.T) {
 				environment !=
 					"env-secret")
 
-		return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "super-secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("super-secret"))}}, nil
 	}
 	store.getLatestCheckpointFn = func(_ context.Context, runID string) (*domain.RunCheckpoint, error) {
 		require.Equal(t,

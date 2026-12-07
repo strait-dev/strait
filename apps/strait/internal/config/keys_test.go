@@ -23,10 +23,6 @@ func TestPROJ063KeyProviderSettings(t *testing.T) {
 		{name: "unknown provider", env: map[string]string{"KEY_PROVIDER": "vault"}, field: "KEY_PROVIDER"},
 		{name: "aws-kms without a key", env: map[string]string{"KEY_PROVIDER": "aws-kms"}, field: "KMS_KEY_ID"},
 		{name: "kms key beside the local provider", env: map[string]string{"KMS_KEY_ID": "alias/strait"}, field: "KMS_KEY_ID"},
-		{name: "environment keys beside the local provider", env: map[string]string{"KMS_ENVIRONMENT_KEY_IDS": "env_a=alias/a"}, field: "KMS_ENVIRONMENT_KEY_IDS"},
-		{name: "entry without a key", env: map[string]string{"KEY_PROVIDER": "aws-kms", "KMS_KEY_ID": "alias/strait", "KMS_ENVIRONMENT_KEY_IDS": "env_a="}, field: "KMS_ENVIRONMENT_KEY_IDS"},
-		{name: "entry without a separator", env: map[string]string{"KEY_PROVIDER": "aws-kms", "KMS_KEY_ID": "alias/strait", "KMS_ENVIRONMENT_KEY_IDS": "alias/a"}, field: "KMS_ENVIRONMENT_KEY_IDS"},
-		{name: "environment listed twice", env: map[string]string{"KEY_PROVIDER": "aws-kms", "KMS_KEY_ID": "alias/strait", "KMS_ENVIRONMENT_KEY_IDS": "env_a=alias/a,env_a=alias/b"}, field: "KMS_ENVIRONMENT_KEY_IDS"},
 	}
 	for _, tc := range refused {
 		t.Run("PROJ-063 refuses "+tc.name, func(t *testing.T) {
@@ -45,7 +41,6 @@ func TestPROJ063KeyProviderSettings(t *testing.T) {
 
 	t.Run("PROJ-063 starts on the local key when KMS is not required", func(t *testing.T) {
 		setRequiredEnv(t)
-		t.Setenv("KMS_ENVIRONMENT_KEY_IDS", "")
 
 		cfg, err := Load()
 
@@ -54,21 +49,16 @@ func TestPROJ063KeyProviderSettings(t *testing.T) {
 		assert.False(t, cfg.KMSRequired)
 	})
 
-	t.Run("PROJ-063 starts on aws-kms with a key per environment", func(t *testing.T) {
+	t.Run("PROJ-063 starts on aws-kms with a default key", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("KMS_REQUIRED", "true")
 		t.Setenv("KEY_PROVIDER", "aws-kms")
 		t.Setenv("KMS_KEY_ID", "alias/strait")
-		t.Setenv("KMS_ENVIRONMENT_KEY_IDS", " env_a=alias/a , env_b=alias/b ")
 
 		cfg, err := Load()
-		require.NoError(t, err)
-		keys, err := cfg.KMSKeys()
 
 		require.NoError(t, err)
-		assert.Equal(t, crypto.KMSKeys{
-			Default:       "alias/strait",
-			ByEnvironment: map[string]string{"env_a": "alias/a", "env_b": "alias/b"},
-		}, keys)
+		assert.Equal(t, crypto.KMSKeyProviderName, cfg.KeyProvider)
+		assert.Equal(t, "alias/strait", cfg.KMSKeyID)
 	})
 }

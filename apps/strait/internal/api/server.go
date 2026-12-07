@@ -83,7 +83,13 @@ type WorkerStore interface {
 
 // ProjectStore handles project CRUD operations.
 type ProjectStore interface {
-	CreateProject(ctx context.Context, project *domain.Project) error
+	ProvisionProject(ctx context.Context, project *domain.Project, admit func(ctx context.Context) error) (bool, error)
+	SetProjectSuspended(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error)
+	GetProjectState(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error)
+	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
+	UpdateProjectSettings(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error
+	AddOrgMember(ctx context.Context, org store.OrgScope, userID string) error
+	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
 	GetProject(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
 	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
 	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
@@ -118,18 +124,22 @@ type JobStore interface {
 	UpdateEnvironment(ctx context.Context, scope store.TenantScope, env *domain.Environment) error
 	DeleteEnvironment(ctx context.Context, scope store.TenantScope, id string) error
 	GetResolvedEnvironmentVariables(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error)
-	CreateJobSecret(ctx context.Context, secret *domain.JobSecret) error
-	ListJobSecrets(ctx context.Context, projectID, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
-	GetJobSecret(ctx context.Context, id, projectID string) (*domain.JobSecret, error)
-	DeleteJobSecret(ctx context.Context, id, projectID string) error
+	ListResolvedEnvironmentVariableNames(ctx context.Context, scope store.TenantScope, id string) ([]string, error)
+	ArchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
+	UnarchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
+	CreateJobSecret(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error
+	ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	GetJobSecret(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error)
+	UpdateJobSecretValue(ctx context.Context, scope store.TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
+	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
+	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	CreateJobDependency(ctx context.Context, dep *domain.JobDependency) error
 	GetJobDependency(ctx context.Context, id string) (*domain.JobDependency, error)
 	ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error)
 	DeleteJobDependency(ctx context.Context, id string) error
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error)
-	UpdateProjectDefaultRegion(ctx context.Context, projectID, defaultRegion string) error
-	UpdateProjectMaxKeyLifetimeDays(ctx context.Context, projectID string, days int) error
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
 	ListAPIKeysExpiringSoon(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
 	PauseJob(ctx context.Context, id, reason string) error
 	ResumeJob(ctx context.Context, id string) error
@@ -226,7 +236,7 @@ type RunWebhookStore interface {
 type RunAnalyticsStore interface {
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	QueueStats(ctx context.Context) (*store.QueueStats, error)
@@ -665,6 +675,7 @@ type Server struct {
 	usageReader                UsageReader
 	runAdmission               queue.RunAdmission
 	resourceLimit              ResourceLimit
+	retentionLimit             RetentionLimit
 	anomalyService             AnomalyService
 	priorityLimit              DispatchPriorityLimit
 	chExporter                 *clickhouse.Exporter
@@ -812,6 +823,7 @@ type ServerDeps struct {
 	CostService          CostService              // Optional: run cost history, exports, and project budgets.
 	UsageReader          UsageReader              // Optional: per-project usage meters and limit standing.
 	ResourceLimit        ResourceLimit            // Optional: limit seam consulted before a counted resource is created.
+	RetentionLimit       RetentionLimit           // Optional: configured retention a project setting cannot exceed.
 	RunAdmission         queue.RunAdmission       // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
 	AnomalyService       AnomalyService           // Optional: cost spike detection and thresholds.
 	PriorityLimit        DispatchPriorityLimit    // Optional: limit seam consulted for non-zero dispatch priorities.
@@ -888,7 +900,11 @@ func NewServer(deps ServerDeps) *Server {
 		poolStatter:        deps.PoolStatter,
 		permCache:          newPermissionCache(permCacheTTL(deps.Config), cacheDeps),
 		quotaCache: newQuotaCache(quotaCacheTTL(deps.Config), func(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
-			return deps.Store.GetProjectQuota(ctx, projectID)
+			scope, err := store.NewProjectScope(projectID)
+			if err != nil {
+				return nil, err
+			}
+			return deps.Store.GetProjectQuota(ctx, scope)
 		}, cacheDeps),
 		apiKeyCache:                newAPIKeyCache(apiKeyCacheTTL(deps.Config), cacheDeps),
 		apiJobCache:                newAPIJobCache(apiJobCacheTTL(deps.Config), apiJobLoader, cacheDeps),
@@ -907,6 +923,7 @@ func NewServer(deps ServerDeps) *Server {
 		usageReader:                deps.UsageReader,
 		runAdmission:               deps.RunAdmission,
 		resourceLimit:              deps.ResourceLimit,
+		retentionLimit:             deps.RetentionLimit,
 		anomalyService:             deps.AnomalyService,
 		priorityLimit:              deps.PriorityLimit,
 		chExporter:                 deps.CHExporter,

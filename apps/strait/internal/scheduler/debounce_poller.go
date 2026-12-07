@@ -163,7 +163,11 @@ func (p *DebouncePoller) withDebounceAdmissionGuard(ctx context.Context, job *do
 }
 
 func (p *DebouncePoller) checkFireLimits(ctx context.Context, job *domain.Job) error {
-	quota, err := p.store.GetProjectQuota(ctx, job.ProjectID)
+	scope, err := store.NewProjectScope(job.ProjectID)
+	if err != nil {
+		return err
+	}
+	quota, err := p.store.GetProjectQuota(ctx, scope)
 	if err != nil {
 		return err
 	}

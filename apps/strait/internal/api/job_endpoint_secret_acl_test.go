@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +25,8 @@ func TestSetJobEndpoint_SecretBearingJobRequiresSecretsWrite(t *testing.T) {
 				EndpointURL:   "https://old.example.com/run",
 			}, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, projectID, jobID, environment string, limit int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, limit int, _ *time.Time) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				jobID !=
@@ -69,7 +71,7 @@ func TestSetJobEndpoint_SecretBearingJobAllowsSecretsWrite(t *testing.T) {
 				EndpointURL:   "https://old.example.com/run",
 			}, nil
 		},
-		ListJobSecretsFunc: func(context.Context, string, string, string, int, *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(context.Context, store.TenantScope, string, string, int, *time.Time) ([]domain.JobSecret, error) {
 			require.Fail(t,
 
 				"ListJobSecrets should not be called when caller has secrets:write")
@@ -110,7 +112,8 @@ func TestUpdateJob_SecretBearingEndpointChangeRequiresSecretsWrite(t *testing.T)
 				Queue:         "default",
 			}, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, projectID, jobID, environment string, limit int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, limit int, _ *time.Time) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				jobID !=

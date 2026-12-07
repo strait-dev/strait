@@ -3,12 +3,14 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func (e *Executor) endpointSigningSecret(job *domain.Job) (string, error) {
@@ -37,10 +39,16 @@ func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]doma
 	}
 
 	secrets, err := e.dispatchSecretsCache.Load(ctx, secretsCacheKey, func(loadCtx context.Context) ([]domain.JobSecret, error) {
-		return e.store.ListJobSecretsByJob(loadCtx, job.ID, job.EnvironmentID)
+		scope, err := store.NewProjectScope(job.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		return e.store.ListJobSecretsByJob(loadCtx, scope, job.ID, job.EnvironmentID)
 	})
 	if err != nil {
-		return nil, newSetupError(false, "load job %s secrets: %w", job.ID, err)
+		// A deleted project never comes back for this run; anything else,
+		// a key store outage included, may pass.
+		return nil, newSetupError(errors.Is(err, store.ErrProjectDeleted), "load job %s secrets: %w", job.ID, err)
 	}
 	dispatchCacheSet(ctx, secretsCacheKey, secrets)
 	return secrets, nil
@@ -91,11 +99,7 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 	}
 	headers := make(map[string]string, headerCount)
 	for _, secret := range secrets {
-		value := secret.Value
-		if value == "" {
-			value = secret.EncryptedValue
-		}
-		headers["X-Secret-"+secret.SecretKey] = value
+		headers["X-Secret-"+secret.SecretKey] = string(secret.Value.Reveal())
 	}
 
 	if run.Attempt > 1 {

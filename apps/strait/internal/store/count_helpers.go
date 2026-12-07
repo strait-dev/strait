@@ -17,7 +17,7 @@ func (q *Queries) CountCronJobsByOrg(ctx context.Context, orgID string) (int, er
 	var count int
 	err := q.db.QueryRow(ctx, `
 		WITH active_projects AS (
-			SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL
+			SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL
 		)
 		SELECT
 			(SELECT COUNT(*) FROM jobs WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '') +
@@ -38,7 +38,7 @@ func (q *Queries) CountEnvironmentsByOrg(ctx context.Context, orgID string) (int
 	err := q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM environments
-		WHERE project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+		WHERE project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 	`, orgID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count environments by org: %w", err)
@@ -91,7 +91,7 @@ func (q *Queries) DeleteRunsByOrgOlderThan(ctx context.Context, orgID string, re
 				ORDER BY e.id DESC
 				LIMIT 1
 			) visibility ON TRUE
-			WHERE j.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+			WHERE j.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 			  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'canceled', 'timed_out')
 			  AND COALESCE(s.finished_at, jr.finished_at) IS NOT NULL
 			  AND COALESCE(s.finished_at, jr.finished_at) < $2
@@ -132,7 +132,7 @@ func (q *Queries) DeleteWorkflowRunsByOrgOlderThan(ctx context.Context, orgID st
 		WHERE id IN (
 			SELECT wr.id FROM workflow_runs wr
 			JOIN workflows w ON wr.workflow_id = w.id
-			WHERE w.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+			WHERE w.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 			  AND wr.status IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')
 			  AND wr.finished_at IS NOT NULL
 			  AND wr.finished_at < $2
@@ -157,7 +157,7 @@ func (q *Queries) DeactivateExcessEnvironments(ctx context.Context, orgID string
 		DELETE FROM environments
 		WHERE id IN (
 			SELECT e.id FROM environments e
-			WHERE e.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+			WHERE e.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 			  AND e.is_standard = false
 			ORDER BY e.created_at DESC
 			OFFSET $2
@@ -179,7 +179,7 @@ func (q *Queries) DeactivateExcessCronJobs(ctx context.Context, orgID string, ma
 
 	rows, err := q.db.Query(ctx, `
 		WITH active_projects AS (
-			SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL
+			SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL
 		),
 		ranked_schedules AS (
 			SELECT 'job' AS kind, j.id, j.updated_at
@@ -240,7 +240,7 @@ func (q *Queries) DeactivateExcessWebhookSubscriptions(ctx context.Context, orgI
 		UPDATE webhook_subscriptions SET active = false
 		WHERE id IN (
 			SELECT ws.id FROM webhook_subscriptions ws
-			WHERE ws.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+			WHERE ws.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 			  AND ws.active = true
 			ORDER BY ws.created_at DESC, ws.id DESC
 			OFFSET $2
@@ -269,7 +269,7 @@ func (q *Queries) CountLogDrainsByOrg(ctx context.Context, orgID string) (int, e
 	err := q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM log_drains
-		WHERE project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+		WHERE project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 	`, orgID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count log drains by org: %w", err)
@@ -304,7 +304,7 @@ func (q *Queries) DeactivateExcessLogDrains(ctx context.Context, orgID string, m
 		UPDATE log_drains SET enabled = false, updated_at = NOW()
 		WHERE id IN (
 			SELECT ld.id FROM log_drains ld
-			WHERE ld.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+			WHERE ld.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 			  AND ld.enabled = true
 			ORDER BY ld.created_at DESC, ld.id DESC
 			OFFSET $2

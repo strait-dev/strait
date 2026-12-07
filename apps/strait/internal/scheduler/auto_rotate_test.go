@@ -52,7 +52,8 @@ func (m *mockAutoRotateStore) CreateRotatedAPIKey(ctx context.Context, oldKeyID 
 	return m.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
 }
 
-func (m *mockAutoRotateStore) GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+func (m *mockAutoRotateStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+	projectID := scope.ProjectID()
 	if m.getProjectQuotaFn != nil {
 		return m.getProjectQuotaFn(ctx, projectID)
 	}

@@ -59,7 +59,8 @@ func TestTriggerJob_DryRunRejectsPriorityAboveLimit(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 	}
@@ -83,7 +84,8 @@ func TestTriggerJob_DryRunRejectsDailyCostBudgetExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, projectID string, timezone string) (int64, error) {

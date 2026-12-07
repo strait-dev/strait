@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/store"
 	"strait/internal/usage"
 
@@ -626,6 +627,9 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		if errors.As(err, &statusErr) {
 			return nil, err
 		}
+		if errors.Is(err, projects.ErrNotOrgMember) {
+			return nil, huma.Error400BadRequest(notOrgMemberMessage)
+		}
 		return nil, huma.Error500InternalServerError("failed to assign role")
 	}
 	s.invalidatePermissionCacheForUser(ctx, m.ProjectID, m.UserID)
@@ -681,7 +685,11 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: statusErr.Error()})
 				continue
 			}
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "failed to assign role"})
+			message := "failed to assign role"
+			if errors.Is(err, projects.ErrNotOrgMember) {
+				message = notOrgMemberMessage
+			}
+			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: message})
 			continue
 		}
 		s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
@@ -710,8 +718,10 @@ func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.Projec
 			}
 		}
 	}
-	return s.store.AssignMemberRole(ctx, m)
+	return s.projectService().AssignRole(ctx, m)
 }
+
+const notOrgMemberMessage = "user is not a member of the project's organization"
 
 type ListMembersInput struct {
 	Limit  string `query:"limit"`

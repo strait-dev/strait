@@ -109,7 +109,6 @@ var publicSecretLikeNames = map[string]string{
 	"BlobS3KMSKeyID":               "the name of a KMS key, not key material",
 	"KeyProvider":                  "the name of the key provider, local or kms",
 	"KMSKeyID":                     "the name of a KMS key, not key material",
-	"KMSEnvironmentKeyIDs":         "names of KMS keys, not key material",
 }
 
 func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {

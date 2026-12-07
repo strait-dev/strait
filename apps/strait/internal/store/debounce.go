@@ -234,7 +234,7 @@ type DebounceStore interface {
 	InsertDebouncePendingIfAbsent(ctx context.Context, d *domain.DebouncePending) (bool, error)
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)

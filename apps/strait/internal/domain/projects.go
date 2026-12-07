@@ -1,0 +1,184 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"time"
+	"unicode/utf8"
+)
+
+// ProjectReviveWindow is how long after a project is deleted that creating a
+// project with its slug brings it back.
+const ProjectReviveWindow = 30 * 24 * time.Hour
+
+// Defaults and bounds of project settings.
+const (
+	DefaultRunRetentionDays    = 30
+	MinRecordRetentionDays     = 365
+	maxProjectRetentionDays    = 36500
+	maxProjectDescriptionRunes = 500
+	maxMinScheduleIntervalSecs = 24 * 60 * 60
+)
+
+// ErrInvalidProjectSettings marks a settings value that is out of range.
+var ErrInvalidProjectSettings = errors.New("invalid project settings")
+
+// ProjectPreferences is the free-form part of project settings, stored as one
+// jsonb value. Every field is declared here: an unknown field is refused on
+// write and on read.
+type ProjectPreferences struct {
+	Description string `json:"description,omitempty"`
+}
+
+// Validate checks the preferences against their bounds.
+func (p ProjectPreferences) Validate() error {
+	if utf8.RuneCountInString(p.Description) > maxProjectDescriptionRunes {
+		return fmt.Errorf("%w: description is longer than %d characters", ErrInvalidProjectSettings, maxProjectDescriptionRunes)
+	}
+	return nil
+}
+
+// ProjectSettings are the settings a project owner reads and changes.
+type ProjectSettings struct {
+	ProjectID string
+	// Timezone is the zone of schedules that name none.
+	Timezone string
+	// RetentionRunsDays is how long a finished run is kept.
+	RetentionRunsDays int
+	// RetentionRecordDays is how long record entries are kept, unless
+	// RetentionRecordForever is set.
+	RetentionRecordDays    int
+	RetentionRecordForever bool
+	// MinScheduleIntervalSecs is the shortest interval a schedule may have.
+	MinScheduleIntervalSecs int
+	// MaxKeyLifetimeDays bounds API key lifetimes; 0 means no bound.
+	MaxKeyLifetimeDays int
+	Preferences        ProjectPreferences
+}
+
+// DefaultProjectSettings are the settings of a project that has changed none.
+func DefaultProjectSettings(projectID string) ProjectSettings {
+	return ProjectSettings{
+		ProjectID:               projectID,
+		Timezone:                "UTC",
+		RetentionRunsDays:       DefaultRunRetentionDays,
+		RetentionRecordDays:     MinRecordRetentionDays,
+		MinScheduleIntervalSecs: DefaultMinScheduleIntervalSecs,
+	}
+}
+
+// ProjectSettingsPatch changes the settings whose field is set.
+type ProjectSettingsPatch struct {
+	Timezone                *string
+	RetentionRunsDays       *int
+	RetentionRecordDays     *int
+	RetentionRecordForever  *bool
+	MinScheduleIntervalSecs *int
+	MaxKeyLifetimeDays      *int
+	Preferences             *ProjectPreferences
+}
+
+// Empty reports whether the patch changes nothing.
+func (p ProjectSettingsPatch) Empty() bool {
+	return p == ProjectSettingsPatch{}
+}
+
+// Validate checks every set field. An empty timezone is not a zone; "Local"
+// is the server's zone and is refused.
+func (p ProjectSettingsPatch) Validate() error {
+	if p.Timezone != nil {
+		if err := ValidateTimezone(*p.Timezone); err != nil {
+			return err
+		}
+	}
+	if err := checkSettingRange("retention_runs_days", p.RetentionRunsDays, 1, maxProjectRetentionDays); err != nil {
+		return err
+	}
+	if err := checkSettingRange("retention_record_days", p.RetentionRecordDays, MinRecordRetentionDays, maxProjectRetentionDays); err != nil {
+		return err
+	}
+	if err := checkSettingRange("min_schedule_interval_secs", p.MinScheduleIntervalSecs, DefaultMinScheduleIntervalSecs, maxMinScheduleIntervalSecs); err != nil {
+		return err
+	}
+	if err := checkSettingRange("max_key_lifetime_days", p.MaxKeyLifetimeDays, 0, maxProjectRetentionDays); err != nil {
+		return err
+	}
+	if p.Preferences != nil {
+		return p.Preferences.Validate()
+	}
+	return nil
+}
+
+func checkSettingRange(name string, value *int, low, high int) error {
+	if value == nil || (*value >= low && *value <= high) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s must be between %d and %d", ErrInvalidProjectSettings, name, low, high)
+}
+
+// ValidateTimezone accepts an IANA zone name or "UTC".
+func ValidateTimezone(name string) error {
+	if name == "" || name == "Local" {
+		return fmt.Errorf("%w: unknown timezone %q", ErrInvalidProjectSettings, name)
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return fmt.Errorf("%w: unknown timezone %q", ErrInvalidProjectSettings, name)
+	}
+	return nil
+}
+
+// RecordRetention is how long a project keeps record entries.
+type RecordRetention struct {
+	Days    int
+	Forever bool
+}
+
+// ConnectionState is the state of a connection's tokens.
+type ConnectionState string
+
+const (
+	ConnectionActive  ConnectionState = "active"
+	ConnectionExpired ConnectionState = "expired"
+	ConnectionRevoked ConnectionState = "revoked"
+)
+
+// Connection is an account at an outside provider that one environment may act
+// as. Its tokens are sealed.
+type Connection struct {
+	ID                string          `json:"id"`
+	ProjectID         string          `json:"project_id"`
+	EnvironmentID     string          `json:"environment_id"`
+	Provider          string          `json:"provider"`
+	Label             string          `json:"label,omitempty"`
+	ExternalAccountID string          `json:"external_account_id"`
+	Scopes            []string        `json:"scopes,omitempty"`
+	State             ConnectionState `json:"state"`
+	// Tokens is the sealed envelope. It is empty once the connection is
+	// revoked, and on every read that does not ask for tokens.
+	Tokens     SealedValue `json:"-"`
+	KeyVersion string      `json:"key_version,omitempty"`
+	ExpiresAt  *time.Time  `json:"expires_at,omitempty"`
+	RevokedAt  *time.Time  `json:"revoked_at,omitempty"`
+	CreatedBy  string      `json:"created_by,omitempty"`
+	CreatedAt  time.Time   `json:"created_at"`
+	UpdatedAt  time.Time   `json:"updated_at"`
+}
+
+// PauseReasonEnvironmentArchived is the pause reason of a job whose environment
+// is archived.
+const PauseReasonEnvironmentArchived = "environment archived"
+
+// EnvironmentArchived reports whether the job is paused because its environment
+// is archived, which refuses new runs on every path.
+func (j *Job) EnvironmentArchived() bool {
+	return j.Paused && j.PauseReason == PauseReasonEnvironmentArchived
+}
+
+// SecretValue is a secret in the clear, on its way into or out of the store. It
+// holds its bytes like a SealedValue, so it never prints or marshals them.
+type SecretValue struct{ SealedValue }
+
+// NewSecretValue copies value into a SecretValue.
+func NewSecretValue(value []byte) SecretValue {
+	return SecretValue{SealedValue: NewSealedValue(value)}
+}

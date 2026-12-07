@@ -45,7 +45,8 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, projectID, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			if projectID == projectA {
 				return []domain.JobSecret{{ID: "secret-a", ProjectID: projectA, SecretKey: "KEY_A", CreatedAt: now, UpdatedAt: now}}, nil
 			}
@@ -806,10 +807,10 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 
 	ms := newIsolationStore()
 	var gotProjectID string
-	ms.GetResolvedEnvironmentVariablesFunc = func(_ context.Context, tenant store.TenantScope, _ string) (map[string]string, error) {
+	ms.ListResolvedEnvironmentVariableNamesFunc = func(_ context.Context, tenant store.TenantScope, _ string) ([]string, error) {
 		projectID := tenant.ProjectID()
 		gotProjectID = projectID
-		return map[string]string{"FOO": "bar"}, nil
+		return []string{"FOO"}, nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -832,11 +833,11 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 				t, tt.wantCode, w.
 					Code)
 			// Regression guard (I1): when the resolve runs, it must be scoped to
-			// the caller's project so the secret-decrypting query cannot resolve
-			// another tenant's environment chain.
+			// the caller's project so it cannot walk another tenant's environment
+			// chain.
 			if tt.wantCode == http.StatusOK {
 				assert.Equal(t, tt.projectID, gotProjectID,
-					"GetResolvedEnvironmentVariables must be called with the request's project")
+					"variables must be listed with the request's project")
 			}
 		})
 	}

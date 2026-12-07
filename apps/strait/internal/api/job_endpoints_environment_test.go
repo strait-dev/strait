@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +19,7 @@ func TestHandleSetJobEndpoint_EnvironmentScopedCallerCannotReplaceOtherEnvironme
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
 		UpdateJobEndpointFunc: func(_ context.Context, _, _, _, _, _ string) error {

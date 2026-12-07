@@ -9,6 +9,7 @@ import (
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ func newJobEndpointTestServer(t *testing.T, job *domain.Job, capture *atomic.Poi
 			snapshot := *job
 			return &snapshot, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
 		UpdateJobEndpointFunc: func(_ context.Context, jobID, _, endpointURL, fallbackURL, signingSecret string) error {

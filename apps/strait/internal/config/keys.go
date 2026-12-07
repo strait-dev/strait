@@ -23,9 +23,6 @@ func validateKeyProviderConfig(cfg *Config) error {
 		if cfg.KMSKeyID != "" {
 			return keyProviderUnusedError("KMS_KEY_ID")
 		}
-		if len(cfg.KMSEnvironmentKeyIDs) > 0 {
-			return keyProviderUnusedError("KMS_ENVIRONMENT_KEY_IDS")
-		}
 		return nil
 	case crypto.KMSKeyProviderName:
 		if strings.TrimSpace(cfg.KMSKeyID) == "" {
@@ -34,8 +31,7 @@ func validateKeyProviderConfig(cfg *Config) error {
 				Message: "is required when KEY_PROVIDER is " + crypto.KMSKeyProviderName,
 			}
 		}
-		_, err := cfg.KMSKeys()
-		return err
+		return nil
 	default:
 		return &domain.ConfigError{
 			Field: "KEY_PROVIDER",
@@ -50,33 +46,4 @@ func keyProviderUnusedError(field string) error {
 		Field:   field,
 		Message: "is set but KEY_PROVIDER is not " + crypto.KMSKeyProviderName,
 	}
-}
-
-// KMSKeys returns the KMS keys of the aws-kms key provider.
-func (c Config) KMSKeys() (crypto.KMSKeys, error) {
-	keys := crypto.KMSKeys{
-		Default:       strings.TrimSpace(c.KMSKeyID),
-		ByEnvironment: make(map[string]string, len(c.KMSEnvironmentKeyIDs)),
-	}
-	for _, entry := range c.KMSEnvironmentKeyIDs {
-		if strings.TrimSpace(entry) == "" {
-			continue
-		}
-		environment, key, found := strings.Cut(entry, "=")
-		environment, key = strings.TrimSpace(environment), strings.TrimSpace(key)
-		if !found || environment == "" || key == "" {
-			return crypto.KMSKeys{}, &domain.ConfigError{
-				Field:   "KMS_ENVIRONMENT_KEY_IDS",
-				Message: fmt.Sprintf("entry %q is not environment_id=key_id", entry),
-			}
-		}
-		if _, ok := keys.ByEnvironment[environment]; ok {
-			return crypto.KMSKeys{}, &domain.ConfigError{
-				Field:   "KMS_ENVIRONMENT_KEY_IDS",
-				Message: fmt.Sprintf("environment %q is listed twice", environment),
-			}
-		}
-		keys.ByEnvironment[environment] = key
-	}
-	return keys, nil
 }

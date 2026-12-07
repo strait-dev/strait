@@ -19,6 +19,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -49,6 +50,11 @@ func TestMain(m *testing.M) {
 
 	testStore = store.NewWithContextRouting(testEnv.DB.Pool)
 	testStore.SetSecretEncryptionKey(testEncryptionKey)
+	keys, err := crypto.NewLocalKeyProvider(crypto.NewSecretString(testEncryptionKey))
+	if err != nil {
+		log.Fatalf("setup key provider: %v", err)
+	}
+	testStore.SetSealer(projects.NewStoreSealer(projects.NewSealer(keys)))
 	if err := resetE2EHarness(ctx); err != nil {
 		log.Fatalf("setup e2e harness: %v", err)
 	}
@@ -59,6 +65,21 @@ func TestMain(m *testing.M) {
 	}
 	testEnv.Cleanup(ctx)
 	os.Exit(code)
+}
+
+// insertE2EProject writes a project row under the organization with the
+// external reference org, creating the organization if there is none.
+func insertE2EProject(t *testing.T, projectID, org, name string) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := testEnv.DB.Pool.Exec(ctx,
+		`INSERT INTO organizations (external_ref) VALUES ($1) ON CONFLICT (external_ref) DO NOTHING`, org)
+	require.NoError(t, err)
+	_, err = testEnv.DB.Pool.Exec(ctx,
+		`INSERT INTO projects (id, org_id, name) VALUES ($1, org_id_of($2), $3)
+		 ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id`,
+		projectID, org, name)
+	require.NoError(t, err)
 }
 
 func resetE2EHarness(ctx context.Context) error {

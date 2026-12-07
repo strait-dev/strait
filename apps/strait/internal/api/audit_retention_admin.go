@@ -10,7 +10,7 @@ import (
 )
 
 // Admin-only endpoints for managing the per-project audit retention
-// override stored in project_quotas.audit_retention_days. Access is
+// override stored in project_settings.audit_retention_days. Access is
 // restricted to internal-secret callers (requireAdmin) and tenant
 // isolation is structural: the project_id always comes from the
 // authenticated request context, so an admin key scoped to project A

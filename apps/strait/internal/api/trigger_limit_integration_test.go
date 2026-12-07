@@ -91,7 +91,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 				Name:  "trigger limit project",
 			}))
 
-	if _, err := db.Pool.Exec(ctx, `INSERT INTO project_quotas (project_id, max_queued_runs) VALUES ($1, 1)`, projectID); err != nil {
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)`, projectID); err != nil {
 		require.Failf(t, "test failure",
 
 			"insert project quota: %v", err)
@@ -238,7 +238,7 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testi
 
 			"insert project: %v", err)
 	}
-	if _, err := db.Pool.Exec(ctx, `INSERT INTO project_quotas (project_id, max_queued_runs) VALUES ($1, 1)`, projectID); err != nil {
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)`, projectID); err != nil {
 		require.Failf(t, "test failure",
 
 			"insert project quota: %v", err)
@@ -314,7 +314,7 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 			},
 		))
 
-	if _, err := db.Pool.Exec(ctx, `INSERT INTO project_quotas (project_id, max_queued_runs) VALUES ($1, 1)`, projectID); err != nil {
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)`, projectID); err != nil {
 		require.Failf(t, "test failure",
 
 			"insert project quota: %v", err)

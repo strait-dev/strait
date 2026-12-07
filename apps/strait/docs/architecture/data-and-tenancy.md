@@ -28,7 +28,7 @@ time, so a new row lands at the end of its index.
 
 | Why | Columns |
 |---|---|
-| Someone else issues the value | `org_id`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `known_actors.id`, idempotency and event keys |
+| Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `known_actors.id`, idempotency and event keys |
 | The workflow engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `workflow_step_approvals.id` |
 | A snapshot id is built from the workflow id, version and step | `workflow_versions.id`, `workflow_version_steps.id` and `workflow_version_id` |
 | Version ids are short random strings | `version_id`, `job_runs.job_version_id`, `workflow_runs.workflow_version_id` |
@@ -37,7 +37,7 @@ time, so a new row lands at the end of its index.
 ### Primary keys that are not a UUIDv7 `id`
 
 - Rows keyed by what they describe have no `id` of their own, for example `job_run_state`
-  (`run_id`), `project_quotas` (`project_id`) or `endpoint_circuit_state` (`endpoint_url`).
+  (`run_id`), `project_settings` (`project_id`) or `endpoint_circuit_state` (`endpoint_url`).
 - Append-only queue and run ledgers use a `bigint` sequence, because readers resume from the
   highest value they saw.
 - The tables listed above whose `id` is text.
@@ -69,6 +69,14 @@ transaction that other code opens. Superusers and roles with `BYPASSRLS` skip ev
 
 Policies are the second layer. Store queries for a tenant also filter by `project_id`.
 
+## Organizations
+
+An organization is a row in `organizations`. Its `external_ref` is the id the sign-in system
+gives, which is the id the API takes and events carry; `projects.org_id` and
+`org_members.org_id` point at the row's UUID. The row is written with the first project or
+member that names the reference. A role in a project goes only to a member of its
+organization, and removing the member ends every role and grant they hold in its projects.
+
 ## The scoped store
 
 A converted query takes the tenant it runs for as a value, right after the context, and puts it
@@ -83,9 +91,10 @@ changes them, so a scope cannot be widened after it is built.
 | `OrgScope` | The projects of one organization, listed by id | `ResolveOrgScope`, after the caller's right to the organization is checked |
 | `SystemScope` | Every project, for a named background job | `NewSystemScope`, never from request handling |
 
-Environment queries take a `TenantScope`, which is a `ProjectScope` or a `Scope`, and with a
-`Scope` they reach that one environment. Job groups, idempotency keys and projects belong to the
-whole project, so their queries take only a `ProjectScope`. `ProjectOnly` turns a `TenantScope`
+Environment, secret and connection queries take a `TenantScope`, which is a `ProjectScope` or a
+`Scope`, and with a `Scope` they reach that one environment. Job groups, idempotency keys,
+project settings and projects belong to the whole project, so their queries take only a
+`ProjectScope`. `ProjectOnly` turns a `TenantScope`
 into a `ProjectScope` and refuses a `Scope` with `ErrEnvironmentNotAllowed`.
 
 - A constructor refuses an empty id, and a query refuses the zero value of a scope, with
@@ -96,13 +105,15 @@ into a `ProjectScope` and refuses a `Scope` with `ErrEnvironmentNotAllowed`.
   as an id that does not exist.
 - An insert fills `project_id` from the scope (`Stamp`) and fails with `ErrScopeMismatch` when
   the row already names another one.
-- Environments and job groups of a deleted project are not found, and an `OrgScope` from
-  `ResolveOrgScope` leaves deleted projects out.
+- Environments, secrets, connections and job groups of a deleted project are not found, its
+  environment variables and job secrets do not resolve, and nothing new is written into it. An
+  `OrgScope` from `ResolveOrgScope` leaves deleted projects out.
 - Pause, resume and statistics of a job group touch only jobs and runs of the scope's project,
   even if a row of another project points at the group.
 
-The scoped queries are the ones for projects, environments, job groups, idempotency keys, the
-organization lists of runs and jobs, and the event relay's outbox queries, which run under a
+The scoped queries are the ones for projects, project settings, environments, secrets,
+connections, job groups, idempotency keys, organization members, the organization lists of runs
+and jobs, and the event relay's outbox queries, which run under a
 `SystemScope` except where they write or look up rows of one project. The other tables take plain
 ids and rely on their
 `project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads
@@ -123,11 +134,12 @@ function may run more than once, so it must have no effect outside the database.
 
 `event_outbox` holds changes that other parts of Strait react to. A row is written in the
 transaction that made the change, mostly by capture triggers on the run, workflow, event trigger,
-and cached tables, so an event exists exactly when its change committed. The relay in
+project, environment, secret, connection, member, and cached tables, so an event exists exactly
+when its change committed. The relay in
 [`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
 
-- The payload holds ids, states, and times. Inputs, outputs, errors, tags, and secrets stay in
-  their own tables, and a sink reads what it needs when it delivers.
+- The payload holds ids, states, and times, and for a project, environment, or secret change its
+  name. Inputs, outputs, errors, tags, and secret values stay in their own tables, and a sink reads what it needs when it delivers.
 - The table is partitioned by day on the time inside the UUIDv7 id. Published partitions are
   dropped after a day; a partition with a failed event is kept for 14 days.
 - Its policy is in `000011_events_outbox`. Reads follow the rules above. An insert is also

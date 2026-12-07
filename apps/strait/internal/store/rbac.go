@@ -189,6 +189,9 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AssignMemberRole")
 	defer span.End()
 
+	if err := q.requireOrgMember(ctx, m.ProjectID, m.UserID); err != nil {
+		return fmt.Errorf("assign member role: %w", err)
+	}
 	if m.ID == "" {
 		m.ID = uuid.Must(uuid.NewV7()).String()
 	}

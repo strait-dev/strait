@@ -147,7 +147,7 @@ func acquireTriggerAdmissionLocks(ctx context.Context, tx store.DBTX, job *domai
 		var projectID string
 		if err := tx.QueryRow(ctx, `
 			SELECT project_id
-			FROM project_quotas
+			FROM project_settings
 			WHERE project_id = $1
 			FOR UPDATE`, job.ProjectID).Scan(&projectID); err != nil {
 			return classifyTriggerAdmissionLockError(err)

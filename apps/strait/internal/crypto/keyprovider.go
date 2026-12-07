@@ -16,6 +16,10 @@ type KeyScope struct {
 	// EnvironmentID is empty for a value that belongs to the whole project. An
 	// empty environment is bound like any other: it does not match a named one.
 	EnvironmentID string
+	// KeyID names the environment's own wrapping key. It selects the key that
+	// wraps a new data key and is not part of the binding. A provider that
+	// derives its keys ignores it.
+	KeyID string
 }
 
 // Validate rejects a scope with no project.

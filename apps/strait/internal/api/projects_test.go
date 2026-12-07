@@ -21,16 +21,17 @@ func TestHandleCreateProject_Success(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 			created.Store(true)
+			p.ID = "proj-1"
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
-			return nil
+			return false, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"My Project"}`
+	body := `{"org_id":"org-1","name":"My Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusCreated,
@@ -59,9 +60,8 @@ func TestHandleCreateProject_MissingFields(t *testing.T) {
 		name string
 		body string
 	}{
-		{"missing_id", `{"org_id":"org-1","name":"My Project"}`},
-		{"missing_org_id", `{"id":"proj-1","name":"My Project"}`},
-		{"missing_name", `{"id":"proj-1","org_id":"org-1"}`},
+		{"missing_org_id", `{"name":"My Project"}`},
+		{"missing_name", `{"org_id":"org-1"}`},
 	}
 
 	for _, tc := range tests {
@@ -75,11 +75,31 @@ func TestHandleCreateProject_MissingFields(t *testing.T) {
 	}
 }
 
+func TestHandleCreateProject_CallerSuppliedID(t *testing.T) {
+	t.Parallel()
+	asked := "not called"
+	ms := &APIStoreMock{
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
+			asked = p.ID
+			p.ID = "generated"
+			return false, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"id":"019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f","org_id":"org-1","name":"My Project"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
+
+	require.Equal(t, http.StatusCreated, w.Code)
+	require.Empty(t, asked, "Strait generates project ids")
+}
+
 func TestHandleCreateProject_NameTooShort(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"X"}`
+	body := `{"org_id":"org-1","name":"X"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusUnprocessableEntity,
@@ -91,16 +111,16 @@ func TestHandleCreateProject_Idempotent(t *testing.T) {
 	t.Parallel()
 	var callCount atomic.Int32
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 			callCount.Add(1)
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
-			return nil
+			return false, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"My Project"}`
+	body := `{"org_id":"org-1","name":"My Project"}`
 	for range 2 {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
@@ -115,13 +135,13 @@ func TestHandleCreateProject_Idempotent(t *testing.T) {
 func TestHandleCreateProject_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return fmt.Errorf("db error")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, fmt.Errorf("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"My Project"}`
+	body := `{"org_id":"org-1","name":"My Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusInternalServerError,
@@ -350,7 +370,7 @@ func TestProjectEndpoints_APIKey_CreateForbidden(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-2","org_id":"org-1","name":"New Project"}`
+	body := `{"org_id":"org-1","name":"New Project"}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/projects/", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	req.Header.Set("Content-Type", "application/json")
@@ -466,10 +486,10 @@ func TestProjectEndpoints_InternalSecret(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 			p.CreatedAt = now
 			p.UpdatedAt = now
-			return nil
+			return false, nil
 		},
 		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
 			id := tenant.ProjectID()
@@ -487,7 +507,7 @@ func TestProjectEndpoints_InternalSecret(t *testing.T) {
 
 	// POST create
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"id":"p1","org_id":"o1","name":"Test"}`))
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"org_id":"o1","name":"Test"}`))
 	require.Equal(t, http.StatusCreated,
 
 		w.Code)

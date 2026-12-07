@@ -63,7 +63,7 @@ func newRunsTriggerHarness(t *testing.T, opts runsTriggerOptions) *runsTriggerHa
 			}
 			return opts.recentByHash(since, payload), nil
 		},
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) { return nil, nil },
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) {
 			return true, nil
 		},

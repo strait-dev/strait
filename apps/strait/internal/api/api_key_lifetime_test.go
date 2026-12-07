@@ -22,7 +22,7 @@ func newAPIKeyTestServer(t *testing.T, maxLifetimeDays int) *Server {
 	t.Helper()
 
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{
 				ProjectID:          "proj-1",
 				MaxKeyLifetimeDays: maxLifetimeDays,
@@ -133,7 +133,7 @@ func TestCreateAPIKey_QuotaLookupFailureFailsClosed(t *testing.T) {
 
 	createCalled := false
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, errors.New("quota store unavailable")
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
@@ -164,7 +164,8 @@ func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry(t *testing.T) {
 				Scopes:    []string{domain.ScopeJobsRead},
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -197,7 +198,8 @@ func TestRotateAPIKey_NoMaxLifetime_RejectsLegacyNoExpiry(t *testing.T) {
 				Scopes:    []string{domain.ScopeJobsRead},
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 0}, nil
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
@@ -231,7 +233,8 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 				ExpiresAt: &overlong,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {

@@ -91,7 +91,7 @@ func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled(t *testing.T) {
 					"env-secret",
 		)
 
-		return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "super-secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("super-secret"))}}, nil
 	}
 
 	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())

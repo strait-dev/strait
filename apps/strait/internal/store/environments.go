@@ -2,13 +2,14 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/dbscan"
 	"strait/internal/domain"
 
@@ -18,52 +19,200 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// maxEnvironmentDepth is the longest inheritance chain, the environment itself
+// included.
+const maxEnvironmentDepth = 10
+
+var (
+	// ErrStandardEnvironment is returned when attempting to delete a standard
+	// environment.
+	ErrStandardEnvironment = errors.New("cannot modify standard environment")
+	// ErrEnvironmentParentCycle means a parent would make an environment
+	// inherit from itself.
+	ErrEnvironmentParentCycle = errors.New("environment cannot inherit from itself")
+	// ErrEnvironmentParentDepth means an inheritance chain would be too long.
+	ErrEnvironmentParentDepth = errors.New("environment inheritance is too deep")
+	// ErrEnvironmentParentNotFound means the parent is not an environment of
+	// the same project.
+	ErrEnvironmentParentNotFound = errors.New("parent environment not found")
+	// ErrEnvironmentHasChildren means other environments inherit from the one
+	// being deleted.
+	ErrEnvironmentHasChildren = errors.New("environment has child environments")
+	// ErrEnvironmentInUse means jobs still run in the environment being
+	// deleted.
+	ErrEnvironmentInUse = errors.New("environment is in use")
+)
+
+// environmentColumns name the variables but never read their values.
+const environmentColumns = `id::text, project_id::text, name, slug, parent_environment_id::text, is_standard,
+	archived_at, COALESCE(kms_key_arn, ''), created_at, updated_at,
+	ARRAY(SELECT s.name FROM secrets s
+	      WHERE s.environment_id = environments.id AND s.scope_kind = 'environment'
+	      ORDER BY s.name)`
+
 // CreateEnvironment adds an environment to the scope's project. A caller bound
 // to one environment cannot make another, so it takes a ProjectScope.
 func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEnvironment")
 	defer span.End()
 
-	if _, _, err := bindScope(ctx, scope); err != nil {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
 	if err := scope.Stamp(&env.ProjectID); err != nil {
+		return fmt.Errorf("create environment: %w", err)
+	}
+	if err := q.requireWritableProject(ctx, projectID); err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
 
 	if env.ID == "" {
 		env.ID = uuid.Must(uuid.NewV7()).String()
 	}
-
-	variablesJSON, variablesEncrypted, err := q.prepareEnvironmentVariables(env.ID, env.Variables)
+	// Sealed before the transaction, so no transaction waits on a key store.
+	variables, err := q.sealVariables(ctx, projectID, env)
 	if err != nil {
-		return err
-	}
-
-	query := `
-		INSERT INTO environments (id, project_id, name, slug, parent_id, variables, variables_encrypted, is_standard)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING created_at, updated_at`
-
-	err = q.db.QueryRow(
-		ctx,
-		query,
-		env.ID,
-		env.ProjectID,
-		env.Name,
-		env.Slug,
-		dbscan.NilIfEmptyString(env.ParentID),
-		variablesJSON,
-		variablesEncrypted,
-		env.IsStandard,
-	).Scan(&env.CreatedAt, &env.UpdatedAt)
-	if err != nil {
-		if isEnvironmentSlugConflict(err) {
-			return ErrEnvironmentSlugTaken
-		}
 		return fmt.Errorf("create environment: %w", err)
 	}
+	insert := func(ctx context.Context, q *Queries) error {
+		if env.ParentID != "" {
+			if err := q.checkEnvironmentParent(ctx, projectID, env.ID, env.ParentID); err != nil {
+				return err
+			}
+		}
+		err := q.db.QueryRow(ctx, `
+			INSERT INTO environments (id, project_id, name, slug, parent_environment_id, is_standard, kms_key_arn)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			RETURNING created_at, updated_at`,
+			env.ID, env.ProjectID, env.Name, env.Slug, dbscan.NilIfEmptyString(env.ParentID),
+			env.IsStandard, dbscan.NilIfEmptyString(env.KMSKeyARN),
+		).Scan(&env.CreatedAt, &env.UpdatedAt)
+		if err != nil {
+			if isEnvironmentSlugConflict(err) {
+				return ErrEnvironmentSlugTaken
+			}
+			return err
+		}
+		return q.writeVariables(ctx, projectID, env.ID, variables)
+	}
 
+	if env.ParentID == "" && len(env.Variables) == 0 {
+		err = insert(ctx, q)
+	} else {
+		err = q.atomically(ctx, insert)
+	}
+	if err != nil {
+		return fmt.Errorf("create environment: %w", err)
+	}
+	if env.Variables != nil {
+		env.VariableKeys = sortedKeys(env.Variables)
+	}
+	return nil
+}
+
+// atomically runs fn in one transaction, or on the current handle when it
+// cannot begin one.
+func (q *Queries) atomically(ctx context.Context, fn func(ctx context.Context, q *Queries) error) error {
+	if _, ok := q.db.(TxBeginner); !ok {
+		return fn(ctx, q)
+	}
+	return q.RunInTx(ctx, fn)
+}
+
+// checkEnvironmentParent refuses a parent outside the project, a cycle, and a
+// chain longer than maxEnvironmentDepth. It locks the project's environment
+// tree until the transaction ends, so two changes cannot close a cycle between
+// them.
+func (q *Queries) checkEnvironmentParent(ctx context.Context, projectID, id, parentID string) error {
+	if parentID == id {
+		return ErrEnvironmentParentCycle
+	}
+	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "environment_tree:"+projectID); err != nil {
+		return fmt.Errorf("lock environment tree: %w", err)
+	}
+	var ancestors, height int
+	var cycle bool
+	err := q.db.QueryRow(ctx, `
+		WITH RECURSIVE up AS (
+			SELECT id, parent_environment_id, 1 AS depth
+			FROM environments
+			WHERE id = $2 AND project_id = $1
+			UNION ALL
+			SELECT e.id, e.parent_environment_id, up.depth + 1
+			FROM environments e
+			JOIN up ON e.id = up.parent_environment_id
+			WHERE e.project_id = $1 AND up.depth <= $4
+		), down AS (
+			SELECT id, 1 AS depth
+			FROM environments
+			WHERE id = $3 AND project_id = $1
+			UNION ALL
+			SELECT e.id, down.depth + 1
+			FROM environments e
+			JOIN down ON e.parent_environment_id = down.id
+			WHERE e.project_id = $1 AND down.depth <= $4
+		)
+		SELECT
+			(SELECT count(*) FROM up),
+			COALESCE((SELECT max(depth) FROM down), 1),
+			EXISTS (SELECT 1 FROM up WHERE id = $3)`,
+		projectID, parentID, id, maxEnvironmentDepth,
+	).Scan(&ancestors, &height, &cycle)
+	if err != nil {
+		return fmt.Errorf("check environment parent: %w", err)
+	}
+	switch {
+	case ancestors == 0:
+		return ErrEnvironmentParentNotFound
+	case cycle:
+		return ErrEnvironmentParentCycle
+	case ancestors+height > maxEnvironmentDepth:
+		return ErrEnvironmentParentDepth
+	}
+	return nil
+}
+
+func sortedKeys(m map[string]string) []string {
+	return slices.Sorted(maps.Keys(m))
+}
+
+type sealedVariable struct {
+	name       string
+	envelope   []byte
+	keyVersion string
+}
+
+// sealVariables seals env's variables under the KMS key env is being written
+// with.
+func (q *Queries) sealVariables(ctx context.Context, projectID string, env *domain.Environment) ([]sealedVariable, error) {
+	scope := crypto.KeyScope{ProjectID: projectID, EnvironmentID: env.ID, KeyID: env.KMSKeyARN}
+	sealed := make([]sealedVariable, 0, len(env.Variables))
+	for _, name := range sortedKeys(env.Variables) {
+		envelope, keyVersion, err := q.sealUnder(ctx, scope, crypto.NewSecretString(env.Variables[name]))
+		if err != nil {
+			return nil, fmt.Errorf("variable %s: %w", name, err)
+		}
+		sealed = append(sealed, sealedVariable{name: name, envelope: envelope, keyVersion: keyVersion})
+	}
+	return sealed, nil
+}
+
+func (q *Queries) writeVariables(ctx context.Context, projectID, environmentID string, variables []sealedVariable) error {
+	for _, v := range variables {
+		if _, err := q.db.Exec(ctx, `
+			INSERT INTO secrets (id, project_id, environment_id, scope_kind, name, value_sealed, key_version)
+			VALUES ($1, $2, $3, 'environment', $4, $5, $6)
+			ON CONFLICT ON CONSTRAINT secrets_scope_name_key DO UPDATE SET
+				value_sealed = EXCLUDED.value_sealed,
+				key_version = EXCLUDED.key_version,
+				rotated_at = NOW(),
+				updated_at = NOW()`,
+			uuid.Must(uuid.NewV7()).String(), projectID, environmentID, v.name, v.envelope, v.keyVersion,
+		); err != nil {
+			return fmt.Errorf("write variable %s: %w", v.name, err)
+		}
+	}
 	return nil
 }
 
@@ -125,6 +274,7 @@ func environmentInScope() string {
 		  AND ` + liveProject("$2")
 }
 
+// GetEnvironment returns an environment with the names of its own variables.
 func (q *Queries) GetEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEnvironment")
 	defer span.End()
@@ -134,12 +284,8 @@ func (q *Queries) GetEnvironment(ctx context.Context, scope TenantScope, id stri
 		return nil, fmt.Errorf("get environment: %w", err)
 	}
 
-	query := `
-		SELECT id, project_id, name, slug, parent_id, variables, variables_encrypted, is_standard, created_at, updated_at
-		FROM environments
-		WHERE id = $1 AND ` + environmentInScope()
-
-	env, err := q.scanEnvironment(q.db.QueryRow(ctx, query, id, projectID, environmentID))
+	query := `SELECT ` + environmentColumns + ` FROM environments WHERE id = $1 AND ` + environmentInScope()
+	env, err := scanEnvironment(q.db.QueryRow(ctx, query, id, projectID, environmentID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrEnvironmentNotFound
@@ -150,6 +296,7 @@ func (q *Queries) GetEnvironment(ctx context.Context, scope TenantScope, id stri
 	return env, nil
 }
 
+// ListEnvironments lists a project's environments, newest first.
 func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Environment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEnvironments")
 	defer span.End()
@@ -160,7 +307,7 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 	}
 
 	query := `
-		SELECT id, project_id, name, slug, parent_id, variables, variables_encrypted, is_standard, created_at, updated_at
+		SELECT ` + environmentColumns + `
 		FROM environments
 		WHERE project_id = $1
 		  AND ($2::text = '' OR id = NULLIF($2::text, '')::uuid)
@@ -186,7 +333,7 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 
 	envs := make([]domain.Environment, 0, limit)
 	for rows.Next() {
-		env, scanErr := q.scanEnvironment(rows)
+		env, scanErr := scanEnvironment(rows)
 		if scanErr != nil {
 			return nil, fmt.Errorf("list environments scan: %w", scanErr)
 		}
@@ -211,6 +358,8 @@ func isEnvironmentSlugConflict(err error) bool {
 	return pgErr.ConstraintName == "" || strings.Contains(pgErr.ConstraintName, "slug")
 }
 
+// UpdateEnvironment writes env's name, slug, parent, and key ARN. A non-nil
+// env.Variables replaces the environment's variables; nil leaves them.
 func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEnvironment")
 	defer span.End()
@@ -222,55 +371,131 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 	if err := checkStamp("project_id", env.ProjectID, projectID); err != nil {
 		return fmt.Errorf("update environment: %w", err)
 	}
-
-	variablesJSON, variablesEncrypted, err := q.prepareEnvironmentVariables(env.ID, env.Variables)
+	// Sealed before the transaction, as in CreateEnvironment. The update below
+	// still refuses an environment the scope cannot reach.
+	variables, err := q.sealVariables(ctx, projectID, env)
 	if err != nil {
-		return err
-	}
-
-	query := `
-		UPDATE environments
-		SET name = $4,
-		    slug = $5,
-		    parent_id = $6,
-		    variables = $7,
-		    variables_encrypted = $8,
-		    updated_at = NOW()
-		WHERE id = $1 AND ` + environmentInScope() + `
-		RETURNING updated_at`
-
-	err = q.db.QueryRow(
-		ctx,
-		query,
-		env.ID,
-		projectID,
-		environmentID,
-		env.Name,
-		env.Slug,
-		dbscan.NilIfEmptyString(env.ParentID),
-		variablesJSON,
-		variablesEncrypted,
-	).Scan(&env.UpdatedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrEnvironmentNotFound
-		}
-		if isEnvironmentSlugConflict(err) {
-			return ErrEnvironmentSlugTaken
-		}
 		return fmt.Errorf("update environment: %w", err)
 	}
 
+	update := func(ctx context.Context, q *Queries) error {
+		if env.ParentID != "" {
+			if err := q.checkEnvironmentParent(ctx, projectID, env.ID, env.ParentID); err != nil {
+				return err
+			}
+		}
+		err := q.db.QueryRow(ctx, `
+			UPDATE environments
+			SET name = $4,
+			    slug = $5,
+			    parent_environment_id = $6,
+			    kms_key_arn = $7,
+			    updated_at = NOW()
+			WHERE id = $1 AND `+environmentInScope()+`
+			RETURNING updated_at`,
+			env.ID, projectID, environmentID, env.Name, env.Slug,
+			dbscan.NilIfEmptyString(env.ParentID), dbscan.NilIfEmptyString(env.KMSKeyARN),
+		).Scan(&env.UpdatedAt)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrEnvironmentNotFound
+			}
+			if isEnvironmentSlugConflict(err) {
+				return ErrEnvironmentSlugTaken
+			}
+			return err
+		}
+		if env.Variables == nil {
+			return nil
+		}
+		if _, err := q.db.Exec(ctx, `
+			DELETE FROM secrets
+			WHERE project_id = $1 AND environment_id = $2 AND scope_kind = 'environment'
+			  AND NOT (name = ANY($3::text[]))`,
+			projectID, env.ID, sortedKeys(env.Variables),
+		); err != nil {
+			return fmt.Errorf("remove variables: %w", err)
+		}
+		return q.writeVariables(ctx, projectID, env.ID, variables)
+	}
+
+	if env.ParentID == "" && env.Variables == nil {
+		err = update(ctx, q)
+	} else {
+		err = q.atomically(ctx, update)
+	}
+	if err != nil {
+		return fmt.Errorf("update environment: %w", err)
+	}
+	if env.Variables != nil {
+		env.VariableKeys = sortedKeys(env.Variables)
+	}
 	return nil
 }
 
-// ErrStandardEnvironment is returned when attempting to delete or rename a standard environment.
-var ErrStandardEnvironment = errors.New("cannot modify standard environment")
+// ArchiveEnvironment stops new runs in an environment: its jobs are paused,
+// which also stops their schedules. Secrets and variables are kept. Runs that
+// already exist are not touched.
+func (q *Queries) ArchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ArchiveEnvironment")
+	defer span.End()
 
-// ErrEnvironmentVariableEncryptionRequired is returned when callers try to
-// persist environment variables without configuring at-rest secret encryption.
-var ErrEnvironmentVariableEncryptionRequired = errors.New("environment variable encryption key is required")
+	return q.setEnvironmentArchived(ctx, scope, id, true)
+}
 
+// UnarchiveEnvironment undoes ArchiveEnvironment and resumes the jobs it
+// paused. A job paused for another reason stays paused.
+func (q *Queries) UnarchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UnarchiveEnvironment")
+	defer span.End()
+
+	return q.setEnvironmentArchived(ctx, scope, id, false)
+}
+
+func (q *Queries) setEnvironmentArchived(ctx context.Context, scope TenantScope, id string, archived bool) (*domain.Environment, error) {
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("archive environment: %w", err)
+	}
+
+	var env *domain.Environment
+	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		if _, err := q.db.Exec(ctx, `
+			UPDATE environments
+			SET archived_at = CASE WHEN $4 THEN NOW() END, updated_at = NOW()
+			WHERE id = $1 AND `+environmentInScope()+` AND (archived_at IS NULL) = $4`,
+			id, projectID, environmentID, archived,
+		); err != nil {
+			return err
+		}
+		jobs := `
+			UPDATE jobs SET paused = FALSE, paused_at = NULL, pause_reason = NULL, updated_at = NOW()
+			WHERE project_id = $1 AND environment_id = $2 AND paused AND pause_reason = $3`
+		if archived {
+			jobs = `
+			UPDATE jobs SET paused = TRUE, paused_at = NOW(), pause_reason = $3, updated_at = NOW()
+			WHERE project_id = $1 AND environment_id = $2 AND NOT paused`
+		}
+		// The read refuses an environment outside the scope before any job of
+		// it changes.
+		current, err := q.GetEnvironment(ctx, scope, id)
+		if err != nil {
+			return err
+		}
+		if _, err := q.db.Exec(ctx, jobs, projectID, current.ID, domain.PauseReasonEnvironmentArchived); err != nil {
+			return fmt.Errorf("pause environment jobs: %w", err)
+		}
+		env = current
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("archive environment: %w", err)
+	}
+	return env, nil
+}
+
+// DeleteEnvironment removes an environment and its secrets. A standard
+// environment, one that others inherit from, and one with jobs are refused.
 func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEnvironment")
 	defer span.End()
@@ -284,6 +509,13 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 	query := `DELETE FROM environments WHERE id = $1 AND ` + environmentInScope() + ` AND is_standard = FALSE`
 	tag, err := q.db.Exec(ctx, query, id, projectID, environmentID)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			if pgErr.ConstraintName == "environments_parent_environment_id_fkey" {
+				return ErrEnvironmentHasChildren
+			}
+			return ErrEnvironmentInUse
+		}
 		return fmt.Errorf("delete environment: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
@@ -305,10 +537,8 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 	return nil
 }
 
-// CreateStandardEnvironments creates the legacy standard environments
-// (development, staging, production) for callers that explicitly request them.
-// Launch project creation does not call this helper because active environments
-// are plan-capped and created on demand.
+// CreateStandardEnvironments creates the development, staging, and production
+// environments of a project.
 func (q *Queries) CreateStandardEnvironments(ctx context.Context, scope ProjectScope) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateStandardEnvironments")
 	defer span.End()
@@ -328,101 +558,141 @@ func (q *Queries) CreateStandardEnvironments(ctx context.Context, scope ProjectS
 	return nil
 }
 
-func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetResolvedEnvironmentVariables")
-	defer span.End()
-
+// environmentChain returns the ids of an environment and its parents, the root
+// first. Every row carries the scope's project, so inheritance never crosses
+// projects.
+func (q *Queries) environmentChain(ctx context.Context, scope TenantScope, id string) (string, []string, error) {
 	projectID, environmentID, err := bindScope(ctx, scope)
 	if err != nil {
-		return nil, fmt.Errorf("resolve environment variables: %w", err)
+		return "", nil, err
 	}
-
-	const maxDepth = 10
-
-	// Use a recursive CTE to fetch the entire parent chain in a single query.
-	// The chain is returned root-first so we can overlay child variables on top.
-	// The seed row carries the scope (in addition to RLS) so a snapshot lookup by
-	// id from one tenant cannot resolve and decrypt another tenant's secret
-	// values. The recursive step stays within the same project; the parents of
-	// the scope's environment are inherited values, not a wider scope.
-	query := `
+	rows, err := q.db.Query(ctx, `
 		WITH RECURSIVE chain AS (
-			SELECT id, project_id, parent_id, variables, variables_encrypted, 1 AS depth
+			SELECT id, project_id, parent_environment_id, 1 AS depth
 			FROM environments
 			WHERE id = $1
 			  AND project_id = $3
 			  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
-			  AND ` + liveProject("$3") + `
+			  AND `+liveProject("$3")+`
 			UNION ALL
-			SELECT e.id, e.project_id, e.parent_id, e.variables, e.variables_encrypted, c.depth + 1
+			SELECT e.id, e.project_id, e.parent_environment_id, c.depth + 1
 			FROM environments e
-			JOIN chain c ON e.id = c.parent_id
-			WHERE c.depth < $2
+			JOIN chain c ON e.id = c.parent_environment_id
+			WHERE c.depth <= $2
 			  AND e.project_id = c.project_id
 		)
-			SELECT id, project_id, parent_id, variables, variables_encrypted, depth FROM chain
-			ORDER BY depth DESC`
-
-	rows, err := q.db.Query(ctx, query, id, maxDepth, projectID, environmentID)
+		SELECT id::text FROM chain ORDER BY depth DESC`,
+		id, maxEnvironmentDepth, projectID, environmentID,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("resolve environment variables: %w", err)
+		return "", nil, err
 	}
 	defer rows.Close()
 
-	resolved := make(map[string]string)
-	// Rows arrive ORDER BY depth DESC, so the first row is the deepest ancestor
-	// the CTE could reach. Only that row's parent_id tells us whether the chain
-	// was truncated at maxDepth — the leaf's parent_id (the last row iterated)
-	// is irrelevant to truncation and used to wrongly signal "too deep" on
-	// every non-orphan environment with a parent.
-	var deepestAncestorParentID *string
-	var rowCount int
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", nil, err
+	}
+	switch {
+	case len(ids) == 0:
+		return "", nil, ErrEnvironmentNotFound
+	case len(ids) > maxEnvironmentDepth:
+		return "", nil, ErrEnvironmentParentDepth
+	}
+	return projectID, ids, nil
+}
+
+// chainVariable is one variable of one environment in an inheritance chain.
+type chainVariable struct {
+	environmentID string
+	name          string
+	envelope      domain.SealedValue
+}
+
+// chainVariables reads the variables of a chain, the root's first, so a later
+// entry of the same name is the one that applies.
+func (q *Queries) chainVariables(ctx context.Context, projectID string, chain []string) ([]chainVariable, error) {
+	rows, err := q.db.Query(ctx, `
+		SELECT s.environment_id::text, s.name, s.value_sealed
+		FROM secrets s
+		WHERE s.project_id = $1 AND s.scope_kind = 'environment' AND s.environment_id = ANY($2::uuid[])
+		ORDER BY array_position($2::uuid[], s.environment_id), s.name`,
+		projectID, chain,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var variables []chainVariable
 	for rows.Next() {
-		var envID string
-		var projectID string
-		var parentID *string
-		var variablesRaw []byte
-		var variablesEncrypted []byte
-		var depth int
-		if err := rows.Scan(&envID, &projectID, &parentID, &variablesRaw, &variablesEncrypted, &depth); err != nil {
-			return nil, fmt.Errorf("resolve environment variables scan: %w", err)
+		var v chainVariable
+		var envelope []byte
+		if err := rows.Scan(&v.environmentID, &v.name, &envelope); err != nil {
+			return nil, err
 		}
-		variablesRaw, err = q.decryptEnvironmentVariables(envID, variablesRaw, variablesEncrypted)
+		v.envelope = domain.NewSealedValue(envelope)
+		variables = append(variables, v)
+	}
+	return variables, rows.Err()
+}
+
+// GetResolvedEnvironmentVariables opens an environment's variables, inherited
+// ones included. One value that cannot be opened fails the call.
+func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetResolvedEnvironmentVariables")
+	defer span.End()
+
+	projectID, chain, err := q.environmentChain(ctx, scope, id)
+	if err != nil {
+		return nil, fmt.Errorf("resolve environment variables: %w", err)
+	}
+	variables, err := q.chainVariables(ctx, projectID, chain)
+	if err != nil {
+		return nil, fmt.Errorf("resolve environment variables: %w", err)
+	}
+
+	// A child's variable replaces its parent's before anything is opened.
+	winners := make(map[string]chainVariable, len(variables))
+	for _, v := range variables {
+		winners[v.name] = v
+	}
+	resolved := make(map[string]string, len(winners))
+	for name, v := range winners {
+		value, err := q.openValue(ctx, projectID, v.environmentID, v.envelope)
 		if err != nil {
-			return nil, fmt.Errorf("resolve environment variables decrypt: %w", err)
+			return nil, fmt.Errorf("resolve environment variables: variable %s: %w", name, err)
 		}
-		if len(variablesRaw) > 0 {
-			var vars map[string]string
-			if err := json.Unmarshal(variablesRaw, &vars); err != nil {
-				return nil, fmt.Errorf("resolve environment variables unmarshal: %w", err)
-			}
-			maps.Copy(resolved, vars)
-		}
-		if rowCount == 0 {
-			deepestAncestorParentID = parentID
-		}
-		rowCount++
+		resolved[name] = string(value.Reveal())
+		value.Destroy()
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("resolve environment variables rows: %w", err)
-	}
-
-	if rowCount == 0 {
-		return nil, fmt.Errorf("resolve environment variables: %w", ErrEnvironmentNotFound)
-	}
-
-	if rowCount >= maxDepth && deepestAncestorParentID != nil && *deepestAncestorParentID != "" {
-		return nil, fmt.Errorf("resolve environment variables: exceeded max inheritance depth %d", maxDepth)
-	}
-
 	return resolved, nil
 }
 
-func (q *Queries) scanEnvironment(scanner scanTarget) (*domain.Environment, error) {
+// ListResolvedEnvironmentVariableNames names an environment's variables,
+// inherited ones included, without opening any value.
+func (q *Queries) ListResolvedEnvironmentVariableNames(ctx context.Context, scope TenantScope, id string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListResolvedEnvironmentVariableNames")
+	defer span.End()
+
+	projectID, chain, err := q.environmentChain(ctx, scope, id)
+	if err != nil {
+		return nil, fmt.Errorf("list environment variable names: %w", err)
+	}
+	variables, err := q.chainVariables(ctx, projectID, chain)
+	if err != nil {
+		return nil, fmt.Errorf("list environment variable names: %w", err)
+	}
+	names := make(map[string]string, len(variables))
+	for _, v := range variables {
+		names[v.name] = ""
+	}
+	return sortedKeys(names), nil
+}
+
+func scanEnvironment(scanner scanTarget) (*domain.Environment, error) {
 	var env domain.Environment
 	var parentID *string
-	var variablesRaw []byte
-	var variablesEncrypted []byte
 
 	err := scanner.Scan(
 		&env.ID,
@@ -430,11 +700,12 @@ func (q *Queries) scanEnvironment(scanner scanTarget) (*domain.Environment, erro
 		&env.Name,
 		&env.Slug,
 		&parentID,
-		&variablesRaw,
-		&variablesEncrypted,
 		&env.IsStandard,
+		&env.ArchivedAt,
+		&env.KMSKeyARN,
 		&env.CreatedAt,
 		&env.UpdatedAt,
+		&env.VariableKeys,
 	)
 	if err != nil {
 		return nil, err
@@ -443,94 +714,9 @@ func (q *Queries) scanEnvironment(scanner scanTarget) (*domain.Environment, erro
 	if parentID != nil {
 		env.ParentID = *parentID
 	}
-
-	variablesRaw, err = q.decryptEnvironmentVariables(env.ID, variablesRaw, variablesEncrypted)
-	if err != nil {
-		return nil, err
+	if len(env.VariableKeys) == 0 {
+		env.VariableKeys = nil
 	}
-
-	variables, err := unmarshalEnvironmentVariables(variablesRaw)
-	if err != nil {
-		return nil, err
-	}
-	env.Variables = variables
 
 	return &env, nil
-}
-
-func (q *Queries) prepareEnvironmentVariables(envID string, variables map[string]string) ([]byte, []byte, error) {
-	variablesJSON, err := marshalEnvironmentVariables(variables)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(variables) == 0 {
-		return variablesJSON, nil, nil
-	}
-	if q.secretEncryptionKey == "" {
-		return nil, nil, fmt.Errorf("prepare environment variables for %s: %w", envID, ErrEnvironmentVariableEncryptionRequired)
-	}
-	enc, err := q.secretEncryptor()
-	if err != nil {
-		return nil, nil, fmt.Errorf("create environment variable encryptor for %s: %w", envID, err)
-	}
-	variablesEncrypted, err := enc.Encrypt(variablesJSON)
-	if err != nil {
-		return nil, nil, fmt.Errorf("encrypt environment variables for %s: %w", envID, err)
-	}
-	return []byte(`{}`), variablesEncrypted, nil
-}
-
-func (q *Queries) decryptEnvironmentVariables(envID string, variablesRaw, variablesEncrypted []byte) ([]byte, error) {
-	if len(variablesEncrypted) == 0 {
-		variables, err := unmarshalEnvironmentVariables(variablesRaw)
-		if err != nil {
-			return nil, fmt.Errorf("inspect legacy environment variables for %s: %w", envID, err)
-		}
-		if len(variables) > 0 {
-			return nil, fmt.Errorf("decrypt environment variables for %s: legacy plaintext variables are not readable: %w", envID, ErrEnvironmentVariableEncryptionRequired)
-		}
-		return variablesRaw, nil
-	}
-	if q.secretEncryptionKey == "" {
-		return nil, fmt.Errorf("decrypt environment variables for %s: %w", envID, ErrEnvironmentVariableEncryptionRequired)
-	}
-	enc, err := q.secretEncryptor()
-	if err != nil {
-		return nil, fmt.Errorf("create environment variable decryptor for %s: %w", envID, err)
-	}
-	decrypted, err := enc.Decrypt(variablesEncrypted)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt environment variables for %s: %w", envID, err)
-	}
-	return decrypted, nil
-}
-
-func marshalEnvironmentVariables(variables map[string]string) ([]byte, error) {
-	if len(variables) == 0 {
-		return []byte(`{}`), nil
-	}
-
-	encoded, err := json.Marshal(variables)
-	if err != nil {
-		return nil, fmt.Errorf("marshal environment variables: %w", err)
-	}
-
-	return encoded, nil
-}
-
-func unmarshalEnvironmentVariables(raw []byte) (map[string]string, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-
-	var variables map[string]string
-	if err := json.Unmarshal(raw, &variables); err != nil {
-		return nil, fmt.Errorf("unmarshal environment variables: %w", err)
-	}
-
-	if len(variables) == 0 {
-		return nil, nil
-	}
-
-	return variables, nil
 }

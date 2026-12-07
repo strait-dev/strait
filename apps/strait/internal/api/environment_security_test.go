@@ -152,8 +152,8 @@ func TestEnvironment_DeepParentChain(t *testing.T) {
 				CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, id string) (map[string]string, error) {
-			return map[string]string{"KEY": id, "ROOT": "env-99"}, nil
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]string, error) {
+			return []string{"KEY", "ROOT"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -179,11 +179,8 @@ func TestEnvironment_VariableOverrideResolution(t *testing.T) {
 				CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
-			return map[string]string{
-				"DB_HOST": "child-db.example.com",
-				"API_KEY": "inherited-from-parent",
-			}, nil
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]string, error) {
+			return []string{"API_KEY", "DB_HOST"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -229,8 +226,8 @@ func TestEnvironment_MetadataResponsesDoNotLeakVariableValues(t *testing.T) {
 				UpdatedAt: time.Now(),
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ store.TenantScope, _ string) (map[string]string, error) {
-			return map[string]string{"API_TOKEN": "secret-token-value", "DATABASE_URL": "postgres://user:pass@example/db"}, nil
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]string, error) {
+			return []string{"API_TOKEN", "DATABASE_URL"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -264,9 +261,11 @@ func TestEnvironment_ListDoesNotLeakVariableValues(t *testing.T) {
 				ProjectID: projectID,
 				Name:      "Production",
 				Slug:      "production",
-				Variables: map[string]string{"API_TOKEN": "secret-token-value"},
-				CreatedAt: time.Now(),
-				UpdatedAt: time.Now(),
+				// Values a read must not carry, whatever the store hands back.
+				Variables:    map[string]string{"API_TOKEN": "secret-token-value"},
+				VariableKeys: []string{"API_TOKEN"},
+				CreatedAt:    time.Now(),
+				UpdatedAt:    time.Now(),
 			}}, nil
 		},
 	}
@@ -584,7 +583,7 @@ func TestSecret_CreateWithSQLInjectionKey(t *testing.T) {
 			t.Parallel()
 			var captured *domain.JobSecret
 			ms := &APIStoreMock{
-				CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+				CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 					captured = secret
 					secret.ID = fmt.Sprintf("sec-%d", i)
 					secret.CreatedAt = time.Now()
@@ -621,7 +620,7 @@ func TestSecret_EncryptionVerification(t *testing.T) {
 
 	var captured *domain.JobSecret
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			captured = secret
 			secret.ID = "sec-enc"
 			secret.CreatedAt = time.Now()
@@ -638,9 +637,7 @@ func TestSecret_EncryptionVerification(t *testing.T) {
 
 		w.Code)
 	require.NotNil(t, captured)
-	require.NotEmpty(t, captured.
-		EncryptedValue,
-	)
+	require.NotEmpty(t, captured.Value.Reveal())
 }
 
 // TestSecret_DecryptionRoundTrip verifies that creating and listing secrets
@@ -650,18 +647,18 @@ func TestSecret_DecryptionRoundTrip(t *testing.T) {
 
 	createdSecret := &domain.JobSecret{
 		ID: "sec-rt", ProjectID: "proj-1", SecretKey: "API_TOKEN",
-		Environment: "production", KeyVersion: 1,
+		Environment: "production", KeyVersion: "v1",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			secret.ID = createdSecret.ID
 			secret.CreatedAt = createdSecret.CreatedAt
 			secret.UpdatedAt = createdSecret.UpdatedAt
 			return nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			return []domain.JobSecret{*createdSecret}, nil
 		},
 	}
@@ -689,7 +686,7 @@ func TestSecret_CrossEnvironmentIsolation(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, _, _, env string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, env string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			if env == "production" {
 				return []domain.JobSecret{
 					{ID: "sec-prod", ProjectID: "proj-1", SecretKey: "PROD_KEY", Environment: "production"},
@@ -721,7 +718,7 @@ func TestSecret_EnvironmentScopedCallerCannotCreateSecretInOtherEnvironment(t *t
 				{ID: "env-prod", ProjectID: projectID, Slug: "production", Name: "Production"},
 			}, nil
 		},
-		CreateJobSecretFunc: func(context.Context, *domain.JobSecret) error {
+		CreateJobSecretFunc: func(context.Context, store.TenantScope, *domain.JobSecret) error {
 			require.Fail(t,
 
 				"CreateJobSecret must not be called for cross-environment create")
@@ -755,7 +752,7 @@ func TestSecret_JobSecretMustMatchJobEnvironment(t *testing.T) {
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
 			return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 		},
-		CreateJobSecretFunc: func(context.Context, *domain.JobSecret) error {
+		CreateJobSecretFunc: func(context.Context, store.TenantScope, *domain.JobSecret) error {
 			require.Fail(t,
 
 				"CreateJobSecret must not be called for job/environment mismatch")
@@ -779,7 +776,8 @@ func TestSecret_EnvironmentScopedListDefaultsToCallerEnvironment(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, projectID, jobID, env string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, env string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				jobID !=
@@ -807,10 +805,10 @@ func TestSecret_EnvironmentScopedCallerCannotReadOrDeleteOtherEnvironmentSecret(
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(context.Context, string, string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(context.Context, store.TenantScope, string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: "sec-prod", ProjectID: "proj-1", Environment: "env-prod", SecretKey: "PROD_TOKEN"}, nil
 		},
-		DeleteJobSecretFunc: func(context.Context, string, string) error {
+		DeleteJobSecretFunc: func(context.Context, store.TenantScope, string) error {
 			require.Fail(t,
 
 				"DeleteJobSecret must not be called for cross-environment secret")
@@ -840,7 +838,7 @@ func TestSecret_KeyVersionTracking(t *testing.T) {
 
 	var captured *domain.JobSecret
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			captured = secret
 			secret.ID = "sec-kv"
 			secret.CreatedAt = time.Now()
@@ -907,7 +905,7 @@ func FuzzSecretKey(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, key string) {
 		ms := &APIStoreMock{
-			CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+			CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 				secret.ID = "sec-fuzz"
 				secret.CreatedAt = time.Now()
 				secret.UpdatedAt = time.Now()

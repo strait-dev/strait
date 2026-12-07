@@ -546,7 +546,7 @@ function checkAgentDocsSync() {
 
 // ---- checked examples and SDK truth guards --------------------------------
 const REQUEST_EXAMPLE_REQUIRED_FIELDS = {
-  "requests/create-project.json": ["id", "org_id", "name"],
+  "requests/create-project.json": ["org_id", "name"],
   "requests/create-api-key.json": ["project_id", "name", "scopes"],
   "requests/create-http-job.json": [
     "project_id",

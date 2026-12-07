@@ -26,14 +26,13 @@ Projects provide:
 
 On Strait Cloud, create projects in the dashboard and copy the project ID from project settings.
 
-For self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does. The `id` is caller-supplied: it must be a UUID that no other project uses.
+For self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does.
 
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v1/projects" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
-    "id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "org_id": "org_acme",
     "name": "Payments Service"
   }'
@@ -46,31 +45,68 @@ Response:
   "id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "org_id": "org_acme",
   "name": "Payments Service",
+  "slug": "payments-service",
   "created_at": "2026-06-01T12:00:00Z",
   "updated_at": "2026-06-01T12:00:00Z"
 }
 ```
 
-A project has five fields: `id`, `org_id`, `name`, `created_at`, and `updated_at`.
+Strait generates the `id`. The `slug` is unique among the organization's live projects. Leave it out to derive it from the name, with a number added when the derived slug is taken. A `slug` you send that is already taken returns `409`.
+
+A new project comes with the `development`, `staging`, and `production` environments. These three cannot be deleted. The project, its environments, and its system roles are written together, so a failed create leaves nothing behind.
+
+---
+
+## Deleting a Project
+
+`DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first.
+
+A deleted project is hidden, its API keys are removed, and its jobs and workflows are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
+
+---
+
+## Suspension
+
+An operator can suspend a project with `PUT /v1/projects/{projectID}/suspension` and lift it with `DELETE` on the same path. Both require the internal management secret. A suspended project can still be read and exported, runs can be cancelled, and API keys and member roles can be removed. New runs and other changes return `403`. Runs that were already queued still execute.
 
 ---
 
 ## Organizations
 
-Projects can belong to an organization via the `org_id` field. An organization is a string identifier that groups projects for cross-project queries. Set `org_id` when creating a project to associate it with an organization.
+A project belongs to the organization named by `org_id`, an identifier you choose. Strait creates the organization the first time it sees one.
+
+Only a member of a project's organization can be given a role in the project. Record and remove membership with the internal management secret:
+
+```bash
+curl -X PUT "$STRAIT_BASE_URL/v1/organizations/org_acme/members/user_123" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET"
+```
+
+`DELETE` on the same path ends the membership and, with it, every role and resource grant the user holds in the organization's projects.
 
 API keys can also carry an `org_id`, granting access across all projects in that organization instead of a single project.
 
 ---
 
+## Settings
+
+`GET` and `PUT /v1/projects/{projectID}/settings` read and change a project's settings. A `PUT` changes only the fields it names and ignores fields it does not know. Retention longer than the deployment's configured limit is refused with `400`.
+
+| Field | Description |
+|---|---|
+| `timezone` | IANA time zone used by schedules that name none. |
+| `min_schedule_interval_secs` | The shortest interval a new or changed schedule may have. |
+| `max_key_lifetime_days` | The longest lifetime of a new API key. `0` sets no maximum. |
+| `retention_runs_days` | How long finished runs are kept. |
+| `retention_record_days` | How long Record entries are kept. |
+| `retention_record_forever` | Keeps Record entries with no end date. |
+| `preferences.description` | A free-text description of the project. |
+
+---
+
 ## Limits
 
-Every project has limits that cap concurrency and throughput. View your project's current limits:
-
-```bash
-curl "$STRAIT_BASE_URL/v1/projects/019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f/settings" \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
-```
+Every project has limits that cap concurrency and throughput. They come from the deployment's configuration.
 
 Key limit fields:
 

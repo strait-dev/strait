@@ -35,7 +35,7 @@ func TestExportBundle_BasicRoundTrip(t *testing.T) {
 		},
 	}
 	envs := []domain.Environment{
-		{Name: "Staging", Slug: "staging", Variables: map[string]string{"KEY": "val"}},
+		{Name: "Staging", Slug: "staging", VariableKeys: []string{"KEY"}},
 	}
 	jobIDToSlug := map[string]string{"j1": "resize-image"}
 	envIDToSlug := map[string]string{}
@@ -56,7 +56,7 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 	envs := []domain.Environment{
 		{
 			Name: "Production", Slug: "production",
-			Variables: map[string]string{"DB_URL": "postgres://secret", "API_KEY": "sk-123"},
+			VariableKeys: []string{"DB_URL", "API_KEY"},
 		},
 	}
 
@@ -360,7 +360,7 @@ func TestExportBundle_EmptyWebhookURLStaysEmpty(t *testing.T) {
 func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Empty", Slug: "empty", Variables: nil},
+		{Name: "Empty", Slug: "empty", VariableKeys: nil},
 	}
 	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
@@ -370,7 +370,7 @@ func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Prod", Slug: "prod", Variables: map[string]string{"SECRET": "hunter2", "TOKEN": "abc123"}},
+		{Name: "Prod", Slug: "prod", VariableKeys: []string{"SECRET", "TOKEN"}},
 	}
 	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)

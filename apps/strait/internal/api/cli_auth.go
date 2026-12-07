@@ -239,7 +239,11 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 
 func (s *Server) cliAPIKeyExpiry(ctx context.Context, projectID string) (*time.Time, error) {
 	lifetimeDays := defaultCLIKeyLifetimeDays
-	quota, err := s.store.GetProjectQuota(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	quota, err := s.store.GetProjectQuota(ctx, scope)
 	if err != nil {
 		slog.Warn("failed to load project quota while approving device code",
 			"project_id", projectID, "error", err)

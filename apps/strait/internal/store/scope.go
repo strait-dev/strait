@@ -212,7 +212,7 @@ func (q *Queries) ResolveOrgScope(ctx context.Context, orgID string) (OrgScope, 
 	rows, err := q.db.Query(ctx, `
 		SELECT id::text
 		FROM projects
-		WHERE org_id = $1 AND deleted_at IS NULL
+		WHERE org_id = org_id_of($1) AND deleted_at IS NULL
 		ORDER BY id`, orgID)
 	if err != nil {
 		return OrgScope{}, fmt.Errorf("resolve organization scope: %w", err)

@@ -82,13 +82,13 @@ func (s *PgStore) SetAnomalyThresholds(ctx context.Context, orgID string, warnin
 // ListOrgIDsWithCost implements SettingsStore.
 func (s *PgStore) ListOrgIDsWithCost(ctx context.Context, since time.Time) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT p.org_id
+		SELECT DISTINCT org_ref_of(p.org_id)
 		FROM usage_daily ud
 		JOIN projects p ON p.id = ud.project_id
 		WHERE ud.day >= $1
 		  AND ud.meter IN ('compute_cost', 'token_cost')
 		  AND p.org_id IS NOT NULL
-		ORDER BY p.org_id
+		ORDER BY 1
 	`, since)
 	if err != nil {
 		return nil, fmt.Errorf("listing orgs with cost: %w", err)

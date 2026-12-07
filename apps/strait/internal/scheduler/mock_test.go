@@ -118,7 +118,8 @@ func (m *mockCronStore) CancelChildRunsByParentIDs(ctx context.Context, parentID
 	return 0, nil
 }
 
-func (m *mockCronStore) GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+func (m *mockCronStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+	projectID := scope.ProjectID()
 	if m.getProjectQuotaFn != nil {
 		return m.getProjectQuotaFn(ctx, projectID)
 	}

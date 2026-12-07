@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -42,9 +43,12 @@ type isolationRow struct {
 type isolationCase func(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow
 
 var isolationScoped = map[string]isolationCase{
+	"connections":      isolationConnection,
 	"environments":     isolationEnvironment,
-	"job_groups":       isolationJobGroup,
 	"idempotency_keys": isolationIdempotencyKey,
+	"job_groups":       isolationJobGroup,
+	"project_settings": isolationProjectSettings,
+	"secrets":          isolationSecret,
 }
 
 var isolationUnscoped = map[string]string{
@@ -57,9 +61,6 @@ var isolationUnscoped = map[string]string{
 	"enqueue_outbox":         "P3-13",
 	"enqueue_outbox_history": "P3-13",
 	"dlq_counts":             "P3-13",
-
-	"project_quotas": "P3-14",
-	"job_secrets":    "P3-14",
 
 	"audit_events":            "P3-15",
 	"audit_chain_checkpoints": "P3-15",
@@ -305,5 +306,80 @@ func isolationIdempotencyKey(t *testing.T, ctx context.Context, q *store.Queries
 		},
 		where: `project_id = $1 AND key = $2`,
 		args:  []any{owner.ProjectID(), key},
+	}
+}
+
+func isolationSecret(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	secret := &domain.JobSecret{SecretKey: "ISOLATED", Value: domain.NewSecretValue([]byte("value"))}
+	require.NoError(t, q.CreateJobSecret(ctx, owner, secret))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetJobSecret(ctx, scope, secret.ID)
+			return isolationSeen(err, store.ErrJobSecretNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListJobSecrets(ctx, scope, "", "", 10, nil)
+			return slices.ContainsFunc(listed, func(s domain.JobSecret) bool { return s.ID == secret.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			_, err := q.UpdateJobSecretValue(ctx, scope, secret.ID, crypto.NewSecret([]byte("taken")))
+			return isolationRefused(err, store.ErrJobSecretNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteJobSecret(ctx, scope, secret.ID), store.ErrJobSecretNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{secret.ID},
+	}
+}
+
+func isolationConnection(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	env := &domain.Environment{Name: "connected", Slug: "connected-" + newID()}
+	require.NoError(t, q.CreateEnvironment(ctx, owner, env))
+	environment, err := store.NewScope(owner.ProjectID(), env.ID)
+	require.NoError(t, err)
+	connection := &domain.Connection{Provider: "github", ExternalAccountID: newID()}
+	require.NoError(t, q.CreateConnection(ctx, environment, connection, crypto.NewSecret([]byte("token"))))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetConnection(ctx, scope, connection.ID)
+			return isolationSeen(err, store.ErrConnectionNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListConnections(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(c domain.Connection) bool { return c.ID == connection.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.ExpireConnection(ctx, scope, connection.ID), store.ErrConnectionNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.RevokeConnection(ctx, scope, connection.ID), store.ErrConnectionNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{connection.ID},
+	}
+}
+
+// Settings have one row per project, so a write from another project lands in
+// that project's own row and a read there never shows the owner's values.
+func isolationProjectSettings(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	description := "isolated-" + newID()
+	require.NoError(t, q.UpdateProjectSettings(ctx, owner, domain.ProjectSettingsPatch{
+		Preferences: &domain.ProjectPreferences{Description: description},
+	}))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			settings, err := q.GetProjectSettings(ctx, scope)
+			return settings.Preferences.Description == description, err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			days := 1
+			return q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{RetentionRunsDays: &days})
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
 	}
 }

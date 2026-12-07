@@ -47,7 +47,7 @@ func newAPIKeyRotationWebhookTestServer(t *testing.T, enc Encryptor) (*Server, *
 
 	var captured domain.APIKey
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{ProjectID: "proj-1", MaxKeyLifetimeDays: 365}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -127,7 +127,7 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 
 	auditCh := make(chan *domain.AuditEvent, 1)
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{ProjectID: "proj-1", MaxKeyLifetimeDays: 365}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -267,7 +267,7 @@ func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T
 
 			var createCalled bool
 			ms := &APIStoreMock{
-				GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+				GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 					return &store.ProjectQuota{ProjectID: "proj-1", MaxKeyLifetimeDays: 365}, nil
 				},
 				CreateAPIKeyFunc: func(_ context.Context, _ *domain.APIKey) error {

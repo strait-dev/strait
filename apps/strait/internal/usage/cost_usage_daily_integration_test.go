@@ -18,7 +18,9 @@ import (
 func newOrgProject(t *testing.T) (orgID, projectID string) {
 	t.Helper()
 	orgID, projectID = "org-"+uuid.NewString(), newProject()
-	_, err := testDB.Pool.Exec(t.Context(), `INSERT INTO projects (id, org_id, name) VALUES ($1, $2, $3)`, projectID, orgID, "cost project")
+	_, err := testDB.Pool.Exec(t.Context(), `INSERT INTO organizations (external_ref) VALUES ($1)`, orgID)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(t.Context(), `INSERT INTO projects (id, org_id, name) VALUES ($1, org_id_of($2), $3)`, projectID, orgID, "cost project")
 	require.NoError(t, err)
 	return orgID, projectID
 }

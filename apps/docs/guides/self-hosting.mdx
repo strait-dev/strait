@@ -127,20 +127,20 @@ To skip the dashboard, drive the API directly with the internal secret from `.en
 ```bash
 SECRET="<INTERNAL_SECRET from .env.selfhost>"
 
-curl -X POST http://localhost:8080/v1/projects \
+PROJECT_ID=$(curl -s -X POST http://localhost:8080/v1/projects \
   -H "Content-Type: application/json" \
   -H "X-Internal-Secret: $SECRET" \
-  -d '{"id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f", "org_id": "my-org", "name": "My Project"}'
+  -d '{"org_id": "my-org", "name": "My Project"}' | jq -r '.id')
 
 API_KEY=$(curl -s -X POST http://localhost:8080/v1/api-keys \
   -H "Content-Type: application/json" \
   -H "X-Internal-Secret: $SECRET" \
-  -d '{"project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f", "name": "dev-key", "scopes": ["*"]}' | jq -r '.key')
+  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"dev-key\", \"scopes\": [\"*\"]}" | jq -r '.key')
 
 curl -X POST http://localhost:8080/v1/jobs \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"project_id":"019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f","name":"My Job","slug":"my-job","endpoint_url":"https://httpbin.org/post","max_attempts":3,"timeout_secs":30}'
+  -d "{\"project_id\":\"$PROJECT_ID\",\"name\":\"My Job\",\"slug\":\"my-job\",\"endpoint_url\":\"https://httpbin.org/post\",\"max_attempts\":3,\"timeout_secs\":30}"
 ```
 
 ## Upgrading

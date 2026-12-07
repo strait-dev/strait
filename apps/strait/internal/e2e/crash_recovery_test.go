@@ -130,13 +130,10 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	projectID := testutil.ID("proj-quota-atom-" + newID())
 
 	// Create project and quota.
-	_, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())`,
-		projectID, "org-"+newID(), "Quota Atomicity")
-	require.NoError(t, err)
+	insertE2EProject(t, projectID, "org-"+newID(), "Quota Atomicity")
 
-	_, err = testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO project_quotas (project_id, max_queued_runs, max_executing_runs, max_jobs)
+	_, err := testEnv.DB.Pool.Exec(ctx,
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs, max_jobs)
 		 VALUES ($1, 100, 50, 20)`, projectID)
 	require.NoError(t, err)
 
@@ -146,7 +143,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 		val := i
 		wg.Go(func() {
 			_, execErr := testEnv.DB.Pool.Exec(ctx,
-				`UPDATE project_quotas SET max_queued_runs = $1 WHERE project_id = $2`,
+				`UPDATE project_settings SET max_queued_runs = $1 WHERE project_id = $2`,
 				100+val, projectID)
 			if execErr != nil {
 				t.Logf("concurrent quota update: %v", execErr)
@@ -156,7 +153,9 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	wg.Wait()
 
 	// Verify the quota row still exists and has a valid value.
-	quota, err := testStore.GetProjectQuota(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	quota, err := testStore.GetProjectQuota(ctx, scope)
 	require.NoError(t, err)
 	require.False(t, quota.
 		MaxQueuedRuns <
@@ -228,10 +227,7 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 	projectID := testutil.ID("proj-wf-version-" + newID())
 
 	// Create project.
-	_, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())`,
-		projectID, "org-"+newID(), "WF Version")
-	require.NoError(t, err)
+	insertE2EProject(t, projectID, "org-"+newID(), "WF Version")
 
 	wf := &domain.Workflow{
 		ProjectID: projectID,
@@ -282,7 +278,7 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 
 	// Verify the workflow is in a consistent state.
 	var version int
-	err = testEnv.DB.Pool.QueryRow(ctx,
+	err := testEnv.DB.Pool.QueryRow(ctx,
 		`SELECT version FROM workflows WHERE id = $1`, wf.ID).Scan(&version)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, version,

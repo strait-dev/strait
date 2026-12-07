@@ -25,7 +25,7 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 		"project_member_roles",
 		"resource_policies",
 		"tag_policies",
-		"project_quotas",
+		"project_settings",
 		"jobs",
 		"job_dependencies",
 		"job_runs",
@@ -179,7 +179,7 @@ func TestCacheVersion_ProjectQuotaRoundTripAndBump(t *testing.T) {
 
 	projectID := testutil.ID("project-cache-version-quota-" + newID())
 	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, max_queued_runs)
+		INSERT INTO project_settings (project_id, max_queued_runs)
 		VALUES ($1, $2)
 	`, projectID, 10); err != nil {
 		require.Failf(t, "test failure",
@@ -187,7 +187,7 @@ func TestCacheVersion_ProjectQuotaRoundTripAndBump(t *testing.T) {
 			"insert project quota: %v", err)
 	}
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
 	require.EqualValues(t, 1, quota.
@@ -195,14 +195,14 @@ func TestCacheVersion_ProjectQuotaRoundTripAndBump(t *testing.T) {
 	)
 
 	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE project_quotas SET max_queued_runs = $2 WHERE project_id = $1
+		UPDATE project_settings SET max_queued_runs = $2 WHERE project_id = $1
 	`, projectID, 20); err != nil {
 		require.Failf(t, "test failure",
 
 			"update project quota: %v", err)
 	}
 
-	quota, err = q.GetProjectQuota(ctx, projectID)
+	quota, err = q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
 	require.EqualValues(t, 2, quota.

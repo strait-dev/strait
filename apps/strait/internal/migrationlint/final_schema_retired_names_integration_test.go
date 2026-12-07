@@ -85,7 +85,7 @@ func TestFinalSchemaRetiredNames(t *testing.T) {
 			present[n] = true
 		}
 		var left []string
-		for _, col := range append(retiredUsageColumnNames(), "project_quotas.plan_tier") {
+		for _, col := range append(retiredUsageColumnNames(), "project_settings.plan_tier") {
 			if present[col] {
 				left = append(left, col)
 			}
@@ -144,8 +144,8 @@ func retiredUsageColumnNames() []string {
 		"job_versions.deprecated_agent_iteration_cap",
 		"job_versions.deprecated_agent_allowed_tool_names",
 		"job_versions.deprecated_agent_blocked_tool_names",
-		"project_quotas.deprecated_agent_token_cap",
-		"project_quotas.deprecated_agent_tool_call_cap",
-		"project_quotas.deprecated_agent_iteration_cap",
+		"project_settings.deprecated_agent_token_cap",
+		"project_settings.deprecated_agent_tool_call_cap",
+		"project_settings.deprecated_agent_iteration_cap",
 	}
 }

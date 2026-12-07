@@ -80,7 +80,8 @@ func secSecretsStoredFields(t *testing.T) []string {
 		for i := range rt.NumField() {
 			f := rt.Field(i)
 			hidden := f.Tag.Get("json") == "-"
-			bytesOrString := f.Type.Kind() == reflect.String || f.Type == reflect.TypeFor[[]byte]() || f.Type == reflect.TypeFor[map[string]string]()
+			bytesOrString := f.Type.Kind() == reflect.String || f.Type == reflect.TypeFor[[]byte]() || f.Type == reflect.TypeFor[map[string]string]() ||
+				f.Type == reflect.TypeFor[domain.SecretValue]()
 			if _, benign := secSecretsNotSecret[f.Name]; bytesOrString && !benign && (hidden || secSecretsFieldName.MatchString(f.Name)) {
 				found[rt.Name()+"."+f.Name] = true
 			}
@@ -127,8 +128,10 @@ var secSecretsSealedInStore = map[string]string{
 	"UpdateLogDrain":            "store/log_drains.go seals auth_config (log_drains_sealing_test.go)",
 	"CreateNotificationChannel": "store/notification_channels.go encrypts config",
 	"UpdateNotificationChannel": "store/notification_channels.go encrypts config",
-	"CreateEnvironment":         "store/environments.go seals variables (environments_unit_test.go)",
-	"UpdateEnvironment":         "store/environments.go seals variables (environments_unit_test.go)",
+	"CreateEnvironment":         "store/environments.go seals variables (environments_integration_test.go)",
+	"UpdateEnvironment":         "store/environments.go seals variables (environments_integration_test.go)",
+	"CreateJobSecret":           "store/secrets.go seals the value (projects/secrets_integration_test.go)",
+	"UpdateJobSecretValue":      "store/secrets.go seals the value (projects/secrets_integration_test.go)",
 }
 
 // secSecretsStream reports whether a route is a long-lived event stream,

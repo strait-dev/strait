@@ -27,7 +27,7 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
-	current := []domain.JobSecret{{SecretKey: "TOKEN", Value: "v1"}}
+	current := []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("v1"))}}
 	var loads atomic.Int32
 	store := &mockExecutorStore{
 		listSecretsFn: func(context.Context, string, string) ([]domain.JobSecret, error) {
@@ -42,16 +42,16 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 
 	first, err := exec.dispatchSecrets(context.Background(), job)
 	require.NoError(t, err)
-	require.Equal(t, "v1", first[0].Value)
+	require.Equal(t, "v1", string(first[0].Value.Reveal()))
 
 	mu.Lock()
-	current = []domain.JobSecret{{SecretKey: "TOKEN", Value: "v2"}}
+	current = []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("v2"))}}
 	mu.Unlock()
 
 	t.Run("DISP-138 inside the ttl the cached value is served", func(t *testing.T) {
 		cached, cacheErr := exec.dispatchSecrets(context.Background(), job)
 		require.NoError(t, cacheErr)
-		assert.Equal(t, "v1", cached[0].Value)
+		assert.Equal(t, "v1", string(cached[0].Value.Reveal()))
 		assert.EqualValues(t, 1, loads.Load())
 	})
 
@@ -60,12 +60,12 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 	t.Run("DISP-138 after the ttl a rotated secret is served", func(t *testing.T) {
 		rotated, rotErr := exec.dispatchSecrets(context.Background(), job)
 		require.NoError(t, rotErr)
-		assert.Equal(t, "v2", rotated[0].Value)
+		assert.Equal(t, "v2", string(rotated[0].Value.Reveal()))
 	})
 
 	t.Run("DISP-138 a new execution reads through the cache, never a stale per-execution copy", func(t *testing.T) {
 		mu.Lock()
-		current = []domain.JobSecret{{SecretKey: "TOKEN", Value: "v3"}}
+		current = []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("v3"))}}
 		mu.Unlock()
 		time.Sleep(dispatchMetadataCacheTTL + 150*time.Millisecond)
 
@@ -76,8 +76,8 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 		require.NoError(t, err1)
 		got2, err2 := exec.dispatchSecrets(second, job)
 		require.NoError(t, err2)
-		assert.Equal(t, "v3", got1[0].Value)
-		assert.Equal(t, "v3", got2[0].Value)
+		assert.Equal(t, "v3", string(got1[0].Value.Reveal()))
+		assert.Equal(t, "v3", string(got2[0].Value.Reveal()))
 	})
 
 	t.Run("DISP-138 a deleted secret stops being sent after the ttl", func(t *testing.T) {
@@ -157,7 +157,7 @@ func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 	store := &mockExecutorStore{
 		listSecretsFn: func(_ context.Context, jobID, env string) ([]domain.JobSecret, error) {
 			n := calls.Add(1)
-			return []domain.JobSecret{{SecretKey: "TOKEN", Value: fmt.Sprintf("%s/%s/load-%d", jobID, env, n)}}, nil
+			return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte(fmt.Sprintf("%s/%s/load-%d", jobID, env, n)))}}, nil
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
@@ -171,7 +171,7 @@ func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 		require.NoError(t, err)
 		gotB, err := exec.dispatchSecrets(context.Background(), b)
 		require.NoError(t, err)
-		assert.NotEqual(t, gotA[0].Value, gotB[0].Value, "B was served A's cached secret")
+		assert.NotEqual(t, gotA[0].Value.Reveal(), gotB[0].Value.Reveal(), "B was served A's cached secret")
 		assert.EqualValues(t, 2, calls.Load(), "each project loads its own")
 	})
 
@@ -180,7 +180,7 @@ func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 		require.NoError(t, err)
 		gotStaging, err := exec.dispatchSecrets(context.Background(), aStaging)
 		require.NoError(t, err)
-		assert.NotEqual(t, gotA[0].Value, gotStaging[0].Value)
+		assert.NotEqual(t, gotA[0].Value.Reveal(), gotStaging[0].Value.Reveal())
 	})
 
 	t.Run("DISP-140 the per-execution cache is scoped the same way", func(t *testing.T) {
@@ -267,7 +267,7 @@ func TestDISP141_SecretsStayOutOfEverySink(t *testing.T) {
 		return job, nil
 	}
 	store.listSecretsFn = func(context.Context, string, string) ([]domain.JobSecret, error) {
-		return []domain.JobSecret{{SecretKey: "API_KEY", Value: secretValue}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte(secretValue))}}, nil
 	}
 	exec := newTargetExecutor(t, store, srv.Client())
 	var logs bytes.Buffer

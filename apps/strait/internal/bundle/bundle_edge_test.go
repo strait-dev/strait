@@ -66,7 +66,7 @@ func TestExportBundle_WorkflowMultipleSteps(t *testing.T) {
 func TestExportBundle_EnvironmentWithNoVariables(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Empty", Slug: "empty", Variables: nil},
+		{Name: "Empty", Slug: "empty", VariableKeys: nil},
 	}
 	b := mustExportBundle(t, "p1", nil, nil, nil, envs, nil, nil)
 

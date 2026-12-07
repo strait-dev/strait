@@ -22,7 +22,8 @@ func TestPrepareTriggerRequestBuildsState(t *testing.T) {
 
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "project-1",
 				projectID)
 
@@ -167,7 +168,7 @@ func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
 
 			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 			require.Fail(t,
 
 				"GetProjectQuota must not run when idempotency hits")

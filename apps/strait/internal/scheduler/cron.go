@@ -63,7 +63,7 @@ type cronWorkflowFireStore interface {
 }
 
 type CronAdmissionStore interface {
-	GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
@@ -485,7 +485,11 @@ func (cs *CronScheduler) cronWindowTimezone(ctx context.Context, job *domain.Job
 	if job.Timezone != "" || !ok {
 		return job.Timezone, nil
 	}
-	quota, err := limits.GetProjectQuota(ctx, job.ProjectID)
+	scope, err := store.NewProjectScope(job.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("scope cron project: %w", err)
+	}
+	quota, err := limits.GetProjectQuota(ctx, scope)
 	if err != nil {
 		return "", fmt.Errorf("get cron project timezone: %w", err)
 	}
@@ -525,7 +529,11 @@ func (cs *CronScheduler) checkCronAdmission(ctx context.Context, job *domain.Job
 }
 
 func checkCronAdmissionLimits(ctx context.Context, limits CronAdmissionStore, job *domain.Job) error {
-	quota, err := limits.GetProjectQuota(ctx, job.ProjectID)
+	scope, err := store.NewProjectScope(job.ProjectID)
+	if err != nil {
+		return fmt.Errorf("scope cron project: %w", err)
+	}
+	quota, err := limits.GetProjectQuota(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("get cron project quota: %w", err)
 	}

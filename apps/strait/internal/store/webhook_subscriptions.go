@@ -191,7 +191,7 @@ func (q *Queries) countWebhookSubscriptionsByOrgIgnoringProjectRLS(ctx context.C
 	err = q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM webhook_subscriptions ws
-		WHERE ws.project_id IN (SELECT id FROM projects WHERE org_id = $1 AND deleted_at IS NULL)
+		WHERE ws.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 		  AND ws.active = TRUE
 	`, orgID).Scan(&count)
 	if err != nil {

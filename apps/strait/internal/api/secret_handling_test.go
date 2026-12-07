@@ -244,11 +244,11 @@ func TestSecrets_PasswordFieldsNotSerialized(t *testing.T) {
 
 	// domain.JobSecret has EncryptedValue tagged json:"-".
 	secret := domain.JobSecret{
-		ID:             "sec-001",
-		ProjectID:      "proj-1",
-		SecretKey:      "DATABASE_URL",
-		EncryptedValue: "enc:aes256gcm:base64ciphertext==",
-		Environment:    "production",
+		ID:          "sec-001",
+		ProjectID:   "proj-1",
+		SecretKey:   "DATABASE_URL",
+		Value:       domain.NewSecretValue([]byte("enc:aes256gcm:base64ciphertext==")),
+		Environment: "production",
 	}
 
 	data2, err := json.Marshal(secret)
@@ -256,5 +256,5 @@ func TestSecrets_PasswordFieldsNotSerialized(t *testing.T) {
 
 	jsonStr2 := string(data2)
 	require.NotContains(t, jsonStr2, "encrypted_value")
-	require.NotContains(t, jsonStr2, secret.EncryptedValue)
+	require.NotContains(t, jsonStr2, string(secret.Value.Reveal()))
 }

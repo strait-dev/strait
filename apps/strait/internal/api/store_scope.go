@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 
+	"strait/internal/projects"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -36,6 +37,26 @@ func requestTenantScope(ctx context.Context) (store.TenantScope, error) {
 		return nil, huma.Error400BadRequest("project context is required: send X-Project-Id")
 	}
 	return scope, nil
+}
+
+// requestScopeIn is projectID, narrowed to the one environment an
+// environment-bound key may touch. The handler has already checked projectID
+// against the caller.
+func requestScopeIn(ctx context.Context, projectID string) (store.TenantScope, error) {
+	environmentID := environmentIDFromContext(ctx)
+	if environmentID == "" {
+		return requestProjectScope(projectID)
+	}
+	scope, err := store.NewScope(projectID, environmentID)
+	if err != nil {
+		return nil, huma.Error400BadRequest("project context is required: send X-Project-Id")
+	}
+	return scope, nil
+}
+
+// projectService is the projects module over the server's store.
+func (s *Server) projectService() projects.Service {
+	return projects.NewService(s.store)
 }
 
 // requestOrgScope loads the projects of an organization the handler has already

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -74,7 +75,7 @@ type JobStore interface {
 	UpdateJob(ctx context.Context, job *domain.Job) error
 	DeleteJob(ctx context.Context, id string) error
 	ListCronJobs(ctx context.Context) ([]domain.Job, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	PauseJob(ctx context.Context, id, reason string) error
@@ -106,14 +107,18 @@ type EnvironmentStore interface {
 	DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error
 	GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error)
 	CreateStandardEnvironments(ctx context.Context, scope ProjectScope) error
+	ListResolvedEnvironmentVariableNames(ctx context.Context, scope TenantScope, id string) ([]string, error)
+	ArchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
+	UnarchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
 }
 
 type JobSecretStore interface {
-	CreateJobSecret(ctx context.Context, secret *domain.JobSecret) error
-	GetJobSecret(ctx context.Context, id, projectID string) (*domain.JobSecret, error)
-	ListJobSecrets(ctx context.Context, projectID, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
-	DeleteJobSecret(ctx context.Context, id, projectID string) error
-	ListJobSecretsByJob(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
+	CreateJobSecret(ctx context.Context, scope TenantScope, secret *domain.JobSecret) error
+	GetJobSecret(ctx context.Context, scope TenantScope, id string) (*domain.JobSecret, error)
+	ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
+	UpdateJobSecretValue(ctx context.Context, scope TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
+	DeleteJobSecret(ctx context.Context, scope TenantScope, id string) error
+	ListJobSecretsByJob(ctx context.Context, scope ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 }
 
 type RunStore interface {
@@ -183,7 +188,9 @@ type ProjectQuota struct {
 	MaxMemoryPerKeyBytes   int
 	MaxMemoryPerJobBytes   int
 	MaxKeyLifetimeDays     int
-	CacheVersion           int64
+	// MinScheduleIntervalSecs is the shortest interval a schedule may have.
+	MinScheduleIntervalSecs int
+	CacheVersion            int64
 }
 
 // JobHealthStats contains aggregated health metrics for a job.
@@ -428,6 +435,7 @@ type Queries struct {
 	db                      DBTX
 	secretEncryptionKey     string
 	oldSecretEncryptionKeys []string
+	sealer                  ValueSealer
 	auditSigningKey         []byte
 	auditSigningKeyCache    *auditSigningKeyCache
 	maxSLOWindowHours       int
@@ -465,6 +473,7 @@ func (q *Queries) withDB(db DBTX) *Queries {
 		db:                       db,
 		secretEncryptionKey:      q.secretEncryptionKey,
 		oldSecretEncryptionKeys:  append([]string(nil), q.oldSecretEncryptionKeys...),
+		sealer:                   q.sealer,
 		auditSigningKey:          q.auditSigningKey,
 		auditSigningKeyCache:     q.auditSigningKeyCache,
 		maxSLOWindowHours:        q.maxSLOWindowHours,

@@ -534,10 +534,10 @@ func TestDISP083_StraitHeadersCannotBeOverridden(t *testing.T) {
 	store.listSecretsFn = func(context.Context, string, string) ([]domain.JobSecret, error) {
 		// Secret names chosen to look like Strait headers.
 		return []domain.JobSecret{
-			{SecretKey: "Strait-Signature", Value: "forged"},
-			{SecretKey: "Strait-Timestamp", Value: "0"},
-			{SecretKey: "Run-Token", Value: "forged"},
-			{SecretKey: "Run-ID", Value: "forged-run"},
+			{SecretKey: "Strait-Signature", Value: domain.NewSecretValue([]byte("forged"))},
+			{SecretKey: "Strait-Timestamp", Value: domain.NewSecretValue([]byte("0"))},
+			{SecretKey: "Run-Token", Value: domain.NewSecretValue([]byte("forged"))},
+			{SecretKey: "Run-ID", Value: domain.NewSecretValue([]byte("forged-run"))},
 		}, nil
 	}
 	exec := newTargetExecutor(t, store, srv.Client())
@@ -1051,7 +1051,7 @@ func TestDISP133_134_FallbackCall(t *testing.T) {
 
 	store := &mockExecutorStore{}
 	store.listSecretsFn = func(context.Context, string, string) ([]domain.JobSecret, error) {
-		return []domain.JobSecret{{SecretKey: "API_KEY", Value: "k-123"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("k-123"))}}, nil
 	}
 	exec := newTargetExecutor(t, store, srv.Client())
 	job := testJob(srv.URL+"/primary", 1, 5)

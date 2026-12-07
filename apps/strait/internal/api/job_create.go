@@ -229,6 +229,9 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	if err := validateCreateJobCronFields(req); err != nil {
 		return err
 	}
+	if err := s.checkProjectScheduleInterval(ctx, req.ProjectID, req.Cron); err != nil {
+		return err
+	}
 	if err := validateRetryConfig(req.RetryStrategy, req.RetryDelaysSecs); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}

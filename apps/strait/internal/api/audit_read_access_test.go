@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestAuditReadAccess_ListAuditEvents(t *testing.T) {
@@ -200,7 +201,7 @@ func TestAuditReadAccess_ListSecrets(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
 			return []domain.JobSecret{
 				{ID: "sec-1", ProjectID: "proj-1", SecretKey: "DB_PASS", CreatedAt: time.Now()},
 			}, nil
@@ -238,7 +239,7 @@ func TestAuditReadAccess_GetSecret(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id string, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{
 				ID:        id,
 				ProjectID: "proj-1",

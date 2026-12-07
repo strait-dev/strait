@@ -1,0 +1,98 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type recordingSealer struct {
+	sealed []crypto.KeyScope
+	opened []crypto.KeyScope
+}
+
+func (r *recordingSealer) SealValue(_ context.Context, scope crypto.KeyScope, _ []byte) ([]byte, string, error) {
+	r.sealed = append(r.sealed, scope)
+	return []byte("envelope"), "v1", nil
+}
+
+func (r *recordingSealer) OpenValue(_ context.Context, scope crypto.KeyScope, _ []byte) ([]byte, error) {
+	r.opened = append(r.opened, scope)
+	return []byte("plain"), nil
+}
+
+func TestSealValueUnit(t *testing.T) {
+	t.Parallel()
+
+	environmentKey := func(arn string, err error) *mockDBTX {
+		return &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(dest ...any) error {
+				if err != nil {
+					return err
+				}
+				*dest[0].(*string) = arn
+				return nil
+			}}
+		}}
+	}
+
+	t.Run("PROJ-032 nothing is stored in plain text without a sealer", func(t *testing.T) {
+		t.Parallel()
+		q := New(&mockDBTX{})
+
+		_, _, err := q.sealValue(context.Background(), "project-1", "", crypto.NewSecretString("value"))
+		require.ErrorIs(t, err, ErrSealerNotConfigured)
+		_, err = q.openValue(context.Background(), "project-1", "", domain.NewSealedValue([]byte("envelope")))
+		require.ErrorIs(t, err, ErrSealerNotConfigured)
+		require.ErrorIs(t, err, ErrValueNotOpened)
+	})
+
+	t.Run("PROJ-060 the environment's own KMS key wraps its values", func(t *testing.T) {
+		t.Parallel()
+		sealer := &recordingSealer{}
+		q := New(environmentKey("arn:environment", nil))
+		q.SetSealer(sealer)
+
+		_, _, err := q.sealValue(context.Background(), "project-1", "env-1", crypto.NewSecretString("value"))
+
+		require.NoError(t, err)
+		assert.Equal(t, []crypto.KeyScope{{ProjectID: "project-1", EnvironmentID: "env-1", KeyID: "arn:environment"}}, sealer.sealed)
+	})
+
+	t.Run("PROJ-060 variables are sealed under the key the environment is written with", func(t *testing.T) {
+		t.Parallel()
+		sealer := &recordingSealer{}
+		q := New(&mockDBTX{})
+		q.SetSealer(sealer)
+
+		sealed, err := q.sealVariables(context.Background(), "project-1", &domain.Environment{
+			ID: "env-1", KMSKeyARN: "arn:environment", Variables: map[string]string{"B": "2", "A": "1"},
+		})
+
+		require.NoError(t, err)
+		require.Len(t, sealed, 2)
+		assert.Equal(t, "A", sealed[0].name)
+		scope := crypto.KeyScope{ProjectID: "project-1", EnvironmentID: "env-1", KeyID: "arn:environment"}
+		assert.Equal(t, []crypto.KeyScope{scope, scope}, sealer.sealed)
+	})
+
+	t.Run("PROJ-062 a failed key lookup seals nothing", func(t *testing.T) {
+		t.Parallel()
+		sealer := &recordingSealer{}
+		lookupErr := errors.New("connection reset")
+		q := New(environmentKey("", lookupErr))
+		q.SetSealer(sealer)
+
+		_, _, err := q.sealValue(context.Background(), "project-1", "env-1", crypto.NewSecretString("value"))
+
+		require.ErrorIs(t, err, lookupErr)
+		assert.Empty(t, sealer.sealed)
+	})
+}

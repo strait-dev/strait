@@ -19,7 +19,7 @@ func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {
 	store := &mockExecutorStore{
 		listSecretsFn: func(_ context.Context, _, _ string) ([]domain.JobSecret, error) {
 			calls.Add(1)
-			return []domain.JobSecret{{SecretKey: "TOKEN", Value: "secret"}}, nil
+			return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
@@ -33,10 +33,10 @@ func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {
 	require.Equal(t, int64(1), calls.Load())
 	require.Equal(t, first, second)
 
-	second[0].Value = "mutated"
+	second[0].Value = domain.NewSecretValue([]byte("mutated"))
 	third, err := exec.dispatchSecrets(context.Background(), job)
 	require.NoError(t, err)
-	require.Equal(t, "secret", third[0].Value)
+	require.Equal(t, "secret", string(third[0].Value.Reveal()))
 }
 
 func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
@@ -53,7 +53,7 @@ func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
 			got, err := cache.Load(context.Background(), "secrets:job-1:env-1", func(context.Context) ([]domain.JobSecret, error) {
 				calls.Add(1)
 				time.Sleep(10 * time.Millisecond)
-				return []domain.JobSecret{{SecretKey: "TOKEN", Value: "secret"}}, nil
+				return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 			})
 			if err != nil {
 				errCh <- err
@@ -80,7 +80,7 @@ func TestExecutorMetadataCacheExpires(t *testing.T) {
 	var calls atomic.Int64
 	load := func(context.Context) ([]domain.JobSecret, error) {
 		calls.Add(1)
-		return []domain.JobSecret{{SecretKey: "TOKEN", Value: "secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 	}
 
 	_, err := cache.Load(context.Background(), "secrets:job-1:env-1", load)

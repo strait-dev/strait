@@ -626,19 +626,26 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, ids []string, enab
 	return tag.RowsAffected(), nil
 }
 
+// ListCronJobs returns the job schedules that may fire. The timezone of a job
+// with none of its own is the project's.
 func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronJobs")
 	defer span.End()
 
 	query := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron,
+		       COALESCE(NULLIF(timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = jobs.project_id)),
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
 		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
 		FROM jobs
 		WHERE enabled = TRUE AND NOT paused AND cron IS NOT NULL AND cron <> ''
+		  AND NOT EXISTS (
+		    SELECT 1 FROM projects p
+		    WHERE p.id = jobs.project_id AND (p.deleted_at IS NOT NULL OR p.suspended_at IS NOT NULL)
+		  )
 		ORDER BY created_at DESC`
 
 	rows, err := q.db.Query(ctx, query)
@@ -661,93 +668,6 @@ func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
 	}
 
 	return jobs, nil
-}
-
-func (q *Queries) GetProjectQuota(ctx context.Context, projectID string) (*ProjectQuota, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectQuota")
-	defer span.End()
-
-	query := `
-		SELECT project_id, max_queued_runs, max_executing_runs, max_jobs, timezone, max_cost_per_run_microusd, max_daily_cost_microusd,
-		       rate_limit_requests, rate_limit_window_secs, default_region,
-		       max_memory_per_key_bytes, max_memory_per_job_bytes, max_key_lifetime_days, cache_version
-		FROM project_quotas
-		WHERE project_id = $1`
-
-	quota := &ProjectQuota{}
-	var maxQueued *int
-	var maxExecuting *int
-	var maxJobs *int
-	var timezone *string
-	var maxCostPerRun *int64
-	var maxDailyCost *int64
-	var rateLimitRequests *int
-	var rateLimitWindowSecs *int
-	var defaultRegion *string
-	var maxMemoryPerKeyBytes *int
-	var maxMemoryPerJobBytes *int
-	var maxKeyLifetimeDays *int
-	err := q.db.QueryRow(ctx, query, projectID).Scan(
-		&quota.ProjectID,
-		&maxQueued,
-		&maxExecuting,
-		&maxJobs,
-		&timezone,
-		&maxCostPerRun,
-		&maxDailyCost,
-		&rateLimitRequests,
-		&rateLimitWindowSecs,
-		&defaultRegion,
-		&maxMemoryPerKeyBytes,
-		&maxMemoryPerJobBytes,
-		&maxKeyLifetimeDays,
-		&quota.CacheVersion,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get project quota: %w", err)
-	}
-
-	if maxQueued != nil {
-		quota.MaxQueuedRuns = *maxQueued
-	}
-	if maxExecuting != nil {
-		quota.MaxExecutingRuns = *maxExecuting
-	}
-	if maxJobs != nil {
-		quota.MaxJobs = *maxJobs
-	}
-	if timezone != nil {
-		quota.Timezone = *timezone
-	}
-	if maxCostPerRun != nil {
-		quota.MaxCostPerRunMicrousd = *maxCostPerRun
-	}
-	if maxDailyCost != nil {
-		quota.MaxDailyCostMicrousd = *maxDailyCost
-	}
-	if rateLimitRequests != nil {
-		quota.RateLimitRequests = *rateLimitRequests
-	}
-	if rateLimitWindowSecs != nil {
-		quota.RateLimitWindowSecs = *rateLimitWindowSecs
-	}
-	if defaultRegion != nil {
-		quota.DefaultRegion = *defaultRegion
-	}
-	if maxMemoryPerKeyBytes != nil {
-		quota.MaxMemoryPerKeyBytes = *maxMemoryPerKeyBytes
-	}
-	if maxMemoryPerJobBytes != nil {
-		quota.MaxMemoryPerJobBytes = *maxMemoryPerJobBytes
-	}
-	if maxKeyLifetimeDays != nil {
-		quota.MaxKeyLifetimeDays = *maxKeyLifetimeDays
-	}
-
-	return quota, nil
 }
 
 func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
@@ -797,7 +717,7 @@ func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (in
 		SELECT COUNT(*)
 		FROM job_runs jr
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = $1)
+		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))
 		  AND COALESCE(s.status, jr.status) = 'running'`
 
 	var count int
@@ -819,11 +739,11 @@ func (q *Queries) BulkCountExecutingRunsByOrg(ctx context.Context, orgIDs []stri
 	}
 
 	rows, err := q.db.Query(ctx, `
-		SELECT p.org_id, COUNT(jr.id)::int
+		SELECT org_ref_of(p.org_id), COUNT(jr.id)::int
 		FROM job_runs jr
 		JOIN projects p ON p.id = jr.project_id
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE p.org_id = ANY($1)
+		WHERE p.org_id IN (SELECT o.id FROM organizations o WHERE o.external_ref = ANY($1))
 		  AND COALESCE(s.status, jr.status) = 'running'
 		GROUP BY p.org_id
 	`, orgIDs)
@@ -850,7 +770,7 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 	defer span.End()
 
 	query := `
-		SELECT DISTINCT p.org_id
+		SELECT DISTINCT org_ref_of(p.org_id)
 		FROM job_runs jr
 		JOIN projects p ON p.id = jr.project_id
 		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
@@ -872,42 +792,6 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 		orgIDs = append(orgIDs, orgID)
 	}
 	return orgIDs, rows.Err()
-}
-
-// UpdateProjectDefaultRegion sets the default_region for a project's quota row.
-// It upserts the row if it does not exist.
-func (q *Queries) UpdateProjectDefaultRegion(ctx context.Context, projectID, defaultRegion string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectDefaultRegion")
-	defer span.End()
-
-	query := `
-		INSERT INTO project_quotas (project_id, default_region)
-		VALUES ($1, $2)
-		ON CONFLICT (project_id) DO UPDATE SET default_region = EXCLUDED.default_region
-		WHERE project_quotas.default_region IS DISTINCT FROM EXCLUDED.default_region`
-
-	_, err := q.db.Exec(ctx, query, projectID, defaultRegion)
-	if err != nil {
-		return fmt.Errorf("update project default region: %w", err)
-	}
-	return nil
-}
-
-func (q *Queries) UpdateProjectMaxKeyLifetimeDays(ctx context.Context, projectID string, days int) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectMaxKeyLifetimeDays")
-	defer span.End()
-
-	query := `
-		INSERT INTO project_quotas (project_id, max_key_lifetime_days)
-		VALUES ($1, $2)
-		ON CONFLICT (project_id) DO UPDATE SET max_key_lifetime_days = EXCLUDED.max_key_lifetime_days
-		WHERE project_quotas.max_key_lifetime_days IS DISTINCT FROM EXCLUDED.max_key_lifetime_days`
-
-	_, err := q.db.Exec(ctx, query, projectID, days)
-	if err != nil {
-		return fmt.Errorf("update project max key lifetime days: %w", err)
-	}
-	return nil
 }
 
 type scanTarget interface {

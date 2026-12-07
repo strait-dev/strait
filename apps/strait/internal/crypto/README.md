@@ -8,7 +8,8 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
 
 - **Key provider**: `KeyProvider` (`Name`, `NewDataKey`, `UnwrapDataKey`) with `KeyScope`,
   `WrappedKey`, and `DataKey`. `NewLocalKeyProvider(current, previous...)` and
-  `NewKMSKeyProvider(client, KMSKeys)` with `NewKMSClient`. A call makes one attempt; the
+  `NewKMSKeyProvider(client, defaultKeyID)` with `NewKMSClient`. `KeyScope.KeyID` names the
+  KMS key of one environment; empty uses the default key. A call makes one attempt; the
   caller sets deadlines and retries. Errors: `ErrKeyStoreUnavailable`,
   `ErrKeyStoreThrottled`, `ErrKeyStoreTimeout`, `ErrKeyDisabled`, `ErrKeyDeleted`,
   `ErrKeyAccessDenied`, `ErrKeyVersionUnavailable`, `ErrWrappedKeyInvalid`,

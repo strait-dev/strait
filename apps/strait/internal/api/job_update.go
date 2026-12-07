@@ -80,6 +80,11 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 	if err := s.validateUpdateJobRequest(req, job); err != nil {
 		return nil, err
 	}
+	if req.Cron != nil {
+		if err := s.checkProjectScheduleInterval(ctx, job.ProjectID, *req.Cron); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := s.applyJobBasicUpdate(ctx, job, req); err != nil {
 		return nil, err

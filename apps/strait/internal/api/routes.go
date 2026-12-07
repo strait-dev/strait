@@ -236,6 +236,8 @@ func (s *Server) routes() chi.Router {
 		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/runs", TypedHandler(s, http.StatusOK, s.handleListOrgRuns))
 		r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/jobs", TypedHandler(s, http.StatusOK, s.handleListOrgJobs))
+		r.With(s.requireInternalSecretMiddleware).Put("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleAddOrgMember))
+		r.With(s.requireInternalSecretMiddleware).Delete("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleRemoveOrgMember))
 	})
 
 	r.Route("/v1", func(r chi.Router) {
@@ -246,10 +248,12 @@ func (s *Server) routes() chi.Router {
 		r.Use(s.usageHeaders)
 		r.Use(s.rlsTxMiddleware)
 		r.Use(requestTimeoutMiddleware(requestTimeout))
+		r.Use(s.refuseUnwritableProject)
 		r.Route("/secrets", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeSecretsWrite), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateSecret))
 			r.With(s.requirePermission(domain.ScopeSecretsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListSecrets))
 			r.With(s.requirePermission(domain.ScopeSecretsRead)).Get("/{secretID}", TypedHandler(s, http.StatusOK, s.handleGetSecret))
+			r.With(s.requirePermission(domain.ScopeSecretsWrite), rateLimit(20, time.Minute)).Patch("/{secretID}", TypedHandler(s, http.StatusOK, s.handleUpdateSecret))
 			r.With(s.requirePermission(domain.ScopeSecretsWrite)).Delete("/{secretID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteSecret))
 		})
 
@@ -269,6 +273,8 @@ func (s *Server) routes() chi.Router {
 			r.Route("/{projectID}", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetProject))
 				r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteProject))
+				r.With(s.requireInternalSecretMiddleware).Put("/suspension", TypedHandler(s, http.StatusOK, s.handleSuspendProject))
+				r.With(s.requireInternalSecretMiddleware).Delete("/suspension", TypedHandler(s, http.StatusOK, s.handleResumeProject))
 
 				r.Route("/settings", func(r chi.Router) {
 					r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetProjectSettings))
@@ -325,6 +331,8 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetEnvironment))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateEnvironment))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteEnvironment))
+				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/archive", TypedHandler(s, http.StatusOK, s.handleArchiveEnvironment))
+				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/unarchive", TypedHandler(s, http.StatusOK, s.handleUnarchiveEnvironment))
 				r.With(s.requirePermission(domain.ScopeSecretsRead)).Get("/variables", TypedHandler(s, http.StatusOK, s.handleGetResolvedVariables))
 			})
 		})

@@ -137,16 +137,13 @@ func TestSealEnvironmentIsolation(t *testing.T) {
 	fake := kmsfake.New()
 	t.Cleanup(fake.Close)
 	keyA, keyB := fake.CreateKey(), fake.CreateKey()
-	keys, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{
-		Default:       fake.CreateKey(),
-		ByEnvironment: map[string]string{"environment-a": keyA, "environment-b": keyB},
-	})
+	keys, err := crypto.NewKMSKeyProvider(fake.Client(), fake.CreateKey())
 	require.NoError(t, err)
 	sealer := projects.NewSealer(keys, fastRetry())
 	column := newSealedColumn(t)
 
-	scopeA := projects.Scope{ProjectID: "project-a", EnvironmentID: "environment-a"}
-	scopeB := projects.Scope{ProjectID: "project-a", EnvironmentID: "environment-b"}
+	scopeA := projects.Scope{ProjectID: "project-a", EnvironmentID: "environment-a", KeyID: keyA}
+	scopeB := projects.Scope{ProjectID: "project-a", EnvironmentID: "environment-b", KeyID: keyB}
 	sealed, err := sealer.Seal(t.Context(), scopeA, []byte("only for a"))
 	require.NoError(t, err)
 	column.store(t, "isolation", sealed)
@@ -204,7 +201,7 @@ func TestSealOpenUnavailable(t *testing.T) {
 			fake := kmsfake.New()
 			t.Cleanup(fake.Close)
 			arn := fake.CreateKey()
-			keys, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{Default: arn})
+			keys, err := crypto.NewKMSKeyProvider(fake.Client(), arn)
 			require.NoError(t, err)
 			sealer := projects.NewSealer(keys, fastRetry(), projects.WithSealLogger(slog.New(slog.DiscardHandler)))
 			sealed, err := sealer.Seal(t.Context(), sealScope, []byte("needed by a run"))
@@ -235,7 +232,7 @@ func TestSealAgainstKMSEndpoint(t *testing.T) {
 	})
 	created, err := client.CreateKey(t.Context(), &kms.CreateKeyInput{})
 	require.NoError(t, err)
-	keys, err := crypto.NewKMSKeyProvider(client, crypto.KMSKeys{Default: aws.ToString(created.KeyMetadata.Arn)})
+	keys, err := crypto.NewKMSKeyProvider(client, aws.ToString(created.KeyMetadata.Arn))
 	require.NoError(t, err)
 	sealer := projects.NewSealer(keys)
 	sealed, err := sealer.Seal(t.Context(), sealScope, []byte("real endpoint"))

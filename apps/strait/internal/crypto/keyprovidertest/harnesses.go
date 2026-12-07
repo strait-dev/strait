@@ -56,7 +56,7 @@ func KMS() Harness {
 		fake := kmsfake.New()
 		t.Cleanup(fake.Close)
 		arn := fake.CreateKey()
-		provider, err := crypto.NewKMSKeyProvider(fake.Client(), crypto.KMSKeys{Default: arn})
+		provider, err := crypto.NewKMSKeyProvider(fake.Client(), arn)
 		require.NoError(t, err)
 		return fake, arn, provider
 	}

@@ -140,6 +140,16 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 	callIdx := len(s.calls) - 1
 	s.mu.Unlock()
 
+	// GetProjectState reads the caller's own project before every write. It
+	// answers "writable" so each sweep still reaches the handler it probes.
+	if name == "GetProjectState" {
+		out := make([]reflect.Value, ft.NumOut())
+		for i := range ft.NumOut() {
+			out[i] = reflect.Zero(ft.Out(i))
+		}
+		return out
+	}
+
 	if s.panicWith != nil {
 		panic(s.panicWith)
 	}
@@ -259,6 +269,8 @@ func fillOwned(v reflect.Value, id, owner string) {
 			f.SetBytes([]byte(canary))
 		case f.Type() == reflect.TypeFor[map[string]string]():
 			f.Set(reflect.ValueOf(map[string]string{"key": canary}))
+		case f.Type() == reflect.TypeFor[domain.SecretValue]():
+			f.Set(reflect.ValueOf(domain.NewSecretValue([]byte(canary))))
 		}
 	}
 }
@@ -908,7 +920,6 @@ func secSweepProjectCreate(t *testing.T) {
 	srv, st := newSecSweepServer(t)
 
 	in := &CreateProjectInput{}
-	in.Body.ID = "proj-new"
 	in.Body.OrgID = secSweepForeignID
 	in.Body.Name = "New"
 	ctx := context.WithValue(context.Background(), ctxScopesKey, []string{"*"})

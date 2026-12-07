@@ -73,7 +73,7 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 			return nil
 		},
 		CreateAuditEventFunc: func(context.Context, *domain.AuditEvent) error { return nil },
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 	}

@@ -402,20 +402,24 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 	return &workflow, nil
 }
 
+// ListCronWorkflows returns the workflow schedules that may fire. The timezone
+// of a workflow with none of its own is the project's.
 func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronWorkflows")
 	defer span.End()
 
 	query := `
 		SELECT w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
-		       w.max_parallel_steps, w.cron, w.cron_timezone, w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at
+		       w.max_parallel_steps, w.cron,
+		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
+		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at
 		FROM workflows w
 		JOIN projects p ON p.id = w.project_id
 		WHERE w.enabled = TRUE
 		  AND w.cron IS NOT NULL
 		  AND w.cron <> ''
 		  AND p.deleted_at IS NULL
-		  AND COALESCE(p.suspended, false) = false
+		  AND p.suspended_at IS NULL
 		ORDER BY w.created_at DESC`
 
 	rows, err := q.db.Query(ctx, query)

@@ -76,7 +76,7 @@ func TestDispatchHeaderInputsFirstAttemptSkipsCheckpoint(t *testing.T) {
 					environment !=
 						"env-1")
 
-			return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "secret"}}, nil
+			return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 		},
 		getLatestCheckpointFn: func(context.Context, string) (*domain.RunCheckpoint, error) {
 			require.Fail(t,
@@ -109,7 +109,7 @@ func TestDispatchHeaderInputsRetryUsesCache(t *testing.T) {
 	store := &mockExecutorStore{
 		listSecretsFn: func(context.Context, string, string) ([]domain.JobSecret, error) {
 			secretCalls++
-			return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "secret"}}, nil
+			return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 		},
 		getLatestCheckpointFn: func(context.Context, string) (*domain.RunCheckpoint, error) {
 			checkpointCalls++

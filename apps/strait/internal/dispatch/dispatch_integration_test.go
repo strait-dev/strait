@@ -16,6 +16,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -94,6 +95,11 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	st.SetSecretEncryptionKey(encryptionKey)
+	keys, err := straitcrypto.NewLocalKeyProvider(straitcrypto.NewSecretString(encryptionKey))
+	require.NoError(t, err)
+	st.SetSealer(projects.NewStoreSealer(projects.NewSealer(keys)))
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
 	q := queue.NewPgQueQueue(env.DB.Pool, queue.NewPostgresRunWriter(env.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "dispatch-" + uuid.Must(uuid.NewV7()).String(),
@@ -114,12 +120,12 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 			Enabled:               true,
 		}
 		require.NoError(t, st.CreateJob(ctx, job))
-		require.NoError(t, st.CreateJobSecret(ctx, &domain.JobSecret{
+		require.NoError(t, st.CreateJobSecret(ctx, scope, &domain.JobSecret{
 			ProjectID:   projectID,
 			JobID:       job.ID,
 			Environment: "production",
 			SecretKey:   "API_KEY",
-			Value:       jobSecret,
+			Value:       domain.NewSecretValue([]byte(jobSecret)),
 		}))
 		run := &domain.JobRun{ID: uuid.Must(uuid.NewV7()).String(), JobID: job.ID, ProjectID: projectID}
 		require.NoError(t, q.Enqueue(ctx, run))

@@ -6,6 +6,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 )
 
 // WorkflowLookup resolves a workflow by slug within a project.
@@ -113,6 +114,16 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		return
 	}
 
+	if targetJob.EnvironmentArchived() || !t.projectRunnable(ctx, job.ProjectID) {
+		t.logger.Info("chained job skipped: project or environment does not accept runs",
+			"job_id", job.ID,
+			"run_id", run.ID,
+			"target_job_id", targetJob.ID,
+			"trigger_type", triggeredBy,
+		)
+		return
+	}
+
 	downstreamRun := &domain.JobRun{
 		JobID:        targetJob.ID,
 		ProjectID:    job.ProjectID,
@@ -145,4 +156,27 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		"trigger_type", triggeredBy,
 		"lineage_depth", downstreamRun.LineageDepth,
 	)
+}
+
+// projectRunnableLookup is the part of the job lookup that knows whether a
+// project accepts new runs.
+type projectRunnableLookup interface {
+	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
+}
+
+func (t *OnCompleteTrigger) projectRunnable(ctx context.Context, projectID string) bool {
+	lookup, ok := t.jobLookup.(projectRunnableLookup)
+	if !ok {
+		return true
+	}
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return false
+	}
+	runnable, err := lookup.IsProjectRunnable(ctx, scope)
+	if err != nil {
+		t.logger.Warn("chained job: project state check failed", "project_id", projectID, "error", err)
+		return false
+	}
+	return runnable
 }

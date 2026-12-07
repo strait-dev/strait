@@ -55,7 +55,7 @@ Strait calls your endpoint with an HTTP POST. The body is the run payload, byte 
 | `X-Strait-Timestamp` | When the request was signed, in unix seconds. |
 | `X-Strait-Signature` | `v1=` followed by the hex HMAC-SHA256 signature. |
 
-Job secrets arrive as `X-Secret-<name>` headers.
+Job secrets arrive as `X-Secret-<name>` headers. Create one with `POST /v1/secrets` and replace its value with `PATCH /v1/secrets/{secretID}`. Values are sealed at rest and no response returns them. A run is not sent while one of its secrets cannot be opened.
 
 ## Verify the Signature
 
