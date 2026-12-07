@@ -152,6 +152,9 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 		sets = append(sets, "started_at = COALESCE("+args.add(fields["started_at"])+"::timestamptz, r.started_at, now())")
 	case to.IsFinal():
 		sets = append(sets, "finished_at = COALESCE("+args.add(fields["finished_at"])+"::timestamptz, r.finished_at, now())")
+		if _, set := fields["next_retry_at"]; !set {
+			sets = append(sets, "next_retry_at = NULL")
+		}
 	}
 	return sets, nil
 }

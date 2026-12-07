@@ -28,13 +28,12 @@ func TestSelectBulkCancelableRuns_PartitionsRequestedRuns(t *testing.T) {
 		t, reflect.
 			DeepEqual(selection.
 				cancelableIDs, []string{"run-1"}))
-	require.Equal(t, 3, selection.
-		failed,
-	)
+	require.Equal(t, 2, selection.failed)
+	require.Equal(t, 1, selection.skipped)
 
 	wantResults := []BulkCancelResult{
 		{ID: "run-missing", Status: "failed", Error: "run not found"},
-		{ID: "run-terminal", Status: string(domain.RunStateCompleted), Error: "run already in terminal state"},
+		{ID: "run-terminal", Status: "skipped", Error: "run is already completed"},
 		{ID: "run-cross", Status: "failed", Error: "run not found"},
 	}
 	require.True(
@@ -116,12 +115,13 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 	require.False(t, output.
 		Body.Canceled !=
 		0 ||
-		output.Body.Failed != 2 ||
+		output.Body.Skipped != 1 ||
+		output.Body.Failed != 1 ||
 		output.Body.Total != 2,
 	)
 
 	wantResults := []BulkCancelResult{
-		{ID: "run-terminal", Status: string(domain.RunStateCompleted), Error: "run already in terminal state"},
+		{ID: "run-terminal", Status: "skipped", Error: "run is already completed"},
 		{ID: "run-missing", Status: "failed", Error: "run not found"},
 	}
 	require.True(
@@ -131,32 +131,29 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 				Results, wantResults))
 }
 
-func TestBulkCancelSelection_AppendStoreResultsReportsRaces(t *testing.T) {
+func TestReportMissedBulkCancels(t *testing.T) {
 	t.Parallel()
 
-	selection := bulkCancelSelection{
-		results:       []BulkCancelResult{{ID: "run-missing", Status: "failed", Error: "run not found"}},
-		cancelableIDs: []string{"run-1", "run-2"},
-		failed:        1,
-	}
-	runsMap := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.RunStateQueued},
-		"run-2": {ID: "run-2", Status: domain.RunStateRunning},
-	}
+	srv := &Server{store: &APIStoreMock{
+		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
+			require.Equal(t, []string{"run-finished", "run-moved"}, ids)
+			return map[string]*domain.JobRun{
+				"run-finished": {ID: "run-finished", Status: domain.RunStateCompleted},
+				"run-moved":    {ID: "run-moved", Status: domain.RunStateRunning},
+			}, nil
+		},
+	}}
+	selection := bulkCancelSelection{cancelableIDs: []string{"run-finished", "run-taken", "run-moved"}}
+	taken := []store.BulkCancelResult{{ID: "run-taken", Canceled: true}}
 
-	canceled := selection.appendStoreResults(runsMap, []store.BulkCancelResult{{ID: "run-2", Canceled: true}})
-	require.Equal(t, 1, canceled)
-	require.Equal(t, 2, selection.
-		failed,
-	)
+	require.Equal(t, 1, selection.appendStoreResults(taken))
+	srv.reportMissedBulkCancels(context.Background(), &selection, taken)
 
-	wantResults := []BulkCancelResult{
-		{ID: "run-missing", Status: "failed", Error: "run not found"},
-		{ID: "run-2", Status: string(domain.RunStateCanceled)},
-		{ID: "run-1", Status: string(domain.RunStateQueued), Error: "failed to cancel (status may have changed)"},
-	}
-	require.True(
-		t, reflect.
-			DeepEqual(selection.
-				results, wantResults))
+	require.Equal(t, 1, selection.skipped, "D20 a run that finished during the call is skipped")
+	require.Equal(t, 1, selection.failed)
+	require.Equal(t, []BulkCancelResult{
+		{ID: "run-taken", Status: string(domain.RunStateCanceled)},
+		{ID: "run-finished", Status: "skipped", Error: "run is already completed"},
+		{ID: "run-moved", Status: "failed", Error: "failed to cancel (status may have changed)"},
+	}, selection.results)
 }

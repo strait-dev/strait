@@ -61,7 +61,8 @@ A run is one row in `runs`, and `runs.state` is its state.
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
 timeline event, and publishes `run.state_changed` to the
-[event outbox](data-and-tenancy.md#the-event-outbox). A move that changes nothing returns a
+[event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
+event waits of the run and clears its retry time. A move that changes nothing returns a
 conflict. A run keeps its first 10,000 timeline events; one `timeline_truncated` event follows
 them and later ones are only counted.
 
@@ -110,6 +111,18 @@ it, and its job cannot be deleted.
 
 SDK `complete` and `fail` on a `waiting` run answer `409`: the run has to be running again first.
 
+## Cancel
+
+A cancel moves a run in any unfinished state to `canceled` at once, with its unfinished
+descendants. Canceling a `canceled` run again returns it unchanged. A run in another final state,
+and any other call the state does not allow (pause, resume, replay), answers `409` with the code
+`invalid_run_state` and the `state` and `operation`. A bulk cancel reports a finished run as
+`skipped`.
+
+A worker-mode call ends when the executor's next heartbeat finds its run canceled: the worker
+gets a `CancelTask` with the reason `run canceled`, within `HEARTBEAT_INTERVAL`. A call to an HTTP
+endpoint is not interrupted; its answer is recorded as a late result.
+
 ## Timeouts
 
 | Timeout | Set by | Counts | When it passes |
@@ -128,7 +141,8 @@ starts no call. The executor bounds each call by what is left of the run timeout
 `400`. A job chained on the failure is not a descendant.
 
 An answer that arrives for a `canceled` or `timed_out` run changes nothing. It is kept in
-`run_attempts.late_result`, and the timeline gets a `late_result` event.
+`run_attempts.late_result`, and the timeline gets a `late_result` event. This includes a worker
+that answers after the server ended its call.
 
 ## Failure reasons
 

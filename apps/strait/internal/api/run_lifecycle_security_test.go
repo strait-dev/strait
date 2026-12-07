@@ -36,12 +36,12 @@ func TestRunLifecycle_CancelTerminalRun(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-terminal/", ""))
-			require.Equal(t, http.StatusBadRequest,
-
-				w.Code)
-			require.Contains(
-				t, w.Body.
-					String(), "terminal")
+			if status == domain.RunStateCanceled {
+				require.Equal(t, http.StatusOK, w.Code)
+				return
+			}
+			require.Equal(t, http.StatusConflict, w.Code)
+			require.Contains(t, w.Body.String(), ErrorCodeInvalidRunState)
 		})
 	}
 }
@@ -122,7 +122,7 @@ func TestRunLifecycle_ReplayNonTerminalRun(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-nr/replay", ""))
-			require.Equal(t, http.StatusBadRequest,
+			require.Equal(t, http.StatusConflict,
 
 				w.Code)
 		})
@@ -416,12 +416,10 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 		w1.Code,
 	)
 
-	// Second cancel fails because run is now terminal.
+	// The second cancel finds the run canceled and returns it.
 	w2 := httptest.NewRecorder()
 	srv.ServeHTTP(w2, authedRequest(http.MethodDelete, "/v1/runs/run-double/", ""))
-	require.Equal(t, http.StatusBadRequest,
-
-		w2.Code)
+	require.Equal(t, http.StatusOK, w2.Code)
 }
 
 // FuzzRunLifecycleTransitions fuzzes random status strings as query parameters

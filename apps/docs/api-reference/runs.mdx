@@ -77,7 +77,9 @@ The response is the new run, linked to the original by `replay_of_run_id`. The o
 | `400` | Query or replay request is invalid. |
 | `401` | API key missing or invalid. |
 | `404` | Run does not exist in this project. |
-| `409` | Run cannot be replayed or canceled from its current state. |
+| `409` | `invalid_run_state`: the run cannot be canceled, paused, resumed, or replayed from its current state. |
+
+Canceling an already canceled run answers `200` with the run. `POST /v1/runs/bulk-cancel` reports each run that had already finished with the status `skipped`, counted in `skipped`.
 
 ## Next
 

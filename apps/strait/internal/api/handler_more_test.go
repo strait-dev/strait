@@ -260,7 +260,7 @@ func TestHandleCancelRun_TerminalState(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
-	require.Equal(t, http.StatusBadRequest,
+	require.Equal(t, http.StatusConflict,
 
 		w.Code)
 }

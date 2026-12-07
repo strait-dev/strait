@@ -593,3 +593,51 @@ func TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat(t *testing.T) 
 			Status)
 
 }
+
+func TestIntegration_HandleTaskResult_AnswerToAnEndedCall(t *testing.T) {
+	ctx := context.Background()
+
+	endedCall := func(t *testing.T) (q *store.Queries, projectID, workerID, runID, taskID string) {
+		t.Helper()
+		env := cleanIntegrationEnv(t, ctx)
+		q = store.New(env.DB.Pool)
+		projectID, workerID, runID, taskID = seedRunWithTask(t, ctx, q, env)
+		require.NoError(t, q.UpdateWorkerTaskStatus(ctx, taskID, domain.WorkerTaskStatusFailed))
+		return q, projectID, workerID, runID, taskID
+	}
+
+	t.Run("WRK-087 the answer of a canceled run reaches the finalizer", func(t *testing.T) {
+		q, projectID, workerID, runID, taskID := endedCall(t)
+		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCanceled, nil))
+		finalizer := &recordingRunFinalizer{}
+
+		require.NoError(t, fallbackServiceWithFinalizer(q, finalizer).
+			handleTaskResult(ctx, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
+
+		require.Len(t, finalizer.calls, 1)
+		task, err := q.GetWorkerTask(ctx, taskID)
+		require.NoError(t, err)
+		require.Equal(t, domain.WorkerTaskStatusFailed, task.Status, "the closed task stays closed")
+	})
+
+	t.Run("another worker cannot answer it", func(t *testing.T) {
+		q, projectID, _, runID, taskID := endedCall(t)
+		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCanceled, nil))
+		finalizer := &recordingRunFinalizer{}
+
+		require.NoError(t, fallbackServiceWithFinalizer(q, finalizer).
+			handleTaskResult(ctx, "worker-other", projectID, assignedTaskResult(runID, taskID, "success")))
+
+		require.Empty(t, finalizer.calls)
+	})
+
+	t.Run("a closed task of an unfinished run is still refused", func(t *testing.T) {
+		q, projectID, workerID, runID, taskID := endedCall(t)
+		finalizer := &recordingRunFinalizer{}
+
+		require.NoError(t, fallbackServiceWithFinalizer(q, finalizer).
+			handleTaskResult(ctx, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
+
+		require.Empty(t, finalizer.calls)
+	})
+}

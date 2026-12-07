@@ -431,6 +431,46 @@ func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T
 		fields["error"])
 }
 
+func TestExecuteWorkerMode_CanceledRunEndsTheCall(t *testing.T) {
+	t.Parallel()
+	var concWG conc.WaitGroup
+	defer concWG.Wait()
+
+	dispatcher := &contextDeadlineWorkerDispatcher{started: make(chan struct{})}
+	ms := &mockExecutorStore{
+		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
+			return workerModeJob(3), nil
+		},
+	}
+	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	run := testRun(1)
+	exec.heartbeat = NewHeartbeatManager(&cancelAwareHeartbeatStore{canceled: []string{run.ID}}, time.Hour)
+	job := workerModeJob(3)
+	policy := defaultExecutionPolicy(job)
+	policy.timeoutSecs = 30
+
+	done := make(chan struct{})
+	concWG.Go(func() {
+		exec.executeWorkerMode(context.Background(), run, job, policy)
+		close(done)
+	})
+	select {
+	case <-dispatcher.started:
+	case <-time.After(time.Second):
+		require.Fail(t, "worker dispatch did not start")
+	}
+	exec.heartbeat.flush(context.Background())
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "the canceled run did not end the worker call")
+	}
+
+	for _, update := range ms.statusUpdates() {
+		require.Equal(t, domain.RunStateRunning, update.to, "a canceled run is not written again")
+	}
+}
+
 func TestExecuteWorkerMode_SuccessPersistsWorkerOutput(t *testing.T) {
 	t.Parallel()
 	successOpaque := struct{ tag string }{tag: "output"}

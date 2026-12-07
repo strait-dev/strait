@@ -50,9 +50,18 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	timeout := time.Duration(policy.timeoutSecs) * time.Second
 	execCtx, cancel := attemptContext(ctx, run, timeout)
 	defer cancel()
+	callCtx, stopCall := context.WithCancelCause(execCtx)
+	defer stopCall(nil)
+	e.heartbeat.StopWhenCanceled(run.ID, func() { stopCall(domain.ErrRunCanceled) })
 
-	result, err := e.callWorker(execCtx, run, job)
+	result, err := e.callWorker(callCtx, run, job)
 	if err != nil && !result.Answered {
+		if errors.Is(context.Cause(callCtx), domain.ErrRunCanceled) {
+			// The run is already canceled, so there is nothing to write.
+			recordWorkerRetry(ctx, workerRetryReasonCancelled)
+			dispatchOutcome = workerDispatchOutcomeError
+			return
+		}
 		dispatchOutcome = e.handleWorkerDispatchError(ctx, run, job, policy, err)
 		return
 	}

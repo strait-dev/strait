@@ -526,7 +526,7 @@ func TestHandlePauseRun_TerminalRun(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-1/pause", ""))
-	require.Equal(t, http.StatusBadRequest,
+	require.Equal(t, http.StatusConflict,
 		w.
 			Code)
 }
@@ -570,7 +570,7 @@ func TestHandleResumeRun_NotPaused(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-1/resume", ""))
-	require.Equal(t, http.StatusBadRequest,
+	require.Equal(t, http.StatusConflict,
 		w.
 			Code)
 }
@@ -641,7 +641,7 @@ func TestHandleResumeRun_AlreadyQueued(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-1/resume", ""))
-	require.Equal(t, http.StatusBadRequest,
+	require.Equal(t, http.StatusConflict,
 		w.
 			Code)
 }

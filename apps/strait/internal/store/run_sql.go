@@ -138,6 +138,16 @@ run_attempt_open AS (
 )`
 }
 
+// runWaitCloseEffect closes the event waits of a run that finished, so a later event finds no
+// one waiting.
+const runWaitCloseEffect = `
+run_wait_close AS (
+	UPDATE event_triggers t SET status = 'canceled', error = 'job run ' || m.state
+	FROM moved m
+	WHERE t.job_run_id = m.id AND t.status = 'waiting'
+	  AND m.state IN ('completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter')
+)`
+
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
 // SQL interval expression for the lease of a run that moves into running, or RunNoLease.
 func RunMoveEffects(lease string) string {
@@ -148,6 +158,7 @@ func RunMoveEffects(lease string) string {
 		runSlotTakeEffect(lease),
 		runAttemptCloseEffect,
 		runAttemptOpenEffect(lease, "now()"),
+		runWaitCloseEffect,
 	}, ",")
 }
 

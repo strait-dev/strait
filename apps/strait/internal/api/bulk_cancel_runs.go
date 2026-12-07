@@ -9,6 +9,7 @@ import (
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 )
 
 type BulkCancelRequest struct {
@@ -25,6 +26,7 @@ type BulkCancelResponse struct {
 	Results  []BulkCancelResult `json:"results"`
 	Total    int                `json:"total"`
 	Canceled int                `json:"canceled"`
+	Skipped  int                `json:"skipped" doc:"Runs that had already finished"`
 	Failed   int                `json:"failed"`
 }
 
@@ -63,7 +65,8 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			return nil, huma.Error500InternalServerError("failed to cancel runs")
 		}
 
-		canceled = selection.appendStoreResults(runsMap, cancelResults)
+		canceled = selection.appendStoreResults(cancelResults)
+		s.reportMissedBulkCancels(ctx, &selection, cancelResults)
 
 		// Child cancellation is best-effort: parent cancellation has already
 		// succeeded, and retrying the whole request would duplicate results.
@@ -75,6 +78,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
 		"total":    len(req.RunIDs),
 		"canceled": canceled,
+		"skipped":  selection.skipped,
 		"failed":   selection.failed,
 	})
 
@@ -83,6 +87,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			Results:  selection.results,
 			Total:    len(req.RunIDs),
 			Canceled: canceled,
+			Skipped:  selection.skipped,
 			Failed:   selection.failed,
 		},
 	}, nil
@@ -91,6 +96,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 type bulkCancelSelection struct {
 	results       []BulkCancelResult
 	cancelableIDs []string
+	skipped       int
 	failed        int
 }
 
@@ -114,7 +120,7 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 			continue
 		}
 		if run.Status.IsFinal() {
-			selection.appendFailure(runID, string(run.Status), "run already in terminal state")
+			selection.appendSkipped(runID, run.Status)
 			continue
 		}
 		selection.cancelableIDs = append(selection.cancelableIDs, runID)
@@ -141,26 +147,43 @@ func (s *bulkCancelSelection) appendFailure(id, status, errMsg string) {
 	s.failed++
 }
 
-func (s *bulkCancelSelection) appendStoreResults(runsMap map[string]*domain.JobRun, cancelResults []store.BulkCancelResult) int {
-	canceledSet := make(map[string]struct{}, len(cancelResults))
-	canceled := 0
-	for _, result := range cancelResults {
-		canceledSet[result.ID] = struct{}{}
-		s.results = append(s.results, BulkCancelResult{ID: result.ID, Status: string(domain.RunStateCanceled)})
-		canceled++
-	}
+const bulkCancelSkipped = "skipped"
 
-	// A run can leave the cancelable set between the initial fetch and the
-	// update. Keep that race visible in the per-run response.
-	for _, id := range s.cancelableIDs {
-		if _, ok := canceledSet[id]; ok {
+func (s *bulkCancelSelection) appendSkipped(id string, state domain.RunStateName) {
+	s.results = append(s.results, BulkCancelResult{
+		ID:     id,
+		Status: bulkCancelSkipped,
+		Error:  "run is already " + string(state),
+	})
+	s.skipped++
+}
+
+func (s *bulkCancelSelection) appendStoreResults(cancelResults []store.BulkCancelResult) int {
+	for _, result := range cancelResults {
+		s.results = append(s.results, BulkCancelResult{ID: result.ID, Status: string(domain.RunStateCanceled)})
+	}
+	return len(cancelResults)
+}
+
+// reportMissedBulkCancels adds a result for each run the update did not take. A
+// run can finish between the first read and the update, which is a skip.
+func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCancelSelection, cancelResults []store.BulkCancelResult) {
+	canceled := lo.SliceToMap(cancelResults, func(result store.BulkCancelResult) (string, bool) {
+		return result.ID, true
+	})
+	missed := lo.Filter(selection.cancelableIDs, func(id string, _ int) bool { return !canceled[id] })
+	if len(missed) == 0 {
+		return
+	}
+	current, err := s.store.GetRunsByIDs(ctx, missed)
+	if err != nil {
+		slog.Warn("bulk cancel: could not read the runs that were not canceled", "error", err)
+	}
+	for _, id := range missed {
+		if run := current[id]; run != nil && run.Status.IsFinal() {
+			selection.appendSkipped(id, run.Status)
 			continue
 		}
-		status := "failed"
-		if run := runsMap[id]; run != nil {
-			status = string(run.Status)
-		}
-		s.appendFailure(id, status, "failed to cancel (status may have changed)")
+		selection.appendFailure(id, "failed", "failed to cancel (status may have changed)")
 	}
-	return canceled
 }

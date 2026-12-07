@@ -198,7 +198,7 @@ func TestAdversarial_SendChannelDeadlock(t *testing.T) {
 	done := make(chan struct{})
 	concWG.Go(func() {
 		defer close(done)
-		assert.False(t, d.sendCancel(ch, "run-blocked"))
+		assert.False(t, d.sendCancel(ch, "run-blocked", cancelReasonStopped))
 	})
 
 	select {

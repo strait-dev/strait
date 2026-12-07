@@ -244,7 +244,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	}
 	span.SetAttributes(attribute.String("project.id", original.ProjectID))
 	if !original.Status.IsDeadLetter() {
-		return nil, huma.Error409Conflict("run is not in dead_letter status")
+		return nil, invalidRunState(original.Status, runOperationReplay)
 	}
 	run, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/admin/dlq/{runID}/replay"})
 	if err != nil {

@@ -517,8 +517,10 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 		&resp))
 	require.False(t, resp.Canceled !=
 		1 ||
+		resp.Skipped !=
+			1 ||
 		resp.Failed !=
-			2)
+			1)
 
 	byID := make(map[string]BulkCancelResult, len(resp.Results))
 	for _, item := range resp.Results {
@@ -527,9 +529,7 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 	require.Equal(t, "run not found",
 		byID["run-2"].Error,
 	)
-	require.Equal(t, "run already in terminal state",
-
-		byID["run-3"].Error)
+	require.Equal(t, "skipped", byID["run-3"].Status)
 }
 
 func TestHandleBulkCancel_EmptyRunIDs(t *testing.T) {
@@ -607,7 +607,7 @@ func TestHandleBulkCancel_AllTerminal(t *testing.T) {
 		&resp))
 	require.False(t, resp.Canceled !=
 		0 ||
-		resp.Failed !=
+		resp.Skipped !=
 			3)
 }
 

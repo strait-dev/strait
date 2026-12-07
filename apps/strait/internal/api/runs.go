@@ -157,13 +157,18 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	}
 
 	if run.Status.IsFinal() {
-		return nil, huma.Error400BadRequest("run already in terminal state")
+		return cancelOfFinalRun(run)
 	}
 
 	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateCanceled, map[string]any{
 		"finished_at": time.Now(),
 		"error":       "canceled by user",
 	}); err != nil {
+		// The run may have finished, or been canceled, since it was read.
+		current, getErr := s.store.GetRun(ctx, run.ID)
+		if getErr == nil && current.Status.IsFinal() {
+			return cancelOfFinalRun(current)
+		}
 		return nil, huma.Error409Conflict("failed to cancel run")
 	}
 
@@ -193,6 +198,15 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	})
 
 	return &CancelRunOutput{Body: updatedRun}, nil
+}
+
+// cancelOfFinalRun answers a cancel of a finished run. Canceling a canceled run
+// again returns it unchanged.
+func cancelOfFinalRun(run *domain.JobRun) (*CancelRunOutput, error) {
+	if run.Status == domain.RunStateCanceled {
+		return &CancelRunOutput{Body: run}, nil
+	}
+	return nil, invalidRunState(run.Status, runOperationCancel)
 }
 
 // GetRunDependencyStatusInput is the typed input for getting run dependency status.
@@ -248,7 +262,7 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		return nil, err
 	}
 	if !originalRun.Status.IsTerminal() {
-		return nil, huma.Error400BadRequest("run is not replayable")
+		return nil, invalidRunState(originalRun.Status, runOperationReplay)
 	}
 
 	version, err := parseReplayVersion(input.Version)
@@ -352,7 +366,7 @@ func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDea
 		return nil, err
 	}
 	if !original.Status.IsDeadLetter() {
-		return nil, huma.Error409Conflict("run is not in dead_letter status")
+		return nil, invalidRunState(original.Status, runOperationReplay)
 	}
 	version, err := parseReplayVersion(input.Version)
 	if err != nil {
@@ -808,7 +822,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 		return &PauseRunOutput{Body: run}, nil
 	}
 	if run.Status != domain.RunStateRunning {
-		return nil, huma.Error400BadRequest("run must be running to pause")
+		return nil, invalidRunState(run.Status, runOperationPause)
 	}
 
 	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
@@ -846,7 +860,7 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 	}
 
 	if run.Status != domain.RunStatePaused {
-		return nil, huma.Error400BadRequest("run is not paused")
+		return nil, invalidRunState(run.Status, runOperationResume)
 	}
 
 	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunStatePaused, domain.RunStateQueued, map[string]any{

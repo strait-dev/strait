@@ -167,7 +167,8 @@ func TestReplayStates(t *testing.T) {
 
 			w := fixture.post("/v1/runs/run-1/replay", "")
 
-			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), ErrorCodeInvalidRunState)
 			assert.Empty(t, fixture.enqueued)
 		})
 	}

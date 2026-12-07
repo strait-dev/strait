@@ -433,7 +433,7 @@ func TestE2E_BulkCancel_PartialFailure(t *testing.T) {
 
 	resp := advDecodeMap(t, bw)
 	require.False(t, int(
-		resp["canceled"].(float64)) != 1 || int(resp["failed"].(float64)) != 1)
+		resp["canceled"].(float64)) != 1 || int(resp["skipped"].(float64)) != 1)
 
 }
 
@@ -685,9 +685,8 @@ func TestE2E_CancelTerminalRun(t *testing.T) {
 
 	xw := advDoReq(t, http.MethodDelete, "/v1/runs/"+runID, "")
 	require.Equal(t, http.
-		StatusBadRequest,
+		StatusConflict,
 		xw.
 			Code)
-	require.True(t, strings.Contains(xw.Body.String(), "run already in terminal state"))
-
+	require.Contains(t, xw.Body.String(), "invalid_run_state")
 }

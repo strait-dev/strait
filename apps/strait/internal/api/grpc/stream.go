@@ -1266,6 +1266,9 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		return nil
 	}
 	if taskRow == nil {
+		if s.keepAnswerToAbortedTask(ctx, run, workerID, tr) {
+			return nil
+		}
 		slog.Warn("grpc task result fallback: rejecting — run not assigned to this worker",
 			"worker_id", workerID, "run_id", tr.RunId)
 		return nil

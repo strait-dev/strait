@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/store"
+
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 )
@@ -314,4 +317,43 @@ func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.
 			return
 		}
 	}
+}
+
+type cancelAwareHeartbeatStore struct {
+	mockHeartbeatStore
+	canceled []string
+}
+
+func (s *cancelAwareHeartbeatStore) ListCanceledRunIDs(_ context.Context, _ store.SystemScope, runIDs []string) ([]string, error) {
+	return lo.Intersect(runIDs, s.canceled), nil
+}
+
+func TestHeartbeatManagerStopWhenCanceled(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PROTO-025 a beat that finds a run canceled stops it once", func(t *testing.T) {
+		t.Parallel()
+		h := NewHeartbeatSender(&cancelAwareHeartbeatStore{canceled: []string{"run-canceled"}}, time.Hour)
+		stops := map[string]int{}
+		for _, runID := range []string{"run-canceled", "run-kept"} {
+			h.Register(runID)
+			h.StopWhenCanceled(runID, func() { stops[runID]++ })
+		}
+
+		h.flush(context.Background())
+		h.flush(context.Background())
+
+		require.Equal(t, map[string]int{"run-canceled": 1}, stops)
+	})
+
+	t.Run("a run that ended is no longer stopped", func(t *testing.T) {
+		t.Parallel()
+		h := NewHeartbeatSender(&cancelAwareHeartbeatStore{canceled: []string{"run-done"}}, time.Hour)
+		h.Register("run-done")
+		h.StopWhenCanceled("run-done", func() { require.Fail(t, "stopped after the attempt ended") })
+		h.Deregister("run-done")
+		h.Register("run-other")
+
+		h.flush(context.Background())
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,7 +17,8 @@ type HeartbeatManager struct {
 	interval            time.Duration
 	activeMu            sync.RWMutex
 	active              map[string]time.Time
-	claims              map[string]int64 // guarded by activeMu
+	claims              map[string]int64  // guarded by activeMu
+	stops               map[string]func() // guarded by activeMu
 	activeCount         atomic.Int64
 	now                 func() time.Time
 	consecutiveFailures int
@@ -28,6 +30,7 @@ func NewHeartbeatManager(s HeartbeatStore, interval time.Duration) *HeartbeatMan
 		interval: interval,
 		active:   make(map[string]time.Time),
 		claims:   make(map[string]int64),
+		stops:    make(map[string]func()),
 		now:      time.Now,
 	}
 }
@@ -53,6 +56,45 @@ func (h *HeartbeatManager) RegisterClaim(runID string, generation int64) {
 	h.activeMu.Unlock()
 }
 
+// StopWhenCanceled calls stop at the first beat that finds runID canceled. The
+// run must be registered; Deregister forgets stop.
+func (h *HeartbeatManager) StopWhenCanceled(runID string, stop func()) {
+	h.activeMu.Lock()
+	h.stops[runID] = stop
+	h.activeMu.Unlock()
+}
+
+type canceledRunLister interface {
+	ListCanceledRunIDs(ctx context.Context, system store.SystemScope, runIDs []string) ([]string, error)
+}
+
+func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
+	lister, ok := h.store.(canceledRunLister)
+	if !ok {
+		return
+	}
+	h.activeMu.RLock()
+	watched := slices.Collect(maps.Keys(h.stops))
+	h.activeMu.RUnlock()
+	if len(watched) == 0 {
+		return
+	}
+	canceled, err := lister.ListCanceledRunIDs(ctx, store.NewSystemScope("worker-heartbeat"), watched)
+	if err != nil {
+		slog.Warn("could not look for canceled runs", "run_count", len(watched), "error", err)
+		return
+	}
+	for _, runID := range canceled {
+		h.activeMu.Lock()
+		stop := h.stops[runID]
+		delete(h.stops, runID)
+		h.activeMu.Unlock()
+		if stop != nil {
+			stop()
+		}
+	}
+}
+
 func (h *HeartbeatManager) activeClaims() map[string]int64 {
 	h.activeMu.RLock()
 	defer h.activeMu.RUnlock()
@@ -62,6 +104,7 @@ func (h *HeartbeatManager) activeClaims() map[string]int64 {
 func (h *HeartbeatManager) Deregister(runID string) {
 	h.activeMu.Lock()
 	delete(h.claims, runID)
+	delete(h.stops, runID)
 	if _, loaded := h.active[runID]; loaded {
 		delete(h.active, runID)
 		h.activeCount.Add(-1)
@@ -109,6 +152,7 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 	err := h.store.BatchUpdateHeartbeat(store.WithRunClaims(flushCtx, h.activeClaims()), ids)
 	elapsed := time.Since(start).Seconds()
 	h.recordOldestLag(ctx, ids)
+	h.stopCanceled(flushCtx)
 
 	if heartbeatFlushDuration != nil {
 		heartbeatFlushDuration.Record(ctx, elapsed)

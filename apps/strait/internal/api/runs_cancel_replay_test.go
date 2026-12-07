@@ -23,9 +23,6 @@ var runsTerminalStatuses = []domain.RunStateName{
 	domain.RunStateCompleted,
 	domain.RunStateFailed,
 	domain.RunStateTimedOut,
-	domain.RunStateDeadLetter,
-	domain.RunStateDeadLetter,
-	domain.RunStateCanceled,
 	domain.RunStateExpired,
 	domain.RunStateDeadLetter,
 }
@@ -33,29 +30,74 @@ var runsTerminalStatuses = []domain.RunStateName{
 func TestRunsCancelOfAnEndedRun(t *testing.T) {
 	t.Parallel()
 
+	cancel := func(t *testing.T, status domain.RunStateName) (*httptest.ResponseRecorder, int32) {
+		t.Helper()
+		var moves atomic.Int32
+		ms := &APIStoreMock{
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
+			},
+			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				moves.Add(1)
+				return nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+		return w, moves.Load()
+	}
+
 	for _, status := range runsTerminalStatuses {
 		t.Run("RUNS-153 cancel of a "+string(status)+" run is rejected and changes nothing", func(t *testing.T) {
 			t.Parallel()
-			var moves atomic.Int32
-			ms := &APIStoreMock{
-				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
-				},
-				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
-					moves.Add(1)
-					return nil
-				},
-			}
-			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+			w, moves := cancel(t, status)
 
-			assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
-			assert.Contains(t, w.Body.String(), "run already in terminal state")
-			assert.Zero(t, moves.Load(), "no state move for an ended run")
+			require.Equal(t, http.StatusConflict, w.Code, "body: %s", w.Body.String())
+			var body ErrorResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, ErrorCodeInvalidRunState, body.Error.Code)
+			assert.Equal(t, string(status), body.Error.State)
+			assert.Equal(t, "cancel", body.Error.Operation)
+			assert.Zero(t, moves, "no state move for an ended run")
 		})
 	}
+
+	t.Run("RUNS-154 a second cancel returns the canceled run and moves nothing", func(t *testing.T) {
+		t.Parallel()
+
+		w, moves := cancel(t, domain.RunStateCanceled)
+
+		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+		var run domain.JobRun
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &run))
+		assert.Equal(t, domain.RunStateCanceled, run.Status)
+		assert.Zero(t, moves)
+	})
+
+	t.Run("RUNS-154 a cancel that loses to another cancel returns the canceled run", func(t *testing.T) {
+		t.Parallel()
+		var reads atomic.Int32
+		ms := &APIStoreMock{
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				status := domain.RunStateRunning
+				if reads.Add(1) > 1 {
+					status = domain.RunStateCanceled
+				}
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
+			},
+			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				return store.ErrRunConflict
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+
+		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	})
 }
 
 func TestRunsCancelOfAnotherProjectsRun(t *testing.T) {
@@ -191,11 +233,12 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 
 	second := call()
 	assert.Zero(t, second.Canceled, "RUNS-246 the repeat cancels nothing")
-	assert.Equal(t, 2, second.Failed, "RUNS-246 the repeat reports each run as not changed")
+	assert.Equal(t, 2, second.Skipped, "RUNS-246 the repeat reports each run as skipped")
+	assert.Zero(t, second.Failed)
 	assert.Equal(t, int32(1), bulkCalls.Load(), "RUNS-246 the repeat makes no store move")
 	for _, result := range second.Results {
-		assert.Equal(t, string(domain.RunStateCanceled), result.Status)
-		assert.Equal(t, "run already in terminal state", result.Error)
+		assert.Equal(t, "skipped", result.Status)
+		assert.Equal(t, "run is already canceled", result.Error)
 	}
 }
 

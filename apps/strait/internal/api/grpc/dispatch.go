@@ -442,7 +442,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			// the worker reconnects and reconciles instead of running a canceled
 			// run to completion.
 			d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
-			if !d.sendCancel(sendCh, run.ID) {
+			if !d.sendCancel(sendCh, run.ID, cancelTaskReason(ctx)) {
 				slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
 					"run_id", run.ID,
 					"worker_id", workerID,
@@ -582,11 +582,30 @@ func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, t
 	}
 }
 
+// cancelTaskReason says why the server stopped waiting. The worker reads it, so
+// it is one of these fixed texts and never an error string.
+func cancelTaskReason(ctx context.Context) string {
+	switch {
+	case errors.Is(context.Cause(ctx), domain.ErrRunCanceled):
+		return cancelReasonRunCanceled
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return cancelReasonTimedOut
+	default:
+		return cancelReasonStopped
+	}
+}
+
+const (
+	cancelReasonRunCanceled = "run canceled"
+	cancelReasonTimedOut    = "attempt timed out"
+	cancelReasonStopped     = "context cancelled"
+)
+
 // sendCancel queues a CancelTask message for the worker. It tries without
 // waiting first, then waits up to the cancel enqueue timeout for room in a full
 // send queue. It reports false when the cancel could not be queued, so the
 // caller closes the stream and the cancel is never lost silently.
-func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, runID string) bool {
+func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, runID, reason string) bool {
 	if sendCh == nil {
 		return true
 	}
@@ -594,7 +613,7 @@ func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, run
 		Payload: &workerv1.ServerMessage_CancelTask{
 			CancelTask: &workerv1.CancelTask{
 				RunId:  runID,
-				Reason: "context cancelled",
+				Reason: reason,
 			},
 		},
 	}

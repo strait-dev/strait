@@ -549,7 +549,7 @@ type ErrorResponse struct {
 // APIError describes a single error with a machine-readable code, a
 // human-readable message, and optional supplemental detail strings.
 type APIError struct {
-	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded,method_not_allowed,gateway_timeout" doc:"Canonical Strait error code"`
+	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,invalid_run_state,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded,method_not_allowed,gateway_timeout" doc:"Canonical Strait error code"`
 
 	Message string   `json:"message" doc:"Human-readable error message"`
 	Details []string `json:"details,omitempty" doc:"Optional supplemental error details (e.g. per-field validation messages)"`
@@ -559,6 +559,10 @@ type APIError struct {
 	Limit   *int64     `json:"limit,omitempty" doc:"The configured limit"`
 	Current *int64     `json:"current,omitempty" doc:"The amount used when the call was refused"`
 	ResetAt *time.Time `json:"reset_at,omitempty" doc:"When the limit window resets. Absent for a counted resource, which has no period"`
+
+	// The fields below are set only on an invalid_run_state error.
+	State     string `json:"state,omitempty" doc:"The state the run is in"`
+	Operation string `json:"operation,omitempty" doc:"The operation the run's state refuses"`
 }
 
 // Canonical error codes. Each maps 1:1 to a default HTTP status via
@@ -569,6 +573,7 @@ const (
 	ErrorCodeForbidden              = "forbidden"
 	ErrorCodeNotFound               = "not_found"
 	ErrorCodeConflict               = "conflict"
+	ErrorCodeInvalidRunState        = "invalid_run_state"
 	ErrorCodeValidationFailed       = "validation_failed"
 	ErrorCodeRateLimited            = "rate_limited"
 	ErrorCodeLimitExceeded          = "limit_exceeded"
