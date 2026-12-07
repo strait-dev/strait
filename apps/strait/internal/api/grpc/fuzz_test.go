@@ -157,17 +157,3 @@ func FuzzTaskResultStatus(f *testing.F) {
 			errMsg, TaskResultError(tr))
 	})
 }
-
-// FuzzDispatchHMAC verifies that dispatchHMAC never panics with arbitrary inputs.
-func FuzzDispatchHMAC(f *testing.F) {
-	f.Add("secret", "1234567890", []byte(`{"hello":"world"}`))
-	f.Add("", "", []byte(nil))
-	f.Add(strings.Repeat("s", 1000), "timestamp", []byte(strings.Repeat("b", 10000)))
-	f.Add("sec\x00ret", "ts\nnewline", []byte("\x00\x01\x02"))
-
-	f.Fuzz(func(t *testing.T, secret, timestamp string, body []byte) {
-		sig := dispatchHMAC(secret, timestamp, body)
-		assert.True(t,
-			strings.HasPrefix(sig, "v1="))
-	})
-}

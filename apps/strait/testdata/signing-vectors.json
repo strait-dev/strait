@@ -1,5 +1,5 @@
 {
-  "description": "Golden vectors for Strait request signing, read by the server tests and by every SDK verifier. All strings are signed as their UTF-8 bytes, with no Unicode normalization. X-Strait-Signature is v1=<hex of HMAC-SHA256(secret, timestamp + '.' + body)>; X-Strait-Signature-256 is sha256=<hex of HMAC-SHA256(secret, body)>. A verifier accepts every entry of vectors when its clock equals the timestamp, and refuses every entry of rejected with the named error.",
+  "description": "Golden vectors for Strait request signing, read by the server tests and by every SDK verifier. All strings are signed as their UTF-8 bytes, with no Unicode normalization. X-Strait-Signature is v1=<hex of HMAC-SHA256(secret, timestamp + '.' + body)> for a request that is not about a run, and v1=<hex of HMAC-SHA256(secret, timestamp + '.' + run_id + '.' + body)> for an HTTP job call or a worker assignment, with run_id taken from X-Run-ID or the assignment; X-Strait-Signature-256 is sha256=<hex of HMAC-SHA256(secret, body)>. A verifier accepts every entry of vectors when its clock equals the timestamp, and refuses every entry of rejected with the named error. run_vectors and run_rejected hold the same two cases for requests about a run.",
   "tolerance_seconds": 300,
   "vectors": [
     {
@@ -147,6 +147,70 @@
       "signature_v1": "v1=55faa61fcaf3b1c6efc086937198812a6472bf17a37fe9c7322f24f40a7c5b2c",
       "now": 1700000000,
       "error": "missing_secret"
+    }
+  ],
+  "run_vectors": [
+    {
+      "name": "ascii body",
+      "secret": "whsec_test_key_0123456789",
+      "timestamp": "1700000000",
+      "run_id": "run_123",
+      "body": "{\"hello\":\"world\"}",
+      "signature_v1": "v1=8836cd83c1b6ffb194c2331b505c4ff6532574dd134b26abad3aa8516e85cf7c"
+    },
+    {
+      "name": "empty body",
+      "secret": "whsec_test_key_0123456789",
+      "timestamp": "1700000000",
+      "run_id": "run_123",
+      "body": "",
+      "signature_v1": "v1=1a5d9cf22c0a00e2b2a3b4f67ca3786b6748852f23ecac2b3494873e6617c390"
+    },
+    {
+      "name": "unicode body",
+      "secret": "whsec_test_key_0123456789",
+      "timestamp": "1700000000",
+      "run_id": "run_123",
+      "body": "{\"name\":\"Zoë\",\"emoji\":\"✓\",\"cjk\":\"你好\"}",
+      "signature_v1": "v1=513c1f5adcb16f30eb905d2268422498fda9d2e464ddaa353a90bdd417f2f1fb"
+    },
+    {
+      "name": "whitespace and key order kept",
+      "secret": "s",
+      "timestamp": "1",
+      "run_id": "run_123",
+      "body": "  { \"b\": 1,\n  \"a\": 2 }  \n",
+      "signature_v1": "v1=41af2ea30209e04b0dcab3257a26699eead0aa8bb36a5b673eeb0d135ee38781"
+    },
+    {
+      "name": "non-ascii secret",
+      "secret": "sécrèt-ключ-鍵",
+      "timestamp": "1800000000",
+      "run_id": "0198c7de-5b1a-7c3e-9f21-3a7d4e9b1c55",
+      "body": "{\"event\":\"run.assigned\"}",
+      "signature_v1": "v1=3d7b2019cb1d40d6b3aa57bd5734fd43181600d3850bdb531b8a121ed5e4ea59"
+    }
+  ],
+  "run_rejected": [
+    {
+      "name": "signed without the run id",
+      "secret": "whsec_test_key_0123456789",
+      "timestamp": "1700000000",
+      "run_id": "run_123",
+      "body": "{\"hello\":\"world\"}",
+      "signature_v1": "v1=e4e32758f4fa02a6957962dface1c5a87d150ffd71c1868ffc38180b182ada4b",
+      "now": 1700000000,
+      "error": "bad_signature"
+    },
+    {
+      "name": "signed for another run",
+      "secret": "whsec_test_key_0123456789",
+      "timestamp": "1700000000",
+      "run_id": "run_123",
+      "body": "{\"hello\":\"world\"}",
+      "signature_v1": "v1=23e10d53e2d48108ed1039419747ce3fc214fc08b61e8204159005223e0e10c5",
+      "now": 1700000000,
+      "error": "bad_signature"
     }
   ]
 }

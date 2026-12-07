@@ -2,9 +2,6 @@ package grpc
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -670,8 +667,8 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 	}
 	a.RunTokenJwt = signed
 
-	// HMAC-SHA256 body+timestamp signing (same algorithm as
-	// dispatch.SignHTTPDispatch, which this package cannot import).
+	// The assignment is signed like an HTTP call: over the timestamp, the run
+	// ID, and the payload.
 	if job.EndpointSigningSecret != "" {
 		signingSecret, err := straitcrypto.DecryptField(d.secretDecryptor, job.EndpointSigningSecret)
 		if err != nil {
@@ -679,28 +676,10 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 		}
 		ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 		a.HmacTimestamp = ts
-		a.HmacSignature = dispatchHMAC(signingSecret, ts, run.Payload)
+		a.HmacSignature = straitcrypto.SignRequest([]byte(signingSecret), ts, run.ID, run.Payload)
 	}
 
 	return a, nil
-}
-
-var dispatchHMACSeparator = []byte(".")
-
-// dispatchHMAC returns `v1=<hex-sha256>` for the given secret, timestamp, and
-// body. Matches dispatch.SignHTTPDispatch exactly.
-func dispatchHMAC(secret, timestamp string, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(timestamp))
-	mac.Write(dispatchHMACSeparator)
-	mac.Write(body)
-
-	var sum [sha256.Size]byte
-	digest := mac.Sum(sum[:0])
-	out := make([]byte, len("v1=")+hex.EncodedLen(len(digest)))
-	copy(out, "v1=")
-	hex.Encode(out[len("v1="):], digest)
-	return string(out)
 }
 
 // TaskResultStatus returns the status string from an opaque TaskResult

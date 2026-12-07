@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 
 	"github.com/getsentry/sentry-go"
@@ -99,7 +100,7 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 	req.Header.Set(HeaderRunToken, token)
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	req.Header.Set(HeaderTimestamp, timestamp)
-	req.Header.Set(HeaderSignature, SignHTTPDispatch(t.SigningSecret, timestamp, payload))
+	req.Header.Set(HeaderSignature, straitcrypto.SignRequest([]byte(t.SigningSecret), timestamp, opts.RunID, payload))
 	addTraceHeaders(req.Header, opts.Metadata)
 	return req, nil
 }

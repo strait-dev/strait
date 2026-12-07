@@ -13,7 +13,9 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
   `ErrKeyStoreThrottled`, `ErrKeyStoreTimeout`, `ErrKeyDisabled`, `ErrKeyDeleted`,
   `ErrKeyAccessDenied`, `ErrKeyVersionUnavailable`, `ErrWrappedKeyInvalid`,
   `ErrForeignWrappedKey`, `ErrKeyScope`, `ErrInvalidLocalKey`.
-- **Signing**: `SignWebhookRequest` and `VerifyWebhookSignature` with `SigningSecrets` and
+- **Signing**: `SignRequest` and `VerifyRequestSignature` sign and check a request, with the
+  run ID when it is about a run. `SignWebhookRequest` and `VerifyWebhookSignature` are the
+  webhook forms, which have no run ID. Verifiers take `SigningSecrets` and apply
   `WebhookTimestampTolerance`. Errors: `ErrMissingSecret`, `ErrMissingHeader`,
   `ErrMalformedHeader`, `ErrStale`, `ErrBadSignature`, `ErrNilRequest`,
   `ErrUnsupportedAlgorithm`. Verification does not detect replays.

@@ -75,8 +75,10 @@ that kind.
 
 ## Request signing
 
-`X-Strait-Signature` is `v1=` and the hex HMAC-SHA256 of the unix-seconds timestamp, a dot,
-and the exact body bytes. A verifier accepts a timestamp within 300 seconds of its clock.
+`X-Strait-Signature` is `v1=` and the hex HMAC-SHA256 of the unix-seconds timestamp, the run
+ID when the request is about a run, and the exact body bytes, joined by dots. An HTTP job call
+and a worker assignment sign the run ID; a webhook delivery and an endpoint test sign
+timestamp and body. A verifier accepts a timestamp within 300 seconds of its clock.
 `apps/strait/testdata/signing-vectors.json` holds the vectors that the server tests and the
 SDK verifiers share.
 

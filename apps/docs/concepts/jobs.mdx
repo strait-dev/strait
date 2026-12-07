@@ -60,9 +60,13 @@ Job secrets arrive as `X-Secret-<name>` headers.
 ## Verify the Signature
 
 Every call is signed with the job's endpoint signing secret. Compute the HMAC-SHA256 of
-`<timestamp>.<body>` with that secret, where the timestamp is the value of `X-Strait-Timestamp` and
-the body is the exact bytes you received. Compare it with `X-Strait-Signature` in constant time, and
-refuse a timestamp more than 300 seconds from your clock.
+`<timestamp>.<run id>.<body>` with that secret, where the timestamp and run ID are the values of
+`X-Strait-Timestamp` and `X-Run-ID` and the body is the exact bytes you received. Compare it with
+`X-Strait-Signature` in constant time, and refuse a timestamp more than 300 seconds from your clock.
+
+A worker assignment carries the same signature in `hmac_signature`, over its `hmac_timestamp`,
+`run_id`, and `payload_json`. The test request sent by
+`POST /v1/jobs/{jobID}/endpoint/verify` is not about a run, so it signs `<timestamp>.<body>`.
 
 Strait does not call an endpoint for a job that has no signing secret. To set your own, send
 `endpoint_signing_secret` when you create or update the job. To receive a generated one, set the

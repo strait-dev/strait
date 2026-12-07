@@ -21,6 +21,7 @@ type signingVector struct {
 	Name            string `json:"name"`
 	Secret          string `json:"secret"`
 	Timestamp       string `json:"timestamp"`
+	RunID           string `json:"run_id"`
 	Body            string `json:"body"`
 	SignatureV1     string `json:"signature_v1"`
 	SignatureSHA256 string `json:"signature_sha256"`
@@ -36,6 +37,8 @@ type signingVectorFile struct {
 	ToleranceSeconds int              `json:"tolerance_seconds"`
 	Vectors          []signingVector  `json:"vectors"`
 	Rejected         []rejectedVector `json:"rejected"`
+	RunVectors       []signingVector  `json:"run_vectors"`
+	RunRejected      []rejectedVector `json:"run_rejected"`
 }
 
 func loadSigningVectors(t *testing.T) signingVectorFile {
@@ -46,6 +49,8 @@ func loadSigningVectors(t *testing.T) signingVectorFile {
 	require.NoError(t, json.Unmarshal(raw, &file))
 	require.NotEmpty(t, file.Vectors)
 	require.NotEmpty(t, file.Rejected)
+	require.NotEmpty(t, file.RunVectors)
+	require.NotEmpty(t, file.RunRejected)
 	return file
 }
 
@@ -75,6 +80,7 @@ func TestSigningGoldenVectors(t *testing.T) {
 			assert.Equal(t, v.SignatureV1, req.Header.Get("X-Strait-Signature"))
 			assert.Equal(t, v.SignatureSHA256, req.Header.Get("X-Strait-Signature-256"))
 			assert.Equal(t, v.Timestamp, req.Header.Get("X-Strait-Timestamp"))
+			assert.Equal(t, v.SignatureV1, SignRequest([]byte(v.Secret), v.Timestamp, "", []byte(v.Body)))
 		})
 
 		t.Run("CRY-010 the server verifier accepts the published vector for "+v.Name, func(t *testing.T) {
@@ -136,6 +142,38 @@ func TestSigningRejectedVectors(t *testing.T) {
 				v.Timestamp, []byte(v.Body), v.SignatureV1, time.Unix(v.Now, 0))
 
 			assert.ErrorIs(t, err, want)
+		})
+	}
+}
+
+// TestSigningRunVectors pins the signature of a call about a run, which covers
+// the run ID, to the published vectors.
+func TestSigningRunVectors(t *testing.T) {
+	t.Parallel()
+	file := loadSigningVectors(t)
+
+	for _, v := range file.RunVectors {
+		t.Run("DISP-063 CRY-010 signer and verifier agree with the published run vector for "+v.Name, func(t *testing.T) {
+			t.Parallel()
+			require.NotEmpty(t, v.RunID)
+			signedAt, err := strconv.ParseInt(v.Timestamp, 10, 64)
+			require.NoError(t, err)
+
+			assert.Equal(t, v.SignatureV1, SignRequest([]byte(v.Secret), v.Timestamp, v.RunID, []byte(v.Body)))
+			assert.NoError(t, VerifyRequestSignature(SigningSecrets{Current: NewSecretString(v.Secret)},
+				v.Timestamp, v.RunID, []byte(v.Body), v.SignatureV1, time.Unix(signedAt, 0)))
+		})
+	}
+
+	for _, v := range file.RunRejected {
+		t.Run("CRY-010 the verifier refuses a run call "+v.Name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, "bad_signature", v.Error)
+
+			err := VerifyRequestSignature(SigningSecrets{Current: NewSecretString(v.Secret)},
+				v.Timestamp, v.RunID, []byte(v.Body), v.SignatureV1, time.Unix(v.Now, 0))
+
+			assert.ErrorIs(t, err, ErrBadSignature)
 		})
 	}
 }
