@@ -133,3 +133,24 @@ and cached tables, so an event exists exactly when its change committed. The rel
 - Its policy is in `000011_events_outbox`. Reads follow the rules above. An insert is also
   allowed from a session that never set a project, because capture triggers fire for every
   writer.
+
+## Big values
+
+A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). Above that it
+lives in object storage and the row keeps a reference: the object key, the size and the SHA-256.
+Nothing above `domain.MaxValueSize` (10 MB) is accepted. `store.BigValues` is the only code that
+places and reads such values, over the `store.BlobStore` seam: `store.S3BlobStore` for S3 and
+compatible stores, run over `store/blobfake` in tests. No table has a reference column, and no
+server code builds a `BigValues`.
+
+- `Put` uploads before it returns the reference, so no row can point at an object that was never
+  written. Call it before the transaction that writes the row. A rollback leaves an object that
+  no row refers to.
+- `Put` tags each object `retention=<days>`, and the bucket's lifecycle rules delete by that tag.
+  Nothing else deletes objects. A rule counts from the upload and row retention counts from when
+  the record finishes, so a rule must expire later than its tag value.
+- Keys are `values/<project id>/<uuidv7>`. `Get` refuses a key outside the caller's project as
+  not found, without calling object storage.
+- `Get` returns the whole value or an error. `*BigValueUnavailableError` means the object cannot
+  be read (it wraps `ErrBlobNotFound` when it is gone), and `*BigValueIntegrityError` means its
+  size or hash differs from the reference.

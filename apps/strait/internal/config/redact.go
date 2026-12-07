@@ -20,10 +20,9 @@ const redactedValue = "[REDACTED]"
 // replaced by "[REDACTED]". Durations are rendered as text; slices are copied.
 func (c Config) Redacted() map[string]any {
 	v := reflect.ValueOf(c)
-	t := v.Type()
-	out := make(map[string]any, t.NumField())
-	for i := range t.NumField() {
-		f := t.Field(i)
+	fields := configFields()
+	out := make(map[string]any, len(fields))
+	for _, f := range fields {
 		if !f.IsExported() {
 			continue
 		}
@@ -31,7 +30,7 @@ func (c Config) Redacted() map[string]any {
 			out[f.Name] = redactedValue
 			continue
 		}
-		out[f.Name] = redactedFieldValue(v.Field(i))
+		out[f.Name] = redactedFieldValue(v.FieldByIndex(f.Index))
 	}
 	return out
 }
