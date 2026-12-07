@@ -29,17 +29,16 @@ func (e *Executor) Run(ctx context.Context) {
 	defer func() {
 		stopBeats() // Before pollWG.Wait, or shutdown can deadlock.
 		close(e.done)
-		// Wait for in-flight polls and tracked goroutines to finish
-		// emitting events, then close the event channel so the event
-		// loop goroutine exits cleanly.
 		e.pollWG.Wait()
-		close(e.eventCh)
 	}()
 
 	e.logger.Info("executor started", "poll_interval", e.pollInterval)
 
 	e.bgWG.Go(func() {
 		e.heartbeat.runWhileBusy(beatCtx, e.pool.busy)
+		// No poll can hand the pool more work by now, and only that work emits events, so the
+		// idle pool is the first point where closing the channel drops none.
+		close(e.eventCh)
 	})
 	e.bgWG.Go(e.runEventLoop)
 

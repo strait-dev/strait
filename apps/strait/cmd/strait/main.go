@@ -227,7 +227,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 				FlushFailures:  metrics.ClickHouseFlushFailures,
 			})
 		}
-		chExporter.Start(ctx)
+		startExporter(ctx, chExporter)
 		defer chExporter.Stop()
 		slog.Info("clickhouse exporter enabled",
 			"batch_size", cfg.ClickHouseBatchSize,
@@ -492,6 +492,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 type workflowRunPublisher interface {
 	Publish(ctx context.Context, channel string, payload []byte) error
+}
+
+// startExporter starts the analytics exporter on a context the shutdown signal does not end:
+// runs that finish during the drain still enqueue records, and the deferred Stop sends them.
+func startExporter(ctx context.Context, exporter interface{ Start(context.Context) }) {
+	exporter.Start(context.WithoutCancel(ctx))
 }
 
 func publishWorkflowRunStatusHook(

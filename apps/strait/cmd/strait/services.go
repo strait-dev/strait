@@ -1250,7 +1250,9 @@ func registerWorkerSubscribers(
 		exec.Subscribe(worker.PubSubSubscriber(pub))
 	}
 	if chExporter != nil {
-		exec.Subscribe(worker.ClickHouseSubscriber(chExporter, queries))
+		analytics := worker.NewClickHouseSubscriberHandle(chExporter, queries)
+		exec.Subscribe(analytics.Subscriber())
+		exec.AfterLastEvent(analytics.Wait)
 	}
 }
 

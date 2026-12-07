@@ -51,6 +51,7 @@ type Executor struct {
 	executionTraceMode           executionTraceMode
 	middlewares                  []ExecutionMiddleware
 	subscribers                  []RunEventSubscriber
+	afterLastEvent               []func()
 	eventCh                      chan runEventEnvelope
 	maxDequeueBatchSize          int
 	defaultJobMaxConcurrency     int

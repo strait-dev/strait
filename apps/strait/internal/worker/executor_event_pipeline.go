@@ -17,6 +17,13 @@ func (e *Executor) Subscribe(sub RunEventSubscriber) {
 	e.subscribers = append(e.subscribers, sub)
 }
 
+// AfterLastEvent registers wait, which runs once the last event has reached every subscriber.
+// A subscriber that hands work to its own goroutines registers their wait here, so a drain
+// does not return before that work is done. Must be called before Run().
+func (e *Executor) AfterLastEvent(wait func()) {
+	e.afterLastEvent = append(e.afterLastEvent, wait)
+}
+
 // emit sends a lifecycle event to all subscribers via the buffered channel.
 // Non-blocking: drops the event with a warning if the channel is full or closed.
 func (e *Executor) emit(ctx context.Context, event RunLifecycleEvent) {
@@ -54,7 +61,7 @@ func (e *Executor) emit(ctx context.Context, event RunLifecycleEvent) {
 }
 
 // runEventLoop drains the event channel and fans out to all subscribers.
-// Exits when eventCh is closed (during shutdown or when Run exits).
+// Exits when eventCh is closed, which happens once the stopped executor's pool is idle.
 func (e *Executor) runEventLoop() {
 	for env := range e.eventCh {
 		for _, sub := range e.subscribers {
@@ -67,6 +74,9 @@ func (e *Executor) runEventLoop() {
 				sub(env.ctx, env.event)
 			}()
 		}
+	}
+	for _, wait := range e.afterLastEvent {
+		wait()
 	}
 }
 

@@ -53,6 +53,22 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 	}
 
 	exec := newTestExecutor(t, store, q, 5*time.Millisecond, ts.Client())
+	var mu sync.Mutex
+	var delivered []RunEventType
+	var background conc.WaitGroup
+	var backgroundDone atomic.Bool
+	exec.Subscribe(func(_ context.Context, event RunLifecycleEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		delivered = append(delivered, event.Type)
+		if event.Type == EventCompleted {
+			background.Go(func() {
+				time.Sleep(50 * time.Millisecond)
+				backgroundDone.Store(true)
+			})
+		}
+	})
+	exec.AfterLastEvent(background.Wait)
 
 	var wg conc.WaitGroup
 	defer wg.Wait()
@@ -81,6 +97,12 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 	require.NoError(t, poolErr)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"running->completed"}, transitions())
+	// Live updates and analytics hang off these events, so a run that finishes during the drain
+	// is announced like any other, before Drain returns.
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Contains(t, delivered, EventCompleted)
+	assert.True(t, backgroundDone.Load(), "Drain returned before a subscriber's own work was done")
 }
 
 // A claim that is under way when shutdown starts still reaches the pool: the claimed run is
