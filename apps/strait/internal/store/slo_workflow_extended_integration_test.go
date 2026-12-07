@@ -259,6 +259,11 @@ func TestSLO_WindowIsCappedByRunRetention(t *testing.T) {
 			domain.ProjectSettingsPatch{RetentionRunsDays: &days}))
 	}
 
+	// The table accepts only the three windows it knows.
+	for _, windowHours := range []int{-1, 0, 721} {
+		require.Error(t, q.CreateJobSLO(ctx, objective(windowHours)), "window_hours %d", windowHours)
+	}
+
 	// With no settings the default of 30 days applies.
 	require.NoError(t, q.CreateJobSLO(ctx, objective(720)))
 
