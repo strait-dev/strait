@@ -62,19 +62,8 @@ func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, r
 	)
 	err := b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
 		decision, result = budgetDecision{}, CostReportResult{}
-		jobID, err := tx.RunJobID(ctx, scope, report.RunID)
-		if err != nil {
-			return err
-		}
-		set, err := tx.CostBudgetsForJob(ctx, scope, jobID)
-		if err != nil {
-			return err
-		}
-		// The lock also makes the reports of one run take turns: each records the
-		// difference to what is recorded already.
-		if err := tx.LockCostBudgets(ctx, scope, orgLockKey(set)); err != nil {
-			return err
-		}
+		// The lock makes the reports of one run take turns: each records the difference to
+		// what is recorded already.
 		run, err := tx.LockRunForCost(ctx, scope, report.RunID)
 		if err != nil {
 			return err
@@ -83,6 +72,10 @@ func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, r
 			!domain.RunClaimHeld(run.State, run.Generation, report.Claim) {
 			return fmt.Errorf("%w: run %s is not executing attempt %d under claim %d",
 				store.ErrRunConflict, report.RunID, report.Attempt, report.Claim)
+		}
+		set, err := tx.CostBudgetsForJob(ctx, scope, run.JobID)
+		if err != nil {
+			return err
 		}
 		result.PreviousState, result.State = run.State, run.State
 		claim := RunClaim{

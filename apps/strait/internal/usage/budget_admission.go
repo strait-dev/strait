@@ -98,12 +98,9 @@ func (d budgetDecision) err() *BudgetError {
 	return result
 }
 
-// orgLockKey is the organization to lock, when one of the budgets spans it.
-func orgLockKey(set domain.CostBudgetSet) string {
-	if slices.ContainsFunc(set.Budgets, func(b domain.CostBudget) bool { return b.Scope == domain.CostBudgetOrganization }) {
-		return set.OrgKey
-	}
-	return ""
+// spansOrganization reports that one of the budgets counts every project of the organization.
+func spansOrganization(set domain.CostBudgetSet) bool {
+	return slices.ContainsFunc(set.Budgets, func(b domain.CostBudget) bool { return b.Scope == domain.CostBudgetOrganization })
 }
 
 // onlyWarns reports that no budget of the set can stop a run.
@@ -111,53 +108,57 @@ func onlyWarns(set domain.CostBudgetSet) bool {
 	return !slices.ContainsFunc(set.Budgets, func(b domain.CostBudget) bool { return b.OnBreach != domain.CostBudgetWarn })
 }
 
-// useQuery selects what budget counts for the run.
-func (b *Budgets) useQuery(budget domain.CostBudget, set domain.CostBudgetSet, claim RunClaim) (domain.CostUseQuery, costWindow, error) {
-	query := domain.CostUseQuery{
-		Organization: budget.Scope == domain.CostBudgetOrganization,
-		ExcludeRunID: claim.RunID,
-	}
-	if budget.Period == domain.CostPeriodRun {
-		query.RunID = claim.RunID
-		return query, costWindow{Key: claim.RunID}, nil
-	}
-	if budget.Scope == domain.CostBudgetJob {
-		query.JobID = claim.JobID
-	}
-	timezone := set.ProjectTimezone
-	if budget.Scope == domain.CostBudgetOrganization {
-		timezone = set.OrgTimezone
-	}
-	window, err := budgetWindow(budget.Period, timezone, b.now())
-	if err != nil {
-		return domain.CostUseQuery{}, costWindow{}, err
-	}
-	query.From, query.To = window.From, window.To
-	return query, window, nil
+// appliedBudget is a budget of a run's set with the window it counts now.
+type appliedBudget struct {
+	domain.CostBudgetWindow
+	// key names the window, or the run for a run budget.
+	key string
 }
 
-// decide compares every budget of the set that the run was not approved to pass with what
-// it has used. A budget is breached once it has used its limit, or when the job's average
-// run cost no longer fits in what is left.
-func (b *Budgets) decide(ctx context.Context, tx BudgetTx, scope store.ProjectScope, set domain.CostBudgetSet,
-	claim RunClaim, estimate runEstimate, approved []string,
-) (budgetDecision, error) {
-	var decision budgetDecision
+// apply returns each budget of the set with the window it counts now for a run.
+func (b *Budgets) apply(set domain.CostBudgetSet, runID string) ([]appliedBudget, error) {
+	now := b.now()
+	applied := make([]appliedBudget, 0, len(set.Budgets))
 	for _, budget := range set.Budgets {
-		// An approval never passes a budget that blocks.
-		if budget.OnBreach != domain.CostBudgetBlock && slices.Contains(approved, budget.ID) {
+		a := appliedBudget{CostBudgetWindow: domain.CostBudgetWindow{Budget: budget}, key: runID}
+		if budget.Period != domain.CostPeriodRun {
+			a.Timezone = set.ProjectTimezone
+			if budget.Scope == domain.CostBudgetOrganization {
+				a.Timezone = set.OrgTimezone
+			}
+			window, err := budgetWindow(budget.Period, a.Timezone, now)
+			if err != nil {
+				return nil, err
+			}
+			a.From, a.To, a.key = window.From, window.To, window.Key
+		}
+		applied = append(applied, a)
+	}
+	return applied, nil
+}
+
+func windowsOf(applied []appliedBudget) []domain.CostBudgetWindow {
+	windows := make([]domain.CostBudgetWindow, len(applied))
+	for i, a := range applied {
+		windows[i] = a.CostBudgetWindow
+	}
+	return windows
+}
+
+// judge compares what each checked budget has used with its limit. A budget is breached once
+// it has used its limit, or when the job's average run cost no longer fits in what is left.
+func judge(applied []appliedBudget, uses []domain.CostBudgetUse, estimate runEstimate) budgetDecision {
+	var decision budgetDecision
+	for _, checked := range uses {
+		i := slices.IndexFunc(applied, func(a appliedBudget) bool { return a.Budget.ID == checked.BudgetID })
+		if i < 0 {
 			continue
 		}
-		query, window, err := b.useQuery(budget, set, claim)
-		if err != nil {
-			return budgetDecision{}, err
-		}
-		use, err := tx.SumCostUse(ctx, scope, query, BudgetCostGrace)
-		if err != nil {
-			return budgetDecision{}, err
-		}
+		budget, use := applied[i].Budget, checked.Use
 		if budget.Period != domain.CostPeriodRun {
-			decision.spend = append(decision.spend, budgetSpend{budget: budget, window: window, spent: use.SpentMicroUSD})
+			decision.spend = append(decision.spend, budgetSpend{
+				budget: budget, window: costWindow{Key: applied[i].key}, spent: use.SpentMicroUSD,
+			})
 		}
 		used := saturatingAdd(use.SpentMicroUSD, use.ReservedMicroUSD)
 		reached := used >= budget.LimitMicroUSD
@@ -167,14 +168,23 @@ func (b *Budgets) decide(ctx context.Context, tx BudgetTx, scope store.ProjectSc
 		}
 		decision.breaches = append(decision.breaches, budgetBreach{
 			budget: budget, use: use, estimated: estimated,
-			periodKey: breachPeriodKey(window, budget),
+			periodKey: breachPeriodKey(applied[i].key, budget),
 		})
 	}
-	return decision, nil
+	return decision
 }
 
-func breachPeriodKey(window costWindow, budget domain.CostBudget) string {
-	return window.Key + ":" + strconv.FormatInt(budget.LimitMicroUSD, 10)
+// restedOnReservations reports that a budget would not be breached without what runs have
+// reserved, so expiring the reservations that no longer count can change the answer.
+func restedOnReservations(decision budgetDecision, estimate runEstimate) bool {
+	return slices.ContainsFunc(decision.breaches, func(b budgetBreach) bool {
+		return b.use.ReservedMicroUSD > 0 &&
+			saturatingAdd(b.use.SpentMicroUSD, max(estimate.average, 1)) <= b.budget.LimitMicroUSD
+	})
+}
+
+func breachPeriodKey(window string, budget domain.CostBudget) string {
+	return window + ":" + strconv.FormatInt(budget.LimitMicroUSD, 10)
 }
 
 // announce publishes each breach of a used-up budget once for its period. A budget that
@@ -231,11 +241,14 @@ func (b *Budgets) reportThresholds(ctx context.Context, projectID string, spend 
 // Admit decides whether a claimed run may be called. It returns nil and reserves the run's
 // expected cost; a *BudgetError matching ErrBudgetExhausted when a block budget is
 // breached, which ends the run; or one matching ErrBudgetHeld after it paused the run for
-// a person. Concurrent admissions against one budget take turns, so they pass a limit by
-// less than one run's cost.
+// a person. Admissions against one budget take turns on its counter row, so they pass a
+// limit by less than one run's cost.
+//
+// A claim that no budget stops costs two round trips: the budgets, then one conditional
+// write on their counters.
 //
 // When budgets cannot be read or written it returns a *DegradedError, unless every budget
-// only warns. A run with no budget is admitted without a transaction.
+// only warns. A run with no budget is admitted without a write.
 func (b *Budgets) Admit(ctx context.Context, claim RunClaim) error {
 	if b == nil || claim.ProjectID == "" {
 		return nil
@@ -254,32 +267,13 @@ func (b *Budgets) Admit(ctx context.Context, claim RunClaim) error {
 	estimate := b.estimate(ctx, claim.JobID)
 
 	var decision budgetDecision
-	err = b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
-		if err := tx.LockCostBudgets(ctx, scope, orgLockKey(set)); err != nil {
+	applied, err := b.apply(set, claim.RunID)
+	if err == nil {
+		err = b.seeded(ctx, scope, applied, func() error {
+			decision, err = b.admit(ctx, scope, set, claim, applied, estimate)
 			return err
-		}
-		approved, err := tx.ApprovedCostBudgets(ctx, scope, claim.RunID)
-		if err != nil {
-			return err
-		}
-		if decision, err = b.decide(ctx, tx, scope, set, claim, estimate, approved); err != nil {
-			return err
-		}
-		if err := b.announce(ctx, tx, scope, claim.RunID, decision.breaches); err != nil {
-			return err
-		}
-		switch decision.action() {
-		case domain.CostBudgetBlock:
-			return nil
-		case domain.CostBudgetHold:
-			return b.hold(ctx, tx, scope, claim, decision)
-		default:
-			return tx.ReserveRunCost(ctx, scope, domain.CostReservation{
-				RunID: claim.RunID, JobID: claim.JobID,
-				ClaimGeneration: claim.Generation, AmountMicroUSD: estimate.reservation(),
-			}, runChargeKey(claim.RunID))
-		}
-	})
+		})
+	}
 	if errors.Is(err, store.ErrRunConflict) {
 		// The run changed while the hold was written: the claim is gone and so is the call.
 		return NewBudgetHeld(decision.reason(), decision.budgetIDs()...)
@@ -300,11 +294,90 @@ func (b *Budgets) Admit(ctx context.Context, claim RunClaim) error {
 	return nil
 }
 
-// hold pauses the claimed run and records why, in the transaction that decided it.
+// errCounterUnseeded rolls back a decision that met a counter of another window.
+var errCounterUnseeded = errors.New("budget counter does not cover the current window")
+
+// seeded runs decide, and when it reports a counter that does not cover its window, seeds
+// the counters and runs it once more.
+func (b *Budgets) seeded(ctx context.Context, scope store.ProjectScope, applied []appliedBudget, decide func() error) error {
+	err := decide()
+	if !errors.Is(err, errCounterUnseeded) {
+		return err
+	}
+	if err := b.data.SeedCostBudgetCounters(ctx, scope, windowsOf(applied)); err != nil {
+		return err
+	}
+	return decide()
+}
+
+// admit reserves with one conditional write. Only when a budget stands in the way does it
+// open a transaction, to expire reservations that no longer count and then hold, block, or
+// reserve past a warning.
+func (b *Budgets) admit(ctx context.Context, scope store.ProjectScope, set domain.CostBudgetSet, claim RunClaim,
+	applied []appliedBudget, estimate runEstimate,
+) (budgetDecision, error) {
+	admission := domain.CostAdmission{
+		Reservation: domain.CostReservation{
+			RunID: claim.RunID, JobID: claim.JobID,
+			ClaimGeneration: claim.Generation, AmountMicroUSD: estimate.reservation(),
+		},
+		ChargeKey:        runChargeKey(claim.RunID),
+		EstimateMicroUSD: estimate.average,
+		Budgets:          windowsOf(applied),
+	}
+	check, err := b.data.ReserveCostBudgets(ctx, scope, admission)
+	if err != nil {
+		return budgetDecision{}, err
+	}
+	if check.Unseeded {
+		return budgetDecision{}, errCounterUnseeded
+	}
+	decision := judge(applied, check.Budgets, estimate)
+	if check.Reserved {
+		return decision, nil
+	}
+
+	err = b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
+		if restedOnReservations(decision, estimate) {
+			if _, err := tx.ExpireCostReservations(ctx, scope, spansOrganization(set), claim.RunID, BudgetCostGrace); err != nil {
+				return err
+			}
+		}
+		check, err := tx.ReserveCostBudgets(ctx, scope, admission)
+		if err != nil {
+			return err
+		}
+		if check.Unseeded {
+			return errCounterUnseeded
+		}
+		decision = judge(applied, check.Budgets, estimate)
+		if check.Reserved {
+			return nil
+		}
+		if err := b.announce(ctx, tx, scope, claim.RunID, decision.breaches); err != nil {
+			return err
+		}
+		switch decision.action() {
+		case domain.CostBudgetBlock:
+			return tx.DeleteCostReservation(ctx, scope, claim.RunID)
+		case domain.CostBudgetHold:
+			return b.hold(ctx, tx, scope, claim, decision)
+		default:
+			return tx.ReserveRunCost(ctx, scope, admission.Reservation, admission.ChargeKey)
+		}
+	})
+	return decision, err
+}
+
+// hold pauses the claimed run, drops what it reserved, and records why, in the transaction
+// that decided it.
 func (b *Budgets) hold(ctx context.Context, tx BudgetTx, scope store.ProjectScope, claim RunClaim, decision budgetDecision) error {
 	from := claim.State
 	if from == "" {
 		from = domain.RunStateRunning
+	}
+	if err := tx.DeleteCostReservation(ctx, scope, claim.RunID); err != nil {
+		return err
 	}
 	if err := tx.UpdateRunStatus(store.WithRunClaim(ctx, claim.RunID, claim.Generation),
 		claim.RunID, from, domain.RunStatePaused, nil); err != nil {

@@ -50,7 +50,7 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID s
 	}
 	estimate := b.estimate(ctx, hold.JobID)
 	return b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
-		if err := tx.LockCostBudgets(ctx, scope, orgLockKey(set)); err != nil {
+		if err := lockHeldRun(ctx, tx, scope, runID); err != nil {
 			return err
 		}
 		current, err := tx.GetCostHold(ctx, scope, runID)
@@ -64,7 +64,11 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID s
 		if err != nil {
 			return err
 		}
-		return b.release(ctx, tx, scope, current, approver.ID, approved, estimate)
+		queued, err := requeue(ctx, tx, scope, current, approver.ID, approved)
+		if err != nil || !queued {
+			return err
+		}
+		return tx.ReserveRunCost(ctx, scope, nextClaim(current, estimate), runChargeKey(current.RunID))
 	})
 }
 
@@ -95,25 +99,38 @@ func (a BudgetApprover) passes(budgets []domain.CostBudget, held []string) ([]st
 	return approved, nil
 }
 
-// release closes the open hold, queues the run, and reserves for its next claim. A hold
-// another caller already closed changes nothing.
-func (b *Budgets) release(ctx context.Context, tx BudgetTx, scope store.ProjectScope, hold domain.CostHold,
-	releasedBy string, approved []string, estimate runEstimate,
-) error {
+// lockHeldRun takes the held run's cost locks before its hold, the order every path that
+// moves a held run follows.
+func lockHeldRun(ctx context.Context, tx BudgetTx, scope store.ProjectScope, runID string) error {
+	_, err := tx.LockRunForCost(ctx, scope, runID)
+	if errors.Is(err, store.ErrRunNotFound) {
+		return fmt.Errorf("%w: run %s is gone", store.ErrCostHoldNotFound, runID)
+	}
+	return err
+}
+
+// requeue closes the open hold and queues the run. It reports false, and changes nothing,
+// when another caller already closed the hold.
+func requeue(ctx context.Context, tx BudgetTx, scope store.ProjectScope, hold domain.CostHold,
+	releasedBy string, approved []string,
+) (bool, error) {
 	closed, err := tx.CloseCostHold(ctx, scope, hold.RunID, releasedBy, approved)
 	if err != nil || !closed {
-		return err
+		return false, err
 	}
-	if err := tx.UpdateRunStatus(store.WithRunClaim(ctx, hold.RunID, hold.RunGeneration),
+	err = tx.UpdateRunStatus(store.WithRunClaim(ctx, hold.RunID, hold.RunGeneration),
 		hold.RunID, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
 			"started_at": nil, "finished_at": nil,
-		}); err != nil {
-		return err
-	}
-	return tx.ReserveRunCost(ctx, scope, domain.CostReservation{
+		})
+	return err == nil, err
+}
+
+// nextClaim is what a released run reserves for the claim that will follow.
+func nextClaim(hold domain.CostHold, estimate runEstimate) domain.CostReservation {
+	return domain.CostReservation{
 		RunID: hold.RunID, JobID: hold.JobID,
 		ClaimGeneration: hold.RunGeneration + 1, AmountMicroUSD: estimate.reservation(),
-	}, runChargeKey(hold.RunID))
+	}
 }
 
 // ReleaseHeld queues every held run whose budgets have room again, because a limit was
@@ -154,6 +171,9 @@ func (b *Budgets) ReleaseHeld(ctx context.Context) (int, error) {
 	return released, errors.Join(errs...)
 }
 
+// errNoBudgetRoom rolls back the release of a run whose budgets still have no room.
+var errNoBudgetRoom = errors.New("budget still has no room")
+
 func (b *Budgets) releaseWithRoom(ctx context.Context, listed domain.CostHold) (bool, error) {
 	scope, err := store.NewProjectScope(listed.ProjectID)
 	if err != nil {
@@ -163,40 +183,68 @@ func (b *Budgets) releaseWithRoom(ctx context.Context, listed domain.CostHold) (
 	if err != nil {
 		return false, err
 	}
+	applied, err := b.apply(set, listed.RunID)
+	if err != nil {
+		return false, err
+	}
 	estimate := b.estimate(ctx, listed.JobID)
 	queued := false
-	err = b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
-		queued = false
-		if err := tx.LockCostBudgets(ctx, scope, orgLockKey(set)); err != nil {
+	err = b.seeded(ctx, scope, applied, func() error {
+		return b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
+			var err error
+			queued, err = b.releaseHeldRun(ctx, tx, scope, listed.RunID, applied, estimate)
 			return err
-		}
-		// Read again under the lock: a claim may have held the run anew since the list.
-		hold, err := tx.GetCostHold(ctx, scope, listed.RunID)
-		if errors.Is(err, store.ErrCostHoldNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if hold.RunState != domain.RunStatePaused {
-			_, err := tx.CloseCostHold(ctx, scope, hold.RunID, budgetReleasedByRunMoved, nil)
-			return err
-		}
-		claim := RunClaim{ProjectID: hold.ProjectID, JobID: hold.JobID, RunID: hold.RunID}
-		decision, err := b.decide(ctx, tx, scope, set, claim, estimate, hold.ApprovedBudgetIDs)
-		if err != nil {
-			return err
-		}
-		if action := decision.action(); action == domain.CostBudgetBlock || action == domain.CostBudgetHold {
-			return nil
-		}
-		queued = true
-		return b.release(ctx, tx, scope, hold, budgetReleasedByRoom, nil, estimate)
+		})
 	})
-	if errors.Is(err, store.ErrRunConflict) {
+	if errors.Is(err, store.ErrRunConflict) || errors.Is(err, errNoBudgetRoom) || errors.Is(err, store.ErrCostHoldNotFound) {
 		return false, nil
 	}
 	return queued && err == nil, err
+}
+
+// releaseHeldRun queues the held run and reserves for its next claim only if its budgets
+// have room; errNoBudgetRoom undoes the rest.
+func (b *Budgets) releaseHeldRun(ctx context.Context, tx BudgetTx, scope store.ProjectScope, runID string,
+	applied []appliedBudget, estimate runEstimate,
+) (bool, error) {
+	if err := lockHeldRun(ctx, tx, scope, runID); err != nil {
+		return false, err
+	}
+	// Read again under the lock: a claim may have held the run anew since the list.
+	hold, err := tx.GetCostHold(ctx, scope, runID)
+	if err != nil {
+		return false, err
+	}
+	if hold.RunState != domain.RunStatePaused {
+		_, err := tx.CloseCostHold(ctx, scope, hold.RunID, budgetReleasedByRunMoved, nil)
+		return false, err
+	}
+	queued, err := requeue(ctx, tx, scope, hold, budgetReleasedByRoom, nil)
+	if err != nil || !queued {
+		return false, err
+	}
+	admission := domain.CostAdmission{
+		Reservation:      nextClaim(hold, estimate),
+		ChargeKey:        runChargeKey(hold.RunID),
+		EstimateMicroUSD: estimate.average,
+		Budgets:          windowsOf(applied),
+	}
+	check, err := tx.ReserveCostBudgets(ctx, scope, admission)
+	if err != nil {
+		return false, err
+	}
+	if check.Unseeded {
+		return false, errCounterUnseeded
+	}
+	if check.Reserved {
+		return true, nil
+	}
+	switch judge(applied, check.Budgets, estimate).action() {
+	case domain.CostBudgetBlock, domain.CostBudgetHold:
+		return false, errNoBudgetRoom
+	default:
+		return true, tx.ReserveRunCost(ctx, scope, admission.Reservation, admission.ChargeKey)
+	}
 }
 
 // recordRunPrice records a run's own cost, settles its reservation, and announces the
@@ -217,11 +265,6 @@ func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge d
 		if err != nil {
 			return err
 		}
-		if len(set.Budgets) > 0 {
-			if err := tx.LockCostBudgets(ctx, scope, orgLockKey(set)); err != nil {
-				return err
-			}
-		}
 		recorded, err = tx.SettleCost(ctx, scope, charge)
 		if err != nil || !recorded {
 			return err
@@ -237,26 +280,43 @@ func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge d
 
 // usedUp returns the budgets that recorded spend has used up. A day or month budget is
 // used up when spend reaches its limit; a per-run budget when the run's spend passes it,
-// because a run may spend all of it.
+// because a run may spend all of it. Spend comes from the counters, which this transaction
+// has already added to; a budget without a counter for its window is summed from the ledger.
 func (b *Budgets) usedUp(ctx context.Context, tx BudgetTx, scope store.ProjectScope, set domain.CostBudgetSet,
 	claim RunClaim,
 ) ([]budgetBreach, error) {
+	if len(set.Budgets) == 0 {
+		return nil, nil
+	}
+	applied, err := b.apply(set, claim.RunID)
+	if err != nil {
+		return nil, err
+	}
+	counters, err := tx.ReadCostBudgetCounters(ctx, scope, windowsOf(applied))
+	if err != nil {
+		return nil, err
+	}
 	var used []budgetBreach
-	for _, budget := range set.Budgets {
-		query, window, err := b.useQuery(budget, set, claim)
-		if err != nil {
-			return nil, err
-		}
-		use, err := tx.SumCostUse(ctx, scope, query, BudgetCostGrace)
-		if err != nil {
-			return nil, err
+	for _, a := range applied {
+		budget := a.Budget
+		use, ok := counters[budget.ID]
+		if !ok {
+			query := domain.CostUseQuery{Organization: budget.Scope == domain.CostBudgetOrganization, From: a.From, To: a.To}
+			if budget.Period == domain.CostPeriodRun {
+				query.RunID = claim.RunID
+			} else if budget.Scope == domain.CostBudgetJob {
+				query.JobID = claim.JobID
+			}
+			if use, err = tx.SumCostUse(ctx, scope, query, BudgetCostGrace); err != nil {
+				return nil, err
+			}
 		}
 		over := use.SpentMicroUSD >= budget.LimitMicroUSD
 		if budget.Period == domain.CostPeriodRun {
 			over = use.SpentMicroUSD > budget.LimitMicroUSD
 		}
 		if over {
-			used = append(used, budgetBreach{budget: budget, use: use, periodKey: breachPeriodKey(window, budget)})
+			used = append(used, budgetBreach{budget: budget, use: use, periodKey: breachPeriodKey(a.key, budget)})
 		}
 	}
 	return used, nil

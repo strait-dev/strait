@@ -19,6 +19,7 @@ var schemaNaturalKeys = map[string]string{
 	"billing_cost_events":      "idempotency_key",
 	"cache_namespace_versions": "namespace,cache_key",
 	"cost_budget_breaches":     "budget_id,period_key",
+	"cost_budget_counters":     "budget_id",
 	"cost_holds":               "run_id",
 	"cost_reservations":        "run_id",
 	"cost_stats_hourly":        "project_id,hour",

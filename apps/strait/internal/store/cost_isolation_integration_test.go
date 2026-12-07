@@ -200,3 +200,46 @@ func TestCostReportReadsAreScoped(t *testing.T) {
 		require.Zero(t, foreign)
 	})
 }
+
+func TestCostBudgetCountersAreScoped(t *testing.T) {
+	ctx := t.Context()
+	q := mustStore(t)
+	owner, other := scopedProject(newID()), scopedProject(newID())
+	budget, err := q.UpsertCostBudget(ctx, owner, domain.CostBudget{
+		Scope: domain.CostBudgetProject, Period: domain.CostPeriodDay, LimitMicroUSD: 100, OnBreach: domain.CostBudgetBlock,
+	})
+	require.NoError(t, err)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	windows := []domain.CostBudgetWindow{{Budget: budget, From: today, To: today.AddDate(0, 0, 1)}}
+	seeded := func(t *testing.T) bool {
+		counters, err := q.ReadCostBudgetCounters(ctx, owner, windows)
+		require.NoError(t, err)
+		_, ok := counters[budget.ID]
+		return ok
+	}
+
+	t.Run("DB-023 USE-056 another project cannot seed the budget's counter", func(t *testing.T) {
+		require.NoError(t, q.SeedCostBudgetCounters(ctx, other, windows))
+		require.False(t, seeded(t))
+		require.NoError(t, q.SeedCostBudgetCounters(ctx, owner, windows))
+		require.True(t, seeded(t))
+	})
+
+	t.Run("DB-023 USE-056 another project cannot read or reserve against the counter", func(t *testing.T) {
+		counters, err := q.ReadCostBudgetCounters(ctx, other, windows)
+		require.NoError(t, err)
+		require.Empty(t, counters)
+
+		run := isolationCostRun(t, ctx, q, other)
+		check, err := q.ReserveCostBudgets(ctx, other, domain.CostAdmission{
+			Reservation: domain.CostReservation{RunID: run.ID, JobID: run.JobID, ClaimGeneration: 1, AmountMicroUSD: 30},
+			ChargeKey:   "isolation:" + run.ID, Budgets: windows,
+		})
+		require.NoError(t, err)
+		require.Empty(t, check.Budgets, "the foreign budget is not checked and its use is not told")
+
+		counters, err = q.ReadCostBudgetCounters(ctx, owner, windows)
+		require.NoError(t, err)
+		require.Equal(t, domain.CostUse{}, counters[budget.ID])
+	})
+}

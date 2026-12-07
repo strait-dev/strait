@@ -3,6 +3,7 @@ package usage
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +28,8 @@ type fakeBudgetHold struct {
 	releasedBy string
 }
 
-// fakeBudgetData is the in-memory budget storage. It ignores transactions, so it proves
-// decisions and not locking or rollback: those are covered against Postgres.
+// fakeBudgetData is the in-memory budget storage. Its transactions only roll back, so it
+// proves decisions and not locking: that is covered against Postgres.
 type fakeBudgetData struct {
 	BudgetData
 
@@ -37,7 +38,6 @@ type fakeBudgetData struct {
 	// use answers what a budget has used. Nil means what the fake ledger holds.
 	use     func(domain.CostUseQuery) domain.CostUse
 	queries []domain.CostUseQuery
-	locks   []string
 
 	setErr, useErr, txErr error
 	// reportCap is the project's max_reported_cost_per_run_microusd. Zero is the default.
@@ -86,7 +86,38 @@ func (f *fakeBudgetData) InBudgetTx(ctx context.Context, fn func(context.Context
 	if f.txErr != nil {
 		return f.txErr
 	}
-	return fn(ctx, f)
+	restore := f.snapshot()
+	err := fn(ctx, f)
+	if err != nil {
+		restore()
+	}
+	return err
+}
+
+func (f *fakeBudgetData) snapshot() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs := map[string]fakeBudgetRun{}
+	for id, run := range f.runs {
+		runs[id] = *run
+	}
+	holds := map[string]fakeBudgetHold{}
+	for id, hold := range f.holds {
+		holds[id] = *hold
+	}
+	reservations, charges, breaches := maps.Clone(f.reservations), maps.Clone(f.charges), maps.Clone(f.breaches)
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for id, run := range runs {
+			*f.runs[id] = run
+		}
+		clear(f.holds)
+		for id, hold := range holds {
+			f.holds[id] = &hold
+		}
+		f.reservations, f.charges, f.breaches = reservations, charges, breaches
+	}
 }
 
 func (f *fakeBudgetData) CostBudgetsForJob(_ context.Context, _ store.ProjectScope, jobID string) (domain.CostBudgetSet, error) {
@@ -137,10 +168,63 @@ func (f *fakeBudgetData) GetProjectSettings(_ context.Context, scope store.Proje
 	return settings, nil
 }
 
-func (f *fakeBudgetData) LockCostBudgets(_ context.Context, scope store.ProjectScope, orgKey string) error {
+// ReserveCostBudgets decides as the counter statement does, over what SumCostUse says.
+func (f *fakeBudgetData) ReserveCostBudgets(ctx context.Context, scope store.ProjectScope, admission domain.CostAdmission) (domain.CostAdmissionCheck, error) {
+	if f.txErr != nil {
+		return domain.CostAdmissionCheck{}, f.txErr
+	}
+	res := admission.Reservation
+	approved, err := f.ApprovedCostBudgets(ctx, scope, res.RunID)
+	if err != nil {
+		return domain.CostAdmissionCheck{}, err
+	}
+	check := domain.CostAdmissionCheck{Reserved: true}
+	for _, window := range admission.Budgets {
+		budget := window.Budget
+		if budget.OnBreach != domain.CostBudgetBlock && slices.Contains(approved, budget.ID) {
+			continue
+		}
+		query := domain.CostUseQuery{
+			Organization: budget.Scope == domain.CostBudgetOrganization,
+			ExcludeRunID: res.RunID, From: window.From, To: window.To,
+		}
+		if budget.Period == domain.CostPeriodRun {
+			query.RunID = res.RunID
+		} else if budget.Scope == domain.CostBudgetJob {
+			query.JobID = res.JobID
+		}
+		use, err := f.SumCostUse(ctx, scope, query, BudgetCostGrace)
+		if err != nil {
+			return domain.CostAdmissionCheck{}, err
+		}
+		check.Budgets = append(check.Budgets, domain.CostBudgetUse{BudgetID: budget.ID, Use: use})
+		if saturatingAdd(use.SpentMicroUSD, use.ReservedMicroUSD) > budget.LimitMicroUSD-max(admission.EstimateMicroUSD, 1) {
+			check.Reserved = false
+		}
+	}
+	if check.Reserved {
+		return check, f.ReserveRunCost(ctx, scope, res, admission.ChargeKey)
+	}
+	return check, nil
+}
+
+// ReadCostBudgetCounters has none, so spend is summed from the fake ledger.
+func (f *fakeBudgetData) ReadCostBudgetCounters(context.Context, store.ProjectScope, []domain.CostBudgetWindow) (map[string]domain.CostUse, error) {
+	return nil, nil
+}
+
+func (f *fakeBudgetData) SeedCostBudgetCounters(context.Context, store.ProjectScope, []domain.CostBudgetWindow) error {
+	return nil
+}
+
+func (f *fakeBudgetData) ExpireCostReservations(context.Context, store.ProjectScope, bool, string, time.Duration) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeBudgetData) DeleteCostReservation(_ context.Context, _ store.ProjectScope, runID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.locks = append(f.locks, orgKey+"/"+scope.ProjectID())
+	delete(f.reservations, runID)
 	return nil
 }
 

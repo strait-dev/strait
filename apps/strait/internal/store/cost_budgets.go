@@ -33,6 +33,10 @@ func (q *Queries) listCostBudgets(ctx context.Context, where string, args ...any
 	if err != nil {
 		return nil, err
 	}
+	return collectCostBudgets(rows)
+}
+
+func collectCostBudgets(rows pgx.Rows) ([]domain.CostBudget, error) {
 	defer rows.Close()
 	var out []domain.CostBudget
 	for rows.Next() {
@@ -247,22 +251,30 @@ func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, job
 	if jobID != "" {
 		job = &jobID
 	}
-	budgets, err := q.listCostBudgets(ctx, `
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT `+costBudgetColumns+` FROM cost_budgets b WHERE
 		(b.project_id = $1 AND (b.scope_kind = 'project' OR (b.scope_kind = 'job' AND b.scope_id = $2::uuid)))
-		OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1)`, projectID, job)
-	if err != nil {
-		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)
-	}
-	set := domain.CostBudgetSet{Budgets: budgets}
-	err = q.db.QueryRow(ctx, `
+		OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1)
+		ORDER BY b.id`, projectID, job)
+	batch.Queue(`
 		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, '')
 		FROM (SELECT $1::uuid AS id) me
 		LEFT JOIN projects p ON p.id = me.id
 		LEFT JOIN project_settings s ON s.project_id = me.id
-		LEFT JOIN organizations o ON o.id = p.org_id`, projectID,
-	).Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone)
+		LEFT JOIN organizations o ON o.id = p.org_id`, projectID)
+	var set domain.CostBudgetSet
+	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+		rows, err := results.Query()
+		if err != nil {
+			return err
+		}
+		if set.Budgets, err = collectCostBudgets(rows); err != nil {
+			return err
+		}
+		return results.QueryRow().Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone)
+	})
 	if err != nil {
-		return domain.CostBudgetSet{}, fmt.Errorf("cost budget timezones: %w", err)
+		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)
 	}
 	return set, nil
 }
