@@ -18,12 +18,8 @@ func (s *Server) loadTriggerJob(ctx context.Context, jobID string) (*domain.Job,
 	if err := ensureJobTriggerable(job); err != nil {
 		return nil, err
 	}
-	// A request bound to the job's project was already checked by
-	// refuseUnwritableProject.
-	if projectIDFromContext(ctx) != job.ProjectID {
-		if err := s.requireNewRunAllowed(ctx, job); err != nil {
-			return nil, err
-		}
+	if err := s.requireRunTargetAllowed(ctx, job.ProjectID, job); err != nil {
+		return nil, err
 	}
 	return job, nil
 }

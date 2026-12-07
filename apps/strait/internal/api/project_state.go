@@ -47,15 +47,25 @@ func (s *Server) refuseUnwritableProject(next http.Handler) http.Handler {
 	})
 }
 
-// requireNewRunAllowed refuses a new run of a job in a suspended or deleted
-// project or in an archived environment. The paths that do not pass
+// requireRunTargetAllowed is requireNewRunAllowed for a request that starts a
+// run of job in projectID. A caller bound to that project has had it checked by
+// refuseUnwritableProject.
+func (s *Server) requireRunTargetAllowed(ctx context.Context, projectID string, job *domain.Job) error {
+	if !job.EnvironmentArchived() && projectIDFromContext(ctx) == projectID {
+		return nil
+	}
+	return s.requireNewRunAllowed(ctx, projectID, job)
+}
+
+// requireNewRunAllowed refuses a new run in a suspended or deleted project or
+// in an archived environment. The paths that do not pass
 // refuseUnwritableProject call it: run tokens, inbound events, and the internal
 // secret with no project.
-func (s *Server) requireNewRunAllowed(ctx context.Context, job *domain.Job) error {
+func (s *Server) requireNewRunAllowed(ctx context.Context, projectID string, job *domain.Job) error {
 	if job.EnvironmentArchived() {
 		return huma.Error409Conflict("environment is archived")
 	}
-	scope, err := store.NewProjectScope(job.ProjectID)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return huma.Error404NotFound("job not found")
 	}
@@ -69,7 +79,7 @@ func (s *Server) requireNewRunAllowed(ctx context.Context, job *domain.Job) erro
 	case errors.Is(err, projects.ErrProjectNotFound):
 		return huma.Error404NotFound("project not found")
 	default:
-		slog.Error("failed to check project state", "project_id", job.ProjectID, "error", err)
+		slog.Error("failed to check project state", "project_id", projectID, "error", err)
 		return huma.Error500InternalServerError("failed to check project state")
 	}
 }

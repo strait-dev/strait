@@ -678,7 +678,7 @@ func (s *Server) dispatchEventToJob(
 		slog.Info("event dispatch: target job is paused, skipping", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
 		return eventDispatchSkipped
 	}
-	if err := s.requireNewRunAllowed(ctx, job); err != nil {
+	if err := s.requireNewRunAllowed(ctx, job.ProjectID, job); err != nil {
 		slog.Warn("event dispatch: project does not accept runs", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
 		if eventDispatchErrorIsRetryable(err) {
 			return eventDispatchFailed

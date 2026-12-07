@@ -246,7 +246,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	if err := s.requireNewRunAllowed(ctx, job); err != nil {
+	if err := s.requireNewRunAllowed(ctx, job.ProjectID, job); err != nil {
 		return nil, err
 	}
 	awaitTimeoutSecs := 0
@@ -367,7 +367,7 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	if err := s.requireNewRunAllowed(ctx, job); err != nil {
+	if err := s.requireNewRunAllowed(ctx, job.ProjectID, job); err != nil {
 		return nil, err
 	}
 	payload := req.Payload

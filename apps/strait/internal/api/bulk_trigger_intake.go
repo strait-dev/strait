@@ -17,6 +17,9 @@ func (s *Server) loadBulkTriggerJob(ctx context.Context, jobID string) (*domain.
 	if err := ensureJobTriggerable(job); err != nil {
 		return nil, err
 	}
+	if err := s.requireRunTargetAllowed(ctx, job.ProjectID, job); err != nil {
+		return nil, err
+	}
 	return job, nil
 }
 
