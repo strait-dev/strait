@@ -69,6 +69,13 @@ func recordWorkerRetry(ctx context.Context, reason workerRetryReason) {
 	))
 }
 
+func recordCanceledBeforeSend(ctx context.Context, mode string, call sendCall) {
+	workerMetrics.Load().canceledBeforeSend.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("mode", mode),
+		attribute.String("call", string(call)),
+	))
+}
+
 func recordWorkerPool(ctx context.Context, mode dispatchMode, active, idle int64) {
 	attrs := metric.WithAttributes(attribute.String("mode", string(mode)))
 	m := workerMetrics.Load()

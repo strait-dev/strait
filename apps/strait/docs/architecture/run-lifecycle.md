@@ -139,6 +139,11 @@ and any other call the state does not allow (pause, resume, replay), answers `40
 `invalid_run_state` and the `state` and `operation`. A bulk cancel reports a finished run as
 `skipped`.
 
+A run canceled after it was claimed is not sent: the executor reads the run right before an HTTP
+call and its fallback, and the insert of a worker task refuses a canceled run. Each skipped call
+counts on `strait_dispatch_canceled_before_send_total`. A cancel that commits after that look is
+treated as one that arrived during the call.
+
 A worker-mode call ends when the executor's next heartbeat finds its run canceled: the worker
 gets a `CancelTask` with the reason `run canceled`, within `HEARTBEAT_INTERVAL`. A call to an HTTP
 endpoint is not interrupted; its answer is recorded as a late result.

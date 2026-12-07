@@ -22,3 +22,19 @@ func (e *Executor) checkNotCanceled(ctx context.Context, run *domain.JobRun) err
 	}
 	return nil
 }
+
+// sendCall names which call of an attempt a cancel stopped.
+type sendCall string
+
+const (
+	sendCallPrimary  sendCall = "primary"
+	sendCallFallback sendCall = "fallback"
+)
+
+// leaveCanceledRun records a call that was not made because the run was canceled after its claim.
+// The cancel already moved the run, so nothing is written to it.
+func (e *Executor) leaveCanceledRun(ctx context.Context, run *domain.JobRun, mode string, call sendCall) {
+	recordCanceledBeforeSend(ctx, mode, call)
+	e.logger.Info("run canceled before it was sent",
+		"run_id", run.ID, "job_id", run.JobID, "mode", mode, "call", string(call))
+}

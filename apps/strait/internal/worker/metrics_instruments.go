@@ -30,6 +30,8 @@ type workerRuntimeMetrics struct {
 	payloadBytes     metric.Int64Histogram
 	responseStatus   metric.Int64Counter
 	snoozeSkipped    metric.Int64Counter
+
+	canceledBeforeSend metric.Int64Counter
 }
 
 func newWorkerMetrics() workerRuntimeMetrics {
@@ -82,15 +84,21 @@ func newWorkerMetrics() workerRuntimeMetrics {
 		metric.WithDescription("Snooze attempts that no-op'd because the run row was already locked by another transaction or had moved past the expected status. Labeled by from-status and reason."),
 		metric.WithUnit("1"),
 	)
+	canceledBeforeSend, _ := meter.Int64Counter(
+		"strait_dispatch_canceled_before_send_total",
+		metric.WithDescription("Calls not made because the run was canceled after its claim, by mode and call"),
+		metric.WithUnit("1"),
+	)
 	return workerRuntimeMetrics{
-		dispatchDuration: dispatchDuration,
-		retries:          retries,
-		poolActive:       poolActive,
-		poolIdle:         poolIdle,
-		heartbeatLag:     heartbeatLag,
-		dispatchAttempts: dispatchAttempts,
-		payloadBytes:     payloadBytes,
-		responseStatus:   responseStatus,
-		snoozeSkipped:    snoozeSkipped,
+		canceledBeforeSend: canceledBeforeSend,
+		dispatchDuration:   dispatchDuration,
+		retries:            retries,
+		poolActive:         poolActive,
+		poolIdle:           poolIdle,
+		heartbeatLag:       heartbeatLag,
+		dispatchAttempts:   dispatchAttempts,
+		payloadBytes:       payloadBytes,
+		responseStatus:     responseStatus,
+		snoozeSkipped:      snoozeSkipped,
 	}
 }

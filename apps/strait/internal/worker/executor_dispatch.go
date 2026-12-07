@@ -96,6 +96,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	crashpoint.Hit(crashpoint.WorkerAfterDispatch)
 	populateExecutionTraceRunTimings(execTrace, run, executeStart, time.Now())
 	if errors.Is(err, domain.ErrRunCanceled) {
+		e.leaveCanceledRun(ctx, run, string(dispatchModeHTTP), sendCallPrimary)
 		return
 	}
 	if err != nil {
@@ -111,6 +112,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 			return
 		}
 		if errors.Is(fallback.err, domain.ErrRunCanceled) {
+			e.leaveCanceledRun(ctx, run, string(dispatchModeHTTP), sendCallFallback)
 			return
 		}
 		if fallback.err != nil {

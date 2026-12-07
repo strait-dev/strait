@@ -57,7 +57,11 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	result, err := e.callWorker(callCtx, run, job)
 	if err != nil && !result.Answered {
 		if errors.Is(err, domain.ErrRunCanceled) || errors.Is(context.Cause(callCtx), domain.ErrRunCanceled) {
-			// The run is already canceled, so there is nothing to write.
+			// The run is already canceled, so there is nothing to write. A call the heartbeat did
+			// not stop is one the assignment refused, so the worker never got it.
+			if context.Cause(callCtx) == nil {
+				e.leaveCanceledRun(ctx, run, string(workerDispatchModeGRPC), sendCallPrimary)
+			}
 			recordWorkerRetry(ctx, workerRetryReasonCancelled)
 			dispatchOutcome = workerDispatchOutcomeError
 			return
