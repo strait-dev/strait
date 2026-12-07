@@ -44,9 +44,6 @@ func (l *Log) Append(ctx context.Context, scope store.ProjectScope, ev *domain.A
 	if err := scope.Stamp(&ev.ProjectID); err != nil {
 		return fmt.Errorf("record append: %w", err)
 	}
-	if ev.ProjectID == "" {
-		return fmt.Errorf("record append: %w", store.ErrMissingScope)
-	}
 	if err := l.store.CreateAuditEvent(ctx, ev); err != nil {
 		return fmt.Errorf("record append: %w", err)
 	}

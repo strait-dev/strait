@@ -60,7 +60,7 @@ func TestProjectsHaveSeparateChains(t *testing.T) {
 
 		err := f.log.Append(f.ctx, projectScope(t, projectA), entry)
 
-		require.Error(t, err)
+		require.ErrorIs(t, err, store.ErrScopeMismatch)
 		f.requireValid(t, projectB, 1)
 	})
 
