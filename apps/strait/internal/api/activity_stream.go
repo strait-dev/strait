@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,50 @@ var (
 	activityStreamFrameSuffix    = []byte("\n\n")
 	activityStreamKeepaliveFrame = []byte(": keepalive\n\n")
 )
+
+// activityStreamRememberedAggregates bounds what one connection keeps to order
+// its updates.
+const activityStreamRememberedAggregates = 4096
+
+type activityStreamAggregate struct{ table, id string }
+
+// activityStreamOrder holds back a live update that is older than one already
+// sent for the same aggregate. The outbox relay sends at least once and best
+// effort, so a replaced relay can send an old batch after its successor moved on.
+// Aggregates not updated for a long time are forgotten.
+type activityStreamOrder struct {
+	recent, older map[activityStreamAggregate]int64
+}
+
+// admit reports whether msg should reach the client. A message that names no
+// aggregate and sequence passes, and so does a repeat, which the client drops by
+// event id.
+func (o *activityStreamOrder) admit(msg []byte) bool {
+	var update struct {
+		Table       string `json:"table"`
+		AggregateID string `json:"aggregate_id"`
+		Seq         int64  `json:"seq"`
+	}
+	if err := json.Unmarshal(msg, &update); err != nil || update.AggregateID == "" || update.Seq <= 0 {
+		return true
+	}
+	key := activityStreamAggregate{table: update.Table, id: update.AggregateID}
+	last, isRecent := o.recent[key]
+	if !isRecent {
+		last = o.older[key]
+	}
+	if update.Seq < last {
+		return false
+	}
+	if !isRecent && len(o.recent) >= activityStreamRememberedAggregates {
+		o.older, o.recent = o.recent, nil
+	}
+	if o.recent == nil {
+		o.recent = make(map[activityStreamAggregate]int64)
+	}
+	o.recent[key] = update.Seq
+	return true
+}
 
 // stripSSENewlines removes CR and LF bytes from an SSE data payload so a crafted
 // message cannot break event framing and inject additional data:/event: lines.
@@ -175,6 +220,7 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	ticker := time.NewTicker(keepalive)
 	defer ticker.Stop()
 
+	var order activityStreamOrder
 loop:
 	for {
 		select {
@@ -183,6 +229,9 @@ loop:
 		case msg, ok := <-merged:
 			if !ok {
 				break loop
+			}
+			if !order.admit(msg) {
+				continue
 			}
 			if err := writeActivityStreamEvent(w, stripSSENewlines(msg)); err != nil {
 				slog.Warn("activity stream: write failed", "project_id", projectID, "error", err)

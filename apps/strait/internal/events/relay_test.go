@@ -590,6 +590,21 @@ func TestRelayOrder(t *testing.T) {
 		assert.Zero(t, memory.outcomes[later.ID].Attempts)
 	})
 
+	t.Run("O3 EVT-056 a live update names its aggregate and sequence", func(t *testing.T) {
+		memory := newRelayMemory()
+		run := testutil.ID("relay-sequenced")
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 7, project, run, topicRunStateChanged, "running")}
+		relay, sinks := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		require.Len(t, sinks.messages, 1)
+		var envelope realtimeEnvelope
+		require.NoError(t, json.Unmarshal(sinks.messages[0].Data, &envelope))
+		assert.Equal(t, int64(7), envelope.Seq)
+		assert.Equal(t, run, envelope.AggregateID)
+	})
+
 	t.Run("EVT-209 a repeated publication keeps the event id", func(t *testing.T) {
 		memory := newRelayMemory()
 		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, testutil.ID("relay-repeat"), topicRunStateChanged, "running")}

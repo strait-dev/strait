@@ -55,6 +55,8 @@ Another process takes over when the leading one exits. If the leading process st
 
 Expected result: the oldest unpublished age returns to near zero. The backlog is published in order, so nothing needs to be replayed.
 
+During a handover the replaced process can still send live updates it had already read. Each update carries a `seq`, and the activity stream and [your clients](/concepts/real-time#project-activity-feed) ignore one that is older than what they have seen for the same object.
+
 ## 4. If Events Failed
 
 An event is retried with a growing delay and is marked failed after 10 attempts. Failed events are kept for 14 days.
@@ -66,7 +68,7 @@ WHERE failed_at IS NOT NULL
 ORDER BY failed_at;
 ```
 
-`last_error` names the destination and the kind of failure. Fix the cause before you decide whether to retry an event. To retry one:
+`last_error` names the destination and the kind of failure. Fix the cause before you decide whether to retry an event. A retried event keeps its `seq`, so a client that has seen a later update of the same object ignores its live update. To retry one:
 
 ```sql
 UPDATE event_outbox

@@ -88,13 +88,38 @@ Subscribe to all activity across a project in a single connection:
 GET /v1/projects/{projectID}/activity/stream
 ```
 
-This feed merges job runs, workflow runs, and event triggers into one stream. Each message describes what changed:
+This feed merges job runs, workflow runs, and event triggers into one stream. Each message is an SSE event named `activity` that describes one change:
 
 ```json
-{"type": "run.updated", "run_id": "...", "status": "completed", "previous_status": "running", "timestamp": "2026-06-01T12:01:00Z"}
+{"id": "...", "seq": 48213, "topic": "run.state_changed", "table": "job_runs", "aggregate_id": "...", "action": "update", "record": {"run_id": "...", "state": "completed"}, "timestamp": "2026-06-01T12:01:00Z"}
 ```
 
-Use this for dashboards, audit logs, or any UI that needs a live view of project-wide activity.
+| Field | Meaning |
+| :--- | :--- |
+| `id` | The event's id. The same event can arrive more than once with the same id. |
+| `seq` | A number that grows with each change of one object. |
+| `topic` | What happened, for example `run.created` or `run.state_changed`. |
+| `table` | The kind of object: `job_runs`, `workflow_runs`, or `event_triggers`. |
+| `aggregate_id` | The id of the object that changed. |
+| `action` | `insert`, `update`, or `delete`. |
+| `record` | The ids, state, and times of the object after the change. |
+| `timestamp` | When the change was recorded. |
+
+Delivery is at least once, and an older update can arrive after a newer one when Strait's event relay hands over to another process. Keep the highest `seq` you have applied for each `table` and `aggregate_id`, ignore a message with a lower one, and drop a repeated `id`. Compare `seq` only within one object, not across objects. The server already holds back older updates on one connection, but it cannot know what your client saw before it reconnected.
+
+```javascript
+const latest = new Map();
+
+source.addEventListener("activity", (event) => {
+  const update = JSON.parse(event.data);
+  const key = `${update.table}:${update.aggregate_id}`;
+  if (update.seq <= (latest.get(key) ?? 0)) return;
+  latest.set(key, update.seq);
+  apply(update);
+});
+```
+
+Use this for dashboards or any UI that needs a live view of project-wide activity. It is a live feed, not a record: updates sent while you are disconnected are not sent again.
 
 ## Event Trigger Streaming
 

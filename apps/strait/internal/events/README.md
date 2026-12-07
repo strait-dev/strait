@@ -98,6 +98,10 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 
 - Delivery is at least once. Clients drop repeats by event id; delivery rows carry a dedupe key
   built from the event id.
+- A live update carries `seq` and `aggregate_id`. Redis publishes are outside the pass's
+  transaction, so a replaced relay can send an old batch after its successor moved on. A consumer
+  ignores a `seq` lower than one it has seen for the same `table` and `aggregate_id`; the activity
+  stream in `internal/api` does this per connection.
 - A relay that dies loses the leader lock with its connection. One that stops running while its
   connection stays open (a frozen host, a network cut) loses it after 30 s, and the database ends
   a pass it left open after `DB_IDLE_IN_TRANSACTION_TIMEOUT`. The fence keeps it from writing

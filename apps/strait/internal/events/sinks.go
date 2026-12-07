@@ -354,14 +354,17 @@ func (f *fanout) notifications(ctx context.Context, tx Store, event store.Outbox
 }
 
 // realtimeEnvelope is what a live subscriber receives. A client drops repeats by
-// id.
+// id, and ignores a seq lower than one it has seen for the same table and
+// aggregate_id: a replaced relay can send an old batch after its successor.
 type realtimeEnvelope struct {
-	ID        string          `json:"id"`
-	Topic     string          `json:"topic"`
-	Table     string          `json:"table"`
-	Action    string          `json:"action"`
-	Record    json.RawMessage `json:"record"`
-	Timestamp time.Time       `json:"timestamp"`
+	ID          string          `json:"id"`
+	Seq         int64           `json:"seq"`
+	Topic       string          `json:"topic"`
+	Table       string          `json:"table"`
+	AggregateID string          `json:"aggregate_id"`
+	Action      string          `json:"action"`
+	Record      json.RawMessage `json:"record"`
+	Timestamp   time.Time       `json:"timestamp"`
 }
 
 // realtimeMessage returns the live update for an event, if it has one.
@@ -388,12 +391,14 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 		action = "delete"
 	}
 	data, err := json.Marshal(realtimeEnvelope{
-		ID:        event.ID,
-		Topic:     event.Topic,
-		Table:     feed,
-		Action:    action,
-		Record:    event.Payload,
-		Timestamp: event.CreatedAt.UTC(),
+		ID:          event.ID,
+		Seq:         event.Seq,
+		Topic:       event.Topic,
+		Table:       feed,
+		AggregateID: event.AggregateID,
+		Action:      action,
+		Record:      event.Payload,
+		Timestamp:   event.CreatedAt.UTC(),
 	})
 	if err != nil {
 		return pubsub.PubSubMessage{}, false
