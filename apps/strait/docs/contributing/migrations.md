@@ -7,7 +7,8 @@ dangerous on a live database.
 ## The history
 
 Files `000001` to `000010` are the baseline: they build the whole schema on an empty database,
-one file per area.
+one file per area. [Data and tenancy](../architecture/data-and-tenancy.md) says how its tables
+are keyed and isolated.
 
 | File | Holds |
 |---|---|

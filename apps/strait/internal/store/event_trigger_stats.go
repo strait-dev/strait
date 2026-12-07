@@ -34,7 +34,7 @@ func (q *Queries) GetEventTriggerStats(ctx context.Context, projectID, environme
 			COUNT(*) FILTER (WHERE status = 'canceled') AS canceled
 			FROM event_triggers
 			WHERE project_id = $1
-			  AND ($2 = '' OR environment_id = $2)`
+			  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)`
 
 	err := q.db.QueryRow(ctx, countQuery, projectID, environmentID).Scan(
 		&stats.TotalCount,
@@ -51,7 +51,7 @@ func (q *Queries) GetEventTriggerStats(ctx context.Context, projectID, environme
 		SELECT COALESCE(AVG(EXTRACT(EPOCH FROM (received_at - requested_at))), 0)
 		FROM event_triggers
 		WHERE project_id = $1
-		  AND ($2 = '' OR environment_id = $2)
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND status = 'received'
 		  AND received_at IS NOT NULL`
 

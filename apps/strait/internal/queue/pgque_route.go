@@ -257,7 +257,7 @@ func (q *PgQueQueue) routeKeyForRun(ctx context.Context, db store.DBTX, run *dom
 	var queueName, environmentID string
 	if err := db.QueryRow(ctx, `
 		SELECT COALESCE(NULLIF($2, ''), NULLIF(j.queue_name, ''), 'default'),
-		       COALESCE(j.environment_id, '')
+		       COALESCE(j.environment_id::text, '')
 		FROM jobs j
 		WHERE j.id = $1`, run.JobID, run.QueueName).Scan(&queueName, &environmentID); err != nil {
 		return "", fmt.Errorf("pgque worker route lookup: %w", err)
@@ -274,7 +274,7 @@ func (q *PgQueQueue) workerJobRoute(ctx context.Context, db store.DBTX, jobID st
 	rows, err := db.Query(ctx, `
 		SELECT id,
 		       COALESCE(NULLIF(queue_name, ''), 'default'),
-		       COALESCE(environment_id, '')
+		       COALESCE(environment_id::text, '')
 		FROM jobs
 		WHERE id = $1`, jobID)
 	if err != nil {
@@ -308,9 +308,9 @@ func (q *PgQueQueue) workerJobRoutes(ctx context.Context, db store.DBTX, jobIDs 
 	rows, err := db.Query(ctx, `
 		SELECT id,
 		       COALESCE(NULLIF(queue_name, ''), 'default'),
-		       COALESCE(environment_id, '')
+		       COALESCE(environment_id::text, '')
 		FROM jobs
-		WHERE id = ANY($1::text[])`, jobIDs)
+		WHERE id = ANY($1::uuid[])`, jobIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pgque worker route lookup: %w", err)
 	}
@@ -346,7 +346,7 @@ func (q *PgQueQueue) readyGenerations(ctx context.Context, db store.DBTX, runIDs
 	rows, err := db.Query(ctx, `
 		SELECT run_id, ready_generation
 		FROM job_run_state
-		WHERE run_id = ANY($1::text[])`, runIDs)
+		WHERE run_id = ANY($1::uuid[])`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pgque ready generations: %w", err)
 	}

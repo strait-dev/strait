@@ -10,8 +10,8 @@ END;
 $$;
 
 CREATE TABLE api_keys (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     key_hash text NOT NULL,
     key_prefix text NOT NULL,
@@ -20,11 +20,11 @@ CREATE TABLE api_keys (
     last_used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     revoked_at timestamp with time zone,
-    replaced_by_key_id text,
+    replaced_by_key_id uuid,
     grace_expires_at timestamp with time zone,
     rate_limit_requests integer,
     rate_limit_window_secs integer,
-    environment_id text,
+    environment_id uuid,
     rotation_interval_days integer,
     next_rotation_at timestamp with time zone,
     rotation_webhook_url text,
@@ -35,11 +35,11 @@ CREATE TABLE api_keys (
 );
 
 CREATE TABLE cli_device_codes (
-    id text DEFAULT (gen_random_uuid())::text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
     device_code text NOT NULL,
     user_code text NOT NULL,
-    project_id text NOT NULL,
-    api_key_id text,
+    project_id uuid NOT NULL,
+    api_key_id uuid,
     raw_api_key text,
     status text DEFAULT 'pending'::text NOT NULL,
     scopes text[] DEFAULT '{}'::text[] NOT NULL,
@@ -49,11 +49,11 @@ CREATE TABLE cli_device_codes (
 );
 
 CREATE TABLE environments (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
-    parent_id text,
+    parent_id uuid,
     variables jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -70,10 +70,10 @@ CREATE TABLE known_actors (
 );
 
 CREATE TABLE project_member_roles (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     user_id text NOT NULL,
-    role_id text NOT NULL,
+    role_id uuid NOT NULL,
     granted_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
@@ -81,7 +81,7 @@ CREATE TABLE project_member_roles (
 );
 
 CREATE TABLE project_quotas (
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     max_queued_runs integer,
     max_executing_runs integer,
     max_jobs integer,
@@ -106,7 +106,7 @@ CREATE TABLE project_quotas (
 );
 
 CREATE TABLE project_rate_limits (
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     tokens integer DEFAULT 1000 NOT NULL,
     max_tokens integer DEFAULT 1000 NOT NULL,
     refill_per_sec integer DEFAULT 100 NOT NULL,
@@ -115,32 +115,33 @@ CREATE TABLE project_rate_limits (
 );
 
 CREATE TABLE project_roles (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     description text,
     permissions text[] DEFAULT '{}'::text[] NOT NULL,
     is_system boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    parent_role_id text,
+    parent_role_id uuid,
     cache_version bigint DEFAULT 1 NOT NULL,
     CONSTRAINT project_roles_cache_version_nn CHECK ((cache_version IS NOT NULL))
 );
 
 CREATE TABLE projects (
-    id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
     org_id text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     name text DEFAULT ''::text NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    suspended boolean DEFAULT false NOT NULL
+    suspended boolean DEFAULT false NOT NULL,
+    CONSTRAINT projects_id_not_nil CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid))
 );
 
 CREATE TABLE resource_policies (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     resource_type text NOT NULL,
     resource_id text NOT NULL,
     user_id text NOT NULL,
@@ -151,8 +152,8 @@ CREATE TABLE resource_policies (
 );
 
 CREATE TABLE tag_policies (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     resource_type text NOT NULL,
     user_id text NOT NULL,
     tag_key text NOT NULL,
@@ -233,7 +234,7 @@ CREATE INDEX idx_cli_device_codes_device_code ON cli_device_codes USING btree (d
 
 CREATE INDEX idx_cli_device_codes_expires_at ON cli_device_codes USING btree (expires_at);
 
-CREATE INDEX idx_environments_parent_id ON environments USING btree (parent_id) WHERE (parent_id <> ''::text);
+CREATE INDEX idx_environments_parent_id ON environments USING btree (parent_id) WHERE (parent_id IS NOT NULL);
 
 CREATE INDEX idx_member_roles_project ON project_member_roles USING btree (project_id);
 

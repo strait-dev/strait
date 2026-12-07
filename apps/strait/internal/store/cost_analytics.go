@@ -86,7 +86,7 @@ func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, fr
 	// By job breakdown.
 	jobQuery := `
 		SELECT jr.job_id,
-		       COALESCE(j.slug, jr.job_id),
+		       COALESCE(j.slug, jr.job_id::text),
 		       0::bigint,
 		       COUNT(DISTINCT jr.id)
 		FROM job_runs jr
@@ -127,7 +127,7 @@ func (q *Queries) getCostAnalyticsMaterialized(ctx context.Context, projectID st
 
 	jobQuery := `
 		SELECT jr.job_id,
-		       COALESCE(j.slug, jr.job_id),
+		       COALESCE(j.slug, jr.job_id::text),
 		       0::bigint,
 		       COUNT(DISTINCT jr.id)
 		FROM job_runs jr

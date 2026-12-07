@@ -72,7 +72,7 @@ func (q *Queries) GetAuditSigningKey(ctx context.Context, projectID string, epoc
 		SELECT key_material
 		FROM audit_signing_keys
 		WHERE project_id = $1 AND rotation_epoch = $2
-	`, projectID, epoch).Scan(&ciphertext)
+	`, auditProjectKey(projectID), epoch).Scan(&ciphertext)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

@@ -21,17 +21,17 @@ CREATE TABLE endpoint_health_scores (
 );
 
 CREATE TABLE job_slo_evaluations (
-    id text DEFAULT (gen_random_uuid())::text NOT NULL,
-    slo_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    slo_id uuid NOT NULL,
     current_value double precision NOT NULL,
     budget_remaining double precision NOT NULL,
     evaluated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE job_slos (
-    id text DEFAULT (gen_random_uuid())::text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     metric text NOT NULL,
     target double precision NOT NULL,
     window_hours integer NOT NULL,
@@ -41,8 +41,8 @@ CREATE TABLE job_slos (
 );
 
 CREATE TABLE job_stats_hourly (
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     hour timestamp with time zone NOT NULL,
     total integer DEFAULT 0 NOT NULL,
     completed integer DEFAULT 0 NOT NULL,

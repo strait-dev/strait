@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"golang.org/x/crypto/hkdf"
 )
@@ -291,7 +292,7 @@ func (q *Queries) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) e
 					) AS previous_hash
 				FROM audit_events
 				WHERE project_id = $1
-			`, working.ProjectID, working.ShardID, ZeroHash).Scan(&working.RotationEpoch, &prevHash); err != nil {
+			`, auditProjectKey(working.ProjectID), working.ShardID, ZeroHash).Scan(&working.RotationEpoch, &prevHash); err != nil {
 				return fmt.Errorf("create audit event: read epoch and prev hash: %w", err)
 			}
 		} else {
@@ -302,7 +303,7 @@ func (q *Queries) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) e
 				     ORDER BY rotation_epoch DESC, created_at DESC, id DESC LIMIT 1),
 				    $3
 				)
-			`, working.ProjectID, working.ShardID, ZeroHash).Scan(&prevHash); err != nil {
+			`, auditProjectKey(working.ProjectID), working.ShardID, ZeroHash).Scan(&prevHash); err != nil {
 				return fmt.Errorf("create audit event: read prev hash: %w", err)
 			}
 		}
@@ -342,7 +343,7 @@ func (q *Queries) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) e
 			)
 			RETURNING details
 		`,
-			working.ID, working.ProjectID, working.ActorID, working.ActorType, working.Action, working.ResourceType, working.ResourceID,
+			working.ID, auditProjectKey(working.ProjectID), working.ActorID, working.ActorType, working.Action, working.ResourceType, working.ResourceID,
 			details, working.PreviousHash, working.CreatedAt,
 			working.RemoteIP, working.UserAgent, working.RequestID, working.TraceID, working.SchemaVersion,
 			working.IsAnchor, working.RotationEpoch, working.ShardID,
@@ -436,7 +437,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 		INSERT INTO audit_signing_keys (project_id, rotation_epoch, key_material)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (project_id, rotation_epoch) DO NOTHING
-	`, projectID, epoch, ciphertext); err != nil {
+	`, auditProjectKey(projectID), epoch, ciphertext); err != nil {
 		return nil, fmt.Errorf("resolve signing key: bootstrap insert: %w", err)
 	}
 	// Re-read: on conflict, the winning row's ciphertext is what both future
@@ -470,7 +471,7 @@ func (q *Queries) ListAuditEvents(ctx context.Context, projectID, actorID, resou
 		       is_anchor, rotation_epoch, shard_id
 		FROM audit_events
 		WHERE project_id = $1`
-	args := []any{projectID}
+	args := []any{auditProjectKey(projectID)}
 	param := 2
 
 	if actorID != "" {
@@ -527,6 +528,7 @@ func (q *Queries) ListAuditEvents(ctx context.Context, projectID, actorID, resou
 		if err := rows.Scan(&ev.ID, &ev.ProjectID, &ev.ActorID, &ev.ActorType, &ev.Action, &ev.ResourceType, &ev.ResourceID, &ev.Details, &ev.Signature, &ev.PreviousHash, &ev.CreatedAt, &ev.RemoteIP, &ev.UserAgent, &ev.RequestID, &ev.TraceID, &ev.SchemaVersion, &ev.IsAnchor, &ev.RotationEpoch, &ev.ShardID); err != nil {
 			return nil, fmt.Errorf("scan audit event: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 		events = append(events, ev)
 	}
 
@@ -550,7 +552,7 @@ func (q *Queries) GetAuditEvent(ctx context.Context, projectID, id string) (*dom
 		WHERE id = $1 AND project_id = $2`
 
 	var ev domain.AuditEvent
-	err := q.db.QueryRow(ctx, query, id, projectID).Scan(
+	err := q.db.QueryRow(ctx, query, id, auditProjectKey(projectID)).Scan(
 		&ev.ID, &ev.ProjectID, &ev.ActorID, &ev.ActorType,
 		&ev.Action, &ev.ResourceType, &ev.ResourceID,
 		&ev.Details, &ev.Signature, &ev.PreviousHash, &ev.CreatedAt,
@@ -563,6 +565,7 @@ func (q *Queries) GetAuditEvent(ctx context.Context, projectID, id string) (*dom
 		}
 		return nil, fmt.Errorf("get audit event: %w", err)
 	}
+	ev.ProjectID = auditProjectID(ev.ProjectID)
 	return &ev, nil
 }
 
@@ -581,7 +584,7 @@ func (q *Queries) StreamAuditEvents(ctx context.Context, projectID, actorID, res
 		       is_anchor, rotation_epoch, shard_id
 		FROM audit_events
 		WHERE project_id = $1`
-	args := []any{projectID}
+	args := []any{auditProjectKey(projectID)}
 	param := 2
 
 	if actorID != "" {
@@ -615,6 +618,7 @@ func (q *Queries) StreamAuditEvents(ctx context.Context, projectID, actorID, res
 		if err := rows.Scan(&ev.ID, &ev.ProjectID, &ev.ActorID, &ev.ActorType, &ev.Action, &ev.ResourceType, &ev.ResourceID, &ev.Details, &ev.Signature, &ev.PreviousHash, &ev.CreatedAt, &ev.RemoteIP, &ev.UserAgent, &ev.RequestID, &ev.TraceID, &ev.SchemaVersion, &ev.IsAnchor, &ev.RotationEpoch, &ev.ShardID); err != nil {
 			return fmt.Errorf("scan audit event: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 		if err := fn(&ev); err != nil {
 			return err
 		}
@@ -707,7 +711,7 @@ func (q *Queries) writeRetentionTombstone(ctx context.Context, projectID, shardI
 				$3
 			) AS tail_sig,
 			COALESCE(
-				(SELECT id FROM audit_events
+				(SELECT id::text FROM audit_events
 				 WHERE project_id = $1 AND shard_id = $2
 				 ORDER BY rotation_epoch ASC, created_at ASC, id ASC LIMIT 1),
 				''
@@ -718,7 +722,7 @@ func (q *Queries) writeRetentionTombstone(ctx context.Context, projectID, shardI
 				 ORDER BY rotation_epoch ASC, created_at ASC, id ASC LIMIT 1),
 				$3
 			) AS chain_start
-	`, projectID, shardID, ZeroHash).Scan(&rotationEpoch, &prevHash, &firstSurvivingID, &chainStart); err != nil {
+	`, auditProjectKey(projectID), shardID, ZeroHash).Scan(&rotationEpoch, &prevHash, &firstSurvivingID, &chainStart); err != nil {
 		return fmt.Errorf("tombstone: read tombstone context: %w", err)
 	}
 
@@ -801,6 +805,12 @@ func (q *Queries) DeleteAuditEventsBefore(ctx context.Context, projectID string,
 		return 0, fmt.Errorf("DeleteAuditEventsBefore: projectID required; use DeleteAuditEventsBeforeExcluding for cross-tenant trim")
 	}
 
+	return q.deleteAuditEventsBefore(ctx, projectID, cutoff)
+}
+
+// deleteAuditEventsBefore trims one chain owner. An empty projectID means the
+// rows that have no project, never every project.
+func (q *Queries) deleteAuditEventsBefore(ctx context.Context, projectID string, cutoff time.Time) (int64, error) {
 	var deleted int64
 	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
 		// Enumerate affected shards before the DELETE so we can emit one
@@ -826,7 +836,7 @@ func (q *Queries) DeleteAuditEventsBefore(ctx context.Context, projectID string,
 			SELECT DISTINCT shard_id
 			FROM audit_events
 			WHERE project_id = $1 AND created_at < $2
-		`, projectID, cutoff)
+		`, auditProjectKey(projectID), cutoff)
 		if qErr != nil {
 			return fmt.Errorf("discover affected shards: %w", qErr)
 		}
@@ -848,7 +858,7 @@ func (q *Queries) DeleteAuditEventsBefore(ctx context.Context, projectID string,
 			tag, execE := tx.db.Exec(ctx, `
 				DELETE FROM audit_events
 				WHERE project_id = $1 AND shard_id = $2 AND created_at < $3
-			`, projectID, sid, cutoff)
+			`, auditProjectKey(projectID), sid, cutoff)
 			if execE != nil {
 				return fmt.Errorf("delete audit events before (shard %q): %w", sid, execE)
 			}
@@ -910,8 +920,8 @@ func (q *Queries) DeleteAuditEventsBeforeExcluding(ctx context.Context, cutoff t
 		rows, e = q.db.Query(ctx, `
 			SELECT DISTINCT project_id
 			FROM audit_events
-			WHERE created_at < $1 AND project_id <> ALL($2::text[])
-		`, cutoff, excludeProjectIDs)
+			WHERE created_at < $1 AND project_id <> ALL($2::uuid[])
+		`, cutoff, lo.Map(excludeProjectIDs, func(id string, _ int) string { return auditProjectKey(id) }))
 	}
 	if e != nil {
 		return 0, fmt.Errorf("discover affected projects: %w", e)
@@ -923,7 +933,7 @@ func (q *Queries) DeleteAuditEventsBeforeExcluding(ctx context.Context, cutoff t
 			rows.Close()
 			return 0, fmt.Errorf("scan affected project: %w", scanErr)
 		}
-		projects = append(projects, p)
+		projects = append(projects, auditProjectID(p))
 	}
 	rows.Close()
 	if rowsErr := rows.Err(); rowsErr != nil {
@@ -932,7 +942,7 @@ func (q *Queries) DeleteAuditEventsBeforeExcluding(ctx context.Context, cutoff t
 
 	var total int64
 	for _, p := range projects {
-		n, err := q.DeleteAuditEventsBefore(ctx, p, cutoff)
+		n, err := q.deleteAuditEventsBefore(ctx, p, cutoff)
 		if err != nil {
 			return total, fmt.Errorf("delete audit events before (project %s): %w", p, err)
 		}
@@ -990,7 +1000,7 @@ func (q *Queries) VerifyAuditChain(ctx context.Context, projectID string) (*doma
 		WHERE project_id = $1
 		ORDER BY shard_id ASC, rotation_epoch ASC, created_at ASC, id ASC`
 
-	rows, err := q.db.Query(ctx, query, projectID)
+	rows, err := q.db.Query(ctx, query, auditProjectKey(projectID))
 	if err != nil {
 		return nil, fmt.Errorf("verify audit chain: %w", err)
 	}
@@ -1030,6 +1040,7 @@ func (q *Queries) VerifyAuditChain(ctx context.Context, projectID string) (*doma
 		if err := rows.Scan(&ev.ID, &ev.ProjectID, &ev.ActorID, &ev.ActorType, &ev.Action, &ev.ResourceType, &ev.ResourceID, &ev.Details, &ev.Signature, &ev.PreviousHash, &ev.CreatedAt, &ev.RemoteIP, &ev.UserAgent, &ev.RequestID, &ev.TraceID, &ev.SchemaVersion, &ev.IsAnchor, &ev.RotationEpoch, &ev.ShardID); err != nil {
 			return nil, fmt.Errorf("verify audit chain scan: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 
 		if !shardSeen || ev.ShardID != currentShard {
 			// Boundary: close the previous shard and reset chain state
@@ -1140,7 +1151,7 @@ func auditRetentionTombstoneJustifiesStart(ev domain.AuditEvent, firstEventID, c
 // pins all queries to one tx.
 func (q *Queries) preloadEpochKeys(ctx context.Context, projectID string, extraFilter string, extraArgs ...any) (map[int][]byte, error) {
 	query := `SELECT DISTINCT rotation_epoch FROM audit_events WHERE project_id = $1`
-	args := []any{projectID}
+	args := []any{auditProjectKey(projectID)}
 	if extraFilter != "" {
 		query += " AND (" + extraFilter + ")"
 		args = append(args, extraArgs...)

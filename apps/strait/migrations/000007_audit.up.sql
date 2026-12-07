@@ -1,14 +1,14 @@
 -- The audit chain, its signing keys, checkpoints, and dead letter table.
 
 CREATE TABLE audit_chain_checkpoints (
-    project_id text NOT NULL,
-    last_verified_event_id text NOT NULL,
+    project_id uuid NOT NULL,
+    last_verified_event_id uuid NOT NULL,
     last_verified_at timestamp with time zone NOT NULL
 );
 
 CREATE TABLE audit_events (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     actor_id text,
     actor_type text,
     action text NOT NULL,
@@ -31,8 +31,8 @@ CREATE TABLE audit_events (
 );
 
 CREATE TABLE audit_events_deadletter (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     actor_id text DEFAULT ''::text NOT NULL,
     actor_type text DEFAULT ''::text NOT NULL,
     action text NOT NULL,
@@ -51,12 +51,12 @@ CREATE TABLE audit_events_deadletter (
     is_anchor boolean DEFAULT false NOT NULL,
     rotation_epoch integer DEFAULT 0 NOT NULL,
     attempt_count integer DEFAULT 0 NOT NULL,
-    reclaimed_event_id text,
+    reclaimed_event_id uuid,
     shard_id text DEFAULT ''::text NOT NULL
 );
 
 CREATE TABLE audit_signing_keys (
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     rotation_epoch integer NOT NULL,
     key_material bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,

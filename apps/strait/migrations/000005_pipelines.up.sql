@@ -8,12 +8,12 @@ CREATE SEQUENCE workflow_progression_events_id_seq
     CACHE 1;
 
 CREATE TABLE compensation_runs (
-    id text NOT NULL,
-    workflow_run_id text NOT NULL,
-    step_run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_run_id uuid NOT NULL,
+    step_run_id uuid NOT NULL,
     step_ref text NOT NULL,
-    compensation_job_id text NOT NULL,
-    job_run_id text,
+    compensation_job_id uuid NOT NULL,
+    job_run_id uuid,
     status text DEFAULT 'pending'::text NOT NULL,
     input jsonb,
     output jsonb,
@@ -24,8 +24,8 @@ CREATE TABLE compensation_runs (
 );
 
 CREATE TABLE workflow_policies (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     max_fan_out integer DEFAULT 0 NOT NULL,
     max_depth integer DEFAULT 0 NOT NULL,
     forbidden_step_types text[] DEFAULT '{}'::text[] NOT NULL,
@@ -47,8 +47,8 @@ CREATE TABLE workflow_progression_event_processed (
 
 CREATE TABLE workflow_progression_events (
     id bigint NOT NULL,
-    workflow_run_id text NOT NULL,
-    step_run_id text NOT NULL,
+    workflow_run_id uuid NOT NULL,
+    step_run_id uuid NOT NULL,
     step_ref text NOT NULL,
     status text NOT NULL,
     locked_at timestamp with time zone,
@@ -59,15 +59,15 @@ CREATE TABLE workflow_progression_events (
 );
 
 CREATE TABLE workflow_run_labels (
-    workflow_run_id text NOT NULL,
+    workflow_run_id uuid NOT NULL,
     label_key text NOT NULL,
     label_value text NOT NULL
 );
 
 CREATE TABLE workflow_runs (
-    id text NOT NULL,
-    workflow_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
     triggered_by text DEFAULT 'manual'::text NOT NULL,
     payload jsonb,
@@ -78,14 +78,14 @@ CREATE TABLE workflow_runs (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     workflow_version integer DEFAULT 1 NOT NULL,
     max_parallel_steps integer DEFAULT 0 NOT NULL,
-    retry_of_run_id text,
-    parent_workflow_run_id text,
+    retry_of_run_id uuid,
+    parent_workflow_run_id uuid,
     created_by text,
     workflow_version_id text,
     tags jsonb DEFAULT '{}'::jsonb NOT NULL,
-    parent_step_run_id text,
+    parent_step_run_id uuid,
     trace_context jsonb,
-    workflow_snapshot_id text,
+    workflow_snapshot_id uuid,
     expected_completion_at timestamp with time zone,
     cache_version bigint DEFAULT 1 NOT NULL,
     CONSTRAINT workflow_runs_cache_version_nn CHECK ((cache_version IS NOT NULL))
@@ -93,9 +93,9 @@ CREATE TABLE workflow_runs (
 WITH (fillfactor='85', autovacuum_vacuum_scale_factor='0.02', autovacuum_analyze_scale_factor='0.01');
 
 CREATE TABLE workflow_simulations (
-    id text NOT NULL,
-    workflow_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     user_id text NOT NULL,
     mode text DEFAULT 'dry_run'::text NOT NULL,
     payload jsonb,
@@ -105,20 +105,20 @@ CREATE TABLE workflow_simulations (
 );
 
 CREATE TABLE workflow_snapshots (
-    id text NOT NULL,
-    workflow_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_id uuid NOT NULL,
     version_id text DEFAULT ''::text NOT NULL,
     version integer DEFAULT 1 NOT NULL,
     definition jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     definition_hash text DEFAULT ''::text NOT NULL,
-    project_id text
+    project_id uuid
 );
 
 CREATE TABLE workflow_step_approvals (
     id text NOT NULL,
-    workflow_run_id text NOT NULL,
-    workflow_step_run_id text NOT NULL,
+    workflow_run_id uuid NOT NULL,
+    workflow_step_run_id uuid NOT NULL,
     approvers text[] DEFAULT '{}'::text[] NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
     approved_by text,
@@ -129,9 +129,9 @@ CREATE TABLE workflow_step_approvals (
 );
 
 CREATE TABLE workflow_step_decisions (
-    id text NOT NULL,
-    workflow_run_id text NOT NULL,
-    step_run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_run_id uuid NOT NULL,
+    step_run_id uuid NOT NULL,
     step_ref text NOT NULL,
     decision_type text NOT NULL,
     decision text NOT NULL,
@@ -141,11 +141,11 @@ CREATE TABLE workflow_step_decisions (
 );
 
 CREATE TABLE workflow_step_runs (
-    id text NOT NULL,
-    workflow_run_id text NOT NULL,
-    workflow_step_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_run_id uuid NOT NULL,
+    workflow_step_id uuid NOT NULL,
     step_ref text NOT NULL,
-    job_run_id text,
+    job_run_id uuid,
     status text DEFAULT 'pending'::text NOT NULL,
     deps_completed integer DEFAULT 0 NOT NULL,
     deps_required integer DEFAULT 0 NOT NULL,
@@ -161,9 +161,9 @@ CREATE TABLE workflow_step_runs (
 WITH (fillfactor='85', autovacuum_vacuum_scale_factor='0.02', autovacuum_analyze_scale_factor='0.01');
 
 CREATE TABLE workflow_steps (
-    id text NOT NULL,
-    workflow_id text NOT NULL,
-    job_id text,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_id uuid NOT NULL,
+    job_id uuid,
     step_ref text NOT NULL,
     depends_on text[] DEFAULT '{}'::text[] NOT NULL,
     condition jsonb,
@@ -179,7 +179,7 @@ CREATE TABLE workflow_steps (
     retry_max_delay_secs integer DEFAULT 3600 NOT NULL,
     timeout_secs_override integer DEFAULT 0 NOT NULL,
     output_transform text DEFAULT ''::text NOT NULL,
-    sub_workflow_id text,
+    sub_workflow_id uuid,
     max_nesting_depth integer DEFAULT 0 NOT NULL,
     event_key text,
     event_timeout_secs integer DEFAULT 3600 NOT NULL,
@@ -193,14 +193,16 @@ CREATE TABLE workflow_steps (
     cost_gate_default_action text,
     expected_duration_secs integer DEFAULT 0 NOT NULL,
     stage_notifications jsonb,
-    compensation_job_id text,
+    compensation_job_id uuid,
     compensation_timeout_secs integer DEFAULT 30 NOT NULL
 );
 
+-- Workflow version snapshot ids are built from the workflow id, the version number and the
+-- step ref ("<workflow>:v<n>:<step>"), so these columns are text.
 CREATE TABLE workflow_version_steps (
     id text NOT NULL,
     workflow_version_id text NOT NULL,
-    job_id text,
+    job_id uuid,
     step_ref text NOT NULL,
     depends_on text[] DEFAULT '{}'::text[] NOT NULL,
     condition jsonb,
@@ -216,7 +218,7 @@ CREATE TABLE workflow_version_steps (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     timeout_secs_override integer DEFAULT 0 NOT NULL,
     output_transform text DEFAULT ''::text NOT NULL,
-    sub_workflow_id text,
+    sub_workflow_id uuid,
     max_nesting_depth integer DEFAULT 0 NOT NULL,
     event_key text,
     event_timeout_secs integer DEFAULT 3600 NOT NULL,
@@ -230,15 +232,15 @@ CREATE TABLE workflow_version_steps (
     cost_gate_default_action text,
     expected_duration_secs integer DEFAULT 0 NOT NULL,
     stage_notifications jsonb,
-    compensation_job_id text,
+    compensation_job_id uuid,
     compensation_timeout_secs integer DEFAULT 30 NOT NULL
 );
 
 CREATE TABLE workflow_versions (
     id text NOT NULL,
-    workflow_id text NOT NULL,
+    workflow_id uuid NOT NULL,
     version integer NOT NULL,
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
     description text,
@@ -257,8 +259,8 @@ CREATE TABLE workflow_versions (
 );
 
 CREATE TABLE workflows (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
     description text,

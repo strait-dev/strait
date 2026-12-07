@@ -80,7 +80,7 @@ BEGIN
                 job_max_concurrency_per_key = NEW.max_concurrency_per_key,
                 queue_name = COALESCE(NULLIF(NEW.queue_name, ''), 'default'),
                 execution_mode = COALESCE(NULLIF(NEW.execution_mode, ''), 'http'),
-                environment_id = COALESCE(NEW.environment_id, ''),
+                environment_id = NEW.environment_id,
                 updated_at = NOW()
             WHERE run_id IN (
                 SELECT run_id FROM queue_entries
@@ -92,7 +92,7 @@ BEGIN
                        OR job_max_concurrency_per_key IS DISTINCT FROM NEW.max_concurrency_per_key
                        OR queue_name IS DISTINCT FROM COALESCE(NULLIF(NEW.queue_name, ''), 'default')
                        OR execution_mode IS DISTINCT FROM COALESCE(NULLIF(NEW.execution_mode, ''), 'http')
-                       OR environment_id IS DISTINCT FROM COALESCE(NEW.environment_id, ''))
+                       OR environment_id IS DISTINCT FROM NEW.environment_id)
                 ORDER BY run_id
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1000
@@ -106,9 +106,9 @@ END;
 $$;
 
 CREATE TABLE canary_deployments (
-    id text NOT NULL,
-    workflow_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    workflow_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     source_version integer NOT NULL,
     target_version integer NOT NULL,
     traffic_pct integer DEFAULT 0 NOT NULL,
@@ -121,8 +121,8 @@ CREATE TABLE canary_deployments (
 );
 
 CREATE TABLE deployment_versions (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     environment text NOT NULL,
     runtime text NOT NULL,
     artifact_uri text NOT NULL,
@@ -131,7 +131,7 @@ CREATE TABLE deployment_versions (
     status text DEFAULT 'draft'::text NOT NULL,
     finalized_at timestamp with time zone,
     promoted_at timestamp with time zone,
-    rollback_from_deployment_id text,
+    rollback_from_deployment_id uuid,
     created_by text DEFAULT ''::text NOT NULL,
     updated_by text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -153,9 +153,9 @@ CREATE TABLE endpoint_circuit_state (
 );
 
 CREATE TABLE job_dependencies (
-    id text NOT NULL,
-    job_id text NOT NULL,
-    depends_on_job_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
+    depends_on_job_id uuid NOT NULL,
     condition text DEFAULT 'completed'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
@@ -163,8 +163,8 @@ CREATE TABLE job_dependencies (
 );
 
 CREATE TABLE job_groups (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
     description text,
@@ -173,9 +173,9 @@ CREATE TABLE job_groups (
 );
 
 CREATE TABLE job_memory (
-    id text DEFAULT (gen_random_uuid())::text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     memory_key text NOT NULL,
     value jsonb NOT NULL,
     size_bytes integer DEFAULT 0 NOT NULL,
@@ -185,9 +185,9 @@ CREATE TABLE job_memory (
 );
 
 CREATE TABLE job_secrets (
-    id text NOT NULL,
-    project_id text NOT NULL,
-    job_id text,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid,
     environment text DEFAULT 'dev'::text NOT NULL,
     secret_key text NOT NULL,
     encrypted_value text NOT NULL,
@@ -197,8 +197,8 @@ CREATE TABLE job_secrets (
 );
 
 CREATE TABLE job_versions (
-    id text NOT NULL,
-    job_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
     version integer NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
@@ -222,9 +222,9 @@ CREATE TABLE job_versions (
     tags jsonb DEFAULT '{}'::jsonb NOT NULL,
     retry_strategy text,
     retry_delays_secs integer[],
-    environment_id text,
-    group_id text,
-    project_id text,
+    environment_id uuid,
+    group_id uuid,
+    project_id uuid,
     enabled boolean DEFAULT true NOT NULL,
     version_id text,
     backwards_compatible boolean DEFAULT false NOT NULL,
@@ -258,8 +258,8 @@ CREATE TABLE job_versions (
 );
 
 CREATE TABLE jobs (
-    id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
     description text,
@@ -283,10 +283,10 @@ CREATE TABLE jobs (
     dedup_window_secs integer,
     fallback_endpoint_url text,
     tags jsonb DEFAULT '{}'::jsonb NOT NULL,
-    group_id text,
+    group_id uuid,
     retry_strategy text,
     retry_delays_secs integer[],
-    environment_id text,
+    environment_id uuid,
     created_by text,
     updated_by text,
     version_id text,

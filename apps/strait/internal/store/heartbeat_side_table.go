@@ -36,7 +36,7 @@ func (q *Queries) BatchUpsertHeartbeatSideTable(ctx context.Context, ids []strin
 	}
 	const sql = `
 		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		SELECT DISTINCT unnest($1::text[]), NOW(), FALSE`
+		SELECT DISTINCT unnest($1::uuid[]), NOW(), FALSE`
 	if _, err := q.db.Exec(ctx, sql, ids); err != nil {
 		return fmt.Errorf("batch append heartbeat side table: %w", err)
 	}
@@ -56,7 +56,7 @@ func (q *Queries) DeleteHeartbeatSideTable(ctx context.Context, ids []string) er
 	if _, err := q.db.Exec(ctx, `
 		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
 		SELECT DISTINCT input.run_id, NOW(), TRUE
-		FROM unnest($1::text[]) AS input(run_id)
+		FROM unnest($1::uuid[]) AS input(run_id)
 		WHERE EXISTS (
 		    SELECT 1
 		    FROM job_run_heartbeats h

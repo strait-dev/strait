@@ -228,7 +228,7 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 		) visibility ON TRUE
 		WHERE jr.project_id = $1
 		  AND COALESCE(s.status, jr.status) = 'dead_letter'
-		  AND ($2::text IS NULL OR jr.job_id = $2::text)
+		  AND ($2::uuid IS NULL OR jr.job_id = $2::uuid)
 		  AND ($3::bool IS NULL OR (
 		       CASE WHEN COALESCE(visibility.has_event, FALSE)
 		            THEN visibility.visible_until IS NOT NULL

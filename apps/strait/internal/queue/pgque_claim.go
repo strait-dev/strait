@@ -173,7 +173,7 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 	rows, err := q.db.Query(ctx, fmt.Sprintf(`
 		WITH input AS (
 			SELECT *
-			FROM unnest($1::text[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
+			FROM unnest($1::uuid[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
 		),
 		raw_candidates AS (
 			SELECT s.run_id,
@@ -240,15 +240,15 @@ func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimR
 				  )
 				  AND s.ready_generation = input.generation
 				  AND s.execution_mode = $6
-				  AND ($7::text = '' OR s.project_id = $7)
+				  AND ($7::text = '' OR s.project_id = NULLIF($7::text, '')::uuid)
 				  AND (
 				      $6 <> 'worker'
 				      OR EXISTS (
 				          SELECT 1
-				          FROM unnest($8::text[], $9::text[], $10::text[]) AS wq(project_id, queue_name, environment_id)
+				          FROM unnest($8::uuid[], $9::text[], $10::text[]) AS wq(project_id, queue_name, environment_id)
 				          WHERE wq.project_id = s.project_id
 				            AND wq.queue_name = s.queue_name
-				            AND (wq.environment_id = '' OR s.environment_id = wq.environment_id)
+				            AND (wq.environment_id = '' OR s.environment_id = NULLIF(wq.environment_id, '')::uuid)
 				      )
 				  )
 				  AND COALESCE(s.job_enabled, true) = true
@@ -411,11 +411,11 @@ func (q *PgQueQueue) claimRunsWithConcurrency(ctx context.Context, req pgQueClai
 // The locks last until the transaction ends.
 func lockLimitedClaimJobs(ctx context.Context, tx store.DBTX, runIDs []string) error {
 	if _, err := tx.Exec(ctx, `
-		SELECT pg_advisory_xact_lock(hashtextextended(limited.job_id, 0))
+		SELECT pg_advisory_xact_lock(hashtextextended(limited.job_id::text, 0))
 		FROM (
 			SELECT DISTINCT s.job_id
 			FROM job_run_state s
-			WHERE s.run_id = ANY($1::text[])
+			WHERE s.run_id = ANY($1::uuid[])
 			  AND (COALESCE(s.job_max_concurrency, 0) > 0
 			       OR COALESCE(s.job_max_concurrency_per_key, 0) > 0)
 			ORDER BY s.job_id
@@ -432,7 +432,7 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 	rows, err := db.Query(ctx, fmt.Sprintf(`
 		WITH input AS (
 			SELECT *
-			FROM unnest($1::text[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
+			FROM unnest($1::uuid[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
 		),
 		raw_candidates AS (
 			SELECT s.run_id,
@@ -499,15 +499,15 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 				  )
 				  AND s.ready_generation = input.generation
 				  AND s.execution_mode = $6
-				  AND ($7::text = '' OR s.project_id = $7)
+				  AND ($7::text = '' OR s.project_id = NULLIF($7::text, '')::uuid)
 				  AND (
 				      $6 <> 'worker'
 				      OR EXISTS (
 				          SELECT 1
-				          FROM unnest($8::text[], $9::text[], $10::text[]) AS wq(project_id, queue_name, environment_id)
+				          FROM unnest($8::uuid[], $9::text[], $10::text[]) AS wq(project_id, queue_name, environment_id)
 				          WHERE wq.project_id = s.project_id
 				            AND wq.queue_name = s.queue_name
-				            AND (wq.environment_id = '' OR s.environment_id = wq.environment_id)
+				            AND (wq.environment_id = '' OR s.environment_id = NULLIF(wq.environment_id, '')::uuid)
 				      )
 				  )
 				  AND COALESCE(s.job_enabled, true) = true
@@ -543,7 +543,7 @@ func (q *PgQueQueue) claimRunsWithConcurrencyOn(ctx context.Context, db store.DB
 			ORDER BY raw_candidates.job_id
 		),
 		job_locks AS MATERIALIZED (
-			SELECT pg_advisory_xact_lock(hashtextextended(limited_jobs.job_id, 0)) AS locked
+			SELECT pg_advisory_xact_lock(hashtextextended(limited_jobs.job_id::text, 0)) AS locked
 			FROM limited_jobs
 		),
 		lock_barrier AS MATERIALIZED (

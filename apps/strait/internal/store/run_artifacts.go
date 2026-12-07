@@ -286,7 +286,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT EXISTS(SELECT 1 FROM active_run),
-		       COALESCE((SELECT id FROM selected LIMIT 1), ''),
+		       COALESCE((SELECT id::text FROM selected LIMIT 1), ''),
 		       (SELECT created_at FROM selected LIMIT 1)`
 
 	var active bool

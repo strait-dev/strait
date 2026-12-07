@@ -177,7 +177,7 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 		cutoff := time.Now().UTC()
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "unnest($2::text[], $3::text[])")
+				require.Contains(t, sql, "unnest($2::text[], $3::uuid[])")
 				require.Equal(t, cutoff, args[0])
 				require.Equal(t, []string{"worker-1"}, args[1])
 				require.Equal(t, []string{"project-1"}, args[2])

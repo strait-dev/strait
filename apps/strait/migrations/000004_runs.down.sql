@@ -41,8 +41,8 @@ DROP TABLE IF EXISTS
     batch_buffer;
 DROP FUNCTION IF EXISTS trg_job_runs_sync_claim_queue();
 DROP FUNCTION IF EXISTS sync_job_run_state_from_job_runs();
-DROP FUNCTION IF EXISTS strait_run_retry_blocked(text);
-DROP FUNCTION IF EXISTS strait_next_run_cache_version(text);
+DROP FUNCTION IF EXISTS strait_run_retry_blocked(uuid);
+DROP FUNCTION IF EXISTS strait_next_run_cache_version(uuid);
 DROP FUNCTION IF EXISTS seed_job_config_on_insert();
 DROP FUNCTION IF EXISTS queue_entry_sync_on_queued_status();
 DROP FUNCTION IF EXISTS queue_entry_ack_on_run_status();

@@ -50,7 +50,7 @@ func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.Aud
 			remote_ip, user_agent, request_id, trace_id, schema_version
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16)
 	`,
-		ev.ID, ev.ProjectID, ev.ActorID, ev.ActorType, ev.Action,
+		ev.ID, auditProjectKey(ev.ProjectID), ev.ActorID, ev.ActorType, ev.Action,
 		ev.ResourceType, ev.ResourceID, details, ev.CreatedAt,
 		lastErr, retryCount,
 		ev.RemoteIP, ev.UserAgent, ev.RequestID, ev.TraceID, ev.SchemaVersion,
@@ -104,6 +104,7 @@ func (q *Queries) ListAuditEventsDeadletter(ctx context.Context, limit int) ([]d
 		); err != nil {
 			return nil, nil, fmt.Errorf("scan audit deadletter: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 		events = append(events, ev)
 		dlqIDs = append(dlqIDs, ev.ID)
 	}
@@ -474,6 +475,7 @@ func (q *Queries) ListAuditEventsDeadletterWithAttempts(ctx context.Context, lim
 		); err != nil {
 			return nil, nil, nil, fmt.Errorf("scan audit deadletter row: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 		events = append(events, ev)
 		ids = append(ids, ev.ID)
 		info = append(info, AuditDeadletterAttemptInfo{
@@ -566,7 +568,7 @@ func (q *Queries) DeleteAuditDeadletterOlderThan(ctx context.Context, cutoff tim
 		if err := rows.Scan(&pid, &dropped); err != nil {
 			return nil, fmt.Errorf("scan deadletter retention row: %w", err)
 		}
-		out[pid] = dropped
+		out[auditProjectID(pid)] = dropped
 	}
 	return out, rows.Err()
 }
@@ -621,6 +623,7 @@ func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context,
 			rows.Close()
 			return nil, fmt.Errorf("delete audit deadletter older than with audit: scan row: %w", err)
 		}
+		projectID = auditProjectID(projectID)
 		idsByProject[projectID] = append(idsByProject[projectID], id)
 	}
 	if err := rows.Err(); err != nil {
@@ -660,7 +663,7 @@ func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context,
 		tag, err := tx.Exec(ctx, `
 			DELETE FROM audit_events_deadletter
 			WHERE project_id = $1 AND id = ANY($2)
-		`, projectID, ids)
+		`, auditProjectKey(projectID), ids)
 		if err != nil {
 			return nil, fmt.Errorf("delete audit deadletter older than with audit: delete rows: %w", err)
 		}

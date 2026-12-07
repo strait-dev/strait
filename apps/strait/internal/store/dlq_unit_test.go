@@ -57,7 +57,7 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				calls++
-				require.Contains(t, sql, "$2::text IS NULL OR jr.job_id = $2::text")
+				require.Contains(t, sql, "$2::uuid IS NULL OR jr.job_id = $2::uuid")
 				require.Contains(t, sql, "$3::bool IS NULL")
 				require.Contains(t, sql, "$4::timestamptz IS NULL")
 				if calls == 1 {

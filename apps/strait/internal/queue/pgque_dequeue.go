@@ -351,7 +351,7 @@ func (q *PgQueQueue) refreshCandidateClaimState(ctx context.Context, candidates 
 	rows, err := q.db.Query(ctx, `
 		WITH input AS (
 			SELECT *
-			FROM unnest($1::text[]) AS input(run_id)
+			FROM unnest($1::uuid[]) AS input(run_id)
 		)
 		SELECT input.run_id,
 		       COALESCE(priority.priority, s.priority) AS priority,

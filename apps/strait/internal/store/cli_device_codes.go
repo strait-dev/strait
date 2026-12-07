@@ -63,7 +63,7 @@ func (q *Queries) GetDeviceCodeByDeviceCode(ctx context.Context, deviceCode stri
 	storedDeviceCode := hashDeviceCode(deviceCode)
 	query := `
 		SELECT id, device_code, user_code, project_id,
-		       COALESCE(api_key_id, ''), COALESCE(raw_api_key, ''),
+		       COALESCE(api_key_id::text, ''), COALESCE(raw_api_key, ''),
 		       status, scopes, expires_at, created_at
 		FROM cli_device_codes
 		WHERE device_code = $1`
@@ -98,7 +98,7 @@ func (q *Queries) GetDeviceCodeByUserCode(ctx context.Context, userCode string) 
 
 	query := `
 		SELECT id, device_code, user_code, project_id,
-		       COALESCE(api_key_id, ''), COALESCE(raw_api_key, ''),
+		       COALESCE(api_key_id::text, ''), COALESCE(raw_api_key, ''),
 		       status, scopes, expires_at, created_at
 		FROM cli_device_codes
 		WHERE user_code = $1 AND status = 'pending' AND expires_at > NOW()`

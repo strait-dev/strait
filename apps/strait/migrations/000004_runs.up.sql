@@ -317,13 +317,13 @@ CREATE FUNCTION queue_entry_sync_on_queued_status() RETURNS trigger
     AS $$
 DECLARE
   claim_reset BOOLEAN;
-  job_environment_id TEXT;
+  job_environment_id UUID;
 BEGIN
   IF current_setting('strait.queue_backend', true) = 'pgque' THEN
     RETURN NEW;
   END IF;
 
-  SELECT COALESCE(j.environment_id, '')
+  SELECT j.environment_id
   INTO job_environment_id
   FROM jobs j
   WHERE j.id = NEW.job_id;
@@ -349,7 +349,7 @@ BEGIN
         next_retry_at = NEW.next_retry_at,
         execution_mode = COALESCE(NULLIF(NEW.execution_mode, ''), 'http'),
         queue_name = COALESCE(NULLIF(NEW.queue_name, ''), 'default'),
-        environment_id = COALESCE(job_environment_id, ''),
+        environment_id = job_environment_id,
         updated_at = NOW()
     WHERE run_id = NEW.id;
 
@@ -404,7 +404,7 @@ BEGIN
       NEW.next_retry_at,
       COALESCE(NULLIF(NEW.execution_mode, ''), 'http'),
       COALESCE(NULLIF(NEW.queue_name, ''), 'default'),
-      COALESCE(job_environment_id, '')
+      job_environment_id
   )
   ON CONFLICT (run_id) DO UPDATE
   SET job_id = EXCLUDED.job_id,
@@ -475,7 +475,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION strait_next_run_cache_version(p_run_id text) RETURNS bigint
+CREATE FUNCTION strait_next_run_cache_version(p_run_id uuid) RETURNS bigint
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -487,14 +487,14 @@ CREATE FUNCTION sync_job_run_state_from_job_runs() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    job_environment_id TEXT;
+    job_environment_id UUID;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         DELETE FROM job_run_state WHERE run_id = OLD.id;
         RETURN OLD;
     END IF;
 
-    SELECT COALESCE(j.environment_id, '')
+    SELECT j.environment_id
     INTO job_environment_id
     FROM jobs j
     WHERE j.id = NEW.job_id;
@@ -538,7 +538,7 @@ BEGIN
         COALESCE(NEW.concurrency_key, ''),
         COALESCE(NULLIF(NEW.execution_mode, ''), 'http'),
         COALESCE(NULLIF(NEW.queue_name, ''), 'default'),
-        COALESCE(job_environment_id, ''),
+        job_environment_id,
         COALESCE(NEW.job_enabled, TRUE),
         COALESCE(NEW.job_paused, FALSE),
         NEW.job_max_concurrency,
@@ -634,9 +634,9 @@ END;
 $$;
 
 CREATE TABLE batch_buffer (
-    id text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     batch_key text DEFAULT ''::text NOT NULL,
     payload jsonb NOT NULL,
     tags jsonb,
@@ -647,9 +647,9 @@ CREATE TABLE batch_buffer (
 );
 
 CREATE TABLE batch_operations (
-    id text NOT NULL,
-    project_id text NOT NULL,
-    job_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid NOT NULL,
     item_count integer NOT NULL,
     created_count integer DEFAULT 0 NOT NULL,
     created_by text DEFAULT ''::text NOT NULL,
@@ -658,9 +658,9 @@ CREATE TABLE batch_operations (
 );
 
 CREATE TABLE debounce_pending (
-    id text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     debounce_key text DEFAULT ''::text NOT NULL,
     payload jsonb,
     tags jsonb,
@@ -674,16 +674,16 @@ CREATE TABLE debounce_pending (
 );
 
 CREATE TABLE dlq_counts (
-    project_id text NOT NULL,
-    job_id text NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid NOT NULL,
     count integer DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE enqueue_outbox (
-    id text NOT NULL,
-    project_id text NOT NULL,
-    job_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid NOT NULL,
     payload jsonb,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     idempotency_key text,
@@ -692,13 +692,13 @@ CREATE TABLE enqueue_outbox (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     consumed_at timestamp with time zone,
     error text,
-    retry_of_outbox_id text
+    retry_of_outbox_id uuid
 );
 
 CREATE TABLE enqueue_outbox_history (
-    id text NOT NULL,
-    project_id text NOT NULL,
-    job_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid NOT NULL,
     payload jsonb,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
     idempotency_key text,
@@ -707,7 +707,7 @@ CREATE TABLE enqueue_outbox_history (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     consumed_at timestamp with time zone DEFAULT now() NOT NULL,
     error text,
-    retry_of_outbox_id text,
+    retry_of_outbox_id uuid,
     archived_at timestamp with time zone DEFAULT now() NOT NULL
 )
 PARTITION BY RANGE (consumed_at);
@@ -716,7 +716,7 @@ CREATE TABLE enqueue_outbox_history_default PARTITION OF enqueue_outbox_history 
 WITH (fillfactor=100, autovacuum_vacuum_scale_factor=0.1);
 
 CREATE TABLE idempotency_keys (
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     key text NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
     response_status integer,
@@ -727,7 +727,7 @@ CREATE TABLE idempotency_keys (
 );
 
 CREATE TABLE job_active_counts (
-    job_id text NOT NULL,
+    job_id uuid NOT NULL,
     concurrency_key text DEFAULT ''::text NOT NULL,
     count integer DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
@@ -735,7 +735,7 @@ CREATE TABLE job_active_counts (
 WITH (fillfactor='70', autovacuum_vacuum_scale_factor='0.01', autovacuum_vacuum_cost_limit='1000', autovacuum_analyze_scale_factor='0.02');
 
 CREATE TABLE job_retries (
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     next_retry_at timestamp with time zone,
     attempt integer DEFAULT 1 NOT NULL,
     scheduled_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -744,7 +744,7 @@ CREATE TABLE job_retries (
 );
 
 CREATE TABLE job_run_active_claims (
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     ready_generation bigint NOT NULL,
     attempt integer NOT NULL,
     started_at timestamp with time zone DEFAULT now() NOT NULL
@@ -752,29 +752,29 @@ CREATE TABLE job_run_active_claims (
 WITH (fillfactor='100', autovacuum_vacuum_threshold='1000', autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_threshold='1000', autovacuum_analyze_scale_factor='0.02');
 
 CREATE TABLE job_run_cache_versions (
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     cache_version bigint DEFAULT 1 NOT NULL,
     id bigint NOT NULL
 );
 
 CREATE UNLOGGED TABLE job_run_heartbeats (
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     heartbeat_at timestamp with time zone DEFAULT now() NOT NULL,
     id bigint NOT NULL,
     cleared boolean DEFAULT false NOT NULL
 );
 
 CREATE TABLE job_run_idempotency (
-    job_id text NOT NULL,
+    job_id uuid NOT NULL,
     idempotency_key text NOT NULL,
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone
 );
 
 CREATE TABLE job_run_lifecycle_events (
     id bigint NOT NULL,
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     from_status text,
     to_status text NOT NULL,
     attempt integer NOT NULL,
@@ -784,15 +784,15 @@ CREATE TABLE job_run_lifecycle_events (
 
 CREATE TABLE job_run_priority_events (
     id bigint NOT NULL,
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     priority integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE job_run_queue (
-    run_id text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     scheduled_at timestamp with time zone,
@@ -809,7 +809,7 @@ WITH (autovacuum_vacuum_threshold='50', autovacuum_vacuum_scale_factor='0.005', 
 
 CREATE TABLE job_run_ready_events (
     id bigint NOT NULL,
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     ready_generation bigint NOT NULL,
     attempt integer,
     reason text NOT NULL,
@@ -817,9 +817,9 @@ CREATE TABLE job_run_ready_events (
 );
 
 CREATE TABLE job_run_state (
-    run_id text NOT NULL,
-    project_id text NOT NULL,
-    job_id text NOT NULL,
+    run_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid NOT NULL,
     status text NOT NULL,
     attempt integer DEFAULT 1 NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
@@ -840,14 +840,14 @@ CREATE TABLE job_run_state (
     lease_expires_at timestamp with time zone,
     ready_generation bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    environment_id text DEFAULT ''::text NOT NULL
+    environment_id uuid
 )
 WITH (fillfactor='70', autovacuum_vacuum_threshold='50', autovacuum_vacuum_scale_factor='0.005', autovacuum_vacuum_cost_delay='0', autovacuum_vacuum_cost_limit='2000', autovacuum_analyze_threshold='50', autovacuum_analyze_scale_factor='0.005');
 
 CREATE TABLE job_run_terminal_state (
-    run_id text NOT NULL,
-    project_id text NOT NULL,
-    job_id text NOT NULL,
+    run_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    job_id uuid NOT NULL,
     status text NOT NULL,
     attempt integer DEFAULT 1 NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
@@ -860,7 +860,7 @@ CREATE TABLE job_run_terminal_state (
     concurrency_key text DEFAULT ''::text NOT NULL,
     execution_mode text DEFAULT 'http'::text NOT NULL,
     queue_name text DEFAULT 'default'::text NOT NULL,
-    environment_id text DEFAULT ''::text NOT NULL,
+    environment_id uuid,
     job_enabled boolean DEFAULT true NOT NULL,
     job_paused boolean DEFAULT false NOT NULL,
     job_max_concurrency integer,
@@ -872,15 +872,15 @@ WITH (fillfactor='100', autovacuum_vacuum_threshold='1000', autovacuum_vacuum_sc
 
 CREATE TABLE job_run_visibility_events (
     id bigint NOT NULL,
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     visible_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE job_runs (
-    id text CONSTRAINT job_runs_id_not_null1 NOT NULL,
-    job_id text CONSTRAINT job_runs_job_id_not_null1 NOT NULL,
-    project_id text CONSTRAINT job_runs_project_id_not_null1 NOT NULL,
+    id uuid DEFAULT uuidv7() CONSTRAINT job_runs_id_not_null1 NOT NULL,
+    job_id uuid CONSTRAINT job_runs_job_id_not_null1 NOT NULL,
+    project_id uuid CONSTRAINT job_runs_project_id_not_null1 NOT NULL,
     status text DEFAULT 'queued'::text CONSTRAINT job_runs_status_not_null1 NOT NULL,
     attempt integer DEFAULT 1 CONSTRAINT job_runs_attempt_not_null1 NOT NULL,
     payload jsonb,
@@ -894,16 +894,16 @@ CREATE TABLE job_runs (
     next_retry_at timestamp with time zone,
     expires_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() CONSTRAINT job_runs_created_at_not_null1 NOT NULL,
-    parent_run_id text,
+    parent_run_id uuid,
     priority integer DEFAULT 0 CONSTRAINT job_runs_priority_not_null1 NOT NULL,
     idempotency_key text,
     job_version integer DEFAULT 1 CONSTRAINT job_runs_job_version_not_null1 NOT NULL,
-    workflow_step_run_id text,
+    workflow_step_run_id uuid,
     error_class text,
     metadata jsonb DEFAULT '{}'::jsonb CONSTRAINT job_runs_metadata_not_null1 NOT NULL,
     execution_trace jsonb,
     debug_mode boolean DEFAULT false CONSTRAINT job_runs_debug_mode_not_null1 NOT NULL,
-    continuation_of text,
+    continuation_of uuid,
     lineage_depth integer DEFAULT 0 CONSTRAINT job_runs_lineage_depth_not_null1 NOT NULL,
     max_attempts_override integer,
     timeout_secs_override integer,
@@ -913,7 +913,7 @@ CREATE TABLE job_runs (
     created_by text,
     job_version_id text,
     tags jsonb DEFAULT '{}'::jsonb CONSTRAINT job_runs_tags_not_null1 NOT NULL,
-    batch_id text,
+    batch_id uuid,
     concurrency_key text,
     execution_mode text DEFAULT 'http'::text NOT NULL,
     is_rollback boolean DEFAULT false NOT NULL,
@@ -934,9 +934,9 @@ CREATE TABLE job_runs_default PARTITION OF job_runs DEFAULT
 WITH (fillfactor=85, autovacuum_vacuum_cost_limit=1000);
 
 CREATE TABLE job_runs_history (
-    id text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     status text NOT NULL,
     attempt integer DEFAULT 1 NOT NULL,
     payload jsonb,
@@ -951,20 +951,20 @@ CREATE TABLE job_runs_history (
     heartbeat_at timestamp with time zone,
     next_retry_at timestamp with time zone,
     expires_at timestamp with time zone,
-    parent_run_id text,
+    parent_run_id uuid,
     priority integer DEFAULT 0 NOT NULL,
     idempotency_key text,
     job_version integer DEFAULT 1 NOT NULL,
-    workflow_step_run_id text,
+    workflow_step_run_id uuid,
     execution_trace jsonb,
     debug_mode boolean DEFAULT false NOT NULL,
-    continuation_of text,
+    continuation_of uuid,
     lineage_depth integer DEFAULT 0 NOT NULL,
     tags jsonb DEFAULT '{}'::jsonb NOT NULL,
     job_version_id text,
     created_by text,
     concurrency_key text,
-    batch_id text,
+    batch_id uuid,
     execution_mode text,
     is_rollback boolean DEFAULT false NOT NULL,
     replayed_run_id uuid,
@@ -993,7 +993,7 @@ CREATE TABLE outbox_batches (
 );
 
 CREATE TABLE outbox_claims (
-    outbox_id text NOT NULL,
+    outbox_id uuid NOT NULL,
     batch_id bigint,
     status text DEFAULT 'ready'::text NOT NULL,
     lease_owner text,
@@ -1027,9 +1027,9 @@ CREATE TABLE queue_batches (
 );
 
 CREATE TABLE queue_entries (
-    run_id text NOT NULL,
-    job_id text NOT NULL,
-    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    job_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     run_created_at timestamp with time zone DEFAULT now() NOT NULL,
     available_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1052,13 +1052,13 @@ CREATE TABLE queue_entries (
     next_retry_at timestamp with time zone,
     execution_mode text DEFAULT 'http'::text,
     queue_name text DEFAULT 'default'::text,
-    environment_id text DEFAULT ''::text,
+    environment_id uuid,
     CONSTRAINT queue_entries_status_check CHECK ((status = ANY (ARRAY['ready'::text, 'leased'::text, 'acked'::text])))
 );
 
 CREATE TABLE run_checkpoints (
-    id text NOT NULL,
-    run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    run_id uuid NOT NULL,
     sequence integer NOT NULL,
     source text DEFAULT 'auto'::text NOT NULL,
     state jsonb NOT NULL,
@@ -1066,8 +1066,8 @@ CREATE TABLE run_checkpoints (
 );
 
 CREATE TABLE run_events (
-    id text NOT NULL,
-    run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    run_id uuid NOT NULL,
     type text NOT NULL,
     level text,
     message text,
@@ -1077,16 +1077,16 @@ CREATE TABLE run_events (
 WITH (autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_scale_factor='0.02', autovacuum_vacuum_cost_delay='10');
 
 CREATE TABLE run_iterations (
-    id text DEFAULT (gen_random_uuid())::text NOT NULL,
-    run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    run_id uuid NOT NULL,
     iteration integer NOT NULL,
     description text,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE run_outputs (
-    id text NOT NULL,
-    run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    run_id uuid NOT NULL,
     output_key text NOT NULL,
     schema jsonb,
     value jsonb NOT NULL,
@@ -1094,8 +1094,8 @@ CREATE TABLE run_outputs (
 );
 
 CREATE TABLE run_resource_snapshots (
-    id text DEFAULT (gen_random_uuid())::text NOT NULL,
-    run_id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
+    run_id uuid NOT NULL,
     cpu_percent double precision DEFAULT 0 NOT NULL,
     memory_mb double precision DEFAULT 0 NOT NULL,
     memory_limit_mb double precision DEFAULT 0 NOT NULL,
@@ -1105,7 +1105,7 @@ CREATE TABLE run_resource_snapshots (
 );
 
 CREATE TABLE run_state (
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     state_key text NOT NULL,
     value jsonb NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1113,7 +1113,7 @@ CREATE TABLE run_state (
 );
 
 CREATE TABLE strait_pgque_ready_events (
-    run_id text NOT NULL,
+    run_id uuid NOT NULL,
     ready_generation bigint NOT NULL,
     emitted_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -1125,10 +1125,10 @@ CREATE TABLE strait_pgque_routes (
 );
 
 CREATE TABLE worker_tasks (
-    id text NOT NULL,
+    id uuid DEFAULT uuidv7() NOT NULL,
     worker_id text NOT NULL,
-    run_id text NOT NULL,
-    project_id text NOT NULL,
+    run_id uuid NOT NULL,
+    project_id uuid NOT NULL,
     status text DEFAULT 'assigned'::text NOT NULL,
     assigned_at timestamp with time zone DEFAULT now() NOT NULL,
     accepted_at timestamp with time zone,
@@ -1144,7 +1144,7 @@ CREATE TABLE worker_tasks (
 
 CREATE TABLE workers (
     id text NOT NULL,
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     queue_name text DEFAULT 'default'::text NOT NULL,
     hostname text DEFAULT ''::text NOT NULL,
     version text DEFAULT ''::text NOT NULL,
@@ -1894,7 +1894,7 @@ BEGIN
     END LOOP;
 END $$;
 
-CREATE FUNCTION strait_run_retry_blocked(p_run_id text) RETURNS boolean
+CREATE FUNCTION strait_run_retry_blocked(p_run_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
     SELECT EXISTS (

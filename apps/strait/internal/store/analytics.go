@@ -227,7 +227,7 @@ func (q *Queries) getPerformanceAnalyticsMaterialized(ctx context.Context, proje
 	}
 
 	slowestQuery := `
-		SELECT s.job_id, COALESCE(j.slug, s.job_id),
+		SELECT s.job_id, COALESCE(j.slug, s.job_id::text),
 			COALESCE(AVG(s.avg_duration_ms) / 1000.0, 0) as avg_duration,
 			COALESCE(MAX(s.p95_duration_ms) / 1000.0, 0) as p95_duration,
 			SUM(s.total) as total_runs,

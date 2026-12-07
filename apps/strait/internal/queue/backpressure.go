@@ -253,7 +253,7 @@ func (b *Backpressure) tryConsumeNOnDB(ctx context.Context, db store.DBTX, proje
 	// the LEAST(max_tokens, ...) cap, so no special handling is needed.
 	const sql = `
 		INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
-		SELECT $1::text, $2::int - $4::int, $2::int, $3::int, NOW(), NOW()
+		SELECT $1::uuid, $2::int - $4::int, $2::int, $3::int, NOW(), NOW()
 		WHERE $2::int >= $4::int
 		ON CONFLICT (project_id) DO UPDATE SET
 			tokens = LEAST(

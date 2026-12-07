@@ -615,7 +615,7 @@ func (q *Queries) CountEventTriggersFinishedBeforeForProject(ctx context.Context
 	query := `
 		SELECT COUNT(*) FROM event_triggers
 		WHERE project_id = $1
-		  AND ($2 = '' OR environment_id = $2)
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND status IN ('received', 'timed_out', 'canceled')
 		  AND COALESCE(received_at, expires_at) < $3`
 
@@ -635,7 +635,7 @@ func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Contex
 		WHERE id IN (
 			SELECT id FROM event_triggers
 			WHERE project_id = $1
-			  AND ($2 = '' OR environment_id = $2)
+			  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 			  AND status IN ('received', 'timed_out', 'canceled')
 			  AND COALESCE(received_at, expires_at) < $3
 			LIMIT $4

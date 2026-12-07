@@ -88,7 +88,7 @@ func (q *Queries) ClearRetries(ctx context.Context, ids []string) error {
 	if _, err := q.db.Exec(ctx, `
 		INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at, cleared)
 		SELECT DISTINCT input.run_id, NULL::timestamptz, 0, NOW(), TRUE
-		FROM unnest($1::text[]) AS input(run_id)
+		FROM unnest($1::uuid[]) AS input(run_id)
 		WHERE EXISTS (
 		    SELECT 1
 		    FROM job_retries r

@@ -12,7 +12,7 @@ CREATE TABLE anomaly_settings (
 CREATE TABLE billing_cost_events (
     idempotency_key text NOT NULL,
     org_id text NOT NULL,
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     period_date date NOT NULL,
     execution_mode text NOT NULL,
     compute_cost_microusd bigint NOT NULL,
@@ -20,7 +20,7 @@ CREATE TABLE billing_cost_events (
 );
 
 CREATE TABLE cost_stats_hourly (
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     hour timestamp with time zone NOT NULL,
     usage_cost_microusd bigint DEFAULT 0 CONSTRAINT cost_stats_hourly_ai_cost_microusd_not_null NOT NULL,
     compute_cost_microusd bigint DEFAULT 0 NOT NULL,
@@ -28,14 +28,14 @@ CREATE TABLE cost_stats_hourly (
 );
 
 CREATE TABLE job_cost_estimates (
-    job_id text NOT NULL,
+    job_id uuid NOT NULL,
     avg_cost_microusd bigint DEFAULT 0 NOT NULL,
     sample_count integer DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 CREATE TABLE usage_daily (
-    project_id text NOT NULL,
+    project_id uuid NOT NULL,
     day date NOT NULL,
     meter text NOT NULL,
     amount bigint DEFAULT 0 NOT NULL,

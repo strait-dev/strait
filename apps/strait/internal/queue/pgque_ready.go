@@ -934,7 +934,7 @@ func (q *PgQueQueue) recordReadyEmitBatch(ctx context.Context, db store.DBTX, ru
 	if _, err := db.Exec(ctx, `
 		INSERT INTO strait_pgque_ready_events (run_id, ready_generation)
 		SELECT DISTINCT run_id, ready_generation
-		FROM unnest($1::text[], $2::bigint[]) AS input(run_id, ready_generation)
+		FROM unnest($1::uuid[], $2::bigint[]) AS input(run_id, ready_generation)
 		ON CONFLICT (run_id, ready_generation) DO UPDATE SET emitted_at = NOW()`, runIDs, readyGenerations); err != nil {
 		return fmt.Errorf("pgque record ready emits: %w", err)
 	}

@@ -192,7 +192,7 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 		   AND status != 'offline'
 		   AND NOT EXISTS (
 		     SELECT 1
-		     FROM unnest($2::text[], $3::text[]) AS active(id, project_id)
+		     FROM unnest($2::text[], $3::uuid[]) AS active(id, project_id)
 		     WHERE active.id = workers.id
 		       AND active.project_id = workers.project_id
 		   )`,
@@ -238,7 +238,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 				  AND (stream_lease_expires_at IS NULL OR stream_lease_expires_at < NOW())
 				  AND NOT EXISTS (
 				    SELECT 1
-				    FROM unnest($3::text[], $4::text[]) AS active(id, project_id)
+				    FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
 				    WHERE active.id = workers.id
 				      AND active.project_id = workers.project_id
 				  )
@@ -356,7 +356,7 @@ func (q *Queries) ListRecoverableStaleWorkerTaskRunIDs(ctx context.Context, cuto
 			  AND (stream_lease_expires_at IS NULL OR stream_lease_expires_at < NOW())
 			  AND NOT EXISTS (
 			    SELECT 1
-			    FROM unnest($2::text[], $3::text[]) AS active(id, project_id)
+			    FROM unnest($2::text[], $3::uuid[]) AS active(id, project_id)
 			    WHERE active.id = workers.id
 			      AND active.project_id = workers.project_id
 			  )
@@ -868,7 +868,7 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 				WHERE worker_id = $1
 				  AND project_id = $2
 				  AND status IN ('assigned', 'accepted')
-				  AND ($4::text = '' OR id = $4::text)
+				  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
 			),
 			candidates AS MATERIALIZED (
 				SELECT

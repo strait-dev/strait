@@ -932,7 +932,7 @@ func (q *Queries) ListFinishedRunsSince(ctx context.Context, projectID string, s
 		) metadata_delta ON true
 		WHERE jr.project_id = $1
 		  AND COALESCE(s.status, jr.status) IN ('completed', 'failed', 'timed_out', 'crashed', 'system_failed', 'canceled', 'expired')
-		  AND (COALESCE(s.finished_at, jr.finished_at) > $2 OR (COALESCE(s.finished_at, jr.finished_at) = $2 AND jr.id > $3))
+		  AND (COALESCE(s.finished_at, jr.finished_at) > $2 OR (COALESCE(s.finished_at, jr.finished_at) = $2 AND jr.id > COALESCE(NULLIF($3::text, '')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)))
 		ORDER BY COALESCE(s.finished_at, jr.finished_at) ASC, jr.id ASC
 		LIMIT $4
 	`
@@ -2936,7 +2936,7 @@ func bulkCancelTerminalQuery(extraJoins, whereClause, orderLimit, selectClause s
 				s.job_max_concurrency_per_key,
 				s.ready_generation,
 				c.run_id IS NOT NULL AS uses_active_claim,
-				COALESCE(jr.workflow_step_run_id, '') AS workflow_step_run_id
+				COALESCE(jr.workflow_step_run_id::text, '') AS workflow_step_run_id
 			FROM job_run_state s
 			JOIN job_runs jr ON jr.id = s.run_id
 			LEFT JOIN job_run_active_claims c
@@ -3117,12 +3117,12 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 	}
 	query := bulkCancelTerminalQuery(
 		"",
-		`s.run_id = ANY($3::text[])`,
-		`ORDER BY array_position($3::text[], s.run_id)`,
+		`s.run_id = ANY($3::uuid[])`,
+		`ORDER BY array_position($3::uuid[], s.run_id)`,
 		`SELECT c.run_id, c.previous_status
 		 FROM candidates c
 		 JOIN inserted i ON i.run_id = c.run_id
-		 ORDER BY array_position($3::text[], c.run_id)`,
+		 ORDER BY array_position($3::uuid[], c.run_id)`,
 	)
 	rows, err := q.db.Query(ctx, query, finishedAt, reason, ids)
 	if err != nil {
@@ -3162,7 +3162,7 @@ func (q *Queries) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []st
 	}
 	query := bulkCancelTerminalQuery(
 		"",
-		`jr.parent_run_id = ANY($3::text[])`,
+		`jr.parent_run_id = ANY($3::uuid[])`,
 		"",
 		`SELECT COUNT(*) FROM inserted`,
 	)

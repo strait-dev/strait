@@ -288,7 +288,7 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, pr
 				updated_by = COALESCE(NULLIF($4, ''), updated_by),
 				updated_at = NOW(),
 				rollback_from_deployment_id = CASE
-					WHEN $5::boolean AND $6::text IS NOT NULL AND $6::text <> id THEN $6::text
+					WHEN $5::boolean AND NULLIF($6::text, '')::uuid IS DISTINCT FROM id THEN NULLIF($6::text, '')::uuid
 					ELSE rollback_from_deployment_id
 				END
 			WHERE id = $1 AND project_id = $2 AND environment = $3

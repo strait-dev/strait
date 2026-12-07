@@ -37,7 +37,7 @@ func (q *Queries) CreateJobSecret(ctx context.Context, secret *domain.JobSecret)
 	}
 	if secret.JobID != "" && secret.Environment != "" {
 		var jobProjectID, jobEnvironmentID string
-		err := q.db.QueryRow(ctx, `SELECT project_id, COALESCE(environment_id, '') FROM jobs WHERE id = $1`, secret.JobID).Scan(&jobProjectID, &jobEnvironmentID)
+		err := q.db.QueryRow(ctx, `SELECT project_id, COALESCE(environment_id::text, '') FROM jobs WHERE id = $1`, secret.JobID).Scan(&jobProjectID, &jobEnvironmentID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrJobNotFound
@@ -207,10 +207,10 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, jobID, environment st
 			WHERE s.project_id = j.project_id
 			  AND s.job_id = $1
 			  AND s.environment = COALESCE(
-			    NULLIF(j.environment_id, ''),
+			    j.environment_id::text,
 			    NULLIF($2, ''),
 			    (
-			      SELECT e.id
+			      SELECT e.id::text
 			      FROM environments e
 			      WHERE e.project_id = j.project_id
 			        AND e.slug = $3

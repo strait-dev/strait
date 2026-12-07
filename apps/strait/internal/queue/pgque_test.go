@@ -2532,7 +2532,7 @@ func TestPgQueSendReadyEventsFetchesGenerationsSetBased(t *testing.T) {
 			queryCalls++
 			require.False(t, !strings.Contains(sql, "ready_generation") ||
 				!strings.Contains(sql,
-					"ANY($1::text[])",
+					"ANY($1::uuid[])",
 				),
 			)
 			require.Len(t,

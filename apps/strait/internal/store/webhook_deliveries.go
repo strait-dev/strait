@@ -36,8 +36,8 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 
 	// project_id is derived at insert time from whichever FK is populated.
 	// The COALESCE mirrors the backfill precedence used by migration 000183.
-	// Rows with no resolvable parent get the '__orphaned__' sentinel so the
-	// RLS policy never sees a NULL and the reaper can find them later.
+	// Rows with no resolvable parent get the nil uuid, which no project can have,
+	// so the column is never NULL and no tenant policy matches the row.
 	payload := webhookDeliveryPayload(d)
 	var payloadArg any
 	if len(payload) > 0 {
@@ -51,7 +51,7 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 				(SELECT et.project_id FROM event_triggers et WHERE et.id = $13),
 				(SELECT j.project_id  FROM jobs j           WHERE j.id  = $3),
 				(SELECT ws.project_id FROM webhook_subscriptions ws WHERE ws.id = $14),
-				'__orphaned__'
+				'00000000-0000-0000-0000-000000000000'::uuid
 			))
 		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING
 		RETURNING created_at, updated_at`
@@ -247,7 +247,7 @@ func (q *Queries) ClaimPendingWebhookRetries(ctx context.Context, limit int, lea
 		WHERE wd.id = claimable.id
 		RETURNING wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 		          wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
-		          wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, COALESCE(wd.project_id, '') AS project_id,
+		          wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id,
 		          wd.claim_token, wd.lease_expires_at
 		)
 		SELECT claimed.id, claimed.run_id, claimed.job_id, claimed.webhook_url, claimed.webhook_retry_policy, claimed.status,
@@ -255,7 +255,7 @@ func (q *Queries) ClaimPendingWebhookRetries(ctx context.Context, limit int, lea
 		       claimed.delivered_at, claimed.created_at, claimed.updated_at, claimed.event_trigger_id, claimed.subscription_id,
 		       claimed.payload, claimed.webhook_secret, claimed.project_id, claimed.project_id, COALESCE(p.org_id, ''), claimed.claim_token, claimed.lease_expires_at
 		FROM claimed
-		LEFT JOIN projects p ON p.id = claimed.project_id AND claimed.project_id != '__orphaned__'`
+		LEFT JOIN projects p ON p.id = claimed.project_id`
 
 	rows, err := tx.Query(ctx, query, limit, claimToken, leaseExpiry)
 	if err != nil {
@@ -319,7 +319,7 @@ func (q *Queries) GetWebhookDelivery(ctx context.Context, projectID, id string) 
 	// (job_id -> jobs.project_id), so both ownership paths are checked.
 	query := `SELECT id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 					 last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-					 event_trigger_id, subscription_id, payload, webhook_secret, COALESCE(project_id, '')
+					 event_trigger_id, subscription_id, payload, webhook_secret, project_id
 			  FROM webhook_deliveries
 			  WHERE id = $1
 			    AND (project_id = $2 OR job_id IN (SELECT id FROM jobs WHERE project_id = $2))`
@@ -346,7 +346,7 @@ func (q *Queries) RetryWebhookDelivery(ctx context.Context, id string) (*domain.
 		WHERE id = $2 AND status IN ('failed', 'dead')
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 			last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-			event_trigger_id, subscription_id, payload, webhook_secret, COALESCE(project_id, '')`
+			event_trigger_id, subscription_id, payload, webhook_secret, project_id`
 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, now, id))
 	if err != nil {
@@ -365,7 +365,7 @@ func (q *Queries) ListWebhookDeliveries(ctx context.Context, projectID, status s
 
 	baseQuery := `SELECT wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 					 wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
-					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, COALESCE(wd.project_id, '')
+					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id
 				  FROM webhook_deliveries wd
 				  LEFT JOIN jobs j ON wd.job_id = j.id
 				  WHERE (j.project_id = $1 OR wd.project_id = $1)`
@@ -410,10 +410,10 @@ func (q *Queries) ListPendingWebhookRetries(ctx context.Context) ([]domain.Webho
 
 	query := `SELECT wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 					 wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
-					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, COALESCE(wd.project_id, ''),
-					 COALESCE(wd.project_id, ''), COALESCE(p.org_id, '')
+					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id,
+					 wd.project_id AS scope_project_id, COALESCE(p.org_id, '')
 			  FROM webhook_deliveries wd
-			  LEFT JOIN projects p ON p.id = wd.project_id AND wd.project_id != '__orphaned__'
+			  LEFT JOIN projects p ON p.id = wd.project_id
 			  WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL AND wd.next_retry_at <= NOW()
 			    AND (wd.claim_token IS NULL OR wd.lease_expires_at IS NULL OR wd.lease_expires_at <= NOW())
 			  ORDER BY wd.next_retry_at ASC
@@ -442,7 +442,7 @@ func (q *Queries) ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain
 
 	query := `SELECT id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 					 last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-					 event_trigger_id, subscription_id, payload, webhook_secret, COALESCE(project_id, '')
+					 event_trigger_id, subscription_id, payload, webhook_secret, project_id
 			  FROM webhook_deliveries
 			  WHERE status = 'pending'
 			    AND next_retry_at IS NOT NULL
@@ -673,7 +673,7 @@ func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id strin
 		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 		          last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-		          event_trigger_id, subscription_id, payload, webhook_secret, COALESCE(project_id, '')`
+		          event_trigger_id, subscription_id, payload, webhook_secret, project_id`
 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, newID, id, projectID))
 	if err != nil {
