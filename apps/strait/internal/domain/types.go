@@ -459,20 +459,23 @@ type JobRun struct {
 	// ends timed_out. Nil means the run has none.
 	DeadlineAt *time.Time `json:"deadline_at,omitempty"`
 	// RunTimeoutSecsOverride sets the run timeout of a new run in place of the job's value.
-	RunTimeoutSecsOverride int             `json:"run_timeout_secs_override,omitempty"`
-	TimeoutSecsOverride    int             `json:"timeout_secs_override,omitempty"`
-	RetryBackoff           string          `json:"retry_backoff,omitempty"`
-	RetryInitialDelaySecs  int             `json:"retry_initial_delay_secs,omitempty"`
-	RetryMaxDelaySecs      int             `json:"retry_max_delay_secs,omitempty"`
-	ExecutionTrace         *ExecutionTrace `json:"execution_trace,omitempty"`
-	DebugMode              bool            `json:"debug_mode"`
-	ContinuationOf         string          `json:"continuation_of,omitempty"`
-	LineageDepth           int             `json:"lineage_depth"`
-	CreatedBy              string          `json:"created_by,omitempty"`
-	BatchID                string          `json:"batch_id,omitempty"`
-	ConcurrencyKey         string          `json:"concurrency_key,omitempty"`
-	ExecutionMode          ExecutionMode   `json:"execution_mode,omitempty"`
-	QueueName              string          `json:"queue_name,omitempty"`
+	RunTimeoutSecsOverride int `json:"run_timeout_secs_override,omitempty"`
+	// TimeoutSecsOverride is the attempt timeout a workflow step gives the run in place of
+	// the job's. It is not stored: the executor reads the step and sets it on the run it
+	// dispatches.
+	TimeoutSecsOverride   int             `json:"timeout_secs_override,omitempty"`
+	RetryBackoff          string          `json:"retry_backoff,omitempty"`
+	RetryInitialDelaySecs int             `json:"retry_initial_delay_secs,omitempty"`
+	RetryMaxDelaySecs     int             `json:"retry_max_delay_secs,omitempty"`
+	ExecutionTrace        *ExecutionTrace `json:"execution_trace,omitempty"`
+	DebugMode             bool            `json:"debug_mode"`
+	ContinuationOf        string          `json:"continuation_of,omitempty"`
+	LineageDepth          int             `json:"lineage_depth"`
+	CreatedBy             string          `json:"created_by,omitempty"`
+	BatchID               string          `json:"batch_id,omitempty"`
+	ConcurrencyKey        string          `json:"concurrency_key,omitempty"`
+	ExecutionMode         ExecutionMode   `json:"execution_mode,omitempty"`
+	QueueName             string          `json:"queue_name,omitempty"`
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
 	// ReplayOfRunID is set on a replay and names the run it was made from.

@@ -1170,15 +1170,19 @@ func TestBuildAssignmentRunTokenExpiry(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		runTimeoutIn, startDeadlineIn time.Duration
+		stepTimeoutSecs               int
 		want                          time.Duration
 	}{
-		"ACC-Q10 the run timeout plus a margin":   {runTimeoutIn: 24 * time.Hour, want: 24*time.Hour + time.Minute},
-		"ACC-Q10 the job timeout without one":     {want: jobTimeout + time.Minute},
-		"ACC-Q10 a near start deadline is not it": {startDeadlineIn: time.Second, want: jobTimeout + time.Minute},
+		"ACC-Q10 the run timeout plus a margin":          {runTimeoutIn: 24 * time.Hour, want: 24*time.Hour + time.Minute},
+		"ACC-Q10 the job timeout without one":            {want: jobTimeout + time.Minute},
+		"ACC-Q10 a near start deadline is not it":        {startDeadlineIn: time.Second, want: jobTimeout + time.Minute},
+		"ACC-Q10 a step timeout longer than the job's":   {stepTimeoutSecs: 120, want: 3 * time.Minute},
+		"ACC-Q10 a shorter step keeps the job's":         {stepTimeoutSecs: 10, want: jobTimeout + time.Minute},
+		"ACC-Q10 a run timeout still bounds a long step": {stepTimeoutSecs: 120, runTimeoutIn: 45 * time.Second, want: 105 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var run domain.JobRun
+			run := domain.JobRun{TimeoutSecsOverride: tc.stepTimeoutSecs}
 			if tc.runTimeoutIn > 0 {
 				run.DeadlineAt = new(time.Now().Add(tc.runTimeoutIn))
 			}

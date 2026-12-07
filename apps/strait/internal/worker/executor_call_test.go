@@ -1,9 +1,13 @@
 package worker
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 
@@ -47,6 +51,94 @@ func TestHTTPCallRunTokenExpiry(t *testing.T) {
 			call, ok := metered.next.(*dispatch.HTTPTarget)
 			require.True(t, ok)
 			assert.WithinDuration(t, time.Now().Add(tc.want), call.RunTokenExpiresAt, 2*time.Second)
+		})
+	}
+}
+
+// handedRunDispatcher keeps the run the executor hands to the worker plane, which is what
+// the worker's run token is minted from.
+type handedRunDispatcher struct {
+	fakeWorkerDispatcher
+	run domain.JobRun
+}
+
+func (d *handedRunDispatcher) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (any, error) {
+	d.run = *run
+	return d.fakeWorkerDispatcher.WorkerDispatch(ctx, run, job)
+}
+
+// TestWorkflowStepRunTokenExpiry pins that a step allowed to run longer than its job is
+// handed a token that lasts as long, on both dispatch paths.
+func TestWorkflowStepRunTokenExpiry(t *testing.T) {
+	t.Parallel()
+
+	const jobTimeoutSecs = 30
+
+	cases := map[string]struct {
+		stepTimeoutSecs int
+		runTimeoutIn    time.Duration
+		want            time.Duration
+	}{
+		"ACC-Q10 a step timeout longer than the job's":   {stepTimeoutSecs: 120, want: 3 * time.Minute},
+		"ACC-Q10 a shorter step keeps the job's":         {stepTimeoutSecs: 10, want: 90 * time.Second},
+		"ACC-Q10 a step without a timeout":               {want: 90 * time.Second},
+		"ACC-Q10 a run timeout still bounds a long step": {stepTimeoutSecs: 120, runTimeoutIn: 45 * time.Second, want: 105 * time.Second},
+	}
+	stepStore := func(stepTimeoutSecs int, job *domain.Job) *mockExecutorStore {
+		return &mockExecutorStore{
+			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
+			getWorkflowStepRunFn: func(context.Context, string) (*domain.WorkflowStepRun, error) {
+				return &domain.WorkflowStepRun{ID: "wsr", WorkflowRunID: "wr", StepRef: "a"}, nil
+			},
+			getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
+				return &domain.WorkflowRun{ID: "wr", WorkflowID: "wf", WorkflowVersion: 1}, nil
+			},
+			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+				return []domain.WorkflowStep{{StepRef: "a", TimeoutSecsOverride: stepTimeoutSecs}}, nil
+			},
+		}
+	}
+	stepRun := func(runTimeoutIn time.Duration) *domain.JobRun {
+		run := testRun(1)
+		run.WorkflowStepRunID = "wsr"
+		if runTimeoutIn > 0 {
+			run.DeadlineAt = new(time.Now().Add(runTimeoutIn))
+		}
+		return run
+	}
+
+	for name, tc := range cases {
+		t.Run("http "+name, func(t *testing.T) {
+			t.Parallel()
+			var token string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				token = r.Header.Get(dispatch.HeaderRunToken)
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(server.Close)
+			job := testJob(server.URL, 1, jobTimeoutSecs)
+			exec := newTestExecutor(t, stepStore(tc.stepTimeoutSecs, job), &mockExecQueue{}, time.Hour, server.Client())
+
+			exec.execute(context.Background(), stepRun(tc.runTimeoutIn))
+
+			claims, err := straitcrypto.ParseRunToken(testRunTokenKey, token, time.Now)
+			require.NoError(t, err)
+			assert.WithinDuration(t, time.Now().Add(tc.want), claims.ExpiresAt.Time, 2*time.Second)
+		})
+
+		t.Run("worker "+name, func(t *testing.T) {
+			t.Parallel()
+			job := testJob("https://example.com", 1, jobTimeoutSecs)
+			job.ExecutionMode = domain.ExecutionModeWorker
+			exec := newTestExecutor(t, stepStore(tc.stepTimeoutSecs, job), &mockExecQueue{}, time.Hour, http.DefaultClient)
+			workers := &handedRunDispatcher{}
+			exec.workerDispatcher = workers
+
+			exec.execute(context.Background(), stepRun(tc.runTimeoutIn))
+
+			require.Equal(t, int32(1), workers.calls.Load())
+			expiry := domain.RunTokenExpiry(&workers.run, job.TimeoutSecs, time.Now())
+			assert.WithinDuration(t, time.Now().Add(tc.want), expiry, 2*time.Second)
 		})
 	}
 }

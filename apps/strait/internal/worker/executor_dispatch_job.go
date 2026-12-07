@@ -107,5 +107,9 @@ func (e *Executor) resolveDispatchJobAndPolicy(ctx context.Context, run *domain.
 		e.handleSystemFailureWithJob(ctx, run, job, "resolve execution policy")
 		return nil, executionPolicy{}, false
 	}
+	// Both dispatch paths mint the run token from the run.
+	if policy.timeoutSecs != job.TimeoutSecs {
+		run.TimeoutSecsOverride = policy.timeoutSecs
+	}
 	return job, policy, true
 }
