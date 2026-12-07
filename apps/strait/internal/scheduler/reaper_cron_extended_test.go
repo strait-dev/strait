@@ -61,17 +61,9 @@ func TestReaper_ReapExpiredEventTriggers_MultipleExpired(t *testing.T) {
 				{ID: "et-2", SourceType: "job_run", JobRunID: "jr-2", Status: "waiting"},
 			}, nil
 		},
-		getRunFn: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
-		},
-		updateEventTriggerStatusFn: func(_ context.Context, _ string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
-			if status == "timed_out" {
-				updateCalls.Add(1)
-			}
-			return nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
-			return nil
+		timeOutEventWaitFn: func(context.Context, string, string) (bool, error) {
+			updateCalls.Add(1)
+			return true, nil
 		},
 	}
 

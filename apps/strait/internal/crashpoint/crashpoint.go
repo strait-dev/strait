@@ -81,6 +81,13 @@ const (
 	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
 )
 
+// Kill points on the scheduler's passes.
+const (
+	// StoreBeforeWaitedRunTimeout fires after an expired event wait is marked timed
+	// out and before the run it holds is ended.
+	StoreBeforeWaitedRunTimeout Point = "store.before_waited_run_timeout"
+)
+
 // Names returns every kill point, in run path order.
 func Names() []Point {
 	return []Point{
@@ -99,5 +106,6 @@ func Names() []Point {
 		WorkerAfterCompletionBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
+		StoreBeforeWaitedRunTimeout,
 	}
 }

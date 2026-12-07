@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/dbscan"
 	"strait/internal/domain"
 
@@ -775,6 +776,51 @@ func (q *Queries) lockRun(ctx context.Context, runID string) (domain.RunStateNam
 		return "", false, fmt.Errorf("lock run: %w", err)
 	}
 	return state, true, nil
+}
+
+// TimeOutEventWait marks an expired event wait of a job run timed out and ends the run it holds, in
+// one transaction under the run's row lock: a crash leaves both for the next pass, never a run
+// waiting on a closed wait. Only a run the wait still holds is ended, waiting or paused. It reports
+// false when the wait had already closed.
+func (q *Queries) TimeOutEventWait(ctx context.Context, triggerID, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.TimeOutEventWait")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); !ok {
+		return false, fmt.Errorf("time out event wait requires transaction support: %w", ErrTransactionUnsupported)
+	}
+	var closed bool
+	err := q.withTx(ctx, func(txQ *Queries) error {
+		closed = false
+		state, found, err := txQ.lockRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		err = txQ.UpdateEventTriggerStatusFrom(ctx, triggerID, domain.EventTriggerStatusWaiting,
+			domain.EventTriggerStatusTimedOut, nil, nil, "event trigger timed out")
+		if errors.Is(err, ErrEventTriggerConflict) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("mark event trigger timed out: %w", err)
+		}
+		closed = true
+		if !found || (state != domain.RunStateWaiting && state != domain.RunStatePaused) {
+			return nil
+		}
+		crashpoint.Hit(crashpoint.StoreBeforeWaitedRunTimeout)
+		if err := txQ.UpdateRunStatus(ctx, runID, state, domain.RunStateTimedOut, map[string]any{
+			"finished_at": time.Now(),
+			"error":       "event trigger timed out",
+		}); err != nil {
+			return fmt.Errorf("time out waiting run: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return closed, nil
 }
 
 // ResumeFromReceivedWait queues the run of a received event wait that never resumed it, and

@@ -978,11 +978,11 @@ func TestReapExpiredEventTriggers_WorkflowStep_TimesOut(t *testing.T) {
 	require.True(t, workflowFailed)
 }
 
+// A job run's wait and its run are timed out by one store call.
 func TestReapExpiredEventTriggers_JobRun_TimesOut(t *testing.T) {
 	t.Parallel()
 
-	var triggerTimedOut, runTimedOut bool
-
+	var timedOut []string
 	ms := &mockReaperStore{
 		listExpiredEventTriggersFn: func(_ context.Context) ([]domain.EventTrigger, error) {
 			return []domain.EventTrigger{
@@ -995,90 +995,15 @@ func TestReapExpiredEventTriggers_JobRun_TimesOut(t *testing.T) {
 				},
 			}, nil
 		},
-		updateEventTriggerStatusFn: func(_ context.Context, id string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
-			if id == "evt-2" && status == domain.EventTriggerStatusTimedOut {
-				triggerTimedOut = true
-			}
-			return nil
-		},
-		getRunFn: func(_ context.Context, id string) (*domain.JobRun, error) {
-			if id == "run-1" {
-				return &domain.JobRun{ID: "run-1", Status: domain.RunStateWaiting}, nil
-			}
-			return nil, nil
-		},
-		updateRunStatusFn: func(_ context.Context, id string, _, to domain.RunStateName, _ map[string]any) error {
-			if id == "run-1" && to == domain.RunStateTimedOut {
-				runTimedOut = true
-			}
-			return nil
+		timeOutEventWaitFn: func(_ context.Context, triggerID, runID string) (bool, error) {
+			timedOut = append(timedOut, triggerID+" "+runID)
+			return true, nil
 		},
 	}
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapExpiredEventTriggers(context.Background())
-	require.True(t, triggerTimedOut)
-	require.True(t, runTimedOut)
-}
-
-func TestReapExpiredEventTriggers_NoExpired(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockReaperStore{
-		listExpiredEventTriggersFn: func(_ context.Context) ([]domain.EventTrigger, error) {
-			return nil, nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapExpiredEventTriggers(context.Background())
-}
-
-func TestReapExpiredEventTriggers_StoreError(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockReaperStore{
-		listExpiredEventTriggersFn: func(_ context.Context) ([]domain.EventTrigger, error) {
-			return nil, errors.New("db down")
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapExpiredEventTriggers(context.Background())
-}
-
-func TestReapExpiredEventTriggers_JobRunAlreadyTerminal(t *testing.T) {
-	t.Parallel()
-
-	var updateRunCalled bool
-
-	ms := &mockReaperStore{
-		listExpiredEventTriggersFn: func(_ context.Context) ([]domain.EventTrigger, error) {
-			return []domain.EventTrigger{
-				{
-					ID:         "evt-3",
-					EventKey:   "payment:order-1",
-					SourceType: "job_run",
-					JobRunID:   "run-1",
-					Status:     domain.EventTriggerStatusWaiting,
-				},
-			}, nil
-		},
-		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			return nil
-		},
-		getRunFn: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}, nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
-			updateRunCalled = true
-			return nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapExpiredEventTriggers(context.Background())
-	require.False(t, updateRunCalled)
+	require.Equal(t, []string{"evt-2 run-1"}, timedOut)
 }
 
 func TestReapExpiredEventTriggers_SleepCompletesStep(t *testing.T) {

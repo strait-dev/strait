@@ -78,8 +78,10 @@ reports its end closes only the wait opened for it, and queues the parent when n
 (`store.ReceiveSpawnWait`); a child nobody awaits changes nothing. A sent event marks its wait and
 queues the run in one transaction. As a backstop, the reaper queues a waiting run whose event
 arrived but never resumed it, only while the run is still on the start that opened that wait
-(`store.ResumeFromReceivedWait`). Every transaction that writes both a run and one of its waits
-locks the run's row first. A move that changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
+(`store.ResumeFromReceivedWait`). An event wait that expires is marked `timed_out` in the
+transaction that ends the run it holds (`store.TimeOutEventWait`), so a crash leaves both for the
+next pass. Every transaction that writes both a run and one of its waits locks the run's row
+first. A move that changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
 `timeline_truncated` event follows them and later ones are only counted.
 
 Many runs can move in one statement (`store.MoveRuns`). Each keeps its own conditions, so a run

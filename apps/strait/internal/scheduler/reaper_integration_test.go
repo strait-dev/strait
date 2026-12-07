@@ -123,6 +123,10 @@ func (baseReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time
 	return 0, nil
 }
 
+func (baseReaperStore) TimeOutEventWait(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+
 func (baseReaperStore) ResumeFromReceivedWait(_ context.Context, _, _ string) (bool, error) {
 	return false, nil
 }

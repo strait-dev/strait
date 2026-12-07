@@ -41,6 +41,7 @@ type mockReaperStore struct {
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	resumeFromReceivedWaitFn                  func(ctx context.Context, triggerID, runID string) (bool, error)
+	timeOutEventWaitFn                        func(ctx context.Context, triggerID, runID string) (bool, error)
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
 	listExpiredEventTriggersFn                func(ctx context.Context) ([]domain.EventTrigger, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -263,6 +264,13 @@ func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope,
 		}
 	}
 	return jobs, nil
+}
+
+func (m *mockReaperStore) TimeOutEventWait(ctx context.Context, triggerID, runID string) (bool, error) {
+	if m.timeOutEventWaitFn != nil {
+		return m.timeOutEventWaitFn(ctx, triggerID, runID)
+	}
+	return true, nil
 }
 
 func (m *mockReaperStore) ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error) {

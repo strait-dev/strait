@@ -235,18 +235,6 @@ func (s resumeAfterList) ListExpiredEventTriggers(ctx context.Context) ([]domain
 	return triggers, err
 }
 
-// resumeBeforeRead resumes a run after the reaper has marked its wait and before it reads
-// the run to time it out.
-type resumeBeforeRead struct {
-	*store.Queries
-	resume func()
-}
-
-func (s resumeBeforeRead) GetRun(ctx context.Context, id string) (*domain.JobRun, error) {
-	s.resume()
-	return s.Queries.GetRun(ctx, id)
-}
-
 // TestIntegration_SDKSpawnAwaitedResume pins that the wait of an awaited spawn ends with the
 // wait: a parent that is queued again is never timed out by it.
 func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
@@ -300,7 +288,7 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		assert.Equal(t, []string{domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
 	})
 
-	t.Run("SDK-092 a resume after the reaper marked the wait keeps the parent", func(t *testing.T) {
+	t.Run("SDK-092 an event for another child that arrives after the list wins", func(t *testing.T) {
 		parent := f.newParent(t)
 		_, first := f.mustSpawn(t, parent.ID)
 		_, second := f.mustSpawn(t, parent.ID)
@@ -309,16 +297,11 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		require.NoError(t, err)
 		other, err := f.q.GetEventTriggerByEventKeyForProject(ctx, second, f.job.ProjectID)
 		require.NoError(t, err)
-		var once bool
 
-		reapOnce(resumeBeforeRead{Queries: f.q, resume: func() {
-			if !once {
-				once = true
-				require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, other.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
-			}
+		reapOnce(resumeAfterList{Queries: f.q, resume: func() {
+			require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, other.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
 		}})
 
-		assert.True(t, once)
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
 	})
 
@@ -326,17 +309,49 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		parent := f.newParent(t)
 		childID, _ := f.mustSpawn(t, parent.ID)
 		f.expireWaits(t, parent.ID)
-		var once bool
 
-		reapOnce(resumeBeforeRead{Queries: f.q, resume: func() {
-			if !once {
-				once = true
-				f.completeChild(t, childID)
-			}
-		}})
+		reapOnce(f.q)
+		f.completeChild(t, childID)
 
-		assert.True(t, once)
 		assert.Equal(t, domain.RunStateTimedOut, f.read(t, parent.ID).Parent)
+	})
+
+	t.Run("SDK-092 an expired wait does not end a run that was queued again", func(t *testing.T) {
+		parent := f.newParent(t)
+		f.mustWaitForEvent(t, parent.ID)
+		require.NoError(t, f.q.UpdateRunStatus(ctx, parent.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
+		f.expireWaits(t, parent.ID)
+
+		reapOnce(f.q)
+
+		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
+		assert.Equal(t, []string{domain.EventTriggerStatusTimedOut}, f.triggerStatuses(t, parent.ID))
+	})
+
+	// A wait marked on its own would leave the run waiting on something no pass lists again.
+	t.Run("SDK-092 a timeout that cannot end the run leaves its wait open", func(t *testing.T) {
+		parent := f.newParent(t)
+		f.mustWaitForEvent(t, parent.ID)
+		f.expireWaits(t, parent.ID)
+		_, err := f.db.Pool.Exec(ctx, `
+			CREATE FUNCTION refuse_timeout() RETURNS trigger LANGUAGE plpgsql AS
+			$$ BEGIN RAISE EXCEPTION 'timeout refused'; END $$;
+			CREATE TRIGGER refuse_timeout BEFORE UPDATE ON runs
+			FOR EACH ROW WHEN (NEW.state = 'timed_out') EXECUTE FUNCTION refuse_timeout()`)
+		require.NoError(t, err)
+		drop := func() {
+			_, err := f.db.Pool.Exec(ctx, `DROP TRIGGER IF EXISTS refuse_timeout ON runs; DROP FUNCTION IF EXISTS refuse_timeout()`)
+			require.NoError(t, err)
+		}
+		t.Cleanup(drop)
+
+		reapOnce(f.q)
+		assert.Equal(t, awaitedWrites{Parent: domain.RunStateWaiting, Waiting: 1, Total: 1}, f.read(t, parent.ID))
+		drop()
+		reapOnce(f.q)
+
+		assert.Equal(t, domain.RunStateTimedOut, f.read(t, parent.ID).Parent)
+		assert.Equal(t, []string{domain.EventTriggerStatusTimedOut}, f.triggerStatuses(t, parent.ID))
 	})
 }
 

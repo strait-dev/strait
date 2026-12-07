@@ -52,6 +52,7 @@ type ReaperStore interface {
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
 	ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error)
+	TimeOutEventWait(ctx context.Context, triggerID, runID string) (bool, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -843,14 +844,12 @@ func (r *Reaper) reapExpiredEventTriggers(ctx context.Context) {
 			continue
 		}
 
-		// The wait may have closed since the list: the event arrived, or its run moved on.
-		err := r.store.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting,
-			domain.EventTriggerStatusTimedOut, nil, nil, "event trigger timed out")
-		if errors.Is(err, store.ErrEventTriggerConflict) {
+		timedOut, err := r.timeOutWait(ctx, trigger)
+		if err != nil {
+			slog.Error("failed to time out event trigger", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
 			continue
 		}
-		if err != nil {
-			slog.Error("failed to mark event trigger timed out", "trigger_id", trigger.ID, "error", err)
+		if !timedOut {
 			continue
 		}
 
@@ -909,32 +908,23 @@ func (r *Reaper) reapExpiredEventTriggers(ctx context.Context) {
 					}
 				}
 			}
-
-		case domain.EventSourceJobRun:
-			if trigger.JobRunID != "" {
-				r.timeOutWaitingRun(ctx, trigger, now)
-			}
 		}
 	}
 }
 
-// timeOutWaitingRun ends the run whose awaited event did not arrive. Only a run still held by
-// the wait is ended, waiting or paused: one that was queued or claimed again has moved on.
-func (r *Reaper) timeOutWaitingRun(ctx context.Context, trigger domain.EventTrigger, now time.Time) {
-	run, err := r.store.GetRun(ctx, trigger.JobRunID)
-	if err != nil {
-		slog.Error("failed to get job run for event trigger timeout", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
-		return
+// timeOutWait closes an expired wait and reports whether this pass closed it: it may have closed
+// since the list, when its event arrived or its run moved on. The wait of a job run closes in the
+// transaction that ends the run.
+func (r *Reaper) timeOutWait(ctx context.Context, trigger domain.EventTrigger) (bool, error) {
+	if trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != "" {
+		return r.store.TimeOutEventWait(ctx, trigger.ID, trigger.JobRunID)
 	}
-	if run == nil || (run.Status != domain.RunStateWaiting && run.Status != domain.RunStatePaused) {
-		return
+	err := r.store.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting,
+		domain.EventTriggerStatusTimedOut, nil, nil, "event trigger timed out")
+	if errors.Is(err, store.ErrEventTriggerConflict) {
+		return false, nil
 	}
-	if err := r.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateTimedOut, map[string]any{
-		"finished_at": now,
-		"error":       "event trigger timed out",
-	}); err != nil {
-		slog.Error("failed to timeout job run for event trigger", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
-	}
+	return err == nil, err
 }
 
 // reapInconsistentEventTriggers finds triggers marked 'received' whose associated

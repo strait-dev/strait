@@ -620,6 +620,10 @@ func TestScheduler_Start_LoadJobsError_Wrapped(t *testing.T) {
 	assert.ErrorIs(t, err, storeErr)
 }
 
+func (m *mockSchedulerStore) TimeOutEventWait(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockSchedulerStore) ResumeFromReceivedWait(context.Context, string, string) (bool, error) {
 	return false, nil
 }
