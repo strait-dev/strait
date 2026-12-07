@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -24,6 +27,8 @@ type eventEnvFixture struct {
 	store *APIStoreMock
 	// failJob makes the queue refuse this job's run.
 	failJob string
+	// signature, when set, is sent to a source that requires it.
+	signature string
 
 	mu        sync.Mutex
 	jobs      []string
@@ -110,14 +115,25 @@ func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.Respon
 		return &domain.WorkflowRun{ID: "run-" + workflowID}, nil
 	}}
 	srv := newTestServerWithWorkflowEngine(t, f.store, queue, engine)
+	srv.encryptor = &mockEncryptor{}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/events/dispatch",
 		strings.NewReader(`{"source":"deploys","project_id":"proj-1","payload":{"type":"deploy"},"dedupe_key":"deploy-1","event_key":"approval:1"}`))
 	req.Header.Set("Authorization", "Bearer "+rawKey)
+	if f.signature != "" {
+		req.Header.Set("X-Event-Signature", f.signature)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	return w
+}
+
+// deliverAs sends the event again as the holder of key.
+func (f *eventEnvFixture) deliverAs(t *testing.T, rawKey string, key *domain.APIKey) *httptest.ResponseRecorder {
+	t.Helper()
+	f.store.GetAPIKeyByHashFunc = func(context.Context, string) (*domain.APIKey, error) { return key, nil }
+	return f.dispatch(t, rawKey)
 }
 
 // refusedTargets returns what the dispatch audit event records as refused.
@@ -232,6 +248,77 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		assert.Contains(t, second.Body.String(), "job-staging")
 		assert.Contains(t, second.Body.String(), "wf-staging")
 		assert.NotContains(t, second.Body.String(), "-prod")
+	})
+
+	t.Run("TRIG-084 a redelivery outside a wait's environment leaves its failed wake to a key that may send it", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
+		var wakeErr error
+		woken := 0
+		f.store.UpdateEventTriggerStatusFromFunc = func(context.Context, string, string, string, json.RawMessage, *time.Time, string) error {
+			if wakeErr != nil {
+				return wakeErr
+			}
+			woken++
+			return nil
+		}
+		wakeErr = errors.New("database unavailable")
+		require.Equal(t, http.StatusServiceUnavailable, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
+		wakeErr = nil
+
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "env-staging")).Code)
+		require.Zero(t, woken)
+
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
+		assert.Equal(t, 1, woken)
+	})
+
+	t.Run("TRIG-084 a redelivery by a key that may not trigger jobs leaves a failed job to one that may", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
+		f.failJob = "job-prod"
+		require.Equal(t, http.StatusServiceUnavailable, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
+		f.failJob, f.jobs = "", nil
+		workflowsOnly := eventEnvKey(rawKey, "")
+		workflowsOnly.Scopes = []string{domain.ScopeWorkflowsTrigger}
+
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, workflowsOnly).Code)
+		require.Empty(t, f.jobs)
+
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
+		assert.Equal(t, []string{"job-prod"}, f.jobs)
+	})
+
+	t.Run("TRIG-084 a refused redelivery of a signed event keeps its replay claim", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
+		const secret = "environment-replay-secret"
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(`{"type":"deploy"}`))
+		f.signature = "sha256=" + hex.EncodeToString(mac.Sum(nil))
+		f.store.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
+			return &domain.EventSource{
+				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
+				SignatureHeader: "X-Event-Signature", SignatureAlgorithm: "hmac-sha256",
+				SignatureSecretEnc: []byte("encrypted:" + secret),
+			}, nil
+		}
+		f.store.TryAcquireIdempotencyKeyFunc = func(context.Context, store.ProjectScope, string, time.Duration) (string, int, http.Header, []byte, error) {
+			return store.IdempotencyAcquired, 0, nil, nil, nil
+		}
+		released := 0
+		f.store.DeleteIdempotencyKeyFunc = func(context.Context, store.ProjectScope, string) (int64, error) {
+			released++
+			return 1, nil
+		}
+		f.failJob = "job-prod"
+		require.Equal(t, http.StatusServiceUnavailable, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
+		require.Equal(t, 1, released)
+		f.failJob = ""
+
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "env-staging")).Code)
+
+		assert.Equal(t, 1, released)
 	})
 
 	t.Run("a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {
