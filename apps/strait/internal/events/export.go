@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -22,10 +23,15 @@ const (
 // leads. It runs apart from publication, so a slow store delays nothing else.
 func (r *Relay) export(ctx context.Context) {
 	for sleep(ctx, r.cfg.PollInterval) {
-		for r.leader.Load() && ctx.Err() == nil {
-			scanned, err := r.exportPass(ctx)
+		for ctx.Err() == nil {
+			fence := r.fence.Load()
+			if fence == 0 {
+				break
+			}
+			scanned, err := r.exportPass(ctx, fence)
 			if err != nil {
-				if ctx.Err() == nil {
+				// A replaced relay is not a failing store.
+				if ctx.Err() == nil && !errors.Is(err, errFenced) {
 					recordSinkError(ctx, sinkAnalytics)
 					r.cfg.Logger.Warn("export outbox events", "error", err)
 				}
@@ -38,13 +44,17 @@ func (r *Relay) export(ctx context.Context) {
 	}
 }
 
-// ExportPending exports one batch of published events. With no analytics store
-// it does nothing.
+// ExportPending takes over from any running relay and exports one batch of
+// published events. With no analytics store it does nothing.
 func (r *Relay) ExportPending(ctx context.Context) error {
 	if r.cfg.Analytics == nil {
 		return nil
 	}
-	_, err := r.exportPass(ctx)
+	fence, err := r.takeFence(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = r.exportPass(ctx, fence)
 	return err
 }
 
@@ -53,13 +63,20 @@ type pendingExport struct {
 	record any
 }
 
-func (r *Relay) exportPass(ctx context.Context) (int, error) {
+// exportPass reads a batch, inserts its rows, and marks it. The fence is held
+// while reading, so a replaced relay inserts nothing, and again while marking, so
+// one replaced during the insert marks nothing and its successor exports the
+// batch.
+func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 	var (
 		ids     []string
 		pending []pendingExport
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		if err := tx.ClearProjectContext(ctx); err != nil {
+			return err
+		}
+		if err := holdFence(ctx, tx, fence); err != nil {
 			return err
 		}
 		batch, err := tx.ListUnexportedOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
@@ -98,6 +115,9 @@ func (r *Relay) exportPass(ctx context.Context) (int, error) {
 	}
 	err = r.cfg.Store.InTx(ctx, func(tx Store) error {
 		if err := tx.ClearProjectContext(ctx); err != nil {
+			return err
+		}
+		if err := holdFence(ctx, tx, fence); err != nil {
 			return err
 		}
 		for _, event := range refused {

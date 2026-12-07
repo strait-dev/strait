@@ -68,8 +68,9 @@ type Config struct {
 // and consumers drop repeats by event id. The relay only writes rows and
 // publishes to Redis and ClickHouse; it never calls a customer endpoint.
 type Relay struct {
-	cfg    Config
-	leader atomic.Bool
+	cfg Config
+	// fence is the one this node leads with, and 0 while it does not lead.
+	fence atomic.Int64
 }
 
 // NewRelay returns a relay with defaults for the unset limits.
@@ -107,7 +108,7 @@ func (r *Relay) Run(ctx context.Context) error {
 		if err := r.session(ctx); err != nil && ctx.Err() == nil {
 			r.cfg.Logger.Warn("outbox relay session ended, reconnecting", "error", err)
 		}
-		r.leader.Store(false)
+		r.fence.Store(0)
 		sleep(ctx, r.cfg.PollInterval)
 	}
 	wg.Wait()
@@ -151,7 +152,7 @@ func (r *Relay) session(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("take outbox relay fence: %w", err)
 	}
-	r.leader.Store(true)
+	r.fence.Store(fence)
 	r.cfg.Logger.Info("outbox relay is the leader", "fence", fence)
 
 	var maintained time.Time
@@ -196,6 +197,19 @@ func (r *Relay) takeFence(ctx context.Context) (int64, error) {
 	return fence, nil
 }
 
+// holdFence refuses the transaction of a relay that has been replaced, and keeps
+// any other relay from taking over until it ends.
+func holdFence(ctx context.Context, tx Store, fence int64) error {
+	held, err := tx.HoldOutboxFence(ctx, relayScope, fence)
+	if err != nil {
+		return err
+	}
+	if !held {
+		return errFenced
+	}
+	return nil
+}
+
 // drain runs passes while they come back full. between, when set, runs before
 // each further pass, so a long backlog does not leave the leader's session quiet.
 func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error) error {
@@ -230,12 +244,8 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 		if err := tx.ClearProjectContext(ctx); err != nil {
 			return err
 		}
-		held, err := tx.HoldOutboxFence(ctx, relayScope, fence)
-		if err != nil {
+		if err := holdFence(ctx, tx, fence); err != nil {
 			return err
-		}
-		if !held {
-			return errFenced
 		}
 		batch, err := tx.ListPendingOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
 		if err != nil || len(batch) == 0 {

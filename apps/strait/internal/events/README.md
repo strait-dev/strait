@@ -22,8 +22,8 @@ before any is written.
 Typed errors: `ErrNoTransaction`, `ErrPayloadTooLarge`, `ErrInvalidEvent`, `ErrForeignProject`.
 
 `NewRelay(Config)` returns a `Relay`. `Run(ctx)` publishes until `ctx` ends. `Drain(ctx)` takes
-over from any running relay and publishes what is due, and `ExportPending(ctx)` exports one batch
-of analytics rows. `InvalidatedNamespaces()` lists which cache namespace each cache topic
+over from any running relay and publishes what is due, and `ExportPending(ctx)` takes over the same
+way and exports one batch of analytics rows. `InvalidatedNamespaces()` lists which cache namespace each cache topic
 invalidates.
 
 Exported interfaces:
@@ -89,7 +89,8 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation.
-6. A separate loop on the leader exports finished runs to ClickHouse.
+6. A separate loop on the leader exports finished runs to ClickHouse. It holds the fence while it
+   reads a batch and again while it marks it, so a replaced relay marks nothing.
 7. Hourly, the leader creates partitions 7 days ahead and drops those whose events were published
    more than 24 hours ago. A partition with a failed event is kept 14 days.
 
@@ -103,6 +104,8 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
   when it runs again.
 - The leader raises the fence through the listener session, never through the pool. A relay whose
   session is gone has lost the lock, and a raise made another way would fence off its successor.
+- The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
+  rows there, and the successor inserts the batch again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits

@@ -49,6 +49,8 @@ type relayMemory struct {
 
 	// fencesRaised counts the fences raised through the store's pool.
 	fencesRaised int
+	// replaced makes every fence stale, as another relay taking over does.
+	replaced bool
 
 	// batches is the size of every batch a pass read.
 	batches []int
@@ -83,7 +85,7 @@ func (m *relayMemory) AcquireOutboxFence(context.Context, store.SystemScope) (in
 }
 
 func (m *relayMemory) HoldOutboxFence(context.Context, store.SystemScope, int64) (bool, error) {
-	return true, nil
+	return !m.replaced, nil
 }
 
 // ListPendingOutboxEvents mirrors the query: unpublished, not failed, due, and
@@ -705,9 +707,14 @@ type relayAnalytics struct {
 	healthy bool
 	refuse  []string
 	rows    []clickhouse.RunAnalyticsRecord
+	// onInsert runs while an insert is in progress.
+	onInsert func()
 }
 
 func (a *relayAnalytics) Insert(_ context.Context, records []any) error {
+	if a.onInsert != nil {
+		a.onInsert()
+	}
 	if !a.healthy {
 		return errors.New("unreachable")
 	}
@@ -741,6 +748,26 @@ func TestRelayAnalyticsExport(t *testing.T) {
 		require.NoError(t, relay.Drain(context.Background()))
 		return memory, relay
 	}
+
+	t.Run("O2 EVT-047 a relay replaced during the insert marks nothing", func(t *testing.T) {
+		analytics := &relayAnalytics{healthy: true, refuse: []string{bad}}
+		memory, relay := setup(t, analytics)
+		analytics.onInsert = func() { memory.replaced = true }
+
+		require.ErrorIs(t, relay.ExportPending(context.Background()), errFenced)
+		assert.Empty(t, memory.exported)
+		assert.Empty(t, memory.dead)
+	})
+
+	t.Run("O2 EVT-047 a replaced relay inserts nothing", func(t *testing.T) {
+		analytics := &relayAnalytics{healthy: true}
+		memory, relay := setup(t, analytics)
+		memory.replaced = true
+
+		require.ErrorIs(t, relay.ExportPending(context.Background()), errFenced)
+		assert.Empty(t, analytics.rows)
+		assert.Empty(t, memory.exported)
+	})
 
 	t.Run("EVT-027 an unreachable store delays only the export", func(t *testing.T) {
 		memory, relay := setup(t, &relayAnalytics{})
@@ -846,7 +873,7 @@ func TestRelayTakesTheFenceThroughItsSession(t *testing.T) {
 
 	t.Run("O1 EVT-047 a leader whose session ended raises no fence", func(t *testing.T) {
 		t.Parallel()
-		memory := &relayMemory{}
+		memory := newRelayMemory()
 		session := relayEndedSession{err: errors.New("session ended")}
 		relay, _ := newTestRelay(t, memory, func(c *Config) {
 			c.Dial = func(context.Context) (Listener, error) { return session, nil }
