@@ -102,6 +102,8 @@ CREATE TABLE project_settings (
     max_key_lifetime_days integer DEFAULT 0 NOT NULL,
     audit_export_row_cap bigint DEFAULT 0 NOT NULL,
     retention_runs_days integer DEFAULT 30 NOT NULL,
+    -- NULL keeps dead-letter runs as long as every other finished run.
+    retention_dead_letter_days integer,
     retention_record_days integer DEFAULT 365 NOT NULL,
     retention_record_forever boolean DEFAULT false NOT NULL,
     min_schedule_interval_secs integer DEFAULT 60 NOT NULL,
@@ -110,6 +112,7 @@ CREATE TABLE project_settings (
     max_reported_cost_per_run_microusd bigint DEFAULT 10000000000 NOT NULL,
     CONSTRAINT project_settings_cache_version_nn CHECK ((cache_version IS NOT NULL)),
     CONSTRAINT project_settings_retention_runs_days_check CHECK ((retention_runs_days >= 1)),
+    CONSTRAINT project_settings_retention_dead_letter_days_check CHECK ((retention_dead_letter_days >= 1)),
     CONSTRAINT project_settings_retention_record_days_check CHECK ((retention_record_days >= 365)),
     CONSTRAINT project_settings_min_schedule_interval_check CHECK ((min_schedule_interval_secs >= 60)),
     CONSTRAINT project_settings_max_reported_cost_check CHECK ((max_reported_cost_per_run_microusd >= 1 AND max_reported_cost_per_run_microusd <= 1000000000000))
@@ -139,6 +142,8 @@ CREATE TABLE project_roles (
 );
 
 -- org_id is organizations.id. Callers name an organization by its external reference.
+-- purge_started_at is set by the first purge batch of a deleted project, after which the
+-- project cannot be revived.
 CREATE TABLE projects (
     id uuid DEFAULT uuidv7() NOT NULL,
     org_id uuid,
@@ -148,6 +153,7 @@ CREATE TABLE projects (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
     suspended_at timestamp with time zone,
+    purge_started_at timestamp with time zone,
     CONSTRAINT projects_id_not_nil CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid))
 );
 

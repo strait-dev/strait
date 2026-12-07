@@ -67,7 +67,8 @@ func (q *Queries) ensureOrganization(ctx context.Context, externalRef string) (s
 // than reading within one, so it takes no scope. On conflict (same ID), it
 // refreshes name and updated_at and clears any prior tombstone, but only when
 // the supplied org_id matches the existing row's (or is empty, meaning the
-// caller does not assert the org). It never changes org_id on conflict.
+// caller does not assert the org) and the purge has not started on it. It never
+// changes org_id on conflict.
 func (q *Queries) CreateProject(ctx context.Context, project *domain.Project) error {
 	orgID := ""
 	if project.OrgID != "" {
@@ -83,7 +84,8 @@ func (q *Queries) CreateProject(ctx context.Context, project *domain.Project) er
 			name       = EXCLUDED.name,
 			updated_at = NOW(),
 			deleted_at = NULL
-		WHERE projects.org_id = EXCLUDED.org_id OR EXCLUDED.org_id IS NULL
+		WHERE (projects.org_id = EXCLUDED.org_id OR EXCLUDED.org_id IS NULL)
+		  AND projects.purge_started_at IS NULL
 		RETURNING created_at, updated_at`,
 		project.ID, orgID, project.Name, project.Slug,
 	).Scan(&project.CreatedAt, &project.UpdatedAt)
@@ -220,6 +222,7 @@ func (q *Queries) claimProjectSlug(ctx context.Context, orgID, name, requested s
 		err = q.db.QueryRow(ctx, `
 			SELECT id::text FROM projects
 			WHERE org_id = $1 AND slug = $2 AND deleted_at > NOW() - make_interval(secs => $3)
+			  AND purge_started_at IS NULL
 			ORDER BY deleted_at DESC
 			LIMIT 1
 			FOR UPDATE`,

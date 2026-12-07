@@ -270,9 +270,14 @@ func (q *Queries) PurgeRevokedConnections(ctx context.Context, scope SystemScope
 	if err := bindSystemScope(scope); err != nil {
 		return 0, fmt.Errorf("purge revoked connections: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `DELETE FROM connections WHERE state = 'revoked' AND revoked_at < $1`, before)
+	var purged int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		tag, err := tq.db.Exec(ctx, `DELETE FROM connections WHERE state = 'revoked' AND revoked_at < $1`, before)
+		purged = tag.RowsAffected()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("purge revoked connections: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return purged, nil
 }

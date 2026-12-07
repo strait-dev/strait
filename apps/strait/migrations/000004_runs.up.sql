@@ -442,6 +442,9 @@ ALTER TABLE ONLY outbox_claims
 ALTER TABLE ONLY worker_tasks
     ADD CONSTRAINT worker_tasks_worker_project_fkey FOREIGN KEY (project_id, worker_id) REFERENCES workers(project_id, id) ON DELETE CASCADE;
 
+-- The engine sweep drops rows by age.
+CREATE INDEX idx_strait_pgque_ready_events_emitted ON strait_pgque_ready_events USING btree (emitted_at);
+
 COMMENT ON TABLE strait_pgque_ready_events IS 'Records pgque ready emits by run generation so the claim reconciler can repair stranded runs without repeatedly duplicating backlog events.';
 
 COMMENT ON TABLE strait_pgque_routes IS 'Maps Strait queue routes to PgQue physical queue names. PgQue stores ready events; Strait owns run state and execution ownership.';
