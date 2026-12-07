@@ -68,6 +68,15 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, workflowID string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "run", JobID: workflowJobs[workflowID]}}, nil
 		},
+		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
+			return &domain.EventTrigger{
+				ID: "wait-prod", ProjectID: projectID, EnvironmentID: "env-prod", EventKey: eventKey,
+				Status: domain.EventTriggerStatusWaiting, RequestedAt: time.Now(),
+			}, nil
+		},
+		UpdateEventTriggerStatusFromFunc: func(context.Context, string, string, string, json.RawMessage, *time.Time, string) error {
+			return nil
+		},
 		GetActiveCanaryDeploymentFunc: func(context.Context, string) (*domain.CanaryDeployment, error) {
 			return nil, domain.ErrCanaryNotFound
 		},
@@ -81,6 +90,8 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 	return f
 }
 
+// dispatch sends one event. Every call names the same event, so a second one is
+// a redelivery.
 func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.ResponseRecorder {
 	t.Helper()
 	queue := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
@@ -101,7 +112,7 @@ func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.Respon
 	srv := newTestServerWithWorkflowEngine(t, f.store, queue, engine)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/events/dispatch",
-		strings.NewReader(`{"source":"deploys","project_id":"proj-1","payload":{"type":"deploy"}}`))
+		strings.NewReader(`{"source":"deploys","project_id":"proj-1","payload":{"type":"deploy"},"dedupe_key":"deploy-1","event_key":"approval:1"}`))
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -192,6 +203,35 @@ func TestEventDispatchEnvironment(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, deliverAs(project))
 		assert.Contains(t, f.jobs, "job-prod")
+	})
+
+	t.Run("TRIG-065 an environment key is told nothing about targets outside its environment", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, "env-staging"))
+
+		w := f.dispatch(t, rawKey)
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "job-staging")
+		assert.NotContains(t, w.Body.String(), "-prod")
+	})
+
+	t.Run("TRIG-065 a redelivery tells an environment key nothing an earlier key did elsewhere", func(t *testing.T) {
+		t.Parallel()
+		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
+		first := f.dispatch(t, rawKey)
+		require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+		require.Contains(t, first.Body.String(), "wait-prod")
+		require.Contains(t, first.Body.String(), "job-prod")
+		staging := eventEnvKey(rawKey, "env-staging")
+		f.store.GetAPIKeyByHashFunc = func(context.Context, string) (*domain.APIKey, error) { return staging, nil }
+
+		second := f.dispatch(t, rawKey)
+
+		require.Equal(t, http.StatusOK, second.Code, second.Body.String())
+		assert.Contains(t, second.Body.String(), "job-staging")
+		assert.Contains(t, second.Body.String(), "wf-staging")
+		assert.NotContains(t, second.Body.String(), "-prod")
 	})
 
 	t.Run("a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {

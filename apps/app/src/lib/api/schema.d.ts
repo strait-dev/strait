@@ -1907,7 +1907,7 @@ export type paths = {
     put?: never;
     /**
      * Dispatch an event
-     * @description Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice.
+     * @description Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and workflows of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.
      */
     post: operations["dispatch-event"];
     delete?: never;
