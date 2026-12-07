@@ -654,6 +654,8 @@ CREATE TRIGGER trg_runs_touch BEFORE UPDATE ON runs
     EXECUTE FUNCTION touch_run_updated_at();
 
 -- Wakes idle executors when runs become queued. The notification is a hint; executors poll too.
+-- The payload names only the transaction, so PostgreSQL sends one wake for a transaction that
+-- queues many runs one statement at a time.
 CREATE FUNCTION notify_queue_wake_insert_stmt() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -667,7 +669,7 @@ BEGIN
   IF queued_count > 0 THEN
     PERFORM pg_notify(
       'strait_queue_wake',
-      format('insert:%s:%s:%s', txid_current(), clock_timestamp(), queued_count)
+      format('insert:%s', txid_current())
     );
   END IF;
 
@@ -690,7 +692,7 @@ BEGIN
   IF queued_count > 0 THEN
     PERFORM pg_notify(
       'strait_queue_wake',
-      format('update:%s:%s:%s', txid_current(), clock_timestamp(), queued_count)
+      format('update:%s', txid_current())
     );
   END IF;
 
