@@ -133,6 +133,17 @@ func seedFinishedRun(t *testing.T, ctx context.Context, st *store.Queries, job *
 	return run
 }
 
+// logEvents keeps what a run logged, leaving out the entries its state moves wrote.
+func logEvents(events []domain.RunEvent) []domain.RunEvent {
+	var logs []domain.RunEvent
+	for _, event := range events {
+		if event.Type == domain.EventLog {
+			logs = append(logs, event)
+		}
+	}
+	return logs
+}
+
 // seedEvent creates a run event in the DB.
 func seedEvent(t *testing.T, ctx context.Context, st *store.Queries, runID, message string) *domain.RunEvent {
 	t.Helper()
@@ -221,11 +232,15 @@ func TestWorker_ProcessDrain_WithRealStore(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, received, 2)
-
-	ids := map[string]bool{received[0].ID: true, received[1].ID: true}
-	assert.False(t, !ids[evt1.
-		ID] || !ids[evt2.ID])
+	// A drain forwards the whole timeline: the run's moves as well as what it logged.
+	messages := make([]string, len(received))
+	for i := range received {
+		messages[i] = received[i].Message
+	}
+	require.Equal(t, []string{
+		"run moved to running", "run moved to completed", "step started", "step completed",
+	}, messages)
+	assert.Equal(t, []string{evt1.ID, evt2.ID}, []string{received[2].ID, received[3].ID})
 
 }
 
@@ -308,7 +323,7 @@ func TestWorker_BatchProcessing_MultipleRuns(t *testing.T) {
 	}
 
 	var deliveryCount int
-	var totalEvents int
+	var totalEvents, totalLogs int
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var events []domain.RunEvent
@@ -319,6 +334,7 @@ func TestWorker_BatchProcessing_MultipleRuns(t *testing.T) {
 		mu.Lock()
 		deliveryCount++
 		totalEvents += len(events)
+		totalLogs += len(logEvents(events))
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -343,11 +359,9 @@ func TestWorker_BatchProcessing_MultipleRuns(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, numRuns, deliveryCount)
-	assert.Equal(t, expectedEvents,
-
-		totalEvents,
-	)
-
+	assert.Equal(t, expectedEvents, totalLogs)
+	// Each run also carries its two moves.
+	assert.Equal(t, expectedEvents+2*numRuns, totalEvents)
 }
 
 // TestWorker_FailedDelivery_RetryAndPoisonSkip verifies that a failing endpoint
@@ -470,9 +484,7 @@ func TestWorker_FailedDelivery_SuccessAfterRetry(t *testing.T) {
 		callCount,
 
 		2)
-	assert.Len(t, receivedEvents,
-
-		1)
+	assert.Len(t, logEvents(receivedEvents), 1)
 
 }
 
@@ -543,7 +555,7 @@ func TestWorker_ConcurrentDrains(t *testing.T) {
 	defer mu.Unlock()
 	for _, runID := range runIDs {
 		events := deliveries[runID]
-		assert.Len(t, events, eventsPerProject)
+		assert.Len(t, logEvents(events), eventsPerProject)
 
 	}
 }
@@ -721,10 +733,7 @@ func TestWorker_ManyEvents_Pagination(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Len(t, receivedEvents,
-
-		numEvents,
-	)
+	assert.Len(t, logEvents(receivedEvents), numEvents)
 
 }
 
