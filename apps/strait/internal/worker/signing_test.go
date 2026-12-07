@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/dispatch"
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 )
 
@@ -30,6 +30,7 @@ type signedCall struct {
 	path      string
 	timestamp string
 	signature string
+	runID     string
 	body      []byte
 }
 
@@ -98,7 +99,7 @@ func requireSignedDispatch(t *testing.T, exec *Executor, job *domain.Job, run *d
 	ts := headers.Get("X-Strait-Timestamp")
 	require.NotEmpty(t, ts, "dispatch is missing X-Strait-Timestamp")
 	require.NotEmpty(t, headers.Get("X-Strait-Signature"), "dispatch is missing X-Strait-Signature")
-	assert.Equal(t, dispatch.SignHTTPDispatch(signingTestPlaintext, ts, run.Payload), headers.Get("X-Strait-Signature"))
+	assert.Equal(t, straitcrypto.SignRequest([]byte(signingTestPlaintext), ts, run.ID, run.Payload), headers.Get("X-Strait-Signature"))
 }
 
 func TestDispatchSigningFromJobCache(t *testing.T) {
@@ -244,6 +245,7 @@ func TestDispatchSignsEveryAttemptAndFallbackFromJobCache(t *testing.T) {
 			path:      r.URL.Path,
 			timestamp: r.Header.Get("X-Strait-Timestamp"),
 			signature: r.Header.Get("X-Strait-Signature"),
+			runID:     r.Header.Get("X-Run-ID"),
 			body:      body,
 		})
 		mu.Unlock()
@@ -290,7 +292,7 @@ func TestDispatchSignsEveryAttemptAndFallbackFromJobCache(t *testing.T) {
 	for i, c := range calls {
 		require.NotEmpty(t, c.timestamp, "call %d (%s) has no timestamp", i, c.path)
 		require.NotEmpty(t, c.signature, "call %d (%s) has no signature", i, c.path)
-		assert.Equal(t, dispatch.SignHTTPDispatch(signingTestPlaintext, c.timestamp, c.body), c.signature, "call %d (%s)", i, c.path)
+		assert.Equal(t, straitcrypto.SignRequest([]byte(signingTestPlaintext), c.timestamp, c.runID, c.body), c.signature, "call %d (%s)", i, c.path)
 	}
 	assert.Equal(t, "/primary", calls[2].path)
 	assert.Equal(t, "/fallback", calls[3].path)

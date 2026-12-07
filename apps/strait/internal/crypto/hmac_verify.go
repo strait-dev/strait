@@ -1,7 +1,6 @@
 package crypto
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
@@ -29,20 +28,27 @@ type SigningSecrets struct {
 	PreviousValidUntil time.Time
 }
 
-// VerifyWebhookSignature checks the "v1=<hex>" header that SignWebhookRequest
-// and the worker dispatch path produce: HMAC-SHA256 over the unix-seconds
-// timestamp, a dot, and the exact body bytes.
+// VerifyWebhookSignature checks the "v1=<hex>" header of a request that is not
+// signed for a run: HMAC-SHA256 over the unix-seconds timestamp, a dot, and the
+// exact body bytes. It is VerifyRequestSignature with no run ID.
+func VerifyWebhookSignature(secrets SigningSecrets, timestamp string, body []byte, header string, now time.Time) error {
+	return VerifyRequestSignature(secrets, timestamp, "", body, header, now)
+}
+
+// VerifyRequestSignature checks the "v1=<hex>" header that SignRequest makes. A
+// call about a run (an HTTP job call or a worker assignment) is verified with
+// that run's ID.
 //
 // It returns nil for a correct signature made with the current secret, or with
 // the previous secret before PreviousValidUntil. Otherwise it returns one of
 // ErrMissingSecret, ErrMissingHeader, ErrMalformedHeader, ErrStale or
-// ErrBadSignature. A wrong secret, a changed body and a changed timestamp all
+// ErrBadSignature. A wrong secret and a changed body, timestamp or run ID all
 // return ErrBadSignature.
 //
 // Verification cannot tell a replay from a first delivery: a valid signature
 // is accepted again inside the tolerance. Receivers deduplicate on the delivery
 // id header or the idempotency key.
-func VerifyWebhookSignature(secrets SigningSecrets, timestamp string, body []byte, header string, now time.Time) error {
+func VerifyRequestSignature(secrets SigningSecrets, timestamp, runID string, body []byte, header string, now time.Time) error {
 	if secrets.Current.Len() == 0 {
 		return ErrMissingSecret
 	}
@@ -65,11 +71,11 @@ func VerifyWebhookSignature(secrets SigningSecrets, timestamp string, body []byt
 		return ErrStale
 	}
 
-	if webhookMACMatches(secrets.Current.Reveal(), timestamp, body, sig) {
+	if requestMACMatches(secrets.Current.Reveal(), timestamp, runID, body, sig) {
 		return nil
 	}
 	if secrets.Previous.Len() > 0 && now.Before(secrets.PreviousValidUntil) &&
-		webhookMACMatches(secrets.Previous.Reveal(), timestamp, body, sig) {
+		requestMACMatches(secrets.Previous.Reveal(), timestamp, runID, body, sig) {
 		return nil
 	}
 	return ErrBadSignature
@@ -93,10 +99,7 @@ func parseWebhookSignatureHeader(header string) ([]byte, error) {
 	return sig, nil
 }
 
-func webhookMACMatches(secret []byte, timestamp string, body []byte, sig []byte) bool {
-	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(timestamp))
-	_, _ = mac.Write(hmacSigningSeparator)
-	_, _ = mac.Write(body)
-	return ConstantTimeEqual(mac.Sum(nil), sig)
+func requestMACMatches(secret []byte, timestamp, runID string, body, sig []byte) bool {
+	sum := requestMAC(secret, timestamp, runID, body)
+	return ConstantTimeEqual(sum[:], sig)
 }

@@ -441,45 +441,6 @@ func TestResultChannelRegistry_SendAfterHandoff(t *testing.T) {
 	})
 }
 
-// TestDispatchHMAC_Format verifies that dispatchHMAC returns the v1= prefix.
-func TestDispatchHMAC_Format(t *testing.T) {
-	sig := dispatchHMAC("secret", "1234567890", []byte(`{"hello":"world"}`))
-	assert.False(t,
-		len(sig) < 3 || sig[:3] !=
-			"v1=")
-}
-
-// TestDispatchHMAC_Deterministic verifies that the same inputs always produce the same signature.
-func TestDispatchHMAC_Deterministic(t *testing.T) {
-	s1 := dispatchHMAC("secret", "123", []byte("body"))
-	s2 := dispatchHMAC("secret", "123", []byte("body"))
-	assert.Equal(t,
-		s2, s1)
-}
-
-// TestDispatchHMAC_DifferentInputsDifferentSigs verifies that different inputs produce different signatures.
-func TestDispatchHMAC_DifferentInputsDifferentSigs(t *testing.T) {
-	s1 := dispatchHMAC("secret1", "123", []byte("body"))
-	s2 := dispatchHMAC("secret2", "123", []byte("body"))
-	assert.NotEqual(t, s2, s1)
-}
-
-func BenchmarkDispatchHMAC(b *testing.B) {
-	body := []byte(`{"event":"run.assigned","run_id":"run-1","status":"executing"}`)
-	secret := "endpoint-signing-secret"
-	timestamp := "1780839000"
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		signature := dispatchHMAC(secret, timestamp, body)
-		if len(signature) == 0 {
-			b.Fatal("dispatchHMAC() returned empty signature")
-		}
-	}
-}
-
 func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 	dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 3}
@@ -530,10 +491,7 @@ func TestBuildAssignment_DecryptsEndpointSigningSecret(t *testing.T) {
 		HmacSignature,
 	)
 	require.Equal(
-		t, dispatchHMAC("plain-endpoint-secret",
-
-			assignment.
-				HmacTimestamp, run.Payload), assignment.HmacSignature,
+		t, straitcrypto.SignRequest([]byte("plain-endpoint-secret"), assignment.HmacTimestamp, run.ID, run.Payload), assignment.HmacSignature,
 	)
 	require.False(
 		t, straitcrypto.IsEncryptedField("plain-endpoint-secret"))

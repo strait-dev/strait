@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"time"
 
-	"strait/internal/dispatch"
-
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -246,7 +244,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to decrypt endpoint signing secret")
 		}
-		httpReq.Header.Set("X-Strait-Signature", dispatch.SignHTTPDispatch(signingSecret, ts, testPayload))
+		httpReq.Header.Set("X-Strait-Signature", straitcrypto.SignRequest([]byte(signingSecret), ts, "", testPayload))
 	}
 
 	// Re-validate the URL on every hop. Without CheckRedirect, the bare client

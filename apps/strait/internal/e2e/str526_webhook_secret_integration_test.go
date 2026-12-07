@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/dispatch"
-
 	grpcpkg "strait/internal/api/grpc"
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
@@ -357,7 +355,7 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 
 				"missing hmac_signature")
 		}
-		if got, want := assignment.HmacSignature, dispatch.SignHTTPDispatch(secret, assignment.HmacTimestamp, assignment.PayloadJson); got != want {
+		if got, want := assignment.HmacSignature, straitcrypto.SignRequest([]byte(secret), assignment.HmacTimestamp, assignment.RunId, assignment.PayloadJson); got != want {
 			require.Failf(t, "test failure",
 
 				"hmac_signature = %q, want %q", got, want)

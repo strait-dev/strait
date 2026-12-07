@@ -2,8 +2,8 @@
 
 Dispatch owns the call into customer code: the HTTP request to an endpoint and the assignment
 to a connected worker. It decides what leaves Strait with a call, how much may come back, and
-which typed error describes a failure. `worker` calls it for every attempt and `api` borrows the
-signer to verify an endpoint. It never changes run state.
+which typed error describes a failure. `worker` calls it for every attempt. It never changes run
+state.
 
 ## Interface
 
@@ -29,8 +29,8 @@ Errors, tested with `errors.Is` and `errors.As`:
 
 ## Hides
 
-The header names, the signature and run token formats, redirect handling, the size limits, the
-shape of transport errors, and how the worker plane reports a lost worker.
+The header names, what a call signs, the run token format, redirect handling, the size limits,
+the shape of transport errors, and how the worker plane reports a lost worker.
 
 ## Seams
 
@@ -40,8 +40,8 @@ satisfies it.
 
 ## Edges
 
-Imports `api/grpc` (the worker plane), `crypto`, `domain` and `httputil`. Imported by `worker`
-and `api`. `api/grpc` cannot import this package, so it keeps its own copy of the signature and
+Imports `api/grpc` (the worker plane), `crypto`, `domain` and `httputil`. Imported by `worker`.
+`api/grpc` cannot import this package: both sign with `crypto.SignRequest`, and the worker plane
 receives the idempotency key on the context.
 
 ## Data
@@ -81,5 +81,5 @@ IDs use the `DISP` prefix.
 ## Changing it
 
 A new header, error or limit changes the callers in `worker`, this file, and the endpoint pages
-in `apps/docs`. A change to the signature changes `grpc` and the vectors the SDKs verify
-against.
+in `apps/docs`. A change to the signature is a change to `crypto` and to the vectors the
+SDKs verify against.

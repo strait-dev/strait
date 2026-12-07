@@ -212,33 +212,6 @@ func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
 	}
 }
 
-func BenchmarkSignHTTPDispatch(b *testing.B) {
-	body := []byte(`{"event":"run.completed","run_id":"run-1","status":"completed"}`)
-	secret := "endpoint-signing-secret"
-	timestamp := "1780839000"
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		signature := dispatch.SignHTTPDispatch(secret, timestamp, body)
-		if len(signature) == 0 {
-			b.Fatal("dispatch.SignHTTPDispatch() returned empty signature")
-		}
-	}
-}
-
-func TestSignHTTPDispatchDeterministic(t *testing.T) {
-	t.Parallel()
-
-	body := []byte(`{"event":"run.completed","run_id":"run-1","status":"completed"}`)
-	got := dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839000", body)
-	require.Equal(t, got, dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839000", body))
-	require.NotEqual(t, got, dispatch.SignHTTPDispatch("different-secret", "1780839000", body))
-	require.NotEqual(t, got, dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839001", body))
-	require.NotEqual(t, got, dispatch.SignHTTPDispatch("endpoint-signing-secret", "1780839000", []byte(`{"event":"other"}`)))
-}
-
 func TestApplyWebhookSignatureReplacesExistingHeaderValues(t *testing.T) {
 	t.Parallel()
 
