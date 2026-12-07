@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 
 	"strait/internal/access"
 	"strait/internal/domain"
@@ -40,18 +41,43 @@ func (s *Server) budgetProjectScope(ctx context.Context, projectID string) (stor
 	return s.projectPathScope(ctx, access.ProjectBudget, projectID)
 }
 
+// requireOrgBudget guards the organization budget routes. A person is admitted
+// by their organization role, which budgetOrgScope checks against the
+// organization named; every other caller needs the permission.
+func (s *Server) requireOrgBudget(permission string) func(http.Handler) http.Handler {
+	withPermission := s.requirePermission(permission)
+	return func(next http.Handler) http.Handler {
+		guarded := withPermission(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if accessActor(r.Context()).Kind == access.KindUser {
+				next.ServeHTTP(w, r)
+				return
+			}
+			guarded.ServeHTTP(w, r)
+		})
+	}
+}
+
 // budgetOrgScope checks that the caller may act on the organization's budgets: the
-// internal caller, or a key of that organization that is not bound to an environment. A
-// project key or a project member is forbidden, and another organization's key is told
-// there is nothing there.
-func (s *Server) budgetOrgScope(ctx context.Context, orgID string) (store.OrgScope, error) {
+// internal caller, a key of that organization that is not bound to an environment, or a
+// person who is its owner or admin. A project key or a plain member is forbidden, and
+// anyone outside the organization is told there is nothing there.
+func (s *Server) budgetOrgScope(ctx context.Context, orgID, permission string) (store.OrgScope, error) {
 	if s.budgetService == nil {
 		return store.OrgScope{}, huma.Error501NotImplemented("usage service not configured")
 	}
 	if orgID == "" {
 		return store.OrgScope{}, huma.Error400BadRequest("org_id is required")
 	}
-	if !isInternalCaller(ctx) {
+	actor := accessActor(ctx)
+	person := actor.Kind == access.KindUser
+	switch {
+	case isInternalCaller(ctx):
+	case person:
+		if err := s.requireOrgManager(ctx, actor, orgID, permission); err != nil {
+			return store.OrgScope{}, err
+		}
+	default:
 		callerOrg := orgIDFromContext(ctx)
 		if callerOrg == "" || environmentIDFromContext(ctx) != "" {
 			return store.OrgScope{}, huma.Error403Forbidden("organization budgets need an organization key")
@@ -60,7 +86,47 @@ func (s *Server) budgetOrgScope(ctx context.Context, orgID string) (store.OrgSco
 			return store.OrgScope{}, huma.Error404NotFound("organization not found")
 		}
 	}
-	return s.requestOrgScope(ctx, orgID)
+	org, err := s.requestOrgScope(ctx, orgID)
+	if err != nil {
+		return store.OrgScope{}, err
+	}
+	// A change is recorded in the project the caller acts in, so that project
+	// must not be another organization's. A key's project is its own.
+	if isInternalCaller(ctx) || person {
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return store.OrgScope{}, err
+		}
+	}
+	return org, nil
+}
+
+// requireOrgManager admits an owner or admin of the organization. A member who
+// is neither is forbidden; to anyone else the organization does not exist.
+func (s *Server) requireOrgManager(ctx context.Context, actor access.Actor, orgID, permission string) error {
+	refusal := s.organizations().CanManage(ctx, actor, orgID, permission)
+	if refusal == nil {
+		return nil
+	}
+	if !errors.Is(refusal, access.ErrForbidden) {
+		return accessError(refusal)
+	}
+	member, err := s.organizations().IsMember(ctx, actor, orgID)
+	if err != nil {
+		return accessError(err)
+	}
+	if !member {
+		return huma.Error404NotFound("organization not found")
+	}
+	return accessError(refusal)
+}
+
+// auditContextInOrg gives a change to the organization a project to be recorded
+// in when the request names none.
+func auditContextInOrg(ctx context.Context, org store.OrgScope) context.Context {
+	if ids := org.ProjectIDs(); len(ids) > 0 {
+		return auditContextWithProject(ctx, ids[0])
+	}
+	return ctx
 }
 
 func budgetAPIError(err error, action string) error {
@@ -301,7 +367,7 @@ type ListOrgCostBudgetsOutput struct {
 }
 
 func (s *Server) handleListOrgCostBudgets(ctx context.Context, input *ListOrgCostBudgetsInput) (*ListOrgCostBudgetsOutput, error) {
-	scope, err := s.budgetOrgScope(ctx, input.OrgID)
+	scope, err := s.budgetOrgScope(ctx, input.OrgID, domain.ScopeProjectsRead)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +396,7 @@ type PutOrgCostBudgetInput struct {
 }
 
 func (s *Server) handlePutOrgCostBudget(ctx context.Context, input *PutOrgCostBudgetInput) (*CostBudgetOutput, error) {
-	scope, err := s.budgetOrgScope(ctx, input.OrgID)
+	scope, err := s.budgetOrgScope(ctx, input.OrgID, domain.ScopeProjectsManage)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +407,7 @@ func (s *Server) handlePutOrgCostBudget(ctx context.Context, input *PutOrgCostBu
 	if err != nil {
 		return nil, budgetAPIError(err, "save organization cost budget")
 	}
-	s.auditCostBudget(ctx, budget)
+	s.auditCostBudget(auditContextInOrg(ctx, scope), budget)
 	return &CostBudgetOutput{Body: budget}, nil
 }
 
@@ -351,14 +417,14 @@ type DeleteOrgCostBudgetInput struct {
 }
 
 func (s *Server) handleDeleteOrgCostBudget(ctx context.Context, input *DeleteOrgCostBudgetInput) (*struct{}, error) {
-	scope, err := s.budgetOrgScope(ctx, input.OrgID)
+	scope, err := s.budgetOrgScope(ctx, input.OrgID, domain.ScopeProjectsManage)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.budgetService.DeleteOrgBudget(ctx, scope, input.BudgetID); err != nil {
 		return nil, budgetAPIError(err, "delete organization cost budget")
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
+	s.emitAuditEvent(auditContextInOrg(ctx, scope), domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
 		"scope": "organization",
 	})
 	return nil, nil
@@ -374,7 +440,7 @@ type PutOrgCostTimezoneInput struct {
 type OrgCostTimezoneOutput struct{ Body orgCostTimezone }
 
 func (s *Server) handlePutOrgCostTimezone(ctx context.Context, input *PutOrgCostTimezoneInput) (*OrgCostTimezoneOutput, error) {
-	scope, err := s.budgetOrgScope(ctx, input.OrgID)
+	scope, err := s.budgetOrgScope(ctx, input.OrgID, domain.ScopeProjectsManage)
 	if err != nil {
 		return nil, err
 	}

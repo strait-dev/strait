@@ -230,3 +230,25 @@ func TestWhoMayManageAnOrganization(t *testing.T) {
 		require.ErrorIs(t, err, access.ErrUnavailable)
 	})
 }
+
+// A refusal is shown as such only to a member of the organization; anyone else
+// is told it does not exist, so the answer to this must not guess.
+func TestOrganizationMembership(t *testing.T) {
+	t.Parallel()
+
+	for userID, want := range map[string]bool{"owner": true, "admin": true, "member": true, "stranger": false} {
+		member, err := testOrganizations().IsMember(t.Context(), person(userID), testOrg)
+
+		require.NoError(t, err, userID)
+		assert.Equal(t, want, member, userID)
+	}
+
+	member, err := testOrganizations().IsMember(t.Context(), person("owner"), "another-org")
+	require.NoError(t, err)
+	assert.False(t, member)
+
+	broken := access.Organizations{Store: orgMembers{org: testOrg, err: errors.New("down")}}
+	member, err = broken.IsMember(t.Context(), person("owner"), testOrg)
+	require.ErrorIs(t, err, access.ErrUnavailable)
+	assert.False(t, member)
+}

@@ -85,6 +85,19 @@ func (o Organizations) CanManage(ctx context.Context, actor Actor, orgID, permis
 	return nil
 }
 
+// IsMember reports whether a person belongs to the organization, in any role.
+func (o Organizations) IsMember(ctx context.Context, actor Actor, orgID string) (bool, error) {
+	scope, err := o.Scope(ctx, orgID)
+	if err != nil {
+		return false, err
+	}
+	role, err := o.Store.GetOrgRole(ctx, scope, actor.ID)
+	if err != nil {
+		return false, denyCause(ErrUnavailable, "failed to check organization membership", err)
+	}
+	return role != "", nil
+}
+
 // CanCreateKey admits a new secret for a key that reaches every project of
 // orgID: the management secret acting for itself, or an owner or admin of the
 // organization. orgID must be the organization of the key's project.

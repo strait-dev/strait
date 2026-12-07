@@ -19,14 +19,35 @@ const selfGrantPath = "/v1/members/self-grant"
 
 // isOrganizationRoute reports the routes a signed-in member without a role in
 // the project may reach. Each checks the person's organization role itself:
-// granting themselves a role, and listing the organization's keys.
+// granting themselves a role, listing the organization's keys, and reading or
+// changing its cost budgets.
 func isOrganizationRoute(r *http.Request) bool {
 	path := strings.TrimSuffix(r.URL.Path, "/")
+	if isOrganizationBudgetRoute(r.Method, path) {
+		return true
+	}
 	switch r.Method {
 	case http.MethodPost:
 		return path == selfGrantPath
 	case http.MethodGet:
 		return path == "/v1/api-keys" && r.URL.Query().Get("org_id") != ""
+	}
+	return false
+}
+
+func isOrganizationBudgetRoute(method, path string) bool {
+	rest, ok := strings.CutPrefix(path, "/v1/organizations/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	switch {
+	case len(parts) == 2 && parts[1] == "cost-budgets":
+		return method == http.MethodGet || method == http.MethodPut
+	case len(parts) == 2 && parts[1] == "cost-budget-timezone":
+		return method == http.MethodPut
+	case len(parts) == 3 && parts[1] == "cost-budgets":
+		return method == http.MethodDelete
 	}
 	return false
 }

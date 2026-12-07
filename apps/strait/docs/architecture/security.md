@@ -62,9 +62,11 @@ request.
 4. The project is `X-Project-Id`, or the token's `project_id` when the request names none.
    The user must belong to its organization either way, so removing a member ends their access
    on the next request.
-5. A member with no project role may only call `POST /v1/members/self-grant`, which admits
-   organization owners, and `GET /v1/api-keys?org_id=`, which admits owners and admins of
-   that organization.
+5. A member with no project role may only call the routes that act on the organization itself:
+   `POST /v1/members/self-grant`, which admits organization owners, and
+   `GET /v1/api-keys?org_id=` and the organization cost budget routes under
+   `/v1/organizations/{orgID}/`, which admit owners and admins of that organization. For a
+   person, the organization role decides those budget routes and project roles do not count.
 
 The server sets no session cookie. Cookie flags belong to the dashboard.
 

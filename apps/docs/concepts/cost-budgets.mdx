@@ -103,7 +103,7 @@ A project key manages its own project's budgets. A key bound to one environment 
 
 ## Organization budgets
 
-An organization budget counts the spend of every project in the organization. It needs an organization key.
+An organization budget counts the spend of every project in the organization. Reading and changing it needs an organization key that is not bound to an environment, or an owner or admin of the organization signed in to the dashboard. A project role or a project key gets `403`, and anyone outside the organization gets `404`. An owner or admin needs no role in a project; a request that names a project must name one of this organization.
 
 | Request | Does |
 | :--- | :--- |

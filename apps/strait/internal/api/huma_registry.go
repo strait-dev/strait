@@ -1896,22 +1896,22 @@ func registerCostBudgetOps(api huma.API, s *Server) {
 	}, s.handleDeleteCostBudget)
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-org-cost-budgets", Method: http.MethodGet, Path: "/v1/organizations/{orgID}/cost-budgets",
-		Summary: "List organization cost budgets", Description: "Returns the budgets that span the organization's projects, and the timezone their periods follow. Requires an organization key.",
+		Summary: "List organization cost budgets", Description: "Returns the budgets that span the organization's projects, and the timezone their periods follow. Requires an organization key, or a signed-in owner or admin of the organization.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
 	}, s.handleListOrgCostBudgets)
 	RegisterTypedOp(api, OpMeta{
 		ID: "put-org-cost-budget", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/cost-budgets",
-		Summary: "Set an organization cost budget", Description: "Creates the organization budget for a period, or changes its limit and action. Requires an organization key.",
+		Summary: "Set an organization cost budget", Description: "Creates the organization budget for a period, or changes its limit and action. Requires an organization key, or a signed-in owner or admin of the organization.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
 	}, s.handlePutOrgCostBudget)
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-org-cost-budget", Method: http.MethodDelete, Path: "/v1/organizations/{orgID}/cost-budgets/{budgetID}",
-		Summary: "Delete an organization cost budget", Description: "Removes an organization budget. Requires an organization key.",
+		Summary: "Delete an organization cost budget", Description: "Removes an organization budget. Requires an organization key, or a signed-in owner or admin of the organization.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
 	}, s.handleDeleteOrgCostBudget)
 	RegisterTypedOp(api, OpMeta{
 		ID: "put-org-cost-budget-timezone", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/cost-budget-timezone",
-		Summary: "Set the organization budget timezone", Description: "Sets the timezone in which the days and months of organization budgets begin. Requires an organization key.",
+		Summary: "Set the organization budget timezone", Description: "Sets the timezone in which the days and months of organization budgets begin. Requires an organization key, or a signed-in owner or admin of the organization.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: errs,
 	}, s.handlePutOrgCostTimezone)
 	RegisterTypedOp(api, OpMeta{

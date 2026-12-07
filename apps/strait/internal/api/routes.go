@@ -239,10 +239,10 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requireInternalSecretMiddleware).Put("/members", TypedHandler(s, http.StatusOK, s.handleSyncOrgMembers))
 		r.With(s.requireInternalSecretMiddleware).Put("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleAddOrgMember))
 		r.With(s.requireInternalSecretMiddleware).Delete("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleRemoveOrgMember))
-		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListOrgCostBudgets))
-		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutOrgCostBudget))
-		r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOrgCostBudget))
-		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budget-timezone", TypedHandler(s, http.StatusOK, s.handlePutOrgCostTimezone))
+		r.With(s.requireOrgBudget(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListOrgCostBudgets))
+		r.With(s.requireOrgBudget(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutOrgCostBudget))
+		r.With(s.requireOrgBudget(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOrgCostBudget))
+		r.With(s.requireOrgBudget(domain.ScopeProjectsManage)).Put("/cost-budget-timezone", TypedHandler(s, http.StatusOK, s.handlePutOrgCostTimezone))
 	})
 
 	r.Route("/v1", func(r chi.Router) {

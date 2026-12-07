@@ -26,7 +26,8 @@ the API wires to the store and its caches.
   and rotation of organization-wide keys (`CanCreateKey`), admits an organization owner who
   grants themselves a project role (`CanSelfGrant`), and admits an action on what belongs to
   the whole organization (`CanManage`: the management secret, an organization key, or an owner
-  or admin).
+  or admin). The organization key list and the organization cost budgets use it for people, and
+  `IsMember` tells a member's refusal (`403`) from a stranger's (`404`).
 - `StartTargets.CheckEnvironment(ctx, actor, targetType, targetID)` refuses an
   environment-scoped key a `job` or `workflow` that would run anything outside its
   environment. Event dispatch, event source subscribe, workflow trigger, and every change to
