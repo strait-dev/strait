@@ -52,7 +52,7 @@ func startTransportServer(t *testing.T, cfg *config.Config) (addr string, regist
 			}, nil
 		}),
 	}
-	gs, err := srv.buildServer()
+	gs, err := srv.buildServer(srv.newWorkerService())
 	require.NoError(t, err)
 	srv.gs = gs
 

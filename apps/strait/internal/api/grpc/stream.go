@@ -49,7 +49,7 @@ const (
 	// Bounds for unconstrained string fields a worker advertises on
 	// registration. Without these a misbehaving SDK can register with
 	// megabyte-scale Hostname/SDK metadata, bloating the in-memory registry,
-	// the dbSync UPSERT, and any audit row that captures the registration.
+	// the worker row, and any audit row that captures the registration.
 	// Limits are generous against typical real values (POSIX HOST_NAME_MAX is
 	// 255; SDK versions and language tokens are short identifiers).
 	maxHostnameBytes                  = 255
@@ -145,6 +145,9 @@ type workerService struct {
 	// apiKeyByID replaces the database read that follows a gap in the control
 	// channels. It bypasses the auth cache, which may predate a revocation.
 	apiKeyByID func(ctx context.Context, projectID, apiKeyID string) (*domain.APIKey, error)
+	// liveness records heartbeats and renews connection reservations for the
+	// streams of this node. A nil workerLiveness records nothing.
+	liveness *workerLiveness
 }
 
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
@@ -152,7 +155,7 @@ type workerService struct {
 // Protocol:
 //  1. Client sends WorkerRegistration as first message.
 //  2. Server registers the worker and begins dispatching TaskAssignment messages.
-//  3. Client sends Heartbeat periodically to refresh last_seen_at.
+//  3. Client sends Heartbeat periodically, which renews its stream lease.
 //  4. Client sends TaskResult when a run completes or fails.
 //  5. Client sends LogLine for in-flight run logs.
 //  6. On disconnect: server deregisters the worker and emits an audit event.
@@ -233,7 +236,12 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err != nil {
 		return err
 	}
-	defer releaseWorkerConnection()
+	// A running flush may still be renewing the reservation, so it is released
+	// only after the flush is done.
+	defer func() {
+		s.liveness.quiesce()
+		releaseWorkerConnection()
+	}()
 	releasePending = nil
 	recordWorkerStreamsOpen(ctx, reg.Queues, 1)
 
@@ -317,14 +325,9 @@ type workerAckQueries interface {
 	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
 }
 
-type workerHeartbeatQueries interface {
-	RenewWorkerStreamLease(ctx context.Context, workerID, projectID string, expiresAt time.Time) error
-}
-
 func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	reg := cfg.registration
 	disconnectSub := s.subscribeWorkerDisconnect(cfg.ctx, cfg.projectID, reg.WorkerId)
-	workerConnectionRenewer := s.workerConnectionRenewer(cfg.registered)
 
 	var wg conc.WaitGroup
 	// One extra slot: the send stall watchdog reports from a timer callback in
@@ -333,7 +336,6 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		disconnectSub,
 		cfg.revokeKeySub,
 		cfg.apiKeyHasExpiry || cfg.expireKeySub != nil,
-		workerConnectionRenewer != nil,
 	)+1)
 
 	if disconnectSub != nil {
@@ -347,18 +349,6 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		*cfg.closeExpireSubOnEarlyReturn = false
 		s.listenForAPIKeyExpiry(cfg.ctx, &wg, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
 	}
-	if workerConnectionRenewer != nil {
-		s.startWorkerConnectionReservationRenewal(
-			cfg.ctx,
-			&wg,
-			streamErr,
-			workerConnectionRenewer,
-			cfg.projectID,
-			cfg.registered.workerConnectionReservationID,
-			reg.WorkerId,
-		)
-	}
-
 	cw := cfg.registered.worker
 	startWorkerSendLoop(cfg.ctx, &wg, streamErr, cfg.registered.sendCh, cfg.stream,
 		withSendAbort(cw.abortCh, cw.abortReason),
@@ -372,7 +362,6 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.stream,
 		reg.WorkerId,
 		cfg.projectID,
-		cfg.registered.workerConnectionReservationID,
 		withStreamGuard(newWorkerStreamGuardForWorker(cw)),
 	)
 	firstErr := <-streamErr
@@ -424,18 +413,9 @@ func (s *workerService) subscribeWorkerDisconnect(ctx context.Context, projectID
 	return disconnectSub
 }
 
-func (s *workerService) workerConnectionRenewer(registered registeredWorkerStream) ConnectionLimit {
-	if s.connectionLimit == nil || registered.workerConnectionReservationID == "" {
-		return nil
-	}
-	return s.connectionLimit
-}
-
 type registeredWorkerStream struct {
 	worker *ConnectedWorker
 	sendCh chan *workerv1.ServerMessage
-	// workerConnectionReservationID is empty when no ConnectionLimit is set.
-	workerConnectionReservationID string
 }
 
 func (s *workerService) registerWorkerStream(
@@ -453,6 +433,7 @@ func (s *workerService) registerWorkerStream(
 
 	sendCh := make(chan *workerv1.ServerMessage, 32)
 	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, sendCh)
+	cw.live = newStreamLiveness(workerConnectionReservationID, cw.Status, time.Now())
 	s.registry.ReleasePendingStream(pendingProjectID, pendingAPIKeyID)
 	if err := s.registry.Register(cw); err != nil {
 		releaseWorkerConnection()
@@ -462,11 +443,7 @@ func (s *workerService) registerWorkerStream(
 		return registeredWorkerStream{}, nil, status.Errorf(codes.AlreadyExists, "register worker: %v", err)
 	}
 
-	return registeredWorkerStream{
-		worker:                        cw,
-		sendCh:                        sendCh,
-		workerConnectionReservationID: workerConnectionReservationID,
-	}, releaseWorkerConnection, nil
+	return registeredWorkerStream{worker: cw, sendCh: sendCh}, releaseWorkerConnection, nil
 }
 
 func workerRegistrationFromFirstMessage(msg *workerv1.WorkerMessage) (*workerv1.WorkerRegistration, error) {
@@ -490,7 +467,7 @@ func (s *workerService) apiKeyLookupResolver() apiKeyResolver {
 	return queryAPIKeyResolver(s.queries)
 }
 
-func workerStreamGoroutineCount(disconnectSub, revokeKeySub *pubsub.Subscription, hasExpiry, renewsWorkerConnection bool) int {
+func workerStreamGoroutineCount(disconnectSub, revokeKeySub *pubsub.Subscription, hasExpiry bool) int {
 	goroutineCount := 2
 	if disconnectSub != nil {
 		goroutineCount++
@@ -499,9 +476,6 @@ func workerStreamGoroutineCount(disconnectSub, revokeKeySub *pubsub.Subscription
 		goroutineCount++
 	}
 	if hasExpiry {
-		goroutineCount++
-	}
-	if renewsWorkerConnection {
 		goroutineCount++
 	}
 	return goroutineCount
@@ -690,7 +664,6 @@ func (s *workerService) startWorkerRecvLoop(
 	stream workerv1.WorkerService_StreamTasksServer,
 	workerID string,
 	projectID string,
-	workerConnectionReservationID string,
 	opts ...recvLoopOption,
 ) {
 	guard := newWorkerStreamGuard(nil)
@@ -714,7 +687,7 @@ func (s *workerService) startWorkerRecvLoop(
 				continue
 			}
 			ran := gate.run(func() {
-				if err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, workerConnectionReservationID, msg); err != nil {
+				if err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, msg); err != nil {
 					slog.Warn("grpc handle worker message error",
 						"worker_id", workerID,
 						"error", err,
@@ -733,7 +706,7 @@ func (s *workerService) startWorkerRecvLoop(
 // other worker. The panic is logged with its stack; the message value is not.
 func (s *workerService) handleWorkerMessageRecovered(
 	ctx context.Context,
-	workerID, projectID, workerConnectionReservationID string,
+	workerID, projectID string,
 	msg *workerv1.WorkerMessage,
 ) (err error) {
 	defer func() {
@@ -748,7 +721,7 @@ func (s *workerService) handleWorkerMessageRecovered(
 			err = fmt.Errorf("worker message handler panicked: %v", r)
 		}
 	}()
-	return s.handleWorkerMessage(ctx, workerID, projectID, workerConnectionReservationID, msg)
+	return s.handleWorkerMessage(ctx, workerID, projectID, msg)
 }
 
 func listenForWorkerForceDisconnect(
@@ -778,69 +751,6 @@ func listenForWorkerForceDisconnect(
 					"project_id", projectID,
 				)
 				streamErr <- errForceDisconnected
-				return
-			}
-		}
-	})
-}
-
-func (s *workerService) startWorkerConnectionReservationRenewal(
-	ctx context.Context,
-	wg *conc.WaitGroup,
-	streamErr chan<- error,
-	reserver ConnectionLimit,
-	projectID string,
-	reservationID string,
-	workerID string,
-) {
-	lease := s.workerConnectionLease()
-	interval := max(lease/3, 10*time.Millisecond)
-	// The reservation the stream was admitted on runs out a lease from now.
-	expires := time.Now().Add(lease)
-	lapse := time.NewTimer(lease)
-	wg.Go(func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		defer lapse.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				streamErr <- nil
-				return
-			case <-ticker.C:
-			case <-lapse.C:
-			}
-
-			// Which channel woke the loop does not matter: after a slow call
-			// both are ready.
-			sent := time.Now()
-			lapsed := !sent.Before(expires)
-			renewCtx, cancel := context.WithTimeout(ctx, interval)
-			err := reserver.RenewConnection(renewCtx, projectID, reservationID, lease)
-			cancel()
-			switch {
-			case err == nil:
-				expires = sent.Add(lease)
-				lapse.Reset(time.Until(expires))
-			case ctx.Err() != nil:
-				// The stream is ending; that says nothing about the lease.
-			case !lapsed:
-				// The slot is still held, so a store that is briefly away
-				// costs the worker nothing (specs/connlease).
-				recordWorkerConnectionRenewalFailure(ctx, "tolerated")
-				slog.WarnContext(ctx, "grpc worker connection reservation renewal failed; retrying while the lease runs",
-					"worker_id", workerID,
-					"project_id", projectID,
-					"error", err,
-				)
-			default:
-				recordWorkerConnectionRenewalFailure(ctx, "lease_ended")
-				slog.WarnContext(ctx, "grpc worker connection reservation ran out; closing stream",
-					"worker_id", workerID,
-					"project_id", projectID,
-					"error", err,
-				)
-				streamErr <- errWorkerConnectionRenewalFailed
 				return
 			}
 		}
@@ -1157,6 +1067,9 @@ func recvWorkerRegistrationMessage(
 // assignments.
 func (s *workerService) cleanupRegistration(projectID, workerID string, token uint64) {
 	if s.registry.Deregister(workerID, token) {
+		// A flush that read the stream before it was deregistered would mark
+		// the worker active again if it wrote after the offline write.
+		s.liveness.quiesce()
 		s.finalizeDisconnect(projectID, workerID)
 	}
 }
@@ -1171,10 +1084,11 @@ const workerRecvDrainTimeout = 2 * time.Second
 const taskResultWriteTimeout = 10 * time.Second
 
 // handleWorkerMessage dispatches an incoming WorkerMessage to the appropriate handler.
-func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID, workerConnectionReservationID string, msg *workerv1.WorkerMessage) error {
+func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID string, msg *workerv1.WorkerMessage) error {
 	switch p := msg.Payload.(type) {
 	case *workerv1.WorkerMessage_Heartbeat:
-		return s.handleHeartbeat(ctx, workerID, projectID, workerConnectionReservationID, p.Heartbeat)
+		s.handleHeartbeat(workerID, projectID, p.Heartbeat)
+		return nil
 	case *workerv1.WorkerMessage_TaskResult:
 		return s.handleTaskResult(ctx, workerID, projectID, p.TaskResult)
 	case *workerv1.WorkerMessage_LogLine:
@@ -1216,48 +1130,14 @@ func canAcknowledgeWorkerTaskStatus(status domain.WorkerTaskStatus) bool {
 	return status == domain.WorkerTaskStatusAssigned
 }
 
-// handleHeartbeat is a no-op on the DB. last_seen_at is refreshed by the
-// dbSync loop (RegisterWorker UPSERT, every WORKER_DB_SYNC_INTERVAL ≈ 15s),
-// which is well inside the WORKER_HEARTBEAT_TIMEOUT sweep window (≈ 30s).
-// Writing on every heartbeat caused N×workers DB writes per HeartbeatInterval
-// without changing observability — the dbSync row already carries the same
-// timestamp. The slot hint in hb is informational; the server is
-// authoritative on slot accounting via Increment/DecrementSlots.
-func (s *workerService) handleHeartbeat(ctx context.Context, workerID, projectID, workerConnectionReservationID string, hb *workerv1.Heartbeat) error {
-	return handleWorkerHeartbeat(
-		ctx,
-		s.queries,
-		s.connectionLimit,
-		workerID,
-		projectID,
-		workerConnectionReservationID,
-		s.workerConnectionLease(),
-		hb,
-	)
-}
-
-func handleWorkerHeartbeat(
-	ctx context.Context,
-	q workerHeartbeatQueries,
-	connectionLimit ConnectionLimit,
-	workerID, projectID, workerConnectionReservationID string,
-	lease time.Duration,
-	hb *workerv1.Heartbeat,
-) error {
+// handleHeartbeat only notes the time. The liveness flush renews the stream
+// lease from it, so a heartbeat costs no round trip. The slot hint in hb is
+// informational; the server is authoritative on slot accounting.
+func (s *workerService) handleHeartbeat(workerID, projectID string, hb *workerv1.Heartbeat) {
 	if hb == nil {
-		return nil
+		return
 	}
-	if err := q.RenewWorkerStreamLease(ctx, workerID, projectID, time.Now().Add(lease)); err != nil {
-		slog.Warn("grpc heartbeat: failed to renew worker stream lease",
-			"worker_id", workerID, "project_id", projectID, "error", err)
-	}
-	if connectionLimit != nil && workerConnectionReservationID != "" {
-		if err := connectionLimit.RenewConnection(ctx, projectID, workerConnectionReservationID, lease); err != nil {
-			slog.Warn("grpc heartbeat: failed to renew worker connection reservation",
-				"worker_id", workerID, "project_id", projectID, "error", err)
-		}
-	}
-	return nil
+	s.registry.recordHeartbeat(projectID, workerID, time.Now())
 }
 
 // handleTaskResult reconciles a completed/failed run from the worker.
@@ -1868,22 +1748,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 	return nil
 }
 
-// dbUpsertWorker immediately upserts the worker into the DB on registration,
-// without waiting for the next dbSync tick.
+// dbUpsertWorker writes the worker row and its first stream lease at
+// registration, without waiting for the next liveness flush.
 func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker) {
-	queueName := ""
-	if len(cw.Queues) > 0 {
-		queueName = cw.Queues[0]
-	}
-	dw := &domain.Worker{
-		ID:        cw.WorkerID,
-		ProjectID: cw.ProjectID,
-		QueueName: queueName,
-		Hostname:  cw.Hostname,
-		Version:   cw.SDKVersion,
-		Status:    domain.WorkerStatusActive,
-	}
-	if err := s.queries.RegisterWorker(ctx, dw); err != nil {
+	if err := s.queries.RegisterWorker(ctx, workerRow(*cw)); err != nil {
 		slog.Warn("grpc: immediate db upsert on registration failed",
 			"worker_id", cw.WorkerID,
 			"error", err,

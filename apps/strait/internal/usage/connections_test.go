@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -108,13 +110,35 @@ func TestConnectionLimiter(t *testing.T) {
 				_, err := l.ReserveConnection(ctx, "p1", "a", lease)
 				require.NoError(t, err)
 				clk.t = clk.t.Add(30 * time.Second)
-				require.NoError(t, l.RenewConnection(ctx, "p1", "a", lease))
+				require.Equal(t, []error{nil}, l.RenewConnections(ctx, []domain.WorkerConnectionRef{{ProjectID: "p1", ReservationID: "a"}}, lease))
 				clk.t = clk.t.Add(45 * time.Second) // past the first lease, inside the renewed one
 				_, err = l.ReserveConnection(ctx, "p1", "b", lease)
 				require.Error(t, err)
 				clk.t = clk.t.Add(2 * lease)
 				_, err = l.ReserveConnection(ctx, "p1", "b", lease)
 				require.NoError(t, err)
+			})
+
+			t.Run("WRK-047 a batch renewal answers for each reservation on its own", func(t *testing.T) {
+				t.Parallel()
+				l, clk := newLimiter(t, `{"default":{"workers":1}}`, ModeEnforce)
+				_, err := l.ReserveConnection(ctx, "p1", "a", lease)
+				require.NoError(t, err)
+				_, err = l.ReserveConnection(ctx, "p2", "b", lease)
+				require.NoError(t, err)
+				clk.t = clk.t.Add(2 * lease) // both ran out
+				_, err = l.ReserveConnection(ctx, "p1", "newcomer", lease)
+				require.NoError(t, err)
+
+				errs := l.RenewConnections(ctx, []domain.WorkerConnectionRef{
+					{ProjectID: "p1", ReservationID: "a"},
+					{ProjectID: "p2", ReservationID: "b"},
+				}, lease)
+
+				require.Len(t, errs, 2)
+				var over *OverLimitError
+				require.ErrorAs(t, errs[0], &over, "the slot of p1 was taken by another connection")
+				require.NoError(t, errs[1])
 			})
 
 			t.Run("WRK-041 warn mode lets an over-limit worker in and disabled mode skips the limit", func(t *testing.T) {
@@ -143,6 +167,8 @@ func TestConnectionLimiter(t *testing.T) {
 		mr.Close()
 		_, err := l.ReserveConnection(t.Context(), "p1", "a", lease)
 		require.ErrorIs(t, err, ErrServiceDegraded)
+		errs := l.RenewConnections(t.Context(), []domain.WorkerConnectionRef{{ProjectID: "p1", ReservationID: "a"}}, lease)
+		require.ErrorIs(t, errs[0], ErrServiceDegraded)
 
 		warn := newHarness(t, cfg, ModeWarn)
 		_, err = NewConnectionLimiter(warn.svc, client).ReserveConnection(t.Context(), "p1", "a", lease)

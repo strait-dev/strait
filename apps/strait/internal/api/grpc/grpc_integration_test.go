@@ -19,7 +19,7 @@ import (
 	"github.com/sourcegraph/conc"
 )
 
-// TestIntegration_DBSync_WorkerVisible verifies that after the DB sync interval fires,
+// TestIntegration_DBSync_WorkerVisible verifies that after the DB sync interval passes,
 // a registered worker is visible in the workers table.
 func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 	ctx := context.Background()
@@ -33,8 +33,8 @@ func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 
 		reg.Register(w))
 
-	// Upsert directly to simulate what dbSyncOnce does.
-	dbSyncOnce(ctx, reg, q)
+	// The worker has no row, so the flush that is due to see it writes one.
+	newWorkerLiveness(reg, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(time.Minute))
 
 	// Verify the worker row exists in the workers table.
 	var id string
@@ -151,8 +151,8 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 
 	}
 
-	// Run DB sync.
-	dbSyncOnce(ctx, reg, q)
+	// One flush writes every connected worker that has no row yet.
+	newWorkerLiveness(reg, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(time.Minute))
 
 	// All 3 workers should be in the DB.
 	var count int

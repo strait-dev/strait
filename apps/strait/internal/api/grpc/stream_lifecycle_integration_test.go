@@ -194,8 +194,8 @@ func (l *lifecycleConnectionLimit) ReserveConnection(_ context.Context, _, reser
 	}, nil
 }
 
-func (l *lifecycleConnectionLimit) RenewConnection(context.Context, string, string, time.Duration) error {
-	return nil
+func (l *lifecycleConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
+	return make([]error, len(refs))
 }
 
 func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {

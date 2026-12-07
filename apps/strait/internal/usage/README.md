@@ -52,7 +52,8 @@ the count cache follows the committed row. Skipping it is safe.
 member assign, and dispatch priority seams (`CheckProjectCreate`, `CheckMemberAssign`,
 `CheckDispatchPriority`). `ConnectionLimiter` (`connections.go`, `NewConnectionLimiter(svc, rdb)`)
 fills the gRPC worker connection seam: `ReserveConnection` takes a lease in a Redis sorted set
-(or in memory without Redis), `RenewConnection` extends it, and the returned release frees it.
+(or in memory without Redis), `RenewConnections` extends many of them in one pipelined call, and
+the returned release frees one.
 Existing connections are never evicted.
 
 **Typed errors** (`errors.go`), each matching a sentinel with `errors.Is` and exposing `Code()`:

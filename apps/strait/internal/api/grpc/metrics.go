@@ -17,6 +17,8 @@ type workerPlaneMetrics struct {
 	dispatchE2E       metric.Float64Histogram
 	apiKeyRechecks    metric.Int64Counter
 	renewalFailures   metric.Int64Counter
+	livenessFlushes   metric.Int64Counter
+	livenessRows      metric.Int64Counter
 }
 
 func newWorkerPlaneMetrics() workerPlaneMetrics {
@@ -47,13 +49,34 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		metric.WithDescription("Failed worker connection reservation renewals: tolerated, or the lease ended"),
 		metric.WithUnit("1"),
 	)
+	livenessFlushes, _ := meter.Int64Counter(
+		"strait_grpc_worker_liveness_flushes_total",
+		metric.WithDescription("Writes of worker stream liveness by result"),
+		metric.WithUnit("1"),
+	)
+	livenessRows, _ := meter.Int64Counter(
+		"strait_grpc_worker_liveness_rows_total",
+		metric.WithDescription("Worker rows sent in liveness writes"),
+		metric.WithUnit("1"),
+	)
 	return workerPlaneMetrics{
 		streamsOpen:       streamsOpen,
 		streamDisconnects: streamDisconnects,
 		dispatchE2E:       dispatchE2E,
 		apiKeyRechecks:    apiKeyRechecks,
 		renewalFailures:   renewalFailures,
+		livenessFlushes:   livenessFlushes,
+		livenessRows:      livenessRows,
 	}
+}
+
+func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {
+	result := "ok"
+	if err != nil {
+		result = "error"
+	}
+	grpcMetrics.livenessFlushes.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	grpcMetrics.livenessRows.Add(ctx, int64(rows))
 }
 
 func recordWorkerStreamsOpen(ctx context.Context, queues []string, delta int64) {

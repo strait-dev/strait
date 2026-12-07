@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/redisadapter"
 
 	"github.com/redis/go-redis/v9"
@@ -61,30 +62,91 @@ func (c *ConnectionLimiter) ReserveConnection(ctx context.Context, projectID, re
 		return func() {}, nil
 	}
 	used, granted, err := c.reserve(ctx, projectID, reservationID, lease, limit)
-	if err != nil {
-		if c.svc.Mode() == ModeWarn {
-			c.svc.logger.Warn("worker connection check failed, allowing in warn mode", "error", err)
-			return func() {}, nil
-		}
-		return nil, degraded("reserve worker connection", err)
+	held, refused := c.judge(projectID, limit, used, granted, err)
+	if refused != nil {
+		return nil, refused
 	}
-	if !granted {
-		breach := &OverLimitError{ProjectID: projectID, Kind: string(LimitWorkers), Limit: limit, Used: used}
-		if c.svc.Mode() == ModeWarn {
-			c.svc.warn(breach)
-			return func() {}, nil
-		}
-		return nil, breach
+	if !held {
+		return func() {}, nil
 	}
 	return func() { c.release(context.WithoutCancel(ctx), projectID, reservationID) }, nil
 }
 
-// RenewConnection extends the lease of an existing reservation. A reservation that expired
-// and cannot be taken again because the project is full returns *OverLimitError.
-func (c *ConnectionLimiter) RenewConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) error {
-	// Reserving an id that is already held refreshes its lease and takes no extra slot.
-	_, err := c.ReserveConnection(ctx, projectID, reservationID, lease)
-	return err
+// judge turns the outcome of a reservation into whether a slot is held and what the caller
+// is refused with. Warn mode refuses nothing: it logs the failed check or the breach.
+func (c *ConnectionLimiter) judge(projectID string, limit, used int64, granted bool, err error) (held bool, refused error) {
+	warnOnly := c.svc.Mode() == ModeWarn
+	switch {
+	case err != nil && warnOnly:
+		c.svc.logger.Warn("worker connection check failed, allowing in warn mode", "error", err)
+		return false, nil
+	case err != nil:
+		return false, degraded("reserve worker connection", err)
+	case granted:
+		return true, nil
+	}
+	breach := &OverLimitError{ProjectID: projectID, Kind: string(LimitWorkers), Limit: limit, Used: used}
+	if warnOnly {
+		c.svc.warn(breach)
+		return false, nil
+	}
+	return false, breach
+}
+
+// RenewConnections extends the leases of existing reservations in one pipelined call and
+// returns one error per reservation, in order. A reservation that expired and cannot be
+// taken again because its project is full returns *OverLimitError.
+func (c *ConnectionLimiter) RenewConnections(ctx context.Context, refs []domain.WorkerConnectionRef, lease time.Duration) []error {
+	errs := make([]error, len(refs))
+	if c.svc.Mode() == ModeDisabled {
+		return errs
+	}
+	type renewal struct {
+		index int
+		limit int64
+		reply *redis.Cmd
+	}
+	var renewals []renewal
+	var pipe redis.Pipeliner
+	if c.rdb != nil {
+		pipe = c.rdb.Pipeline()
+	}
+	for i, ref := range refs {
+		limit, ok := c.svc.Limit(ref.ProjectID, LimitWorkers)
+		if !ok {
+			continue
+		}
+		// Reserving an id that is already held refreshes its lease and takes no extra slot.
+		now := c.svc.now()
+		expiry := now.Add(lease)
+		if pipe == nil {
+			used, granted, err := c.reserveLocal(ref.ProjectID, ref.ReservationID, now, expiry, limit)
+			_, errs[i] = c.judge(ref.ProjectID, limit, used, granted, err)
+			continue
+		}
+		// The script body is sent each time: a pipeline cannot fall back when the
+		// server has not cached it.
+		reply := reserveScript.Eval(ctx, pipe, []string{connectionKey(ref.ProjectID)},
+			now.UnixMilli(), expiry.UnixMilli(), limit, ref.ReservationID)
+		renewals = append(renewals, renewal{index: i, limit: limit, reply: reply})
+	}
+	if len(renewals) == 0 {
+		return errs
+	}
+	// Each reply carries its own error, so the pipeline error adds nothing.
+	_, _ = pipe.Exec(redisadapter.With(ctx, redisadapter.ConnectionLimit))
+	for _, r := range renewals {
+		used, err := r.reply.Int64()
+		if err != nil {
+			err = fmt.Errorf("redis reserve: %w", err)
+		}
+		granted := used >= 0
+		if !granted {
+			used = r.limit
+		}
+		_, errs[r.index] = c.judge(refs[r.index].ProjectID, r.limit, used, granted, err)
+	}
+	return errs
 }
 
 func (c *ConnectionLimiter) reserve(ctx context.Context, projectID, id string, lease time.Duration, limit int64) (used int64, granted bool, err error) {

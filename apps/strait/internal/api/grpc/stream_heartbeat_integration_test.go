@@ -8,124 +8,128 @@ import (
 	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestIntegration_Heartbeat_RenewsStreamLeaseWithoutTouchingLastSeen pins the
-// heartbeat contract: the stream renews its cross-replica liveness lease, while
-// last_seen_at remains owned by the dbSync loop.
-//
-// We seed a workers row with an old last_seen_at, fire a heartbeat, and
-// assert the timestamp is unchanged.
-func TestIntegration_Heartbeat_RenewsStreamLeaseWithoutTouchingLastSeen(t *testing.T) {
+// TestIntegration_WorkerLiveness pins what reaches the workers table from a
+// connected stream, and when another node may call that stream lost.
+func TestIntegration_WorkerLiveness(t *testing.T) {
 	ctx := context.Background()
-	env := cleanIntegrationEnv(t, ctx)
+	const lease = 90 * time.Second
 
-	q := store.New(env.DB.Pool)
-
-	const workerID = "hb-worker"
-	var projectID = testutil.ID("proj-hb")
-
-	// Seed a row with last_seen_at far in the past — far enough that any
-	// heartbeat-time DB write would jump the timestamp by minutes.
-	_, err := env.DB.Pool.Exec(ctx, `
-		INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)
-		VALUES ($1, $2, 'q', 'host1', '1.0', 'active', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')
-	`, workerID, projectID)
-	require.NoError(t,
-
-		err)
-
-	var beforeTS time.Time
-	require.NoError(t,
-
-		env.DB.Pool.
-			QueryRow(ctx, `SELECT last_seen_at FROM workers WHERE id = $1`,
-
-				workerID).Scan(
-			&beforeTS))
-
-	svc := &workerService{
-		queries:        q,
-		pub:            &noopPublisher{},
-		registry:       NewConnectionRegistry(),
-		resultChannels: NewResultChannelRegistry(),
+	type row struct {
+		status string
+		seenAt time.Time
+		lease  *time.Time
 	}
 
-	hb := &workerv1.Heartbeat{}
-	require.NoError(t,
+	setup := func(t *testing.T, workerID string) (*testutil.TestEnv, *store.Queries, *ConnectionRegistry, *ConnectedWorker, func() row) {
+		t.Helper()
+		env := cleanIntegrationEnv(t, ctx)
+		q := store.New(env.DB.Pool)
+		projectID := testutil.ID("proj-liveness")
+		_, err := env.DB.Pool.Exec(ctx, `
+			INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)
+			VALUES ($1, $2, 'q', 'host1', '1.0', 'active', now() - interval '1 hour', now() - interval '1 hour')`,
+			workerID, projectID)
+		require.NoError(t, err)
+		registry := NewConnectionRegistry()
+		w := makeWorker(workerID, projectID, testutil.ID("key-liveness"), []string{"q"}, 4)
+		require.NoError(t, registry.Register(w))
+		read := func() row {
+			var r row
+			require.NoError(t, env.DB.Pool.QueryRow(ctx,
+				`SELECT status, last_seen_at, stream_lease_expires_at FROM workers WHERE id = $1 AND project_id = $2`,
+				workerID, projectID).Scan(&r.status, &r.seenAt, &r.lease))
+			return r
+		}
+		return env, q, registry, w, read
+	}
 
-		svc.handleHeartbeat(ctx, workerID,
-			projectID,
+	t.Run("WRK-066 a heartbeat writes nothing until the flush renews the lease", func(t *testing.T) {
+		_, q, registry, w, read := setup(t, "hb-worker")
+		before := read()
+		svc := &workerService{queries: q, pub: &noopPublisher{}, registry: registry, resultChannels: NewResultChannelRegistry()}
+		liveness := newWorkerLiveness(registry, q, nil, lease, time.Hour)
 
-			"", hb))
+		svc.handleHeartbeat(w.WorkerID, w.ProjectID, &workerv1.Heartbeat{})
+		require.Equal(t, before, read())
+		liveness.flush(ctx, time.Now())
 
-	var afterTS time.Time
-	var leaseExpiresAt *time.Time
-	require.NoError(t,
+		after := read()
+		require.NotNil(t, after.lease)
+		assert.True(t, after.lease.After(time.Now()))
+		assert.True(t, after.seenAt.Equal(before.seenAt), "last_seen_at has its own interval")
+	})
 
-		env.DB.Pool.
-			QueryRow(ctx, `SELECT last_seen_at, stream_lease_expires_at FROM workers WHERE id = $1`,
+	t.Run("WRK-077 a flush past the sync interval marks the worker seen", func(t *testing.T) {
+		_, q, registry, _, read := setup(t, "seen-worker")
+		before := read()
 
-				workerID).Scan(
-			&afterTS,
+		newWorkerLiveness(registry, q, nil, lease, 15*time.Second).flush(ctx, time.Now().Add(16*time.Second))
 
-			&leaseExpiresAt))
-	require.True(t, afterTS.
-		Equal(beforeTS))
-	require.False(t,
-		leaseExpiresAt ==
-			nil ||
-			!leaseExpiresAt.
-				After(time.Now()))
+		assert.True(t, read().seenAt.After(before.seenAt))
+	})
 
-}
+	// A node that dies stops flushing. Another node's sweep calls its workers
+	// lost when the stored lease runs out, so the lease must end where the last
+	// heartbeat put it however late the flush that wrote it ran.
+	t.Run("WRK-067 a lost node's worker is swept one lease after its last heartbeat", func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			heartbeatAge time.Duration
+			wantSwept    bool
+		}{
+			{name: "WRK-067 inside the lease", heartbeatAge: lease - 5*time.Second, wantSwept: false},
+			{name: "WRK-067 past the lease", heartbeatAge: lease + 5*time.Second, wantSwept: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env, q, registry, w, read := setup(t, "lost-worker")
+				heartbeat := time.Now().Add(-tc.heartbeatAge).Truncate(time.Microsecond)
+				registry.recordHeartbeat(w.ProjectID, w.WorkerID, heartbeat)
+				newWorkerLiveness(registry, q, nil, lease, time.Hour).flush(ctx, time.Now())
+				stored := read().lease
+				require.NotNil(t, stored)
+				require.True(t, stored.Equal(heartbeat.Add(lease)), "lease %s, want %s", stored, heartbeat.Add(lease))
+				_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = $1 WHERE id = $2`, heartbeat, w.WorkerID)
+				require.NoError(t, err)
 
-// TestIntegration_Heartbeat_DBSyncRefreshesLastSeen confirms that with the
-// per-heartbeat write removed, the dbSync loop alone keeps last_seen_at
-// fresh. dbSyncOnce calls RegisterWorker (UPSERT, last_seen_at = NOW()),
-// which is the authoritative liveness write.
-func TestIntegration_Heartbeat_DBSyncRefreshesLastSeen(t *testing.T) {
-	ctx := context.Background()
-	env := cleanIntegrationEnv(t, ctx)
+				// The sweep of a node that does not hold the stream.
+				evicted, err := q.EvictStaleWorkersExceptRefs(ctx, time.Now().Add(-30*time.Second), nil)
 
-	q := store.New(env.DB.Pool)
+				require.NoError(t, err)
+				want, status := int64(0), domain.WorkerStatusActive
+				if tc.wantSwept {
+					want, status = 1, domain.WorkerStatusOffline
+				}
+				assert.Equal(t, want, evicted)
+				assert.Equal(t, string(status), read().status)
+			})
+		}
+	})
 
-	reg := NewConnectionRegistry()
-	w := makeWorker("dbsync-worker", testutil.ID("proj-dbsync"), testutil.ID("key"), []string{"q"}, 4)
-	require.NoError(t,
+	t.Run("WRK-155 a flush writes only the row of the stream's own project", func(t *testing.T) {
+		env, q, registry, w, _ := setup(t, "shared-id")
+		other := testutil.ID("proj-liveness-other")
+		_, err := env.DB.Pool.Exec(ctx, `
+			INSERT INTO workers (id, project_id, queue_name, hostname, version, status)
+			VALUES ($1, $2, 'q', 'host2', '1.0', 'offline')`, w.WorkerID, other)
+		require.NoError(t, err)
+		registry.recordHeartbeat(w.ProjectID, w.WorkerID, time.Now())
 
-		reg.Register(w))
+		newWorkerLiveness(registry, q, nil, lease, time.Hour).flush(ctx, time.Now())
 
-	// First sync: row gets created.
-	dbSyncOnce(ctx, reg, q)
-
-	var firstTS time.Time
-	require.NoError(t,
-
-		env.DB.Pool.
-			QueryRow(ctx, `SELECT last_seen_at FROM workers WHERE id = $1`,
-
-				w.WorkerID).Scan(&firstTS))
-
-	// Postgres NOW() has microsecond resolution but back-to-back calls in
-	// the same statement can return identical values. Force a gap.
-	time.Sleep(50 * time.Millisecond)
-
-	// Second sync: last_seen_at must advance.
-	dbSyncOnce(ctx, reg, q)
-
-	var secondTS time.Time
-	require.NoError(t,
-
-		env.DB.Pool.
-			QueryRow(ctx, `SELECT last_seen_at FROM workers WHERE id = $1`,
-
-				w.WorkerID).Scan(&secondTS))
-	require.True(t, secondTS.
-		After(firstTS))
-
+		var status string
+		var otherLease *time.Time
+		require.NoError(t, env.DB.Pool.QueryRow(ctx,
+			`SELECT status, stream_lease_expires_at FROM workers WHERE id = $1 AND project_id = $2`,
+			w.WorkerID, other).Scan(&status, &otherLease))
+		assert.Equal(t, "offline", status)
+		assert.Nil(t, otherLease)
+	})
 }

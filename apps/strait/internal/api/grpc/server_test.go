@@ -24,8 +24,8 @@ func (*fakeServerConnectionLimit) ReserveConnection(_ context.Context, _, _ stri
 	return func() {}, nil
 }
 
-func (*fakeServerConnectionLimit) RenewConnection(_ context.Context, _, _ string, _ time.Duration) error {
-	return nil
+func (*fakeServerConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
+	return make([]error, len(refs))
 }
 
 type fakeServerReadyRunEnqueuer struct{}
@@ -74,7 +74,7 @@ func TestBuildServer_Plaintext(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	gs, err := s.buildServer()
+	gs, err := s.buildServer(s.newWorkerService())
 	require.NoError(t, err)
 	require.NotNil(t, gs)
 
@@ -145,7 +145,7 @@ func TestBuildServer_OnlyCertPath_Error(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	_, err := s.buildServer()
+	_, err := s.buildServer(s.newWorkerService())
 	require.Error(
 		t, err)
 	require.Contains(t, err.Error(), "both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH")
@@ -163,7 +163,7 @@ func TestBuildServer_OnlyKeyPath_Error(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	_, err := s.buildServer()
+	_, err := s.buildServer(s.newWorkerService())
 	require.Error(
 		t, err)
 	require.Contains(t, err.Error(), "both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH")
@@ -181,7 +181,7 @@ func TestBuildServer_BothPathsSet_BadCert(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	_, err := s.buildServer()
+	_, err := s.buildServer(s.newWorkerService())
 	require.Error(
 		t, err)
 	require.Contains(t, err.Error(), "grpc tls: load cert")
