@@ -349,7 +349,6 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 
 	worker := webhook.NewDeliveryWorker(st, slog.Default(),
 		webhook.WithConcurrency(1),
-		webhook.WithRetryPolicy(domain.WebhookRetryPolicyFixed),
 	)
 
 	// Manually poll so we can control timing and update next_retry_at
@@ -382,7 +381,6 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 		// Need a fresh worker since the old one has been shut down.
 		worker = webhook.NewDeliveryWorker(st, slog.Default(),
 			webhook.WithConcurrency(1),
-			webhook.WithRetryPolicy(domain.WebhookRetryPolicyFixed),
 		)
 	}
 
@@ -436,7 +434,6 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		worker := webhook.NewDeliveryWorker(st, slog.Default(),
 			webhook.WithConcurrency(1),
-			webhook.WithRetryPolicy(domain.WebhookRetryPolicyFixed),
 		)
 
 		workerCtx, cancel := context.WithCancel(ctx)

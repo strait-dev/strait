@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSecurityOutboundWorker pins that neither the job dispatch client nor
-// the webhook client follows a redirect from a customer endpoint.
+// TestSecurityOutboundWorker pins that the job dispatch client does not follow
+// a redirect from a customer endpoint.
 func TestSecurityOutboundWorker(t *testing.T) {
 	probe := func(t *testing.T, client *http.Client) {
 		t.Helper()
@@ -43,11 +43,6 @@ func TestSecurityOutboundWorker(t *testing.T) {
 		// Private endpoints are allowed only so the loopback fixture is
 		// reachable on the first hop; the redirect policy is what is under test.
 		probe(t, resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 5 * time.Second}))
-	})
-
-	t.Run("SEC-021 the webhook client does not follow a redirect", func(t *testing.T) {
-		require.NotNil(t, webhookClient.CheckRedirect)
-		probe(t, &http.Client{Transport: http.DefaultTransport, CheckRedirect: webhookClient.CheckRedirect, Timeout: 5 * time.Second})
 	})
 }
 

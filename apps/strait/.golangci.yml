@@ -1362,7 +1362,6 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
-            - "strait/internal/webhook$"
             - "strait/internal/worker$"
             - "strait/internal/worker/"
           deny:

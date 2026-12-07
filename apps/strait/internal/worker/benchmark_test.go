@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"testing"
 	"time"
 
@@ -185,44 +184,6 @@ func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
 		headers := buildDispatchHeaders(run, secrets, nil)
 		if len(headers) != len(secrets) {
 			b.Fatalf("buildDispatchHeaders() returned %d headers, want %d", len(headers), len(secrets))
-		}
-	}
-}
-
-func TestApplyWebhookSignatureReplacesExistingHeaderValues(t *testing.T) {
-	t.Parallel()
-
-	req, err := http.NewRequest(http.MethodPost, "https://example.com/webhook", nil)
-	if err != nil {
-		t.Fatalf("NewRequest() error = %v", err)
-	}
-	req.Header["X-Strait-Timestamp"] = []string{"old", "duplicate"}
-	req.Header["X-Strait-Signature"] = []string{"old", "duplicate"}
-	req.Header["X-Webhook-Signature"] = []string{"old", "duplicate"}
-
-	applyWebhookSignature(req, "webhook-secret", []byte(`{"ok":true}`))
-
-	if len(req.Header.Values("X-Strait-Timestamp")) != 1 ||
-		len(req.Header.Values("X-Strait-Signature")) != 1 ||
-		len(req.Header.Values("X-Webhook-Signature")) != 1 {
-		t.Fatalf("signature headers should replace existing values: %v", req.Header)
-	}
-}
-
-func BenchmarkApplyWebhookSignature(b *testing.B) {
-	body := []byte(`{"event":"run.completed","run_id":"run-1","status":"completed"}`)
-	req, err := http.NewRequest(http.MethodPost, "https://example.com/webhook", nil)
-	if err != nil {
-		b.Fatalf("NewRequest() error = %v", err)
-	}
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		applyWebhookSignature(req, "webhook-secret", body)
-		if req.Header.Get("X-Webhook-Signature") == "" {
-			b.Fatal("applyWebhookSignature() did not set signature")
 		}
 	}
 }
