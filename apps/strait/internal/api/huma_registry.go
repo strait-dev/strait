@@ -1124,7 +1124,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-audit-events", Method: http.MethodGet, Path: "/v1/audit-events/export",
-		Summary: "Export audit events", Description: "Exports audit events as CSV or JSON for compliance and reporting.",
+		Summary: "Export audit events", Description: "Exports audit events in chain order as CSV, JSON or NDJSON, with their hashes and signatures. A response cut short by the row cap ends with a marker whose next value continues the export.",
 		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleExportAuditEvents)
 
@@ -1195,7 +1195,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-audit-retention", Method: http.MethodPut, Path: "/v1/projects/{id}/audit/retention",
 		Summary:     "Update audit retention override",
-		Description: "Sets the per-project audit retention window (days). 0 disables retention trimming for the project; negative values are rejected. Admin-only, audited.",
+		Description: "Sets the per-project audit retention window (days). 0 disables retention trimming for the project; any other value must be at least 365. Admin-only, audited.",
 		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleSetAuditRetention)
 
