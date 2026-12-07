@@ -384,11 +384,13 @@ Use these when running connected workers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_MAX_CONNS` | `50` | Maximum PostgreSQL pool size per Strait process. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. |
+| `DB_MAX_CONNS` | `50` | Maximum PostgreSQL pool size per Strait process. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside the pool for the database health check. |
 | `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process. |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |
 | `DB_HEALTH_CHECK_PERIOD` | `30s` | PostgreSQL pool health-check period. |
+| `HEALTH_SAMPLE_INTERVAL` | `2s` | How often each API node checks its dependencies for `/health` and `/health/ready`. |
+| `HEALTH_CHECK_TIMEOUT` | `2s` | Deadline of one pass over those checks. |
 | `DB_STATEMENT_TIMEOUT` | `30s` | Default PostgreSQL statement timeout set by Strait sessions. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | `30s` | PostgreSQL idle-in-transaction timeout set by Strait sessions. |
 | `DB_LOCK_TIMEOUT` | `5s` | PostgreSQL lock timeout set by Strait sessions. |

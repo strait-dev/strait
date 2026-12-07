@@ -59,7 +59,7 @@ Resolve the underlying SQL error, then restart. Do not edit historical migration
 
 ## Live updates and SSE stopped working
 
-Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis. If `/health/ready` shows `redis` as `down`, readiness fails.
+Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis. If the internal `/health/ready` view shows `redis` as `down`, the instance reports `degraded` and keeps serving; see [When Redis stops answering](/guides/deployment#when-redis-stops-answering).
 
 - Verify `REDIS_URL` and that Redis is reachable.
 - Verify at least one `worker` or `all` mode process is running: it runs the event relay that publishes updates. See [Real-time updates](/concepts/real-time).

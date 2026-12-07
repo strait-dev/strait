@@ -61,28 +61,6 @@ func newTestServer(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher) *
 	return srv
 }
 
-func newTestServerWithPinger(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher, pinger Pinger) *Server {
-	t.Helper()
-	cfg := &config.Config{
-		InternalSecret:      "test-secret-value",
-		MaxBulkTriggerItems: 500,
-		JWTSigningKey:       testJWTSigningKey,
-	}
-	var p pubsub.Publisher
-	if pub != nil {
-		p = pub
-	}
-	srv := NewServer(ServerDeps{
-		Config: cfg,
-		Store:  s,
-		Queue:  q,
-		PubSub: p,
-		Pinger: pinger,
-	})
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 func authedRequest(method, path string, body string) *http.Request {
 	var r *http.Request
 	if body != "" {

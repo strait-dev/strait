@@ -147,7 +147,7 @@ func TestNewRedisChecker(t *testing.T) {
 				if tt.wantErrPart != "" {
 					assert.Contains(t, err.Error(), tt.wantErrPart)
 				}
-				assert.True(t, IsCritical(checker))
+				assert.False(t, IsCritical(checker))
 				return
 			}
 			require.NoError(t, err)
@@ -193,4 +193,31 @@ func TestNewQueueDepthChecker(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestREST168_OnlyTheDatabaseTakesANodeOutOfRotation(t *testing.T) {
+	t.Parallel()
+
+	failing := map[string]Checker{
+		"REST-168 Redis down is degraded":          NewRedisChecker(&mockRedisPinger{err: errors.New("down")}),
+		"REST-168 a full worker pool is degraded":  NewPoolChecker(&mockPool{available: 0, active: 1}),
+		"REST-168 a deep queue is degraded":        NewQueueDepthChecker(func(context.Context) (int64, error) { return 11, nil }, 10),
+		"REST-168 audit dead letters are degraded": NewAuditProbe(deadletterCount(1)),
+	}
+	for name, checker := range failing {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			registry := NewRegistry()
+			registry.Register(NewChecker("database", func(context.Context) error { return nil }))
+			registry.Register(checker)
+
+			assert.Equal(t, StatusDegraded, registry.CheckAll(t.Context()).Status)
+		})
+	}
+}
+
+type deadletterCount int64
+
+func (n deadletterCount) CountAuditEventsDeadletter(context.Context) (int64, error) {
+	return int64(n), nil
 }

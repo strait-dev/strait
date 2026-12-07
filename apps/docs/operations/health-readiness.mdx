@@ -6,9 +6,15 @@ icon: "heart-pulse"
 
 Strait exposes two HTTP endpoints for health checking: `/health` for liveness and `/health/ready` for readiness. Both are unauthenticated by default and return a minimal body, so an external probe cannot fingerprint your infrastructure. Sending the `X-Internal-Secret` header returns a detailed per-subsystem breakdown.
 
+## Cached verdict
+
+Neither endpoint runs a check when you call it. Each API node samples its dependencies in the background, every `HEALTH_SAMPLE_INTERVAL` (2s), with `HEALTH_CHECK_TIMEOUT` (2s) per pass, and both endpoints answer from the newest sample. A probe costs the same however often it runs and however loaded the node is.
+
+The database check is `SELECT 1` on a connection kept for it, outside the request pool, so a node whose pool is full still reports that PostgreSQL answers.
+
 ## Liveness: `/health`
 
-`/health` answers one question: is the process up and serving HTTP? It always returns `200 OK`. The `status` field reflects overall health, but the status code does not change, so a liveness probe never restarts the process just because a downstream dependency is briefly degraded.
+`/health` answers one question: is the process up and serving HTTP? It reads neither PostgreSQL nor Redis, and always returns `200 OK`. The `status` field reflects overall health, but the status code does not change, so a liveness probe never restarts the process just because a downstream dependency is briefly degraded.
 
 ```bash
 curl http://localhost:8080/health
@@ -51,7 +57,7 @@ curl http://localhost:8080/health -H "X-Internal-Secret: $INTERNAL_SECRET"
 
 ## Readiness: `/health/ready`
 
-`/health/ready` answers a different question: should this instance receive traffic right now? It returns `200` when the instance is ready and `503 Service Unavailable` when a critical dependency is down. Point your load balancer and your Kubernetes readiness probe here.
+`/health/ready` answers a different question: should this instance receive traffic right now? It returns `200` when the instance is ready and `503 Service Unavailable` when a critical dependency is down, or when the node has no sample younger than two sampling periods. Point your load balancer and your Kubernetes readiness probe here.
 
 ```bash
 curl http://localhost:8080/health/ready
@@ -71,12 +77,14 @@ When a critical dependency is down, the same endpoint returns `503`:
 
 With the internal secret, `/health/ready` returns the full component inventory, including per-check latency and the error message for any failing check:
 
+`latency_ms` and `error` come from the newest sample.
+
 ```json
 {
   "status": "degraded",
   "components": [
     { "name": "database", "status": "up", "latency_ms": 2 },
-    { "name": "redis", "status": "down", "latency_ms": 5001, "error": "redis ping failed: context deadline exceeded" },
+    { "name": "redis", "status": "down", "latency_ms": 500, "error": "redis ping failed: context deadline exceeded" },
     { "name": "worker_pool", "status": "up", "latency_ms": 0 },
     { "name": "queue_depth", "status": "up", "latency_ms": 3 }
   ]
@@ -90,11 +98,13 @@ Each subsystem check is either critical or non-critical. A failing critical chec
 | Check | Criticality | Failing means |
 |---|---|---|
 | `database` | Critical | PostgreSQL is unreachable. Readiness fails. |
-| `redis` | Critical | Redis is unreachable. Readiness fails. |
-| `worker_pool` | Critical | The executor pool is exhausted with no available slots. |
-| `queue_depth` | Critical | Pending work exceeds the configured threshold. |
+| `redis` | Non-critical | Redis does not answer. See [When Redis stops answering](/guides/deployment#when-redis-stops-answering). |
+| `worker_pool` | Non-critical | Every executor slot is busy. |
+| `queue_depth` | Non-critical | More runs are queued than the threshold of 100 per unit of `WORKER_CONCURRENCY`, at least 1000. |
+| `audit_emit_health` | Non-critical | Audit events are waiting in the dead-letter table. |
+| `audit_dml_guard` | Non-critical | The database role can change audit records. |
 
-`degraded` is reserved for probes that do not decide whether the instance can run work, such as audit posture. Losing PostgreSQL or Redis removes core runtime capacity, so readiness reports `down`.
+Only PostgreSQL decides readiness. Every node shares Redis and the queue, so a check on either would take all of them out of rotation at the same time.
 
 ## Wiring probes
 

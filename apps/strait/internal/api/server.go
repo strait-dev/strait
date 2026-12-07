@@ -520,11 +520,6 @@ type ActorSyncer interface {
 	UpsertKnownActor(ctx context.Context, id, email, name string) error
 }
 
-// Pinger checks service health.
-type Pinger interface {
-	Ping(ctx context.Context) error
-}
-
 // WorkflowCallback is called after a run reaches a terminal state via SDK or cancel.
 type WorkflowCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
@@ -661,8 +656,7 @@ type Server struct {
 	config                     *config.Config
 	metrics                    *telemetry.Metrics
 	metricsHandler             http.Handler
-	pinger                     Pinger
-	healthRegistry             *health.Registry
+	healthSampler              *health.Sampler
 	workflowCallback           WorkflowCallback
 	workflowEngine             WorkflowTrigger
 	txPool                     store.TxBeginner
@@ -820,7 +814,6 @@ type ServerDeps struct {
 	Queue                queue.Queue
 	PubSub               pubsub.Publisher
 	MetricsHandler       http.Handler
-	Pinger               Pinger
 	HealthRegistry       *health.Registry
 	WorkflowCallback     WorkflowCallback
 	WorkflowEngine       WorkflowTrigger
@@ -902,8 +895,6 @@ func NewServer(deps ServerDeps) *Server {
 		config:             deps.Config,
 		metrics:            deps.Metrics,
 		metricsHandler:     deps.MetricsHandler,
-		pinger:             deps.Pinger,
-		healthRegistry:     deps.HealthRegistry,
 		workflowCallback:   deps.WorkflowCallback,
 		workflowEngine:     deps.WorkflowEngine,
 		txPool:             deps.TxPool,
@@ -991,6 +982,14 @@ func NewServer(deps ServerDeps) *Server {
 			deps.Config.DBBackpressureAcquireWaitThreshold,
 		)
 		srv.poolBackpressure.Start()
+	}
+
+	if deps.HealthRegistry != nil {
+		srv.healthSampler = health.NewSampler(deps.HealthRegistry, health.SamplerConfig{
+			Interval: deps.Config.HealthSampleInterval,
+			Timeout:  deps.Config.HealthCheckTimeout,
+		})
+		srv.healthSampler.Start()
 	}
 
 	srv.router = srv.routes()
@@ -1138,6 +1137,9 @@ func (s *Server) Close() {
 	if s.poolBackpressure != nil {
 		s.poolBackpressure.Stop()
 	}
+	if s.healthSampler != nil {
+		s.healthSampler.Stop()
+	}
 	if s.bgPool != nil {
 		s.bgPool.StopAndWait()
 	}
@@ -1166,12 +1168,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	secret := r.Header.Get("X-Internal-Secret")
 	isInternal := secret != "" && crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
 
-	if s.healthRegistry != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		result := s.healthRegistry.CheckAll(ctx)
+	// Liveness reads the newest sample and nothing else: a slow or absent
+	// dependency must never get the process restarted.
+	if s.healthSampler != nil {
+		result, sampled := s.healthSampler.Last()
 
-		if result.Status != health.StatusUp {
+		if sampled && result.Status != health.StatusUp {
 			resp["status"] = string(result.Status)
 		}
 
@@ -1198,49 +1200,25 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 	isInternal := secret != "" && s.config != nil && s.config.InternalSecret != "" &&
 		crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
 
-	if s.healthRegistry != nil {
-		result := s.healthRegistry.CheckAll(r.Context())
-		if result.Status == health.StatusDown {
-			if isInternal {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				if err := json.NewEncoder(w).Encode(result); err != nil {
-					slog.Warn("failed to encode health check response", "error", err)
-				}
-				return
-			}
-			respondJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
-			return
-		}
-		if isInternal {
-			respondJSON(w, http.StatusOK, result)
-			return
-		}
+	if s.healthSampler == nil {
 		respondJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 		return
 	}
-
-	_, err := s.store.QueueStats(r.Context())
-	if err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), s.healthSampler.Timeout())
+	defer cancel()
+	result := s.healthSampler.Verdict(ctx)
+	if result.Status == health.StatusDown {
 		if isInternal {
-			respondError(w, r, http.StatusServiceUnavailable, "database not ready")
+			respondJSON(w, http.StatusServiceUnavailable, result)
 			return
 		}
 		respondJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
 		return
 	}
-
-	if s.pinger != nil {
-		if err := s.pinger.Ping(r.Context()); err != nil {
-			if isInternal {
-				respondError(w, r, http.StatusServiceUnavailable, "redis not ready")
-				return
-			}
-			respondJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
-			return
-		}
+	if isInternal {
+		respondJSON(w, http.StatusOK, result)
+		return
 	}
-
 	respondJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 

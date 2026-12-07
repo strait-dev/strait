@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/health"
 	"strait/internal/store"
 
 	"github.com/jackc/pgx/v5"
@@ -1436,63 +1438,40 @@ func TestHandleUpdateJob_WithRunTTL(t *testing.T) {
 	)
 }
 
-func TestHealthReady_RedisDown(t *testing.T) {
+func TestHealthReady_RedisDownStaysInRotation(t *testing.T) {
 	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Running: 0, Scheduled: 0}, nil
-		},
+	for name, tc := range map[string]struct {
+		database, redis error
+		want            int
+	}{
+		"REST-168 Redis down keeps the node ready":    {redis: errors.New("refused"), want: http.StatusOK},
+		"REST-137 PostgreSQL down takes the node out": {database: errors.New("refused"), want: http.StatusServiceUnavailable},
+		"REST-137 a healthy node is ready":            {want: http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reg := health.NewRegistry()
+			reg.Register(health.NewChecker("database", func(context.Context) error { return tc.database }))
+			reg.Register(health.NewRedisChecker(pingFunc(func(context.Context) error { return tc.redis })))
+			srv := NewServer(ServerDeps{
+				Config:         &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+				Store:          &APIStoreMock{},
+				Queue:          &mockQueue{},
+				HealthRegistry: reg,
+			})
+			t.Cleanup(srv.Close)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+
+			assert.Equal(t, tc.want, w.Code)
+		})
 	}
-
-	pinger := &mockPinger{err: fmt.Errorf("redis connection refused")}
-
-	srv := newTestServerWithPinger(t, ms, &mockQueue{}, nil, pinger)
-
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	assert.Equal(
-		t, http.StatusServiceUnavailable,
-
-		w.Code)
 }
 
-func TestHealthReady_NoPinger(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Running: 0, Scheduled: 0}, nil
-		},
-	}
+type pingFunc func(context.Context) error
 
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	assert.Equal(
-		t, http.StatusOK,
-		w.Code)
-}
-
-func TestHealthReady_RedisOK(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Running: 0, Scheduled: 0}, nil
-		},
-	}
-
-	pinger := &mockPinger{err: nil}
-	srv := newTestServerWithPinger(t, ms, &mockQueue{}, nil, pinger)
-
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	assert.Equal(
-		t, http.StatusOK,
-		w.Code)
-}
+func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 func TestHandleListRunEvents_Success(t *testing.T) {
 	t.Parallel()

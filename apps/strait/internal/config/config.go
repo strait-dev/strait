@@ -102,7 +102,11 @@ type Config struct {
 	DBMaxConnLifetime   time.Duration `env:"DB_MAX_CONN_LIFETIME" default:"30m"`
 	DBMaxConnIdleTime   time.Duration `env:"DB_MAX_CONN_IDLE_TIME" default:"5m"`
 	DBHealthCheckPeriod time.Duration `env:"DB_HEALTH_CHECK_PERIOD" default:"30s"`
-	DBStatementTimeout  time.Duration `env:"DB_STATEMENT_TIMEOUT" default:"30s"`
+	// HealthSampleInterval and HealthCheckTimeout pace the background sampler
+	// whose verdict the health endpoints answer from.
+	HealthSampleInterval time.Duration `env:"HEALTH_SAMPLE_INTERVAL" default:"2s"`
+	HealthCheckTimeout   time.Duration `env:"HEALTH_CHECK_TIMEOUT" default:"2s"`
+	DBStatementTimeout   time.Duration `env:"DB_STATEMENT_TIMEOUT" default:"30s"`
 
 	// MVCC horizon guardrails. These prevent stray long transactions
 	// from pinning pg_xmin and blocking autovacuum on hot queue tables.

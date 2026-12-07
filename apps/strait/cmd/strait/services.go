@@ -233,6 +233,20 @@ func newProjectPurger(ctx context.Context, cfg *config.Config, queries *store.Qu
 	return purger.WithRecordStore(records), pool.Close, nil
 }
 
+// connectProbeDatabase opens the one connection the database health check runs
+// on. Its own pool means a node whose request pool is full still answers its
+// probes, so load does not take nodes out of rotation.
+func connectProbeDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
+	probeCfg := *cfg
+	probeCfg.DBMaxConns = 1
+	probeCfg.DBMinConns = 1
+	pool, err := connectDatabase(ctx, &probeCfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect the health probe: %w", err)
+	}
+	return pool, nil
+}
+
 // connectRedis creates and verifies the required Redis client for pub/sub.
 // It retries with exponential backoff up to 5 times on transient failures.
 func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *redis.Client, error) {
@@ -540,7 +554,6 @@ func startAPIServer(deps apiServerDeps) {
 		PubSub:               deps.publisher,
 		MetricsHandler:       deps.metricsHandler,
 		Metrics:              deps.metrics,
-		Pinger:               pingerFromPublisher(deps.publisher),
 		HealthRegistry:       deps.healthRegistry,
 		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
 		WorkflowEngine:       deps.workflowEngine,
@@ -590,14 +603,6 @@ func startAPIServer(deps apiServerDeps) {
 		defer shutdownCancel()
 		return httpServer.Shutdown(shutdownCtx)
 	})
-}
-
-func pingerFromPublisher(pub pubsub.Publisher) api.Pinger {
-	redisPub, ok := pub.(*pubsub.RedisPublisher)
-	if !ok {
-		return nil
-	}
-	return redisPub
 }
 
 // buildAuditSIEMDrain returns the forwarder of Record entries to the SIEM
@@ -1275,11 +1280,7 @@ func registerWorkerHealthChecks(
 
 	queueDepthThreshold := int64(max(workerConcurrency*100, 1000))
 	healthReg.Register(health.NewQueueDepthChecker(func(checkCtx context.Context) (int64, error) {
-		stats, err := queries.QueueStats(checkCtx)
-		if err != nil {
-			return 0, err
-		}
-		return int64(stats.Queued), nil
+		return queries.QueuedRunsUpTo(checkCtx, queueDepthThreshold+1)
 	}, queueDepthThreshold))
 }
 

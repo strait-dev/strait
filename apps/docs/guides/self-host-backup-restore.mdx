@@ -72,7 +72,7 @@ docker compose --env-file .env.selfhost \
 
 ```bash
 curl -sS http://localhost:8080/health | jq
-curl -sS http://localhost:8080/ready | jq
+curl -sS http://localhost:8080/health/ready | jq
 ```
 
 Then open the dashboard and verify:
