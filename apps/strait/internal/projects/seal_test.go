@@ -46,7 +46,7 @@ func openBatches(t *testing.T, reader sdkmetric.Reader, provider, unwrap string)
 	want := attribute.NewSet(attribute.String("key_provider", provider), attribute.String("unwrap", unwrap))
 	for _, scope := range collected.ScopeMetrics {
 		for _, m := range scope.Metrics {
-			if m.Name != "strait_seal_open_batch_values" {
+			if m.Name != "strait_seal_open_batch_items" {
 				continue
 			}
 			histogram, ok := m.Data.(metricdata.Histogram[int64])
