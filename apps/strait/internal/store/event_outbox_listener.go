@@ -17,6 +17,8 @@ const (
 	outboxRelayLockID int64 = 900_100_040
 
 	outboxDialTimeout = 10 * time.Second
+	// outboxDrainWindow is how long a wake gathers further notifications.
+	outboxDrainWindow = time.Millisecond
 
 	// outboxIdleTimeout is how long the server keeps a relay session that sends
 	// nothing. The leader lock lasts as long as the session, so this bounds how
@@ -136,13 +138,13 @@ func (l *OutboxListener) waitForNotification(ctx context.Context, timeout time.D
 		}
 		return false, fmt.Errorf("wait for outbox notification: %w", err)
 	}
-	// Drain what is already buffered, without waiting for more.
+	// Drain what is already buffered. One deadline covers the whole drain, so
+	// commits that keep arriving cannot hold off the pass they ask for.
+	drainCtx, drainCancel := context.WithTimeout(ctx, outboxDrainWindow)
+	defer drainCancel()
 	for {
-		drainCtx, drainCancel := context.WithTimeout(ctx, time.Millisecond)
-		_, drainErr := l.conn.WaitForNotification(drainCtx)
-		drainCancel()
-		if drainErr != nil {
-			// An empty buffer ends the drain; a broken session fails the next
+		if _, drainErr := l.conn.WaitForNotification(drainCtx); drainErr != nil {
+			// The deadline ends the drain; a broken session fails the next
 			// round trip.
 			return true, nil
 		}
