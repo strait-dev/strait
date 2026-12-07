@@ -89,6 +89,8 @@ curl -X POST https://api.strait.dev/sdk/v1/runs/{runID}/wait-for-event \
 
 When the event arrives, Strait re-queues the run with the event payload available to the handler.
 
+When the project has an [`event_triggers` limit](/configuration/environment-variables) and already holds that many waits open, the call returns `429` with code `limit_exceeded` and the run keeps executing.
+
 ## Sending an Event
 
 Send an event to resolve one waiting key:

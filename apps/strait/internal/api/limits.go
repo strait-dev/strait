@@ -36,7 +36,8 @@ type DispatchPriorityLimit interface {
 }
 
 // ResourceLimit guards the create path of a counted resource: jobs, environments, members, log
-// drains, notification channels, and cron schedules. It is implemented by usage.Service.
+// drains, notification channels, cron schedules, and event waits. It is implemented by
+// usage.Service.
 type ResourceLimit interface {
 	AdmitCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
 }
@@ -56,6 +57,18 @@ func (s *Server) admitCreate(ctx context.Context, projectID string, key usage.Li
 	}
 	if err := s.resourceLimit.AdmitCreate(ctx, tx, projectID, key); err != nil {
 		return limitSeamError("create "+string(key), err)
+	}
+	return nil
+}
+
+// admitEventTrigger refuses a wait that would pass the project's event_triggers limit. tx is
+// the transaction that writes the wait, so two waits at limit minus one cannot both pass.
+func (s *Server) admitEventTrigger(ctx context.Context, tx usage.DBTX, projectID string) error {
+	if s.resourceLimit == nil {
+		return nil
+	}
+	if err := s.resourceLimit.AdmitCreate(ctx, tx, projectID, usage.LimitEventTriggers); err != nil {
+		return limitSeamError("create "+string(usage.LimitEventTriggers), err)
 	}
 	return nil
 }

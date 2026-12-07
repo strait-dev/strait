@@ -24,6 +24,9 @@ const (
 	UsageLimitChannels      UsageLimitKey = "channels"
 	UsageLimitCronSchedules UsageLimitKey = "cron_schedules"
 	UsageLimitWorkers       UsageLimitKey = "workers"
+	// UsageLimitEventTriggers counts the event waits a project holds open, not the rows of
+	// waits that ended.
+	UsageLimitEventTriggers UsageLimitKey = "event_triggers"
 	// UsageLimitProjects counts the live projects of one organization. It has no per-project
 	// entry: only the instance default applies.
 	UsageLimitProjects UsageLimitKey = "projects"
@@ -51,6 +54,7 @@ const usageUnlimitedWord = "unlimited"
 var usageResourceKeys = []UsageLimitKey{
 	UsageLimitJobs, UsageLimitEnvironments, UsageLimitMembers, UsageLimitLogDrains,
 	UsageLimitChannels, UsageLimitCronSchedules, UsageLimitWorkers, UsageLimitProjects,
+	UsageLimitEventTriggers,
 }
 
 var usageValueKeys = []UsageLimitKey{

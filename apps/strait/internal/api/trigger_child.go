@@ -21,7 +21,8 @@ type childRun struct {
 	// wait, when set, is the event the parent waits on for this child. The
 	// parent's move to waiting, the child and the event commit together, so a
 	// refused child leaves the parent as it was and a parent never waits on an
-	// event that was not written.
+	// event that was not written. A project with no room for another wait gets no
+	// child either.
 	wait *domain.EventTrigger
 	// failure is the message of an error that has no response of its own.
 	failure string
@@ -84,6 +85,9 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 			}
 			if child.wait == nil {
 				return nil
+			}
+			if err := s.admitEventTrigger(txCtx, tx, child.parent.ProjectID); err != nil {
+				return err
 			}
 			child.wait.EventKey = domain.SpawnAwaitEventKeyPrefix + child.run.ID
 			if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
