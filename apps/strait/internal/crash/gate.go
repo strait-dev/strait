@@ -29,8 +29,8 @@ type Gate struct {
 	target string
 	client *http.Client
 
-	failMu  sync.Mutex
-	failing bool
+	failMu     sync.Mutex
+	failStatus int
 }
 
 // NewGate starts a gate in front of the stack's endpoint. It closes with the
@@ -51,15 +51,24 @@ func (g *Gate) URL() string { return g.server.URL + "/run" }
 // Fail makes the gate answer 500 to every call from now on, before any
 // effect, until Fail(false).
 func (g *Gate) Fail(on bool) {
-	g.failMu.Lock()
-	defer g.failMu.Unlock()
-	g.failing = on
+	status := 0
+	if on {
+		status = http.StatusInternalServerError
+	}
+	g.FailWith(status)
 }
 
-func (g *Gate) isFailing() bool {
+// FailWith is Fail with the status the gate answers. Zero lets calls through.
+func (g *Gate) FailWith(status int) {
 	g.failMu.Lock()
 	defer g.failMu.Unlock()
-	return g.failing
+	g.failStatus = status
+}
+
+func (g *Gate) failingStatus() int {
+	g.failMu.Lock()
+	defer g.failMu.Unlock()
+	return g.failStatus
 }
 
 // WaitAbandoned waits until the call at index i of Calls is marked abandoned,
@@ -99,9 +108,9 @@ func (g *Gate) serve(w http.ResponseWriter, r *http.Request) {
 		answered(func(c *Call) { c.Abandoned = true })
 		return
 	}
-	if g.isFailing() {
-		answered(func(c *Call) { c.Failed, c.Status = true, http.StatusInternalServerError })
-		w.WriteHeader(http.StatusInternalServerError)
+	if status := g.failingStatus(); status != 0 {
+		answered(func(c *Call) { c.Failed, c.Status = true, status })
+		w.WriteHeader(status)
 		return
 	}
 

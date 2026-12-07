@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -82,8 +83,9 @@ func TestDispatchKilledBeforeResultSaved(t *testing.T) {
 	})
 
 	t.Run("DISP-075 the fallback call and the redelivery after a crash send the primary call's key", func(t *testing.T) {
+		// The fallback is tried when the primary asks to be tried later, not on its server error.
 		primary := s.NewGate()
-		primary.Fail(true)
+		primary.FailWith(http.StatusTooManyRequests)
 		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "fallback-key"}, JobOptions{
 			EndpointURL: primary.URL(),
 			Fields:      map[string]any{"fallback_endpoint_url": s.Endpoint.URL()},

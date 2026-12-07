@@ -59,7 +59,7 @@ pred)`, `WaitCalls(ctx, n)`, and `ByKey(calls)`; the endpoint and gate also shar
   key. `Stack.NewEndpoint(cfg)` makes another endpoint whose calls and effects the invariant
   check counts with `Stack.Endpoint`'s.
 - `NewGate()` sits in front of the endpoint: it records a call on arrival, holds it, fails it
-  with `Fail(on)`, and forwards it on release; `WaitAbandoned(ctx, i)`.
+  with `Fail(on)` (500) or `FailWith(status)`, and forwards it on release; `WaitAbandoned(ctx, i)`.
 - `NewCallTap()` proxies to the endpoint and records start and end: `InFlight(key)`,
   `InFlightCount()`, `WaitInFlight(ctx, key)`, `FirstStartAfter(key, at)`.
 
