@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/wake"
 )
 
 // TimerKind says what a timer is about and what firing it does.
@@ -43,9 +45,11 @@ type Timer struct {
 }
 
 const (
-	// timerChannel is notified when a timer is added that is due before the
-	// leader would next look for one.
-	timerChannel = "strait_timers"
+	// timerChannel is notified, after the commit, when a timer was written that
+	// is due before the leader would next look for one. A trigger on timers
+	// raises it with a horizon of twice TimerIdleInterval, which also covers a
+	// writer whose transaction commits late.
+	timerChannel = wake.Timers
 	// timerLeaderLockID is the session advisory lock that makes one process fire
 	// timers.
 	timerLeaderLockID int64 = 900_100_060
@@ -60,16 +64,11 @@ const (
 	timerDrainWindow        = time.Millisecond
 )
 
-// timerWake ends an insert into timers. The horizon is twice TimerIdleInterval,
-// which also covers a writer whose transaction commits late.
-const timerWake = `RETURNING CASE WHEN fire_at <= now() + interval '2 seconds' THEN pg_notify('` + timerChannel + `', '') END`
-
 // timerInsert is the data-modifying CTE body that creates the timers of the rows
 // a statement writes. columns selects kind, subject_id, project_id and fire_at.
 func timerInsert(selection string) string {
 	return "INSERT INTO timers (kind, subject_id, project_id, fire_at)\n\t" + selection + "\n\t" +
-		"ON CONFLICT (kind, subject_id) DO UPDATE SET fire_at = EXCLUDED.fire_at, attempts = 0, last_error = NULL\n\t" +
-		timerWake
+		"ON CONFLICT (kind, subject_id) DO UPDATE SET fire_at = EXCLUDED.fire_at, attempts = 0, last_error = NULL"
 }
 
 const timerColumns = `kind, subject_id, project_id::text, fire_at, attempts,

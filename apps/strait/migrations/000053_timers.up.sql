@@ -23,6 +23,25 @@ ALTER TABLE timers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE timers FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON timers USING (((project_id = rls_project_id()) OR rls_platform()));
 
+-- The leader looks for the next due timer every second, so only a write due within two seconds has
+-- to wake it. The notice goes to the writing session, whose node notifies after the commit.
+CREATE FUNCTION timers_wake() RETURNS trigger
+    LANGUAGE plpgsql
+    SET client_min_messages = notice
+AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM written WHERE fire_at <= now() + interval '2 seconds') THEN
+        RAISE NOTICE USING ERRCODE = 'SW001', MESSAGE = 'strait_timers';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER timers_wake_insert AFTER INSERT ON timers
+    REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION timers_wake();
+CREATE TRIGGER timers_wake_update AFTER UPDATE ON timers
+    REFERENCING NEW TABLE AS written FOR EACH STATEMENT EXECUTE FUNCTION timers_wake();
+
 INSERT INTO timers (kind, subject_id, project_id, fire_at)
 SELECT CASE WHEN trigger_type = 'sleep' THEN 'sleep' ELSE 'event_timeout' END, id, project_id, expires_at
 FROM event_triggers

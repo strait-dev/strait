@@ -41,7 +41,7 @@ snapshot cache, the order locks are taken in, the retry backoff, and the timer l
 
 ## Edges
 
-Imports `cache`, `clickhouse`, `domain`, `queue`, `store`, `telemetry`. Imported by `api` and
+Imports `cache`, `crashpoint`, `domain`, `queue`, `store`, `telemetry`. Imported by `api` and
 `cmd/strait`.
 
 ## Data
@@ -71,7 +71,8 @@ A step transition is one transaction (`transition.go`, `advance.go`):
 
 Timers (`timers.go`): one process holds the leader lock. It takes the due rows in batches, and the
 same transaction deletes them, applies their effects and advances the pipeline runs they settle.
-It then sleeps until the next due time, or until an insert of a sooner timer wakes it. A batch that
+It then sleeps until the next due time, at most a second, or until the node that committed a
+timer due sooner wakes it through [wake](../wake/README.md). A batch that
 fails is fired one timer at a time.
 
 Retries (`retry.go`): a transition that rolls back outside the driver records a `step_advance`

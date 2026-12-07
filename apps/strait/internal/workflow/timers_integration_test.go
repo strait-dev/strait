@@ -154,6 +154,14 @@ func TestTimerDriver(t *testing.T) {
 		assert.InDelta(t, 600, due[store.TimerEventTimeout][0], 30)
 
 		require.Equal(t, 1, s.fire(t, store.TimerEventTimeout))
+		// The relay exports the timed out wait from the event this change commits
+		// with, so the timer records nothing of its own.
+		var timedOut int
+		require.NoError(t, s.db.Pool.QueryRow(ctx, `
+			SELECT count(*) FROM event_outbox
+			WHERE topic = 'event_trigger.state_changed' AND payload->>'state' = 'timed_out'
+			  AND payload->>'workflow_run_id' = $1`, run.ID).Scan(&timedOut))
+		assert.Equal(t, 1, timedOut)
 
 		step := s.step(t, run.ID, "wait")
 		assert.Equal(t, domain.StepFailed, step.Status)
@@ -487,7 +495,7 @@ func TestTimerDriver(t *testing.T) {
 		assert.Greater(t, lag, -0.05, "a timer never fires early")
 	})
 
-	t.Run("DUR-007 adding a timer that is due soon notifies the leader", func(t *testing.T) {
+	t.Run("DUR-007 the server wakes the leader after a timer due soon commits", func(t *testing.T) {
 		s := newTimerStack(t)
 		session, leader, err := store.LeadTimers(ctx, s.db.Pool.Config().ConnString())
 		require.NoError(t, err)
@@ -499,8 +507,18 @@ func TestTimerDriver(t *testing.T) {
 		assert.False(t, leads, "one session leads at a time")
 		assert.Nil(t, second)
 
+		// The writing transaction sends no NOTIFY: that would make every such commit
+		// wait on one database-wide lock.
 		s.run(t, domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 1})
 		start := time.Now()
+		require.NoError(t, session.Wait(ctx, 500*time.Millisecond))
+		assert.GreaterOrEqual(t, time.Since(start), 500*time.Millisecond)
+
+		waking := testutil.WakingPool(t, s.db.Pool.Config().ConnString())
+		_, err = waking.Exec(ctx, `INSERT INTO timers (kind, subject_id, project_id, fire_at)
+			VALUES ('run_deadline', $1, $2, now() + interval '1 second')`, testutil.ID("soon"), s.project)
+		require.NoError(t, err)
+		start = time.Now()
 		require.NoError(t, session.Wait(ctx, 5*time.Second))
 		assert.Less(t, time.Since(start), time.Second)
 	})

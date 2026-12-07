@@ -150,8 +150,7 @@ func stepAdvanceInsert(selection string) string {
 		WHERE NOT EXISTS (
 			SELECT 1 FROM workflow_dead_letters d WHERE d.kind = 'step_advance' AND d.subject_id = due.id::text
 		)
-		ON CONFLICT (kind, subject_id) DO NOTHING
-		` + timerWake
+		ON CONFLICT (kind, subject_id) DO NOTHING`
 }
 
 // RetryStepAdvances records that the transition of these steps rolled back:
@@ -161,16 +160,12 @@ func (q *Queries) RetryStepAdvances(ctx context.Context, stepRunIDs []string, fa
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryStepAdvances")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, stepAdvanceInsert(`
+	_, err := q.db.Exec(ctx, stepAdvanceInsert(`
 		SELECT s.id, r.project_id, now() + $2::interval AS fire_at, $3::integer AS attempts, left($4, $5) AS last_error
 		FROM workflow_step_runs s
 		JOIN workflow_runs r ON r.id = s.workflow_run_id
 		WHERE s.id = ANY($1::uuid[])`), stepRunIDs, delay, failures, cause, deadLetterErrorLimit)
 	if err != nil {
-		return fmt.Errorf("retry step advances: %w", err)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return fmt.Errorf("retry step advances: %w", err)
 	}
 	return nil
