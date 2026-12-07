@@ -80,9 +80,15 @@ type ConnectedWorker struct {
 // Workers are keyed by project ID + worker ID so tenants can choose stable
 // worker IDs without a different project squatting on the same name.
 type ConnectionRegistry struct {
-	mu                   sync.RWMutex
-	workers              map[string]*ConnectedWorker   // keyed by project_id + worker_id
-	byAPIKey             map[string][]*ConnectedWorker // keyed by api_key_id
+	mu       sync.RWMutex
+	workers  map[string]*ConnectedWorker   // keyed by project_id + worker_id
+	byAPIKey map[string][]*ConnectedWorker // keyed by api_key_id
+	// byQueue holds the workers that serve each queue of a project, so a
+	// dispatch looks only at them.
+	byQueue map[projectQueue]map[*ConnectedWorker]struct{}
+	byToken map[uint64]*ConnectedWorker // keyed by registration token
+	// projectStreams counts the registered streams of each project.
+	projectStreams       map[string]int
 	pendingByProject     map[string]int
 	pendingByAPIKey      map[string]int
 	maxStreamsPerProject int
@@ -94,11 +100,19 @@ type ConnectionRegistry struct {
 	nextToken atomic.Uint64
 }
 
+type projectQueue struct {
+	projectID string
+	queue     string
+}
+
 // NewConnectionRegistry creates an empty ConnectionRegistry.
 func NewConnectionRegistry() *ConnectionRegistry {
 	return &ConnectionRegistry{
 		workers:              make(map[string]*ConnectedWorker),
 		byAPIKey:             make(map[string][]*ConnectedWorker),
+		byQueue:              make(map[projectQueue]map[*ConnectedWorker]struct{}),
+		byToken:              make(map[uint64]*ConnectedWorker),
+		projectStreams:       make(map[string]int),
 		pendingByProject:     make(map[string]int),
 		pendingByAPIKey:      make(map[string]int),
 		maxStreamsPerProject: defaultMaxWorkerStreamsPerProject,
@@ -183,8 +197,8 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 			return fmt.Errorf("worker_id %q already registered in project %q under a different api key", w.WorkerID, w.ProjectID)
 		}
 		// Same key reconnecting: signal the stale stream to exit, then evict
-		// the old byAPIKey pointer. The once guards against a concurrent
-		// CloseByAPIKey racing to close the same channel.
+		// it. The once guards against a concurrent CloseByAPIKey racing to
+		// close the same channel.
 		if existing.revokeCh != nil {
 			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
 		}
@@ -192,21 +206,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 			existing.handoff.replace()
 			w.runs = existing.runs
 		}
-		delete(r.workers, key)
-		if existing.APIKeyID != "" {
-			list := r.byAPIKey[existing.APIKeyID]
-			filtered := list[:0]
-			for _, e := range list {
-				if workerRegistryKey(e.ProjectID, e.WorkerID) != key {
-					filtered = append(filtered, e)
-				}
-			}
-			if len(filtered) == 0 {
-				delete(r.byAPIKey, existing.APIKeyID)
-			} else {
-				r.byAPIKey[existing.APIKeyID] = filtered
-			}
-		}
+		r.removeLocked(existing)
 	}
 	if r.projectStreamQuotaReachedLocked(w.ProjectID, 0) {
 		return fmt.Errorf("%w: project %s has reached %d active streams", ErrWorkerStreamQuotaExceeded, w.ProjectID, r.maxStreamsPerProject)
@@ -218,33 +218,63 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 		w.runs = &streamRuns{}
 	}
 	w.regToken = r.nextToken.Add(1)
-	r.workers[key] = w
-	if w.APIKeyID != "" {
-		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
-	}
+	r.addLocked(key, w)
 	return nil
 }
 
+// addLocked puts a registration into the registry and its indexes. Caller holds
+// r.mu.
+func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
+	r.workers[key] = w
+	r.byToken[w.regToken] = w
+	r.projectStreams[w.ProjectID]++
+	if w.APIKeyID != "" {
+		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
+	}
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		if r.byQueue[pq] == nil {
+			r.byQueue[pq] = make(map[*ConnectedWorker]struct{})
+		}
+		r.byQueue[pq][w] = struct{}{}
+	}
+}
+
+// removeLocked takes a registration out of the registry and its indexes. Caller
+// holds r.mu.
+func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
+	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
+	delete(r.byToken, w.regToken)
+	if r.projectStreams[w.ProjectID]--; r.projectStreams[w.ProjectID] <= 0 {
+		delete(r.projectStreams, w.ProjectID)
+	}
+	if w.APIKeyID != "" {
+		list := slices.DeleteFunc(r.byAPIKey[w.APIKeyID], func(entry *ConnectedWorker) bool { return entry == w })
+		if len(list) == 0 {
+			delete(r.byAPIKey, w.APIKeyID)
+		} else {
+			r.byAPIKey[w.APIKeyID] = list
+		}
+	}
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		delete(r.byQueue[pq], w)
+		if len(r.byQueue[pq]) == 0 {
+			delete(r.byQueue, pq)
+		}
+	}
+}
+
 func (r *ConnectionRegistry) projectStreamQuotaReachedLocked(projectID string, pending int) bool {
-	return r.maxStreamsPerProject > 0 && r.countProjectLocked(projectID)+pending >= r.maxStreamsPerProject
+	return r.maxStreamsPerProject > 0 && r.projectStreams[projectID]+pending >= r.maxStreamsPerProject
 }
 
 func (r *ConnectionRegistry) apiKeyStreamQuotaReachedLocked(apiKeyID string, pending int) bool {
 	return apiKeyID != "" && r.maxStreamsPerAPIKey > 0 && len(r.byAPIKey[apiKeyID])+pending >= r.maxStreamsPerAPIKey
 }
 
-func (r *ConnectionRegistry) countProjectLocked(projectID string) int {
-	count := 0
-	for _, worker := range r.workers {
-		if worker.ProjectID == projectID {
-			count++
-		}
-	}
-	return count
-}
-
-// Deregister removes a worker from the registry and cleans up the API key
-// index, but only if the stored entry's token matches the supplied token.
+// Deregister removes a worker from the registry and its indexes, but only if
+// the stored entry's token matches the supplied token.
 // This prevents a stale stream's deferred cleanup from evicting a live
 // replacement that registered after a reconnect race. A token of 0 is always
 // rejected (Register never assigns 0), making accidental zero-token calls
@@ -256,38 +286,11 @@ func (r *ConnectionRegistry) Deregister(workerID string, token uint64) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var key string
-	var w *ConnectedWorker
-	for candidateKey, candidate := range r.workers {
-		if candidate.WorkerID == workerID && candidate.regToken == token {
-			key = candidateKey
-			w = candidate
-			break
-		}
-	}
-	if w == nil {
+	w, ok := r.byToken[token]
+	if !ok || w.WorkerID != workerID {
 		return false
 	}
-	if w.regToken != token {
-		// The current registration belongs to a newer connection; the caller
-		// is a stale goroutine cleaning up its own (already-superseded) entry.
-		return false
-	}
-	delete(r.workers, key)
-	if w.APIKeyID != "" {
-		list := r.byAPIKey[w.APIKeyID]
-		filtered := list[:0]
-		for _, entry := range list {
-			if entry.regToken != token {
-				filtered = append(filtered, entry)
-			}
-		}
-		if len(filtered) == 0 {
-			delete(r.byAPIKey, w.APIKeyID)
-		} else {
-			r.byAPIKey[w.APIKeyID] = filtered
-		}
-	}
+	r.removeLocked(w)
 	return true
 }
 
@@ -479,7 +482,7 @@ func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environment
 // none qualify. Caller must hold r.mu (read or write).
 func (r *ConnectionRegistry) pickLocked(projectID, queue, environmentID string) *ConnectedWorker {
 	var best *ConnectedWorker
-	for _, w := range r.workers {
+	for w := range r.byQueue[projectQueue{projectID: projectID, queue: queue}] {
 		if !canReserveWorkerForQueue(w, projectID, queue, environmentID) {
 			continue
 		}

@@ -127,3 +127,56 @@ func TestReserveWorkerForQueue_EnvironmentScopedWorkerOnlyMatchesSameEnvironment
 	require.True(t, ok)
 	require.Equal(t, "wide", id)
 }
+
+func TestReserveWorkerForQueueFollowsRegistrations(t *testing.T) {
+	t.Parallel()
+
+	reserve := func(r *ConnectionRegistry, projectID, queue string) string {
+		id, _, ok := r.ReserveWorkerForQueue(projectID, queue, "")
+		if !ok {
+			return ""
+		}
+		r.IncrementProjectSlots(projectID, id)
+		return id
+	}
+
+	t.Run("WRK-053 a worker is picked for each of its queues and for no other project", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		require.NoError(t, r.Register(makeWorker("w1", "proj-a", "key-a", []string{"q1", "q2", "q2"}, 1)))
+		require.NoError(t, r.Register(makeWorker("w1", "proj-b", "key-b", []string{"q3"}, 1)))
+
+		assert.Equal(t, "w1", reserve(r, "proj-a", "q1"))
+		assert.Equal(t, "w1", reserve(r, "proj-a", "q2"))
+		assert.Empty(t, reserve(r, "proj-a", "q3"))
+		assert.Empty(t, reserve(r, "proj-b", "q1"))
+	})
+
+	t.Run("WRK-053 a reconnect with other queues is picked only for the new ones", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		old := makeWorker("w1", "proj-a", "key-a", []string{"old"}, 1)
+		require.NoError(t, r.Register(old))
+		require.NoError(t, r.Register(makeWorker("w1", "proj-a", "key-a", []string{"new"}, 1)))
+
+		assert.Empty(t, reserve(r, "proj-a", "old"))
+		assert.Equal(t, "w1", reserve(r, "proj-a", "new"))
+		assert.False(t, r.Deregister("w1", old.regToken), "the replaced stream removes nothing")
+		assert.Equal(t, "w1", reserve(r, "proj-a", "new"))
+	})
+
+	t.Run("WRK-052 a deregistered worker is no longer picked and frees its quota", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		r.maxStreamsPerProject = 1
+		first := makeWorker("w1", "proj-a", "key-a", []string{"q"}, 1)
+		require.NoError(t, r.Register(first))
+		require.ErrorIs(t, r.Register(makeWorker("w2", "proj-a", "key-b", []string{"q"}, 1)), ErrWorkerStreamQuotaExceeded)
+
+		require.True(t, r.Deregister("w1", first.regToken))
+
+		assert.Empty(t, reserve(r, "proj-a", "q"))
+		require.NoError(t, r.Register(makeWorker("w2", "proj-a", "key-b", []string{"q"}, 1)))
+		assert.Equal(t, "w2", reserve(r, "proj-a", "q"))
+	})
+}
