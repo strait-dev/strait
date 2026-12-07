@@ -9,7 +9,6 @@ import (
 
 	"time"
 
-	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -134,13 +133,6 @@ func WithSchedulerMetrics(m *telemetry.Metrics) SchedulerOption {
 func WithCronReloadInterval(interval time.Duration) SchedulerOption {
 	return func(s *Scheduler) {
 		s.cronReloadInterval = interval
-	}
-}
-
-// WithChExporter attaches the ClickHouse exporter to the reaper for event trigger analytics.
-func WithChExporter(e *clickhouse.Exporter) SchedulerOption {
-	return func(s *Scheduler) {
-		s.reaper.WithChExporter(e)
 	}
 }
 

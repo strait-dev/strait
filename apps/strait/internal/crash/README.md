@@ -82,10 +82,11 @@ the payload field `pipeline_key`. `ApproveStep`, `StartApprover(ctx, interval)`,
 `PipelineReport` with the step shape, repeated step starts, step and run disagreement, and
 the `Report` of the project's runs) read and drive pipeline runs.
 
-**Approvals and event waits** (`outbox_waits.go`): `AtApprovalDecision()` and `AtWaitCreation()`
-are gate points held at commit, for writes inside a longer transaction. `CreateWaitPipeline`
-builds a pipeline of one `wait_for_event` step, `StartNotifyReceiver` serves its notify URL, and
-`ReadAnalytics` reads a ClickHouse server from `testutil.SetupTestClickHouse` that the stack's
+**Approvals and event waits** (`outbox_waits.go`): `AtApprovalDecision()`, `AtWaitCreation()`
+and `AtWaitClosing(status)` are gate points held at commit, for writes inside a longer
+transaction. `CreateWaitPipeline` builds a pipeline of one `wait_for_event` step,
+`StartNotifyReceiver` serves its notify URL, `SendEvent` answers the wait, `ExpireWait` makes the
+reaper time it out, and `ReadAnalytics` reads a ClickHouse server from `testutil.SetupTestClickHouse` that the stack's
 processes were given.
 
 **Kills** (`kills.go`)

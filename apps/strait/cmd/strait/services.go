@@ -1128,7 +1128,6 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	dbPool := deps.dbPool
 	opts := []scheduler.SchedulerOption{
 		scheduler.WithSchedulerMetrics(deps.metrics),
-		scheduler.WithChExporter(deps.clickHouseExporter),
 		scheduler.WithReaperAdvisoryLocker(queries),
 		scheduler.WithIndexMaintainerAdvisoryLocker(queries),
 		scheduler.WithPriorityPromoter(

@@ -16,8 +16,9 @@ import (
 )
 
 // TestApprovalAndEventWaitSurviveACrash kills every process while an approval
-// decision, and while the creation of an event wait, is committing. What follows
-// from each change must come from the committed event alone.
+// decision, and while the creation, the receipt and the timeout of an event wait,
+// are committing. What follows from each change must come from the committed
+// event alone.
 func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
@@ -35,6 +36,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 			"CLICKHOUSE_EXPORT_ENABLED": "true",
 			// What a process only buffers dies with it.
 			"CLICKHOUSE_FLUSH_INTERVAL": "1h",
+			"REAPER_INTERVAL":           "1s",
 		},
 	})
 	stack := relayStack{Stack: s, a: s.Process("relay-a"), b: s.Process("relay-b")}
@@ -119,5 +121,54 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		var deliveries int
 		require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE event_trigger_id = $1`, triggerID).Scan(&deliveries))
 		assert.Equal(t, 1, deliveries)
+	})
+	startWait := func(t *testing.T, name string) (triggerID string) {
+		t.Helper()
+		pipelineID, err := s.CreateWaitPipeline(ctx, name, s.StartNotifyReceiver().URL)
+		require.NoError(t, err)
+		_, err = s.TriggerPipeline(ctx, pipelineID, uuid.NewString())
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			return s.DB.QueryRow(ctx, `SELECT id FROM event_triggers WHERE event_key = $1 AND status = 'waiting'`,
+				name+"-key").Scan(&triggerID) == nil
+		}, time.Minute, 100*time.Millisecond)
+		return triggerID
+	}
+	closedRowArrives := func(t *testing.T, triggerID, status string) {
+		t.Helper()
+		var committed string
+		require.NoError(t, s.DB.QueryRow(ctx, `SELECT status FROM event_triggers WHERE id = $1`, triggerID).Scan(&committed))
+		require.Equal(t, status, committed, "the change committed with no process alive")
+
+		restart(t)
+
+		require.NoError(t, analytics.WaitRow(ctx, RelayFailoverBound, "the "+status+" row", func(ctx context.Context) (int, error) {
+			return analytics.WaitRows(ctx, s.projectID, triggerID, status)
+		}))
+	}
+
+	t.Run("EVT-220 the receipt reaches analytics although every process died with its commit", func(t *testing.T) {
+		triggerID := startWait(t, "receipt-crash")
+
+		gate := stack.holdAt(ctx, t, AtWaitClosing("received"))
+		sendCtx, stopSending := context.WithCancel(ctx)
+		var sending conc.WaitGroup
+		// The call cannot be answered: the API dies while it commits.
+		sending.Go(func() { _ = s.SendEvent(sendCtx, "receipt-crash-key") })
+		killAll(t, gate)
+		stopSending()
+		sending.Wait()
+
+		closedRowArrives(t, triggerID, "received")
+	})
+
+	t.Run("EVT-220 the timeout reaches analytics although every process died with its commit", func(t *testing.T) {
+		triggerID := startWait(t, "timeout-crash")
+
+		gate := stack.holdAt(ctx, t, AtWaitClosing("timed_out"))
+		require.NoError(t, s.ExpireWait(ctx, triggerID))
+		killAll(t, gate)
+
+		closedRowArrives(t, triggerID, "timed_out")
 	})
 }
