@@ -16,7 +16,8 @@ which function or statement each action stands for.
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
-| [budgets](budgets/README.md) | one cost budget shared by runs: reservations, cost settlement, held runs and their release |
+| [budgets](budgets/README.md) | one cost budget shared by runs: its counter row, reservations, cost settlement, expiry, held runs and their release |
+| [usagelease](usagelease/README.md) | one usage limit shared by nodes: leased slices, spends, the exact path, flush, return and expiry |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
 | [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs |
 | [webhooks](webhooks/README.md) | webhook delivery claims: leases, the per-host bulkhead and outcomes written together |
