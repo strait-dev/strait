@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -459,19 +460,23 @@ func TestTraceAdversarial(t *testing.T) {
 		// Verify only expected headers are present (Content-Type, X-Run-ID, X-Job-ID,
 		// X-Attempt, Traceparent, Tracestate, plus standard Go HTTP headers).
 		allowedHeaders := map[string]bool{
-			"Content-Type":    true,
-			"X-Run-Id":        true,
-			"X-Job-Id":        true,
-			"X-Attempt":       true,
-			"Traceparent":     true,
-			"Tracestate":      true,
-			"Content-Length":  true,
-			"User-Agent":      true,
-			"Accept-Encoding": true,
-			"Host":            true,
+			"Content-Type":                true,
+			dispatch.HeaderIdempotencyKey: true,
+			dispatch.HeaderSignature:      true,
+			dispatch.HeaderTimestamp:      true,
+			dispatch.HeaderRunToken:       true,
+			"X-Run-Id":                    true,
+			"X-Job-Id":                    true,
+			"X-Attempt":                   true,
+			"Traceparent":                 true,
+			"Tracestate":                  true,
+			"Content-Length":              true,
+			"User-Agent":                  true,
+			"Accept-Encoding":             true,
+			"Host":                        true,
 		}
 		for key := range capturedHeaders {
-			assert.True(t, allowedHeaders[key])
+			assert.True(t, allowedHeaders[key], "unexpected header %s", key)
 		}
 	})
 }

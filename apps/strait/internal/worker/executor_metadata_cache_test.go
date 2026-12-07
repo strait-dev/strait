@@ -23,7 +23,7 @@ func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
-	job := &domain.Job{ID: "job-1", EnvironmentID: "env-1"}
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
 
 	first, err := exec.dispatchSecrets(context.Background(), job)
 	require.NoError(t, err)

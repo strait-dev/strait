@@ -355,14 +355,9 @@ func TestExecutor_Bulkheads_EnabledUnderLimitExecutes(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2,
+		1,
 	)
-	require.False(t,
-		calls[0].to != domain.
-			RunStateRunning ||
-			calls[1].to !=
-				domain.RunStateCompleted,
-	)
+	require.Equal(t, domain.RunStateCompleted, calls[0].to)
 	require.Equal(t, 0, exec.
 		bulkhead.ActiveCount("job-1"))
 }

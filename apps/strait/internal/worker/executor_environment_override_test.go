@@ -72,11 +72,11 @@ func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 	require.True(t,
 		overrideCalled,
 	)
@@ -137,11 +137,11 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 	require.False(t,
 		overrideCalled.
 			Load())
@@ -180,11 +180,11 @@ func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecutor_UnopenedValuesSendNothing(t *testing.T) {
@@ -260,11 +260,11 @@ func TestExecutor_EnvironmentOverride_SSRFBlocked(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 
 	// Should complete using original endpoint, not the blocked override.
 }
@@ -296,9 +296,9 @@ func TestExecutor_EnvironmentOverride_EmptyValueKeepsOriginal(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }

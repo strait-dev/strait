@@ -86,7 +86,7 @@ func TestDispatchHeaderInputsFirstAttemptSkipsCheckpoint(t *testing.T) {
 		},
 	}
 	exec := &Executor{store: store}
-	job := &domain.Job{ID: "job-1", EnvironmentID: "env-1"}
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
 	run := &domain.JobRun{ID: "run-1", Attempt: 1}
 
 	inputs, err := exec.dispatchHeaderInputs(context.Background(), job, run)
@@ -117,7 +117,7 @@ func TestDispatchHeaderInputsRetryUsesCache(t *testing.T) {
 		},
 	}
 	exec := &Executor{store: store}
-	job := &domain.Job{ID: "job-1", EnvironmentID: "env-1"}
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
 	run := &domain.JobRun{ID: "run-1", Attempt: 2}
 	ctx := withDispatchCache(context.Background())
 

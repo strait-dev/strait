@@ -40,6 +40,7 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 	store.getJobFn = func(_ context.Context, id string) (*domain.Job, error) {
 		return &domain.Job{
 			ID:          id,
+			ProjectID:   "proj-1",
 			EndpointURL: ts.URL,
 			MaxAttempts: 3,
 			TimeoutSecs: 30,
@@ -57,10 +58,11 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 		dequeueNFn: func(_ context.Context, _ int) ([]domain.JobRun, error) {
 			if dequeueCount.Add(1) == 1 {
 				return []domain.JobRun{{
-					ID:      "run-shutdown-1",
-					JobID:   "job-1",
-					Status:  domain.RunStateRunning,
-					Attempt: 1,
+					ID:        "run-shutdown-1",
+					JobID:     "job-1",
+					ProjectID: "proj-1",
+					Status:    domain.RunStateRunning,
+					Attempt:   1,
 				}}, nil
 			}
 			return nil, nil
@@ -116,19 +118,7 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 
 	transitionsMu.Lock()
 	defer transitionsMu.Unlock()
-	require.GreaterOrEqual(t,
-		len(transitions), 2,
-	)
-	assert.Equal(t,
-		"dequeued->executing",
-
-		transitions[0])
-
-	last := transitions[len(transitions)-1]
-	assert.Equal(t,
-		"executing->completed",
-
-		last)
+	assert.Equal(t, []string{"running->completed"}, transitions)
 }
 
 func TestExecutor_Run_PollsOnWakeSignal(t *testing.T) {

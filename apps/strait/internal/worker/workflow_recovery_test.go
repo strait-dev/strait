@@ -28,23 +28,12 @@ func TestExecutor_WorkflowStepVisibilityRaceRequeues(t *testing.T) {
 
 	exec.execute(context.Background(), run)
 
-	retries := store.scheduleRetries()
-	require.Len(t, retries,
-		1)
-	require.Equal(t, 1, retries[0].attempt)
-
 	calls := store.statusUpdates()
 	require.Len(t, calls,
 		1)
-	require.Equal(t,
-		domain.RunStateQueued,
-
-		calls[0].
-			to)
-	require.NotEqual(t, domain.
-		RunStateDeadLetter,
-
-		calls[0].to)
+	require.Equal(t, domain.RunStateWaiting, calls[0].to)
+	require.NotNil(t, calls[0].fields["next_retry_at"])
+	require.NotContains(t, calls[0].fields, "attempt", "a deferral spends no attempt")
 }
 
 func TestResolveExecutionPolicy_WrapsMissingStepRunAsTransient(t *testing.T) {

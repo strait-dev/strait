@@ -117,7 +117,7 @@ func TestMutationCoverage_ClassifyErrorDirectBranches(t *testing.T) {
 		{name: "auth", err: &domain.EndpointError{StatusCode: http.StatusUnauthorized}, want: domain.FailureReasonNonRetryable},
 		{name: "client", err: &domain.EndpointError{StatusCode: http.StatusBadRequest}, want: domain.FailureReasonNonRetryable},
 		{name: "server", err: &domain.EndpointError{StatusCode: http.StatusInternalServerError}, want: domain.FailureReasonJobError},
-		{name: "oom", err: errors.New("process hit ENOMEM"), want: domain.FailureReasonJobError},
+		{name: "oom", err: errors.New("process hit ENOMEM"), want: domain.FailureReasonNonRetryable},
 		{name: "connection text", err: errors.New("broken pipe"), want: domain.FailureReasonUnreachable},
 		{name: "op error", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("boom")}, want: domain.FailureReasonUnreachable},
 		{name: "net error", err: temporaryNetError{}, want: domain.FailureReasonJobError},

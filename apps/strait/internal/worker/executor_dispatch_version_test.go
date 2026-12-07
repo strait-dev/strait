@@ -59,11 +59,11 @@ func TestExecute_UsesVersionedJobConfig(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecute_FallsBackToLiveJob(t *testing.T) {
@@ -96,11 +96,11 @@ func TestExecute_FallsBackToLiveJob(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecute_VersionedConfig_PreservesTimeout(t *testing.T) {
@@ -134,11 +134,11 @@ func TestExecute_VersionedConfig_PreservesTimeout(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestResolveJobForRun_Pin(t *testing.T) {

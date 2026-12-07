@@ -39,14 +39,14 @@ func TestExecutor_AdaptiveTimeout_UsesP95WhenHigherThanStatic(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 	require.NotEqual(t, domain.
 		RunStateTimedOut,
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecutor_AdaptiveTimeout_FallsBackToStaticWhenP95Lower(t *testing.T) {
@@ -74,11 +74,11 @@ func TestExecutor_AdaptiveTimeout_FallsBackToStaticWhenP95Lower(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecutor_AdaptiveTimeout_FallsBackOnError(t *testing.T) {
@@ -106,11 +106,11 @@ func TestExecutor_AdaptiveTimeout_FallsBackOnError(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecutor_AdaptiveTimeout_DisabledDoesNotLoadHealthStats(t *testing.T) {
@@ -136,6 +136,6 @@ func TestExecutor_AdaptiveTimeout_DisabledDoesNotLoadHealthStats(t *testing.T) {
 	exec.execute(context.Background(), run)
 
 	calls := store.statusUpdates()
-	require.Len(t, calls, 2)
-	require.Equal(t, domain.RunStateCompleted, calls[1].to)
+	require.Len(t, calls, 1)
+	require.Equal(t, domain.RunStateCompleted, calls[0].to)
 }

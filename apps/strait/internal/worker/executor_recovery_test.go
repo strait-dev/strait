@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -54,40 +53,6 @@ func TestExecutor_Execute_JobLookupFails(t *testing.T) {
 		domain.RunStateDeadLetter,
 
 		calls[0].to)
-}
-
-func TestExecutor_Execute_StatusTransitionFails(t *testing.T) {
-	t.Parallel()
-	hit := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		hit <- struct{}{}
-	}))
-	defer server.Close()
-
-	store := &mockExecutorStore{}
-	store.getJobFn = func(context.Context, string) (*domain.Job, error) {
-		return testJob(server.URL, 1, 5), nil
-	}
-	store.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
-		if from == domain.RunStateRunning && to == domain.RunStateRunning {
-			return errors.New("write conflict")
-		}
-		return nil
-	}
-
-	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
-	run := testRun(1)
-	exec.execute(context.Background(), run)
-
-	calls := store.statusUpdates()
-	require.Len(t, calls,
-		1)
-
-	select {
-	case <-hit:
-		require.Fail(t, "dispatch was called after transition failure")
-	case <-time.After(100 * time.Millisecond):
-	}
 }
 
 func TestExecutor_NilMetrics(t *testing.T) {

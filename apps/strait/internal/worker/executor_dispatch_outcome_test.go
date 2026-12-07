@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,18 +41,12 @@ func TestExecutor_Dispatch_Success(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 
-	gotTransitions := []string{
-		fmt.Sprintf("%s->%s", calls[0].from, calls[0].to),
-		fmt.Sprintf("%s->%s", calls[1].from, calls[1].to),
-	}
-	testutil.AssertEqual(t, gotTransitions, []string{
-		"dequeued->executing",
-		"executing->completed",
-	})
+	require.Equal(t, domain.RunStateRunning, calls[0].from)
+	require.Equal(t, domain.RunStateCompleted, calls[0].to)
 
-	gotResult, ok := calls[1].fields["result"].(json.RawMessage)
+	gotResult, ok := calls[0].fields["result"].(json.RawMessage)
 	require.True(t,
 		ok)
 	require.Equal(t,
@@ -138,10 +130,10 @@ func TestExecutor_Dispatch_NonOKStatus(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].
+		calls[0].
 			to)
 }
 
@@ -178,9 +170,9 @@ func TestExecutor_Dispatch_Timeout(t *testing.T) {
 
 			calls := store.statusUpdates()
 			require.Len(t, calls,
-				2)
+				1)
 			require.Equal(t,
-				tt.wantStatus, calls[1].to,
+				tt.wantStatus, calls[0].to,
 			)
 		})
 	}
@@ -205,12 +197,12 @@ func TestExecutor_Dispatch_RetryOnFailure(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateQueued,
-		calls[1].to)
+		calls[0].to)
 
-	attempt, ok := calls[1].fields["attempt"].(int)
+	attempt, ok := calls[0].fields["attempt"].(int)
 	require.True(t,
 		ok)
 	require.Equal(t, 2, attempt)
@@ -235,10 +227,10 @@ func TestExecutor_SmartRetry_ClientErrorSkipsRetry(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].
+		calls[0].
 			to)
 }
 
@@ -261,10 +253,10 @@ func TestExecutor_SmartRetry_ServerErrorRetries(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateQueued,
-		calls[1].to)
+		calls[0].to)
 }
 
 func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
@@ -298,10 +290,10 @@ func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
-		calls[1].
+		calls[0].
 			to)
 }
 
@@ -336,10 +328,10 @@ func TestExecutor_Fallback_ClientErrorDoesNotUseFallback(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].
+		calls[0].
 			to)
 }
 
@@ -362,10 +354,10 @@ func TestExecutor_Dispatch_FinalFailure(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].
+		calls[0].
 			to)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
@@ -394,10 +386,10 @@ func TestExecutor_DLQ_TransitionsToDeadLetterOnExhaustedRetries(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].
+		calls[0].
 			to)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
@@ -424,13 +416,13 @@ func TestExecutor_Dispatch_EmptyResponse(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateCompleted,
-		calls[1].
+		calls[0].
 			to)
 
-	if _, ok := calls[1].fields["result"]; ok {
+	if _, ok := calls[0].fields["result"]; ok {
 		require.Fail(t,
 
 			"result field present for empty response, want absent")

@@ -136,10 +136,11 @@ func TestDISP139_SecretsLoadFailure(t *testing.T) {
 	})
 	t.Run("DISP-139 the run is snoozed for a later retry without spending an attempt", func(t *testing.T) {
 		calls := store.statusUpdates()
-		require.Len(t, calls, 2, "executing, then queued again")
-		assert.Equal(t, domain.RunStateRunning, calls[1].from)
-		assert.Equal(t, domain.RunStateQueued, calls[1].to)
-		assert.NotEmpty(t, store.scheduleRetries())
+		require.Len(t, calls, 1, "one move to waiting")
+		assert.Equal(t, domain.RunStateRunning, calls[0].from)
+		assert.Equal(t, domain.RunStateWaiting, calls[0].to)
+		assert.NotNil(t, calls[0].fields["next_retry_at"])
+		assert.NotContains(t, calls[0].fields, "attempt")
 	})
 	t.Run("DISP-139 the build error is a typed setup error that names the job, not the store", func(t *testing.T) {
 		_, err := exec.dispatchSecrets(context.Background(), &domain.Job{ID: "job-9", ProjectID: "p", EnvironmentID: "e"})

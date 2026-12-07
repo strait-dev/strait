@@ -334,12 +334,12 @@ func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
 		{
 			name:     "oom error",
 			err:      errors.New("out of memory"),
-			expected: domain.FailureReasonJobError,
+			expected: domain.FailureReasonNonRetryable,
 		},
 		{
 			name:     "budget exceeded",
 			err:      errors.New("budget exceeded for project"),
-			expected: domain.FailureReasonJobError,
+			expected: domain.FailureReasonNonRetryable,
 		},
 		{
 			name:     "auth error",

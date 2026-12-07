@@ -858,8 +858,7 @@ func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
 
 	t.Run("DUR-045 a run the disconnect cleanup requeued gets no second transition or lost attempt", func(t *testing.T) {
 		updates := ms.statusUpdates()
-		require.Len(t, updates, 1, "only the move to executing; the cleanup owns the requeue")
-		require.Equal(t, domain.RunStateRunning, updates[0].to)
+		require.Empty(t, updates, "the cleanup owns the requeue")
 		require.Empty(t, ms.scheduleRetries())
 	})
 }

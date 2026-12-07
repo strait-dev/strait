@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -133,6 +134,8 @@ func TestTransportErrorKinds(t *testing.T) {
 	t.Run("an endpoint that does not answer in time timed out", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			// The server only sees the caller leave once the body is read.
+			_, _ = io.Copy(io.Discard, r.Body)
 			<-r.Context().Done()
 		}))
 		t.Cleanup(srv.Close)

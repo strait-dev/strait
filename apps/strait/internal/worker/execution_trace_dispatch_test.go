@@ -35,9 +35,9 @@ func TestExecutor_ExecutionTracing_Enabled_CapturesTrace(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 
-	traceValue, ok := calls[1].fields["execution_trace"]
+	traceValue, ok := calls[0].fields["execution_trace"]
 	require.True(t,
 		ok)
 
@@ -75,12 +75,12 @@ func TestExecutor_ExecutionTracing_OnFailure_CapturesTrace(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].to)
+		calls[0].to)
 
-	traceValue, ok := calls[1].fields["execution_trace"]
+	traceValue, ok := calls[0].fields["execution_trace"]
 	require.True(t,
 		ok)
 
@@ -118,13 +118,13 @@ func TestExecutor_ExecutionTracing_OnTimeout_CapturesTrace(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
 		domain.RunStateDeadLetter,
-		calls[1].
+		calls[0].
 			to)
 
-	traceValue, ok := calls[1].fields["execution_trace"]
+	traceValue, ok := calls[0].fields["execution_trace"]
 	require.True(t,
 		ok)
 

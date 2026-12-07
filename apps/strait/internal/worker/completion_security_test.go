@@ -158,7 +158,10 @@ func TestCompletion_WebhookCallbackFailure(t *testing.T) {
 	run := &domain.JobRun{ID: "run-wh-fail", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job,
+	// The completion write is retried until its context ends.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := exec.completeRunWithWebhook(ctx, run, job,
 		domain.RunStateCompleted, map[string]any{"finished_at": time.Now()})
 	require.Error(t,
 		err)

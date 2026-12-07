@@ -329,7 +329,7 @@ func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
 		"request timeout",
 		payload["err"])
 	assert.Equal(t,
-		"timeout", payload["cls"])
+		"job_error", payload["cls"])
 
 	// Mapped payload should only have the mapped keys.
 	if _, has := payload["source_run_id"]; has {

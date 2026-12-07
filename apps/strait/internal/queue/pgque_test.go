@@ -1882,7 +1882,7 @@ func TestPgQueSendFreshReadyEventsUsesInitialGenerationWithoutLookup(t *testing.
 				generations, ok := args[1].([]int64)
 				require.True(t, ok)
 				require.True(t, slices.Equal(runIDs, []string{"run-a", "run-b"}))
-				require.True(t, slices.Equal(generations, []int64{0, 0}))
+				require.True(t, slices.Equal(generations, []int64{pgQueInitialReadyGeneration, pgQueInitialReadyGeneration}))
 
 				return pgconn.CommandTag{}, nil
 			}
@@ -1912,13 +1912,13 @@ func TestPgQueSendFreshReadyEventsUsesInitialGenerationWithoutLookup(t *testing.
 	assertPgQueReadyEvent(t, sentPayloads[0], pgQueReadyEvent{
 		RunID:      "run-a",
 		RouteKey:   pgQueHTTPRouteKey,
-		Generation: 0,
+		Generation: pgQueInitialReadyGeneration,
 		Priority:   9,
 	})
 	assertPgQueReadyEvent(t, sentPayloads[1], pgQueReadyEvent{
 		RunID:      "run-b",
 		RouteKey:   pgQueHTTPRouteKey,
-		Generation: 0,
+		Generation: pgQueInitialReadyGeneration,
 		Priority:   7,
 	})
 }
@@ -2509,9 +2509,9 @@ func TestPgQueSendFreshReadyEventsFetchesWorkerRoutesButNotGenerations(t *testin
 	require.Len(t, sentEvents, 3)
 
 	wantEvents := map[string]pgQueReadyEvent{
-		"run-a": {RunID: "run-a", RouteKey: pgQueWorkerRouteKey("project-a", "default", "prod"), Generation: 0, Priority: 9},
-		"run-b": {RunID: "run-b", RouteKey: pgQueWorkerRouteKey("project-a", "critical", "prod"), Generation: 0, Priority: 8},
-		"run-c": {RunID: "run-c", RouteKey: pgQueWorkerRouteKey("project-b", "bulk", ""), Generation: 0, Priority: 7},
+		"run-a": {RunID: "run-a", RouteKey: pgQueWorkerRouteKey("project-a", "default", "prod"), Generation: pgQueInitialReadyGeneration, Priority: 9},
+		"run-b": {RunID: "run-b", RouteKey: pgQueWorkerRouteKey("project-a", "critical", "prod"), Generation: pgQueInitialReadyGeneration, Priority: 8},
+		"run-c": {RunID: "run-c", RouteKey: pgQueWorkerRouteKey("project-b", "bulk", ""), Generation: pgQueInitialReadyGeneration, Priority: 7},
 	}
 	for runID, want := range wantEvents {
 		require.Equal(t, want, sentEvents[runID])
@@ -2920,6 +2920,9 @@ func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesNotifyAndCommitErrors(t *
 						}},
 					}, nil
 				case 4:
+					require.Contains(t, sql, "state = 'waiting'")
+					return routeErrorRows{}, nil
+				case 5:
 					require.Contains(t, sql, "ready_generation")
 					return &pgQueGenerationRows{
 						values: []pgQueGenerationRow{{runID: "run-a", generation: 9}},
@@ -3936,7 +3939,7 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 		func() error { return assignBytesDest(dest[6], nil) },
 		func() error { return assignBytesDest(dest[7], []byte(`{}`)) },
 		func() error { return assignStringPtrDest(dest[8], nil) },
-		func() error { return assignStringPtrDest(dest[9], nil) },
+		func() error { return assignFailureReasonDest(dest[9], run.FailureReason) },
 		func() error { return assignStringDest(dest[10], "system") },
 		func() error { return assignTimePtrDest(dest[11], nil) },
 		func() error { return assignTimePtrDest(dest[12], &now) },
@@ -4002,6 +4005,15 @@ func assignRunStatusDest(dest any, value domain.RunStateName) error {
 	ptr, ok := dest.(*domain.RunStateName)
 	if !ok {
 		return fmt.Errorf("destination %T is not *domain.RunStateName", dest)
+	}
+	*ptr = value
+	return nil
+}
+
+func assignFailureReasonDest(dest any, value domain.FailureReason) error {
+	ptr, ok := dest.(*domain.FailureReason)
+	if !ok {
+		return fmt.Errorf("destination %T is not *domain.FailureReason", dest)
 	}
 	*ptr = value
 	return nil

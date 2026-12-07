@@ -689,7 +689,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "FROM project_settings")
-				require.Equal(t, []any{"project-1"}, args)
+				require.Equal(t, []any{unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					maxQueued := 10
 					maxExecuting := 5
@@ -723,7 +723,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).GetProjectQuota(context.Background(), scopedProject("project-1"))
+		got, err := New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.NoError(t, err)
 		require.Equal(t, 10, got.MaxQueuedRuns)
 		require.Equal(t, "UTC", got.Timezone)
@@ -733,7 +733,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		got, err = New(db).GetProjectQuota(context.Background(), scopedProject("missing"))
+		got, err = New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.NoError(t, err)
 		require.Nil(t, got)
 
@@ -741,7 +741,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return scanErr }}
 		}
-		_, err = New(db).GetProjectQuota(context.Background(), scopedProject("project-1"))
+		_, err = New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.ErrorContains(t, err, "get project quota")
 		require.ErrorIs(t, err, scanErr)
 	})
@@ -866,10 +866,10 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			{
 				name: "default region",
 				call: func(q *Queries) error {
-					return q.UpdateProjectDefaultRegion(context.Background(), scopedProject("project-1"), "iad")
+					return q.UpdateProjectDefaultRegion(context.Background(), scopedProject(unitScopeProjectID), "iad")
 				},
 				wantSQL:  "default_region",
-				wantArgs: []any{"project-1", "iad"},
+				wantArgs: []any{unitScopeProjectID, "iad"},
 				wantErr:  "update project default region",
 			},
 		}
