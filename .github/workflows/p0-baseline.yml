@@ -50,7 +50,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Run P0 baseline tests
         working-directory: apps/strait

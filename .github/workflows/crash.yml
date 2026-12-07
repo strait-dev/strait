@@ -88,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Check every crash test is in exactly one shard
         run: apps/strait/scripts/crash-shards.sh check .github/crash-shards.json
@@ -111,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       # The kill points compile to no-ops without the tag, so their own tests
       # only run here.
@@ -148,7 +148,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Cache Docker images
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5

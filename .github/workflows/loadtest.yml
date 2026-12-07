@@ -61,7 +61,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Run ${{ matrix.label }} load tests
         working-directory: apps/strait
@@ -127,7 +127,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Start Strait
         working-directory: apps/strait
@@ -210,7 +210,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Run queue, store, and rate limit load tests
         working-directory: apps/strait
@@ -252,7 +252,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Run pipeline, worker, webhook, and workflow load tests
         working-directory: apps/strait

@@ -59,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       # `go vet` is intentionally not run here: the Lint workflow runs
       # golangci-lint with the `govet` analyzer enabled for the default and
@@ -203,7 +203,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Cache Docker images
         id: cache-docker-images

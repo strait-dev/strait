@@ -65,9 +65,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
-      - uses: ./.github/actions/setup-js
+      - uses: $/.github/actions/setup-js
 
       - name: Install Playwright browsers
         working-directory: apps/app
