@@ -696,6 +696,7 @@ func (s *Server) routes() chi.Router {
 			r.Post("/output", TypedHandler(s, http.StatusCreated, s.handleSDKOutput))
 			r.Post("/complete", TypedHandler(s, http.StatusOK, s.handleSDKComplete))
 			r.Post("/fail", TypedHandler(s, http.StatusOK, s.handleSDKFail))
+			r.Post("/cost", TypedHandler(s, http.StatusOK, s.handleSDKCost))
 			r.Post("/spawn", TypedHandler(s, http.StatusCreated, s.handleSDKSpawn))
 			r.Post("/continue", TypedHandler(s, http.StatusCreated, s.handleSDKContinue))
 			r.Post("/wait-for-event", TypedHandler(s, http.StatusOK, s.handleSDKWaitForEvent))

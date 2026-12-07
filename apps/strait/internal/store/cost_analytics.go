@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/domain"
+
 	"go.opentelemetry.io/otel"
 )
 
@@ -250,9 +252,9 @@ func (q *Queries) AggregateCostStatsHourly(ctx context.Context, hour time.Time) 
 		SELECT
 			b.project_id,
 			$1 AS hour,
-			0 AS usage_cost_microusd,
-			COALESCE(SUM(b.compute_cost_microusd), 0) AS compute_cost_microusd,
-			COUNT(*) AS run_count
+			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode = $3), 0) AS usage_cost_microusd,
+			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode <> $3), 0) AS compute_cost_microusd,
+			COUNT(*) FILTER (WHERE b.execution_mode <> $3) AS run_count
 		FROM billing_cost_events b
 		WHERE b.created_at >= $1 AND b.created_at < $2
 		GROUP BY b.project_id
@@ -261,7 +263,7 @@ func (q *Queries) AggregateCostStatsHourly(ctx context.Context, hour time.Time) 
 			compute_cost_microusd = EXCLUDED.compute_cost_microusd,
 			run_count = EXCLUDED.run_count`
 
-	_, err := q.db.Exec(ctx, query, hour, nextHour)
+	_, err := q.db.Exec(ctx, query, hour, nextHour, domain.CostExecutionModeReported)
 	if err != nil {
 		return fmt.Errorf("aggregate cost stats hourly: %w", err)
 	}

@@ -26,6 +26,7 @@ type BudgetService interface {
 	SetOrgTimezone(ctx context.Context, scope store.OrgScope, timezone string) error
 	ListHolds(ctx context.Context, scope store.ProjectScope) ([]domain.CostHold, error)
 	Approve(ctx context.Context, scope store.ProjectScope, runID, approver string, mayApproveOrganization bool) error
+	ReportRunCost(ctx context.Context, scope store.ProjectScope, report usage.CostReport) (usage.CostReportResult, error)
 }
 
 var _ BudgetService = (*usage.Budgets)(nil)

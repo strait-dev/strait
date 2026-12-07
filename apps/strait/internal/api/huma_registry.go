@@ -1750,6 +1750,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleSDKFail)
 
 	RegisterTypedOp(api, OpMeta{
+		ID: "sdk-report-cost", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/cost",
+		Summary: "Report run cost", Description: "Records what this execution of the run has cost so far, as a total, and applies the run's per-run cost budgets to everything it has spent. When stop is true a budget was passed: a block budget ends a running run as non-retryable, and a hold budget pauses it.",
+		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 410, 500, 501},
+	}, s.handleSDKCost)
+
+	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-spawn", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/spawn",
 		Summary: "Spawn a child run", Description: "Spawns a child run from within the current run for fan-out patterns.",
 		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},

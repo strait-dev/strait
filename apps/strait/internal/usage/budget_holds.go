@@ -172,94 +172,6 @@ func (b *Budgets) releaseWithRoom(ctx context.Context, listed domain.CostHold) (
 	return queued && err == nil, err
 }
 
-// RunCharge is a cost a run reports while it is running.
-type RunCharge struct {
-	// Key makes reporting the same cost again do nothing.
-	Key            string
-	ExecutionMode  string
-	AmountMicroUSD int64
-}
-
-// ChargeRun records a cost a running run reports and applies its per-run budgets to what
-// the run has spent so far. A block budget it has passed ends the run as non-retryable and
-// returns ErrBudgetExhausted; a hold budget pauses it and returns ErrBudgetHeld; a warn
-// budget only announces the breach. What the run already did stays done and recorded.
-func (b *Budgets) ChargeRun(ctx context.Context, claim RunClaim, charge RunCharge) error {
-	if charge.AmountMicroUSD < 0 {
-		return NewBudgetInvalid("a run cost must not be negative")
-	}
-	scope, err := store.NewProjectScope(claim.ProjectID)
-	if err != nil {
-		return degraded("scope budgets", err)
-	}
-	set, err := b.data.CostBudgetsForJob(ctx, scope, claim.JobID)
-	if err != nil {
-		return degraded("read budgets", err)
-	}
-	var decision budgetDecision
-	err = b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
-		decision = budgetDecision{}
-		if len(set.Budgets) > 0 {
-			if err := tx.LockCostBudgets(ctx, scope, orgLockKey(set)); err != nil {
-				return err
-			}
-		}
-		recorded, err := tx.SettleCost(ctx, scope, domain.CostCharge{
-			Key: charge.Key, RunID: claim.RunID, ExecutionMode: charge.ExecutionMode,
-			AmountMicroUSD: charge.AmountMicroUSD, At: b.now(), KeepReservation: true,
-		})
-		if err != nil || !recorded {
-			return err
-		}
-		approved, err := tx.ApprovedCostBudgets(ctx, scope, claim.RunID)
-		if err != nil {
-			return err
-		}
-		for _, budget := range set.Budgets {
-			if budget.Period != domain.CostPeriodRun ||
-				(budget.OnBreach != domain.CostBudgetBlock && slices.Contains(approved, budget.ID)) {
-				continue
-			}
-			use, err := tx.SumCostUse(ctx, scope, domain.CostUseQuery{RunID: claim.RunID}, BudgetCostGrace)
-			if err != nil {
-				return err
-			}
-			if use.SpentMicroUSD > budget.LimitMicroUSD {
-				decision.breaches = append(decision.breaches, budgetBreach{
-					budget: budget, use: use,
-					periodKey: breachPeriodKey(costWindow{Key: claim.RunID}, budget),
-				})
-			}
-		}
-		if err := b.announce(ctx, tx, scope, claim.RunID, decision.breaches); err != nil {
-			return err
-		}
-		return b.stopRunning(ctx, tx, scope, claim, decision)
-	})
-	if err != nil {
-		return fmt.Errorf("charge run %s: %w", claim.RunID, err)
-	}
-	if action := decision.action(); action == domain.CostBudgetBlock || action == domain.CostBudgetHold {
-		return decision.err()
-	}
-	return nil
-}
-
-func (b *Budgets) stopRunning(ctx context.Context, tx BudgetTx, scope store.ProjectScope, claim RunClaim, decision budgetDecision) error {
-	switch decision.action() {
-	case domain.CostBudgetBlock:
-		return tx.UpdateRunStatus(store.WithRunClaim(ctx, claim.RunID, claim.Generation),
-			claim.RunID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{
-				"error":          decision.err().Error(),
-				"failure_reason": domain.FailureReasonNonRetryable,
-			})
-	case domain.CostBudgetHold:
-		return b.hold(ctx, tx, scope, claim, decision)
-	default:
-		return nil
-	}
-}
-
 // recordRunPrice records a run's own cost, settles its reservation, and announces the
 // budgets that cost used up, in one transaction.
 func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge domain.CostCharge) (bool, error) {
@@ -287,26 +199,38 @@ func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge d
 		if err != nil || !recorded {
 			return err
 		}
-		claim := RunClaim{ProjectID: projectID, JobID: jobID, RunID: charge.RunID}
-		var used []budgetBreach
-		for _, budget := range set.Budgets {
-			query, window, err := b.useQuery(budget, set, claim)
-			if err != nil {
-				return err
-			}
-			use, err := tx.SumCostUse(ctx, scope, query, BudgetCostGrace)
-			if err != nil {
-				return err
-			}
-			over := use.SpentMicroUSD >= budget.LimitMicroUSD
-			if budget.Period == domain.CostPeriodRun {
-				over = use.SpentMicroUSD > budget.LimitMicroUSD
-			}
-			if over {
-				used = append(used, budgetBreach{budget: budget, use: use, periodKey: breachPeriodKey(window, budget)})
-			}
+		used, err := b.usedUp(ctx, tx, scope, set, RunClaim{ProjectID: projectID, JobID: jobID, RunID: charge.RunID})
+		if err != nil {
+			return err
 		}
 		return b.announce(ctx, tx, scope, charge.RunID, used)
 	})
 	return recorded, err
+}
+
+// usedUp returns the budgets that recorded spend has used up. A day or month budget is
+// used up when spend reaches its limit; a per-run budget when the run's spend passes it,
+// because a run may spend all of it.
+func (b *Budgets) usedUp(ctx context.Context, tx BudgetTx, scope store.ProjectScope, set domain.CostBudgetSet,
+	claim RunClaim,
+) ([]budgetBreach, error) {
+	var used []budgetBreach
+	for _, budget := range set.Budgets {
+		query, window, err := b.useQuery(budget, set, claim)
+		if err != nil {
+			return nil, err
+		}
+		use, err := tx.SumCostUse(ctx, scope, query, BudgetCostGrace)
+		if err != nil {
+			return nil, err
+		}
+		over := use.SpentMicroUSD >= budget.LimitMicroUSD
+		if budget.Period == domain.CostPeriodRun {
+			over = use.SpentMicroUSD > budget.LimitMicroUSD
+		}
+		if over {
+			used = append(used, budgetBreach{budget: budget, use: use, periodKey: breachPeriodKey(window, budget)})
+		}
+	}
+	return used, nil
 }

@@ -57,6 +57,14 @@ budget that the cost used up. Budgets sum the ledger by the time of each row. Th
 (`/v1/analytics/costs`, project costs, CSV export) sum the `usage_daily` cost meters.
 `usage.Record` adds usage that already happened in the caller's transaction, with no refusal.
 
+**A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run
+token, calls `usage.Budgets.ReportRunCost` with the total this execution has spent. One
+transaction takes the budget locks and the run row, records the difference to what the claim has
+reported (a ledger row with `execution_mode` `reported`, on the `token_cost` meter), announces
+each budget used up, and applies the per-run budgets: `block` moves a running run to
+`dead_letter`, `hold` moves it to `paused`. The executor's later write for that call then finds
+the run moved and changes nothing.
+
 **A held run is released.** `POST /v1/cost-holds/{runID}/approve` lets the run pass the budgets
 that held it; a budget that blocks still applies at its next claim. A sweep in `worker` and `all`
 modes (`usage.Budgets.ReleaseHeld`, every 15 s) queues held runs whose budgets have room again,
