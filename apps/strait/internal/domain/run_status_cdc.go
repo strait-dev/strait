@@ -1,8 +1,7 @@
 package domain
 
 // internal/cdc reads run rows by these names until the event outbox replaces
-// it, and the cron scheduler still spells canceled the old way. Nothing else may
-// use them: this file is deleted with those uses.
+// it. Nothing else may use them: this file is deleted with internal/cdc.
 
 // RunStatus is the name internal/cdc uses for a run state.
 type RunStatus = RunStateName

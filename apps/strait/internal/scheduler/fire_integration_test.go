@@ -97,7 +97,7 @@ func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 		ID:        uuid.Must(uuid.NewV7()).String(),
 		JobID:     f.job.ID,
 		ProjectID: f.job.ProjectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	require.NoError(t, f.pq.Enqueue(ctx, existing))
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
@@ -107,7 +107,7 @@ func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusQueued, got.Status)
+		assert.Equal(t, domain.RunStateQueued, got.Status)
 	})
 
 	t.Run("TRIG-032 the fire cancels the active run and leaves its own", func(t *testing.T) {
@@ -115,7 +115,7 @@ func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusCanceled, got.Status)
+		assert.Equal(t, domain.RunStateCanceled, got.Status)
 		assert.Equal(t, 1, f.runsFor(t, ctx, at))
 		assert.Equal(t, 1, f.activeRuns(t, ctx))
 	})

@@ -57,7 +57,7 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaPreventsInsert(t *testing.T)
 		ID:        uuid.Must(uuid.NewV7()).String(),
 		JobID:     job.ID,
 		ProjectID: project.ID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	require.NoError(t, pq.
 		Enqueue(ctx,

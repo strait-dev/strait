@@ -783,7 +783,7 @@ func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, 
 				JobID:             cr.JobID,
 				ProjectID:         cr.ProjectID,
 				WorkflowStepRunID: cr.WorkflowStepRunID,
-				Status:            domain.StatusCanceled,
+				Status:            domain.RunStateCanceled,
 				Error:             "canceled by cron overlap policy: cancel_running",
 				ExecutionMode:     cr.ExecutionMode,
 			}

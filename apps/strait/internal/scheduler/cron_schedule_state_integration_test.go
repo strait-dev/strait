@@ -124,7 +124,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 		ID:        uuid.Must(uuid.NewV7()).String(),
 		JobID:     f.job.ID,
 		ProjectID: f.job.ProjectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	require.NoError(t, f.pq.Enqueue(ctx, existing))
 	require.Equal(t, 1, f.activeRuns(t, ctx))
@@ -135,7 +135,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 		assert.Equal(t, 1, f.activeRuns(t, ctx))
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusQueued, got.Status)
+		assert.Equal(t, domain.RunStateQueued, got.Status)
 	})
 
 	t.Run("TRIG-011 resuming starts new fires and leaves the in-flight run", func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 		assert.Equal(t, 2, f.activeRuns(t, ctx))
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusQueued, got.Status)
+		assert.Equal(t, domain.RunStateQueued, got.Status)
 	})
 
 	t.Run("TRIG-012 deleting the job is refused while runs are in flight", func(t *testing.T) {

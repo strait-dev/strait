@@ -331,7 +331,7 @@ func TestScopedChildrenAndJoins(t *testing.T) {
 
 		stats, err := q.GetJobGroupStats(ctx, a.project, groupA.ID)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]int{string(domain.StatusQueued): 1}, stats.RunCounts)
+		assert.Equal(t, map[string]int{string(domain.RunStateQueued): 1}, stats.RunCounts)
 
 		require.NoError(t, q.PauseJobsByGroup(ctx, a.project, groupA.ID))
 		assert.True(t, jobPaused(t, ctx, jobA.ID))
