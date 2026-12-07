@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/jackc/pgx/v5"
@@ -24,12 +25,8 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// DailyAmount is one usage_daily row.
-type DailyAmount struct {
-	Day    time.Time
-	Meter  Meter
-	Amount int64
-}
+// DailyAmount is a project's total of one meter on one day.
+type DailyAmount = domain.UsageDailyAmount
 
 // Store is the meter sink seam: where per-day meter totals live. The Postgres adapter is
 // the source of truth (USE-Q12). MemoryStore is the fake.
@@ -49,7 +46,9 @@ type Store interface {
 	LimitReached(ctx context.Context, tx DBTX, projectID string, key LimitKey, window string, limit int64) error
 }
 
-// PGStore is the Postgres adapter over the usage_daily table.
+// PGStore is the Postgres adapter. A meter's committed total is its usage_daily rows plus
+// what leases have not flushed yet; Used and Daily read both, so they are exact. usage_daily
+// alone is behind by at most one flush, or by a lease's lifetime after a node dies.
 type PGStore struct{}
 
 var _ Store = PGStore{}
@@ -62,19 +61,17 @@ func (PGStore) Lock(ctx context.Context, tx DBTX, key string) error {
 	return nil
 }
 
-// Used sums usage_daily.amount over [from, to).
+// Used returns the meter's committed total over the days in [from, to).
 func (PGStore) Used(ctx context.Context, tx DBTX, projectID string, meter Meter, from, to time.Time) (int64, error) {
-	var used int64
-	err := tx.QueryRow(ctx, `
-		SELECT LEAST(COALESCE(SUM(amount), 0), 9223372036854775807)::bigint
-		FROM usage_daily
-		WHERE project_id = $1 AND meter = $2 AND day >= $3 AND day < $4`,
-		projectID, string(meter), from.UTC(), to.UTC(),
-	).Scan(&used)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return 0, fmt.Errorf("sum usage_daily: %w", err)
+		return 0, fmt.Errorf("sum usage: %w", err)
 	}
-	return used, nil
+	committed, err := store.New(tx).UsageCommitted(ctx, scope, meter, []time.Time{from.UTC()}, []time.Time{to.UTC()})
+	if err != nil {
+		return 0, fmt.Errorf("sum usage: %w", err)
+	}
+	return committed[0].Used, nil
 }
 
 // Add adds amount to the day's usage_daily row and publishes the change in tx.
@@ -95,35 +92,20 @@ func (PGStore) LimitReached(ctx context.Context, tx DBTX, projectID string, key 
 	return store.New(tx).AnnounceUsageLimitReached(ctx, scope, key, window, limit)
 }
 
-// Daily lists the project's usage_daily rows in [from, to).
+// Daily lists the project's committed totals per day and meter in [from, to).
 func (PGStore) Daily(ctx context.Context, tx DBTX, projectID string, from, to time.Time) ([]DailyAmount, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT day, meter, amount
-		FROM usage_daily
-		WHERE project_id = $1 AND day >= $2 AND day < $3
-		ORDER BY day, meter`,
-		projectID, from.UTC(), to.UTC(),
-	)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return nil, fmt.Errorf("list usage_daily: %w", err)
+		return nil, fmt.Errorf("list usage: %w", err)
 	}
-	defer rows.Close()
-
-	var out []DailyAmount
-	for rows.Next() {
-		var row DailyAmount
-		var meter string
-		if err := rows.Scan(&row.Day, &meter, &row.Amount); err != nil {
-			return nil, fmt.Errorf("scan usage_daily: %w", err)
-		}
-		row.Meter = Meter(meter)
-		row.Day = Day(row.Day)
-		out = append(out, row)
+	rows, err := store.New(tx).ListUsageDaily(ctx, scope, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate usage_daily: %w", err)
+	for i := range rows {
+		rows[i].Day = Day(rows[i].Day)
 	}
-	return out, nil
+	return rows, nil
 }
 
 // MemoryStore is the in-memory meter sink for tests and for modules that need a fake. It

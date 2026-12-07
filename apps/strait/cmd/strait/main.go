@@ -312,6 +312,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return nil
 	})
 	startUsageReconcile(g, usageRT)
+	startUsageLeases(g, usageRT)
 
 	webhookOptions := []webhook.DeliveryWorkerOption{
 		webhook.WithCircuitBreaker(webhook.NewRedisWebhookCircuitBreaker(rdb, true)),

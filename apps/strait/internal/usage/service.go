@@ -33,6 +33,8 @@ type Options struct {
 	Logger *slog.Logger
 	// OnBreach is called for each limit breach that warn mode lets through.
 	OnBreach func(*OverLimitError)
+	// Leases tunes RunLeases.
+	Leases LeaseOptions
 }
 
 // Service is the Usage module.
@@ -45,6 +47,9 @@ type Service struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	onBreach func(*OverLimitError)
+
+	leases       *allocator
+	leaseOptions LeaseOptions
 }
 
 // New returns a Service. It fails when Store is missing or Mode is not a known mode.
@@ -65,6 +70,9 @@ func New(opts Options) (*Service, error) {
 		now:      opts.Now,
 		logger:   opts.Logger,
 		onBreach: opts.OnBreach,
+
+		leases:       newAllocator(),
+		leaseOptions: opts.Leases.withDefaults(),
 	}
 	if s.limits == nil {
 		s.limits = NoLimits()
@@ -176,10 +184,12 @@ func (s *Service) Record(ctx context.Context, tx DBTX, projectID string, meter M
 // refuse, such as a new run.
 //
 // A call that would pass a limit returns *OverLimitError and writes nothing. A call that
-// reaches the limit exactly is allowed; the next one is refused (USE-029, USE-030). For a
-// project and meter that have a limit, a per-project advisory lock serializes the check
-// and the write, so two callers at limit minus one see exactly one allowed (USE-036).
-// Projects with no limit never take the lock.
+// reaches the limit exactly is allowed; the next one is refused (USE-029, USE-030). While
+// RunLeases runs, most calls are counted on a slice this node leased, with one statement
+// and no lock. The rest, including every call in the last stretch of a limit, take a
+// per-project advisory lock that serializes the check and the write, so two callers at
+// limit minus one see exactly one allowed (USE-036). Projects with no limit never take
+// the lock.
 //
 // The call that uses up a limit publishes usage.limit_reached in the same transaction.
 //
@@ -204,9 +214,17 @@ func (s *Service) Admit(ctx context.Context, tx DBTX, projectID string, meter Me
 	tx = s.txOrDB(tx)
 	now := s.now()
 	limits := s.periodLimits(projectID, meter, now)
+	receipt := Receipt{svc: s, projectID: projectID, meter: meter, amount: amount, at: now}
+	spent, err := s.spendLease(ctx, tx, projectID, meter, amount, limits, now)
+	if err != nil {
+		return Receipt{}, err
+	}
+	span.SetAttributes(attribute.Bool("usage.leased", spent))
+	if spent {
+		return receipt, nil
+	}
 	var reached []periodLimit
 	if s.mode != ModeDisabled && len(limits) > 0 {
-		var err error
 		if reached, err = s.check(ctx, tx, projectID, meter, amount, limits); err != nil {
 			return Receipt{}, err
 		}
@@ -219,23 +237,23 @@ func (s *Service) Admit(ctx context.Context, tx DBTX, projectID string, meter Me
 			return Receipt{}, degraded("announce "+string(pl.key), err)
 		}
 	}
-	return Receipt{svc: s, projectID: projectID, meter: meter, amount: amount, at: now}, nil
+	return receipt, nil
 }
 
 // check reports a breach, or the limits that this amount uses up.
 func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) ([]periodLimit, error) {
-	lockKey := "usage:" + projectID + ":" + string(meter)
-	if err := s.store.Lock(ctx, tx, lockKey); err != nil {
+	if err := s.store.Lock(ctx, tx, meterLockKey(projectID, meter)); err != nil {
 		return nil, s.checkFailed("lock", err)
+	}
+	counts, err := s.countedToDecide(ctx, tx, projectID, meter, amount, limits)
+	if err != nil {
+		return nil, s.checkFailed("read usage", err)
 	}
 
 	var breach *OverLimitError
 	var reached []periodLimit
-	for _, pl := range limits {
-		used, err := s.store.Used(ctx, tx, projectID, meter, pl.window.Start, pl.window.End)
-		if err != nil {
-			return nil, s.checkFailed("read usage", err)
-		}
+	for i, pl := range limits {
+		used := counts[i]
 		// limit-used cannot overflow: used and limit are non-negative.
 		if used < pl.limit && pl.limit-used <= amount {
 			reached = append(reached, pl)
@@ -260,6 +278,57 @@ func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Me
 		return reached, nil
 	}
 	return nil, breach
+}
+
+// countedToDecide returns what each limit has counted, for a caller holding the meter's
+// lock. When the amount would fit a limit but not beside the slices nodes hold, it takes
+// those slices back first, so an unused slice never refuses a call. It leaves the others
+// alone: what they hold has room reserved that this call does not need.
+func (s *Service) countedToDecide(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) ([]int64, error) {
+	counts := make([]int64, len(limits))
+	leases, ok := s.store.(leaseStore)
+	if !ok {
+		for i, pl := range limits {
+			used, err := s.store.Used(ctx, tx, projectID, meter, pl.window.Start, pl.window.End)
+			if err != nil {
+				return nil, err
+			}
+			counts[i] = used
+		}
+		return counts, nil
+	}
+
+	committed, err := leases.committed(ctx, tx, projectID, meter, limits)
+	if err != nil {
+		return nil, err
+	}
+	var from, to time.Time
+	for i, pl := range limits {
+		room := pl.limit - committed[i].Used
+		if s.mode != ModeEnforce || room < amount || room-committed[i].Leased >= amount {
+			continue
+		}
+		if from.IsZero() || pl.window.Start.Before(from) {
+			from = pl.window.Start
+		}
+		if pl.window.End.After(to) {
+			to = pl.window.End
+		}
+	}
+	if !from.IsZero() {
+		revoked, err := leases.revoke(ctx, tx, projectID, meter, from, to)
+		if err != nil {
+			return nil, err
+		}
+		recordLeaseReturns(ctx, returnRevoked, revoked)
+		if committed, err = leases.committed(ctx, tx, projectID, meter, limits); err != nil {
+			return nil, err
+		}
+	}
+	for i := range limits {
+		counts[i] = committed[i].Used
+	}
+	return counts, nil
 }
 
 // checkFailed applies USE-Q8: a hard limit that cannot be checked fails closed.

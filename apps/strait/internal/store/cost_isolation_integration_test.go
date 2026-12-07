@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -164,6 +165,45 @@ func isolationUsageDaily(t *testing.T, ctx context.Context, q *store.Queries, ow
 	return isolationRow{
 		update: func(ctx context.Context, scope store.ProjectScope) error {
 			return q.AddUsageMeter(ctx, scope, domain.UsageMeterRuns, now, 100)
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
+	}
+}
+
+func isolationUsageLease(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	day := domain.UsageDay(time.Now())
+	next := day.AddDate(0, 0, 1)
+	slice, err := q.GrantUsageLease(ctx, owner, domain.UsageLeaseGrant{
+		Meter: domain.UsageMeterRuns, Day: day, TTL: time.Hour,
+	})
+	require.NoError(t, err)
+	spent, err := q.SpendUsageLease(ctx, owner, slice.LeaseID, 1)
+	require.NoError(t, err)
+	require.True(t, spent)
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			committed, err := q.UsageCommitted(ctx, scope, domain.UsageMeterRuns, []time.Time{day}, []time.Time{next})
+			if err != nil {
+				return false, err
+			}
+			return committed[0].Used > 0, nil
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			rows, err := q.ListUsageDaily(ctx, scope, day, next)
+			return len(rows) > 0, err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			spent, err := q.SpendUsageLease(ctx, scope, slice.LeaseID, 100)
+			if err == nil && spent {
+				return errors.New("another project counted on the lease")
+			}
+			return err
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			_, err := q.RevokeUsageLeases(ctx, scope, domain.UsageMeterRuns, day, next)
+			return err
 		},
 		where: `project_id = $1`,
 		args:  []any{owner.ProjectID()},

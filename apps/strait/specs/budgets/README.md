@@ -36,7 +36,7 @@ organization, or the project when it has none) and the run's lock before it touc
 | `Claim` | the queue claim (`internal/queue/pgque_claim.go`). |
 | `AdmitDecide` | `usage.Budgets.Admit` (`internal/usage/budget_admission.go`): `store.Queries.ReserveCostBudgets` locks the counter rows, organization first, and adds the reservation only if every budget has room, in one transaction. On a refusal, one transaction expires the rows that no longer count (`store.Queries.ExpireCostReservations`), asks again, and holds the run (`paused`, `store.Queries.OpenCostHold`) or reports the block. |
 | `AdmitFail` | a database error in `usage.Budgets.Admit`: `worker.Executor.deferRun` queues the run again with a delay, and a failed requeue leaves it claimed for the reaper. |
-| `Settle` | `store.Queries.SettleCost`: the ledger row (one per run), the meter, `spent` on the counter rows and the reservation delete in one transaction. The delete takes the amount off `reserved` (trigger `cost_reservations_uncount`). |
+| `Settle` | `store.Queries.SettleCost`: the ledger row (one per run), the meter, `spent` on the counter rows and the reservation delete in one transaction. The triggers `billing_cost_events_count_insert` and `cost_reservations_count_delete` move the amounts on the counters. |
 | `Finish`, `Cancel` | the run's final move (`internal/worker`, `internal/api`). |
 | `Die`, `Lose`, `StraySettle` | the process dying between the reservation and the cost write, the reaper requeueing a run whose holder died or went silent, and the silent holder recording the cost later. |
 | `Lapse` | `usage.BudgetCostGrace` passing after a run ended. |

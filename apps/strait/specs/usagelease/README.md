@@ -28,13 +28,13 @@ everystate -workers auto -config specs/usagelease/UsageLeaseBroken.cfg specs/usa
 | `Take` | `usage.Service.Admit`: the node's allocator (`internal/usage/lease.go`) takes the amount from its slice under a mutex. |
 | `GoExact` | `usage.Service.Admit` when the node has no slice, or `RunLeases` is not running. |
 | `Write` | `store.Queries.SpendUsageLease`: `UPDATE usage_lease_stripes` for this connection's stripe, in the caller's transaction. No row means the lease was taken back: the node drops it and decides exactly. |
-| `ExactLock`, `ExactDecide` | `usage.Service.check`: `usage.Store.Lock`, then one statement reads usage and leased amounts (`store.Queries.UsageHeadroom`). The lock is held until the caller's transaction ends. |
+| `ExactLock`, `ExactDecide` | `usage.Service.check`: `usage.Store.Lock`, then one statement reads usage and leased amounts (`store.Queries.UsageCommitted`). The lock is held until the caller's transaction ends. |
 | `ExactRevoke` | `store.Queries.RevokeUsageLeases`: delete the stripes, which waits for transactions writing them, add what they counted to `usage_daily`, delete the leases. |
 | `Commit`, `Rollback` | the caller's transaction (a trigger, in `internal/queue`). |
 | `Refill` | `store.Queries.GrantUsageLease`, called by `usage.Service.RunLeases` in its own transaction under the advisory lock. |
-| `Flush` | `store.Queries.FlushUsageLease`. |
+| `Flush` | `store.Queries.FlushUsageLeases`. It takes only the rows no transaction holds, so it never waits; a held row is flushed later. |
 | `Release` | `RunLeases` dropping a slice at shutdown or when its meter is idle, before it returns the row. |
-| `Reap` | `store.Queries.ReturnUsageLease` (return) and `store.Queries.ReapUsageLeases` (expiry). |
+| `Reap` | `store.Queries.ReturnUsageLeases` (return) and `store.Queries.ReapUsageLeases` (expiry). |
 | `Crash` | the process dying: its memory goes, its transactions roll back, its leases stay until they expire. |
 
 ## What the guards are for
