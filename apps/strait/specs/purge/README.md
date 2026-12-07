@@ -6,7 +6,8 @@ A purge removes rows only from a project that is still soft-deleted and past the
 create that revives a project gets it back whole, no unfinished run belongs to a deleted project,
 and a purged project leaves nothing behind, whatever order the purge, the create and a run insert
 take and wherever the purge crashes. Its Record is deleted only once the project row is gone, never
-while a legal hold covers it, and a chain that was deleted is named in the platform chain.
+while a legal hold covers it, only the `strait_purge` database role removes it, and a chain that
+was deleted is named in the platform chain.
 
 ## What each action stands for
 
@@ -21,7 +22,8 @@ while a legal hold covers it, and a chain that was deleted is named in the platf
 | `PurgeCrash`, `PurgeResume` | the process dies mid batch, or goes on with a project it listed before |
 | `InsertLock`, `InsertCommit` | `store.runProjectLock` and the run insert |
 | `RunEnds` | the run reaches a final state |
-| `RecordBatch` | `store.PurgeRecordBatch`: one transaction that calls `record_purge_project` and, when the chain is gone, appends to the platform chain |
+| `RecordBatch` | `store.PurgeRecordBatch` on the `DATABASE_PURGE_URL` connection: one transaction that calls `record_purge_project` and, when the chain is gone, appends to the platform chain |
+| `AppRecordCall` | the application role calling `record_purge_project` itself, only in the mutation that grants it |
 | `RecordLog`, `RecordCrash` | the audit entry written apart from the delete, only in the mutation that splits them |
 | `LateWrite` | an audit write that arrives at any time, such as a dead-letter replay |
 | `PlaceHold`, `ReleaseHold` | a row of `record_legal_holds` |
@@ -38,6 +40,7 @@ everystate -config PurgeBrokenProjectFirst.cfg Purge.tla  # exit 12, NothingLeft
 everystate -config PurgeBrokenRecordEarly.cfg Purge.tla   # exit 12, RecordWaitsForThePurge
 everystate -config PurgeBrokenRecordHold.cfg Purge.tla    # exit 12, HeldRecordIsKept
 everystate -config PurgeBrokenRecordLog.cfg Purge.tla     # exit 12, DeletedRecordIsLogged
+everystate -config PurgeBrokenRecordApp.cfg Purge.tla     # exit 12, OnlyThePurgeRoleRemoves
 ```
 
 The broken configurations remove one guard each:
@@ -52,6 +55,8 @@ The broken configurations remove one guard each:
 - `PurgeBrokenRecordHold.cfg` does not look for a legal hold.
 - `PurgeBrokenRecordLog.cfg` writes the platform entry after the delete commits. A crash between
   them leaves no trace of the chain.
+- `PurgeBrokenRecordApp.cfg` lets the application role call the delete. It removes entries and
+  leaves no platform entry.
 
 ## Bounds and limits
 

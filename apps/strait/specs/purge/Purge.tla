@@ -20,7 +20,8 @@ CONSTANTS
   Entries,          \* record entries the project has before it is deleted
   RecordAfter,      \* TRUE: the chain delete refuses a project whose row is still there
   HoldCheck,        \* TRUE: the chain delete refuses a chain under a legal hold
-  LogTogether       \* TRUE: the platform audit entry commits with the delete
+  LogTogether,      \* TRUE: the platform audit entry commits with the delete
+  AppMayPurge       \* TRUE: the application role may call the chain delete
 
 VARIABLES
   project,    \* "live", "deleted" or "gone"
@@ -41,9 +42,10 @@ VARIABLES
   logged,     \* the platform audit says the chain was deleted
   unlogged,   \* TRUE between a chain delete and its audit entry, when they are apart
   erased,     \* TRUE once the chain delete removed an entry of a project that had a row
-  broken      \* TRUE once the chain delete removed a held entry
+  broken,     \* TRUE once the chain delete removed a held entry
+  byApp       \* TRUE once the application role removed an entry
 
-record == <<chain, late, hold, logged, unlogged, erased, broken>>
+record == <<chain, late, hold, logged, unlogged, erased, broken, byApp>>
 vars == <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, record>>
 
 Init ==
@@ -66,6 +68,7 @@ Init ==
   /\ unlogged = FALSE
   /\ erased = FALSE
   /\ broken = FALSE
+  /\ byApp = FALSE
 
 Incomplete == rows < Rows \/ ~job
 
@@ -208,9 +211,10 @@ RunEnds ==
   /\ runs' = runs - 1
   /\ UNCHANGED <<project, past, marked, rows, job, lock, purger, reviver, inWindow, inserter, lost, record>>
 
-\* store.PurgeRecordBatch: one transaction that locks the chain's head, calls
-\* record_purge_project and, when the chain is gone, appends to the platform
-\* chain. ListPurgedRecordChains only offers a chain with no hold.
+\* store.PurgeRecordBatch, on a connection of the strait_purge role: one
+\* transaction that locks the chain's head, calls record_purge_project and, when
+\* the chain is gone, appends to the platform chain. ListPurgedRecordChains only
+\* offers a chain with no hold.
 RecordBatch ==
   /\ chain > 0
   /\ RecordAfter => project = "gone"
@@ -220,38 +224,49 @@ RecordBatch ==
   /\ broken' = (broken \/ hold = "held")
   /\ logged' = IF chain' = 0 /\ LogTogether THEN TRUE ELSE logged
   /\ unlogged' = IF chain' = 0 /\ ~LogTogether THEN TRUE ELSE unlogged
-  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, late, hold>>
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, late, hold, byApp>>
 
 \* The audit entry written on its own, for the mutation that splits it off.
 RecordLog ==
   /\ unlogged
   /\ logged' = TRUE
   /\ unlogged' = FALSE
-  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, hold, erased, broken>>
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, hold, erased, broken, byApp>>
 
 \* The process dies before it writes the separate entry.
 RecordCrash ==
   /\ unlogged
   /\ unlogged' = FALSE
-  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, hold, logged, erased, broken>>
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, hold, logged, erased, broken, byApp>>
 
 \* An audit write that arrives whenever it likes, such as a dead-letter replay.
 LateWrite ==
   /\ ~late
   /\ chain' = chain + 1
   /\ late' = TRUE
-  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, hold, logged, unlogged, erased, broken>>
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, hold, logged, unlogged, erased, broken, byApp>>
 
 PlaceHold ==
   /\ hold = "none"
   /\ chain > 0
   /\ hold' = "held"
-  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, logged, unlogged, erased, broken>>
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, logged, unlogged, erased, broken, byApp>>
 
 ReleaseHold ==
   /\ hold = "held"
   /\ hold' = "released"
-  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, logged, unlogged, erased, broken>>
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, chain, late, logged, unlogged, erased, broken, byApp>>
+
+\* The application role calling record_purge_project on its own, which writes no
+\* platform entry. The grant is what stops it.
+AppRecordCall ==
+  /\ AppMayPurge
+  /\ chain > 0
+  /\ project = "gone"
+  /\ hold # "held"
+  /\ chain' = chain - 1
+  /\ byApp' = TRUE
+  /\ UNCHANGED <<project, past, marked, rows, job, runs, lock, purger, reviver, inWindow, inserter, lost, late, hold, logged, unlogged, erased, broken>>
 
 Next ==
   \/ Delete \/ Age
@@ -259,6 +274,7 @@ Next ==
   \/ PurgeList \/ PurgeBegin \/ PurgeRows \/ PurgeJob \/ PurgeProject \/ PurgeCrash \/ PurgeResume
   \/ InsertLock \/ InsertCommit \/ RunEnds
   \/ RecordBatch \/ RecordLog \/ RecordCrash \/ LateWrite \/ PlaceHold \/ ReleaseHold
+  \/ AppRecordCall
 
 Spec == Init /\ [][Next]_vars
 
@@ -287,6 +303,9 @@ RecordWaitsForThePurge == ~erased
 
 \* A legal hold keeps its entries.
 HeldRecordIsKept == ~broken
+
+\* Only the strait_purge role removes entries.
+OnlyThePurgeRoleRemoves == ~byApp
 
 \* A chain that was deleted whole is in the platform audit.
 DeletedRecordIsLogged == (chain = 0 /\ ~unlogged) => (logged \/ Entries = 0)
