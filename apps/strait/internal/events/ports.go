@@ -17,20 +17,20 @@ type Store interface {
 	// ClearProjectContext lets the transaction see every project's rows.
 	ClearProjectContext(ctx context.Context) error
 
-	AcquireOutboxFence(ctx context.Context) (int64, error)
-	HoldOutboxFence(ctx context.Context, fence int64) (bool, error)
-	ListPendingOutboxEvents(ctx context.Context, limit int) ([]store.OutboxEvent, error)
-	MarkOutboxEvents(ctx context.Context, outcomes []store.OutboxOutcome, exportDone bool) error
-	ListUnexportedOutboxEvents(ctx context.Context, limit int) ([]store.OutboxEvent, error)
-	MarkOutboxExported(ctx context.Context, ids []string) error
-	RecordDeadExport(ctx context.Context, e store.OutboxEvent, reason string) error
-	ReadOutboxBacklog(ctx context.Context) (store.OutboxBacklog, error)
-	EnsureOutboxPartitions(ctx context.Context, from time.Time, days int) error
-	PruneOutbox(ctx context.Context, doneBefore, failedBefore time.Time) (int, error)
+	AcquireOutboxFence(ctx context.Context, system store.SystemScope) (int64, error)
+	HoldOutboxFence(ctx context.Context, system store.SystemScope, fence int64) (bool, error)
+	ListPendingOutboxEvents(ctx context.Context, system store.SystemScope, limit int) ([]store.OutboxEvent, error)
+	MarkOutboxEvents(ctx context.Context, system store.SystemScope, outcomes []store.OutboxOutcome, exportDone bool) error
+	ListUnexportedOutboxEvents(ctx context.Context, system store.SystemScope, limit int) ([]store.OutboxEvent, error)
+	MarkOutboxExported(ctx context.Context, system store.SystemScope, ids []string) error
+	RecordDeadExport(ctx context.Context, scope store.ProjectScope, e store.OutboxEvent, reason string) error
+	ReadOutboxBacklog(ctx context.Context, system store.SystemScope) (store.OutboxBacklog, error)
+	EnsureOutboxPartitions(ctx context.Context, system store.SystemScope, from time.Time, days int) error
+	PruneOutbox(ctx context.Context, system store.SystemScope, doneBefore, failedBefore time.Time) (int, error)
 
-	ListOutboxRunDetails(ctx context.Context, runIDs []string) (map[string]store.OutboxRunDetail, error)
+	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs []string) (map[string]store.OutboxRunDetail, error)
 	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
-	RunWebhookDeliveryExists(ctx context.Context, runID, subscriptionID, eventType string, writtenAt time.Time) (bool, error)
+	RunWebhookDeliveryExists(ctx context.Context, scope store.ProjectScope, runID, subscriptionID, eventType string, writtenAt time.Time) (bool, error)
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error

@@ -35,6 +35,9 @@ const (
 	listenerCloseWait = 5 * time.Second
 )
 
+// relayScope marks the statements the relay runs across projects.
+var relayScope = store.NewSystemScope("event-relay")
+
 // errFenced reports that another relay has taken over.
 var errFenced = errors.New("events: relay fence is stale")
 
@@ -184,7 +187,7 @@ func (r *Relay) takeFence(ctx context.Context) (int64, error) {
 	var fence int64
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		var err error
-		fence, err = tx.AcquireOutboxFence(ctx)
+		fence, err = tx.AcquireOutboxFence(ctx, relayScope)
 		return err
 	})
 	if err != nil {
@@ -221,14 +224,14 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 		if err := tx.ClearProjectContext(ctx); err != nil {
 			return err
 		}
-		held, err := tx.HoldOutboxFence(ctx, fence)
+		held, err := tx.HoldOutboxFence(ctx, relayScope, fence)
 		if err != nil {
 			return err
 		}
 		if !held {
 			return errFenced
 		}
-		batch, err := tx.ListPendingOutboxEvents(ctx, r.cfg.BatchSize)
+		batch, err := tx.ListPendingOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
 		if err != nil || len(batch) == 0 {
 			return err
 		}
@@ -258,7 +261,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (int, error) {
 			delivered = append(delivered, event)
 		}
 		r.broadcast(ctx, delivered)
-		return tx.MarkOutboxEvents(ctx, outcomes, r.cfg.Analytics == nil)
+		return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("publish outbox batch: %w", err)
@@ -366,7 +369,7 @@ func (r *Relay) checkBacklog(ctx context.Context) {
 			return err
 		}
 		var err error
-		backlog, err = tx.ReadOutboxBacklog(ctx)
+		backlog, err = tx.ReadOutboxBacklog(ctx, relayScope)
 		return err
 	})
 	if err != nil {
@@ -385,10 +388,10 @@ func (r *Relay) checkBacklog(ctx context.Context) {
 // maintain creates the coming day partitions and drops the finished ones.
 func (r *Relay) maintain(ctx context.Context) {
 	now := time.Now()
-	if err := r.cfg.Store.EnsureOutboxPartitions(ctx, now, partitionsAhead); err != nil {
+	if err := r.cfg.Store.EnsureOutboxPartitions(ctx, relayScope, now, partitionsAhead); err != nil {
 		r.cfg.Logger.Error("create outbox partitions", "error", err)
 	}
-	dropped, err := r.cfg.Store.PruneOutbox(ctx, now.Add(-publishedKeptFor), now.Add(-failedKeptFor))
+	dropped, err := r.cfg.Store.PruneOutbox(ctx, relayScope, now.Add(-publishedKeptFor), now.Add(-failedKeptFor))
 	if err != nil {
 		r.cfg.Logger.Warn("prune outbox", "error", err)
 		return

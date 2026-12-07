@@ -41,6 +41,7 @@ type relayMemory struct {
 	subscriptions []domain.WebhookSubscription
 	channels      []domain.NotificationChannel
 	backlog       store.OutboxBacklog
+	details       map[string]store.OutboxRunDetail
 
 	// fail names a write that returns its error: "audit", "webhook" or
 	// "notification".
@@ -72,14 +73,18 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	return nil
 }
 
-func (m *relayMemory) ClearProjectContext(context.Context) error         { return nil }
-func (m *relayMemory) AcquireOutboxFence(context.Context) (int64, error) { return 1, nil }
+func (m *relayMemory) ClearProjectContext(context.Context) error { return nil }
+func (m *relayMemory) AcquireOutboxFence(context.Context, store.SystemScope) (int64, error) {
+	return 1, nil
+}
 
-func (m *relayMemory) HoldOutboxFence(context.Context, int64) (bool, error) { return true, nil }
+func (m *relayMemory) HoldOutboxFence(context.Context, store.SystemScope, int64) (bool, error) {
+	return true, nil
+}
 
 // ListPendingOutboxEvents mirrors the query: unpublished, not failed, due, and
 // not behind an earlier row of the same aggregate that is backing off.
-func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, limit int) ([]store.OutboxEvent, error) {
+func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, _ store.SystemScope, limit int) ([]store.OutboxEvent, error) {
 	var out []store.OutboxEvent
 	waiting := map[aggregateKey]bool{}
 	for _, event := range m.events {
@@ -103,7 +108,7 @@ func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, limit int) ([]s
 	return out, nil
 }
 
-func (m *relayMemory) MarkOutboxEvents(_ context.Context, outcomes []store.OutboxOutcome, exportDone bool) error {
+func (m *relayMemory) MarkOutboxEvents(_ context.Context, _ store.SystemScope, outcomes []store.OutboxOutcome, exportDone bool) error {
 	for _, outcome := range outcomes {
 		m.outcomes[outcome.ID] = outcome
 		if outcome.Error == "" {
@@ -116,7 +121,7 @@ func (m *relayMemory) MarkOutboxEvents(_ context.Context, outcomes []store.Outbo
 	return nil
 }
 
-func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, limit int) ([]store.OutboxEvent, error) {
+func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, _ store.SystemScope, limit int) ([]store.OutboxEvent, error) {
 	var out []store.OutboxEvent
 	for _, event := range m.events {
 		if m.published[event.ID] && !m.exported[event.ID] && len(out) < limit {
@@ -126,28 +131,32 @@ func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, limit int) (
 	return out, nil
 }
 
-func (m *relayMemory) MarkOutboxExported(_ context.Context, ids []string) error {
+func (m *relayMemory) MarkOutboxExported(_ context.Context, _ store.SystemScope, ids []string) error {
 	for _, id := range ids {
 		m.exported[id] = true
 	}
 	return nil
 }
 
-func (m *relayMemory) RecordDeadExport(_ context.Context, e store.OutboxEvent, _ string) error {
+func (m *relayMemory) RecordDeadExport(_ context.Context, _ store.ProjectScope, e store.OutboxEvent, _ string) error {
 	m.dead = append(m.dead, e)
 	return nil
 }
 
-func (m *relayMemory) ReadOutboxBacklog(context.Context) (store.OutboxBacklog, error) {
+func (m *relayMemory) ReadOutboxBacklog(context.Context, store.SystemScope) (store.OutboxBacklog, error) {
 	return m.backlog, nil
 }
 
-func (m *relayMemory) EnsureOutboxPartitions(context.Context, time.Time, int) error { return nil }
+func (m *relayMemory) EnsureOutboxPartitions(context.Context, store.SystemScope, time.Time, int) error {
+	return nil
+}
 
-func (m *relayMemory) PruneOutbox(context.Context, time.Time, time.Time) (int, error) { return 0, nil }
+func (m *relayMemory) PruneOutbox(context.Context, store.SystemScope, time.Time, time.Time) (int, error) {
+	return 0, nil
+}
 
-func (m *relayMemory) ListOutboxRunDetails(context.Context, []string) (map[string]store.OutboxRunDetail, error) {
-	return map[string]store.OutboxRunDetail{}, nil
+func (m *relayMemory) ListOutboxRunDetails(context.Context, store.SystemScope, []string) (map[string]store.OutboxRunDetail, error) {
+	return maps.Clone(m.details), nil
 }
 
 func (m *relayMemory) ListWebhookSubscriptions(_ context.Context, projectID string) ([]domain.WebhookSubscription, error) {
@@ -160,7 +169,7 @@ func (m *relayMemory) ListWebhookSubscriptions(_ context.Context, projectID stri
 	return out, nil
 }
 
-func (m *relayMemory) RunWebhookDeliveryExists(context.Context, string, string, string, time.Time) (bool, error) {
+func (m *relayMemory) RunWebhookDeliveryExists(context.Context, store.ProjectScope, string, string, string, time.Time) (bool, error) {
 	return false, nil
 }
 
@@ -378,6 +387,27 @@ func TestRelayKeepsProjectsApart(t *testing.T) {
 		assert.Equal(t, projectA, memory.audits[0].ProjectID)
 		assert.Equal(t, domain.RealtimeChannel(projectA, domain.RealtimeRuns), sinks.messages[0].Channel)
 		assert.Equal(t, projectA, analytics.rows[0].ProjectID)
+	})
+	t.Run("EVT-038 a run of another project lends nothing to a delivery", func(t *testing.T) {
+		project := testutil.ID("relay-tenant-a")
+		runID := testutil.ID("relay-foreign-run")
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://a.example.com", "*")}
+		memory.channels = []domain.NotificationChannel{relayChannel(project)}
+		memory.details = map[string]store.OutboxRunDetail{runID: {
+			ProjectID: testutil.ID("relay-tenant-b"),
+			Result:    json.RawMessage(`{"foreign":"result"}`),
+			Error:     "foreign error",
+		}}
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, runID, topicRunStateChanged, "failed")}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		require.Len(t, memory.webhooks, 1)
+		require.Len(t, memory.notifications, 1)
+		assert.NotContains(t, string(memory.webhooks[0].Payload), "foreign")
+		assert.NotContains(t, string(memory.notifications[0].Payload), "foreign")
 	})
 }
 

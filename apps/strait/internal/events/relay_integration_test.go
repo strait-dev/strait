@@ -255,15 +255,15 @@ func TestRelayWake(t *testing.T) {
 		var stale int64
 		require.NoError(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
 			var err error
-			stale, err = q.AcquireOutboxFence(f.ctx)
+			stale, err = q.AcquireOutboxFence(f.ctx, store.NewSystemScope("test"))
 			return err
 		}))
 		require.NoError(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
-			_, err := q.AcquireOutboxFence(f.ctx)
+			_, err := q.AcquireOutboxFence(f.ctx, store.NewSystemScope("test"))
 			return err
 		}))
 		require.NoError(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
-			held, err := q.HoldOutboxFence(f.ctx, stale)
+			held, err := q.HoldOutboxFence(f.ctx, store.NewSystemScope("test"), stale)
 			assert.False(t, held)
 			return err
 		}))
@@ -509,7 +509,7 @@ func TestRelayFailureOnPostgres(t *testing.T) {
 		assert.True(t, failed)
 		assert.Equal(t, 1, f.pending(t), "only the poison row is left")
 
-		_, err := f.queries.PruneOutbox(f.ctx, time.Now().Add(-24*time.Hour), time.Now().Add(-14*24*time.Hour))
+		_, err := f.queries.PruneOutbox(f.ctx, store.NewSystemScope("test"), time.Now().Add(-24*time.Hour), time.Now().Add(-14*24*time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM event_outbox WHERE failed_at IS NOT NULL`))
 	})
@@ -519,7 +519,7 @@ func TestRelayFailureOnPostgres(t *testing.T) {
 		f.publish(t, f.event("run-1"))
 		f.exec(t, `UPDATE event_outbox SET created_at = now() - interval '2 minutes'`)
 
-		backlog, err := f.queries.ReadOutboxBacklog(f.ctx)
+		backlog, err := f.queries.ReadOutboxBacklog(f.ctx, store.NewSystemScope("test"))
 
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, backlog.Pending)

@@ -100,7 +100,11 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
   late is still published. The scan does not use `SKIP LOCKED`; one relay reads at a time.
 - Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
   reads current state when it reconnects, and cached values expire.
-- Sinks take the project from the event row, never from its payload.
+- Sinks take the project from the event row, never from its payload. A run id does come out of
+  the payload, so what is read about a run is used only when the run is in the event's project,
+  and an id that is not a UUID is not looked up.
+- The relay's queries take a `store.SystemScope`; the ones for a single project's rows take its
+  `store.ProjectScope`.
 - `last_error` holds the sink and the kind of failure only. An error's text can repeat a payload,
   a secret, or a URL with credentials.
 - A subscription gets one delivery per state change. A `dead_letter` run is sent as

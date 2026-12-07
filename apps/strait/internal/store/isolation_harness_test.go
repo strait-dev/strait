@@ -108,6 +108,11 @@ var isolationUnscoped = map[string]string{
 	"job_slos":                "phase 6",
 	"job_stats_hourly":        "phase 6",
 	"deployment_versions":     "phase 6",
+
+	// Written for one project and read by the event relay, which works across
+	// projects under a system scope. No query lists them for a caller.
+	"event_outbox":      "event relay",
+	"event_export_dead": "event relay",
 }
 
 func isolationProjectTables(t *testing.T, ctx context.Context) []string {

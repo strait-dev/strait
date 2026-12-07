@@ -103,7 +103,7 @@ func (r *Relay) newFanout(ctx context.Context, tx Store, batch []store.OutboxEve
 		}
 	}
 	slices.Sort(runIDs)
-	details, err := tx.ListOutboxRunDetails(ctx, slices.Compact(runIDs))
+	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs))
 	if err != nil {
 		return nil, fmt.Errorf("load run details: %w", err)
 	}
@@ -113,6 +113,15 @@ func (r *Relay) newFanout(ctx context.Context, tx Store, batch []store.OutboxEve
 		subscriptions: map[string][]domain.WebhookSubscription{},
 		channels:      map[string][]domain.NotificationChannel{},
 	}, nil
+}
+
+// runDetail returns what was read about the run, when the run is in the event's
+// project. The run id comes out of the payload, so it is not trusted to be.
+func runDetail(details map[string]store.OutboxRunDetail, projectID, runID string) store.OutboxRunDetail {
+	if detail := details[runID]; detail.ProjectID == projectID {
+		return detail
+	}
+	return store.OutboxRunDetail{}
 }
 
 // writes reports whether the event may call for rows.
@@ -201,6 +210,10 @@ func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent
 		}
 		f.subscriptions[run.ProjectID] = subscriptions
 	}
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return fmt.Errorf("scope run webhooks: %w", err)
+	}
 	for _, sub := range subscriptions {
 		if !sub.Active || sub.ProjectID != run.ProjectID {
 			continue
@@ -209,14 +222,14 @@ func (f *fanout) webhooks(ctx context.Context, tx Store, event store.OutboxEvent
 		if eventType == "" {
 			continue
 		}
-		written, err := tx.RunWebhookDeliveryExists(ctx, run.RunID, sub.ID, eventType, event.CreatedAt)
+		written, err := tx.RunWebhookDeliveryExists(ctx, scope, run.RunID, sub.ID, eventType, event.CreatedAt)
 		if err != nil {
 			return err
 		}
 		if written {
 			continue
 		}
-		detail := f.details[run.RunID]
+		detail := runDetail(f.details, run.ProjectID, run.RunID)
 		payload, err := json.Marshal(map[string]any{
 			"type":       eventType,
 			"run_id":     run.RunID,
@@ -313,7 +326,7 @@ func (f *fanout) notifications(ctx context.Context, tx Store, event store.Outbox
 		"project_id": run.ProjectID,
 		"status":     run.State,
 		"attempt":    run.Attempt,
-		"error":      f.details[run.RunID].Error,
+		"error":      runDetail(f.details, run.ProjectID, run.RunID).Error,
 		"timestamp":  event.CreatedAt.UTC(),
 	})
 	if err != nil {

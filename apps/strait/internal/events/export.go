@@ -62,7 +62,7 @@ func (r *Relay) exportPass(ctx context.Context) (int, error) {
 		if err := tx.ClearProjectContext(ctx); err != nil {
 			return err
 		}
-		batch, err := tx.ListUnexportedOutboxEvents(ctx, r.cfg.BatchSize)
+		batch, err := tx.ListUnexportedOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
 		if err != nil || len(batch) == 0 {
 			return err
 		}
@@ -74,13 +74,13 @@ func (r *Relay) exportPass(ctx context.Context) (int, error) {
 			}
 		}
 		slices.Sort(runIDs)
-		details, err := tx.ListOutboxRunDetails(ctx, slices.Compact(runIDs))
+		details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs))
 		if err != nil {
 			return err
 		}
 		for _, event := range batch {
 			if run, ok := decodeRun(event); ok && finished(event, run) {
-				pending = append(pending, pendingExport{event: event, record: analyticsRecord(event, run, details[run.RunID])})
+				pending = append(pending, pendingExport{event: event, record: analyticsRecord(event, run, runDetail(details, event.ProjectID, run.RunID))})
 			}
 		}
 		return nil
@@ -101,11 +101,15 @@ func (r *Relay) exportPass(ctx context.Context) (int, error) {
 			return err
 		}
 		for _, event := range refused {
-			if err := tx.RecordDeadExport(ctx, event, exportRejected); err != nil {
+			scope, err := store.NewProjectScope(event.ProjectID)
+			if err != nil {
+				return fmt.Errorf("scope refused event: %w", err)
+			}
+			if err := tx.RecordDeadExport(ctx, scope, event, exportRejected); err != nil {
 				return err
 			}
 		}
-		return tx.MarkOutboxExported(ctx, ids)
+		return tx.MarkOutboxExported(ctx, relayScope, ids)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("mark events exported: %w", err)
