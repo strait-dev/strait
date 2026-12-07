@@ -198,10 +198,6 @@ func (q *Queries) UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 	).Scan(&d.UpdatedAt)
 }
 
-// webhookHostSQL is the endpoint host of a delivery, the unit of the delivery
-// bulkhead. idx_webhook_deliveries_claim_host indexes this exact expression.
-const webhookHostSQL = `lower(COALESCE(substring(wd.webhook_url FROM '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?([^/?#]*)'), ''))`
-
 // ClaimDueWebhookDeliveries leases due deliveries, oldest first, taking at most
 // claim.Limit in all and, for each endpoint host, no more than claim.PerHost
 // minus what the node already holds. A host with a long backlog therefore never
@@ -229,42 +225,12 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 
 	const due = `wd.status = 'pending' AND wd.next_retry_at IS NOT NULL AND wd.next_retry_at <= NOW()
 		  AND (wd.claim_token IS NULL OR wd.lease_expires_at IS NULL OR wd.lease_expires_at <= NOW())`
+	// webhook_claim_candidates picks the rows; this locks them and takes the lease.
 	query := `
-		WITH RECURSIVE hosts(host) AS (
-			(SELECT ` + webhookHostSQL + `
-			 FROM webhook_deliveries wd
-			 WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL
-			 ORDER BY 1
-			 LIMIT 1)
-			UNION ALL
-			SELECT (SELECT ` + webhookHostSQL + `
-			        FROM webhook_deliveries wd
-			        WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL
-			          AND ` + webhookHostSQL + ` > hosts.host
-			        ORDER BY 1
-			        LIMIT 1)
-			FROM hosts
-			WHERE hosts.host IS NOT NULL
-		),
-		candidates AS (
-			SELECT head.id, hosts.host
-			FROM hosts
-			LEFT JOIN unnest($3::text[], $4::int[]) AS busy(host, held) ON busy.host = hosts.host
-			CROSS JOIN LATERAL (
-				SELECT wd.id, wd.next_retry_at, wd.created_at
-				FROM webhook_deliveries wd
-				WHERE ` + due + `
-				  AND ` + webhookHostSQL + ` = hosts.host
-				ORDER BY wd.next_retry_at, wd.created_at
-				LIMIT GREATEST($2::int - COALESCE(busy.held, 0), 0)
-			) head
-			ORDER BY head.next_retry_at, head.created_at
-			LIMIT $1
-		),
-		claimable AS (
+		WITH claimable AS (
 			SELECT wd.id, candidates.host
-			FROM webhook_deliveries wd
-			JOIN candidates ON candidates.id = wd.id
+			FROM webhook_claim_candidates($1, $2, $3::text[], $4::int[]) AS candidates
+			JOIN webhook_deliveries wd ON wd.id = candidates.id
 			WHERE ` + due + `
 			FOR UPDATE OF wd SKIP LOCKED
 		),

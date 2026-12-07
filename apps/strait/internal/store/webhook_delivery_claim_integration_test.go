@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -211,28 +210,44 @@ func TestUpdateClaimedWebhookDeliveries_Batch(t *testing.T) {
 	})
 }
 
-func TestClaimDueWebhookDeliveries_UsesHostIndex(t *testing.T) {
-	f := newClaimFixture(t)
-	f.due("https://a.example.com/hook", 1)
+// The claim reads the head of each host, not the whole backlog once per host,
+// while the statistics still say that nothing is pending.
+func TestClaimDueWebhookDeliveries_ReadsHeadsWithStaleStatistics(t *testing.T) {
+	const hosts, pending = 100, 2000
 	ctx := context.Background()
+	f := newClaimFixture(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, sql, args...)
+		require.NoError(t, err)
+	}
+	insert := func(status string, n int) {
+		t.Helper()
+		exec(`INSERT INTO webhook_deliveries (project_id, webhook_url, status, next_retry_at)
+			SELECT $1, 'https://h' || (g % $2::int) || '.example.com/hook', $3::text,
+			       CASE WHEN $3::text = 'pending' THEN NOW() - interval '1 second' END
+			FROM generate_series(1, $4::int) g`, f.jobs.ProjectID, hosts, status, n)
+	}
+	exec(`ALTER TABLE webhook_deliveries SET (autovacuum_enabled = false)`)
+	t.Cleanup(func() { exec(`ALTER TABLE webhook_deliveries RESET (autovacuum_enabled)`) })
+	insert(domain.WebhookStatusDelivered, 5000)
+	exec(`ANALYZE webhook_deliveries`)
+	insert(domain.WebhookStatusPending, pending)
+
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, err = tx.Exec(ctx, `SET LOCAL enable_seqscan = off`)
-	require.NoError(t, err)
-
-	rows, err := tx.Query(ctx, `EXPLAIN SELECT id FROM webhook_deliveries wd
-		WHERE wd.status = 'pending' AND wd.next_retry_at IS NOT NULL
-		  AND lower(COALESCE(substring(wd.webhook_url FROM '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?([^/?#]*)'), '')) = 'a.example.com'
-		ORDER BY wd.next_retry_at, wd.created_at LIMIT 10`)
-	require.NoError(t, err)
-	var plan []string
-	for rows.Next() {
-		var line string
-		require.NoError(t, rows.Scan(&line))
-		plan = append(plan, line)
+	rowsRead := func() (n int) {
+		t.Helper()
+		require.NoError(t, tx.QueryRow(ctx, `SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0)
+			FROM pg_stat_xact_user_tables WHERE relname = 'webhook_deliveries'`).Scan(&n))
+		return n
 	}
-	require.NoError(t, rows.Err())
 
-	assert.Contains(t, strings.Join(plan, "\n"), "idx_webhook_deliveries_claim_host", "EVT-135")
+	before := rowsRead()
+	got, err := store.New(tx).ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 50, PerHost: 10})
+	require.NoError(t, err)
+
+	assert.Len(t, got, 50, "EVT-135")
+	assert.Less(t, rowsRead()-before, 10*pending, "EVT-135 rows read by one claim")
 }
