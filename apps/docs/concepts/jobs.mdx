@@ -68,9 +68,13 @@ A worker assignment carries the same signature in `hmac_signature`, over its `hm
 `run_id`, and `payload_json`. The test request sent by
 `POST /v1/jobs/{jobID}/endpoint/verify` is not about a run, so it signs `<timestamp>.<body>`.
 
-Strait does not call an endpoint for a job that has no signing secret. To set your own, send
-`endpoint_signing_secret` when you create or update the job. To receive a generated one, set the
-endpoint with `rotate_signing_secret: true`; the response shows the secret once.
+Every job gets a signing secret when it is created, and Strait does not call an endpoint for a job
+that has none. To set your own, send `endpoint_signing_secret` when you create or update the job.
+To receive a new generated one, set the endpoint with `rotate_signing_secret: true`; the response
+shows the secret once.
+
+A self-hosted server stores signing secrets only when `ENCRYPTION_KEY` is set. Without it, jobs get
+no secret and their endpoints are not called.
 
 ## How the Response Is Read
 

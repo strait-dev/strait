@@ -110,6 +110,11 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	if err := s.admitCreateJob(ctx, clone); err != nil {
 		return nil, err
 	}
+	clone.EndpointSigningSecret, err = s.ensureEndpointSigningSecret(clone.EndpointSigningSecret)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("failed to generate signing secret")
+	}
+
 	if err := s.store.CreateJob(ctx, clone); err != nil {
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {

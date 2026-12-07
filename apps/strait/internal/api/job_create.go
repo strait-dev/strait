@@ -178,7 +178,11 @@ func (s *Server) resolveCreateJobSigningSecret(req CreateJobRequest) (string, er
 		}
 		signingSecret = req.WebhookSecret
 	}
-	return s.encryptEndpointSigningSecret(signingSecret)
+	sealed, err := s.encryptEndpointSigningSecret(signingSecret)
+	if err != nil {
+		return "", err
+	}
+	return s.ensureEndpointSigningSecret(sealed)
 }
 
 // validateCreateJobFields validates the scalar and cron fields on a CreateJobRequest,
