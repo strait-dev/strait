@@ -20,8 +20,9 @@ func TestHandleGetCostAnalytics_Success(t *testing.T) {
 	ms := &AnalyticsStoreMock{
 		GetCostAnalyticsFunc: func(_ context.Context, _ string, _, _ time.Time) (*store.CostAnalytics, error) {
 			return &store.CostAnalytics{
-				TotalSpendMicrousd: 456,
-				ByJob:              make([]store.CostByJob, 0),
+				TotalSpendMicrousd:   456,
+				ReportedCostMicrousd: 789,
+				ByJob:                make([]store.CostByJob, 0),
 			}, nil
 		},
 	}
@@ -41,6 +42,7 @@ func TestHandleGetCostAnalytics_Success(t *testing.T) {
 		&body))
 	require.InDelta(t, float64(456),
 		body["total_spend_microusd"], 1e-9)
+	require.InDelta(t, float64(789), body["reported_cost_microusd"], 1e-9, "USE-061 reported cost has its own field")
 
 	retiredCostField := strings.Join([]string{"total", "ai", "cost", "microusd"}, "_")
 	for _, stale := range []string{

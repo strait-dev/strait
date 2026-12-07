@@ -72,6 +72,10 @@ func (m *mockPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, erro
 	return m.queueDepth, nil
 }
 
+func (*mockPgHealthQuerier) ReportedCost(context.Context, string, time.Time, time.Time) (int64, error) {
+	return 0, nil
+}
+
 func mustParseTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	parsed, err := time.Parse(time.RFC3339, s)

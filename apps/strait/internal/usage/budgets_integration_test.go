@@ -273,5 +273,20 @@ func TestBudgetsPostgres(t *testing.T) {
 		assert.Zero(t, tokens)
 		assert.Equal(t, usage.HTTPCostPerRunMicrousd, compute)
 		assert.EqualValues(t, 1, runs)
+
+		q := store.New(testDB.Pool)
+		for name, window := range map[string]time.Duration{"a day": 24 * time.Hour, "longer": 48 * time.Hour} {
+			analytics, err := q.GetCostAnalytics(ctx, f.project, hour.Add(time.Hour-window), hour.Add(time.Hour))
+			require.NoError(t, err)
+			assert.EqualValues(t, 300, analytics.ReportedCostMicrousd, name)
+			assert.Equal(t, usage.HTTPCostPerRunMicrousd, analytics.TotalSpendMicrousd, name)
+		}
+		total, err := q.GetReportedCost(ctx, f.scope, hour, hour.Add(time.Hour))
+		require.NoError(t, err)
+		assert.EqualValues(t, 300, total)
+		other := newBudgetFixture(t)
+		total, err = q.GetReportedCost(ctx, other.scope, hour, hour.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Zero(t, total, "another project reads none of it")
 	})
 }

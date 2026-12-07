@@ -40,18 +40,19 @@ func TestExportCSV(t *testing.T) {
 		rows := exportRows(t, newBoundedStore())
 
 		require.Len(t, rows, 1)
-		assert.Equal(t, []string{"date", "project", "runs", "orchestration_cost_usd", "total_usd"}, rows[0])
+		assert.Equal(t, []string{"date", "project", "runs", "orchestration_cost_usd", "total_usd", "reported_cost_usd"}, rows[0])
 	})
 
 	t.Run("USE-113 each cost row exports its date, project, runs, and cost in dollars", func(t *testing.T) {
 		rows := exportRows(t, newBoundedStore(
 			CostRecord{ProjectID: "proj-a", PeriodDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), RunsCount: 42, ComputeCostMicro: 5_000_000},
-			CostRecord{ProjectID: "proj-b", PeriodDate: time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC), RunsCount: 7, ComputeCostMicro: 250},
+			CostRecord{ProjectID: "proj-b", PeriodDate: time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC), RunsCount: 7, ComputeCostMicro: 250, ReportedCostMicro: 9_000_000},
 		))
 
 		require.Len(t, rows, 3)
-		assert.Equal(t, []string{"2026-01-15", "proj-a", "42", "5.000000", "5.000000"}, rows[1])
-		assert.Equal(t, []string{"2026-01-16", "proj-b", "7", "0.000250", "0.000250"}, rows[2])
+		assert.Equal(t, []string{"2026-01-15", "proj-a", "42", "5.000000", "5.000000", "0.000000"}, rows[1])
+		assert.Equal(t, []string{"2026-01-16", "proj-b", "7", "0.000250", "0.000250", "9.000000"}, rows[2],
+			"USE-061 reported cost has its own column and is not in the total")
 	})
 
 	t.Run("USE-113 a one day period is allowed", func(t *testing.T) {
@@ -200,6 +201,22 @@ func TestGetProjectCosts(t *testing.T) {
 		require.Len(t, byProject, 2)
 		assert.Equal(t, ProjectCostEntry{ProjectID: "proj-a", Name: "proj-a", Runs: 15, SpendMicro: 3000, TotalMicro: 3000}, byProject["proj-a"])
 		assert.Equal(t, ProjectCostEntry{ProjectID: "proj-b", Name: "proj-b", Runs: 3, SpendMicro: 800, TotalMicro: 800}, byProject["proj-b"])
+	})
+
+	t.Run("USE-061 USE-113 reported cost is summed on its own and never into the spend", func(t *testing.T) {
+		store := newFakeCostStore()
+		day := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+		store.orgCost["org-1"] = []CostRecord{
+			{ProjectID: "proj-a", PeriodDate: day, RunsCount: 1, ComputeCostMicro: 20, ReportedCostMicro: 500},
+			{ProjectID: "proj-a", PeriodDate: day.AddDate(0, 0, 1), ReportedCostMicro: 300},
+		}
+
+		entries, err := GetProjectCosts(ctx, store, "org-1", from, to)
+
+		require.NoError(t, err)
+		assert.Equal(t, []ProjectCostEntry{{
+			ProjectID: "proj-a", Name: "proj-a", Runs: 1, SpendMicro: 20, TotalMicro: 20, ReportedCostMicro: 800,
+		}}, entries)
 	})
 
 	t.Run("USE-113 another org's rows never appear", func(t *testing.T) {

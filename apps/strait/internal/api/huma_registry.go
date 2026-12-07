@@ -94,7 +94,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-costs", Method: http.MethodGet, Path: "/v1/usage/projects",
-		Summary: "Get project costs", Description: "Returns the run cost of each project in an organization over a date range.",
+		Summary: "Get project costs", Description: "Returns the run cost of each project in an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectCosts)
 
@@ -106,7 +106,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-usage", Method: http.MethodGet, Path: "/v1/usage/export",
-		Summary: "Export usage data", Description: "Exports the daily run cost of an organization as CSV.",
+		Summary: "Export usage data", Description: "Exports the daily run cost of an organization as CSV with the columns date, project, runs, orchestration_cost_usd, total_usd, and reported_cost_usd. reported_cost_usd is what runs reported they spent themselves and is not part of total_usd.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 500, 501},
 	}, s.handleExportUsage)
 

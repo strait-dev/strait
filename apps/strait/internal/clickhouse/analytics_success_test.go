@@ -204,6 +204,9 @@ type successfulPgHealthQuerier struct {
 	total  int
 	active int
 	depth  int
+
+	reported    int64
+	reportedErr error
 }
 
 func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (int, int, error) {
@@ -212,6 +215,10 @@ func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (int, int,
 
 func (q successfulPgHealthQuerier) QueueDepth(context.Context, string) (int, error) {
 	return q.depth, nil
+}
+
+func (q successfulPgHealthQuerier) ReportedCost(context.Context, string, time.Time, time.Time) (int64, error) {
+	return q.reported, q.reportedErr
 }
 
 func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
@@ -280,6 +287,26 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
 		CostMicrousd: 900,
 		RunCount:     2,
 	}, got.ByJob[0])
+}
+
+// Reported cost is not exported to ClickHouse, so it comes from Postgres and stays out of the
+// priced total. USE-061.
+func TestAnalyticsStore_GetCostAnalyticsReportedCost(t *testing.T) {
+	t.Parallel()
+	from, to := longRange()
+	costs := func(fallback successfulPgHealthQuerier) (*store.CostAnalytics, error) {
+		state := &scriptedSQLState{queries: []scriptedQuery{q(int64(1200), int64(3)), qRows()}}
+		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostAnalytics(context.Background(), "proj-1", from, to)
+	}
+
+	got, err := costs(successfulPgHealthQuerier{reported: 55})
+	require.NoError(t, err)
+	assert.Equal(t, int64(55), got.ReportedCostMicrousd)
+	assert.Equal(t, int64(1200), got.TotalSpendMicrousd)
+
+	boom := errors.New("boom")
+	_, err = costs(successfulPgHealthQuerier{reportedErr: boom})
+	require.ErrorIs(t, err, boom)
 }
 
 func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {

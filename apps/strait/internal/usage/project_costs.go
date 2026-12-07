@@ -13,6 +13,8 @@ type ProjectCostEntry struct {
 	Runs       int64  `json:"runs"`
 	SpendMicro int64  `json:"spend_microusd"`
 	TotalMicro int64  `json:"total_microusd"`
+
+	ReportedCostMicro int64 `json:"reported_cost_microusd" doc:"What runs reported they spent themselves. It is never charged for and is not part of spend_microusd or total_microusd."`
 }
 
 // GetProjectCosts returns per-project cost allocations for an org over the given period.
@@ -37,6 +39,7 @@ func GetProjectCosts(ctx context.Context, store CostStore, orgID string, from, t
 		entry.Runs += r.RunsCount
 		entry.SpendMicro += r.ComputeCostMicro
 		entry.TotalMicro += r.ComputeCostMicro
+		entry.ReportedCostMicro += r.ReportedCostMicro
 	}
 
 	entries := make([]ProjectCostEntry, 0, len(projectMap))

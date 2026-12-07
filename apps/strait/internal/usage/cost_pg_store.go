@@ -119,6 +119,7 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 				0::bigint AS compute_cost_microusd,
 				0::bigint AS usage_tokens_total,
 				0::bigint AS usage_cost_microusd,
+				0::bigint AS reported_cost_microusd,
 				MIN(jr.created_at) AS created_at,
 				MAX(jr.created_at) AS updated_at
 			FROM runs jr
@@ -135,12 +136,13 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 					COALESCE(SUM(ud.amount) FILTER (WHERE ud.meter = 'compute_cost'), 0)::bigint AS compute_cost_microusd,
 					0::bigint AS usage_tokens_total,
 					COALESCE(SUM(ud.amount) FILTER (WHERE ud.meter = 'token_cost'), 0)::bigint AS usage_cost_microusd,
+					COALESCE(SUM(ud.amount) FILTER (WHERE ud.meter = 'reported_cost'), 0)::bigint AS reported_cost_microusd,
 					MIN(ud.created_at) AS created_at,
 					MAX(ud.updated_at) AS updated_at
 				FROM usage_daily ud
 				JOIN projects p ON p.id = ud.project_id
 				WHERE p.org_id = org_id_of($1)
-				  AND ud.meter IN ('compute_cost', 'token_cost')
+				  AND ud.meter IN ('compute_cost', 'token_cost', 'reported_cost')
 				  AND ud.day >= $2::date
 				  AND ud.day < $3::date
 				GROUP BY p.org_id, ud.project_id, ud.day
@@ -153,6 +155,7 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 			SUM(compute_cost_microusd) AS compute_cost_microusd,
 			SUM(usage_tokens_total) AS usage_tokens_total,
 			SUM(usage_cost_microusd) AS usage_cost_microusd,
+			SUM(reported_cost_microusd) AS reported_cost_microusd,
 			MIN(created_at) AS created_at,
 			MAX(updated_at) AS updated_at
 			FROM (
@@ -183,7 +186,7 @@ func scanCostRecords(rows pgx.Rows) ([]CostRecord, error) {
 		var r CostRecord
 		if err := rows.Scan(
 			&r.ID, &r.OrgID, &r.ProjectID, &r.PeriodDate,
-			&r.RunsCount, &r.ComputeCostMicro, &r.UsageTokensTotal, &r.UsageCostMicro,
+			&r.RunsCount, &r.ComputeCostMicro, &r.UsageTokensTotal, &r.UsageCostMicro, &r.ReportedCostMicro,
 			&r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning usage record: %w", err)

@@ -32,7 +32,8 @@ type ExportPeriod struct {
 }
 
 // ExportCSV generates a CSV export of usage data for an org over the given period.
-// The CSV columns are: date, project, runs, orchestration_cost_usd, total_usd.
+// The CSV columns are: date, project, runs, orchestration_cost_usd, total_usd,
+// reported_cost_usd. reported_cost_usd is what runs reported and is not part of total_usd.
 func ExportCSV(ctx context.Context, store CostStore, orgID string, period ExportPeriod) ([]byte, error) {
 	if err := validateExportPeriod(period); err != nil {
 		return nil, err
@@ -46,7 +47,7 @@ func ExportCSV(ctx context.Context, store CostStore, orgID string, period Export
 	w := csv.NewWriter(&buf)
 
 	// Write header.
-	header := []string{"date", "project", "runs", "orchestration_cost_usd", "total_usd"}
+	header := []string{"date", "project", "runs", "orchestration_cost_usd", "total_usd", "reported_cost_usd"}
 	if err := w.Write(header); err != nil {
 		return nil, fmt.Errorf("writing CSV header: %w", err)
 	}
@@ -58,6 +59,7 @@ func ExportCSV(ctx context.Context, store CostStore, orgID string, period Export
 			fmt.Sprintf("%d", r.RunsCount),
 			microToUSDString(r.ComputeCostMicro),
 			microToUSDString(r.ComputeCostMicro),
+			microToUSDString(r.ReportedCostMicro),
 		}
 		if err := w.Write(row); err != nil {
 			return nil, fmt.Errorf("writing CSV row: %w", err)
