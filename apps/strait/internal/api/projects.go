@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/projects"
 	"strait/internal/store"
@@ -149,29 +150,7 @@ type GetProjectOutput struct {
 }
 
 func (s *Server) handleGetProject(ctx context.Context, input *GetProjectInput) (*GetProjectOutput, error) {
-	if input.ProjectID == "" {
-		return nil, huma.Error400BadRequest("project_id is required")
-	}
-
-	// API key callers can only read their own project.
-	if scopesFromContext(ctx) != nil {
-		if projectIDFromContext(ctx) != input.ProjectID {
-			return nil, huma.Error403Forbidden("access denied")
-		}
-	}
-
-	// Internal-secret callers: verify project belongs to caller's org context.
-	if scopesFromContext(ctx) == nil {
-		if err := s.validateProjectBelongsToCallerOrg(ctx, input.ProjectID); err != nil {
-			// Callers without a project context (no X-Project-Id) are allowed
-			// for backwards compatibility.
-			if projectIDFromContext(ctx) != "" {
-				return nil, huma.Error403Forbidden("access denied")
-			}
-		}
-	}
-
-	scope, err := requestProjectScope(input.ProjectID)
+	scope, err := s.projectPathScope(ctx, access.ProjectRead, input.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -193,30 +172,7 @@ type DeleteProjectInput struct {
 }
 
 func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectInput) (*struct{}, error) {
-	if input.ProjectID == "" {
-		return nil, huma.Error400BadRequest("project_id is required")
-	}
-	if err := requireProjectWideScope(ctx, "deleting a project"); err != nil {
-		return nil, err
-	}
-
-	// API key callers can only delete their own project.
-	if scopesFromContext(ctx) != nil {
-		if projectIDFromContext(ctx) != input.ProjectID {
-			return nil, huma.Error403Forbidden("access denied")
-		}
-	}
-
-	// Internal-secret callers: verify project belongs to caller's org context.
-	if scopesFromContext(ctx) == nil {
-		if err := s.validateProjectBelongsToCallerOrg(ctx, input.ProjectID); err != nil {
-			if projectIDFromContext(ctx) != "" {
-				return nil, huma.Error403Forbidden("access denied")
-			}
-		}
-	}
-
-	scope, err := requestProjectScope(input.ProjectID)
+	scope, err := s.projectPathScope(ctx, access.ProjectDelete, input.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -230,43 +186,6 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 	s.emitAuditEvent(ctx, domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
 
 	return nil, nil
-}
-
-// validateProjectBelongsToCallerOrg checks that the caller's project and the
-// target project belong to the same organization. It fails closed: a missing
-// project context, an unknown project, or a project without an organization
-// all return an error.
-func (s *Server) validateProjectBelongsToCallerOrg(ctx context.Context, targetProjectID string) error {
-	callerProjectID := projectIDFromContext(ctx)
-	if callerProjectID == "" {
-		return errors.New("no project context")
-	}
-	callerScope, err := store.NewProjectScope(callerProjectID)
-	if err != nil {
-		return fmt.Errorf("resolve caller org: %w", err)
-	}
-	caller, err := s.store.GetProject(ctx, callerScope)
-	if err != nil {
-		return fmt.Errorf("resolve caller org: %w", err)
-	}
-	if caller == nil || caller.OrgID == "" {
-		return errors.New("caller project has no associated organization")
-	}
-	targetScope, err := store.NewProjectScope(targetProjectID)
-	if err != nil {
-		return fmt.Errorf("resolve target org: %w", err)
-	}
-	target, err := s.store.GetProject(ctx, targetScope)
-	if err != nil {
-		return fmt.Errorf("resolve target org: %w", err)
-	}
-	if target == nil || target.OrgID == "" {
-		return errors.New("target project has no associated organization")
-	}
-	if caller.OrgID != target.OrgID {
-		return errors.New("project does not belong to caller's organization")
-	}
-	return nil
 }
 
 // ProjectSuspensionInput names the project to suspend or resume.
@@ -291,15 +210,13 @@ func (s *Server) setProjectSuspended(ctx context.Context, projectID string, susp
 	if !isInternalCaller(ctx) {
 		return nil, huma.Error403Forbidden("suspension requires the internal secret")
 	}
-	// A request that names a project acts for it, as on get and delete.
-	if caller := projectIDFromContext(ctx); caller != "" && caller != projectID {
-		if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
-			return nil, huma.Error404NotFound("project not found")
-		}
+	scope, err := access.ProjectPaths{Store: s.store}.Scope(ctx, accessActor(ctx), access.ProjectSuspend, projectID)
+	if errors.Is(err, access.ErrForbidden) {
+		// A project outside the caller's organization reads as none.
+		return nil, huma.Error404NotFound("project not found")
 	}
-	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, err
+		return nil, accessError(err)
 	}
 	project, err := s.projectService().SetSuspended(ctx, scope, suspended)
 	if err != nil {

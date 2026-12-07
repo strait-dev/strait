@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -114,6 +115,19 @@ func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
 // accessError is an access refusal as a typed handler returns it.
 func accessError(err error) error {
 	return huma.NewError(accessStatus(err), access.Reason(err, "access denied"))
+}
+
+// projectPathScope is the scope of a project the request names, under the one
+// rule for that.
+func (s *Server) projectPathScope(ctx context.Context, action access.ProjectAction, projectID string) (store.ProjectScope, error) {
+	if projectID == "" {
+		return store.ProjectScope{}, huma.Error400BadRequest("project_id is required")
+	}
+	scope, err := access.ProjectPaths{Store: s.store}.Scope(ctx, accessActor(ctx), action, projectID)
+	if err != nil {
+		return store.ProjectScope{}, accessError(err)
+	}
+	return scope, nil
 }
 
 func (s *Server) startTargets() access.StartTargets {

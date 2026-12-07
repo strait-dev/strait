@@ -30,6 +30,11 @@ job and every job it can run is in it; one that runs no job needs a project-wide
 limit is on the caller: a chain saved by a project-wide key still runs, and an
 `event_emit_key` step resolves a matching wait anywhere in the project.
 
+A request that names a project (get, delete, suspension, settings, usage meters, project
+budgets) passes `access.ProjectPaths`, which returns the store scope or refuses. The
+permission is checked apart, in the project the caller acts in. Organization anomaly
+thresholds, like organization budgets, need a caller bound to no environment.
+
 A revoked or expired API key is kept 90 days, then deleted. Creating, rotating, and revoking a
 key, and every change to a role or a membership, writes an event into the outbox in the same
 transaction. A key event names the key and its prefix, never its hash.

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -69,10 +70,7 @@ func (s *Server) handleGetUsageMeters(ctx context.Context, input *GetUsageMeters
 	if input.ProjectID == "" {
 		return nil, huma.Error400BadRequest("project_id query parameter is required")
 	}
-	if err := s.validateProjectBelongsToCallerOrg(ctx, input.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("access denied")
-	}
-	if err := requireProjectBudgetScope(ctx, input.ProjectID); err != nil {
+	if _, err := s.projectPathScope(ctx, access.ProjectUsageRead, input.ProjectID); err != nil {
 		return nil, err
 	}
 	from, to, err := usageMetersWindow(input.From, input.To, time.Now().UTC())

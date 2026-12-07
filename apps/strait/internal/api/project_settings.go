@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 
+	"strait/internal/access"
 	"strait/internal/domain"
-	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // ProjectPreferences is the free-form part of project settings.
@@ -69,21 +67,8 @@ type GetProjectSettingsInput struct {
 // GetProjectSettingsOutput is a project's settings.
 type GetProjectSettingsOutput struct{ Body ProjectSettingsResponse }
 
-func (s *Server) projectSettingsScope(ctx context.Context, projectID string) (store.ProjectScope, error) {
-	if projectID == "" {
-		return store.ProjectScope{}, huma.Error400BadRequest("project_id is required")
-	}
-	if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
-		return store.ProjectScope{}, huma.Error403Forbidden("access denied")
-	}
-	if err := requireProjectBudgetScope(ctx, projectID); err != nil {
-		return store.ProjectScope{}, err
-	}
-	return requestProjectScope(projectID)
-}
-
 func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProjectSettingsInput) (*GetProjectSettingsOutput, error) {
-	scope, err := s.projectSettingsScope(ctx, input.ProjectID)
+	scope, err := s.projectPathScope(ctx, access.ProjectSettingsRead, input.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +101,7 @@ type UpdateProjectSettingsInput struct {
 type UpdateProjectSettingsOutput struct{ Body ProjectSettingsResponse }
 
 func (s *Server) handleUpdateProjectSettings(ctx context.Context, input *UpdateProjectSettingsInput) (*UpdateProjectSettingsOutput, error) {
-	if err := requireProjectWideScope(ctx, "project settings"); err != nil {
-		return nil, err
-	}
-	scope, err := s.projectSettingsScope(ctx, input.ProjectID)
+	scope, err := s.projectPathScope(ctx, access.ProjectSettingsWrite, input.ProjectID)
 	if err != nil {
 		return nil, err
 	}

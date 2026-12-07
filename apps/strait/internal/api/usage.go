@@ -58,6 +58,9 @@ func requireOrgScopedWrite(ctx context.Context, orgID string) error {
 	if isInternalCaller(ctx) || scopesFromContext(ctx) == nil {
 		return nil
 	}
+	if environmentIDFromContext(ctx) != "" {
+		return huma.Error403Forbidden("organization settings require a key bound to no environment")
+	}
 	if callerOrg := orgIDFromContext(ctx); callerOrg == "" || callerOrg != orgID {
 		return huma.Error403Forbidden("org-scoped mutation requires authentication bound to the target organization")
 	}
@@ -70,19 +73,6 @@ func requireOrgScopedRead(ctx context.Context, orgID string) error {
 	}
 	if callerOrg := orgIDFromContext(ctx); callerOrg == "" || callerOrg != orgID {
 		return huma.Error403Forbidden("org-scoped read requires authentication bound to the target organization")
-	}
-	return nil
-}
-
-func requireProjectBudgetScope(ctx context.Context, targetProjectID string) error {
-	if isInternalCaller(ctx) || scopesFromContext(ctx) == nil {
-		return nil
-	}
-	if orgIDFromContext(ctx) != "" {
-		return nil
-	}
-	if projectIDFromContext(ctx) != targetProjectID {
-		return huma.Error403Forbidden("project-scoped access is limited to the authenticated project")
 	}
 	return nil
 }

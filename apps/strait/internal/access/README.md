@@ -38,6 +38,12 @@ the API wires to the store and its caches.
   - `CheckStepsEnvironment(ctx, actor, steps)`: a definition about to be saved.
   - `CheckChainEnvironment(ctx, actor, job)`: the chaining targets of a job about to be
     saved, resolved by slug. A slug that names nothing yet is refused.
+- `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names
+  a project, and returns the store scope of it. A caller names the project it acts in; the
+  management secret also names others of that project's organization, and an organization key
+  names them for settings, usage, and budgets. Delete, settings changes, budgets, and
+  suspension need a caller bound to no environment. The routes still check the permission.
+  Get, delete, suspension, settings, usage meters, and project budgets call it.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
   organization, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
@@ -69,6 +75,7 @@ person's token ceiling, role, and resource policies combine.
 - `RoleStore`: `store.Queries` in production, a refusing fake in tests.
 - `OrgStore`: `store.Queries` in production, a membership map in tests.
 - `StartTargetStore`: the API's store in production, a fake in tests.
+- `ProjectReader`: the API's store in production, a project map in tests.
 - `SessionStore`: `store.Queries` in production, a fake in tests.
 - `MachineMappingStore`: `store.Queries` in production, a fake in tests.
 - `KeySet`'s HTTP client and clock: the API's guarded client in production, a local issuer

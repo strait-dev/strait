@@ -795,7 +795,7 @@ func TestProjectBudget_StoreErrorFailsClosed(t *testing.T) {
 		req := authedRequest(http.MethodGet, "/v1/project-budget?project_id=proj-A", "")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusForbidden, w.Code)
+		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 }
 
@@ -971,6 +971,7 @@ func TestProjectBudget_LegacyNames(t *testing.T) {
 // budgetCaller is the context an authenticated caller reaches a budget handler with.
 func budgetCaller(projectID, orgID string) context.Context {
 	ctx := context.WithValue(context.Background(), ctxScopesKey, []string{domain.ScopeAll})
+	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 	if orgID != "" {
 		ctx = context.WithValue(ctx, ctxOrgIDKey, orgID)

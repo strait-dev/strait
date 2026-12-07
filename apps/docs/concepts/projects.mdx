@@ -57,6 +57,20 @@ A new project comes with the `development`, `staging`, and `production` environm
 
 ---
 
+## Which project a request may name
+
+| Request | Own project | Another project of the same organization |
+| :--- | :--- | :--- |
+| Read or delete the project | Key or user | Management secret |
+| Read or change settings, read usage meters, read or change [cost budgets](/concepts/cost-budgets) | Key or user | Organization key or management secret |
+| Suspend or resume | Management secret | Management secret |
+
+Nobody reaches a project of another organization. A key bound to one environment names only its own project, and cannot delete it, change its settings, or read or change its budgets.
+
+The management secret names the project it acts in with `X-Project-Id`. Reading, deleting, and suspending work without that header; settings, usage, and budgets need it.
+
+---
+
 ## Deleting a Project
 
 `DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first. A key bound to one environment cannot delete the project and gets `403`.
@@ -109,7 +123,7 @@ API keys can also carry an `org_id`, granting read access across all projects in
 
 `GET` and `PUT /v1/projects/{projectID}/settings` read and change a project's settings. A `PUT` changes only the fields it names and ignores fields it does not know. Retention longer than the deployment's configured limit is refused with `400`.
 
-A key or user reaches only the settings of the project it is acting in. An organization API key reaches every project in its organization. Settings apply to the whole project, so a key bound to one environment cannot change them. Both refusals return `403`.
+A key or user reaches only the settings of the project it is acting in. An organization API key reaches every project in its organization, unless it is bound to an environment. Settings apply to the whole project, so a key bound to one environment cannot change them. Both refusals return `403`.
 
 | Field | Description |
 |---|---|

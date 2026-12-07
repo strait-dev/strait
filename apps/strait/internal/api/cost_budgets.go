@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/usage"
@@ -31,26 +32,12 @@ type BudgetService interface {
 
 var _ BudgetService = (*usage.Budgets)(nil)
 
-// budgetProjectScope checks that the caller may act on the project's budgets: its own
-// project, or any project of its organization for an organization key. Budgets belong to
-// the whole project, so a key bound to one environment is refused.
+// budgetProjectScope is the scope of the project whose budgets the request names.
 func (s *Server) budgetProjectScope(ctx context.Context, projectID string) (store.ProjectScope, error) {
 	if s.budgetService == nil {
 		return store.ProjectScope{}, huma.Error501NotImplemented("usage service not configured")
 	}
-	if projectID == "" {
-		return store.ProjectScope{}, huma.Error400BadRequest("project_id is required")
-	}
-	if err := s.validateProjectBelongsToCallerOrg(ctx, projectID); err != nil {
-		return store.ProjectScope{}, huma.Error403Forbidden("access denied")
-	}
-	if err := requireProjectBudgetScope(ctx, projectID); err != nil {
-		return store.ProjectScope{}, err
-	}
-	if environmentIDFromContext(ctx) != "" {
-		return store.ProjectScope{}, huma.Error403Forbidden("cost budgets are project-wide; use a key that is not bound to an environment")
-	}
-	return requestProjectScope(projectID)
+	return s.projectPathScope(ctx, access.ProjectBudget, projectID)
 }
 
 // budgetOrgScope checks that the caller may act on the organization's budgets: the
