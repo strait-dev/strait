@@ -19,6 +19,7 @@ type ProjectSettingsResponse struct {
 	Timezone                string             `json:"timezone"`
 	RetentionRunsDays       int                `json:"retention_runs_days"`
 	RetentionDeadLetterDays int                `json:"retention_dead_letter_days"`
+	RetentionEventsDays     int                `json:"retention_events_days" doc:"Days an inbound event is kept"`
 	RetentionRecordDays     int                `json:"retention_record_days"`
 	RetentionRecordForever  bool               `json:"retention_record_forever"`
 	MinScheduleIntervalSecs int                `json:"min_schedule_interval_secs"`
@@ -35,6 +36,7 @@ type UpdateProjectSettingsRequest struct {
 	Timezone                *string             `json:"timezone,omitempty"`
 	RetentionRunsDays       *int                `json:"retention_runs_days,omitempty"`
 	RetentionDeadLetterDays *int                `json:"retention_dead_letter_days,omitempty"`
+	RetentionEventsDays     *int                `json:"retention_events_days,omitempty" doc:"7 to 30. Defaults to 30"`
 	RetentionRecordDays     *int                `json:"retention_record_days,omitempty"`
 	RetentionRecordForever  *bool               `json:"retention_record_forever,omitempty"`
 	MinScheduleIntervalSecs *int                `json:"min_schedule_interval_secs,omitempty"`
@@ -51,6 +53,7 @@ func (r UpdateProjectSettingsRequest) patch() domain.ProjectSettingsPatch {
 		Timezone:                r.Timezone,
 		RetentionRunsDays:       r.RetentionRunsDays,
 		RetentionDeadLetterDays: r.RetentionDeadLetterDays,
+		RetentionEventsDays:     r.RetentionEventsDays,
 		RetentionRecordDays:     r.RetentionRecordDays,
 		RetentionRecordForever:  r.RetentionRecordForever,
 		MinScheduleIntervalSecs: r.MinScheduleIntervalSecs,
@@ -88,6 +91,7 @@ func (s *Server) handleGetProjectSettings(ctx context.Context, input *GetProject
 		Timezone:                settings.Timezone,
 		RetentionRunsDays:       settings.RetentionRunsDays,
 		RetentionDeadLetterDays: settings.RetentionDeadLetterDays,
+		RetentionEventsDays:     settings.RetentionEventsDays,
 		RetentionRecordDays:     settings.RetentionRecordDays,
 		RetentionRecordForever:  settings.RetentionRecordForever,
 		MinScheduleIntervalSecs: settings.MinScheduleIntervalSecs,

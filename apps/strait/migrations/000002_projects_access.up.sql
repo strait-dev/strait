@@ -104,6 +104,7 @@ CREATE TABLE project_settings (
     retention_runs_days integer DEFAULT 30 NOT NULL,
     -- NULL keeps dead-letter runs as long as every other finished run.
     retention_dead_letter_days integer,
+    retention_events_days integer DEFAULT 30 NOT NULL,
     retention_record_days integer DEFAULT 365 NOT NULL,
     retention_record_forever boolean DEFAULT false NOT NULL,
     min_schedule_interval_secs integer DEFAULT 60 NOT NULL,
@@ -117,6 +118,7 @@ CREATE TABLE project_settings (
     CONSTRAINT project_settings_cache_version_nn CHECK ((cache_version IS NOT NULL)),
     CONSTRAINT project_settings_retention_runs_days_check CHECK ((retention_runs_days >= 1)),
     CONSTRAINT project_settings_retention_dead_letter_days_check CHECK ((retention_dead_letter_days >= 1)),
+    CONSTRAINT project_settings_retention_events_days_check CHECK ((retention_events_days BETWEEN 7 AND 30)),
     CONSTRAINT project_settings_retention_record_days_check CHECK ((retention_record_days >= 365)),
     CONSTRAINT project_settings_min_schedule_interval_check CHECK ((min_schedule_interval_secs >= 60)),
     CONSTRAINT project_settings_max_reported_cost_check CHECK ((max_reported_cost_per_run_microusd >= 1 AND max_reported_cost_per_run_microusd <= 1000000000000))

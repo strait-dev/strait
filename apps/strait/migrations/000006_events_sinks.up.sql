@@ -193,6 +193,8 @@ CREATE UNIQUE INDEX idx_events_dedupe ON events USING btree (project_id, source_
 
 CREATE INDEX idx_events_source ON events USING btree (project_id, source_id, id DESC);
 
+CREATE INDEX idx_events_received ON events USING btree (project_id, received_at);
+
 CREATE INDEX idx_event_subscriptions_source ON event_subscriptions USING btree (source_id, enabled);
 
 CREATE INDEX idx_event_subscriptions_target ON event_subscriptions USING btree (target_type, target_id);

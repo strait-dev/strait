@@ -28,6 +28,9 @@ func (d ProjectDelete) EraseAfter() time.Time {
 // Defaults and bounds of project settings.
 const (
 	DefaultRunRetentionDays    = 30
+	DefaultEventRetentionDays  = 30
+	minEventRetentionDays      = 7
+	maxEventRetentionDays      = 30
 	MinRecordRetentionDays     = 365
 	maxProjectRetentionDays    = 36500
 	maxProjectDescriptionRunes = 500
@@ -75,6 +78,8 @@ type ProjectSettings struct {
 	// RetentionDeadLetterDays is how long a dead-letter run is kept. Zero keeps
 	// it as long as any other finished run.
 	RetentionDeadLetterDays int
+	// RetentionEventsDays is how long an inbound event is kept.
+	RetentionEventsDays int
 	// RetentionRecordDays is how long record entries are kept, unless
 	// RetentionRecordForever is set.
 	RetentionRecordDays    int
@@ -99,6 +104,7 @@ func DefaultProjectSettings(projectID string) ProjectSettings {
 		ProjectID:               projectID,
 		Timezone:                "UTC",
 		RetentionRunsDays:       DefaultRunRetentionDays,
+		RetentionEventsDays:     DefaultEventRetentionDays,
 		RetentionRecordDays:     MinRecordRetentionDays,
 		MinScheduleIntervalSecs: DefaultMinScheduleIntervalSecs,
 
@@ -113,6 +119,7 @@ type ProjectSettingsPatch struct {
 	Timezone                *string
 	RetentionRunsDays       *int
 	RetentionDeadLetterDays *int
+	RetentionEventsDays     *int
 	RetentionRecordDays     *int
 	RetentionRecordForever  *bool
 	MinScheduleIntervalSecs *int
@@ -141,6 +148,9 @@ func (p ProjectSettingsPatch) Validate() error {
 		return err
 	}
 	if err := checkSettingRange("retention_dead_letter_days", p.RetentionDeadLetterDays, 0, maxProjectRetentionDays); err != nil {
+		return err
+	}
+	if err := checkSettingRange("retention_events_days", p.RetentionEventsDays, minEventRetentionDays, maxEventRetentionDays); err != nil {
 		return err
 	}
 	if err := checkSettingRange("retention_record_days", p.RetentionRecordDays, MinRecordRetentionDays, maxProjectRetentionDays); err != nil {

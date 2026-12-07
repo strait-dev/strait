@@ -16,7 +16,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// The background deletes: finished runs past their project's retention, expired
+// The background deletes: finished runs and inbound events past their project's
+// retention, expired
 // keys, old ready-event rows, buffered triggers long past their fire time,
 // deleted projects and revoked connections. Each job
 // holds an advisory lock, so one scheduler does it at a time, and works in short
@@ -31,12 +32,14 @@ const (
 	retentionConnectionsLockID int64 = 900_100_054
 	retentionBuffersLockID     int64 = 900_100_055
 	retentionAlertsLockID      int64 = 900_100_056
+	retentionEventsLockID      int64 = 900_100_057
 )
 
 const (
 	retentionRunBatch    = 500
 	retentionEngineBatch = 5000
 	retentionAlertBatch  = 100
+	retentionEventsBatch = 2000
 	// retentionPassBudget is how long one pass keeps starting transactions. The
 	// next pass takes up what is left.
 	retentionPassBudget = time.Minute
@@ -54,6 +57,7 @@ type RetentionStore interface {
 	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
 	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	SweepRetainedEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
 	AnnounceProjectDelete(ctx context.Context, system store.SystemScope, deleted domain.ProjectDelete) (bool, error)
 }
@@ -129,6 +133,7 @@ type retentionJob struct {
 func (r *Retention) jobs() []retentionJob {
 	return []retentionJob{
 		{name: "retention_runs", lockID: retentionRunsLockID, interval: 5 * time.Minute, pass: r.deleteRuns},
+		{name: "retention_events", lockID: retentionEventsLockID, interval: 10 * time.Minute, pass: r.deleteEvents},
 		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
 		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
 		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
@@ -278,6 +283,22 @@ func (r *Retention) deleteProjectRuns(ctx context.Context, p store.RetentionProj
 		return 0, fmt.Errorf("retention of project %s: %w", p.ProjectID, err)
 	}
 	return n, nil
+}
+
+func (r *Retention) deleteEvents(ctx context.Context, _ time.Time) (int64, error) {
+	system := store.NewSystemScope("event_retention")
+	var deleted int64
+	for within := r.deadline(ctx); within(); {
+		n, err := r.cfg.Store.SweepRetainedEvents(ctx, system, retentionEventsBatch)
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+		if n < retentionEventsBatch {
+			break
+		}
+	}
+	return deleted, nil
 }
 
 func (r *Retention) sweepKeys(ctx context.Context, _ time.Time) (int64, error) {
