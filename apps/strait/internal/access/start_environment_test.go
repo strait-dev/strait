@@ -55,7 +55,7 @@ func (f startTargetsFake) ListStepsByWorkflowVersion(_ context.Context, id strin
 	return f.steps[id][version], nil
 }
 
-func (f startTargetsFake) GetActiveCanaryDeployment(_ context.Context, _ store.ProjectScope, id string) (*domain.CanaryDeployment, error) {
+func (f startTargetsFake) GetLatestWorkflowCanary(_ context.Context, _ store.ProjectScope, id string) (*domain.CanaryDeployment, error) {
 	if canary, ok := f.canaries[id]; ok {
 		return canary, nil
 	}
@@ -77,19 +77,26 @@ func TestStartEnvironment(t *testing.T) {
 		workflows: map[string]int{
 			"local": 1, "mixed": 1, "compensates": 1, "nested": 1, "nests-out": 1,
 			"cycle": 1, "no-jobs": 1, "canary": 1, "gone-job": 1,
+			"rolled-back": 2, "edited-since": 3,
 		},
 		steps: map[string]map[int][]domain.WorkflowStep{
-			"local":       one(job("here"), approval),
-			"mixed":       one(job("here"), job("there")),
-			"compensates": one(domain.WorkflowStep{JobID: "here", CompensationJobID: "there"}),
-			"nested":      one(sub("local")),
-			"nests-out":   one(job("here"), sub("mixed")),
-			"cycle":       one(job("here"), sub("cycle")),
-			"no-jobs":     one(approval),
-			"canary":      {1: {job("here")}, 2: {job("there")}},
-			"gone-job":    one(job("deleted")),
+			"local":        one(job("here"), approval),
+			"mixed":        one(job("here"), job("there")),
+			"compensates":  one(domain.WorkflowStep{JobID: "here", CompensationJobID: "there"}),
+			"nested":       one(sub("local")),
+			"nests-out":    one(job("here"), sub("mixed")),
+			"cycle":        one(job("here"), sub("cycle")),
+			"no-jobs":      one(approval),
+			"canary":       {1: {job("here")}, 2: {job("there")}},
+			"gone-job":     one(job("deleted")),
+			"rolled-back":  {1: {job("there")}, 2: {job("here")}},
+			"edited-since": {1: {job("there")}, 3: {job("here")}},
 		},
-		canaries: map[string]*domain.CanaryDeployment{"canary": {SourceVersion: 1, TargetVersion: 2}},
+		canaries: map[string]*domain.CanaryDeployment{
+			"canary":       {SourceVersion: 1, TargetVersion: 2, Status: "active"},
+			"rolled-back":  {SourceVersion: 1, TargetVersion: 2, Status: "rolled_back"},
+			"edited-since": {SourceVersion: 1, TargetVersion: 2, Status: "rolled_back"},
+		},
 	}}
 	bound := Actor{Kind: KindAPIKey, EnvironmentID: "env-a"}
 
@@ -109,6 +116,8 @@ func TestStartEnvironment(t *testing.T) {
 		"a workflow that nests itself":                 {"workflow", "cycle", true},
 		"a workflow that runs no job":                  {"workflow", "no-jobs", false},
 		"a canary version that runs elsewhere":         {"workflow", "canary", false},
+		"a rolled back canary whose source is outside": {"workflow", "rolled-back", false},
+		"a rolled back canary an edit has ended":       {"workflow", "edited-since", true},
 		"a workflow with a job that does not exist":    {"workflow", "gone-job", false},
 		"a workflow that does not exist":               {"workflow", "deleted", false},
 		"a target type this check does not know about": {"pipeline", "here", false},

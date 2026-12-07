@@ -148,17 +148,11 @@ func (s *Server) handleRollbackCanaryDeployment(ctx context.Context, input *Roll
 		return nil, err
 	}
 
-	// First set traffic to 0.
-	if err := s.store.UpdateCanaryDeploymentTraffic(ctx, scope, input.WorkflowID, 0); err != nil {
+	if err := s.store.CompleteCanaryDeployment(ctx, scope, input.WorkflowID, "rolled_back"); err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
 		return nil, huma.Error500InternalServerError("failed to rollback canary deployment")
-	}
-
-	// Then mark as rolled back.
-	if err := s.store.CompleteCanaryDeployment(ctx, scope, input.WorkflowID, "rolled_back"); err != nil {
-		return nil, huma.Error500InternalServerError("failed to finalize canary rollback")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentRolledBack, "canary_deployment", input.WorkflowID, map[string]any{

@@ -237,3 +237,12 @@ func (mock *APIStoreMock) SetEventOutcomes(_ context.Context, _ store.ProjectSco
 	table.committed[eventDispatchMockKey(&event)] = event
 	return nil
 }
+
+// GetLatestWorkflowCanary answers with whatever a test set as the active canary:
+// no API test needs an ended one.
+func (mock *APIStoreMock) GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+	if mock.GetActiveCanaryDeploymentFunc == nil {
+		return nil, domain.ErrCanaryNotFound
+	}
+	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, workflowID)
+}

@@ -44,6 +44,7 @@ type Scheduler struct {
 	outboxFlusher            *OutboxFlusher
 	outboxArchiver           *OutboxArchiver
 	sloEvaluator             *SLOEvaluator
+	canaryEvaluator          CanaryEvaluator
 	planDriftMonitor         *PlanDriftMonitor
 	backpressureSampler      *BackpressureSampler
 	retention                *Retention

@@ -51,6 +51,12 @@ func (s *Scheduler) components() []schedulerComponent {
 			run:  s.runSLOEvaluator,
 		})
 	}
+	if s.canaryEvaluator != nil {
+		components = append(components, schedulerComponent{
+			name: "canary_evaluator",
+			run:  s.runCanaryEvaluator,
+		})
+	}
 	if s.anomalyMonitor != nil {
 		components = append(components, schedulerComponent{
 			name: "anomaly_monitor",

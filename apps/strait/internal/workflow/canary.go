@@ -92,7 +92,7 @@ type CanaryHealthCheck struct {
 	TargetRunCount    int           `json:"target_run_count"`
 }
 
-// EvaluateCanaryHealth determines if a canary should be promoted, rolled back, or held.
+// CanaryDecision is what a canary's health calls for.
 type CanaryDecision string
 
 const (

@@ -16,7 +16,7 @@ type StartTargetStore interface {
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
 	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 }
 
 // StartTargets decides what an environment-scoped key may start, change, or
@@ -185,12 +185,12 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 	if err != nil {
 		return startCheckFailed(fmt.Errorf("get canary of workflow %s: %w", id, err))
 	}
-	canary, err := w.store.GetActiveCanaryDeployment(ctx, project, id)
+	canary, err := w.store.GetLatestWorkflowCanary(ctx, project, id)
 	switch {
 	case errors.Is(err, domain.ErrCanaryNotFound):
 	case err != nil:
 		return startCheckFailed(fmt.Errorf("get canary of workflow %s: %w", id, err))
-	case canary != nil:
+	case canary != nil && canary.Routes(wf.Version):
 		for _, version := range []int{canary.SourceVersion, canary.TargetVersion} {
 			if version > 0 && version != wf.Version {
 				versions = append(versions, version)

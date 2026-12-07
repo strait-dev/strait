@@ -129,7 +129,7 @@ func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope Proje
 }
 
 // CompleteCanaryDeployment ends the active canary of a workflow of the scope's
-// project.
+// project. A rollback also takes the target's traffic to zero.
 func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectScope, workflowID, status string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteCanaryDeployment")
 	defer span.End()
@@ -142,7 +142,8 @@ func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectSco
 	now := time.Now()
 	query := `
 		UPDATE canary_deployments
-		SET status = $1, completed_at = $2, updated_at = NOW()
+		SET status = $1, completed_at = $2, updated_at = NOW(),
+		    traffic_pct = CASE WHEN $1 = 'rolled_back' THEN 0 ELSE traffic_pct END
 		WHERE workflow_id = $3 AND project_id = $4 AND status = 'active'
 		  AND ` + liveProject("$4")
 
@@ -155,4 +156,139 @@ func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectSco
 	}
 
 	return nil
+}
+
+const workflowCanaryColumns = `c.id, c.workflow_id, c.project_id, c.source_version, c.target_version,
+	c.traffic_pct, c.status, c.auto_promote_config, c.created_at, c.updated_at, c.completed_at`
+
+func scanWorkflowCanary(row pgx.Row) (*domain.CanaryDeployment, error) {
+	var canary domain.CanaryDeployment
+	if err := row.Scan(&canary.ID, &canary.WorkflowID, &canary.ProjectID, &canary.SourceVersion, &canary.TargetVersion,
+		&canary.TrafficPct, &canary.Status, &canary.AutoPromote, &canary.CreatedAt, &canary.UpdatedAt, &canary.CompletedAt); err != nil {
+		return nil, err
+	}
+	return &canary, nil
+}
+
+// GetLatestWorkflowCanary returns the newest canary of a workflow of the scope's
+// project, running or ended. A rolled back one still decides which version new
+// runs get, see domain.CanaryDeployment.Routes.
+func (q *Queries) GetLatestWorkflowCanary(ctx context.Context, scope ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestWorkflowCanary")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get latest workflow canary: %w", err)
+	}
+	canary, err := scanWorkflowCanary(q.db.QueryRow(ctx, `SELECT `+workflowCanaryColumns+`
+		FROM canary_deployments c
+		WHERE c.workflow_id = $1 AND c.project_id = $2 AND `+liveProject("$2")+`
+		ORDER BY c.created_at DESC, c.id DESC
+		LIMIT 1`, workflowID, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrCanaryNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get latest workflow canary: %w", err)
+	}
+	return canary, nil
+}
+
+// ListDueCanaryDeployments returns the active workflow canaries with auto
+// promotion on whose last change is at least their interval old, and never
+// younger than floor.
+func (q *Queries) ListDueCanaryDeployments(ctx context.Context, system SystemScope, floor time.Duration) ([]domain.CanaryDeployment, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDueCanaryDeployments")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list due canary deployments: %w", err)
+	}
+	rows, err := q.db.Query(ctx, `SELECT `+workflowCanaryColumns+`
+		FROM canary_deployments c
+		WHERE c.status = 'active' AND c.workflow_id IS NOT NULL
+		  AND c.auto_promote_config->>'enabled' = 'true'
+		  AND c.updated_at <= NOW() - make_interval(secs => GREATEST(
+		      COALESCE((c.auto_promote_config->>'interval')::float8, 0) / 1e9, $1::float8))
+		  AND `+liveProject("c.project_id")+`
+		ORDER BY c.updated_at`, floor.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("list due canary deployments: %w", err)
+	}
+	defer rows.Close()
+
+	var canaries []domain.CanaryDeployment
+	for rows.Next() {
+		canary, err := scanWorkflowCanary(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list due canary deployments scan: %w", err)
+		}
+		canaries = append(canaries, *canary)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list due canary deployments rows: %w", err)
+	}
+	return canaries, nil
+}
+
+// GetCanaryTargetHealth judges the canary's target version on the runs started
+// since the canary began that ended since its last change, so each traffic step
+// is judged on new evidence and a slow failure still counts. A canceled run says
+// nothing about the version.
+func (q *Queries) GetCanaryTargetHealth(ctx context.Context, scope ProjectScope, canary domain.CanaryDeployment) (domain.CanaryTargetHealth, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCanaryTargetHealth")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CanaryTargetHealth{}, fmt.Errorf("get canary target health: %w", err)
+	}
+	var runs, failed int
+	var p99Secs float64
+	err = q.db.QueryRow(ctx, `
+		SELECT COUNT(*),
+		       COUNT(*) FILTER (WHERE status <> 'completed'),
+		       COALESCE(percentile_cont(0.99) WITHIN GROUP (
+		           ORDER BY EXTRACT(EPOCH FROM finished_at - COALESCE(started_at, created_at))), 0)::float8
+		FROM workflow_runs
+		WHERE workflow_id = $1 AND project_id = $2 AND workflow_version = $3
+		  AND created_at >= $4 AND finished_at >= $5
+		  AND status IN ('completed', 'failed', 'timed_out', 'compensated', 'compensation_failed')
+		  AND `+liveProject("$2"),
+		canary.WorkflowID, projectID, canary.TargetVersion, canary.CreatedAt, canary.UpdatedAt,
+	).Scan(&runs, &failed, &p99Secs)
+	if err != nil {
+		return domain.CanaryTargetHealth{}, fmt.Errorf("get canary target health: %w", err)
+	}
+	health := domain.CanaryTargetHealth{Runs: runs, LatencyP99: time.Duration(p99Secs * float64(time.Second))}
+	if runs > 0 {
+		health.FailureRatePct = float64(failed) * 100 / float64(runs)
+	}
+	return health, nil
+}
+
+// MoveCanaryDeployment writes a traffic share and status over the canary as the
+// caller read it. It reports false, and changes nothing, when the canary has
+// changed since.
+func (q *Queries) MoveCanaryDeployment(ctx context.Context, scope ProjectScope, seen domain.CanaryDeployment, trafficPct int, status string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MoveCanaryDeployment")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("move canary deployment: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		UPDATE canary_deployments
+		SET traffic_pct = $1, status = $2, updated_at = NOW(),
+		    completed_at = CASE WHEN $2 = 'active' THEN NULL ELSE NOW() END
+		WHERE id = $3 AND project_id = $4 AND status = 'active'
+		  AND traffic_pct = $5 AND updated_at = $6
+		  AND `+liveProject("$4"),
+		trafficPct, status, seen.ID, projectID, seen.TrafficPct, seen.UpdatedAt)
+	if err != nil {
+		return false, fmt.Errorf("move canary deployment: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }

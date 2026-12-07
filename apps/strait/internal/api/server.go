@@ -369,6 +369,7 @@ type WorkflowStore interface {
 	// Canary deployments.
 	CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error
 	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 	UpdateCanaryDeploymentTraffic(ctx context.Context, scope store.ProjectScope, workflowID string, trafficPct int) error
 	CompleteCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID, status string) error
 }

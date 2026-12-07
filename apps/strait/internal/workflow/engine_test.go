@@ -27,7 +27,7 @@ import (
 
 type mockEngineStore struct {
 	getWorkflowFn                     func(ctx context.Context, id string) (*domain.Workflow, error)
-	getActiveCanaryDeploymentFn       func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
+	getLatestWorkflowCanaryFn         func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
 	getWorkflowVersionFn              func(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error)
 	listStepsByWorkflowVerFn          func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
 	countRunningWorkflowRunsFn        func(ctx context.Context, workflowID string) (int, error)
@@ -56,9 +56,9 @@ func (m *mockEngineStore) GetWorkflow(ctx context.Context, id string) (*domain.W
 	return nil, nil
 }
 
-func (m *mockEngineStore) GetActiveCanaryDeployment(ctx context.Context, _ store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
-	if m.getActiveCanaryDeploymentFn != nil {
-		return m.getActiveCanaryDeploymentFn(ctx, workflowID)
+func (m *mockEngineStore) GetLatestWorkflowCanary(ctx context.Context, _ store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+	if m.getLatestWorkflowCanaryFn != nil {
+		return m.getLatestWorkflowCanaryFn(ctx, workflowID)
 	}
 	return nil, domain.ErrCanaryNotFound
 }
@@ -822,7 +822,7 @@ func TestTriggerWorkflow_AppliesActiveCanaryRouting(t *testing.T) {
 				VersionID: "wf-v1",
 			}, nil
 		},
-		getActiveCanaryDeploymentFn: func(_ context.Context, workflowID string) (*domain.CanaryDeployment, error) {
+		getLatestWorkflowCanaryFn: func(_ context.Context, workflowID string) (*domain.CanaryDeployment, error) {
 			require.Equal(t,
 				"wf-1", workflowID,
 			)

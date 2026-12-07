@@ -1104,6 +1104,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			}).WithAdvisoryLocker(queries),
 		),
 		scheduler.WithSLOEvaluator(deps.sloEvaluator),
+		scheduler.WithCanaryEvaluator(workflow.NewCanaryEvaluator(queries, slog.Default())),
 		scheduler.WithDeadLetterCap(newDeadLetterCap(deps.config, queries)),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {

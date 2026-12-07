@@ -94,7 +94,7 @@ var orderingExempt = map[string]string{
 
 	// Canary, workflow policy: Get before mutation.
 	"handleUpdateCanaryDeployment":   "Get before UpdateCanaryDeploymentTraffic",
-	"handleRollbackCanaryDeployment": "Get before UpdateCanaryDeploymentTraffic",
+	"handleRollbackCanaryDeployment": "Get before CompleteCanaryDeployment",
 
 	// Webhooks: test / replay both do reads first.
 	"handleTestWebhook":           "sends HTTP request; store write is irrelevant",

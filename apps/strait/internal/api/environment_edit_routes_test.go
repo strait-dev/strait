@@ -71,7 +71,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		if id != "wf-staging" && id != "wf-prod" {
 			return nil, domain.ErrCanaryNotFound
 		}
-		return &domain.CanaryDeployment{WorkflowID: id, SourceVersion: 1, TargetVersion: 2}, nil
+		return &domain.CanaryDeployment{WorkflowID: id, SourceVersion: 1, TargetVersion: 2, Status: "active"}, nil
 	}
 	ms.ListStepsByWorkflowFunc = func(context.Context, string) ([]domain.WorkflowStep, error) {
 		return []domain.WorkflowStep{{StepRef: "run", JobID: "job-staging"}}, nil
@@ -95,6 +95,10 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 	}
 	ms.UpdateCanaryDeploymentTrafficFunc = func(_ context.Context, _ store.ProjectScope, id string, _ int) error {
 		f.record("canary traffic " + id)
+		return nil
+	}
+	ms.CompleteCanaryDeploymentFunc = func(_ context.Context, _ store.ProjectScope, id, status string) error {
+		f.record("canary " + status + " " + id)
 		return nil
 	}
 

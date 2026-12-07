@@ -1284,6 +1284,20 @@ type CanaryDeployment struct {
 	CompletedAt   *time.Time      `json:"completed_at,omitempty"`
 }
 
+// Routes reports whether the canary still decides which version a new run gets
+// when the definition is at version current: while it is active, and after a
+// rollback until the definition is edited again.
+func (c *CanaryDeployment) Routes(current int) bool {
+	return c.Status == "active" || (c.Status == "rolled_back" && c.TargetVersion == current)
+}
+
+// CanaryTargetHealth is how the target version of a canary has been doing.
+type CanaryTargetHealth struct {
+	Runs           int
+	FailureRatePct float64
+	LatencyP99     time.Duration
+}
+
 // JobCostEstimate holds the cached average cost for a job based on recent runs.
 type JobCostEstimate struct {
 	JobID           string    `json:"job_id"`

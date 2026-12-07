@@ -1,0 +1,132 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"go.opentelemetry.io/otel"
+)
+
+// canaryMinInterval is the shortest time between a change to a canary and the
+// next automatic one, whatever interval the canary asks for.
+const canaryMinInterval = 30 * time.Second
+
+// CanaryEvaluationStore is what the evaluator reads and writes.
+type CanaryEvaluationStore interface {
+	ListDueCanaryDeployments(ctx context.Context, system store.SystemScope, floor time.Duration) ([]domain.CanaryDeployment, error)
+	GetCanaryTargetHealth(ctx context.Context, scope store.ProjectScope, canary domain.CanaryDeployment) (domain.CanaryTargetHealth, error)
+	MoveCanaryDeployment(ctx context.Context, scope store.ProjectScope, seen domain.CanaryDeployment, trafficPct int, status string) (bool, error)
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+}
+
+var _ CanaryEvaluationStore = (*store.Queries)(nil)
+
+// CanaryEvaluator promotes or rolls back the workflow canaries that have auto
+// promotion on. Replicas may run it at the same time: each move is written only
+// over the canary as it was read.
+type CanaryEvaluator struct {
+	store  CanaryEvaluationStore
+	logger *slog.Logger
+}
+
+// NewCanaryEvaluator creates a CanaryEvaluator.
+func NewCanaryEvaluator(s CanaryEvaluationStore, logger *slog.Logger) *CanaryEvaluator {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &CanaryEvaluator{store: s, logger: logger}
+}
+
+// Evaluate judges every due canary once. One that fails does not stop the rest.
+func (e *CanaryEvaluator) Evaluate(ctx context.Context) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.EvaluateCanaries")
+	defer span.End()
+
+	canaries, err := e.store.ListDueCanaryDeployments(ctx, store.NewSystemScope("canary evaluator"), canaryMinInterval)
+	if err != nil {
+		return fmt.Errorf("list due canaries: %w", err)
+	}
+	var failed []error
+	for _, canary := range canaries {
+		if err := e.evaluate(ctx, canary); err != nil {
+			failed = append(failed, fmt.Errorf("canary %s: %w", canary.ID, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+func (e *CanaryEvaluator) evaluate(ctx context.Context, canary domain.CanaryDeployment) error {
+	var config AutoPromoteConfig
+	if err := json.Unmarshal(canary.AutoPromote, &config); err != nil {
+		return fmt.Errorf("read auto promote config: %w", err)
+	}
+	scope, err := store.NewProjectScope(canary.ProjectID)
+	if err != nil {
+		return fmt.Errorf("scope project: %w", err)
+	}
+	health, err := e.store.GetCanaryTargetHealth(ctx, scope, canary)
+	if err != nil {
+		return err
+	}
+
+	trafficPct, status, action := 0, CanaryRolledBack, domain.AuditActionCanaryDeploymentRolledBack
+	switch EvaluateHealth(CanaryHealthCheck{
+		TargetRunCount:    health.Runs,
+		TargetFailureRate: health.FailureRatePct,
+		TargetLatencyP99:  health.LatencyP99,
+	}, &config) {
+	case CanaryDecisionRollback:
+	case CanaryDecisionPromote:
+		next := NextPromoteStep(&config, canary.TrafficPct)
+		if next < 0 {
+			return nil
+		}
+		trafficPct, status, action = min(next, 100), CanaryActive, domain.AuditActionCanaryDeploymentUpdated
+		if trafficPct == 100 {
+			status = CanaryCompleted
+		}
+	case CanaryDecisionHold:
+		return nil
+	}
+
+	moved, err := e.store.MoveCanaryDeployment(ctx, scope, canary, trafficPct, string(status))
+	if err != nil || !moved {
+		return err
+	}
+	e.logger.Info("canary moved on health",
+		"canary_id", canary.ID, "workflow_id", canary.WorkflowID, "traffic_pct", trafficPct, "status", status,
+		"target_runs", health.Runs, "failure_rate_pct", health.FailureRatePct, "latency_p99", health.LatencyP99)
+	return e.audit(ctx, canary, action, trafficPct, health)
+}
+
+func (e *CanaryEvaluator) audit(ctx context.Context, canary domain.CanaryDeployment, action string, trafficPct int, health domain.CanaryTargetHealth) error {
+	details, err := json.Marshal(map[string]any{
+		"workflow_id":      canary.WorkflowID,
+		"traffic_pct":      trafficPct,
+		"target_runs":      health.Runs,
+		"failure_rate_pct": health.FailureRatePct,
+		"latency_p99_ms":   health.LatencyP99.Milliseconds(),
+	})
+	if err != nil {
+		return fmt.Errorf("encode audit details: %w", err)
+	}
+	if err := e.store.AppendAuditEvents(ctx, &domain.AuditEvent{
+		ProjectID:    canary.ProjectID,
+		ActorID:      "system",
+		ActorType:    "system",
+		Action:       action,
+		ResourceType: "canary_deployment",
+		ResourceID:   canary.ID,
+		Details:      details,
+	}); err != nil {
+		return fmt.Errorf("record canary move: %w", err)
+	}
+	return nil
+}

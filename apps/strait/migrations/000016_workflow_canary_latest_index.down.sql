@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_canary_deployments_workflow_latest;

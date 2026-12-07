@@ -64,8 +64,11 @@ type EngineQueue interface {
 	Enqueue(ctx context.Context, run *domain.JobRun) error
 }
 
+// The engine skips routing for a store without these, so the real one is checked here.
+var _ workflowCanaryStore = (*store.Queries)(nil)
+
 type workflowCanaryStore interface {
-	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 	GetWorkflowVersion(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error)
 }
 
@@ -597,26 +600,30 @@ func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Work
 	}
 	scope, err := store.NewProjectScope(wf.ProjectID)
 	if err != nil {
-		return fmt.Errorf("load active workflow canary: %w", err)
+		return fmt.Errorf("load workflow canary: %w", err)
 	}
-	canary, err := canaryStore.GetActiveCanaryDeployment(ctx, scope, wf.ID)
+	canary, err := canaryStore.GetLatestWorkflowCanary(ctx, scope, wf.ID)
 	if err != nil {
 		if errors.Is(err, domain.ErrCanaryNotFound) {
 			return nil
 		}
-		return fmt.Errorf("load active workflow canary: %w", err)
+		return fmt.Errorf("load workflow canary: %w", err)
 	}
-	if canary == nil {
+	if canary == nil || !canary.Routes(wf.Version) {
 		return nil
 	}
-	resolved := NewCanaryRouter().ResolveVersion(&CanaryDeployment{
-		WorkflowID:    canary.WorkflowID,
-		ProjectID:     canary.ProjectID,
-		SourceVersion: canary.SourceVersion,
-		TargetVersion: canary.TargetVersion,
-		TrafficPct:    canary.TrafficPct,
-		Status:        CanaryStatus(canary.Status),
-	})
+	// A canary that routes without being active is a rolled back one.
+	resolved := canary.SourceVersion
+	if CanaryStatus(canary.Status) == CanaryActive {
+		resolved = NewCanaryRouter().ResolveVersion(&CanaryDeployment{
+			WorkflowID:    canary.WorkflowID,
+			ProjectID:     canary.ProjectID,
+			SourceVersion: canary.SourceVersion,
+			TargetVersion: canary.TargetVersion,
+			TrafficPct:    canary.TrafficPct,
+			Status:        CanaryActive,
+		})
+	}
 	if resolved == 0 || resolved == wf.Version {
 		return nil
 	}
