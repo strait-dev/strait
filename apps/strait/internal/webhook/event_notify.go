@@ -1533,50 +1533,6 @@ func jitterBackoff(d time.Duration) time.Duration {
 	return d + time.Duration(jitter)
 }
 
-// EnqueueSubscriptionWebhooks creates webhook delivery records for all
-// active subscriptions matching the given event type.
-func (n *DeliveryWorker) EnqueueSubscriptionWebhooks(ctx context.Context, subs []domain.WebhookSubscription, eventType string, payload json.RawMessage) {
-	for _, sub := range subs {
-		if !sub.Active {
-			continue
-		}
-		if !matchesEventType(sub.EventTypes, eventType) {
-			continue
-		}
-
-		// Back-date NextRetryAt by a second so the row is reliably "due" by
-		// the time the worker's `next_retry_at <= NOW()` filter runs, even
-		// when Go and Postgres see slightly different wall clocks (e.g. host
-		// vs. container in integration tests).
-		now := time.Now().Add(-1 * time.Second)
-		delivery := &domain.WebhookDelivery{
-			SubscriptionID: sub.ID,
-			ProjectID:      sub.ProjectID,
-			WebhookURL:     sub.WebhookURL,
-			RetryPolicy:    n.defaultRetryPolicy,
-			Status:         domain.WebhookStatusPending,
-			Attempts:       0,
-			MaxAttempts:    3,
-			NextRetryAt:    &now,
-			Payload:        payload,
-		}
-
-		if err := n.store.CreateWebhookDelivery(ctx, delivery); err != nil {
-			n.logger.Error("failed to create subscription webhook delivery",
-				"subscription_id", sub.ID, "event_type", eventType, "error", err)
-		}
-	}
-}
-
-func matchesEventType(types []string, eventType string) bool {
-	for _, t := range types {
-		if t == eventType || t == "*" {
-			return true
-		}
-	}
-	return false
-}
-
 func extractDomain(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {

@@ -1220,6 +1220,40 @@ func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
 	})
 }
 
+func TestRelayWebhookSubscriptionMatching(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-match-project")
+	subscription := func(label string, active bool, types ...string) domain.WebhookSubscription {
+		sub := relaySubscription(project, "https://example.com/"+label, types...)
+		sub.ID, sub.Active = testutil.ID("relay-match-"+label), active
+		return sub
+	}
+
+	t.Run("EVT-032 EVT-033 every active subscription that asks for the type gets its own delivery", func(t *testing.T) {
+		t.Parallel()
+		exact := subscription("exact", true, domain.WebhookEventRunCompleted)
+		wildcard := subscription("wildcard", true, "*")
+		memory := newRelayMemory()
+		memory.subscriptions = []domain.WebhookSubscription{
+			exact, wildcard,
+			subscription("mismatch", true, domain.WebhookEventRunFailed),
+			subscription("inactive", false, domain.WebhookEventRunCompleted),
+		}
+		memory.events = []store.OutboxEvent{
+			relayRunEvent(t, 1, project, testutil.ID("relay-match-run"), topicRunStateChanged, "completed"),
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		subscribed := make([]string, 0, len(memory.webhooks))
+		for _, delivery := range memory.webhooks {
+			subscribed = append(subscribed, delivery.SubscriptionID)
+		}
+		assert.ElementsMatch(t, []string{exact.ID, wildcard.ID}, subscribed)
+	})
+}
+
 func TestRelayWebhookEventType(t *testing.T) {
 	t.Parallel()
 

@@ -48,33 +48,3 @@ func TestEnqueueRunWebhook_DoesNotStashPayloadInLastError(t *testing.T) {
 	assert.NotEmpty(t,
 		d.Payload)
 }
-
-// Regression guard: EnqueueSubscriptionWebhooks must not stash the payload in
-// LastError either. Same reasoning as EnqueueRunWebhook.
-func TestEnqueueSubscriptionWebhooks_DoesNotStashPayloadInLastError(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	subs := []domain.WebhookSubscription{
-		{
-			ID:         "sub-1",
-			ProjectID:  "proj-1",
-			WebhookURL: "http://example.com/hook",
-			EventTypes: []string{"billing.cap_warning"},
-			Active:     true,
-		},
-	}
-	payload := json.RawMessage(`{"event":"billing.cap_warning","org_id":"org-1"}`)
-
-	worker.EnqueueSubscriptionWebhooks(context.Background(), subs, "billing.cap_warning", payload)
-
-	deliveries := ms.getDeliveries()
-	require.Len(t, deliveries,
-		1)
-
-	d := deliveries[0]
-	assert.Empty(t, d.LastError)
-	assert.Equal(t, string(payload), string(d.Payload))
-}
