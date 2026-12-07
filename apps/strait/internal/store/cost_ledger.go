@@ -11,6 +11,7 @@ import (
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -21,25 +22,6 @@ const costRunCounts = `u.id = r.run_id AND u.ready_generation = r.claim_generati
 	u.state IN ('queued', 'running', 'waiting')
 	OR (u.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')
 	    AND u.finished_at > now() - make_interval(secs => %s)))`
-
-// LockCostBudgets serializes budget decisions until the transaction ends: on the
-// organization first when orgKey is set, then on the project.
-func (q *Queries) LockCostBudgets(ctx context.Context, scope ProjectScope, orgKey string) error {
-	projectID, _, err := bindScope(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("lock cost budgets: %w", err)
-	}
-	keys := []string{"cost_budget:project:" + projectID}
-	if orgKey != "" {
-		keys = []string{"cost_budget:org:" + orgKey, keys[0]}
-	}
-	for _, key := range keys {
-		if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
-			return fmt.Errorf("lock cost budgets: %w", err)
-		}
-	}
-	return nil
-}
 
 // RunJobID returns the job of one of the project's runs, or "" when there is no such run.
 func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string) (string, error) {
@@ -60,18 +42,28 @@ func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string
 	return jobID, nil
 }
 
-// LockRunForCost reads one of the project's runs and locks its row, so that its state
-// holds until the transaction ends. It returns ErrRunNotFound when there is no such run.
+// LockRunForCost reads one of the project's runs and locks its cost and its row, so that its
+// state holds and no other cost of it is written until the transaction ends. It returns
+// ErrRunNotFound when there is no such run.
 func (q *Queries) LockRunForCost(ctx context.Context, scope ProjectScope, runID string) (domain.CostRun, error) {
 	projectID, _, err := bindScope(ctx, scope)
 	if err != nil {
 		return domain.CostRun{}, fmt.Errorf("lock run for cost: %w", err)
 	}
-	var run domain.CostRun
-	err = q.db.QueryRow(ctx,
+	batch := &pgx.Batch{}
+	batch.Queue(lockRunCost, projectID, runID)
+	batch.Queue(lockRunReservation, projectID, runID)
+	batch.Queue(
 		`SELECT COALESCE(definition_id::text, ''), state, attempt, ready_generation
 		 FROM runs WHERE project_id = $1 AND id = $2 FOR UPDATE`,
-		projectID, runID).Scan(&run.JobID, &run.State, &run.Attempt, &run.Generation)
+		projectID, runID)
+	var run domain.CostRun
+	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+		if err := drain(results, 2); err != nil {
+			return err
+		}
+		return results.QueryRow().Scan(&run.JobID, &run.State, &run.Attempt, &run.Generation)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CostRun{}, ErrRunNotFound
 	}
@@ -196,7 +188,14 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 	}
 	var recorded bool
 	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
-		tag, err := q.db.Exec(ctx, `
+		batch := &pgx.Batch{}
+		locks := 0
+		if charge.RunID != "" {
+			batch.Queue(lockRunCost, projectID, charge.RunID)
+			batch.Queue(lockRunReservation, projectID, charge.RunID)
+			locks = 2
+		}
+		batch.Queue(`
 			INSERT INTO billing_cost_events (
 				idempotency_key, org_id, project_id, period_date, execution_mode,
 				compute_cost_microusd, created_at, run_id, job_id
@@ -208,7 +207,15 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 			ON CONFLICT (idempotency_key) DO NOTHING`,
 			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
 			charge.AmountMicroUSD, charge.At, charge.RunID)
-		if err != nil {
+		var tag pgconn.CommandTag
+		if err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+			if err := drain(results, locks); err != nil {
+				return err
+			}
+			var err error
+			tag, err = results.Exec()
+			return err
+		}); err != nil {
 			return err
 		}
 		recorded = tag.RowsAffected() > 0
@@ -241,8 +248,11 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 	return recorded, nil
 }
 
+// costSweepBatch bounds one delete of the sweep, and with it the owners it locks.
+const costSweepBatch = 500
+
 // DeleteStaleCostReservations removes reservations that no longer count, and reports how
-// many.
+// many. Rows another transaction is working on are left for the next sweep.
 func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system SystemScope, grace time.Duration) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteStaleCostReservations")
 	defer span.End()
@@ -250,13 +260,25 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 	if err := bindSystemScope(system); err != nil {
 		return 0, fmt.Errorf("delete stale cost reservations: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `
-		DELETE FROM cost_reservations r
-		WHERE NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)`, grace.Seconds())
-	if err != nil {
-		return 0, fmt.Errorf("delete stale cost reservations: %w", err)
+	var deleted int64
+	for {
+		tag, err := q.db.Exec(ctx, `
+			WITH stale AS (
+				SELECT r.run_id FROM cost_reservations r
+				WHERE NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
+				FOR UPDATE OF r SKIP LOCKED
+				LIMIT $2
+			)
+			DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
+			grace.Seconds(), costSweepBatch)
+		if err != nil {
+			return deleted, fmt.Errorf("delete stale cost reservations: %w", err)
+		}
+		deleted += tag.RowsAffected()
+		if tag.RowsAffected() < costSweepBatch {
+			return deleted, nil
+		}
 	}
-	return tag.RowsAffected(), nil
 }
 
 // AnnounceCostBreach publishes the breach once for its budget and period key, in the

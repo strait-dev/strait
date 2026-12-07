@@ -141,7 +141,8 @@ them in.
 
 ## Data
 
-Migration `000008_usage`. The queries live in `store/cost_*.go` and take a scope.
+Migrations `000008_usage` and `000023_cost_budget_counters`. The queries live in
+`store/cost_*.go` and take a scope.
 
 | Table | Holds |
 |---|---|
@@ -149,6 +150,7 @@ Migration `000008_usage`. The queries live in `store/cost_*.go` and take a scope
 | `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it. Its `compute_cost_microusd` column is the amount of any row; `execution_mode` `reported` marks a run's own report |
 | `cost_budgets` | one budget per owner, scope, and period |
 | `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |
+| `cost_budget_counters` | per day or month budget, what its current window has spent and what is reserved against it |
 | `cost_holds` | why a run is paused, and which budgets a person approved it to pass |
 | `cost_budget_breaches` | which budget was announced for which period and limit |
 
@@ -246,10 +248,21 @@ budget uses the project's `timezone` setting.
   fails the check rather than falling back to UTC.
 - A budget is breached once what it has used reaches the limit, so a limit of zero blocks every
   run. A per-run budget reported against mid-run is breached once the run's spend passes it.
-- Decisions against one budget take turns on an advisory lock (organization first, then
-  project), and what claimed runs have reserved counts. Spend passes a limit by less than one
-  run's cost, except when a person approves a held run or a claim holder that lost its run still
-  records the cost of its call. The model is in `specs/budgets`.
+- A day or month budget is decided from its counter row, never by summing the ledger. A claim
+  that no budget stops is one conditional write on those rows, locked organization first, so
+  claims against one budget take turns only for that write. What claimed runs have reserved
+  counts. Spend passes a limit by less than one run's cost, except when a person approves a held
+  run or a claim holder that lost its run still records the cost of its call. The model is in
+  `specs/budgets`.
+- Triggers on `billing_cost_events` and `cost_reservations` keep the counters, so a deleted run,
+  a purge, and any other writer count. The ledger is the record: a counter may be deleted at any
+  time and is seeded again from it at the next claim. Every writer holds the budget owner's seed
+  lock shared and seeding holds it exclusive, so a seed made while costs arrive misses none.
+- A counter covers one window. The first claim of a new day or month, or after a timezone change
+  or a new budget, seeds it by summing that window of the ledger once. Reads of what a budget has
+  spent (`ListProjectBudgets`, `ProjectMonth`, the cost reads) sum the ledger, not the counter.
+- A reservation that no longer counts stays on the counter until the sweep removes it, or until a
+  claim that it would refuse expires it first.
 - A reservation counts while the claim it was taken for is current and the run is working, and
   for one minute (`BudgetCostGrace`) after it ends, so a cost still on its way is not forgotten.
 - A `warn` budget never stops a run, and a failed check lets a run through only when every

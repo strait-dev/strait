@@ -110,6 +110,44 @@ type CostUse struct {
 	ReservedMicroUSD int64
 }
 
+// CostBudgetWindow is a budget as it applies now: the day or month it counts, and the
+// timezone that day or month begins in. A run budget has no window.
+type CostBudgetWindow struct {
+	Budget   CostBudget
+	From     time.Time
+	To       time.Time
+	Timezone string
+}
+
+// CostBudgetUse is what one budget has used.
+type CostBudgetUse struct {
+	BudgetID string
+	Use      CostUse
+}
+
+// CostAdmission asks to reserve a claimed run's expected cost if no budget is breached.
+type CostAdmission struct {
+	Reservation CostReservation
+	// ChargeKey is the ledger key of the run's own price: a run already charged under it
+	// reserves nothing.
+	ChargeKey string
+	// EstimateMicroUSD is the job's average run cost, or 0 when it has no history.
+	EstimateMicroUSD int64
+	Budgets          []CostBudgetWindow
+}
+
+// CostAdmissionCheck is the answer to a CostAdmission.
+type CostAdmissionCheck struct {
+	// Reserved reports that no budget is breached and the reservation was written.
+	Reserved bool
+	// Unseeded reports that a budget's counter does not cover its window: seed it and ask
+	// again. Nothing was written.
+	Unseeded bool
+	// Budgets is what each budget the run has no approval to pass has used, without the
+	// run's own reservation.
+	Budgets []CostBudgetUse
+}
+
 // CostReservation is the cost a claimed run is expected to record.
 type CostReservation struct {
 	RunID           string

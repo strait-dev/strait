@@ -47,8 +47,11 @@ type BudgetTx interface {
 	LockRunForCost(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostRun, error)
 	SumReportedRunCost(ctx context.Context, scope store.ProjectScope, runID, keyPrefix string) (int64, error)
 	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
-	LockCostBudgets(ctx context.Context, scope store.ProjectScope, orgKey string) error
 	SumCostUse(ctx context.Context, scope store.ProjectScope, query domain.CostUseQuery, grace time.Duration) (domain.CostUse, error)
+	ReserveCostBudgets(ctx context.Context, scope store.ProjectScope, admission domain.CostAdmission) (domain.CostAdmissionCheck, error)
+	ReadCostBudgetCounters(ctx context.Context, scope store.ProjectScope, budgets []domain.CostBudgetWindow) (map[string]domain.CostUse, error)
+	ExpireCostReservations(ctx context.Context, scope store.ProjectScope, organization bool, exceptRunID string, grace time.Duration) (int64, error)
+	DeleteCostReservation(ctx context.Context, scope store.ProjectScope, runID string) error
 	ReserveRunCost(ctx context.Context, scope store.ProjectScope, res domain.CostReservation, chargeKey string) error
 	SettleCost(ctx context.Context, scope store.ProjectScope, charge domain.CostCharge) (bool, error)
 	AnnounceCostBreach(ctx context.Context, scope store.ProjectScope, breach domain.CostBreach) (bool, error)
@@ -64,6 +67,8 @@ type BudgetData interface {
 	BudgetTx
 	// InBudgetTx runs fn in one transaction.
 	InBudgetTx(ctx context.Context, fn func(ctx context.Context, tx BudgetTx) error) error
+	// SeedCostBudgetCounters fills counters from the ledger in a transaction of its own.
+	SeedCostBudgetCounters(ctx context.Context, scope store.ProjectScope, budgets []domain.CostBudgetWindow) error
 
 	UpsertCostBudget(ctx context.Context, scope store.ProjectScope, budget domain.CostBudget) (domain.CostBudget, error)
 	ListCostBudgets(ctx context.Context, scope store.ProjectScope) ([]domain.CostBudget, error)

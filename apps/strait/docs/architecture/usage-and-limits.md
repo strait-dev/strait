@@ -41,9 +41,11 @@ value means no throttling.
 no refusal.
 
 **A run is dispatched.** The executor's `RunAdmission` seam calls `usage.Budgets.Admit` with
-the claimed run before the call. A run with no budget passes without a transaction. Otherwise one
-transaction takes the budget locks, sums what each budget has used (recorded cost plus what other
-claimed runs have reserved), and decides:
+the claimed run before the call. A run with no budget passes without a write. Otherwise one
+statement checks what each budget has used (recorded cost plus what other claimed runs have
+reserved) on the budget's counter row in `cost_budget_counters`, and reserves the run's expected
+cost if no budget is breached. Only a breached budget opens a transaction, which expires the
+reservations that no longer count, checks again, and decides:
 
 | Result | Effect on the run | Executor |
 |---|---|---|
@@ -55,7 +57,9 @@ claimed runs have reserved), and decides:
 **Cost is recorded.** After a completed run the executor's `RunCostRecorder` seam writes the flat
 cost (`usage.RunCostRecorder`). One transaction adds the ledger row in `billing_cost_events`, adds
 to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and announces each
-budget that the cost used up. Budgets sum the ledger by the time of each row. The organization
+budget that the cost used up. Triggers add each ledger row and reservation to the counters in the
+same transaction; a counter is filled from the ledger, by the time of each row, when its day or
+month begins. The ledger stays the record. The organization
 cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
 `/v1/analytics/costs` and its trends sum `cost_stats_hourly`. Reported cost is a separate field
 in every one of these reads, never part of a priced total, and a spike in it raises an anomaly
@@ -64,7 +68,7 @@ alert of its own.
 
 **A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run
 token, calls `usage.Budgets.ReportRunCost` with the total this execution has spent. One
-transaction takes the budget locks and the run row, records the difference to what the claim has
+transaction takes the run row, records the difference to what the claim has
 reported (a ledger row with `execution_mode` `reported`, on the `reported_cost` meter), announces
 each budget used up, and applies the per-run budgets: `block` moves a running run to
 `dead_letter`, `hold` moves it to `paused`. The executor's later write for that call then finds

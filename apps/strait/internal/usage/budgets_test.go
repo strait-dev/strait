@@ -60,11 +60,10 @@ func TestBudgetAdmission_Limits(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("USE-055 a project with no budget is admitted without a lock or a reservation", func(t *testing.T) {
+	t.Run("USE-055 a project with no budget is admitted without a check or a reservation", func(t *testing.T) {
 		t.Parallel()
 		data := newFakeBudgetData()
 		require.NoError(t, newTestBudgets(data, budgetNow).Admit(ctx, data.claim("run-1")))
-		assert.Empty(t, data.locks)
 		assert.Empty(t, data.queries)
 		assert.Empty(t, data.reservations)
 	})
@@ -727,7 +726,8 @@ func TestBudgetsCombined(t *testing.T) {
 		assert.Zero(t, be.LimitMicro)
 		assert.Zero(t, be.SpendMicro)
 		assert.NotContains(t, err.Error(), "5000")
-		assert.Equal(t, []string{"org-key/proj-1"}, data.locks, "projects of one organization take turns")
+		require.NotEmpty(t, data.queries)
+		assert.True(t, data.queries[0].Organization, "spend is counted across the organization")
 	})
 
 	t.Run("USE-129 an organization and a project budget both breached list both and the stricter wins", func(t *testing.T) {

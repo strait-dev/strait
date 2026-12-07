@@ -1,0 +1,311 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"strait/internal/domain"
+
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+)
+
+// Every writer of the ledger or of reservations holds the budget owner's seed lock shared,
+// and seeding a counter holds it exclusive (see migration 000023). Paths that work on one run
+// take, in this order: the seed lock, the run's cost lock, the run's reservation row, the
+// counter rows (organization first), then run and hold rows.
+const (
+	lockRunCost = `SELECT pg_advisory_xact_lock_shared(cost_budget_seed_key(cost_budget_owner($1::uuid))),
+		pg_advisory_xact_lock(hashtextextended('cost_run:' || $2::uuid::text, 0))`
+
+	lockRunReservation = `SELECT run_id FROM cost_reservations WHERE project_id = $1 AND run_id = $2 FOR UPDATE`
+
+	// costBudgetOwned restricts a budget b to the ones that apply to project $1.
+	costBudgetOwned = `(b.project_id = $1::uuid OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1::uuid))`
+
+	// costCounterCovers is true when counter c holds the window of a. A node whose clock is a
+	// little behind meets the next window's counter and uses it.
+	costCounterCovers = `c.timezone = a.timezone AND c.window_from >= a.window_from AND c.window_from <= a.window_to`
+)
+
+type batchSender interface {
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
+// sendBatch sends the statements in one round trip. On a pool they run in one implicit
+// transaction; in a transaction they join it. Each statement sees what committed before it.
+func (q *Queries) sendBatch(ctx context.Context, batch *pgx.Batch, read func(pgx.BatchResults) error) (err error) {
+	db := q.db
+	if routed, ok := db.(*ctxAwareDBTX); ok {
+		db = routed.pool
+		if tx, ok := TxFromContext(ctx); ok {
+			db = tx
+		}
+	}
+	sender, ok := db.(batchSender)
+	if !ok {
+		return errors.New("send batch: the database handle cannot batch")
+	}
+	results := sender.SendBatch(ctx, batch)
+	defer func() {
+		if closeErr := results.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	return read(results)
+}
+
+// drain reads the results of the first n statements of a batch, which return nothing wanted.
+func drain(results pgx.BatchResults, n int) error {
+	for range n {
+		if _, err := results.Exec(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type costWindowColumns struct {
+	ids       []string
+	limits    []int64
+	actions   []string
+	perRun    []bool
+	froms     []time.Time
+	tos       []time.Time
+	timezones []string
+}
+
+func costWindows(budgets []domain.CostBudgetWindow) costWindowColumns {
+	var c costWindowColumns
+	for _, w := range budgets {
+		c.ids = append(c.ids, w.Budget.ID)
+		c.limits = append(c.limits, w.Budget.LimitMicroUSD)
+		c.actions = append(c.actions, string(w.Budget.OnBreach))
+		c.perRun = append(c.perRun, w.Budget.Period == domain.CostPeriodRun)
+		c.froms = append(c.froms, w.From)
+		c.tos = append(c.tos, w.To)
+		c.timezones = append(c.timezones, w.Timezone)
+	}
+	return c
+}
+
+// ReserveCostBudgets writes the claim's reservation if no budget of the admission is breached,
+// in one round trip: it locks the counter rows, organization first, and decides and writes in
+// one statement. A budget is breached once it has used its limit, or when the estimate no
+// longer fits in what is left. Budgets the run was approved to pass are not checked unless they
+// block. On a pool the call is its own transaction.
+func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, admission domain.CostAdmission) (domain.CostAdmissionCheck, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveCostBudgets")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return domain.CostAdmissionCheck{}, fmt.Errorf("reserve cost budgets: %w", err)
+	}
+	res := admission.Reservation
+	columns := costWindows(admission.Budgets)
+
+	batch := &pgx.Batch{}
+	batch.Queue(lockRunCost, projectID, res.RunID)
+	batch.Queue(lockRunReservation, projectID, res.RunID)
+	batch.Queue(`
+		SELECT c.budget_id FROM cost_budget_counters c JOIN cost_budgets b ON b.id = c.budget_id
+		WHERE b.id = ANY($2::uuid[]) AND `+costBudgetOwned+`
+		ORDER BY (b.scope_kind <> 'organization'), b.id
+		FOR UPDATE OF c`, projectID, columns.ids)
+	batch.Queue(`
+		WITH own AS (
+			SELECT COALESCE(SUM(amount_microusd), 0) AS amount FROM cost_reservations
+			WHERE project_id = $1::uuid AND run_id = $2::uuid
+		), approved AS (
+			SELECT unnest(approved_budget_ids) AS budget_id FROM cost_holds
+			WHERE project_id = $1::uuid AND run_id = $2::uuid
+		), used AS (
+			SELECT a.budget_id, a.limit_microusd,
+			       a.per_run OR COALESCE(`+costCounterCovers+`, false) AS seeded,
+			       CASE WHEN a.per_run THEN (
+			           SELECT COALESCE(SUM(e.compute_cost_microusd), 0) FROM billing_cost_events e
+			           WHERE e.project_id = $1::uuid AND e.run_id = $2::uuid
+			       ) ELSE COALESCE(c.spent_microusd, 0) END AS spent,
+			       CASE WHEN a.per_run THEN 0
+			            ELSE GREATEST(COALESCE(c.reserved_microusd, 0) - own.amount, 0) END AS reserved
+			FROM unnest($3::uuid[], $4::bigint[], $5::text[], $6::boolean[], $7::timestamptz[], $8::timestamptz[], $9::text[])
+			     AS a(budget_id, limit_microusd, on_breach, per_run, window_from, window_to, timezone)
+			JOIN cost_budgets b ON b.id = a.budget_id AND `+costBudgetOwned+`
+			CROSS JOIN own
+			LEFT JOIN cost_budget_counters c ON c.budget_id = a.budget_id
+			WHERE a.on_breach = 'block' OR a.budget_id NOT IN (SELECT budget_id FROM approved)
+		), written AS (
+			INSERT INTO cost_reservations AS r (run_id, project_id, job_id, claim_generation, amount_microusd)
+			SELECT $2::uuid, $1::uuid, $11::uuid, $12::bigint,
+			       CASE WHEN EXISTS (SELECT 1 FROM billing_cost_events e WHERE e.idempotency_key = $14)
+			            THEN 0 ELSE $13::bigint END
+			WHERE NOT EXISTS (
+				SELECT 1 FROM used u
+				WHERE NOT u.seeded OR u.spent + u.reserved > u.limit_microusd - GREATEST($10::bigint, 1))
+			ON CONFLICT (run_id) DO UPDATE
+			SET claim_generation = EXCLUDED.claim_generation, amount_microusd = EXCLUDED.amount_microusd, created_at = now()
+			WHERE r.project_id = EXCLUDED.project_id
+			RETURNING 1
+		)
+		SELECT o.reserved, u.budget_id::text, u.seeded,
+		       LEAST(u.spent, 9223372036854775807)::bigint, LEAST(u.reserved, 9223372036854775807)::bigint
+		FROM (SELECT EXISTS (SELECT 1 FROM written) AS reserved) o
+		LEFT JOIN used u ON true
+		ORDER BY u.budget_id`,
+		projectID, res.RunID, columns.ids, columns.limits, columns.actions, columns.perRun,
+		columns.froms, columns.tos, columns.timezones, admission.EstimateMicroUSD,
+		res.JobID, res.ClaimGeneration, res.AmountMicroUSD, admission.ChargeKey)
+
+	var check domain.CostAdmissionCheck
+	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+		check = domain.CostAdmissionCheck{}
+		if err := drain(results, 3); err != nil {
+			return err
+		}
+		rows, err := results.Query()
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				budgetID        *string
+				seeded          *bool
+				spent, reserved *int64
+			)
+			if err := rows.Scan(&check.Reserved, &budgetID, &seeded, &spent, &reserved); err != nil {
+				return err
+			}
+			// No row of used: every budget is approved.
+			if budgetID == nil || seeded == nil || spent == nil || reserved == nil {
+				continue
+			}
+			check.Unseeded = check.Unseeded || !*seeded
+			check.Budgets = append(check.Budgets, domain.CostBudgetUse{
+				BudgetID: *budgetID,
+				Use:      domain.CostUse{SpentMicroUSD: *spent, ReservedMicroUSD: *reserved},
+			})
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return domain.CostAdmissionCheck{}, fmt.Errorf("reserve cost budgets: %w", err)
+	}
+	return check, nil
+}
+
+// SeedCostBudgetCounters fills the counters that do not cover their window from the ledger
+// and the reservations, in a transaction of its own that holds the owner's seed lock
+// exclusive. Calling it inside a transaction that already wrote costs would deadlock with
+// itself, so it must not be.
+func (q *Queries) SeedCostBudgetCounters(ctx context.Context, scope ProjectScope, budgets []domain.CostBudgetWindow) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SeedCostBudgetCounters")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("seed cost budget counters: %w", err)
+	}
+	columns := costWindows(budgets)
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT pg_advisory_xact_lock(cost_budget_seed_key(cost_budget_owner($1::uuid)))`, projectID)
+	batch.Queue(`
+		SELECT seed_cost_budget_counter(a.budget_id, a.window_from, a.window_to, a.timezone)
+		FROM unnest($2::uuid[], $3::boolean[], $4::timestamptz[], $5::timestamptz[], $6::text[])
+		     AS a(budget_id, per_run, window_from, window_to, timezone)
+		JOIN cost_budgets b ON b.id = a.budget_id AND `+costBudgetOwned+`
+		WHERE NOT a.per_run
+		  AND NOT EXISTS (SELECT 1 FROM cost_budget_counters c WHERE c.budget_id = a.budget_id AND `+costCounterCovers+`)`,
+		projectID, columns.ids, columns.perRun, columns.froms, columns.tos, columns.timezones)
+	if err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error { return drain(results, 2) }); err != nil {
+		return fmt.Errorf("seed cost budget counters: %w", err)
+	}
+	return nil
+}
+
+// ReadCostBudgetCounters returns the counters that cover their window, by budget id. A budget
+// without one is absent.
+func (q *Queries) ReadCostBudgetCounters(ctx context.Context, scope ProjectScope, budgets []domain.CostBudgetWindow) (map[string]domain.CostUse, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReadCostBudgetCounters")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("read cost budget counters: %w", err)
+	}
+	columns := costWindows(budgets)
+	rows, err := q.db.Query(ctx, `
+		SELECT c.budget_id::text, c.spent_microusd, c.reserved_microusd
+		FROM unnest($2::uuid[], $3::timestamptz[], $4::timestamptz[], $5::text[])
+		     AS a(budget_id, window_from, window_to, timezone)
+		JOIN cost_budgets b ON b.id = a.budget_id AND `+costBudgetOwned+`
+		JOIN cost_budget_counters c ON c.budget_id = a.budget_id AND `+costCounterCovers,
+		projectID, columns.ids, columns.froms, columns.tos, columns.timezones)
+	if err != nil {
+		return nil, fmt.Errorf("read cost budget counters: %w", err)
+	}
+	defer rows.Close()
+	counters := make(map[string]domain.CostUse, len(budgets))
+	for rows.Next() {
+		var (
+			id  string
+			use domain.CostUse
+		)
+		if err := rows.Scan(&id, &use.SpentMicroUSD, &use.ReservedMicroUSD); err != nil {
+			return nil, fmt.Errorf("read cost budget counters: %w", err)
+		}
+		counters[id] = use
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read cost budget counters: %w", err)
+	}
+	return counters, nil
+}
+
+// ExpireCostReservations deletes the reservations of the project, or of its organization,
+// that no longer count, so that a refusal does not rest on them. Rows another transaction is
+// working on are skipped.
+func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope, organization bool, exceptRunID string, grace time.Duration) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ExpireCostReservations")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("expire cost reservations: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		WITH stale AS (
+			SELECT r.run_id FROM cost_reservations r
+			WHERE r.project_id IN (
+				SELECT $2::uuid
+				UNION
+				SELECT p.id FROM projects own JOIN projects p ON p.org_id = own.org_id
+				WHERE own.id = $2::uuid AND $3::boolean
+			)
+			  AND r.run_id IS DISTINCT FROM NULLIF($4, '')::uuid
+			  AND NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
+			FOR UPDATE OF r SKIP LOCKED
+		)
+		DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
+		grace.Seconds(), projectID, organization, exceptRunID)
+	if err != nil {
+		return 0, fmt.Errorf("expire cost reservations: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// DeleteCostReservation drops what the run reserved: it is not going to be called.
+func (q *Queries) DeleteCostReservation(ctx context.Context, scope ProjectScope, runID string) error {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete cost reservation: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `DELETE FROM cost_reservations WHERE project_id = $1 AND run_id = $2`,
+		projectID, runID); err != nil {
+		return fmt.Errorf("delete cost reservation: %w", err)
+	}
+	return nil
+}
