@@ -22,16 +22,7 @@ import (
 func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 	ctx := context.Background()
 	cleanIdempotencyKeys(t, ctx)
-	q := mustStore(t)
-
-	if _, err := testDB.Pool.Exec(ctx, "SET lock_timeout = '500ms'"); err != nil {
-		require.Failf(t, "test failure",
-
-			"set lock_timeout: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = testDB.Pool.Exec(ctx, "RESET lock_timeout")
-	})
+	q := lockTimeoutStore(t, "500ms")
 
 	const concurrent = 32
 	const rounds = 4

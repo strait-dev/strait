@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,18 @@ func cleanIdempotencyKeys(t *testing.T, ctx context.Context) {
 
 			"clean idempotency_keys: %v", err)
 	}
+}
+
+// lockTimeoutStore returns a store on its own pool whose every connection starts
+// with lock_timeout, so the short timeout cannot reach another test.
+func lockTimeoutStore(t *testing.T, timeout string) *store.Queries {
+	t.Helper()
+	cfg := testDB.Pool.Config()
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = timeout
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return store.New(pool)
 }
 
 func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
@@ -67,18 +80,10 @@ func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
 func TestIdempotency_HotKey_BoundedLockTimeout(t *testing.T) {
 	ctx := context.Background()
 	cleanIdempotencyKeys(t, ctx)
-	q := mustStore(t)
 
 	// Pin lock_timeout low on every backend to assert advisory locking is what
-	// serializes — not row locks. If row-locks were the gate we would see 55P03.
-	if _, err := testDB.Pool.Exec(ctx, "SET lock_timeout = '250ms'"); err != nil {
-		require.Failf(t, "test failure",
-
-			"set lock_timeout: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = testDB.Pool.Exec(ctx, "RESET lock_timeout")
-	})
+	// serializes, not row locks. If row locks were the gate we would see 55P03.
+	q := lockTimeoutStore(t, "250ms")
 
 	const n = 32
 	projectID := testutil.ID("proj-bounded-" + newID())
