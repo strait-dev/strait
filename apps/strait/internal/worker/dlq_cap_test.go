@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"strait/internal/store"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -67,6 +69,14 @@ func (f *fakeDLQStore) MaskOldestDLQRow(_ context.Context, projectID, jobID stri
 	f.perJob[projectID+":"+jobID]--
 	f.perProject[projectID]--
 	return id, nil
+}
+
+func (f *fakeDLQStore) DLQDepths(context.Context, []store.DLQScope) (store.DLQCounts, error) {
+	return store.DLQCounts{}, f.err
+}
+
+func (f *fakeDLQStore) MaskDLQOverflow(context.Context, map[store.DLQScope]int) (int64, error) {
+	return 0, f.err
 }
 
 func TestDLQCapEnforcer_NoCapProceeds(t *testing.T) {

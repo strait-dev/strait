@@ -21,9 +21,9 @@ func (s *deadlineReaperStore) ListRunsPastDeadline(context.Context) ([]domain.Jo
 	return s.past, nil
 }
 
-func (s *deadlineReaperStore) CancelRunDescendants(_ context.Context, parentID string, _ time.Time, _ string) (int64, error) {
-	s.canceledUnder = append(s.canceledUnder, parentID)
-	return 1, nil
+func (s *deadlineReaperStore) CancelDescendantsOfRuns(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+	s.canceledUnder = append(s.canceledUnder, parentIDs...)
+	return int64(len(parentIDs)), nil
 }
 
 func TestReaper_ReapRunDeadlines(t *testing.T) {

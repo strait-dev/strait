@@ -24,6 +24,17 @@ func (q *Queries) CancelRunDescendants(ctx context.Context, parentID string, fin
 	return q.cancelDescendantsOf(ctx, []string{parentID}, finishedAt, reason)
 }
 
+// CancelDescendantsOfRuns is CancelRunDescendants for many parents in one statement.
+func (q *Queries) CancelDescendantsOfRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelDescendantsOfRuns")
+	defer span.End()
+
+	if len(parentIDs) == 0 {
+		return 0, nil
+	}
+	return q.cancelDescendantsOf(ctx, parentIDs, finishedAt, reason)
+}
+
 func (q *Queries) cancelDescendantsOf(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
 	query := moveRunsSQL(
 		`SELECT id FROM runs WHERE id IN (

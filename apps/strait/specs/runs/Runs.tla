@@ -306,15 +306,15 @@ ReaperList ==
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched,
                    finalWrites, acks, staleWrite, lostAttempt, reapedHeard>>
 
-\* retryStaleRun: attempts left? A read of the job, no write.
+\* reapStale: attempts left? A read of the jobs, no write.
 ReaperDecide ==
     /\ reaper.pc = "listed"
     /\ reaper' = [reaper EXCEPT
                     !.pc = IF reaper.att < MaxAttempts THEN "requeue" ELSE "crash"]
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched, history>>
 
-\* retryStaleRun: UpdateRunStatus(running, queued) with its retry time. A
-\* refused write leaves the run alone.
+\* requeueStaleMove: this run's row of MoveRuns, to queued with its retry time. A
+\* refused row leaves the run alone.
 ReaperRequeue ==
     /\ reaper.pc = "requeue"
     /\ IF ReaperWhere
@@ -329,7 +329,7 @@ ReaperRequeue ==
     /\ UNCHANGED <<hb, ttl, ex, task, expirer, canceler, sched, acks,
                    reapedHealthy>>
 
-\* crashStaleRun: UpdateRunStatus(running, dead_letter, crash).
+\* crashStaleMoves: its row of MoveRuns, to dead_letter with reason crash.
 ReaperCrash ==
     /\ reaper.pc = "crash"
     /\ IF ReaperWhere

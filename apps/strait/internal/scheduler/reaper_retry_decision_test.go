@@ -83,13 +83,15 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 	t.Run("DUR-089 the next pass requeues the run once the store recovers", func(t *testing.T) {
 		t.Parallel()
 
-		var passes, requeued, crashed atomic.Int32
+		var down atomic.Bool
+		var requeued, crashed atomic.Int32
+		down.Store(true)
 		store := &mockReaperStore{
 			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
 				return []domain.JobRun{{ID: "run-1", JobID: "job-1", Status: domain.RunStateRunning, Attempt: 1}}, nil
 			},
 			getJobFn: func(context.Context, string) (*domain.Job, error) {
-				if passes.Add(1) == 1 {
+				if down.Load() {
 					return nil, errTransient
 				}
 				return &domain.Job{MaxAttempts: 10}, nil
@@ -107,6 +109,8 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 
 		reaper := NewReaper(store, time.Second, time.Minute, 0, 0, false, nil)
 		reaper.reapStale(context.Background())
+		require.Zero(t, requeued.Load())
+		down.Store(false)
 		reaper.reapStale(context.Background())
 
 		assert.EqualValues(t, 1, requeued.Load())

@@ -123,6 +123,14 @@ func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, fro
 	return m.reaper.UpdateRunStatus(ctx, id, from, to, fields)
 }
 
+func (m *mockSchedulerStore) MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error) {
+	return m.reaper.MoveRuns(ctx, moves)
+}
+
+func (m *mockSchedulerStore) GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+	return make(map[string]*domain.Job, len(ids)), nil
+}
+
 func (m *mockSchedulerStore) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
 	return m.reaper.ListExpiredEventTriggers(ctx)
 }

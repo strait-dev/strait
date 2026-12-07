@@ -43,29 +43,17 @@ func benchmarkReapStale(b *testing.B, maxAttempts int) {
 	b.Cleanup(func() { slog.SetDefault(previous) })
 	reaper := NewReaper(traced, time.Hour, 5*time.Minute, 0, 0, false, nil).
 		WithDeadLetterCap(worker.NewDLQCapEnforcer(traced, worker.DLQCapConfig{
-			MaxPerJob:     10000,
-			MaxPerProject: 1000,
+			MaxPerJob:     1000,
+			MaxPerProject: 10000,
 			Policy:        worker.DLQOverflowDropOldest,
 		}, quiet))
 
-	st := store.New(tdb.Pool)
-	producer := queue.NewPgQueQueue(tdb.Pool, queue.NewPostgresRunWriter(tdb.Pool), queue.PgQueConfig{})
 	var trips int64
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
 		require.NoError(b, tdb.CleanTables(ctx))
-		projectID := testutil.ID("reap-bench-project")
-		job := testutil.MustCreateJob(b, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
-		_, err := tdb.Pool.Exec(ctx, `UPDATE jobs SET max_attempts = $2 WHERE id = $1`, job.ID, maxAttempts)
-		require.NoError(b, err)
-		for range stale {
-			run := &domain.JobRun{ID: uuid.Must(uuid.NewV7()).String(), JobID: job.ID, ProjectID: projectID}
-			require.NoError(b, producer.Enqueue(ctx, run))
-			require.NoError(b, st.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
-		}
-		_, err = tdb.Pool.Exec(ctx, `UPDATE run_attempts SET heartbeat_at = now() - interval '10 minutes' WHERE outcome IS NULL`)
-		require.NoError(b, err)
+		seedStaleRuns(b, ctx, tdb, maxAttempts, 1, stale)
 		counter.Reset()
 		b.StartTimer()
 
@@ -79,4 +67,27 @@ func benchmarkReapStale(b *testing.B, maxAttempts int) {
 		b.StartTimer()
 	}
 	b.ReportMetric(float64(trips)/float64(b.N), "rt/op")
+}
+
+// seedStaleRuns leaves count runs, spread over jobs jobs of one project, running
+// with a heartbeat ten minutes old.
+func seedStaleRuns(tb testing.TB, ctx context.Context, tdb *testutil.TestDB, maxAttempts, jobs, count int) {
+	tb.Helper()
+	st := store.New(tdb.Pool)
+	producer := queue.NewPgQueQueue(tdb.Pool, queue.NewPostgresRunWriter(tdb.Pool), queue.PgQueConfig{})
+	projectID := testutil.ID("reap-project")
+	jobIDs := make([]string, jobs)
+	for i := range jobIDs {
+		id := uuid.Must(uuid.NewV7()).String()
+		slug := "reap-" + id
+		job := testutil.MustCreateJob(tb, ctx, st, &testutil.JobOpts{ID: &id, ProjectID: &projectID, Slug: &slug, MaxAttempts: &maxAttempts})
+		jobIDs[i] = job.ID
+	}
+	for i := range count {
+		run := &domain.JobRun{ID: uuid.Must(uuid.NewV7()).String(), JobID: jobIDs[i%jobs], ProjectID: projectID}
+		require.NoError(tb, producer.Enqueue(ctx, run))
+		require.NoError(tb, st.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+	}
+	_, err := tdb.Pool.Exec(ctx, `UPDATE run_attempts SET heartbeat_at = now() - interval '10 minutes' WHERE outcome IS NULL`)
+	require.NoError(tb, err)
 }

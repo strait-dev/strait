@@ -73,7 +73,7 @@ retry is "due or not", a heartbeat is "fresh or older than `STALE_THRESHOLD`".
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go` |
 | `Age`, `Silence`, `Die`, `Recover` | environment: time, GC pauses, partitions, crashes |
 | `ReaperList` | `Queries.ListStaleRuns`, `internal/store/runs.go` |
-| `ReaperDecide`, `ReaperRequeue`, `ReaperCrash` | `retryStaleRun`, `crashStaleRun`, `internal/scheduler/reaper.go`; `store.WithRunClaim`, `store.WithRunSilentSince` |
+| `ReaperDecide`, `ReaperRequeue`, `ReaperCrash` | `reapStale`, `requeueStaleMove`, `crashStaleMoves`, `internal/scheduler/reaper.go`; `store.RunMove.Claim` and `.Silence` |
 | `ExpireList`, `ExpireWrite` | `reapExpired`, `internal/scheduler/reaper.go`; `Queries.ListExpiredRuns` |
 | `CancelRead`, `CancelWrite` | `handleCancelRun`, `internal/api/runs.go` |
 | `Replay` | `newReplayRun`, `internal/api/replay.go`; `Queries.ReplayDeadLetter`, `internal/store/dlq.go` |

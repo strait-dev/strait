@@ -23,6 +23,7 @@ import (
 	"strait/internal/telemetry"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -47,6 +48,8 @@ type ReaperStore interface {
 	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
+	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
 	RequeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
@@ -70,15 +73,21 @@ type ReaperStore interface {
 	PurgeQuarantinedOutboxOlderThan(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 }
 
+// staleRunRetryStore reads the jobs the retry decision needs. A reaper whose
+// store lacks it ends every stale run.
 type staleRunRetryStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
+	GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error)
 }
 
-// DeadLetterCap bounds the dead-letter queue. proceed=false means the queue is
-// full and the run must end in another terminal state. With proceed=true an
-// error is a failed depth check, which does not block the move.
+// DeadLetterCap bounds the dead-letter queue for the runs of one pass.
 type DeadLetterCap interface {
-	EnforceBeforeTransition(ctx context.Context, projectID, jobID string) (proceed bool, err error)
+	// AdmitDeadLetters reports for each run whether it may enter the queue. A
+	// run that may not must end in another terminal state. An error is a failed
+	// depth check, which turns no run away.
+	AdmitDeadLetters(ctx context.Context, scopes []store.DLQScope) ([]bool, error)
+	// TrimDeadLetters makes room for the runs that entered the queue.
+	TrimDeadLetters(ctx context.Context, entered []store.DLQScope) error
 }
 
 // DLQMonitorStore is an optional interface for DLQ depth monitoring.
@@ -1057,121 +1066,165 @@ func (r *Reaper) reapStale(ctx context.Context) {
 		return
 	}
 	r.recordOperation(ctx, operation, "success")
-
-	for _, run := range runs {
-		// Every write for this run is fenced on the claim this pass judged
-		// stale and on its last heartbeat, so a run that moved on or reported
-		// in since the read is left alone.
-		claimCtx := store.WithRunSilentSince(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run.ID, run.HeartbeatAt)
-		switch r.retryStaleRun(claimCtx, &run) {
-		case staleRetryRequeued, staleRetryDeferred:
-			continue
-		case staleRetryExhausted:
-			r.crashStaleRun(claimCtx, &run)
-		}
-	}
-}
-
-// staleRetryOutcome is the reaper's decision for one stale run.
-type staleRetryOutcome int
-
-const (
-	// staleRetryRequeued means the run went back to queued for another attempt.
-	staleRetryRequeued staleRetryOutcome = iota
-	// staleRetryExhausted means no attempt is left (or the job is gone), so the
-	// run ends dead_letter with reason crash.
-	staleRetryExhausted
-	// staleRetryDeferred means this pass writes nothing: the decision could not
-	// be made or recorded because of an error, or the run moved on after the
-	// stale read. Ending it here would end a run that still has attempts left.
-	staleRetryDeferred
-)
-
-func (r *Reaper) retryStaleRun(ctx context.Context, run *domain.JobRun) staleRetryOutcome {
-	retryStore, ok := r.store.(staleRunRetryStore)
-	if !ok {
-		return staleRetryExhausted
-	}
-
-	job, err := retryStore.GetJob(ctx, run.JobID)
-	if err != nil {
-		slog.Warn("failed to load job for stale run retry decision; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
-		return staleRetryDeferred
-	}
-	if job == nil {
-		return staleRetryExhausted
-	}
-
-	rules := job.RetryRules()
-	if run.Attempt >= run.AttemptBudget(job.MaxAttempts) || !rules.Allows(domain.FailureReasonCrash) {
-		return staleRetryExhausted
-	}
-
-	nextAttempt := run.Attempt + 1
-	retryAt := time.Now().Add(rules.Delay(run.Attempt, mathrand.Float64()))
-	// One write requeues the run and sets its retry time, so a crash cannot
-	// leave one without the other.
-	fields := map[string]any{
-		"attempt":       nextAttempt,
-		"started_at":    nil,
-		"finished_at":   nil,
-		"next_retry_at": retryAt,
-		"error":         "heartbeat lost; retry scheduled",
-	}
-	if err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
-		if errors.Is(err, store.ErrRunConflict) {
-			slog.Info("stale run moved on before it could be requeued", "run_id", run.ID, "job_id", run.JobID)
-			return staleRetryDeferred
-		}
-		slog.Error("failed to requeue stale run; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "error", err)
-		return staleRetryDeferred
-	}
-
-	run.Attempt = nextAttempt
-	run.Status = domain.RunStateQueued
-	slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "attempt", nextAttempt, "next_retry_at", retryAt)
-	return staleRetryRequeued
-}
-
-// crashStaleRun ends a run that lost its heartbeat on its last attempt.
-func (r *Reaper) crashStaleRun(ctx context.Context, run *domain.JobRun) {
-	target, errMsg := r.deadLetterTarget(ctx, run, "heartbeat lost")
-	err := r.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, target, map[string]any{
-		"finished_at":    time.Now(),
-		"error":          errMsg,
-		"failure_reason": domain.FailureReasonCrash,
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrRunConflict) {
-			slog.Info("stale run moved on before it could be ended", "run_id", run.ID, "job_id", run.JobID)
-			return
-		}
-		slog.Error("failed to end stale run", "run_id", run.ID, "job_id", run.JobID, "error", err)
+	if len(runs) == 0 {
 		return
 	}
-	run.Status = target
-	run.FailureReason = domain.FailureReasonCrash
-	run.Error = errMsg
 
-	r.notifyWorkflowCallback(ctx, run)
+	jobs, unread := r.staleRunJobs(ctx, runs)
+	moves := make([]store.RunMove, 0, len(runs))
+	moving := make([]*domain.JobRun, 0, len(runs))
+	var exhausted []*domain.JobRun
+	for i := range runs {
+		run := &runs[i]
+		if unread[run.JobID] {
+			continue
+		}
+		job := jobs[run.JobID]
+		if job == nil || run.Attempt >= run.AttemptBudget(job.MaxAttempts) || !job.RetryRules().Allows(domain.FailureReasonCrash) {
+			exhausted = append(exhausted, run)
+			continue
+		}
+		moves, moving = append(moves, requeueStaleMove(run, job)), append(moving, run)
+	}
+	moves = append(moves, r.crashStaleMoves(ctx, exhausted)...)
+	moving = append(moving, exhausted...)
 
-	slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", target)
+	results := r.moveRuns(ctx, operation, moves)
+
+	var ended []*domain.JobRun
+	var entered []store.DLQScope
+	for i, move := range moves {
+		run := moving[i]
+		if err := results[i]; err != nil {
+			if errors.Is(err, store.ErrRunConflict) {
+				slog.Info("stale run moved on before the reaper could move it", "run_id", run.ID, "job_id", run.JobID, "to", move.To)
+				continue
+			}
+			slog.Error("failed to move stale run; leaving the run for the next pass", "run_id", run.ID, "job_id", run.JobID, "to", move.To, "error", err)
+			continue
+		}
+		run.Status = move.To
+		if move.To == domain.RunStateQueued {
+			slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID,
+				"attempt", move.Fields["attempt"], "next_retry_at", move.Fields["next_retry_at"])
+			continue
+		}
+		run.FailureReason = domain.FailureReasonCrash
+		run.Error, _ = move.Fields["error"].(string)
+		ended = append(ended, run)
+		if move.To == domain.RunStateDeadLetter {
+			entered = append(entered, store.DLQScope{ProjectID: run.ProjectID, JobID: run.JobID})
+		}
+		slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", move.To)
+	}
+
+	if r.deadLetterCap != nil && len(entered) > 0 {
+		if err := r.deadLetterCap.TrimDeadLetters(ctx, entered); err != nil {
+			slog.Warn("dlq cap trim failed; the dead-letter queue may be over its cap", "runs", len(entered), "error", err)
+		}
+	}
+	for _, run := range ended {
+		// Anything the callback writes to this run stays fenced on the claim
+		// that was judged stale.
+		r.notifyWorkflowCallback(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run)
+	}
 }
 
-// deadLetterTarget applies the dead-letter cap: a full queue ends the run
-// failed, with the overflow stated in its error.
-func (r *Reaper) deadLetterTarget(ctx context.Context, run *domain.JobRun, errMsg string) (domain.RunStateName, string) {
-	if r.deadLetterCap == nil {
-		return domain.RunStateDeadLetter, errMsg
+// staleRunJobs loads the jobs of runs. A job that no longer exists has no
+// entry; one that could not be read is in unread, and its runs wait for the
+// next pass: ending them could end a run that still has attempts left.
+func (r *Reaper) staleRunJobs(ctx context.Context, runs []domain.JobRun) (jobs map[string]*domain.Job, unread map[string]bool) {
+	retryStore, ok := r.store.(staleRunRetryStore)
+	if !ok {
+		return nil, nil
 	}
-	proceed, err := r.deadLetterCap.EnforceBeforeTransition(ctx, run.ProjectID, run.JobID)
-	if !proceed {
-		return domain.RunStateFailed, "dlq overflow: cap reached before dead-lettering run: " + errMsg
+	ids := lo.Uniq(lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID }))
+	jobs, err := retryStore.GetJobsByIDs(ctx, ids)
+	if err == nil {
+		return jobs, nil
 	}
-	if err != nil {
-		slog.Warn("dlq cap check failed; allowing dead-letter transition", "run_id", run.ID, "job_id", run.JobID, "error", err)
+	// One job that cannot be read must not defer the runs of every other.
+	slog.Warn("failed to load the jobs of stale runs together; loading them one at a time", "jobs", len(ids), "error", err)
+	jobs, unread = make(map[string]*domain.Job, len(ids)), make(map[string]bool)
+	failures := 0
+	for _, id := range ids {
+		if failures >= reaperMoveFailureLimit || ctx.Err() != nil {
+			unread[id] = true
+			continue
+		}
+		job, err := retryStore.GetJob(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrJobNotFound):
+			failures = 0
+		case err != nil:
+			slog.Warn("failed to load job for stale run retry decision; leaving its runs for the next pass", "job_id", id, "error", err)
+			unread[id] = true
+			failures++
+		default:
+			jobs[id] = job
+			failures = 0
+		}
 	}
-	return domain.RunStateDeadLetter, errMsg
+	return jobs, unread
+}
+
+// staleRunMove is a move of a run judged stale. It is fenced on the claim this
+// pass read and on that claim's last heartbeat, so a run that moved on or
+// reported in since the read is left alone.
+func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields map[string]any) store.RunMove {
+	return store.RunMove{
+		RunID:   run.ID,
+		From:    domain.RunStateRunning,
+		To:      to,
+		Fields:  fields,
+		Claim:   run.ClaimGeneration,
+		Silence: &store.RunSilence{LastBeat: run.HeartbeatAt},
+	}
+}
+
+// requeueStaleMove requeues the run and sets its retry time in one write, so a
+// crash cannot leave one without the other.
+func requeueStaleMove(run *domain.JobRun, job *domain.Job) store.RunMove {
+	return staleRunMove(run, domain.RunStateQueued, map[string]any{
+		"attempt":       run.Attempt + 1,
+		"started_at":    nil,
+		"finished_at":   nil,
+		"next_retry_at": time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())),
+		"error":         "heartbeat lost; retry scheduled",
+	})
+}
+
+// crashStaleMoves ends the runs that lost their heartbeat on their last
+// attempt. A run the dead-letter cap turns away ends failed, with the overflow
+// stated in its error.
+func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []store.RunMove {
+	if len(runs) == 0 {
+		return nil
+	}
+	var admitted []bool
+	if r.deadLetterCap != nil {
+		var err error
+		admitted, err = r.deadLetterCap.AdmitDeadLetters(ctx, lo.Map(runs, func(run *domain.JobRun, _ int) store.DLQScope {
+			return store.DLQScope{ProjectID: run.ProjectID, JobID: run.JobID}
+		}))
+		if err != nil {
+			slog.Warn("dlq cap check failed; allowing dead-letter transition", "runs", len(runs), "error", err)
+		}
+	}
+	now := time.Now()
+	moves := make([]store.RunMove, len(runs))
+	for i, run := range runs {
+		target, errMsg := domain.RunStateDeadLetter, "heartbeat lost"
+		if i < len(admitted) && !admitted[i] {
+			target, errMsg = domain.RunStateFailed, "dlq overflow: cap reached before dead-lettering run: "+errMsg
+		}
+		moves[i] = staleRunMove(run, target, map[string]any{
+			"finished_at":    now,
+			"error":          errMsg,
+			"failure_reason": domain.FailureReasonCrash,
+		})
+	}
+	return moves
 }
 
 func (r *Reaper) reapExpired(ctx context.Context) {
@@ -1187,19 +1240,24 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 	}
 	r.recordOperation(ctx, operation, "success")
 
-	for _, run := range runs {
-		err := r.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateExpired, map[string]any{
-			"finished_at": time.Now(),
-			"error":       "run expired",
-		})
-		if err != nil {
-			slog.Error("failed to expire run", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status, "error", err)
+	now := time.Now()
+	results := r.moveRuns(ctx, operation, lo.Map(runs, func(run domain.JobRun, _ int) store.RunMove {
+		return store.RunMove{
+			RunID: run.ID, From: run.Status, To: domain.RunStateExpired,
+			Fields: map[string]any{"finished_at": now, "error": "run expired"},
+		}
+	}))
+	for i := range results {
+		run := &runs[i]
+		from := run.Status
+		if err := results[i]; err != nil {
+			slog.Error("failed to expire run", "run_id", run.ID, "job_id", run.JobID, "from_status", from, "error", err)
 			continue
 		}
 		run.Status = domain.RunStateExpired
-		r.notifyWorkflowCallback(ctx, &run)
+		r.notifyWorkflowCallback(ctx, run)
 
-		slog.Warn("run marked expired", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status)
+		slog.Warn("run marked expired", "run_id", run.ID, "job_id", run.JobID, "from_status", from)
 	}
 }
 

@@ -3,8 +3,11 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
+
+	"strait/internal/store"
 )
 
 // DLQ cap enforcement.
@@ -38,7 +41,11 @@ type DLQCapStore interface {
 	DLQDepth(ctx context.Context, projectID, jobID string) (int, error)
 	DLQDepthByProject(ctx context.Context, projectID string) (int, error)
 	MaskOldestDLQRow(ctx context.Context, projectID, jobID string) (string, error)
+	DLQDepths(ctx context.Context, scopes []store.DLQScope) (store.DLQCounts, error)
+	MaskDLQOverflow(ctx context.Context, drop map[store.DLQScope]int) (int64, error)
 }
+
+var _ DLQCapStore = (*store.Queries)(nil)
 
 // DLQCapConfig holds enforcement thresholds.
 type DLQCapConfig struct {
@@ -150,4 +157,85 @@ func (e *DLQCapEnforcer) handleOverflow(ctx context.Context, projectID, jobID, s
 	default:
 		return true, nil
 	}
+}
+
+// AdmitDeadLetters decides, in order, which of the runs about to be dead-lettered together may
+// enter. Only the reject policy turns a run away; drop_oldest admits every run and makes room in
+// TrimDeadLetters once they are in. With an error the depths could not be read and every run is
+// admitted.
+func (e *DLQCapEnforcer) AdmitDeadLetters(ctx context.Context, scopes []store.DLQScope) ([]bool, error) {
+	admitted := make([]bool, len(scopes))
+	for i := range admitted {
+		admitted[i] = true
+	}
+	if !e.capped() || e.config.Policy != DLQOverflowReject || len(scopes) == 0 {
+		return admitted, nil
+	}
+	depths, err := e.store.DLQDepths(ctx, scopes)
+	if err != nil {
+		return admitted, fmt.Errorf("admit dead letters: %w", err)
+	}
+	rejected := 0
+	for i, scope := range scopes {
+		if e.full(depths, scope) {
+			admitted[i] = false
+			rejected++
+			continue
+		}
+		depths.Jobs[scope]++
+		depths.Projects[scope.ProjectID]++
+	}
+	if rejected > 0 {
+		e.overflowCount.Add(int64(rejected))
+		e.logger.Warn("dlq overflow: rejecting", "runs", rejected)
+	}
+	return admitted, nil
+}
+
+// TrimDeadLetters masks, under drop_oldest, what the runs that entered the queue pushed past a
+// cap: one of the oldest of the same job for each run that found its job or project full, which
+// is what EnforceBeforeTransition does one run at a time. It is called after they entered, so a
+// batch larger than a cap can mask its own oldest.
+func (e *DLQCapEnforcer) TrimDeadLetters(ctx context.Context, entered []store.DLQScope) error {
+	if !e.capped() || e.config.Policy != DLQOverflowDropOldest || len(entered) == 0 {
+		return nil
+	}
+	depths, err := e.store.DLQDepths(ctx, entered)
+	if err != nil {
+		return fmt.Errorf("trim dead letters: %w", err)
+	}
+	// Rewind to the depths the first of them found.
+	for _, scope := range entered {
+		depths.Jobs[scope]--
+		depths.Projects[scope.ProjectID]--
+	}
+	drop := make(map[store.DLQScope]int)
+	for _, scope := range entered {
+		if e.full(depths, scope) && depths.Jobs[scope] > 0 {
+			drop[scope]++
+			depths.Jobs[scope]--
+			depths.Projects[scope.ProjectID]--
+		}
+		depths.Jobs[scope]++
+		depths.Projects[scope.ProjectID]++
+	}
+	if len(drop) == 0 {
+		return nil
+	}
+	masked, err := e.store.MaskDLQOverflow(ctx, drop)
+	if err != nil {
+		return fmt.Errorf("trim dead letters: %w", err)
+	}
+	e.droppedCount.Add(masked)
+	e.logger.Info("dlq overflow: dropped oldest rows", "rows", masked, "jobs", len(drop))
+	return nil
+}
+
+func (e *DLQCapEnforcer) capped() bool {
+	return e != nil && (e.config.MaxPerJob > 0 || e.config.MaxPerProject > 0)
+}
+
+func (e *DLQCapEnforcer) full(depths store.DLQCounts, scope store.DLQScope) bool {
+	return (e.config.MaxPerJob > 0 && depths.Jobs[scope] >= e.config.MaxPerJob) ||
+		(e.config.MaxPerProject > 0 && depths.Projects[scope.ProjectID] >= e.config.MaxPerProject)
 }
