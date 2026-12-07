@@ -57,8 +57,8 @@ See [security](../../docs/architecture/security.md).
 - KMS errors keep the error code only. Service messages can quote the request, which holds
   key material.
 - A wrapped key is bound to its scope, and a provider unwraps only its own.
-- `Secret` keeps its bytes behind a pointer so `fmt` cannot reach them through an unexported
-  field.
+- `Secret` keeps its bytes behind two pointers. `fmt` calls no methods on an unexported field,
+  and for `%s` and `%q` it follows one pointer, so one level would print the bytes.
 - `testdata/signing-vectors.json` at the module root is shared with the SDKs. Change the
   scheme and the file together, and sync the SDK.
 
