@@ -89,7 +89,7 @@ func TestAppendBatch(t *testing.T) {
 		entries := batchFor(a, a, b)
 		entries[2].ID = taken.ID
 
-		require.Error(t, record.Append(f.ctx, f.queries, entries...))
+		require.ErrorIs(t, record.Append(f.ctx, f.queries, entries...), record.ErrEntryExists)
 
 		assert.Zero(t, entries[0].Seq, "the entries are left as they were")
 		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM record_entries`))
@@ -97,6 +97,17 @@ func TestAppendBatch(t *testing.T) {
 		require.NoError(t, record.Append(f.ctx, f.queries, batchFor(a, b)...))
 		f.requireValid(t, a, 1)
 		f.requireValid(t, b, 2)
+	})
+
+	t.Run("an entry id that is already in the Record is reported as such", func(t *testing.T) {
+		f := newRecordFixture(t)
+		taken := f.append(t, a, 1)[0]
+		again := batchFor(a)[0]
+		again.ID = taken.ID
+
+		require.ErrorIs(t, record.Append(f.ctx, f.queries, again), record.ErrEntryExists)
+
+		f.requireValid(t, a, 1)
 	})
 
 	t.Run("REC-006 a batch whose transaction rolls back leaves no gap", func(t *testing.T) {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"runtime/debug"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"strait/internal/record"
 	"strait/internal/store"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
@@ -200,7 +202,9 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		err := record.Append(ctx, s.store, ev)
 		cancel()
-		if err == nil {
+		// The id was given at enqueue, so finding it in the Record means an
+		// earlier try committed although it reported an error.
+		if err == nil || errors.Is(err, record.ErrEntryExists) {
 			if attempt > 0 && s.metrics != nil && s.metrics.AuditRetryAttempts != nil {
 				s.metrics.AuditRetryAttempts.Add(context.Background(), 1,
 					metric.WithAttributes(
@@ -462,6 +466,11 @@ func (s *Server) enqueueAuditEventAsync(
 	stopped bool,
 	ev *domain.AuditEvent,
 ) {
+	// Every later try writes this id, so a try that committed without saying so
+	// cannot be written a second time.
+	if ev.ID == "" {
+		ev.ID = uuid.Must(uuid.NewV7()).String()
+	}
 	if stopped {
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,

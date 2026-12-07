@@ -248,6 +248,11 @@ func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID str
 // signed audit chain and removes the DLQ row. The deadletter row is locked with
 // FOR UPDATE before insertion so concurrent admin/reaper attempts cannot insert
 // duplicate audit-chain events for the same DLQ id.
+//
+// A row carries the id its event was first written under. When the Record holds
+// that id, the write that was reported as failed did commit: the row is removed,
+// nothing is appended, and the returned event keeps that id instead of
+// newEventID.
 func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID, newEventID string) (*domain.AuditEvent, bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayAuditEventDeadletter")
 	defer span.End()
@@ -302,9 +307,25 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 		return nil, false, fmt.Errorf("replay audit deadletter: lock row: %w", err)
 	}
 
-	ev.ID = newEventID
-	if err := txq.AppendAuditEvents(ctx, &ev); err != nil {
-		return nil, false, fmt.Errorf("replay audit deadletter: append audit event: %w", err)
+	// Under the head lock no append to this chain is still in flight, so the
+	// answer cannot change before this transaction ends.
+	if _, err := txq.lockRecordHead(ctx, ev.ProjectID); err != nil {
+		return nil, false, fmt.Errorf("replay audit deadletter: %w", err)
+	}
+	var written bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM record_entries WHERE id = $1::uuid AND project_id = $2::uuid)
+	`, ev.ID, ev.ProjectID).Scan(&written); err != nil {
+		return nil, false, fmt.Errorf("replay audit deadletter: look up the entry: %w", err)
+	}
+	if written {
+		ev.ProjectID = auditProjectID(ev.ProjectID)
+		newEventID = ev.ID
+	} else {
+		ev.ID = newEventID
+		if err := txq.AppendAuditEvents(ctx, &ev); err != nil {
+			return nil, false, fmt.Errorf("replay audit deadletter: append audit event: %w", err)
+		}
 	}
 
 	if tag, err := tx.Exec(ctx, `

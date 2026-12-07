@@ -127,8 +127,14 @@ func recordAppendExec(sql string) bool {
 	return false
 }
 
-func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag) *auditDeadletterTx {
+// auditDeadletterReplayTx fakes a replay of dlq-1. written says whether the
+// Record already holds the event under that id.
+func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag, written bool) *auditDeadletterTx {
 	t.Helper()
+	reclaimedAs := auditDeadletterNewEventID
+	if written {
+		reclaimedAs = "dlq-1"
+	}
 
 	queryRowCalls := 0
 	execCalls := 0
@@ -149,6 +155,12 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 			case strings.Contains(sql, "FROM audit_events_deadletter") && strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				return &mockRow{scanFn: auditDeadletterScanFn("dlq-1", time.Now().UTC())}
+			case strings.Contains(sql, "FROM record_entries WHERE id"):
+				require.Equal(t, []any{"dlq-1", "project-1"}, args)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*(dest[0].(*bool)) = written
+					return nil
+				}}
 			default:
 				require.Failf(t, "unexpected query row", "call=%d sql=%s args=%v", queryRowCalls, sql, args)
 				return &mockRow{}
@@ -160,7 +172,7 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 			case recordAppendExec(sql):
 				return pgconn.NewCommandTag("INSERT 1"), nil
 			case strings.Contains(sql, "SET reclaimed_event_id"):
-				require.Equal(t, []any{"dlq-1", "project-1", auditDeadletterNewEventID}, args)
+				require.Equal(t, []any{"dlq-1", "project-1", reclaimedAs}, args)
 				return markTag, nil
 			case strings.Contains(sql, "DELETE FROM audit_events_deadletter"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
@@ -429,13 +441,24 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 	t.Run("replays row inside transaction", func(t *testing.T) {
 		t.Parallel()
 
-		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"))
+		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"), false)
 		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.NoError(t, err)
 		require.True(t, replayed)
 		require.Equal(t, auditDeadletterNewEventID, got.ID)
 		require.Equal(t, 2, tx.commits)
 		require.Equal(t, 1, tx.rollbacks)
+	})
+
+	t.Run("a row whose event the record holds is removed without an append", func(t *testing.T) {
+		t.Parallel()
+
+		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"), true)
+		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
+		require.NoError(t, err)
+		require.True(t, replayed)
+		require.Equal(t, "dlq-1", got.ID)
+		require.Equal(t, 1, tx.commits, "no append transaction inside the replay")
 	})
 
 	t.Run("replay validates transaction and row states", func(t *testing.T) {
@@ -463,7 +486,7 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				tx := auditDeadletterReplayTx(t, tt.markTag, tt.deleteTag)
+				tx := auditDeadletterReplayTx(t, tt.markTag, tt.deleteTag, false)
 				tx.commitErr = tt.commitErr
 				_, _, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 				require.ErrorContains(t, err, tt.wantString)

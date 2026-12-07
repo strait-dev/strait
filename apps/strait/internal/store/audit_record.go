@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -363,6 +364,10 @@ func (q *Queries) signingKeyForHead(ctx context.Context, projectID string, head 
 	return q.resolveSigningKeyForEpoch(ctx, projectID, head.keyEpoch)
 }
 
+// ErrRecordEntryExists reports an append of an entry id the Record already holds.
+// Ids are given once, so a writer that retries reads it as already written.
+var ErrRecordEntryExists = errors.New("record entry already exists")
+
 // prepareRecordEntry does what an append can do before it locks anything: it
 // checks the ids and makes the data safe to store. DataHash is set here only when
 // the data was truncated.
@@ -537,6 +542,16 @@ const recordInsertColumns = `
 	prev_hash, entry_hash, signature, key_epoch, schema_version,
 	remote_ip, user_agent, request_id, trace_id, created_at`
 
+// insertRecordError marks a taken entry id, which is the primary key. A taken
+// place in a chain breaks another constraint and stays an ordinary error.
+func insertRecordError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "record_entries_pkey" {
+		return fmt.Errorf("insert record entries: %w: %w", ErrRecordEntryExists, err)
+	}
+	return fmt.Errorf("insert record entries: %w", err)
+}
+
 // insertRecordEntry writes one entry with no array parameters.
 func (q *Queries) insertRecordEntry(ctx context.Context, e *recordEntry) error {
 	if _, err := q.db.Exec(ctx, `
@@ -551,7 +566,7 @@ func (q *Queries) insertRecordEntry(ctx context.Context, e *recordEntry) error {
 		e.PrevHash, e.EntryHash, e.Signature, e.KeyEpoch, e.SchemaVersion,
 		e.RemoteIP, e.UserAgent, e.RequestID, e.TraceID, e.CreatedAt,
 	); err != nil {
-		return fmt.Errorf("insert record entries: %w", err)
+		return insertRecordError(err)
 	}
 	return nil
 }
@@ -607,7 +622,7 @@ func (q *Queries) insertRecordEntries(ctx context.Context, entries []*recordEntr
 		prevHashes, hashes, signatures, keyEpochs, schemaVersions,
 		remoteIPs, userAgents, requestIDs, traceIDs, createdAts,
 	); err != nil {
-		return fmt.Errorf("insert record entries: %w", err)
+		return insertRecordError(err)
 	}
 	return nil
 }

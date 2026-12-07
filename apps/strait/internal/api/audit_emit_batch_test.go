@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/record"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,10 +55,15 @@ func (g *gatedAuditStore) append(_ context.Context, events ...*domain.AuditEvent
 
 // emitBehindGate emits one event, waits for the drainer to take it, emits the
 // rest and then lets the drainer go on.
-func emitBehindGate(t *testing.T, g *gatedAuditStore, subjects []string) {
+func emitBehindGate(
+	t *testing.T,
+	g *gatedAuditStore,
+	appendFn func(context.Context, ...*domain.AuditEvent) error,
+	subjects []string,
+) {
 	t.Helper()
 	srv := newTestServer(t, &APIStoreMock{
-		AppendAuditEventsFunc: g.append,
+		AppendAuditEventsFunc: appendFn,
 		CreateAuditEventDeadletterFunc: func(_ context.Context, ev *domain.AuditEvent, _ string, _ int) error {
 			g.mu.Lock()
 			defer g.mu.Unlock()
@@ -88,6 +95,59 @@ func auditSubjects(n int) []string {
 	return subjects
 }
 
+// unsureAuditStore keeps what it appends, and answers its first append with an
+// error although it wrote it, as a commit whose reply is lost does.
+type unsureAuditStore struct {
+	*gatedAuditStore
+
+	written map[string]int
+	calls   int
+	lose    int
+}
+
+func (u *unsureAuditStore) append(ctx context.Context, events ...*domain.AuditEvent) error {
+	if err := u.gatedAuditStore.append(ctx, events...); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.calls++
+	for _, ev := range events {
+		if _, ok := u.written[ev.ID]; ok {
+			return fmt.Errorf("insert: %w", record.ErrEntryExists)
+		}
+	}
+	for _, ev := range events {
+		u.written[ev.ID]++
+	}
+	if u.calls == u.lose {
+		return errFakeAuditStore
+	}
+	return nil
+}
+
+func TestAuditDrainerUnknownOutcome(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		lose int
+	}{
+		{name: "a single event is written once", lose: 1},
+		{name: "a batch is written once", lose: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			g := &unsureAuditStore{gatedAuditStore: newGatedAuditStore(), written: map[string]int{}, lose: tt.lose}
+			emitBehindGate(t, g.gatedAuditStore, g.append, auditSubjects(5))
+
+			assert.Len(t, g.written, 5, "every event has an id before its first write and keeps it")
+			assert.NotContains(t, g.written, "")
+			assert.Empty(t, g.dead, "an entry that is already there is not a failure")
+		})
+	}
+}
+
 func TestAuditDrainerBatches(t *testing.T) {
 	t.Parallel()
 
@@ -96,7 +156,7 @@ func TestAuditDrainerBatches(t *testing.T) {
 		g := newGatedAuditStore()
 		subjects := auditSubjects(1 + auditAsyncBatchSize + 5)
 
-		emitBehindGate(t, g, subjects)
+		emitBehindGate(t, g, g.append, subjects)
 
 		require.Len(t, g.appends, 3)
 		assert.Equal(t, subjects[:1], g.appends[0])
@@ -111,7 +171,7 @@ func TestAuditDrainerBatches(t *testing.T) {
 		g.refused = "job-2"
 		subjects := auditSubjects(4)
 
-		emitBehindGate(t, g, subjects)
+		emitBehindGate(t, g, g.append, subjects)
 
 		require.GreaterOrEqual(t, len(g.appends), 3)
 		assert.Equal(t, subjects[1:], g.appends[1], "tried together first")

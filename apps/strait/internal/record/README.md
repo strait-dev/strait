@@ -12,6 +12,10 @@ consecutive places at the end of its chain in the order given. It locks each cha
 transaction ends, so append after the other writes of the transaction. The entries are filled with
 the stored rows; a failure appends none of them and leaves them as they were.
 
+An entry may carry its id, and an id is in the Record once: appending it again returns
+`ErrEntryExists`. A writer that retries gives the id before its first try and reads that error as
+already written, because a commit can succeed and still report a failure.
+
 `New(store)` returns a `Log`:
 
 - `Append(ctx, scope, entries...)` is `Append` for one project: it stamps the entries with the
@@ -116,6 +120,8 @@ range.
   locking can be taken out of order, and PostgreSQL then aborts one of the two. The writers of
   multi-project batches, the API's audit drainer and the event relay, then append one entry at a
   time.
+- The API's audit drainer gives each event its id when it queues it. An event it deadletters keeps
+  that id, and replaying the row appends nothing when the Record already holds it.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.

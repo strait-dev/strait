@@ -11,6 +11,10 @@ import (
 	"strait/internal/store"
 )
 
+// ErrEntryExists reports that an entry's id is already in the Record. A writer
+// that gave the entry its id before the first try reads it as already written.
+var ErrEntryExists = store.ErrRecordEntryExists
+
 // Appender is a store that appends audit events. *store.Queries implements it,
 // bound to the pool or to a transaction.
 type Appender interface {
