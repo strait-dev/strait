@@ -315,7 +315,7 @@ longer than the tag value by the longest time a record can wait before its reten
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection for the event relay, which holds a session lock and listens for notifications. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. |
+| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection for the event relay, which holds a session lock and listens for notifications. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. Its role needs `UPDATE` on `event_outbox_relay`: the relay raises a fence there when it takes over and locks that row before it marks events published. |
 
 ## Retention
 
