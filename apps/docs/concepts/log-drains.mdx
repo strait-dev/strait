@@ -85,7 +85,12 @@ The `auth_config` map contains sensitive credentials. Treat it with the same car
 
 ## Filtering
 
-The `level_filter` field accepts an array of log level strings. Only matching log events are forwarded. When omitted, all levels are delivered.
+The `level_filter` field accepts an array of level names: `debug`, `info`, `warn`, and `error`. Only events with a matching level are forwarded. When the field is omitted or empty, all levels are delivered.
+
+- Matching ignores case.
+- An event with no level counts as `info`.
+- The entries Strait writes when a run changes state have the level `info`, so a filter without `info` leaves them out.
+- A name that no event carries matches nothing, so check the spelling: `warn`, not `warning`.
 
 ```json
 {

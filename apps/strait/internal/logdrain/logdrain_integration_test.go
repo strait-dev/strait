@@ -114,6 +114,17 @@ func seedFedRun(t *testing.T, ctx context.Context, st *store.Queries, job *domai
 	return run, ids
 }
 
+// seedLine adds a log line of the given level to a run.
+func seedLine(t *testing.T, ctx context.Context, st *store.Queries, runID, level string) string {
+	t.Helper()
+	event := &domain.RunEvent{
+		ID: newID(), RunID: runID, Type: domain.EventLog, Level: level, Message: "a " + level + " line",
+		Data: json.RawMessage(`{}`),
+	}
+	require.NoError(t, st.InsertEvent(ctx, event))
+	return event.ID
+}
+
 // seedEvent creates a run event in the DB.
 func seedEvent(t *testing.T, ctx context.Context, st *store.Queries, runID, message string) *domain.RunEvent {
 	t.Helper()
@@ -132,7 +143,7 @@ func seedEvent(t *testing.T, ctx context.Context, st *store.Queries, runID, mess
 }
 
 // seedLogDrain creates an enabled log drain in the DB.
-func seedLogDrain(t *testing.T, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.LogDrain {
+func seedLogDrain(t *testing.T, ctx context.Context, st *store.Queries, projectID, endpointURL string, levels ...string) *domain.LogDrain {
 	t.Helper()
 	drain := &domain.LogDrain{
 		ID:          newID(),
@@ -142,7 +153,7 @@ func seedLogDrain(t *testing.T, ctx context.Context, st *store.Queries, projectI
 		EndpointURL: endpointURL,
 		AuthType:    "bearer",
 		AuthConfig:  map[string]string{"token": "test-token"},
-		LevelFilter: []string{},
+		LevelFilter: levels,
 		Enabled:     true,
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drain))
@@ -161,6 +172,8 @@ type endpoint struct {
 type received struct {
 	path, token, authorization string
 	eventIDs                   []string
+	// total counts every event of the request, state changes included.
+	total int
 }
 
 func newEndpoint(t *testing.T, status func(call int) int) *endpoint {
@@ -176,6 +189,7 @@ func newEndpoint(t *testing.T, status func(call int) int) *endpoint {
 			path:          r.URL.Path,
 			token:         r.Header.Get("Idempotency-Key"),
 			authorization: r.Header.Get("Authorization"),
+			total:         len(events),
 		}
 		// A run's timeline also holds its state changes; the tests follow the
 		// lines they wrote.
@@ -274,6 +288,62 @@ func TestWorkerOnPostgres(t *testing.T) {
 		assert.Equal(t, want, requests[0].eventIDs)
 		assert.Equal(t, "Bearer test-token", requests[0].authorization)
 		assert.NotEmpty(t, requests[0].token)
+	})
+
+	t.Run("EVT-190 a drain receives only the levels its filter names", func(t *testing.T) {
+		mustClean(t, ctx)
+		st := mustStore(t)
+		job := newDrainProject(t, ctx, st)
+		sink := newEndpoint(t, nil)
+		seedLogDrain(t, ctx, st, job.ProjectID, sink.URL+"/all")
+		seedLogDrain(t, ctx, st, job.ProjectID, sink.URL+"/alerts", "error", "Warn")
+		seedLogDrain(t, ctx, st, job.ProjectID, sink.URL+"/info", "info")
+
+		run, _ := seedFedRun(t, ctx, st, job, 0)
+		debug := seedLine(t, ctx, st, run.ID, "debug")
+		info := seedLine(t, ctx, st, run.ID, "info")
+		warn := seedLine(t, ctx, st, run.ID, "warn")
+		failure := seedLine(t, ctx, st, run.ID, "ERROR")
+		unset := seedLine(t, ctx, st, run.ID, "")
+
+		startNode(t)
+		waitDelivered(t, ctx)
+
+		assert.ElementsMatch(t, []string{debug, info, warn, failure, unset}, sink.eventsAt("/all"))
+		assert.ElementsMatch(t, []string{warn, failure}, sink.eventsAt("/alerts"), "levels match in any case")
+		assert.ElementsMatch(t, []string{info, unset}, sink.eventsAt("/info"), "a line with no level is info")
+		for _, request := range sink.snapshot() {
+			switch request.path {
+			case "/alerts":
+				assert.Equal(t, 2, request.total, "state changes are info, so they are left out")
+			case "/info":
+				assert.Equal(t, 4, request.total, "two lines and the run's two state changes")
+			}
+		}
+	})
+
+	t.Run("EVT-195 runs with nothing a filter names are passed without a request", func(t *testing.T) {
+		mustClean(t, ctx)
+		st := mustStore(t)
+		job := newDrainProject(t, ctx, st)
+		sink := newEndpoint(t, nil)
+		seedLogDrain(t, ctx, st, job.ProjectID, sink.URL+"/alerts", "error")
+		for range 3 {
+			seedFedRun(t, ctx, st, job, 2)
+		}
+
+		stop := startNode(t)
+		waitDelivered(t, ctx)
+		assert.Empty(t, sink.snapshot())
+
+		stop()
+
+		run, _ := seedFedRun(t, ctx, st, job, 1)
+		failure := seedLine(t, ctx, st, run.ID, "error")
+		startNode(t)
+		waitDelivered(t, ctx)
+		require.Len(t, sink.snapshot(), 1)
+		assert.Equal(t, []string{failure}, sink.eventsAt("/alerts"))
 	})
 
 	t.Run("EVT-195 a run larger than a batch is read and sent whole", func(t *testing.T) {

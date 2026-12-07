@@ -42,8 +42,10 @@ The model is `specs/logdrain/LogDrain.tla`.
 2. Every interval, and when a send of its own ends, a node claims up to 10 drains that have rows
    past their cursor, the longest unserved first. The claim leases the cursor for 2 minutes and
    stores where the batch ends: at most 100 runs.
-3. The node reads the batch's events in one query. Over 1,000 events it ends the batch earlier and
-   stores that end before it sends. A run over the bound on its own is sent whole.
+3. The node reads the batch's events in one query, leaving out the levels the drain's
+   `level_filter` does not name. A batch left with no event moves the cursor and sends nothing. Over
+   1,000 events it ends the batch earlier and stores that end before it sends. A run over the bound
+   on its own is sent whole.
 4. On success the cursor moves to the end of the batch. A failure keeps the cursor and the batch,
    and the drain waits: 1 s, doubling to 5 minutes. A `400`, `413`, or `422` halves the batch until
    the refused run is alone; that run, or a batch answered with another permanent status, is
@@ -65,7 +67,9 @@ The model is `specs/logdrain/LogDrain.tla`.
 - A run is read only when it belongs to the drain's project.
 - Errors and logs never carry a drain's credentials or the query of its URL. Redirects are not
   followed, and the endpoint is checked against the SSRF guard before every request.
-- `level_filter` is stored and validated but not applied to what is sent.
+- `level_filter` matches in any case, and an event with no level is `info`. It applies to the whole
+  timeline, so a filter without `info` leaves out the state changes. The API does not check the
+  names: a name no event carries matches nothing.
 - The audit SIEM drain buffers in memory and shares nothing with the cursor.
 
 ## Testing

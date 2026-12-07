@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"strait/internal/domain"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -145,7 +147,8 @@ func (q *Queries) ClaimLogDrains(
 
 // ListLogDrainBatch returns up to limit events of the claimed batch, run by run
 // in feed order and each run oldest first. A run is read only when it belongs to
-// the drain's project.
+// the drain's project. A drain with a level filter gets only the events of those
+// levels, whatever their case; an event with no level counts as info.
 func (q *Queries) ListLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListLogDrainBatch")
 	defer span.End()
@@ -157,10 +160,12 @@ func (q *Queries) ListLogDrainBatch(ctx context.Context, claim domain.LogDrainCl
 		JOIN runs r ON r.id = f.run_id AND r.project_id = f.project_id
 		JOIN run_events e ON e.run_id = r.id
 		WHERE f.project_id = $1 AND f.seq > $2 AND f.seq <= $3 AND f.created_at >= $4
+		  AND (cardinality($6::text[]) = 0 OR lower(COALESCE(NULLIF(e.level, ''), 'info')) = ANY($6::text[]))
 		ORDER BY f.seq, e.created_at, e.id
 		LIMIT $5`
+	levels := lo.Map(claim.Drain.LevelFilter, func(level string, _ int) string { return strings.ToLower(level) })
 	rows, err := q.db.Query(ctx, query,
-		claim.Drain.ProjectID, claim.After, claim.UpTo, claim.Drain.CreatedAt, limit)
+		claim.Drain.ProjectID, claim.After, claim.UpTo, claim.Drain.CreatedAt, limit, levels)
 	if err != nil {
 		return nil, fmt.Errorf("list log drain batch: %w", err)
 	}
