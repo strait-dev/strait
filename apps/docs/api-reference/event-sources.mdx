@@ -67,7 +67,7 @@ Expected result: `200` with the stored `event_id` and one entry in `results` per
 | `401` | API key missing or invalid. |
 | `404` | Source, subscription, or trigger does not exist. |
 | `409` | Duplicate source or subscription conflict, or the same event is still being dispatched. |
-| `503` | The event was not accepted. Send it again. |
+| `503` | A target failed, or the event was not accepted. [Send it again](/concepts/event-sources#when-to-send-an-event-again) with the same `dedupe_key`. |
 
 ## Next
 

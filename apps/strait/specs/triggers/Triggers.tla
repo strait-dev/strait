@@ -272,7 +272,8 @@ CommitDelivery(d) ==
   /\ dpc' = [dpc EXCEPT ![d] = "done"]
   /\ UNCHANGED <<ev, pending, keyAged>>
 
-\* A killed process, or every subscription failing: nothing is kept.
+\* A killed process or a failed commit: nothing is kept. A subscription that
+\* fails does not abort the delivery; CommitDelivery then commits without it.
 AbortDelivery(d) ==
   /\ dpc[d] = "dispatching"
   /\ pending' = [pending EXCEPT ![d] = {}]

@@ -100,7 +100,7 @@ func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription(t *testing.T) {
 		Payload:   []byte(`{"kind":"deploy"}`),
 	}})
 	require.NoError(t, err)
-	require.EqualValues(t, 0, out.Body["dispatched"])
+	require.Zero(t, out.Body.Dispatched)
 }
 
 func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
@@ -152,5 +152,5 @@ func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
 		Payload:   []byte(`{"kind":"deploy"}`),
 	}})
 	require.NoError(t, err)
-	require.EqualValues(t, 0, out.Body["dispatched"])
+	require.Zero(t, out.Body.Dispatched)
 }

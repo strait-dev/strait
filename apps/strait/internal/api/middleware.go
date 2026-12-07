@@ -1188,7 +1188,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
-		if bw.status >= http.StatusInternalServerError {
+		if bw.status >= http.StatusInternalServerError && !hooks.commitsOnServerError() {
 			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
 				slog.Warn("failed to rollback RLS tx after server error response", "error", rbErr)
 			}
@@ -1219,6 +1219,26 @@ type txCompletionHooks struct {
 	mu            sync.Mutex
 	afterCommit   []func(context.Context)
 	afterRollback []func(context.Context)
+	commitOnError bool
+}
+
+// commitRequestTxOnServerError makes the request transaction commit although the
+// response is a 5xx. Only a handler whose writes must stand, and whose status
+// only asks the caller to send the request again, may call it.
+func commitRequestTxOnServerError(ctx context.Context) {
+	hooks, ok := ctx.Value(ctxTxCompletionHooksKey).(*txCompletionHooks)
+	if !ok || hooks == nil {
+		return
+	}
+	hooks.mu.Lock()
+	defer hooks.mu.Unlock()
+	hooks.commitOnError = true
+}
+
+func (h *txCompletionHooks) commitsOnServerError() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.commitOnError
 }
 
 func registerTxCompletionHooks(ctx context.Context, afterCommit, afterRollback func(context.Context)) bool {
