@@ -1,6 +1,6 @@
 ---
 title: "Environments"
-description: "Run the same job against different endpoints: staging vs production, US vs EU, or any configuration your deployment needs."
+description: "Run the same job against different endpoints: staging vs production, or US vs EU."
 ---
 
 ## Common Tasks
@@ -9,7 +9,7 @@ description: "Run the same job against different endpoints: staging vs productio
 - [Configure SDKs](/sdks/configuration)
 - [Manage authentication](/guides/authentication)
 
-Environments let you run the same job against different endpoints (staging vs production, US vs EU, or any variation your deployment needs). Instead of duplicating job definitions, you create environments with different configuration and point jobs at them.
+Environments let you run the same job against different endpoints (staging vs production, US vs EU, or any variation your deployment needs). Instead of duplicating job definitions, you create environments with different endpoint URLs and point jobs at them.
 
 ## When to Use It
 
@@ -17,9 +17,13 @@ You have an `order-processing` job that calls your API. In development, it shoul
 
 ## How It Works
 
-An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, Strait injects that environment's variables at execution time. If the environment defines an `ENDPOINT_URL` variable, Strait routes the job to that URL instead of the job's default `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch.
+An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, a dispatch reads one of its variables, `ENDPOINT_URL`, and sends the run to that URL instead of the job's `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch.
 
-Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because every job of the environment receives it. A secret that belongs to one job needs `secrets:write` only.
+No other variable reaches your endpoint or your worker. To send a value with each HTTP call, use a [job secret](/concepts/jobs), which arrives as an `X-Secret-<name>` header.
+
+A job that has secrets keeps its own `endpoint_url`: Strait ignores `ENDPOINT_URL` for it, so a change to an environment cannot move a job's secrets to another address. Give such a job its endpoint directly.
+
+Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because `ENDPOINT_URL` moves where the environment's jobs are dispatched. A secret that belongs to one job needs `secrets:write` only.
 
 Slugs are unique within a project. Creating an environment, or renaming one, onto a slug that is already taken returns `409`.
 
@@ -73,12 +77,11 @@ Environments can have parents. A child environment inherits all variables from i
 ```text
 Production (parent)
   ENDPOINT_URL=https://api.myapp.com/jobs
-  API_KEY=prod-key-123
-  TIMEOUT=30
+  REGION=us
 
 Production-EU (child, parent_id = Production)
   ENDPOINT_URL=https://eu.api.myapp.com/jobs  ← overrides parent
-  # API_KEY and TIMEOUT inherited from parent
+  # REGION inherited from parent
 ```
 
 Strait resolves variables by walking up the parent chain and flattening the result. Child values win on conflicts. A parent must be an environment of the same project, a chain holds at most 10 environments, and a parent that has children cannot be deleted.
