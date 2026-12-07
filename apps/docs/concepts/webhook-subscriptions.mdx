@@ -94,6 +94,22 @@ A workflow delivery carries the change of state. A workflow that fails and is th
 }
 ```
 
+## Dropping Duplicate Deliveries
+
+Strait delivers at least once, so your endpoint can receive the same news twice. Every delivery carries an `X-Strait-Dedupe-Key` header. Record the key when you handle a delivery, and answer a repeat with a `2xx` status without doing the work again.
+
+| Delivery | Requests that share one key |
+| :--- | :--- |
+| Workflow state (`workflow.completed`, `workflow.failed`) | Every request to this subscription about that workflow run reaching that state, replays included. |
+| [Event wait notification](/concepts/webhooks) | Every request about that wait, replays included. |
+| Anything else | The retries of one delivery. A replay you ask for has a new key. |
+
+Treat the key as an opaque value, and verify the signature before you trust a request. When Strait batches unsigned deliveries into one request, each item carries its key in `dedupe_key`.
+
+<Note>
+While you upgrade a self-hosted deployment, instances of the earlier and the new version run side by side, and both can send the same workflow state change. A request from an earlier instance has no key header. To drop that duplicate too, key workflow deliveries on `workflow_run_id` and `to` from the body, which every version sends.
+</Note>
+
 ## Circuit Breaker
 
 If your endpoint returns 5xx errors on 5 consecutive deliveries, Strait opens the circuit and stops sending for 60 seconds. After the cooldown, Strait retries one delivery. If it succeeds, normal delivery resumes. If it fails again, the circuit stays open for another cooldown period.
