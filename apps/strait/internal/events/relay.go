@@ -160,7 +160,7 @@ func (r *Relay) session(ctx context.Context) error {
 			r.maintain(ctx)
 			maintained = time.Now()
 		}
-		if err := r.drain(ctx, fence); err != nil {
+		if err := r.drain(ctx, fence, listener.Keepalive); err != nil {
 			if errors.Is(err, errFenced) {
 				return err
 			}
@@ -180,7 +180,7 @@ func (r *Relay) Drain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.drain(ctx, fence)
+	return r.drain(ctx, fence, nil)
 }
 
 func (r *Relay) takeFence(ctx context.Context) (int64, error) {
@@ -196,8 +196,9 @@ func (r *Relay) takeFence(ctx context.Context) (int64, error) {
 	return fence, nil
 }
 
-// drain runs passes while they come back full.
-func (r *Relay) drain(ctx context.Context, fence int64) error {
+// drain runs passes while they come back full. between, when set, runs before
+// each further pass, so a long backlog does not leave the leader's session quiet.
+func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error) error {
 	for ctx.Err() == nil {
 		scanned, err := r.pass(ctx, fence)
 		if err != nil {
@@ -205,6 +206,11 @@ func (r *Relay) drain(ctx context.Context, fence int64) error {
 		}
 		if scanned < r.cfg.BatchSize {
 			return nil
+		}
+		if between != nil {
+			if err := between(ctx); err != nil {
+				return fmt.Errorf("keep outbox leadership: %w", err)
+			}
 		}
 	}
 	return ctx.Err()

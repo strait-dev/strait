@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,13 +17,27 @@ const (
 	outboxRelayLockID int64 = 900_100_040
 
 	outboxDialTimeout = 10 * time.Second
+
+	// outboxIdleTimeout is how long the server keeps a relay session that sends
+	// nothing. The leader lock lasts as long as the session, so this bounds how
+	// long a relay that stopped running keeps another one from taking over.
+	outboxIdleTimeout = 30 * time.Second
+	// outboxKeepalive is how often a running relay sends something. It leaves
+	// room for several late round trips inside outboxIdleTimeout.
+	outboxKeepalive = 5 * time.Second
 )
 
 // OutboxListener is the relay's own database session. It holds the leader lock
 // and receives notifications, both of which belong to one server session, so it
 // must reach PostgreSQL directly and never through a transaction-mode pooler.
+//
+// The server ends the session when it stays quiet for outboxIdleTimeout. A
+// notification does not count as the session sending something, so a leader
+// calls Keepalive while it is busy.
 type OutboxListener struct {
 	conn *pgx.Conn
+	// lastSent is when the session last made a round trip.
+	lastSent time.Time
 }
 
 // DialOutboxListener opens a session at databaseURL.
@@ -40,16 +55,22 @@ func DialOutboxListener(ctx context.Context, databaseURL string) (*OutboxListene
 	if err != nil {
 		return nil, fmt.Errorf("connect outbox listener: %w", err)
 	}
-	return &OutboxListener{conn: conn}, nil
+	// SET takes no bind parameters; the value is a constant of this file.
+	if _, err := conn.Exec(ctx, fmt.Sprintf("SET idle_session_timeout = %d", outboxIdleTimeout.Milliseconds())); err != nil {
+		closeErr := conn.Close(ctx)
+		return nil, errors.Join(fmt.Errorf("limit outbox listener idle time: %w", err), closeErr)
+	}
+	return &OutboxListener{conn: conn, lastSent: time.Now()}, nil
 }
 
 // TryLead takes the relay's leader lock if no other session holds it. The lock
-// lasts until the session closes.
+// lasts until the session ends.
 func (l *OutboxListener) TryLead(ctx context.Context) (bool, error) {
 	var leader bool
 	if err := l.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, outboxRelayLockID).Scan(&leader); err != nil {
 		return false, fmt.Errorf("take outbox relay lock: %w", err)
 	}
+	l.lastSent = time.Now()
 	return leader, nil
 }
 
@@ -58,6 +79,7 @@ func (l *OutboxListener) Listen(ctx context.Context) error {
 	if _, err := l.conn.Exec(ctx, "LISTEN "+outboxChannel); err != nil {
 		return fmt.Errorf("listen for outbox events: %w", err)
 	}
+	l.lastSent = time.Now()
 	return nil
 }
 
@@ -65,18 +87,41 @@ func (l *OutboxListener) Listen(ctx context.Context) error {
 // that queued up meanwhile are taken together. An error means the session is no
 // longer usable.
 func (l *OutboxListener) Wait(ctx context.Context, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		woken, err := l.waitForNotification(ctx, min(time.Until(deadline), outboxKeepalive))
+		if err != nil {
+			return err
+		}
+		if woken {
+			return l.Keepalive(ctx)
+		}
+		// A round trip after a quiet wait also finds a session that died
+		// without the socket noticing.
+		if err := l.ping(ctx); err != nil {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+	}
+}
+
+// waitForNotification waits up to timeout and reports whether a notification
+// arrived.
+func (l *OutboxListener) waitForNotification(ctx context.Context, timeout time.Duration) (bool, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_, err := l.conn.WaitForNotification(waitCtx)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
 		// A deadline leaves the session usable.
 		if waitCtx.Err() != nil && !l.conn.IsClosed() {
-			return l.ping(ctx)
+			return false, nil
 		}
-		return fmt.Errorf("wait for outbox notification: %w", err)
+		return false, fmt.Errorf("wait for outbox notification: %w", err)
 	}
 	// Drain what is already buffered, without waiting for more.
 	for {
@@ -84,19 +129,30 @@ func (l *OutboxListener) Wait(ctx context.Context, timeout time.Duration) error 
 		_, drainErr := l.conn.WaitForNotification(drainCtx)
 		drainCancel()
 		if drainErr != nil {
-			// An empty buffer ends the drain; a broken session fails the next wait.
-			return nil
+			// An empty buffer ends the drain; a broken session fails the next
+			// round trip.
+			return true, nil
 		}
 	}
 }
 
-// ping finds a session that died without the socket noticing.
+// Keepalive makes a round trip when the session has been quiet for a while, so
+// the server does not end it as idle. An error means the session is gone, and
+// the leader lock with it.
+func (l *OutboxListener) Keepalive(ctx context.Context) error {
+	if time.Since(l.lastSent) < outboxKeepalive {
+		return nil
+	}
+	return l.ping(ctx)
+}
+
 func (l *OutboxListener) ping(ctx context.Context) error {
 	pingCtx, cancel := context.WithTimeout(ctx, outboxDialTimeout)
 	defer cancel()
 	if err := l.conn.Ping(pingCtx); err != nil {
 		return fmt.Errorf("ping outbox listener: %w", err)
 	}
+	l.lastSent = time.Now()
 	return nil
 }
 

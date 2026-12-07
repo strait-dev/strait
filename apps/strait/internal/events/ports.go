@@ -56,11 +56,15 @@ func (s queriesStore) InTx(ctx context.Context, fn func(Store) error) error {
 }
 
 // Listener is the relay's own database session: the leader lock and the wake-up
-// notifications.
+// notifications. The database ends a session that stays quiet, which releases the
+// lock of a relay that stopped running.
 type Listener interface {
 	TryLead(ctx context.Context) (bool, error)
 	Listen(ctx context.Context) error
 	Wait(ctx context.Context, timeout time.Duration) error
+	// Keepalive keeps the session while the leader is too busy to Wait. An error
+	// means the session, and the lock, are gone.
+	Keepalive(ctx context.Context) error
 	Close(ctx context.Context) error
 }
 

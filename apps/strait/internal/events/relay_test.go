@@ -758,6 +758,46 @@ func TestRelayAnalyticsExport(t *testing.T) {
 	})
 }
 
+// A leader that is draining a backlog does not wait on its session, so it keeps
+// the session between batches and stops once the session, with the leader lock,
+// is gone.
+func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-keepalive-project")
+	backlog := func(t *testing.T) (*relayMemory, *Relay) {
+		t.Helper()
+		memory := newRelayMemory()
+		for seq := range 5 {
+			memory.events = append(memory.events, relayRunEvent(t, seq+1, project, testutil.ID("relay-keepalive-run"), topicRunStateChanged, "running"))
+		}
+		relay, _ := newTestRelay(t, memory, func(c *Config) { c.BatchSize = 2 })
+		return memory, relay
+	}
+
+	t.Run("EVT-047 the session is kept before each further batch", func(t *testing.T) {
+		memory, relay := backlog(t)
+		kept := 0
+
+		require.NoError(t, relay.drain(context.Background(), 1, func(context.Context) error {
+			kept++
+			return nil
+		}))
+
+		assert.Equal(t, 2, kept)
+		assert.Equal(t, []int{2, 2, 1}, memory.batches)
+	})
+
+	t.Run("EVT-047 a lost session stops the drain", func(t *testing.T) {
+		memory, relay := backlog(t)
+		lost := errors.New("session gone")
+
+		err := relay.drain(context.Background(), 1, func(context.Context) error { return lost })
+
+		require.ErrorIs(t, err, lost)
+		assert.Equal(t, []int{2}, memory.batches)
+	})
+}
+
 func TestRelayWebhookEventType(t *testing.T) {
 	t.Parallel()
 

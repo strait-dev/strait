@@ -51,6 +51,8 @@ Then check:
 - the logs for `outbox relay is the leader`, `outbox relay session ended`, and `outbox event delivery failed`
 - `DATABASE_DIRECT_URL` connects to PostgreSQL directly, not through a transaction-mode pooler
 
+Another process takes over when the leading one exits. If the leading process stops running but keeps its connection, for example on a frozen host, PostgreSQL ends its session after 30 seconds and another process takes over.
+
 Expected result: the oldest unpublished age returns to near zero. The backlog is published in order, so nothing needs to be replayed.
 
 ## 4. If Events Failed

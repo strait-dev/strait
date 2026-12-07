@@ -31,7 +31,7 @@ Exported interfaces:
 - `Store`: the outbox, delivery, and audit queries the relay uses. `InTx` is a savepoint when
   already in a transaction. Build it with `NewStore`, from queries that carry the audit signing
   key.
-- `Listener`: `TryLead`, `Listen`, `Wait`, `Close`. One database session of its own.
+- `Listener`: `TryLead`, `Listen`, `Wait`, `Keepalive`, `Close`. One database session of its own.
 - `Realtime`: `PublishBatch`.
 - `CacheInvalidator`: `PublishInvalidate`.
 - `SLOWaker`: `Wake`. It must not block.
@@ -80,7 +80,9 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 
 1. A change and its event commit together. A statement trigger sends `NOTIFY strait_outbox`.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
-   the fence, and drains. It wakes on a notification or after the poll interval (2 s).
+   the fence, and drains. It wakes on a notification or after the poll interval (2 s). The
+   database ends a listener session that sends nothing for 30 s; a running relay sends at least
+   every 5 s, between batches too.
 3. A pass is one transaction: hold the fence, read up to 500 due events in `seq` order, write
    each event's rows under a savepoint, publish live updates and invalidations, mark the events.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
@@ -94,6 +96,10 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 
 - Delivery is at least once. Clients drop repeats by event id; delivery rows carry a dedupe key
   built from the event id.
+- A relay that dies loses the leader lock with its connection. One that stops running while its
+  connection stays open (a frozen host, a network cut) loses it after 30 s, and the database ends
+  a pass it left open after `DB_IDLE_IN_TRANSACTION_TIMEOUT`. The fence keeps it from writing
+  when it runs again.
 - The relay writes rows and publishes to Redis and ClickHouse. It never calls a customer URL.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - The scan is by `published_at IS NULL`, not a high-water mark, so a lower `seq` that commits
@@ -119,7 +125,8 @@ Reads runs, webhook subscriptions, and notification channels. Writes `webhook_de
 ## Testing
 
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real
-store against PostgreSQL and Redis. `cmd/strait` checks that every strong cache policy has a
+store against PostgreSQL and Redis, and `internal/crash/outbox_relay_test.go` (`-tags crash`)
+kills, pauses, and cuts off relays of the real binary. `cmd/strait` checks that every strong cache policy has a
 capture trigger and an invalidation topic. Scenario ID prefix: `EVT`.
 
 ## Changing it
