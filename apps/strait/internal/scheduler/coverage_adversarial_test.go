@@ -353,7 +353,7 @@ func TestDebouncePoller_CustomTTL(t *testing.T) {
 			},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 300, RunTTLSecs: 600},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 300, RunTTLSecs: 600},
 		},
 	}
 	var capturedRun *domain.JobRun
@@ -398,7 +398,7 @@ func TestDebouncePoller_JobTTL_Fallback(t *testing.T) {
 			},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 300, RunTTLSecs: 600},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 300, RunTTLSecs: 600},
 		},
 	}
 	var capturedRun *domain.JobRun
@@ -443,7 +443,7 @@ func TestDebouncePoller_TimeoutFallback(t *testing.T) {
 			},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 120, RunTTLSecs: 0},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 120, RunTTLSecs: 0},
 		},
 	}
 	var capturedRun *domain.JobRun
@@ -488,7 +488,7 @@ func TestDebouncePoller_WithTags(t *testing.T) {
 			},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
 	}
 	var capturedRun *domain.JobRun

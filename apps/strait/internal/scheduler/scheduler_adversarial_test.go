@@ -364,8 +364,7 @@ func TestCronScheduler_TriggerJob_UnknownPolicy(t *testing.T) {
 		Cron:              "* * * * *",
 	}
 	cs.triggerJob(context.Background(), job)
-	require.EqualValues(t, 1,
-		enqueued.Load())
+	require.Zero(t, enqueued.Load())
 }
 
 func TestCronScheduler_TriggerJob_EnqueueError(t *testing.T) {

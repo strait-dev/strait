@@ -85,9 +85,12 @@ func TestOutboxFlusher_ConcurrentFlushersSameIdempotencyKeyNoDuplicateRuns(t *te
 
 	for range 2 {
 		require.NoError(t, <-errCh)
-
 	}
+	assertRunCount(t, ctx, job.ID, "shared-key", 1)
 
+	// One flusher at a time claims, so the one that lost the race may have left
+	// the second row for the next cycle.
+	require.NoError(t, flusherB.FlushOnceForTest(ctx))
 	assertRunCount(t, ctx, job.ID, "shared-key", 1)
 	assertOutboxState(t, ctx, entries[0].ID, false, true)
 	assertOutboxState(t, ctx, entries[1].ID, true, true)

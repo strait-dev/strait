@@ -313,7 +313,7 @@ func TestDebouncePoller_SkipsDisabledJob(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: false},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: false},
 		},
 	}
 
@@ -339,7 +339,7 @@ func TestDebouncePoller_SkipsPausedJob(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, Paused: true},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, Paused: true},
 		},
 	}
 
@@ -365,7 +365,7 @@ func TestDebouncePoller_UsesPendingIDAsIdempotencyKey(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
 	}
 
@@ -389,7 +389,7 @@ func TestDebouncePoller_DeletesPendingWhenRunAlreadyExists(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
 		runs: map[string]*domain.JobRun{
 			"dp-1": {ID: "dp-1", JobID: "job-1", ProjectID: "proj-1"},

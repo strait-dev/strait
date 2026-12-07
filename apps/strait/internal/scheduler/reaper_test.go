@@ -1500,19 +1500,21 @@ func TestReapInconsistentEventTriggers_JobRunReconciled(t *testing.T) {
 	t.Parallel()
 
 	var requeuedRunID string
+	var requeuedPayload json.RawMessage
 	ms := &mockReaperStore{
 		listReceivedEventTriggersWithStaleStepsFn: func(_ context.Context) ([]domain.EventTrigger, error) {
 			return []domain.EventTrigger{
 				{
-					ID:         "evt-jr-stale",
-					SourceType: domain.EventSourceJobRun,
-					JobRunID:   "run-stale",
-					Status:     domain.EventTriggerStatusReceived,
+					ID:              "evt-jr-stale",
+					SourceType:      domain.EventSourceJobRun,
+					JobRunID:        "run-stale",
+					Status:          domain.EventTriggerStatusReceived,
+					ResponsePayload: json.RawMessage(`{"approved":true}`),
 				},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
-			requeuedRunID = id
+		requeueWaitingRunFn: func(_ context.Context, id string, payload json.RawMessage) error {
+			requeuedRunID, requeuedPayload = id, payload
 			return nil
 		},
 	}
@@ -1522,6 +1524,7 @@ func TestReapInconsistentEventTriggers_JobRunReconciled(t *testing.T) {
 	require.Equal(t, "run-stale",
 		requeuedRunID,
 	)
+	require.JSONEq(t, `{"approved":true}`, string(requeuedPayload))
 }
 
 func TestReapInconsistentEventTriggers_ListError(t *testing.T) {
@@ -1710,7 +1713,7 @@ func TestReapInconsistentEventTriggers_EventReceivedError(t *testing.T) {
 				},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, id string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		requeueWaitingRunFn: func(_ context.Context, id string, _ json.RawMessage) error {
 			requeuedRunID = id
 			return nil
 		},
