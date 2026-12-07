@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -42,6 +44,9 @@ type Store interface {
 	Add(ctx context.Context, tx DBTX, projectID string, meter Meter, day time.Time, amount int64) error
 	// Daily returns the project's rows with day in [from, to), oldest first.
 	Daily(ctx context.Context, tx DBTX, projectID string, from, to time.Time) ([]DailyAmount, error)
+	// LimitReached publishes that the project used up a limit. window names the period,
+	// and is empty for a limit that has none.
+	LimitReached(ctx context.Context, tx DBTX, projectID string, key LimitKey, window string, limit int64) error
 }
 
 // PGStore is the Postgres adapter over the usage_daily table.
@@ -72,23 +77,22 @@ func (PGStore) Used(ctx context.Context, tx DBTX, projectID string, meter Meter,
 	return used, nil
 }
 
-// Add upserts one usage_daily row, adding amount to the day's total. The total
-// saturates at the largest int64 instead of failing the write or wrapping.
+// Add adds amount to the day's usage_daily row and publishes the change in tx.
 func (PGStore) Add(ctx context.Context, tx DBTX, projectID string, meter Meter, day time.Time, amount int64) error {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO usage_daily (project_id, day, meter, amount)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (project_id, day, meter)
-		DO UPDATE SET amount = CASE
-			WHEN usage_daily.amount > 9223372036854775807 - EXCLUDED.amount THEN 9223372036854775807
-			ELSE usage_daily.amount + EXCLUDED.amount
-		END, updated_at = NOW()`,
-		projectID, Day(day), string(meter), amount,
-	)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return fmt.Errorf("upsert usage_daily: %w", err)
+		return fmt.Errorf("add usage: %w", err)
 	}
-	return nil
+	return store.New(tx).AddUsageMeter(ctx, scope, meter, day, amount)
+}
+
+// LimitReached publishes the event in tx.
+func (PGStore) LimitReached(ctx context.Context, tx DBTX, projectID string, key LimitKey, window string, limit int64) error {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return fmt.Errorf("announce usage limit: %w", err)
+	}
+	return store.New(tx).AnnounceUsageLimitReached(ctx, scope, key, window, limit)
 }
 
 // Daily lists the project's usage_daily rows in [from, to).
@@ -132,6 +136,8 @@ type MemoryStore struct {
 	err error
 	// failAdd, when set, is returned only by Add.
 	failAdd error
+	// reached lists the limits announced, as "project key window".
+	reached []string
 }
 
 type memoryKey struct {
@@ -196,6 +202,17 @@ func (m *MemoryStore) Add(_ context.Context, _ DBTX, projectID string, meter Met
 	}
 	key := memoryKey{project: projectID, day: Day(day), meter: meter}
 	m.rows[key] = saturatingAdd(m.rows[key], amount)
+	return nil
+}
+
+// LimitReached remembers the announcement.
+func (m *MemoryStore) LimitReached(_ context.Context, _ DBTX, projectID string, key LimitKey, window string, _ int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return m.err
+	}
+	m.reached = append(m.reached, projectID+" "+string(key)+" "+window)
 	return nil
 }
 
