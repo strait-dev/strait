@@ -836,6 +836,21 @@ func (q *Queries) ListWorkerTasksByWorker(ctx context.Context, workerID, project
 // RequeueOpenWorkerTasks marks a disconnected worker's open assignments as
 // failed and requeues any still-executing runs they owned.
 func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string) (int64, error) {
+	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, "", reason)
+}
+
+// RequeueOpenWorkerTask does the same for one assignment and leaves the
+// worker's other assignments alone.
+func (q *Queries) RequeueOpenWorkerTask(ctx context.Context, workerID, projectID, taskID, reason string) (int64, error) {
+	if taskID == "" {
+		return 0, errors.New("requeue open worker task: task id is required")
+	}
+	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason)
+}
+
+// requeueOpenWorkerTasks requeues every open assignment of the worker, or only
+// taskID when it is set.
+func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
 	defer span.End()
 
@@ -853,6 +868,7 @@ func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 				WHERE worker_id = $1
 				  AND project_id = $2
 				  AND status IN ('assigned', 'accepted')
+				  AND ($4::text = '' OR id = $4::text)
 			),
 			candidates AS MATERIALIZED (
 				SELECT
@@ -933,7 +949,7 @@ func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 			)
 			SELECT COUNT(*) FROM failed_tasks`
 
-		if err := txQ.db.QueryRow(ctx, query, workerID, projectID, reason).Scan(&affected); err != nil {
+		if err := txQ.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&affected); err != nil {
 			return fmt.Errorf("requeue open worker tasks: %w", err)
 		}
 		return nil

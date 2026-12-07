@@ -356,6 +356,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	cw := cfg.registered.worker
 	startWorkerSendLoop(cfg.ctx, &wg, streamErr, cfg.registered.sendCh, cfg.stream,
 		withSendAbort(cw.abortCh, cw.abortReason),
+		withSendHandoff(cw.handoff),
 	)
 	s.startWorkerRecvLoop(
 		cfg.ctx,
@@ -530,6 +531,7 @@ func newConnectedWorkerFromRegistration(
 		SendCh:         sendCh,
 		revokeCh:       make(chan struct{}),
 		abortCh:        make(chan struct{}),
+		handoff:        newStreamHandoff(),
 	}
 }
 
@@ -540,6 +542,13 @@ type sendLoopConfig struct {
 	stallTimeout time.Duration
 	abort        <-chan struct{}
 	abortErr     func() error
+	handoff      *streamHandoff
+}
+
+// withSendHandoff records each assignment before it is sent, and drops the ones
+// a replaced stream may no longer send.
+func withSendHandoff(handoff *streamHandoff) sendLoopOption {
+	return func(c *sendLoopConfig) { c.handoff = handoff }
 }
 
 // withSendAbort closes the send loop with abortErr() when abort is closed.
@@ -590,6 +599,9 @@ func startWorkerSendLoop(
 				if !open {
 					streamErr <- nil
 					return
+				}
+				if !cfg.handoff.claim(msg) {
+					continue
 				}
 				watch.arm()
 				err := stream.Send(msg)

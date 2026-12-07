@@ -63,7 +63,7 @@ When Strait dequeues a worker run:
 1. **Match a worker.** Strait selects a connected worker whose registered queues include the job's `queue_name`.
 2. **Stream the run.** The run payload, a run token, and an `idempotency_key` are streamed to the worker over the gRPC channel. The key is the same on every assignment of the run.
 3. **Wait for the result.** The worker executes your handler and streams the result back; Strait records duration and the final state on the run.
-4. **Recover.** If a worker disconnects, Strait returns unfinished work to the queue.
+4. **Recover.** If a worker disconnects, Strait returns unfinished work to the queue. When a worker reconnects with the same worker ID, new runs go to the new connection only. A run the old connection had not sent yet returns to the queue, and a run it already sent can still be answered on the new connection.
 
 ### When to use worker mode
 

@@ -164,8 +164,10 @@ func (s *Server) Registry() *ConnectionRegistry {
 // WorkerDispatcher returns a WorkerDispatcher wired to this server's registry
 // and result channel registry. Used by the executor to dispatch worker-mode runs.
 func (s *Server) WorkerDispatcher(jwtSigningKey string) *WorkerDispatcher {
-	return NewWorkerDispatcher(s.registry, s.queries, jwtSigningKey, s.resultChannels).
+	dispatcher := NewWorkerDispatcher(s.registry, s.queries, jwtSigningKey, s.resultChannels).
 		WithSecretDecryptor(s.secretDecryptor)
+	dispatcher.readyRunQueue = s.readyRunQueue
+	return dispatcher
 }
 
 // SetRunResultFinalizer wires the executor-owned completion path for worker

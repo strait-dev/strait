@@ -65,6 +65,9 @@ type ConnectedWorker struct {
 	// cannot evict a live replacement that registered under the same WorkerID
 	// after a reconnect race.
 	regToken uint64
+	// handoff tracks what this stream has sent. A reconnect under the same
+	// worker ID marks it replaced.
+	handoff *streamHandoff
 }
 
 // ConnectionRegistry is an in-memory store of all active worker streams on
@@ -160,6 +163,9 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	if w.lastMessageAt == nil {
 		w.lastMessageAt = &atomic.Int64{}
 	}
+	if w.handoff == nil {
+		w.handoff = newStreamHandoff()
+	}
 	w.lastMessageAt.Store(time.Now().UnixNano())
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -173,6 +179,9 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 		// CloseByAPIKey racing to close the same channel.
 		if existing.revokeCh != nil {
 			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
+		}
+		if existing != w {
+			existing.handoff.replace()
 		}
 		delete(r.workers, key)
 		if existing.APIKeyID != "" {
@@ -392,15 +401,24 @@ func (r *ConnectionRegistry) PickWorkerForQueue(projectID, queue string) (*Conne
 // failure to actually deliver the work, the caller must call
 // IncrementProjectSlots(projectID, workerID) to release the reservation.
 func (r *ConnectionRegistry) ReserveWorkerForQueue(projectID, queue, environmentID string) (workerID string, sendCh chan<- *workerv1.ServerMessage, ok bool) {
+	workerID, sendCh, _, ok = r.reserveStreamForQueue(projectID, queue, environmentID)
+	return workerID, sendCh, ok
+}
+
+// reserveStreamForQueue is ReserveWorkerForQueue that also returns the reserved
+// stream's handoff record.
+func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (
+	workerID string, sendCh chan<- *workerv1.ServerMessage, handoff *streamHandoff, ok bool,
+) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	best := r.pickLocked(projectID, queue, environmentID)
 	if best == nil {
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	best.SlotsAvailable--
-	return best.WorkerID, best.SendCh, true
+	return best.WorkerID, best.SendCh, best.handoff, true
 }
 
 // pickLocked returns the least-loaded active worker for the queue, or nil if

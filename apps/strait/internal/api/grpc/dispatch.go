@@ -38,6 +38,8 @@ type WorkerDispatcher struct {
 	// cancelEnqueueTimeout bounds how long a cancel waits for room in a full
 	// worker send queue before the stream is closed. Zero uses the default.
 	cancelEnqueueTimeout time.Duration
+	// readyRunQueue re-announces a run this dispatcher requeues. Optional.
+	readyRunQueue ReadyRunEnqueuer
 }
 
 // defaultCancelEnqueueTimeout is how long a cancel waits for room in a full
@@ -320,7 +322,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// Atomic pick + slot reservation under the registry write lock. Without
 	// this, N concurrent dispatchers can all see SlotsAvailable=1 on the
 	// same worker, all decrement, and oversubscribe a single-slot worker.
-	workerID, sendCh, ok := d.registry.ReserveWorkerForQueue(run.ProjectID, job.Queue, job.EnvironmentID)
+	workerID, sendCh, handoff, ok := d.registry.reserveStreamForQueue(run.ProjectID, job.Queue, job.EnvironmentID)
 	trace.WorkerID = workerID
 	if !ok {
 		trace.Decision = "no_worker"
@@ -397,50 +399,64 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		return nil, ctx.Err()
 	}
 
-	// Wait for the TaskResult or context cancellation.
-	select {
-	case result, open := <-resultCh:
-		if !open {
-			// The worker's stream ended and the disconnect cleanup requeued the
-			// run. The slot belonged to that stream, so it is not credited.
-			trace.Result = "worker_disconnected"
-			return nil, ErrWorkerTaskRequeued
-		}
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
-		if result == nil {
-			trace.Result = "result_channel_closed"
-			return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
-		}
-		if marked, err := d.markWorkerTaskResultReceived(ctx, task.ID, run.ID); err != nil {
-			trace.Result = "task_result_mark_failed"
-			return nil, err
-		} else if !marked {
-			trace.Result = "task_assignment_closed"
-			return nil, fmt.Errorf("worker dispatch: task assignment closed before result for run %s", run.ID)
-		}
-		// Return as interface{} so callers in worker package don't need to
-		// import workerv1. The task ID stays attached so the executor marks
-		// worker_tasks terminal only after run result persistence succeeds.
-		trace.Result = "result_received"
-		return &WorkerTaskResult{TaskID: task.ID, Result: result}, nil
+	// Wait for the TaskResult, a replaced stream, or context cancellation.
+	defer handoff.forget(task.ID)
+	replaced := handoff.replacedCh()
+	for {
+		select {
+		case <-replaced:
+			replaced = nil
+			// An assignment the replaced stream sent may still be answered on
+			// the new one. One it never sent cannot be.
+			if !handoff.sent(task.ID) && d.requeueSupersededTask(ctx, run, workerID, task.ID) {
+				// The reserved slot belonged to the replaced stream.
+				trace.Result = "stream_superseded"
+				return nil, ErrWorkerTaskRequeued
+			}
 
-	case <-ctx.Done():
-		// The task closes first so a result the worker still sends is rejected
-		// as unassigned. A cancel that cannot be queued closes the stream, so
-		// the worker reconnects and reconciles instead of running a canceled
-		// run to completion.
-		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
-		if !d.sendCancel(sendCh, run.ID) {
-			slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
-				"run_id", run.ID,
-				"worker_id", workerID,
-				"project_id", run.ProjectID,
-			)
-			d.registry.AbortStream(run.ProjectID, workerID, errCancelUndeliverable)
+		case result, open := <-resultCh:
+			if !open {
+				// The worker's stream ended and the disconnect cleanup requeued the
+				// run. The slot belonged to that stream, so it is not credited.
+				trace.Result = "worker_disconnected"
+				return nil, ErrWorkerTaskRequeued
+			}
+			d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+			if result == nil {
+				trace.Result = "result_channel_closed"
+				return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
+			}
+			if marked, err := d.markWorkerTaskResultReceived(ctx, task.ID, run.ID); err != nil {
+				trace.Result = "task_result_mark_failed"
+				return nil, err
+			} else if !marked {
+				trace.Result = "task_assignment_closed"
+				return nil, fmt.Errorf("worker dispatch: task assignment closed before result for run %s", run.ID)
+			}
+			// Return as interface{} so callers in worker package don't need to
+			// import workerv1. The task ID stays attached so the executor marks
+			// worker_tasks terminal only after run result persistence succeeds.
+			trace.Result = "result_received"
+			return &WorkerTaskResult{TaskID: task.ID, Result: result}, nil
+
+		case <-ctx.Done():
+			// The task closes first so a result the worker still sends is rejected
+			// as unassigned. A cancel that cannot be queued closes the stream, so
+			// the worker reconnects and reconciles instead of running a canceled
+			// run to completion.
+			d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+			if !d.sendCancel(sendCh, run.ID) {
+				slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
+					"run_id", run.ID,
+					"worker_id", workerID,
+					"project_id", run.ProjectID,
+				)
+				d.registry.AbortStream(run.ProjectID, workerID, errCancelUndeliverable)
+			}
+			d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+			trace.Result = "wait_cancelled"
+			return nil, ctx.Err()
 		}
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
-		trace.Result = "wait_cancelled"
-		return nil, ctx.Err()
 	}
 }
 
