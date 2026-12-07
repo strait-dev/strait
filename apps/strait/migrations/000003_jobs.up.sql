@@ -126,7 +126,7 @@ CREATE TABLE job_versions (
     batch_window_secs integer,
     batch_max_size integer,
     execution_mode text DEFAULT 'http'::text NOT NULL,
-    preferred_regions text[] DEFAULT '{}'::text[] NOT NULL,
+    preferred_regions text[] DEFAULT '{}'::text[],
     queue_name text DEFAULT 'default'::text NOT NULL,
     on_complete_trigger_workflow text,
     on_complete_trigger_job text,

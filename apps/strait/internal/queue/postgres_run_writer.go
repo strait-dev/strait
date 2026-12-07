@@ -276,7 +276,7 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 
 func readInsertedRuns(results pgx.BatchResults, runs []*domain.JobRun) error {
 	for _, run := range runs {
-		err := results.QueryRow().Scan(&run.CreatedAt)
+		err := store.ScanInsertedRun(results.QueryRow(), run)
 		if err == nil {
 			continue
 		}

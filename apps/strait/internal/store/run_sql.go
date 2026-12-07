@@ -312,7 +312,7 @@ func runProjectLock(project string) string {
 
 const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at IS NOT NULL)"
 
-// RunInsert is the statement that creates one run and returns its created_at. It returns no row
+// RunInsert is the statement that creates one run and returns what ScanInsertedRun reads. It returns no row
 // when the job does not exist in the run's project, when the project is deleted, when another
 // unfinished run of the job holds the idempotency key, or when the run is spawned by a parent
 // whose run timeout has passed.
@@ -369,7 +369,8 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	}
 	query := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
 		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
-		runInsertEffects() + "\nSELECT m.created_at FROM moved m"
+		runInsertEffects() +
+		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at FROM moved m"
 
 	return RunInsert{
 		SQL: query,
@@ -415,13 +416,19 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	}, nil
 }
 
-// InsertRun runs a prepared insert on db and sets run.CreatedAt. It returns
+// ScanInsertedRun reads the row of a RunInsert statement into run: the creation time and what
+// the statement pinned, which are the job version, the attempt budget and the run deadline.
+func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
+	return row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt)
+}
+
+// InsertRun runs a prepared insert on db and reads the new row into run. It returns
 // domain.ErrIdempotencyConflict when an unfinished run of the job holds the key,
 // domain.ErrParentDeadlinePassed when a spawned child's parent is past its run timeout, and
 // ErrJobNotFound when the job is not in the run's project or the project is deleted, and
 // ErrJobVersionNotFound when the job lacks the run's version.
 func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInsert) error {
-	err := db.QueryRow(ctx, insert.SQL, insert.Args...).Scan(&run.CreatedAt)
+	err := ScanInsertedRun(db.QueryRow(ctx, insert.SQL, insert.Args...), run)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}

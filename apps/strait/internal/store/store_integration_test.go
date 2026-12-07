@@ -8024,18 +8024,14 @@ func TestGetKnownActor_AllFields(t *testing.T) {
 
 // Test hardening: Jobs with new fields
 
-func TestCreateJob_VersionIDPrefix(t *testing.T) {
+func TestCreateJob_VersionIDIsAUUID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := baseJob(newID(), testutil.ID("proj-vid-prefix"))
-	require.NoError(t, q.CreateJob(ctx,
-		job))
-	require.False(t, job.VersionID ==
-		"" || job.
-		VersionID[:4] != "ver_")
-
+	require.NoError(t, q.CreateJob(ctx, job))
+	require.NoError(t, uuid.Validate(job.VersionID))
 }
 
 func TestCreateJob_UpdatedByEmpty(t *testing.T) {
