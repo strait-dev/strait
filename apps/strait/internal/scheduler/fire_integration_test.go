@@ -29,6 +29,14 @@ func (q trigDiesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, ru
 	return errors.New("worker died before commit")
 }
 
+// scheduler builds a scheduler over the store the server uses, whose reads join
+// the fire transaction instead of taking another pool connection.
+func (f trigCronFixture) scheduler(ctx context.Context, q queue.Queue, at time.Time) *CronScheduler {
+	cs := NewCronScheduler(ctx, store.NewWithContextRouting(f.pool), q, nil)
+	cs.now = trigFixedClock(at)
+	return cs
+}
+
 func (f trigCronFixture) count(t *testing.T, ctx context.Context, query string, args ...any) int {
 	t.Helper()
 	var n int
@@ -56,9 +64,7 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 
 	t.Run("TRIG-048 a fire that dies before commit leaves neither claim nor run", func(t *testing.T) {
-		cs := NewCronScheduler(ctx, f.st, trigDiesBeforeCommit{Queue: f.pq}, nil)
-		cs.now = trigFixedClock(at)
-		cs.triggerJob(ctx, *f.job)
+		f.scheduler(ctx, trigDiesBeforeCommit{Queue: f.pq}, at).triggerJob(ctx, *f.job)
 
 		assert.Zero(t, f.claims(t, ctx, at))
 		assert.Zero(t, f.runsFor(t, ctx, at))
@@ -66,11 +72,11 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 
 	t.Run("TRIG-048 the next load repeats the fire once under the same key", func(t *testing.T) {
 		var wg conc.WaitGroup
-		for range 4 {
+		// One fewer than the test pool holds, so a waiting claim never starves
+		// the fire it waits for.
+		for range 3 {
 			wg.Go(func() {
-				cs := NewCronScheduler(ctx, f.st, f.pq, nil)
-				cs.now = trigFixedClock(at.Add(59 * time.Second))
-				assert.NoError(t, cs.LoadJobs(ctx))
+				assert.NoError(t, f.scheduler(ctx, f.pq, at.Add(59*time.Second)).LoadJobs(ctx))
 			})
 		}
 		wg.Wait()
@@ -97,9 +103,7 @@ func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
 	t.Run("TRIG-032 a failed enqueue cancels nothing", func(t *testing.T) {
-		cs := NewCronScheduler(ctx, f.st, trigDiesBeforeCommit{Queue: f.pq}, nil)
-		cs.now = trigFixedClock(at)
-		cs.triggerJob(ctx, *f.job)
+		f.scheduler(ctx, trigDiesBeforeCommit{Queue: f.pq}, at).triggerJob(ctx, *f.job)
 
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
@@ -107,7 +111,7 @@ func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 	})
 
 	t.Run("TRIG-032 the fire cancels the active run and leaves its own", func(t *testing.T) {
-		f.fire(ctx, at)
+		f.scheduler(ctx, f.pq, at).triggerJob(ctx, *f.job)
 
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
