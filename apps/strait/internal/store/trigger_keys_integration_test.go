@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -53,4 +54,32 @@ func ageTriggerKey(t *testing.T, ctx context.Context, runID, age string) {
 		WHERE run_id = $1::uuid`, runID, age)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, tag.RowsAffected())
+}
+
+// A paused run still holds its key, and an expired run never ran: the run insert
+// refuses a second run for either, whatever the key row says.
+func TestRunInsertRefusesAHeldKey(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testDB.Pool)
+
+	for _, state := range []domain.RunStateName{domain.RunStatePaused, domain.RunStateExpired} {
+		t.Run("RUNS-022 no second run is inserted for the key of a run left "+string(state), func(t *testing.T) {
+			mustClean(t, ctx)
+			job := mustCreateJob(t, ctx, q, testutil.ID("project-held-key-"+string(state)))
+			first := testutil.BuildRun(job, &testutil.RunOpts{IdempotencyKey: testutil.Ptr("k")})
+			require.NoError(t, q.CreateRun(ctx, first))
+			if state == domain.RunStatePaused {
+				require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateQueued, domain.RunStateRunning,
+					map[string]any{"started_at": time.Now().UTC()}))
+				require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateRunning, state, nil))
+			} else {
+				require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateQueued, state,
+					map[string]any{"finished_at": time.Now().UTC()}))
+			}
+
+			err := q.CreateRun(ctx, testutil.BuildRun(job, &testutil.RunOpts{IdempotencyKey: testutil.Ptr("k")}))
+
+			require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
+		})
+	}
 }
