@@ -110,11 +110,11 @@ hold open; waits a workflow step opens are neither counted nor refused. A worker
 ## Events
 
 Each is written to the outbox in the transaction that makes the change, so a rollback publishes
-nothing. None carries a payload, an output, or a secret.
+nothing. None carries a payload, an output, or a secret. Adding to a meter publishes nothing:
+read the meters through the API.
 
 | Topic | When | Payload |
 |---|---|---|
-| `usage.recorded` | an amount is added to a meter | `project_id`, `meter`, `amount`, `unit`, `day` |
 | `usage.limit_reached` | an admission uses up a usage limit | `project_id`, `limit_key`, `limit`, `window` |
 | `budget.breached` | a budget is first found breached for its period and limit | `budget_id`, `scope`, `period`, `on_breach`, `project_id`, `run_id`, and, except for organization budgets, `limit_microusd` and `spent_microusd` |
 

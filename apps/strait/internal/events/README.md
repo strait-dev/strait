@@ -93,7 +93,6 @@ entries in the `seq` ranges that `record.appended` events name.
 | `role.created`, `.updated`, `.deleted` | triggers on `project_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append, one event per chain (`first_seq`, `last_seq`) | log drain |
-| `usage.recorded` | the statement that adds to `usage_daily` (`internal/store`) | none |
 | `usage.limit_reached` | the admission that uses up a usage limit (`internal/store`) | none |
 | `budget.breached` | the first decision or cost write that finds a cost budget breached in a period (`internal/store`) | none |
 | `trigger.rejected` | event dispatch, for each matching subscription that started no run (aggregate: the stored event) | none |
