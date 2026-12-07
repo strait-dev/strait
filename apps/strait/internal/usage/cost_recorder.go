@@ -79,20 +79,21 @@ func NewRunCostRecorder(store CostStore, rdb redis.Cmdable, logger *slog.Logger)
 }
 
 // RecordHTTPRunCost writes a flat 20 micro-USD cost row for a billable HTTP run.
-// orgID and projectID are required; runID is used for ClickHouse analytics only.
+// projectID and runID are required; orgID is empty for a project with no organization.
 func (r *RunCostRecorder) RecordHTTPRunCost(ctx context.Context, orgID, projectID, runID string) error {
 	return r.record(ctx, orgID, projectID, runID, HTTPCostPerRunMicrousd, "http")
 }
 
 // RecordWorkerRunCost writes a flat 20 micro-USD cost row for a billable Worker run.
-// orgID and projectID are required; runID is used for ClickHouse analytics only.
+// projectID and runID are required; orgID is empty for a project with no organization.
 func (r *RunCostRecorder) RecordWorkerRunCost(ctx context.Context, orgID, projectID, runID string) error {
 	return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker")
 }
 
 // RecordRunCost resolves the project's organization and records the flat cost
 // of a completed run. workerMode selects the worker rate; otherwise the HTTP
-// rate applies. A project with no organization records nothing.
+// rate applies. Every project records it, so that its budgets fill, with or
+// without an organization.
 func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID string, workerMode bool) error {
 	if r == nil || projectID == "" {
 		return nil
@@ -101,9 +102,6 @@ func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID st
 	if err != nil {
 		return fmt.Errorf("resolving org for run cost (project=%s run=%s): %w", projectID, runID, err)
 	}
-	if orgID == "" {
-		return nil
-	}
 	if workerMode {
 		return r.RecordWorkerRunCost(ctx, orgID, projectID, runID)
 	}
@@ -111,7 +109,7 @@ func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID st
 }
 
 func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID string, costMicroUSD int64, executionMode string) error {
-	if orgID == "" || projectID == "" {
+	if projectID == "" {
 		return nil
 	}
 
