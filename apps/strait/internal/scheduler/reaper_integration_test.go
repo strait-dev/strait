@@ -56,12 +56,6 @@ func (baseReaperStore) GetStepRunByWorkflowRunAndRef(_ context.Context, _, _ str
 func (baseReaperStore) UpdateWorkflowStepApproval(_ context.Context, _ string, _ string, _ string, _ *time.Time, _ string) error {
 	return nil
 }
-func (baseReaperStore) DeleteRunsByOrgOlderThan(_ context.Context, _ string, _ time.Duration) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) DeleteWorkflowRunsByOrgOlderThan(_ context.Context, _ string, _ time.Duration) (int64, error) {
-	return 0, nil
-}
 func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 	return nil
 }

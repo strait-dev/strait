@@ -27,10 +27,9 @@ import (
 // skip the visible_until filter (for example, reconcilers and reaper
 // that deliberately see every row).
 var allowlistedFiles = map[string]bool{
-	"runs.go":          false, // default: audit
-	"count_helpers.go": true,  // reaper/mask path
-	"dlq_caps.go":      true,  // masks deliberately
-	"run_moves.go":     true,  // state changes
+	"runs.go":      false, // default: audit
+	"dlq_caps.go":  true,  // masks deliberately
+	"run_moves.go": true,  // state changes
 }
 
 // selectFromRuns matches any SELECT that references FROM runs (including
@@ -80,7 +79,6 @@ func TestReaderDiscipline_RunSelectsFilterVisibility(t *testing.T) {
 			if containsAny(s, []string{
 				"visible_until IS NULL",
 				"visible_until > NOW()",
-				"VisibleRunsClause",
 			}) {
 				continue
 			}

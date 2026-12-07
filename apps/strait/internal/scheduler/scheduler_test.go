@@ -123,14 +123,6 @@ func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, fro
 	return m.reaper.UpdateRunStatus(ctx, id, from, to, fields)
 }
 
-func (m *mockSchedulerStore) DeleteRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error) {
-	return m.reaper.DeleteRunsByOrgOlderThan(ctx, orgID, retention)
-}
-
-func (m *mockSchedulerStore) DeleteWorkflowRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error) {
-	return m.reaper.DeleteWorkflowRunsByOrgOlderThan(ctx, orgID, retention)
-}
-
 func (m *mockSchedulerStore) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error) {
 	return m.reaper.ListExpiredEventTriggers(ctx)
 }

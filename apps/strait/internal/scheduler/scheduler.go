@@ -239,13 +239,6 @@ func WithSLOEvaluator(evaluator *SLOEvaluator) SchedulerOption {
 	}
 }
 
-// WithOrgRetentionResolver enables per-org plan-based data retention in the reaper.
-func WithOrgRetentionResolver(resolver OrgRetentionResolver) SchedulerOption {
-	return func(s *Scheduler) {
-		s.reaper = s.reaper.WithOrgRetention(resolver)
-	}
-}
-
 // WithIndexMaintainerAdvisoryLocker enables single-leader execution of the
 // periodic REINDEX loop across multiple worker instances sharing a database.
 // Without this, every worker runs REINDEX independently, which is safe (the

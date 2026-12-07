@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"go.opentelemetry.io/otel"
 )
@@ -61,67 +60,6 @@ func (q *Queries) CountEnvironmentsByProject(ctx context.Context, projectID stri
 		return 0, fmt.Errorf("count environments by project: %w", err)
 	}
 	return count, nil
-}
-
-// DeleteRunsByOrgOlderThan is the soft-delete replacement for the previous
-// physical DELETE. Instead of creating dead tuples scattered across every
-// partition, it appends visibility events and lets readers apply the latest
-// event. pg_partman remains the authoritative physical reaper via partition
-// drop.
-//
-// Returns the number of rows marked invisible. The method name is kept for
-// API stability; the external contract (rows disappear from user-facing
-// listings after the call) is preserved as long as readers filter by the
-// MaskedClause fragment.
-func (q *Queries) DeleteRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRunsByOrgOlderThan")
-	defer span.End()
-
-	cutoff := time.Now().Add(-retention)
-	tag, err := q.db.Exec(ctx, `
-		UPDATE runs SET visible_until = now()
-		WHERE id IN (
-			SELECT r.id FROM runs r
-			WHERE r.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
-			  AND r.state IN ('completed', 'failed', 'canceled', 'timed_out')
-			  AND r.finished_at < $2
-			  AND r.visible_until IS NULL
-			LIMIT 1000
-		) AND visible_until IS NULL`, orgID, cutoff)
-	if err != nil {
-		return 0, fmt.Errorf("mask runs by org older than %v: %w", retention, err)
-	}
-	return tag.RowsAffected(), nil
-}
-
-// VisibleRunsClause is the shared SQL fragment that readers append to their
-// WHERE clause to hide soft-deleted rows. Leave out if the query is an
-// internal reaper scan that needs to see masked rows.
-const VisibleRunsClause = "(visible_until IS NULL OR visible_until > NOW())"
-
-// DeleteWorkflowRunsByOrgOlderThan deletes terminal workflow runs for an org that
-// are older than the given retention duration.
-func (q *Queries) DeleteWorkflowRunsByOrgOlderThan(ctx context.Context, orgID string, retention time.Duration) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteWorkflowRunsByOrgOlderThan")
-	defer span.End()
-
-	cutoff := time.Now().Add(-retention)
-	result, err := q.db.Exec(ctx, `
-		DELETE FROM workflow_runs
-		WHERE id IN (
-			SELECT wr.id FROM workflow_runs wr
-			JOIN workflows w ON wr.workflow_id = w.id
-			WHERE w.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
-			  AND wr.status IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')
-			  AND wr.finished_at IS NOT NULL
-			  AND wr.finished_at < $2
-			LIMIT 1000
-		)
-	`, orgID, cutoff)
-	if err != nil {
-		return 0, fmt.Errorf("delete workflow runs by org older than %v: %w", retention, err)
-	}
-	return result.RowsAffected(), nil
 }
 
 // DeactivateExcessEnvironments marks excess environments as deleted for an org.
