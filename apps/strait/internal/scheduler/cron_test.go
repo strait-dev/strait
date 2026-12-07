@@ -102,6 +102,23 @@ func TestCronFireKey_KeepsLongIDsWhole(t *testing.T) {
 	require.Equal(t, "schedule:"+id+":2026-05-16T07:35:00Z", key)
 }
 
+// The keys the engine builds for the runs it starts are stored on those runs. A
+// changed formula would let a replayed schedule, debounce or batch start again.
+func TestEngineStartKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DUR-078 the schedule, debounce and batch start keys are fixed across releases", func(t *testing.T) {
+		t.Parallel()
+		at := time.Date(2026, 5, 16, 7, 35, 1, 0, time.UTC)
+		assert.Equal(t, "schedule:job-1:2026-05-16T07:35:00Z", cronFireKey("job-1", at))
+		assert.Equal(t, "debounce:pending-1",
+			newDebounceRun(domain.DebouncePending{ID: "pending-1"}, &domain.Job{}, at).IdempotencyKey)
+		assert.Equal(t, "batch:job-1:key-1:item-1:item-3", batchIdempotencyKey(
+			store.FlushableBatch{JobID: "job-1", BatchKey: "key-1"},
+			[]domain.BatchBufferItem{{ID: "item-1"}, {ID: "item-2"}, {ID: "item-3"}}))
+	})
+}
+
 func TestTRIG028_ClaimErrorStartsNoRun(t *testing.T) {
 	t.Parallel()
 

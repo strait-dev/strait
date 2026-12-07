@@ -227,6 +227,9 @@ for the outbox.
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
 - `runs_trigger_test.go`, `runs_shared_txn_test.go`, `runs_zombie_test.go`: a run and its ready
   event under API kills (RUNS-018, RUNS-267), and a stalled claim holder's late writes (RUNS-274).
+- `postgres_test.go`, `runs_key_sweep_test.go`: idempotency keys against retention and the sweeps,
+  and a start key across a deploy (DUR-077, DUR-078, RUNS-035). A restarted worker makes one pass of
+  every retention job, so these tests age rows and then restart the workers.
 - `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
   (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095).
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
