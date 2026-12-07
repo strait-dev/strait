@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type queryRower interface {
@@ -20,7 +19,7 @@ type CacheWarmer struct {
 	logger *slog.Logger
 }
 
-func NewCacheWarmer(db *pgxpool.Pool, logger *slog.Logger) (*CacheWarmer, error) {
+func NewCacheWarmer(db queryRower, logger *slog.Logger) (*CacheWarmer, error) {
 	if db == nil {
 		return nil, fmt.Errorf("new cache warmer: db is required")
 	}

@@ -54,39 +54,92 @@ the files and the rules for changing the schema.
 ## Row level security
 
 The tables named in `000010_rls` have `ENABLE` and `FORCE ROW LEVEL SECURITY` and one tenant
-policy each. The policy compares the row's project with `rls_project_id()`, which reads the
-`app.current_project_id` setting.
+policy each. A policy shows a row when the row's project is `rls_project_id()`, which reads
+`app.current_project_id`, or when `rls_platform()` is true: `app.platform_scope` is `on` and no
+project is set. No role carries a default for either setting.
 
-| Setting | Rows a tenant policy shows |
+| `app.current_project_id` | `app.platform_scope` | Rows a tenant policy shows |
+|---|---|---|
+| A project's UUID | Anything | That project's rows |
+| Never set, or empty | `on` | Every row |
+| Never set, or empty | Anything else | None |
+| Anything else, including the nil UUID | Anything | None |
+
+Superusers and roles with `BYPASSRLS` skip every policy. Some tables with a `project_id` have no
+policy, and there the scope in each query is all that separates projects; `isolationNoPolicy` in
+`internal/store/isolation_harness_test.go` lists them, and a new table may not join the list
+without saying why.
+
+Policies are the second layer. Store queries for a tenant also filter by `project_id`.
+
+### How a statement gets its scope
+
+Statements reach each [pool](../../../docs/configuration/environment-variables.mdx#connection-pools)
+through a `store.ScopedPool`, which runs them under the scope their context names.
+
+| Context | Scope |
 |---|---|
-| A project's UUID | That project's rows |
-| The empty string | Every row |
-| Never set | None |
-| Anything else, including the nil UUID | None |
+| `store.ProjectScopedContext(ctx, id)` | The statement or transaction names `id` |
+| `store.PlatformContext(ctx, reason)` | Every project |
+| Neither | What the pool's sessions have: every project on the dispatch and background pools, nothing anywhere else |
 
-The API sets it for every request that names a project, and `store.SetProjectContext` sets it on
-a transaction that other code opens. Superusers and roles with `BYPASSRLS` skip every policy.
+The last scope put on a context wins. A scope is named by `set_config(..., true)` as the first
+statement of the same implicit or explicit transaction, so it ends with the statement and never
+stays on a connection that a pooler hands to someone else. `store.SetProjectContext` names a project
+on a transaction that other code opens, and `EnterPlatformScope` lifts one transaction to every
+project.
 
-How the API sets it depends on the method:
+The dispatch and background pools connect with `app.platform_scope=on` as a startup parameter, to
+`DATABASE_DIRECT_URL` when it is set. A transaction-mode pooler does not carry startup parameters,
+so behind one with no direct URL, `DATABASE_PLATFORM_URL` names a role that has the setting. Below
+16 `DB_MAX_CONNS` one pool serves every path without the parameter, and platform work names the
+scope statement by statement. The server refuses to start unless each pool's sessions reach every
+project exactly when its class says so (`CheckPoolScope`).
 
-- A write (any method but `GET`, `HEAD` and `OPTIONS`) runs in one request transaction that sets
+Where a statement that spans projects runs:
+
+| Path | Runs on |
+|---|---|
+| API requests, workflow progression they drive | The background pool |
+| API key and run token lookups | The API pool, so authentication never waits on background work |
+| Usage and backpressure, which every path calls | The API pool |
+| Analytics reads and the anomaly monitor | The analytics pool |
+| Dispatch and background work | Its own pool |
+
+- A request runs under the caller's project. The internal secret naming no project, and an
+  organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
+  request with neither reaches no tenant row.
+- Background work spans projects: the executor, the scheduler's loops and sweeps, the workflow
+  processor, the event relay, webhook, notification and log drain delivery, the audit writer, the
+  worker gRPC plane, startup checks and health and metric samples. Work for one known project inside
+  them names it where that is possible.
+- Looking up an API key or a run token spans projects, because the project is what the lookup finds.
+
+### Reads and writes of a request
+
+- A write (any method but `GET`, `HEAD` and `OPTIONS`) runs in one request transaction that names
   the project first and commits when the response is below 500.
 - A read opens no transaction. `store.ContextWithReadScope` makes each statement travel behind the
-  `set_config` in one batch, which PostgreSQL runs as one implicit transaction. The setting covers
-  that statement only, so a pooled connection never keeps a project. A statement that opens a
-  transaction under the scope sets the project on it.
+  `set_config` of its context's scope in one batch, which PostgreSQL runs as one implicit
+  transaction. A read that names no project sees nothing.
 
 A read has no transaction for a failed statement to abort, so the scope remembers the failure
 (`ReadScope.Failure`). A handler that answers success anyway gets a 500, or a 429 when the
 failure is worth a retry, and `strait_api_ignored_read_failures_total` counts it. A missing row
 is not a failure, and an error answer the handler chose is kept.
 
-Under a read scope `SetProjectContext` and `ClearProjectContext` return `ErrReadScopeFixed`
-outside a transaction, because a change would not reach the next statement.
-`store.ContextAcrossProjects` widens a scope for one read of an organization, such as its API key
-list, after the caller's access has been checked.
+Under a read scope `SetProjectContext` and `EnterPlatformScope` return `ErrReadScopeFixed` outside
+a transaction, because a change would not reach the next statement. `store.ContextAcrossProjects`
+widens one read of an organization, such as its API key list, after the caller's access has been
+checked.
 
-Policies are the second layer. Store queries for a tenant also filter by `project_id`.
+`platformAccess` in `internal/store/scoped_access_test.go` lists every function that asks for the
+platform scope, and the test fails when one is added or removed. `internal/crash/scope_test.go`
+runs the server as the application role, with one pool and with the policies armed to raise on a
+statement that has no scope.
+
+Row level security is a guard against a missing filter, not against someone who holds the role's
+password: any session may set either setting.
 
 An organization key or the internal secret may act on a sibling of the project its request
 names. A store call that allows this (creating, suspending, or deleting a project,
@@ -104,28 +157,6 @@ own functions resolve names in. It cannot remove a PgQue dead letter event less 
 `queue_purge_dead_letter` clamps its cutoff, and PgQue's replay and unsubscribe functions, which
 also delete them, are the administrator's. Runtime DDL added later needs a function of this kind;
 `TestGrantedAppRole` exercises what the server does as such a role.
-
-### The empty-setting bypass
-
-The self-host roles script, and the deployment guide for other installations, add
-`ALTER ROLE strait_app SET app.current_project_id = ''`. Every session of that role that names no
-project then passes the tenant policies and reads and writes every project. Without the default
-such a session sees no rows, and triggering a run fails.
-
-These run under it:
-
-- Work with no request scope: the executor, queue routing and claim, the scheduler's loops
-  and sweeps, workflow progression, webhook, notification and log drain delivery, and the worker
-  gRPC stream.
-- Enqueue. The run writer uses the pool, not the request's transaction.
-- API requests that hold no project scope: the internal secret without `X-Project-Id`, the event
-  streams, `/sdk/v1`, the CLI sign-in routes, the audit log export and the webhook test.
-
-On these paths a query's own `project_id` filter is the only thing that separates projects. A
-transaction that names a project with `store.SetProjectContext` is held to it for reads and writes
-(`TestGrantedAppRole`). Removing the default takes giving every query above a project scope, or a
-transaction that clears it. The setting is also one any session may change, so row level security
-never protects against someone who holds the role's password.
 
 ### The dashboard's role
 

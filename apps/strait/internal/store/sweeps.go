@@ -466,7 +466,7 @@ func (q *Queries) SweepExpiredKeys(ctx context.Context, system SystemScope) (int
 // only: joined to a request's transaction it would widen it.
 func (q *Queries) inEveryProject(ctx context.Context, fn func(ctx context.Context, tq *Queries) error) error {
 	return q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
-		if err := tq.ClearProjectContext(ctx); err != nil {
+		if err := tq.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		return fn(ctx, tq)

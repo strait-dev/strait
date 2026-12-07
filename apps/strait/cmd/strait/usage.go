@@ -61,7 +61,7 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 	if rt == nil || len(rt.projects) == 0 {
 		return
 	}
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, usageWork, func(ctx context.Context) error {
 		ticker := time.NewTicker(usageReconcileInterval)
 		defer ticker.Stop()
 		for {
@@ -83,7 +83,7 @@ func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
 	if rt == nil {
 		return
 	}
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, usageWork, func(ctx context.Context) error {
 		if err := rt.svc.RunLeases(ctx); err != nil {
 			slog.Warn("usage leases were not all returned; they expire on their own", "error", err)
 		}
@@ -100,7 +100,7 @@ func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets
 	if budgets == nil || (mode != "worker" && mode != "all") {
 		return
 	}
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, usageWork, func(ctx context.Context) error {
 		ticker := time.NewTicker(budgetReleaseInterval)
 		defer ticker.Stop()
 		for {

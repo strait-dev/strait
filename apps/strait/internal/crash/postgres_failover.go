@@ -39,7 +39,7 @@ type PostgresProxy struct {
 // PostgresProxy and restarts each process so it reconnects through it. Call
 // it before load starts. The proxy closes on test cleanup.
 func (s *Stack) ProxyPostgres(ctx context.Context) (*PostgresProxy, error) {
-	u, err := url.Parse(s.dbURL)
+	u, err := url.Parse(s.appURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse stack database url: %w", err)
 	}

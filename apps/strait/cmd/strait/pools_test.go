@@ -28,6 +28,7 @@ func lazyPool(t *testing.T) *pgxpool.Pool {
 // sit on the pool the scheduler fills.
 func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 	pools := &databasePools{api: lazyPool(t), dispatch: lazyPool(t), background: lazyPool(t), analytics: lazyPool(t)}
+	pools.scope(store.PlanPools(&config.Config{Mode: "all", DBMaxConns: 50}))
 	paths, err := newDataPaths(pools, queue.PgQueConfig{}, nil, func(*store.Queries) error { return nil })
 	require.NoError(t, err)
 	dispatchCallback, backgroundCallback := &workflow.StepCallback{}, &workflow.StepCallback{}
@@ -36,8 +37,8 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 	got := buildExecutorConfig(workerRuntimeDeps{
 		config:       cfg,
 		queries:      paths.background.queries,
-		txPool:       paths.background.pool,
-		dbPool:       paths.background.pool,
+		txPool:       paths.background.db,
+		db:           paths.background.db,
 		queue:        paths.background.queue,
 		stepCallback: backgroundCallback,
 		dispatch:     dispatchRuntime{dataPath: paths.dispatch, stepCallback: dispatchCallback},
@@ -45,7 +46,7 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 
 	t.Run("DB-095 the store, transactions and queue are the dispatch path's", func(t *testing.T) {
 		assert.Same(t, paths.dispatch.queries, got.Store)
-		assert.Same(t, paths.dispatch.pool, got.TxPool)
+		assert.Same(t, paths.dispatch.db, got.TxPool)
 		assert.Same(t, paths.dispatch.queue, got.Queue)
 		assert.Same(t, dispatchCallback, got.WorkflowCallback)
 		assert.NotNil(t, got.RunCostRecorder)

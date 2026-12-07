@@ -23,6 +23,10 @@ type Config struct {
 	// the sessions that listen for wakes: the outbox relay's and the executors'.
 	// Empty means DatabaseURL is direct.
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
+	// DatabasePlatformURL connects as a role whose sessions have
+	// app.platform_scope on, for work that spans projects. Empty means the server
+	// connects directly with DatabaseURL's role and sets it as it connects.
+	DatabasePlatformURL string `env:"DATABASE_PLATFORM_URL" secret:"true"`
 	// DatabasePurgeURL connects as the strait_purge role, the only one that may
 	// delete a purged project's Record. Empty means the Record is kept.
 	DatabasePurgeURL string `env:"DATABASE_PURGE_URL" secret:"true"`
@@ -534,6 +538,7 @@ func validateDatabaseConfig(cfg *Config) error {
 	}
 	optional := []struct{ field, url string }{
 		{field: "DATABASE_DIRECT_URL", url: cfg.DatabaseDirectURL},
+		{field: "DATABASE_PLATFORM_URL", url: cfg.DatabasePlatformURL},
 		{field: "DATABASE_PURGE_URL", url: cfg.DatabasePurgeURL},
 	}
 	for _, database := range optional {

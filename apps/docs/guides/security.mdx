@@ -119,13 +119,12 @@ See [Authentication & Authorization](/guides/authentication#rbac) for details.
 
 The API checks that a caller may act on a project, and queries filter by it. PostgreSQL row level security is a second layer: PostgreSQL holds a request for a project to that project, for reads and for writes. A write runs in one transaction for the whole request; a read sets the project with each statement.
 
-That second layer does not cover everything. The server's database role, `strait_app`, has `app.current_project_id` set to an empty string by default, and the policies show every project to an empty setting. These run that way:
+A database session of the server's role, `strait_app`, reaches no row of a table under these policies until it names a project or asks for the platform scope. There is no default that lets an unscoped query through.
 
-- background work, such as dispatch, scheduling, workflows, and webhook delivery;
-- the writes that enqueue a run;
-- requests that name no project, and the event stream, SDK, CLI sign-in, audit export, and webhook test endpoints.
+- A request is held to the caller's project. The server secret with no project, and organization routes, reach across projects after their own authorization.
+- Background work such as dispatch, scheduling, workflows, delivery, and the audit log writer uses a separate [platform connection](/guides/deployment#platform-connection) that reaches every project. So do the worker gRPC service and the lookup that finds which project an API key or run token belongs to.
 
-On those paths only the project filter of each query separates tenants. Row level security also does not protect against someone who holds the `strait_app` password, because any database session can change the setting. Guard that password as you guard the owner's, and keep the database port closed to other machines.
+On the platform connection only the project filter of each query separates tenants. Some tables have no row level security policy, and there that filter is the only layer too. Row level security also does not protect against someone who holds a database password, because any session can change the settings the policies read. Guard those passwords as you guard the owner's, and keep the database port closed to other machines.
 
 The dashboard can connect with a role of its own that cannot read Strait's tables, as the Compose stack does; the server's role cannot read the dashboard's sign-in tables. See [Database Roles](/guides/deployment#database-roles).
 

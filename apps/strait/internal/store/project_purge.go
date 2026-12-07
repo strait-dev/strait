@@ -88,7 +88,7 @@ func (q *Queries) PurgeProjectBatch(ctx context.Context, scope ProjectScope, del
 		// Change capture finds a row's project through its parent and files the
 		// event under it, which a session bound to one project cannot always do.
 		// Every statement below names the project itself.
-		if err := tq.ClearProjectContext(ctx); err != nil {
+		if err := tq.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 

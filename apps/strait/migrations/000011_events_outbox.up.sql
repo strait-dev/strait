@@ -70,14 +70,12 @@ CREATE INDEX idx_event_outbox_unexported ON event_outbox (seq)
 -- tenant-index: queue-scan
 CREATE INDEX idx_event_outbox_failed ON event_outbox (seq) WHERE failed_at IS NOT NULL;
 
--- A project reads and writes only its own events. A writer that never set the project is server
--- code acting across projects: it may insert, as the capture triggers must for every writer, and
--- still reads nothing.
+-- A project reads and writes only its own events. The capture triggers write as whoever changed
+-- the row, so every writer names a project or has the platform scope.
 ALTER TABLE event_outbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_outbox FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON event_outbox
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)))
-    WITH CHECK (((project_id = rls_project_id()) OR (COALESCE(current_setting('app.current_project_id'::text, true), ''::text) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));
 
 -- Events whose analytics row ClickHouse refused. The rest of their batch is exported, and these
 -- are kept for a person to look at.
@@ -98,7 +96,7 @@ CREATE INDEX idx_event_export_dead_project ON event_export_dead (project_id, cre
 ALTER TABLE event_export_dead ENABLE ROW LEVEL SECURITY;
 ALTER TABLE event_export_dead FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON event_export_dead
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));
 
 -- One row. A relay that takes over raises the fence, and a pass of the relay it replaced sees a
 -- fence that is no longer its own and writes nothing.

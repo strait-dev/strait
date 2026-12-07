@@ -11,8 +11,6 @@ import (
 
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // PgHealthQuerier provides Postgres data that cannot be served from ClickHouse
@@ -380,14 +378,14 @@ func (s *AnalyticsStore) GetCostOutliers(ctx context.Context, projectID string, 
 }
 
 // PgHealthAdapter implements PgHealthQuerier by running simple count queries
-// against a Postgres connection pool.
+// against Postgres.
 type PgHealthAdapter struct {
-	pool *pgxpool.Pool
+	pool store.DBTX
 }
 
-// NewPgHealthAdapter creates a PgHealthQuerier backed by a pgx connection pool.
-func NewPgHealthAdapter(pool *pgxpool.Pool) *PgHealthAdapter {
-	return &PgHealthAdapter{pool: pool}
+// NewPgHealthAdapter creates a PgHealthQuerier backed by db.
+func NewPgHealthAdapter(db store.DBTX) *PgHealthAdapter {
+	return &PgHealthAdapter{pool: db}
 }
 
 func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (total, active int, err error) {

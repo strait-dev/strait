@@ -30,6 +30,13 @@ const (
 	PoolLocks PoolClass = "locks"
 )
 
+// SpansProjects reports whether a pool of the class connects with the platform
+// scope: the executor's path and the background one. A shared pool serves API
+// requests too, so it does not.
+func (c PoolClass) SpansProjects() bool {
+	return c == PoolDispatch || c == PoolBackground
+}
+
 // Bounds of the lock session pool. A loop that finds it full waits for another
 // loop's pass to end.
 const (
@@ -131,18 +138,25 @@ func splitConns(total int32, shares []poolShare) []int32 {
 }
 
 // NewClassPoolConfig returns the configuration of one pool of a plan: that of
-// NewPoolConfig with the pool's size, and an application name that tells the
-// pools apart in pg_stat_activity.
+// NewPoolConfig with the pool's size, an application name that tells the pools
+// apart in pg_stat_activity, and the platform scope for a class that spans
+// projects.
 func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, error) {
 	sized := *cfg
 	sized.DBMaxConns, sized.DBMinConns = spec.MaxConns, spec.MinConns
+	if spec.Class.SpansProjects() {
+		sized = platformSessions(sized)
+	}
 	poolConfig, err := NewPoolConfig(&sized)
 	if err != nil {
 		return nil, fmt.Errorf("%s pool: %w", spec.Class, err)
 	}
 	params := poolConfig.ConnConfig.RuntimeParams
-	if !cfg.DBPgBouncerMode && params["application_name"] == "" {
+	if !sized.DBPgBouncerMode && params["application_name"] == "" {
 		params["application_name"] = "strait-" + string(spec.Class)
+	}
+	if spec.Class.SpansProjects() && cfg.DatabasePlatformURL == "" {
+		params[platformSetting] = "on"
 	}
 	return poolConfig, nil
 }

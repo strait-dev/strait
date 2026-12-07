@@ -17,7 +17,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type outboxEnqueueDisposition int
@@ -45,7 +44,7 @@ type outboxRoutePreparer interface {
 
 // OutboxFlusher promotes outbox entries into runs.
 type OutboxFlusher struct {
-	pool                  *pgxpool.Pool
+	pool                  store.TxBeginner
 	queue                 outboxEnqueuer
 	interval              time.Duration
 	batchSize             int
@@ -69,7 +68,7 @@ type OutboxFlusherConfig struct {
 }
 
 // NewOutboxFlusher builds a flusher. Zero values fall back to defaults.
-func NewOutboxFlusher(pool *pgxpool.Pool, q outboxEnqueuer, cfg OutboxFlusherConfig) *OutboxFlusher {
+func NewOutboxFlusher(pool store.TxBeginner, q outboxEnqueuer, cfg OutboxFlusherConfig) *OutboxFlusher {
 	f := &OutboxFlusher{
 		pool:            pool,
 		queue:           q,

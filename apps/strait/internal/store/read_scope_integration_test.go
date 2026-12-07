@@ -143,16 +143,25 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 		require.NoError(t, pool.QueryRow(ctx,
 			`SELECT COALESCE(current_setting('app.current_project_id', true), '')`).Scan(&setting))
 		assert.Empty(t, setting)
-		assert.ElementsMatch(t, []string{projectA, projectB}, visibleProjects(t, ctx))
+		assert.Empty(t, visibleProjects(t, ctx), "the next user of the connection has no scope")
 	})
 
 	t.Run("DB-090 detached work leaves the scope", func(t *testing.T) {
-		assert.ElementsMatch(t, []string{projectA, projectB}, visibleProjects(t, store.ContextWithoutTx(scoped)))
+		counter.Reset()
+		assert.Empty(t, visibleProjects(t, store.ContextWithoutTx(scoped)), "a plain pool names no project")
+		assert.EqualValues(t, 1, counter.Count())
+	})
+
+	t.Run("DB-025 a read with no project sees nothing", func(t *testing.T) {
+		unnamed, _ := store.ContextWithReadScope(store.PlatformContext(ctx, store.PlatformScheduler), "", time.Second)
+		assert.Empty(t, visibleProjects(t, unnamed))
+		_, err := q.GetJob(unnamed, jobA.ID)
+		assert.ErrorIs(t, err, store.ErrJobNotFound)
 	})
 
 	t.Run("DB-090 the project context cannot be changed without a transaction", func(t *testing.T) {
 		assert.ErrorIs(t, q.SetProjectContext(scoped, projectB), store.ErrReadScopeFixed)
-		assert.ErrorIs(t, q.ClearProjectContext(scoped), store.ErrReadScopeFixed)
+		assert.ErrorIs(t, q.EnterPlatformScope(scoped), store.ErrReadScopeFixed)
 		assert.Equal(t, []string{projectA}, visibleProjects(t, scoped))
 	})
 
@@ -213,6 +222,79 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Less(t, time.Since(started), 5*time.Second)
 		assert.True(t, reads.Saturated())
+	})
+}
+
+// On a path's scoped pool the reads of a request stay on its own pool, and a
+// read that has been widened to the organization runs on the platform pool.
+func TestReadScopeOnAScopedPool(t *testing.T) {
+	ctx := context.Background()
+	require.NoError(t, testDB.CleanTables(ctx))
+
+	admin := store.New(testDB.Pool)
+	projectA, projectB := testutil.ID("scoped-read-a"), testutil.ID("scoped-read-b")
+	for _, id := range []string{projectA, projectB} {
+		require.NoError(t, admin.CreateProject(ctx, &domain.Project{ID: id, OrgID: "org-scoped-read", Name: id}))
+		testutil.MustCreateJob(t, ctx, admin, &testutil.JobOpts{ProjectID: &id})
+	}
+
+	ownTrips, platformTrips := &testutil.RoundTrips{}, &testutil.RoundTrips{}
+	own := rlsPool(t, ctx, ownTrips, pgx.QueryExecModeCacheStatement)
+	platformConfig := own.Config()
+	platformConfig.ConnConfig.RuntimeParams["app.platform_scope"] = "on"
+	platformConfig.ConnConfig.Tracer = platformTrips
+	platform, err := pgxpool.NewWithConfig(ctx, platformConfig)
+	require.NoError(t, err)
+	t.Cleanup(platform.Close)
+
+	db := store.RoutedDBForTest(store.NewWithContextRouting(store.NewScopedPool(own, platform, true)))
+	scoped, _ := store.ContextWithReadScope(ctx, projectA, time.Second)
+	across, ok := store.ContextAcrossProjects(scoped)
+	require.True(t, ok)
+
+	visible := func(t *testing.T, ctx context.Context) []string {
+		t.Helper()
+		rows, err := db.Query(ctx, `SELECT DISTINCT project_id::text FROM jobs ORDER BY 1`)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return ids
+	}
+	// Prepare the statements on both connections.
+	visible(t, scoped)
+	visible(t, across)
+
+	for _, tc := range []struct {
+		name          string
+		ctx           context.Context //nolint:containedctx // the context is the input under test
+		want          []string
+		own, platform int64
+	}{
+		{name: "DB-025 a request reads its project on its own pool", ctx: scoped, want: []string{projectA}, own: 1},
+		{name: "DB-025 an organization read runs on the platform pool", ctx: across, want: []string{projectA, projectB}, platform: 1},
+		{name: "DB-025 detached work keeps the request's project", ctx: store.ContextWithoutTx(scoped), want: []string{projectA}, own: 1},
+		{name: "DB-025 no scope reaches nothing", ctx: ctx, want: []string{}, own: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ownTrips.Reset()
+			platformTrips.Reset()
+			assert.ElementsMatch(t, tc.want, visible(t, tc.ctx))
+			assert.Equal(t, tc.own, int64(ownTrips.Count()), "round trips on the path's pool")
+			assert.Equal(t, tc.platform, int64(platformTrips.Count()), "round trips on the platform pool")
+		})
+	}
+
+	t.Run("DB-025 a transaction of an organization read spans projects", func(t *testing.T) {
+		require.NoError(t, store.WithTx(across, db.(store.TxBeginner), func(tx *store.Queries) error {
+			rows, err := store.RoutedDBForTest(tx).Query(across, `SELECT DISTINCT project_id::text FROM jobs`)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			assert.ElementsMatch(t, []string{projectA, projectB}, ids)
+			return err
+		}))
+		assert.Equal(t, []string{projectA}, visible(t, scoped))
 	})
 }
 

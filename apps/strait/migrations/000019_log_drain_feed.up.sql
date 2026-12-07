@@ -17,7 +17,7 @@ CREATE INDEX idx_log_drain_feed_created ON log_drain_feed USING btree (created_a
 ALTER TABLE log_drain_feed ENABLE ROW LEVEL SECURITY;
 ALTER TABLE log_drain_feed FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON log_drain_feed
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));
 
 -- last_seq is the last feed row the drain is done with. batch_upto fixes the end
 -- of the batch being sent, so a repeat carries the same events and the same
@@ -39,4 +39,4 @@ CREATE TABLE log_drain_cursors (
 ALTER TABLE log_drain_cursors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE log_drain_cursors FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON log_drain_cursors
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));

@@ -375,7 +375,7 @@ func listenURL(cfg *config.Config) string {
 
 func startOutboxRelay(deps workerRuntimeDeps) {
 	deps.auditDrain = buildAuditSIEMDrain(deps.config, deps.metrics)
-	deps.group.Go(func(ctx context.Context) error {
+	goPlatform(deps.group, store.PlatformRelay, func(ctx context.Context) error {
 		// The drain outlives the relay's context: it is flushed once the relay
 		// has stopped feeding it.
 		deps.auditDrain.Start(context.WithoutCancel(ctx))
@@ -396,7 +396,7 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 }
 
 func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
 	})
 
@@ -412,10 +412,10 @@ func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("draining webhook delivery worker")
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
+		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.WorkerDrainTimeout)
 		defer drainCancel()
 		if err := eventNotifier.Shutdown(drainCtx); err != nil {
 			return err
@@ -464,7 +464,7 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 		notifWorker.WithDeliveriesCounter(metrics.NotificationDeliveriesTotal)
 	}
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		notifWorker.Start(ctx)
 		<-ctx.Done()
 		slog.Info("stopping notification worker")
@@ -501,7 +501,7 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)
 	}
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		w.Run(ctx)
 		return nil
 	})
@@ -528,12 +528,13 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store
 }
 
 type apiServerDeps struct {
-	group              *pool.ContextPool
-	config             *config.Config
-	queries            *store.Queries
-	txPool             store.TxBeginner
+	group   *pool.ContextPool
+	config  *config.Config
+	queries *store.Queries
+	txPool  store.TxBeginner
+	// dbPool is the pool requests wait on.
 	dbPool             *pgxpool.Pool
-	analyticsPool      *pgxpool.Pool
+	analyticsDB        *store.ScopedPool
 	queue              queue.Queue
 	publisher          pubsub.Publisher
 	cacheRegistry      *straitcache.Registry
@@ -599,8 +600,8 @@ func startAPIServer(deps apiServerDeps) {
 		return
 	}
 
-	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsPool))
-	anomalyService := insights.NewService(insights.NewPgStore(deps.analyticsPool))
+	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsDB))
+	anomalyService := insights.NewService(insights.NewPgStore(deps.analyticsDB))
 
 	srv := api.NewServer(api.ServerDeps{
 		Config:               cfg,
@@ -615,7 +616,7 @@ func startAPIServer(deps apiServerDeps) {
 		WorkflowEngine:       deps.workflowEngine,
 		TxPool:               deps.txPool,
 		PoolStatter:          poolStatterFromPgxPool(deps.dbPool),
-		AnalyticsDB:          deps.analyticsPool,
+		AnalyticsDB:          deps.analyticsDB,
 		RedisClient:          deps.redisClient,
 		CacheBus:             deps.cacheBus,
 		CacheRegistry:        deps.cacheRegistry,
@@ -810,7 +811,8 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 	if err != nil {
 		return nil, fmt.Errorf("grpc server: %w", err)
 	}
-	g.Go(func(ctx context.Context) error {
+	// Serve also runs the sweeps and syncs of connected workers.
+	goPlatform(g, store.PlatformWorkerStream, func(ctx context.Context) error {
 		if err := srv.Serve(ctx); err != nil {
 			return fmt.Errorf("grpc server: %w", err)
 		}
@@ -858,8 +860,8 @@ type workerRuntimeDeps struct {
 	config             *config.Config
 	queries            *store.Queries
 	txPool             store.TxBeginner
-	dbPool             *pgxpool.Pool
-	analyticsPool      *pgxpool.Pool
+	db                 *store.ScopedPool
+	analyticsDB        *store.ScopedPool
 	dispatch           dispatchRuntime
 	queue              queue.Queue
 	backpressure       *queue.Backpressure
@@ -947,7 +949,7 @@ func startWorker(deps workerRuntimeDeps) {
 	registerWorkerHealthChecks(healthReg, p, deps.dispatch.queries, cfg.WorkerConcurrency)
 	registerWorkerMetrics(g, metrics, p, queries, chExporter)
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
 		if adaptive != nil {
 			adaptive.Run(ctx, 3*time.Second, func(probeCtx context.Context) (int, float64, bool, error) {
 				stats, err := deps.dispatch.queries.QueueStats(probeCtx)
@@ -963,18 +965,18 @@ func startWorker(deps workerRuntimeDeps) {
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
 		exec.Run(ctx)
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
 		<-ctx.Done()
 		shutdownStartedAt := time.Now()
 		inFlightRuns := p.RunningWorkers()
 		runCompletedBefore := p.CompletedTasks()
 		logWorkerShutdownStart(slog.Default(), shutdownStartedAt, inFlightRuns, cfg.WorkerDrainTimeout)
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
+		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.WorkerDrainTimeout)
 		defer drainCancel()
 		poolErr, err := exec.Drain(drainCtx)
 		runCompletedAfter := p.CompletedTasks()
@@ -992,7 +994,7 @@ func startWorker(deps workerRuntimeDeps) {
 		return err
 	})
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
 		return runWorkerScheduler(ctx, deps)
 	})
 }
@@ -1115,13 +1117,13 @@ func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *deadletter.Ca
 
 func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	queries := deps.queries
-	dbPool := deps.dbPool
+	db := deps.db
 	opts := []scheduler.SchedulerOption{
 		scheduler.WithSchedulerMetrics(deps.metrics),
 		scheduler.WithReaperAdvisoryLocker(queries),
 		scheduler.WithIndexMaintainerAdvisoryLocker(queries),
 		scheduler.WithPriorityPromoter(
-			scheduler.NewPriorityPromoter(dbPool, scheduler.PriorityPromoterConfig{
+			scheduler.NewPriorityPromoter(db, scheduler.PriorityPromoterConfig{
 				Interval:     60 * time.Second,
 				AgeThreshold: 5 * time.Minute,
 				MaxPriority:  1000,
@@ -1145,7 +1147,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			}).WithAdvisoryLocker(queries),
 		),
 		scheduler.WithOutboxFlusher(
-			scheduler.NewOutboxFlusher(dbPool, deps.queue, scheduler.OutboxFlusherConfig{
+			scheduler.NewOutboxFlusher(db, deps.queue, scheduler.OutboxFlusherConfig{
 				Interval:  time.Second,
 				BatchSize: 500,
 				Logger:    slog.Default(),
@@ -1251,7 +1253,7 @@ func buildExecutorConfig(
 		Degraded:                notifier,
 		ConcurrencyLimit:        adaptive,
 		Store:                   deps.dispatch.queries,
-		TxPool:                  deps.dispatch.pool,
+		TxPool:                  deps.dispatch.db,
 		CompletionWindow:        cfg.WorkerCompletionWindow,
 		PollInterval:            cfg.PollerInterval,
 		HeartbeatInterval:       cfg.HeartbeatInterval,
@@ -1318,7 +1320,7 @@ func registerWorkerHealthChecks(
 
 	queueDepthThreshold := int64(max(workerConcurrency*100, 1000))
 	healthReg.Register(health.NewQueueDepthChecker(func(checkCtx context.Context) (int64, error) {
-		return queries.QueuedRunsUpTo(checkCtx, queueDepthThreshold+1)
+		return queries.QueuedRunsUpTo(store.PlatformContext(checkCtx, store.PlatformMonitoring), queueDepthThreshold+1)
 	}, queueDepthThreshold))
 }
 
@@ -1338,7 +1340,7 @@ func registerWorkerMetrics(
 		slog.Warn("failed to register pool metrics callback", "error", err)
 	}
 	if _, err := meter.RegisterCallback(func(callbackCtx context.Context, observer metric.Observer) error {
-		stats, err := queries.QueueStats(callbackCtx)
+		stats, err := queries.QueueStats(store.PlatformContext(callbackCtx, store.PlatformMonitoring))
 		if err != nil {
 			return fmt.Errorf("load queue stats for queue depth metrics: %w", err)
 		}
@@ -1350,7 +1352,7 @@ func registerWorkerMetrics(
 		slog.Warn("failed to register queue depth metrics callback", "error", err)
 	}
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformMonitoring, func(ctx context.Context) error {
 		recordWorkerBacklogMetrics(ctx, metrics, queries, chExporter)
 		return nil
 	})
@@ -1399,13 +1401,13 @@ func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
 // startQueueHealthSampler reads pg_stat_user_tables for the run tables
 // every 30s and publishes live/
 // dead tuple counts, HOT ratio, and oldest queued age gauges.
-func startQueueHealthSampler(g *pool.ContextPool, dbPool *pgxpool.Pool) {
-	sampler, err := queue.NewHealthSampler(dbPool, 30*time.Second, slog.Default())
+func startQueueHealthSampler(g *pool.ContextPool, db *store.ScopedPool) {
+	sampler, err := queue.NewHealthSampler(db, 30*time.Second, slog.Default())
 	if err != nil {
 		slog.Warn("failed to create queue health sampler, skipping", "error", err)
 		return
 	}
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformMonitoring, func(ctx context.Context) error {
 		slog.Info("queue health sampler started")
 		sampler.Run(ctx)
 		return nil
@@ -1476,7 +1478,7 @@ func (a *anomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d 
 // Insights. It runs in every deployment: the monitor only reads cost data.
 func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	anomalyMonitor := scheduler.NewAnomalyMonitor(
-		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.analyticsPool), queries: deps.queries},
+		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.analyticsDB), queries: deps.queries},
 		15*time.Minute,
 	).WithAdvisoryLocker(deps.queries)
 	if deps.redisClient != nil {
@@ -1561,14 +1563,14 @@ func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *dom
 // applyUsageToExecutorConfig wires run cost recording and cost budget admission
 // into the executor.
 func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) {
-	if deps.dispatch.pool == nil {
+	if deps.dispatch.db == nil {
 		return
 	}
 	var rdb redis.Cmdable
 	if deps.redisClient != nil {
 		rdb = deps.redisClient
 	}
-	execCfg.RunCostRecorder = usage.NewRunCostRecorder(usage.NewCostPGStore(deps.dispatch.pool), rdb, slog.Default())
+	execCfg.RunCostRecorder = usage.NewRunCostRecorder(usage.NewCostPGStore(deps.dispatch.db), rdb, slog.Default())
 	var sink usage.ThresholdSink = func(_ context.Context, ev usage.ThresholdEvent) error {
 		slog.Info("usage threshold reached",
 			"project_id", ev.ProjectID,
@@ -1579,7 +1581,7 @@ func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRunti
 	}
 	queries := deps.dispatch.queries
 	if queries == nil {
-		queries = store.New(deps.dispatch.pool)
+		queries = store.New(deps.dispatch.db)
 	} else {
 		sink = usage.NewThresholdDeliverySink(queries, slog.Default())
 	}

@@ -116,7 +116,7 @@ func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 		return nil, noTxSupportError("begin")
 	}
 	if scoped {
-		return scope.begin(ctx, beginner.Begin)
+		return scope.begin(ctx, pool, beginner.Begin)
 	}
 	return beginner.Begin(ctx)
 }
@@ -138,7 +138,7 @@ func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx,
 		return nil, noTxSupportError("begin with options")
 	}
 	if scoped {
-		return scope.begin(ctx, func(ctx context.Context) (pgx.Tx, error) { return beginner.BeginTx(ctx, opts) })
+		return scope.begin(ctx, pool, func(ctx context.Context) (pgx.Tx, error) { return beginner.BeginTx(ctx, opts) })
 	}
 	return beginner.BeginTx(ctx, opts)
 }

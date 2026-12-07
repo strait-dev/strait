@@ -14,6 +14,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,4 +208,72 @@ func TestNewRouteIsClaimableByTheDispatchPathAtOnce(t *testing.T) {
 	}
 	require.Len(t, runs, 1, "DB-097 a route first used by the API path is claimable by the dispatch path at once")
 	assert.Equal(t, run.ID, runs[0].ID)
+}
+
+// Each path reaches the tenant rows its scope allows, whether the process has a
+// pool per path or one for all of them. The sessions run as the application
+// role, which row level security applies to.
+func TestPathScopesUnderTheApplicationRole(t *testing.T) {
+	ctx := context.Background()
+	db, err := testutil.SetupTestDB(ctx, "../../migrations")
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Cleanup(context.Background()) })
+
+	admin := store.New(db.Pool)
+	projectA, projectB := testutil.ID("path-scope-a"), testutil.ID("path-scope-b")
+	for _, id := range []string{projectA, projectB} {
+		require.NoError(t, admin.CreateProject(ctx, &domain.Project{ID: id, OrgID: "org-path-scope", Name: id}))
+		testutil.MustCreateJob(t, ctx, admin, &testutil.JobOpts{ProjectID: &id})
+	}
+	asAppRole := func(cfg *pgxpool.Config) {
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET ROLE strait_app")
+			return err
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		mode     string
+		maxConns int32
+		// unscoped is how many projects each path sees naming no scope.
+		api, dispatch, background, analytics, service int
+	}{
+		{name: "a pool per path", mode: "all", maxConns: 20, dispatch: 2, background: 2},
+		{name: "a worker process", mode: "worker", maxConns: 20, api: 2, dispatch: 2, background: 2, analytics: 2, service: 2},
+		{name: "one pool for every path", mode: "all", maxConns: 8},
+	} {
+		pools, err := connectDatabasePools(ctx,
+			&config.Config{DatabaseURL: db.ConnStr, Mode: tc.mode, DBMaxConns: tc.maxConns}, asAppRole)
+		require.NoError(t, err)
+		t.Cleanup(pools.Close)
+
+		t.Run("DB-025 startup accepts the pools of "+tc.name, func(t *testing.T) {
+			require.NoError(t, pools.checkScopes(ctx))
+		})
+
+		for path, want := range map[string]struct {
+			db       *store.ScopedPool
+			unscoped int
+		}{
+			"api":        {db: pools.apiDB, unscoped: tc.api},
+			"dispatch":   {db: pools.dispatchDB, unscoped: tc.dispatch},
+			"background": {db: pools.backgroundDB, unscoped: tc.background},
+			"analytics":  {db: pools.analyticsDB, unscoped: tc.analytics},
+			"service":    {db: pools.serviceDB, unscoped: tc.service},
+		} {
+			t.Run("DB-025 the "+path+" path with "+tc.name, func(t *testing.T) {
+				count := func(ctx context.Context) int {
+					var n int
+					require.NoError(t, want.db.QueryRow(ctx, "SELECT count(DISTINCT project_id) FROM jobs").Scan(&n))
+					return n
+				}
+				assert.Equal(t, want.unscoped, count(ctx), "no scope")
+				assert.Equal(t, 1, count(store.ProjectScopedContext(ctx, projectA)), "one project")
+				assert.Equal(t, 2, count(store.PlatformContext(ctx, store.PlatformScheduler)), "platform work")
+				assert.Equal(t, 2, count(store.PlatformContext(ctx, store.PlatformCredential)), "credential lookup")
+				assert.Equal(t, want.unscoped, count(ctx), "nothing stays on a connection")
+			})
+		}
+	}
 }

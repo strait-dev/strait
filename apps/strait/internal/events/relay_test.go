@@ -120,7 +120,7 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	return nil
 }
 
-func (m *relayMemory) ClearProjectContext(context.Context) error { return nil }
+func (m *relayMemory) EnterPlatformScope(context.Context) error { return nil }
 func (m *relayMemory) AcquireOutboxFence(context.Context, store.SystemScope) (int64, error) {
 	m.fencesRaised++
 	return 1, nil

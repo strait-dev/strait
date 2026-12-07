@@ -815,18 +815,6 @@ func (q *Queries) SetProjectContext(ctx context.Context, projectID string) error
 	return nil
 }
 
-// ClearProjectContext resets the app.current_project_id session variable.
-func (q *Queries) ClearProjectContext(ctx context.Context) error {
-	if q.fixedByReadScope(ctx) {
-		return ErrReadScopeFixed
-	}
-	_, err := q.db.Exec(ctx, "SELECT set_config('app.current_project_id', '', true)")
-	if err != nil {
-		return fmt.Errorf("clear project context: %w", err)
-	}
-	return nil
-}
-
 func (q *Queries) AdvisoryXactLock(ctx context.Context, lockID int64) error {
 	_, err := q.db.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockID)
 	if err != nil {

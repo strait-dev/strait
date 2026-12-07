@@ -9,7 +9,6 @@ import (
 	"strait/internal/usage"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // SettingsStore holds the per-org anomaly config and lists the orgs the
@@ -34,17 +33,18 @@ type Store interface {
 // module's cost store; the anomaly config lives in anomaly_settings.
 type PgStore struct {
 	*usage.CostPGStore
-	pool *pgxpool.Pool
+	pool usage.CostDB
 }
 
 var _ Store = (*PgStore)(nil)
 
-// NewPgStore returns the PostgreSQL store, or nil when pool is nil.
-func NewPgStore(pool *pgxpool.Pool) *PgStore {
-	if pool == nil {
+// NewPgStore returns the PostgreSQL store, or nil when db is nil.
+func NewPgStore(db usage.CostDB) *PgStore {
+	costs := usage.NewCostPGStore(db)
+	if costs == nil {
 		return nil
 	}
-	return &PgStore{CostPGStore: usage.NewCostPGStore(pool), pool: pool}
+	return &PgStore{CostPGStore: costs, pool: db}
 }
 
 // GetAnomalySettings implements SettingsStore.

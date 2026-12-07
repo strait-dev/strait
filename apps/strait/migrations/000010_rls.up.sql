@@ -74,9 +74,9 @@ ALTER TABLE workflow_version_steps FORCE ROW LEVEL SECURITY;
 ALTER TABLE workflow_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE workflows FORCE ROW LEVEL SECURITY;
 
--- The project that app.current_project_id names, or NULL when the setting is unset, is not a
--- uuid, or is the nil uuid (which marks rows with no project). A NULL here matches no row, so a
--- tenant policy then shows nothing unless the setting is the empty string.
+-- The project that app.current_project_id names, or NULL when the setting is unset, is empty,
+-- is not a uuid, or is the nil uuid (which marks rows with no project). A NULL here matches no
+-- row.
 CREATE FUNCTION rls_project_id() RETURNS uuid
     LANGUAGE sql STABLE PARALLEL SAFE
     RETURN CASE
@@ -84,83 +84,92 @@ CREATE FUNCTION rls_project_id() RETURNS uuid
         THEN NULLIF((current_setting('app.current_project_id'::text, true))::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
     END;
 
-CREATE POLICY tenant_isolation ON api_keys USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+-- Whether the session may reach every project's rows: it asked for the platform scope and names
+-- no project. A transaction that names a project is held to it on a platform connection too.
+-- Neither an unset project nor the empty string a scoped transaction leaves behind is a scope.
+-- The server asks for it on its platform pool only (store.PlatformContext).
+CREATE FUNCTION rls_platform() RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    RETURN COALESCE(current_setting('app.platform_scope'::text, true), ''::text) = 'on'::text
+        AND COALESCE(current_setting('app.current_project_id'::text, true), ''::text) = ''::text;
 
-CREATE POLICY tenant_isolation ON batch_operations USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON api_keys USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON cost_stats_hourly USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON batch_operations USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON environments USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON cost_stats_hourly USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON event_sources USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
-CREATE POLICY tenant_isolation ON events USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON environments USING (((project_id = rls_project_id()) OR rls_platform()));
+
+CREATE POLICY tenant_isolation ON event_sources USING (((project_id = rls_project_id()) OR rls_platform()));
+CREATE POLICY tenant_isolation ON events USING (((project_id = rls_project_id()) OR rls_platform()));
 
 CREATE POLICY tenant_isolation ON event_subscriptions USING ((EXISTS ( SELECT 1
    FROM event_sources es
-  WHERE ((es.id = event_subscriptions.source_id) AND ((es.project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text))))));
+  WHERE ((es.id = event_subscriptions.source_id) AND ((es.project_id = rls_project_id()) OR rls_platform())))));
 
-CREATE POLICY tenant_isolation ON event_triggers USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON event_triggers USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON job_groups USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON job_groups USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON job_memory USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON job_memory USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON secrets USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON secrets USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON connections USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON connections USING (((project_id = rls_project_id()) OR rls_platform()));
 
 CREATE POLICY tenant_isolation ON job_slo_evaluations USING ((EXISTS ( SELECT 1
    FROM job_slos s
-  WHERE ((s.id = job_slo_evaluations.slo_id) AND ((s.project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text))))));
+  WHERE ((s.id = job_slo_evaluations.slo_id) AND ((s.project_id = rls_project_id()) OR rls_platform())))));
 
-CREATE POLICY tenant_isolation ON job_slos USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON job_slos USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON jobs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON jobs USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON log_drains USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON log_drains USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON notification_channels USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON notification_channels USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON notification_deliveries USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON notification_deliveries USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON record_checkpoints USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON record_checkpoints USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON record_entries USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON record_entries USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON record_heads USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON record_heads USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON record_legal_holds USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON record_legal_holds USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON resource_policies USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON resource_policies USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON run_attempts USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON run_attempts USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON run_slots USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON run_slots USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON trigger_keys USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON trigger_keys USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON runs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON runs USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON tag_policies USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON tag_policies USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON webhook_deliveries USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON webhook_deliveries USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON webhook_subscriptions USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON webhook_subscriptions USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON workflow_policies USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON workflow_policies USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON workflow_runs USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON workflow_runs USING (((project_id = rls_project_id()) OR rls_platform()));
 
 CREATE POLICY tenant_isolation ON workflow_steps USING ((EXISTS ( SELECT 1
    FROM workflows w
-  WHERE ((w.id = workflow_steps.workflow_id) AND ((w.project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)))))) WITH CHECK ((EXISTS ( SELECT 1
+  WHERE ((w.id = workflow_steps.workflow_id) AND ((w.project_id = rls_project_id()) OR rls_platform()))))) WITH CHECK ((EXISTS ( SELECT 1
    FROM workflows w
-  WHERE ((w.id = workflow_steps.workflow_id) AND ((w.project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text))))));
+  WHERE ((w.id = workflow_steps.workflow_id) AND ((w.project_id = rls_project_id()) OR rls_platform())))));
 
 CREATE POLICY tenant_isolation ON workflow_version_steps USING ((EXISTS ( SELECT 1
    FROM workflow_versions wv
-  WHERE ((wv.id = workflow_version_steps.workflow_version_id) AND ((wv.project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text))))));
+  WHERE ((wv.id = workflow_version_steps.workflow_version_id) AND ((wv.project_id = rls_project_id()) OR rls_platform())))));
 
-CREATE POLICY tenant_isolation ON workflow_versions USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON workflow_versions USING (((project_id = rls_project_id()) OR rls_platform()));
 
-CREATE POLICY tenant_isolation ON workflows USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+CREATE POLICY tenant_isolation ON workflows USING (((project_id = rls_project_id()) OR rls_platform()));

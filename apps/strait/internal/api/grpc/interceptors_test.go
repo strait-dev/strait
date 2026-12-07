@@ -161,12 +161,12 @@ func TestStreamLoggingInterceptor_PassesThrough(t *testing.T) {
 func TestUnaryInterceptorChain_OrderAndCount(t *testing.T) {
 	chain := unaryInterceptorChain()
 	assert.Len(t,
-		chain, 3)
+		chain, 4)
 }
 
 // TestStreamInterceptorChain_OrderAndCount verifies the stream chain has the expected interceptors.
 func TestStreamInterceptorChain_OrderAndCount(t *testing.T) {
 	chain := streamInterceptorChain()
 	assert.Len(t,
-		chain, 3)
+		chain, 4)
 }

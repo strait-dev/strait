@@ -111,7 +111,7 @@ func (s *Server) sessionAuth(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
 		s.syncKnownActor(ctx, actor.ID, session.Email, session.Name)
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 

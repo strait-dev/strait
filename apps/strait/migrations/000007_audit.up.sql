@@ -148,8 +148,7 @@ CREATE FUNCTION record_trim(p_project_id uuid, p_through_seq bigint) RETURNS big
 DECLARE
     removed bigint;
 BEGIN
-    IF COALESCE(current_setting('app.current_project_id', true), '') <> ''
-        AND p_project_id IS DISTINCT FROM rls_project_id() THEN
+    IF p_project_id IS DISTINCT FROM rls_project_id() AND NOT rls_platform() THEN
         RAISE EXCEPTION 'record trim: project is outside the transaction scope'
             USING ERRCODE = 'insufficient_privilege';
     END IF;

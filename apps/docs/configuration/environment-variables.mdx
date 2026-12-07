@@ -50,7 +50,7 @@ export STRAIT_ENV="production"
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. `auto` and `validate` refuse a `DATABASE_URL` on a connection pooler port (`6432` or `6543`), because migrations need a direct connection; behind a pooler, use `manual` and run `strait migrate up` against the direct port. Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 18 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
-| `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
+| `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
 
 ## Scheduler
 
@@ -394,6 +394,7 @@ Use these when running connected workers.
 | `DB_BACKGROUND_MAX_CONNS` | `0` | Size of the pool for the scheduler, the event relay, and the delivery workers. `0` takes its share. |
 | `DB_ANALYTICS_MAX_CONNS` | `0` | Size of the pool for analytics reads. `0` takes its share. |
 | `DB_LOCK_MAX_CONNS` | `0` | Sessions for the scheduler's leader locks. `0` takes between 4 and 8 of `DB_MAX_CONNS`. |
+| `DATABASE_PLATFORM_URL` | - | PostgreSQL connection of the dispatch and background pools, as a role with `app.platform_scope = 'on'`. Unset connects to `DATABASE_DIRECT_URL`, or `DATABASE_URL`, and asks for the setting at connect time. Required only when those go through a transaction-mode pooler, or the setting is refused. See [the platform connection](/guides/deployment#platform-connection). |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |
 | `DB_HEALTH_CHECK_PERIOD` | `30s` | PostgreSQL pool health-check period. |
@@ -438,6 +439,7 @@ With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 18 API, 14 dispatc
 - A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
 - Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.
 - Two sessions stay outside the budget in a worker: the event relay's listener and the queue wake-up listener. `DATABASE_PURGE_URL` adds a pool of 2.
+- The dispatch and background pools serve work that spans projects, so they connect with [the platform connection](/guides/deployment#platform-connection). With `DATABASE_DIRECT_URL` set they reach PostgreSQL directly, not through a pooler: size `max_connections` for them.
 - Connections report `strait-api`, `strait-dispatch`, `strait-background`, `strait-analytics`, or `strait-locks` as `application_name` (not with `DB_PGBOUNCER_MODE`), and the `strait_db_pool_*` metrics carry a `pool` label.
 
 ## Related

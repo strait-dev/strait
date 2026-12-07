@@ -16,7 +16,8 @@ import (
 // transaction. Each statement is sent behind the row level security setting in
 // one batch: one round trip, which the server runs as one implicit transaction.
 // The setting therefore covers that statement and nothing else, so no pooled
-// connection ever carries a project to its next user.
+// connection ever carries a project to its next user. The setting follows the
+// scope of the statement's context, which starts as the request's project.
 
 // ErrReadScopeFixed means code asked to change the row level security project
 // under a read scope outside a transaction. There is no session to change, so
@@ -33,8 +34,6 @@ type readOutcome struct {
 
 // ReadScope is what one request's reads share.
 type ReadScope struct {
-	// projectID is "" only in the scope ContextAcrossProjects returns.
-	projectID      string
 	acquireTimeout time.Duration
 	// outcome is what happened to the request's statements. Copies of a scope
 	// share it.
@@ -84,21 +83,18 @@ type readScopeKey struct{}
 // acquireTimeout for a connection. A transaction on the context takes
 // precedence over the scope.
 func ContextWithReadScope(ctx context.Context, projectID string, acquireTimeout time.Duration) (context.Context, *ReadScope) {
-	scope := &ReadScope{projectID: projectID, acquireTimeout: acquireTimeout, outcome: &readOutcome{}}
-	return context.WithValue(ctx, readScopeKey{}, scope), scope
+	scope := &ReadScope{acquireTimeout: acquireTimeout, outcome: &readOutcome{}}
+	return context.WithValue(ProjectScopedContext(ctx, projectID), readScopeKey{}, scope), scope
 }
 
-// ContextAcrossProjects returns ctx with its read scope widened to every
-// project, for a read of one organization that its caller has already been
-// allowed to make. It reports false when ctx has no read scope to widen.
+// ContextAcrossProjects returns ctx with its reads widened to every project, for
+// a read of one organization that its caller has already been allowed to make.
+// It reports false when ctx has no read scope to widen.
 func ContextAcrossProjects(ctx context.Context) (context.Context, bool) {
-	scope, ok := readScopeFromContext(ctx)
-	if !ok {
+	if _, ok := readScopeFromContext(ctx); !ok {
 		return ctx, false
 	}
-	wide := *scope
-	wide.projectID = ""
-	return context.WithValue(ctx, readScopeKey{}, &wide), true
+	return PlatformContext(ctx, PlatformOrganization), true
 }
 
 // ContextReadingFrom returns ctx with the reads of its read scope moved to
@@ -167,7 +163,8 @@ func (s *ReadScope) send(ctx context.Context, pool DBTX, sql string, args []any)
 	}
 
 	batch := &pgx.Batch{}
-	batch.Queue(setProjectContextSQL, s.projectID)
+	setting := settingFor(ctx)
+	batch.Queue(setting.SQL, setting.Arguments...)
 	batch.Queue(sql, args...)
 	statement := &scopedStatement{conn: conn, results: conn.SendBatch(ctx, batch)}
 	if _, err := statement.results.Exec(); err != nil {
@@ -219,9 +216,9 @@ func (s *ReadScope) queryRow(ctx context.Context, pool DBTX, sql string, args []
 	return scopedRow{statement: statement, row: statement.results.QueryRow(), scope: s}
 }
 
-// begin opens a transaction held to the scope's project, for a read that needs
-// one.
-func (s *ReadScope) begin(ctx context.Context, begin func(context.Context) (pgx.Tx, error)) (pgx.Tx, error) {
+// begin opens a transaction held to the context's scope, for a read that needs
+// one. A ScopedPool names the scope itself as it begins.
+func (s *ReadScope) begin(ctx context.Context, pool DBTX, begin func(context.Context) (pgx.Tx, error)) (pgx.Tx, error) {
 	var tx pgx.Tx
 	if err := s.withinAcquireBudget(ctx, func(ctx context.Context) (err error) {
 		tx, err = begin(ctx)
@@ -229,7 +226,11 @@ func (s *ReadScope) begin(ctx context.Context, begin func(context.Context) (pgx.
 	}); err != nil {
 		return nil, s.record(err)
 	}
-	if _, err := tx.Exec(ctx, setProjectContextSQL, s.projectID); err != nil {
+	if _, scoped := pool.(*ScopedPool); scoped {
+		return tx, nil
+	}
+	setting := settingFor(ctx)
+	if _, err := tx.Exec(ctx, setting.SQL, setting.Arguments...); err != nil {
 		rollbackTx(ctx, tx)
 		return nil, s.record(fmt.Errorf("set project context: %w", err))
 	}
@@ -245,6 +246,16 @@ type scopedTx struct {
 
 func (t scopedTx) Commit(ctx context.Context) error {
 	return t.scope.record(t.Tx.Commit(ctx))
+}
+
+// settingFor is the statement that names the scope of ctx. A context that names
+// no project names the empty one, which reaches no tenant row.
+func settingFor(ctx context.Context) pgx.QueuedQuery {
+	if _, platform := PlatformReasonFrom(ctx); platform {
+		return pgx.QueuedQuery{SQL: enterPlatformSQL}
+	}
+	project, _ := ScopedProject(ctx)
+	return pgx.QueuedQuery{SQL: setProjectContextSQL, Arguments: []any{project}}
 }
 
 // scopedRows returns the connection once the rows are read or closed.

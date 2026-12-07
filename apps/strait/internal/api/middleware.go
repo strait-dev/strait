@@ -275,7 +275,7 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 			ctx = context.WithValue(ctx, ctxScopesKey, claims.Scopes)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 			ctx = context.WithValue(ctx, ctxActorIDKey, "sse:"+claims.ProjectID)
-			s.serveWithSentryScope(next, w, r.WithContext(ctx))
+			s.serveAuthenticated(next, w, r.WithContext(ctx))
 			return
 		}
 
@@ -507,7 +507,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		recordAuthDecision(r.Context(), "api_key", "success")
 		recordAuthTokenAge(r.Context(), "api_key", apiKey.CreatedAt)
 
-		touchCtx := context.WithoutCancel(r.Context())
+		touchCtx := store.PlatformContext(context.WithoutCancel(r.Context()), store.PlatformCredential)
 		s.bgPool.Submit(func() {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
@@ -543,7 +543,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:"+apiKey.ID)
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 
@@ -557,8 +557,9 @@ func (s *Server) authNow() time.Time {
 }
 
 func (s *Server) lookupAPIKeyForAuth(ctx context.Context, keyHash string) (*domain.APIKey, error) {
+	// The key names the project, so it is found before there is one.
 	loader := func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
-		return s.store.GetAPIKeyByHash(loadCtx, hash)
+		return s.store.GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
 	}
 	if s.apiKeyCache == nil {
 		return loader(ctx, keyHash)
@@ -683,7 +684,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			})
 		}
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 
@@ -710,7 +711,7 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 	ctx = context.WithValue(ctx, ctxActorTypeKey, string(actor.Kind))
 	ctx = context.WithValue(ctx, ctxScopesKey, actor.Scopes)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
-	s.serveWithSentryScope(next, w, r.WithContext(ctx))
+	s.serveAuthenticated(next, w, r.WithContext(ctx))
 }
 
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
@@ -772,7 +773,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 			}
 		}
 
-		s.serveWithSentryScope(s.recordManagementRequests(next), w, r.WithContext(ctx))
+		s.serveAuthenticated(s.recordManagementRequests(next), w, r.WithContext(ctx))
 	})
 }
 
@@ -1056,18 +1057,11 @@ func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID stri
 	}
 }
 
-// projectContextMiddleware is retained for long-lived SSE routes that
-// cannot safely hold a transaction open for the duration of the stream.
-// For those routes the middleware is effectively a no-op for tenant
-// isolation: the set_config call is transaction-local and is lost the
-// moment its implicit transaction commits, so subsequent queries in the
-// SSE handler run without a project context and fall back to
-// application-level filtering. The main /v1 route group uses
-// rlsTxMiddleware instead, which provides real RLS enforcement.
-//
-// SSE handlers that need database reads should perform their initial fetch
-// inside store.WithTx + set_config and release the transaction before entering
-// the long-running pub/sub loop.
+// projectContextMiddleware serves the long-lived stream routes, which cannot
+// hold a transaction open for the life of a stream. Their statements are held to
+// the caller's project by the scope databaseScope put on the request context,
+// one statement at a time. The setting made here is transaction-local and ends
+// with its own statement; the main /v1 group uses rlsTxMiddleware instead.
 func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 	setter, ok := s.store.(ProjectContextSetter)
 	if !ok {
@@ -1080,7 +1074,7 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 				slog.Warn("failed to set project context for RLS", "project_id", projectID, "error", err)
 			}
 			defer func() {
-				if err := setter.ClearProjectContext(r.Context()); err != nil {
+				if err := setter.SetProjectContext(r.Context(), ""); err != nil {
 					slog.Warn("failed to clear project context for RLS", "error", err)
 				}
 			}()

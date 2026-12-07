@@ -12,6 +12,7 @@ import (
 	"strait/internal/workflow"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	concpool "github.com/sourcegraph/conc/pool"
 )
 
 // databasePools are the connection pools of one process, one per path. A path
@@ -25,6 +26,16 @@ type databasePools struct {
 	// locks is nil when leader locks are taken on the background pool.
 	locks  *pgxpool.Pool
 	opened []openedPool
+
+	// Statements reach the pools through these, which run each one under the
+	// scope its context names (see store.ScopedPool).
+	apiDB        *store.ScopedPool
+	dispatchDB   *store.ScopedPool
+	backgroundDB *store.ScopedPool
+	analyticsDB  *store.ScopedPool
+	// serviceDB is for what every path calls into, such as usage and
+	// backpressure: it runs on the API pool whatever the scope.
+	serviceDB *store.ScopedPool
 }
 
 type openedPool struct {
@@ -61,12 +72,41 @@ func connectDatabasePools(
 	pools.background = byClass[plan.Background]
 	pools.analytics = byClass[plan.Analytics]
 	pools.locks = byClass[plan.Locks]
+	pools.scope(plan)
 
 	if plan.Dispatch == store.PoolShared {
 		slog.Warn("one database pool serves every path; the scheduler can take the connections claims need",
 			"db_max_conns", cfg.DBMaxConns, "split_from", config.DBMinConnsForPoolSplit)
 	}
 	return pools, nil
+}
+
+// scope gives each path its way to the database. A request sends what spans
+// projects to the background pool; the other paths keep it on their own.
+func (p *databasePools) scope(plan store.PoolPlan) {
+	p.apiDB = store.NewScopedPool(p.api, p.background, plan.Background.SpansProjects())
+	p.dispatchDB = store.NewScopedPool(p.dispatch, p.dispatch, plan.Dispatch.SpansProjects())
+	p.backgroundDB = store.NewScopedPool(p.background, p.background, plan.Background.SpansProjects())
+	p.analyticsDB = store.NewScopedPool(p.analytics, p.analytics, plan.Analytics.SpansProjects())
+	p.serviceDB = store.NewScopedPool(p.api, p.api, plan.API.SpansProjects())
+}
+
+// checkScopes refuses to start on a pool whose sessions have the wrong scope.
+func (p *databasePools) checkScopes(ctx context.Context) error {
+	for _, opened := range p.opened {
+		if err := store.CheckPoolScope(ctx, opened.class, opened.pool); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// goPlatform runs a background service on g with a context that spans projects
+// for reason. Request serving never starts from one of these contexts.
+func goPlatform(g *concpool.ContextPool, reason store.PlatformReason, service func(context.Context) error) {
+	g.Go(func(ctx context.Context) error {
+		return service(store.PlatformContext(ctx, reason))
+	})
 }
 
 // Close closes every pool, the last one opened first.
@@ -105,7 +145,9 @@ type dispatchRuntime struct {
 
 // dataPath is how one path of the process reaches the database.
 type dataPath struct {
+	// pool is the path's own pool, for its statistics; statements go through db.
 	pool    *pgxpool.Pool
+	db      *store.ScopedPool
 	queries *store.Queries
 	queue   *queue.PgQueQueue
 }
@@ -124,26 +166,26 @@ func newDataPaths(
 	backpressure *queue.Backpressure,
 	prepare func(*store.Queries) error,
 ) (dataPaths, error) {
-	newPath := func(pool *pgxpool.Pool, queueConfig queue.PgQueConfig) (dataPath, error) {
-		queries := store.NewWithContextRouting(pool)
+	newPath := func(pool *pgxpool.Pool, db *store.ScopedPool, queueConfig queue.PgQueConfig) (dataPath, error) {
+		queries := store.NewWithContextRouting(db)
 		if err := prepare(queries); err != nil {
 			return dataPath{}, err
 		}
-		writer := queue.NewPostgresRunWriter(pool, queue.WithBackpressureController(backpressure))
-		return dataPath{pool: pool, queries: queries, queue: queue.NewPgQueQueue(pool, writer, queueConfig)}, nil
+		writer := queue.NewPostgresRunWriter(db, queue.WithBackpressureController(backpressure))
+		return dataPath{pool: pool, db: db, queries: queries, queue: queue.NewPgQueQueue(db, writer, queueConfig)}, nil
 	}
 
-	dispatch, err := newPath(pools.dispatch, queueConfig)
+	dispatch, err := newPath(pools.dispatch, pools.dispatchDB, queueConfig)
 	if err != nil {
 		return dataPaths{}, err
 	}
 	// Only the dispatch queue claims, so the others tell it about new routes.
 	queueConfig.OnNewRoute = dispatch.queue.ForgetWorkerRoutes
-	api, err := newPath(pools.api, queueConfig)
+	api, err := newPath(pools.api, pools.apiDB, queueConfig)
 	if err != nil {
 		return dataPaths{}, err
 	}
-	background, err := newPath(pools.background, queueConfig)
+	background, err := newPath(pools.background, pools.backgroundDB, queueConfig)
 	if err != nil {
 		return dataPaths{}, err
 	}

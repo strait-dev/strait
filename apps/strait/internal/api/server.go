@@ -53,10 +53,12 @@ var globalAllowPrivateEndpoints atomic.Bool
 
 // APIStore is the subset of store operations needed by the API handlers.
 // Composed of smaller, focused interfaces for each domain.
-// ProjectContextSetter sets the app.current_project_id session variable for RLS policies.
+// ProjectContextSetter changes which rows row level security shows the current
+// transaction: one project's, or, for a caller allowed over several, every
+// project's.
 type ProjectContextSetter interface {
 	SetProjectContext(ctx context.Context, projectID string) error
-	ClearProjectContext(ctx context.Context) error
+	EnterPlatformScope(ctx context.Context) error
 }
 
 //go:generate moq -stub -out mock_apistore_test.go -pkg api . APIStore

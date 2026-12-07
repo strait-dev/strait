@@ -38,6 +38,13 @@ const workerReadyLog = "executor started"
 
 const logTailLines = 200
 
+// What the database says when it refuses a statement: unscopedAccessLog is
+// raised by testutil.TripUnscopedAccess.
+const (
+	unscopedAccessLog = "unscoped tenant access"
+	rowSecurityLog    = "row-level security"
+)
+
 // killWait bounds how long Kill waits for a process to exit after SIGKILL.
 // SIGKILL cannot be caught, so a process still alive after this is stuck in
 // the kernel (such as an uninterruptible disk wait) and the test must fail
@@ -75,6 +82,7 @@ type Process struct {
 	starts   int
 	hits     map[crashpoint.Point]int
 	logTail  []string
+	refused  []string
 	extraEnv map[string]string
 	// selfKilled is set when the current incarnation wrote a crashpoint hit
 	// line, so an exit can be told apart from an unexpected crash.
@@ -131,6 +139,14 @@ func (p *Process) CrashpointHits() map[crashpoint.Point]int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return maps.Clone(p.hits)
+}
+
+// RefusedStatementLogs returns the first log lines that report a statement row
+// level security refused, for having no scope or the wrong one.
+func (p *Process) RefusedStatementLogs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.refused)
 }
 
 // LogTail returns the last log lines of the process, across restarts.
@@ -249,6 +265,9 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 		p.logTail = append(p.logTail, line)
 		if len(p.logTail) > logTailLines {
 			p.logTail = p.logTail[len(p.logTail)-logTailLines:]
+		}
+		if len(p.refused) < logTailLines && (strings.Contains(line, unscopedAccessLog) || strings.Contains(line, rowSecurityLog)) {
+			p.refused = append(p.refused, line)
 		}
 		if name, ok := strings.CutPrefix(line, crashpoint.HitMarker); ok {
 			p.hits[crashpoint.Point(strings.TrimSpace(name))]++

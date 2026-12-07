@@ -39,7 +39,7 @@ CREATE INDEX idx_schedules_project ON schedules (project_id);
 ALTER TABLE schedules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE schedules FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON schedules
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));
 
 -- The triggers arm a schedule in the transaction that changes its definition, whatever writes it.
 -- Arming sets the watermark to now: a time before the change belongs to an older expression, or to

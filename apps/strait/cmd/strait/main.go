@@ -245,11 +245,17 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
-	cacheWarmer, err := store.NewCacheWarmer(pools.api, slog.Default())
+	if err := pools.checkScopes(ctx); err != nil {
+		return err
+	}
+	// Startup reads and the health probes span projects.
+	startupCtx := store.PlatformContext(ctx, store.PlatformMonitoring)
+
+	cacheWarmer, err := store.NewCacheWarmer(pools.serviceDB, slog.Default())
 	if err != nil {
 		return fmt.Errorf("init cache warmer: %w", err)
 	}
-	if err := cacheWarmer.Warm(ctx); err != nil {
+	if err := cacheWarmer.Warm(startupCtx); err != nil {
 		return fmt.Errorf("warm query cache: %w", err)
 	}
 
@@ -263,7 +269,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return err
 	}
-	bp := queue.NewBackpressure(pools.api, queue.BackpressureConfig{
+	bp := queue.NewBackpressure(pools.serviceDB, queue.BackpressureConfig{
 		DefaultMaxTokens:    cfg.BackpressureDefaultMaxTokens,
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,
 		LocalLeaseSize:      cfg.BackpressureLocalLeaseSize,
@@ -276,7 +282,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	// Runs first: the publisher's subscriptions must stop before their client.
 	defer func() { _ = pub.Close() }()
 
-	usageRT, err := newUsageRuntime(cfg, pools.api, rdb)
+	usageRT, err := newUsageRuntime(cfg, pools.serviceDB, rdb)
 	if err != nil {
 		return err
 	}
@@ -301,7 +307,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		g.Go(tuner.Run)
 	}
 	cacheRegistry, cacheBus := startCacheBus(g, pub)
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
 		paths.dispatch.queue.RunTicker(ctx)
 		return nil
 	})
@@ -353,7 +359,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		Limit:    100,
 		Logger:   slog.Default(),
 	})
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
 		processor.Run(ctx)
 		return nil
 	})
@@ -369,7 +375,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
 	healthReg.Register(health.NewAuditProbe(paths.api.queries))
 	healthReg.Register(health.NewAuditDMLGuardProbe(paths.api.queries))
-	logAuditDMLGuardStartup(ctx, paths.api.queries, metrics)
+	logAuditDMLGuardStartup(startupCtx, paths.api.queries, metrics)
 
 	var apiEncryptor api.Encryptor
 	apiEncryptor, err = crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
@@ -379,10 +385,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Startup safety checks prevent silent corruption when required queue
 	// triggers or migrations are missing.
-	if err := scheduler.EnsureQueueTriggersPresent(ctx, pools.api); err != nil {
+	if err := scheduler.EnsureQueueTriggersPresent(startupCtx, pools.api); err != nil {
 		return fmt.Errorf("queue trigger check: %w", err)
 	}
-	if err := paths.api.queries.CheckMigrationState(ctx, nil); err != nil {
+	if err := paths.api.queries.CheckMigrationState(startupCtx, nil); err != nil {
 		return fmt.Errorf("migration state: %w", err)
 	}
 
@@ -391,11 +397,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
 	startLogDrainWorker(g, cfg, paths.background.queries, metrics)
 	startDBWatchdog(g, cfg, pools.background)
-	startQueueHealthSampler(g, pools.background)
+	startQueueHealthSampler(g, pools.backgroundDB)
 	startDBPoolSamplers(g, pools)
 	var chAnalytics api.AnalyticsStore
 	if chClient != nil {
-		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analytics))
+		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor,
 		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
@@ -406,9 +412,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		group:              g,
 		config:             cfg,
 		queries:            paths.api.queries,
-		txPool:             paths.api.pool,
+		txPool:             paths.api.db,
 		dbPool:             paths.api.pool,
-		analyticsPool:      pools.analytics,
+		analyticsDB:        pools.analyticsDB,
 		queue:              paths.api.queue,
 		publisher:          pub,
 		cacheRegistry:      cacheRegistry,
@@ -425,12 +431,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 		usage:              usageRT,
 	})
 	startWorker(workerRuntimeDeps{
-		group:         g,
-		config:        cfg,
-		queries:       paths.background.queries,
-		txPool:        paths.background.pool,
-		dbPool:        paths.background.pool,
-		analyticsPool: pools.analytics,
+		group:       g,
+		config:      cfg,
+		queries:     paths.background.queries,
+		txPool:      paths.background.db,
+		db:          paths.background.db,
+		analyticsDB: pools.analyticsDB,
 		dispatch: dispatchRuntime{
 			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
 		},
@@ -536,3 +542,7 @@ func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivile
 	slog.Info("record_entries is append-only for the database role", "status", "enforced")
 	recordStatus("enforced")
 }
+
+// usageWork is the platform reason of the usage loops, named here because
+// usage.go is not a wiring file and does not import the store.
+var usageWork = store.PlatformScheduler

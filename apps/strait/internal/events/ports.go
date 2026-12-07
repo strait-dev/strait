@@ -14,8 +14,8 @@ type Store interface {
 	// InTx runs fn in a transaction, or in a savepoint when the Store is already
 	// inside one.
 	InTx(ctx context.Context, fn func(tx Store) error) error
-	// ClearProjectContext lets the transaction see every project's rows.
-	ClearProjectContext(ctx context.Context) error
+	// EnterPlatformScope lets the transaction see every project's rows.
+	EnterPlatformScope(ctx context.Context) error
 
 	AcquireOutboxFence(ctx context.Context, system store.SystemScope) (int64, error)
 	HoldOutboxFence(ctx context.Context, system store.SystemScope, fence int64) (bool, error)

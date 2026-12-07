@@ -83,6 +83,12 @@ func requireOrgScopedRead(ctx context.Context, orgID string) error {
 	return nil
 }
 
+// organizationReadContext is for the cost reads that add up every project of one
+// organization. Call it only after requireOrgScopedRead has passed.
+func organizationReadContext(ctx context.Context) context.Context {
+	return store.PlatformContext(ctx, store.PlatformOrganization)
+}
+
 const maxUsageDateRange = 370 * 24 * time.Hour
 
 func parseDateRangeTyped(fromStr, toStr string) (time.Time, time.Time, error) {
@@ -128,7 +134,7 @@ func (s *Server) handleGetUsageHistory(ctx context.Context, input *GetUsageHisto
 	if err != nil {
 		return nil, err
 	}
-	history, histErr := s.costService.GetCostHistory(ctx, orgID, from, to)
+	history, histErr := s.costService.GetCostHistory(organizationReadContext(ctx), orgID, from, to)
 	if histErr != nil {
 		slog.Error("failed to get usage history", "error", histErr)
 		return nil, huma.Error500InternalServerError("failed to get usage history")
@@ -158,7 +164,7 @@ func (s *Server) handleGetProjectCosts(ctx context.Context, input *GetProjectCos
 	if err != nil {
 		return nil, err
 	}
-	costs, cErr := s.costService.GetProjectCosts(ctx, orgID, from, to)
+	costs, cErr := s.costService.GetProjectCosts(organizationReadContext(ctx), orgID, from, to)
 	if cErr != nil {
 		slog.Error("failed to get project costs", "error", cErr)
 		return nil, huma.Error500InternalServerError("failed to get project costs")
@@ -207,7 +213,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 
 	switch format {
 	case "csv":
-		csvData, csvErr := s.costService.ExportCostCSV(ctx, orgID, from, to)
+		csvData, csvErr := s.costService.ExportCostCSV(organizationReadContext(ctx), orgID, from, to)
 		if csvErr != nil {
 			if errors.Is(csvErr, usage.ErrUsageExportTooLarge) {
 				return nil, huma.Error413RequestEntityTooLarge(csvErr.Error())
@@ -249,7 +255,7 @@ func (s *Server) handleGetAnomalyAlerts(ctx context.Context, input *GetAnomalyAl
 	if err := requireOrgScopedRead(ctx, orgID); err != nil {
 		return nil, err
 	}
-	alerts, aErr := s.anomalyService.DetectAnomalies(ctx, orgID)
+	alerts, aErr := s.anomalyService.DetectAnomalies(organizationReadContext(ctx), orgID)
 	if aErr != nil {
 		slog.Error("failed to detect anomalies", "error", aErr)
 		return nil, huma.Error500InternalServerError("failed to detect anomalies")

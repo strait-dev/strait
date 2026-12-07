@@ -71,7 +71,7 @@ func (s *Server) startAuditAsyncDrain() {
 	}
 	ch := make(chan *domain.AuditEvent, bufSize)
 	done := make(chan struct{})
-	drainCtx, drainCancel := context.WithCancel(context.Background())
+	drainCtx, drainCancel := context.WithCancel(auditWriterContext())
 	s.auditAsyncMu.Lock()
 	if s.drainCancel != nil {
 		s.drainCancel()
@@ -277,9 +277,15 @@ func (s *Server) drainContext() context.Context {
 	ctx := s.drainCtx
 	s.auditAsyncMu.RUnlock()
 	if ctx == nil {
-		return context.Background()
+		return auditWriterContext()
 	}
 	return ctx
+}
+
+// auditWriterContext is what the Record writer starts from: no request, and the
+// events of any project.
+func auditWriterContext() context.Context {
+	return store.PlatformContext(context.Background(), store.PlatformAudit)
 }
 
 // AuditDrainerQueueDepth returns the current number of buffered audit
@@ -485,7 +491,7 @@ func (s *Server) enqueueAuditEventAsync(
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
 				metric.WithAttributes(attribute.String("reason", "backpressure_degraded")))
 		}
-		syncCtx, syncCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		syncCtx, syncCancel := context.WithTimeout(auditWriterContext(), 5*time.Second)
 		syncErr := record.Append(syncCtx, s.store, ev)
 		syncCancel()
 		outcome := "success"

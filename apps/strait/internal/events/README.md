@@ -242,9 +242,10 @@ entries in the `seq` ranges that `record.appended` events name.
   the transaction that moves the run, so the insert skips a subscription that already has a
   delivery of the same type from that transaction. Those carry no event id. A job's own callback
   URL is not a subscription: the executor writes it, with no event id either.
-- Run statements and capture triggers also write for sessions with no project context, so the
-  `event_outbox` insert policy allows a session that never set one. Reads stay scoped. A run
-  statement inserts without `RETURNING` or a conflict target, which that policy requires.
+- Run statements and capture triggers write the outbox in the transaction that made the change,
+  under that transaction's scope: a session with neither a project nor the platform scope cannot
+  insert. The relay and the exporter work in platform-scope transactions, since a pass covers
+  many projects.
 - Alerts are on `strait_events_outbox_oldest_unpublished_seconds` (over 60) and
   `strait_events_outbox_failed` (over 0). Every node reports them, leader or not.
 

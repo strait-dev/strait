@@ -279,7 +279,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 		forward []domain.AuditEvent
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		if err := holdFence(ctx, tx, fence); err != nil {
@@ -533,7 +533,7 @@ func (r *Relay) monitor(ctx context.Context) {
 func (r *Relay) checkBacklog(ctx context.Context) {
 	var backlog store.OutboxBacklog
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		var err error

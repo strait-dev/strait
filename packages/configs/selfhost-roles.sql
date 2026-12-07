@@ -27,7 +27,7 @@ SELECT strait_grant_app_role('strait_app');
 SELECT record_grant_purge_role('strait_purge');
 SELECT strait_setup_dashboard_role('strait_dashboard');
 
--- The server's background work reads across projects without naming one, and a
--- session that never set a project sees no rows. A transaction that names a
--- project is still held to it by row level security.
-ALTER ROLE strait_app SET app.current_project_id = '';
+-- A session of the server reaches no tenant row until it names a project or asks
+-- for the platform scope, so the role carries neither. Removes the default that
+-- earlier versions of this script set.
+ALTER ROLE strait_app RESET app.current_project_id;

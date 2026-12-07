@@ -46,14 +46,21 @@ func TestGrantedAppRole(t *testing.T) {
 	}
 	owner("CREATE ROLE " + role + " LOGIN PASSWORD 'probe' NOSUPERUSER NOBYPASSRLS")
 	owner("SELECT strait_grant_app_role($1)", role)
-	owner("ALTER ROLE " + role + " SET app.current_project_id = ''")
 
 	dsn := *ownerURL
 	dsn.User = url.UserPassword(role, "probe")
 	pool, err := pgxpool.New(ctx, dsn.String())
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	q := store.New(pool)
+	// The same role, on connections that ask for the platform scope as the
+	// server's platform pool does.
+	platformConfig, err := pgxpool.ParseConfig(dsn.String())
+	require.NoError(t, err)
+	platformConfig.ConnConfig.RuntimeParams["app.platform_scope"] = "on"
+	platformPool, err := pgxpool.NewWithConfig(ctx, platformConfig)
+	require.NoError(t, err)
+	t.Cleanup(platformPool.Close)
+	q := store.New(platformPool)
 	system := store.NewSystemScope("test")
 
 	exec := func(t *testing.T, query string, args ...any) {
@@ -210,9 +217,16 @@ func TestGrantedAppRole(t *testing.T) {
 		assert.True(t, restricted)
 	})
 
-	// The role's empty project setting is for work that names no project. Naming
-	// one must still hold the transaction to it, for reads and for writes.
-	t.Run("a transaction that names a project is held to it", func(t *testing.T) {
+	t.Run("DB-025 the platform scope comes from the connection, not the role", func(t *testing.T) {
+		require.NoError(t, store.CheckPoolScope(ctx, store.PoolAPI, pool))
+		require.NoError(t, store.CheckPoolScope(ctx, store.PoolDispatch, platformPool))
+		require.ErrorIs(t, store.CheckPoolScope(ctx, store.PoolDispatch, pool), store.ErrPlatformScope)
+		require.ErrorIs(t, store.CheckPoolScope(ctx, store.PoolAPI, platformPool), store.ErrPlatformScope)
+	})
+
+	// Naming a project holds a transaction to it, for reads and for writes, on a
+	// platform connection too.
+	t.Run("DB-025 a transaction that names a project is held to it", func(t *testing.T) {
 		ownerQ := store.New(ownerPool)
 		mine, other := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
 		for _, id := range []string{mine, other} {
@@ -228,7 +242,7 @@ func TestGrantedAppRole(t *testing.T) {
 			return ids
 		}
 
-		tx, err := pool.Begin(ctx)
+		tx, err := platformPool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback(ctx) }()
 		require.NoError(t, store.New(tx).SetProjectContext(ctx, mine))
@@ -250,8 +264,8 @@ func TestGrantedAppRole(t *testing.T) {
 		assert.Equal(t, "42501", pgErr.Code, pgErr.Message)
 		require.NoError(t, tx.Rollback(ctx))
 
-		assert.ElementsMatch(t, []string{mine, other}, projects(t, pool, "jobs"),
-			"a session that names no project reads every project")
+		assert.ElementsMatch(t, []string{mine, other}, projects(t, platformPool, "jobs"), "the platform scope")
+		assert.Empty(t, projects(t, pool, "jobs"), "a session with no scope reads nothing")
 	})
 
 	t.Run("the dashboard has a schema of its own", func(t *testing.T) {

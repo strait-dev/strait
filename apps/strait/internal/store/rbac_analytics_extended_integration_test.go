@@ -219,7 +219,7 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 
 }
 
-// SetProjectContext / ClearProjectContext.
+// SetProjectContext / EnterPlatformScope.
 
 func TestStore_SetProjectContext_HappyPath(t *testing.T) {
 	ctx := context.Background()
@@ -230,7 +230,7 @@ func TestStore_SetProjectContext_HappyPath(t *testing.T) {
 
 }
 
-func TestStore_ClearProjectContext_HappyPath(t *testing.T) {
+func TestStore_EnterPlatformScope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -238,15 +238,15 @@ func TestStore_ClearProjectContext_HappyPath(t *testing.T) {
 		testutil.ID("project-ctx-clear-"+
 			newID()),
 	))
-	require.NoError(t, q.ClearProjectContext(ctx))
+	require.NoError(t, q.EnterPlatformScope(ctx))
 
 }
 
-func TestStore_ClearProjectContext_WithoutSet(t *testing.T) {
+func TestStore_EnterPlatformScope_WithoutSet(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
-	require.NoError(t, q.ClearProjectContext(ctx))
+	require.NoError(t, q.EnterPlatformScope(ctx))
 
 	// Clearing without setting should not error.
 

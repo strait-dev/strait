@@ -917,7 +917,7 @@ func (s *apiKeyListContextStore) SetProjectContext(_ context.Context, projectID 
 	return nil
 }
 
-func (s *apiKeyListContextStore) ClearProjectContext(context.Context) error {
+func (s *apiKeyListContextStore) EnterPlatformScope(context.Context) error {
 	s.clearCalls++
 	return nil
 }
@@ -947,17 +947,10 @@ func TestOrgScopedKey_ListClearsAndRestoresProjectRLSContext(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Equal(t, 2, wrappedStore.
-		clearCalls,
-	)
-	require.False(t, len(wrappedStore.
-		setProjects,
-	) != 2 ||
-		wrappedStore.setProjects[0] !=
-			"proj-anchor" ||
-		wrappedStore.
-			setProjects[1] != "proj-anchor",
-	)
+	// The list widens the request transaction once, narrows it back, and the
+	// request ends by naming no project, never by widening.
+	require.Equal(t, 1, wrappedStore.clearCalls)
+	require.Equal(t, []string{"proj-anchor", "proj-anchor", ""}, wrappedStore.setProjects)
 }
 
 func TestOrgScopedKey_RevokeWorks(t *testing.T) {

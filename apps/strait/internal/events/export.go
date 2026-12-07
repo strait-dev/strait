@@ -133,7 +133,7 @@ func (r *Relay) readExportBatch(ctx context.Context, fence int64) (exportBatch, 
 	var batch exportBatch
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		batch = exportBatch{timelines: make(map[string]*runTimeline)}
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		if err := holdFence(ctx, tx, fence); err != nil {
@@ -261,7 +261,7 @@ func (r *Relay) exportTimelines(ctx context.Context, fence int64, batch exportBa
 		var page []store.OutboxRunEvent
 		if len(runIDs) > 0 {
 			err := r.cfg.Store.InTx(ctx, func(tx Store) error {
-				if err := tx.ClearProjectContext(ctx); err != nil {
+				if err := tx.EnterPlatformScope(ctx); err != nil {
 					return err
 				}
 				if err := holdFence(ctx, tx, fence); err != nil {
@@ -334,7 +334,7 @@ func (r *Relay) markExported(ctx context.Context, fence int64, ids []string, ref
 		return nil
 	}
 	return r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		if err := holdFence(ctx, tx, fence); err != nil {

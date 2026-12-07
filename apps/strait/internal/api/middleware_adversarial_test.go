@@ -33,13 +33,16 @@ type mockProjectContextSetter struct {
 	setCalls int
 }
 
-func (m *mockProjectContextSetter) SetProjectContext(_ context.Context, _ string) error {
+func (m *mockProjectContextSetter) SetProjectContext(_ context.Context, projectID string) error {
+	if projectID == "" {
+		return m.clearErr
+	}
 	m.setCalls++
 	return m.setErr
 }
 
-func (m *mockProjectContextSetter) ClearProjectContext(_ context.Context) error {
-	return m.clearErr
+func (m *mockProjectContextSetter) EnterPlatformScope(_ context.Context) error {
+	return nil
 }
 
 func TestProjectContextMiddleware_NoProjectID(t *testing.T) {
@@ -129,7 +132,7 @@ func TestProjectContextMiddleware_ClearError(t *testing.T) {
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
-	// Should not panic even when ClearProjectContext returns an error.
+	// Should not panic even when naming no project afterwards returns an error.
 	handler.ServeHTTP(w, r)
 	require.True(
 		t, called)

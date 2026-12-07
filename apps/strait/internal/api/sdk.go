@@ -246,7 +246,8 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		// (single indexed lookup) so this stays cheap on hot SDK paths like
 		// heartbeat. Read-only post-mortem fetches must use the regular API
 		// key plane, not the run-token plane.
-		current, statusErr := s.getRunTokenState(r.Context(), subject)
+		// The token names a run, not a project: the run says which project it is.
+		current, statusErr := s.getRunTokenState(store.PlatformContext(r.Context(), store.PlatformCredential), subject)
 		projectID := current.ProjectID
 		if statusErr != nil {
 			if errors.Is(statusErr, store.ErrRunNotFound) {
@@ -276,7 +277,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 			return
 		}
 		if claims.AssignmentID != "" {
-			if err := s.verifyRunTokenAssignment(r.Context(), subject, projectID, claims.AssignmentID); err != nil {
+			if err := s.verifyRunTokenAssignment(store.ProjectScopedContext(r.Context(), projectID), subject, projectID, claims.AssignmentID); err != nil {
 				recordAuthDecision(r.Context(), "jwt", "failure")
 				s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "assignment_mismatch", issuerPresent)
 				respondError(w, r, http.StatusUnauthorized, err.Error())
@@ -300,7 +301,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "run_token")
 		ctx = context.WithValue(ctx, ctxActorIDKey, "run:"+subject)
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 
