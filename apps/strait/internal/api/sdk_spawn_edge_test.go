@@ -29,7 +29,7 @@ func TestHandleSDKSpawn_AwaitCompletion_TransitionsParent(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
+			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
 		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
 			if from == domain.RunStateRunning && to == domain.RunStateWaiting {
@@ -126,7 +126,7 @@ func TestHandleSDKSpawn_NoAwait_DoesNotTransitionParent(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
+			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
 		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			statusUpdated.Store(true)
@@ -160,7 +160,7 @@ func TestHandleSDKSpawn_AwaitCompletion_ParentNotExecuting(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateWaiting}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
+			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
 		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			assert.Fail(t,
@@ -425,7 +425,7 @@ func TestHandleSDKSpawn_CrossProject_ValidKey(t *testing.T) {
 				projectID,
 			)
 
-			return &domain.Job{ID: "job-target", ProjectID: projectID, Slug: "child"}, nil
+			return &domain.Job{Enabled: true, ID: "job-target", ProjectID: projectID, Slug: "child"}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -468,7 +468,7 @@ func TestHandleSDKSpawn_CrossProject_TargetKeyUsesAuthCache(t *testing.T) {
 			}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-target", ProjectID: projectID, Slug: "child"}, nil
+			return &domain.Job{Enabled: true, ID: "job-target", ProjectID: projectID, Slug: "child"}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -496,7 +496,7 @@ func TestHandleSDKSpawn_SameProject_NoKeyNeeded(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", ProjectID: projectID, Slug: "child"}, nil
+			return &domain.Job{Enabled: true, ID: "job-1", ProjectID: projectID, Slug: "child"}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }

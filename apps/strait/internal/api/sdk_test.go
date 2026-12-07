@@ -773,7 +773,7 @@ func TestHandleSDKSpawn_Success(t *testing.T) {
 				slug != "child-job",
 			)
 
-			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: slug}, nil
+			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: slug}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -849,7 +849,7 @@ func TestHandleSDKSpawn_EnqueueError(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobBySlugFunc: func(_ context.Context, projectID, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-123", ProjectID: projectID}, nil
+			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1279,7 +1279,7 @@ func TestHandleSDKContinue_Success(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", ProjectID: "proj-1"}, nil
+			return &domain.Job{Enabled: true, ID: "job-1", ProjectID: "proj-1"}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1329,7 +1329,7 @@ func TestHandleSDKContinue_InheritsPayload(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", ProjectID: "proj-1"}, nil
+			return &domain.Job{Enabled: true, ID: "job-1", ProjectID: "proj-1"}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1429,7 +1429,7 @@ func TestHandleSDKContinue_EnqueueError(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", ProjectID: "proj-1"}, nil
+			return &domain.Job{Enabled: true, ID: "job-1", ProjectID: "proj-1"}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
