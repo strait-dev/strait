@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestDecodePgQueReadyEvent pins DB-028: the ready event carries the run id, and
+// a payload that cannot be read is refused whole.
 func TestDecodePgQueReadyEvent(t *testing.T) {
 	t.Parallel()
 
@@ -87,8 +89,9 @@ func TestDecodePgQueReadyEvent(t *testing.T) {
 	}
 }
 
-// A dequeue decodes every event of a batch, so the payloads the engine writes
-// must decode without allocating.
+// TestDecodePgQueReadyEventAllocatesNothing pins DB-028 for the hot path: a
+// dequeue decodes every event of a batch, so the payloads the engine writes must
+// decode without allocating.
 func TestDecodePgQueReadyEventAllocatesNothing(t *testing.T) {
 	payload := marshalPgQueReadyEventText(pgQueReadyEvent{
 		RunID:      "0192f0c1-7a2b-7c3d-8e4f-123456789abc",
@@ -103,8 +106,8 @@ func TestDecodePgQueReadyEventAllocatesNothing(t *testing.T) {
 	}))
 }
 
-// FuzzDecodePgQueReadyEventRoundTrip holds the decoder to the encoder: every
-// event it writes reads back as it was, byte for byte.
+// FuzzDecodePgQueReadyEventRoundTrip pins DB-028: every event the encoder writes
+// reads back as it was, byte for byte.
 func FuzzDecodePgQueReadyEventRoundTrip(f *testing.F) {
 	f.Add("run-1", "http", int64(1), 0)
 	f.Add("run-\"\\\n☃", "worker:p:<queue>&:e", int64(math.MinInt64), -3)
@@ -117,7 +120,7 @@ func FuzzDecodePgQueReadyEventRoundTrip(f *testing.F) {
 	})
 }
 
-// FuzzDecodePgQueReadyEventAgreesWithJSON holds the decoder to JSON: whatever it
+// FuzzDecodePgQueReadyEventAgreesWithJSON pins DB-028: whatever the decoder
 // accepts is valid JSON with the same four values.
 func FuzzDecodePgQueReadyEventAgreesWithJSON(f *testing.F) {
 	f.Add(`{"run_id":"run-1","route_key":"http","generation":1,"priority":0}`)

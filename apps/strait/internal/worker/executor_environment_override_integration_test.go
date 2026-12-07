@@ -17,8 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A dispatch reads one environment variable. Another one that cannot be opened
-// must not stop the run, and the override itself still must.
+// TestExecutorDispatchOpensOnlyTheEndpointOverride pins PROJ-062: a dispatch
+// reads one environment variable. Another one that cannot be opened must not stop
+// the run, and the override itself still must.
 func TestExecutorDispatchOpensOnlyTheEndpointOverride(t *testing.T) {
 	ctx := context.Background()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "worker-endpoint-override")

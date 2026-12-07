@@ -421,6 +421,8 @@ func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure(t *testing
 	require.Nil(t, resolved)
 }
 
+// TestLookupResolvedEnvironmentVariable pins PROJ-062: the nearest environment
+// wins, and only the value asked for is opened.
 func TestLookupResolvedEnvironmentVariable(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

@@ -32,8 +32,9 @@ func pgQueReturnedRows(t *testing.T, ctx context.Context, query, queueName strin
 	return got
 }
 
-// nack_many is Strait's addition to the vendored PgQue SQL. Each event it is
-// given must end where pgque.nack would put it.
+// TestPgQueNackManyMatchesNack pins RUNS-185: nack_many is Strait's addition to
+// the vendored PgQue SQL, and each event it is given must end where pgque.nack
+// would put it, so a run held back by a limit stays deliverable.
 func TestPgQueNackManyMatchesNack(t *testing.T) {
 	ctx := context.Background()
 	queueName, consumer := "nack_many_"+newID(), "nack-many"
@@ -111,9 +112,9 @@ func TestPgQueNackManyMatchesNack(t *testing.T) {
 	}, pgQueReturnedRows(t, ctx, deadRows, queueName))
 }
 
-// A batch held back by a concurrency limit is returned whole, in a number of
-// round trips that does not grow with the batch, and is claimed once a slot is
-// free.
+// TestPgQueDequeueReturnsLimitBoundBatchTogether pins RUNS-185 and RUNS-187: a
+// batch held back by a concurrency limit is returned whole, in a number of round
+// trips that does not grow with the batch, and is claimed once a slot is free.
 func TestPgQueDequeueReturnsLimitBoundBatchTogether(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
