@@ -409,6 +409,9 @@ func (s *Server) handleSyncOrgMembers(ctx context.Context, input *SyncOrgMembers
 	if err != nil {
 		return nil, err
 	}
+	if err := requireCallerProjectInOrg(ctx, org); err != nil {
+		return nil, err
+	}
 	removed, err := s.projectService().SyncMembers(ctx, org, members)
 	if err != nil {
 		return nil, projectAPIError(err, "sync the members of")

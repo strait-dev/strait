@@ -64,7 +64,9 @@ A removal is also kept in `org_former_members`, in the same transaction, and a c
 refuses anyone found in either table. The subject of the token is matched against the member's
 user id. Removals made before Strait learned of a member are not known.
 
-All three routes require the internal secret, and replaying any of them is harmless:
+All three routes require the internal secret, and replaying any of them is harmless. A request
+that also names a project acts for it: `X-Project-Id` of another organization gets `404`. The
+dashboard names none.
 
 - `PUT /v1/organizations/{orgID}/members/{userID}` adds a member or changes their role.
 - `DELETE /v1/organizations/{orgID}/members/{userID}` removes one, with every project role and

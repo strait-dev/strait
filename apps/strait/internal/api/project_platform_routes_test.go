@@ -49,17 +49,25 @@ func TestSecurityPlatformRoutesStayInCallerOrganization(t *testing.T) {
 				*changes++
 				return nil
 			},
+			SyncOrgMembersFunc: func(context.Context, store.OrgScope, []domain.OrgMember) ([]string, error) {
+				*changes++
+				return nil, nil
+			},
 		}
 	}
 
 	routes := []struct {
-		method, path string
-		success      int
+		method, path, body string
+		success            int
 	}{
-		{http.MethodPut, "/v1/projects/" + projA + "/suspension", http.StatusOK},
-		{http.MethodDelete, "/v1/projects/" + projA + "/suspension", http.StatusOK},
-		{http.MethodPut, "/v1/organizations/" + orgA + "/members/user-1", http.StatusNoContent},
-		{http.MethodDelete, "/v1/organizations/" + orgA + "/members/user-1", http.StatusNoContent},
+		{method: http.MethodPut, path: "/v1/projects/" + projA + "/suspension", success: http.StatusOK},
+		{method: http.MethodDelete, path: "/v1/projects/" + projA + "/suspension", success: http.StatusOK},
+		{method: http.MethodPut, path: "/v1/organizations/" + orgA + "/members/user-1", success: http.StatusNoContent},
+		{method: http.MethodDelete, path: "/v1/organizations/" + orgA + "/members/user-1", success: http.StatusNoContent},
+		{
+			method: http.MethodPut, path: "/v1/organizations/" + orgA + "/members",
+			body: `{"members":[{"user_id":"user-1","role":"owner"}]}`, success: http.StatusOK,
+		},
 	}
 
 	for _, route := range routes {
@@ -68,7 +76,7 @@ func TestSecurityPlatformRoutesStayInCallerOrganization(t *testing.T) {
 			changes := 0
 			w := httptest.NewRecorder()
 			newTestServer(t, newStore(&changes), &mockQueue{}, nil).
-				ServeHTTP(w, authedProjectRequest(route.method, route.path, "", callerProject))
+				ServeHTTP(w, authedProjectRequest(route.method, route.path, route.body, callerProject))
 			return w, changes
 		}
 

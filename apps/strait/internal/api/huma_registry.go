@@ -44,8 +44,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sync-org-members", Method: http.MethodPut, Path: "/v1/organizations/{orgID}/members",
-		Summary: "Sync organization members", Description: "Makes the organization's members exactly the given list: adds, changes roles, and removes everyone else with their project roles and policies. Used to backfill and to repair drift. Requires the internal secret.",
-		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 422, 500},
+		Summary: "Sync organization members", Description: "Makes the organization's members exactly the given list: adds, changes roles, and removes everyone else with their project roles and policies. Used to backfill and to repair drift. Requires the internal secret. A request that names a project of another organization in X-Project-Id gets 404.",
+		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 422, 500},
 	}, s.handleSyncOrgMembers)
 
 	RegisterTypedOp(api, OpMeta{

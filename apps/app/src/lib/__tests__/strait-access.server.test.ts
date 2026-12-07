@@ -49,6 +49,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("membership calls", () => {
+  it("name no project, which the Strait API would check against the organization", async () => {
+    const { syncOrganizationMembers, removeOrganizationMember } = await import(
+      "@/lib/strait-access.server"
+    );
+
+    await syncOrganizationMembers(
+      poolOf([{ userId: "user-a", role: "owner" }]),
+      "org-1"
+    );
+    await removeOrganizationMember("org-1", "user-b");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(Object.keys(init.headers)).not.toContain("X-Project-Id");
+    }
+  });
+});
+
 describe("session cookie", () => {
   it("ACC-062 is HttpOnly, Secure, and SameSite=Lax on an https origin", {
     timeout: 15_000,
