@@ -550,6 +550,7 @@ func TestLoad_Int32AndInt64Overrides(t *testing.T) {
 func TestLoad_BoolOverrides(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("DB_PGBOUNCER_MODE", "true")
+	t.Setenv("DATABASE_DIRECT_URL", "postgres://direct.example/test?sslmode=require")
 	t.Setenv("DB_PGBOUNCER_PREPARED_STATEMENTS", "true")
 	t.Setenv("DB_TRACE_STATEMENTS", "true")
 	t.Setenv("WEBHOOK_REQUIRE_TLS", "true")
