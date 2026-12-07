@@ -188,10 +188,10 @@ Four places hold load tests, each with its own harness:
 - `test/loadtest` `TestP0*` (`-tags "loadtest,integration"`): the engine baseline. The
   real `strait` binary runs in `all` mode against test containers and measures trigger to
   start (LOAD-009, DUR-008), the smoke load (LOAD-002), the throughput ceiling (LOAD-001),
-  timer wake (LOAD-010), and queue rates (LOAD-025). `LOADTEST_TIER=quick` (default) takes a
-  few minutes; `LOADTEST_TIER=full` is the recorded baseline. LOAD-001 fails when the ceiling
-  per vCPU falls below a floor (`LOADTEST_BASELINE_RUNS_PER_VCPU` overrides it). Run it from
-  `apps/strait`:
+  timer wake (LOAD-010), queue rates (LOAD-025), and that heartbeats stay HOT updates
+  (LOAD-030). `LOADTEST_TIER=quick` (default) takes a few minutes; `LOADTEST_TIER=full` is the
+  recorded baseline. LOAD-001 fails when the ceiling per vCPU falls below a floor
+  (`LOADTEST_BASELINE_RUNS_PER_VCPU` overrides it). Run it from `apps/strait`:
 
   ```bash
   LOADTEST_TIER=quick STRAIT_TEST_FRESH_CONTAINER=1 \

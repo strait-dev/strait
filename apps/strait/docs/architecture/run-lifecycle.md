@@ -63,7 +63,7 @@ A run is one row in `runs`, and `runs.state` is its state.
 | Table | Holds |
 |---|---|
 | `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. |
-| `run_attempts` | One row per attempt: the claim generation that opened it, its heartbeat and lease, and its outcome. |
+| `run_attempts` | One row per attempt: the claim generation that opened it, its last heartbeat, the length of its lease, and its outcome. |
 | `run_slots` | One row per `running` run. Concurrency limits count these rows. |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
 
@@ -104,6 +104,12 @@ requeues the attempt. Leaving `running` for `queued`, `waiting`, or `paused` rai
 generation, so a run that is paused, waiting, or claimed again is out of reach of the earlier
 holder: its writes match no row and change nothing. The reaper's write names the generation too, and also requires
 that no heartbeat arrived since it judged the run stale.
+
+A claim stores how long its lease is, not when it ends: the lease is over once the last heartbeat
+is older than that. A heartbeat writes the attempt's heartbeat time and nothing else, and no index
+covers that column, so Postgres can keep the new row version on the same page and write no index
+entry (a HOT update). A slot has no lease: it is freed when its run leaves `running`, which for a
+lost holder is the reaper's move.
 
 The code behind an endpoint or a worker is a claim holder too. Its run token carries the attempt
 and the generation, the API refuses a token the run has moved past with `409`, and the statement

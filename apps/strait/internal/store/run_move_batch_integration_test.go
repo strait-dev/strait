@@ -301,7 +301,7 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 			               - CASE WHEN $2::boolean THEN ARRAY[]::text[] ELSE ARRAY['finished_at'] END FROM runs r WHERE r.id = $1::uuid),
 			'started', (SELECT r.started_at IS NOT NULL FROM runs r WHERE r.id = $1::uuid),
 			'finished', (SELECT r.finished_at IS NOT NULL FROM runs r WHERE r.id = $1::uuid),
-			'attempts', (SELECT jsonb_agg(jsonb_build_object('n', a.attempt_number, 'outcome', a.outcome, 'error', a.error, 'leased', a.lease_expires_at IS NOT NULL) ORDER BY a.attempt_number)
+			'attempts', (SELECT jsonb_agg(jsonb_build_object('n', a.attempt_number, 'outcome', a.outcome, 'error', a.error, 'leased', a.lease_duration IS NOT NULL) ORDER BY a.attempt_number)
 			             FROM run_attempts a WHERE a.run_id = $1::uuid),
 			'slots', (SELECT count(*) FROM run_slots s WHERE s.run_id = $1::uuid),
 			'events', (SELECT jsonb_agg(e.data - 'next_retry_at' ORDER BY e.data->>'to') FROM run_events e WHERE e.run_id = $1::uuid),

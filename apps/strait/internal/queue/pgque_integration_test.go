@@ -923,7 +923,7 @@ func TestPgQue_ClaimMovesTheRunToRunning(t *testing.T) {
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
 	var leased bool
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `
-		SELECT lease_expires_at > now() FROM run_attempts WHERE run_id = $1`, run.ID).Scan(&leased))
+		SELECT heartbeat_at + lease_duration > now() FROM run_attempts WHERE run_id = $1`, run.ID).Scan(&leased))
 	require.True(t, leased)
 
 	got, err := st.GetRun(ctx, run.ID)

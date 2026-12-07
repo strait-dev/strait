@@ -107,7 +107,7 @@ func intAgeAttempt(t *testing.T, ctx context.Context, runID string, heartbeat ti
 		UPDATE run_attempts
 		SET started_at = $2::timestamptz - interval '5 minutes',
 		    heartbeat_at = $2::timestamptz,
-		    lease_expires_at = $2::timestamptz
+		    lease_duration = interval '0'
 		WHERE run_id = $1::uuid AND outcome IS NULL`, runID, heartbeat)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, tag.RowsAffected())
