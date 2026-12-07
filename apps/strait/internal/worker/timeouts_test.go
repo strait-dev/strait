@@ -1,0 +1,169 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	orcstore "strait/internal/store"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// deadlineExecutorStore records the writes the run timeout makes beside the
+// state moves.
+type deadlineExecutorStore struct {
+	*mockExecutorStore
+	canceledUnder []string
+	late          []json.RawMessage
+}
+
+func (s *deadlineExecutorStore) CancelRunDescendants(_ context.Context, parentID string, _ time.Time, _ string) (int64, error) {
+	s.canceledUnder = append(s.canceledUnder, parentID)
+	return 1, nil
+}
+
+func (s *deadlineExecutorStore) RecordLateRunResult(_ context.Context, _ orcstore.ProjectScope, _ string, _ int, late json.RawMessage) (bool, error) {
+	s.late = append(s.late, late)
+	return true, nil
+}
+
+func newDeadlineExecutor(t *testing.T, store *deadlineExecutorStore, client *http.Client) *Executor {
+	t.Helper()
+	exec := newTargetExecutor(t, store.mockExecutorStore, client)
+	exec.store = store
+	return exec
+}
+
+func TestRunTimeoutDuringACall(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-127 the call is canceled and the run ends timed_out with attempts left", func(t *testing.T) {
+		t.Parallel()
+		canceled := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-time.After(10 * time.Second):
+			}
+		}))
+		t.Cleanup(server.Close)
+		job := testJob(server.URL, 3, 30)
+		store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{
+			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
+		}}
+		exec := newDeadlineExecutor(t, store, server.Client())
+		run := testRun(1)
+		deadline := time.Now().Add(300 * time.Millisecond)
+		run.DeadlineAt = &deadline
+
+		exec.execute(context.Background(), run)
+
+		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateTimedOut)
+		for _, update := range store.statusUpdates() {
+			assert.NotEqual(t, domain.RunStateQueued, update.to, "no retry past the run timeout")
+		}
+		assert.Equal(t, []string{run.ID}, store.canceledUnder, "RUNS-233 the children are canceled with it")
+		select {
+		case <-canceled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the endpoint never saw the call canceled")
+		}
+	})
+
+	t.Run("RUNS-132 an attempt timeout inside the run timeout still retries", func(t *testing.T) {
+		t.Parallel()
+		store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{}}
+		exec := newDeadlineExecutor(t, store, nil)
+		job := testJob("http://localhost", 3, 30)
+		run := testRun(1)
+		deadline := time.Now().Add(time.Hour)
+		run.DeadlineAt = &deadline
+
+		exec.handleTimeout(context.Background(), run, job, defaultExecutionPolicy(job).forRun(run), nil)
+
+		requireStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
+		assert.Empty(t, store.canceledUnder)
+	})
+}
+
+func TestAttemptContextStaysInsideTheRunTimeout(t *testing.T) {
+	t.Parallel()
+	sooner := time.Now().Add(5 * time.Second)
+
+	for name, tc := range map[string]struct {
+		deadline *time.Time
+		want     time.Duration
+	}{
+		"no run timeout leaves the attempt timeout":         {want: time.Minute},
+		"a nearer run timeout ends the call first":          {deadline: &sooner, want: 5 * time.Second},
+		"a run timeout far away leaves the attempt timeout": {deadline: new(time.Now().Add(time.Hour)), want: time.Minute},
+	} {
+		t.Run("RUNS-127 "+name, func(t *testing.T) {
+			t.Parallel()
+			run := testRun(1)
+			run.DeadlineAt = tc.deadline
+
+			ctx, cancel := attemptContext(context.Background(), run, time.Minute)
+			defer cancel()
+
+			got, ok := ctx.Deadline()
+			require.True(t, ok)
+			assert.WithinDuration(t, time.Now().Add(tc.want), got, 2*time.Second)
+		})
+	}
+}
+
+func TestLateResults(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []domain.RunStateName{domain.RunStateCanceled, domain.RunStateTimedOut} {
+		t.Run("WRK-087 a worker result for a "+string(state)+" run is recorded and ignored", func(t *testing.T) {
+			t.Parallel()
+			run := testRun(1)
+			run.Status = state
+			store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{
+				getRunFn: func(context.Context, string) (*domain.JobRun, error) { return run, nil },
+				getJobFn: func(context.Context, string) (*domain.Job, error) { return workerModeJob(3), nil },
+			}}
+			exec := newDeadlineExecutor(t, store, nil)
+
+			status, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workerResultStatusSuccess, "", json.RawMessage(`{"ok":true}`))
+
+			require.NoError(t, err)
+			assert.Equal(t, domain.WorkerTaskStatusCompleted, status, "the worker task closes")
+			assert.Empty(t, store.statusUpdates(), "the run does not change")
+			require.Len(t, store.late, 1)
+			assert.JSONEq(t, `{"status":"completed","result":{"ok":true}}`, string(store.late[0]))
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		writeErr error
+		kept     int
+	}{
+		"RUNS-127 an answer the run refuses is kept as a late result": {writeErr: orcstore.ErrRunConflict, kept: 1},
+		"a write that failed for another reason is not a late result": {writeErr: errors.New("connection reset")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{
+				updateRunStatusFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+					return tc.writeErr
+				},
+			}}
+			exec := newDeadlineExecutor(t, store, nil)
+			exec.terminalRetryTimeout = -1
+
+			assert.False(t, exec.handleSuccess(context.Background(), testRun(1), testJob("http://localhost", 3, 30), json.RawMessage(`{}`)))
+			assert.Len(t, store.late, tc.kept)
+		})
+	}
+}

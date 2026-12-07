@@ -489,6 +489,8 @@ CREATE TABLE runs (
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
     expires_at timestamp with time zone,
+    -- End of the run timeout, which spans retries and waits. NULL means the run has none.
+    deadline_at timestamp with time zone,
     next_retry_at timestamp with time zone,
     visible_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -540,6 +542,10 @@ CREATE INDEX idx_runs_retry_due ON runs (next_retry_at)
 -- tenant-index: queue-scan
 CREATE INDEX idx_runs_expires ON runs (expires_at)
     WHERE expires_at IS NOT NULL AND state IN ('scheduled', 'queued');
+
+-- tenant-index: queue-scan
+CREATE INDEX idx_runs_deadline ON runs (deadline_at)
+    WHERE deadline_at IS NOT NULL AND state IN ('queued', 'running', 'waiting', 'paused');
 
 -- tenant-index: definition-lookup
 CREATE INDEX idx_runs_idempotency ON runs (definition_id, idempotency_key)

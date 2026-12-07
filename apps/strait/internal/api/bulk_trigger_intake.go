@@ -43,6 +43,9 @@ func (s *Server) validateBulkTriggerItem(job *domain.Job, item BulkTriggerItem, 
 	if item.MaxAttempts < 0 || item.MaxAttempts > maxRunAttempts {
 		return huma.Error400BadRequest(fmt.Sprintf("max_attempts for item %d must be between 1 and %d", itemIdx, maxRunAttempts))
 	}
+	if item.RunTimeoutSecs < 0 || item.RunTimeoutSecs > maxRunTimeoutSecs {
+		return huma.Error400BadRequest(fmt.Sprintf("run_timeout_secs for item %d must be between 0 and %d", itemIdx, maxRunTimeoutSecs))
+	}
 	if len(item.Tags) > 0 {
 		if err := validateTags(item.Tags); err != nil {
 			return huma.Error400BadRequest(fmt.Sprintf("invalid tags for item %d: %v", itemIdx, err))

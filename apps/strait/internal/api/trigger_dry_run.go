@@ -33,8 +33,10 @@ type DryRunJobInfo struct {
 	Queue         string               `json:"queue,omitempty"`
 	TimeoutSecs   int                  `json:"timeout_secs"`
 	MaxAttempts   int                  `json:"max_attempts"`
-	Version       int                  `json:"version"`
-	VersionID     string               `json:"version_id,omitempty"`
+	// RunTimeoutSecs is zero when the run would have no run timeout.
+	RunTimeoutSecs int    `json:"run_timeout_secs,omitempty"`
+	Version        int    `json:"version"`
+	VersionID      string `json:"version_id,omitempty"`
 }
 
 func (s *Server) handleTriggerDryRun(ctx context.Context, jobID string, req TriggerRequest) (*TriggerJobOutput, error) {
@@ -193,7 +195,9 @@ func dryRunJobInfo(job *domain.Job, req TriggerRequest) *DryRunJobInfo {
 		Queue:         job.Queue,
 		TimeoutSecs:   job.TimeoutSecs,
 		MaxAttempts:   cmp.Or(req.MaxAttempts, job.MaxAttempts),
-		Version:       job.Version,
-		VersionID:     job.VersionID,
+
+		RunTimeoutSecs: cmp.Or(req.RunTimeoutSecs, job.RunTimeoutSecs),
+		Version:        job.Version,
+		VersionID:      job.VersionID,
 	}
 }

@@ -48,8 +48,10 @@ func (e *Executor) httpCall(
 	if err != nil {
 		return nil, dispatch.Options{}, err
 	}
-	expiresAt := time.Now().Add(time.Duration(job.TimeoutSecs)*time.Second + runTokenGrace)
-	if run.ExpiresAt != nil {
+	// A retry can start after the start deadline, which then no longer bounds the token.
+	now := time.Now()
+	expiresAt := now.Add(time.Duration(job.TimeoutSecs)*time.Second + runTokenGrace)
+	if run.ExpiresAt != nil && run.ExpiresAt.After(now) {
 		expiresAt = *run.ExpiresAt
 	}
 

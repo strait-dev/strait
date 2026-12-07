@@ -617,6 +617,7 @@ moved AS (
 	UPDATE runs r SET
 		state = c.target,
 		scheduled_at = $2::timestamptz,
+		deadline_at = GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)),
 		payload = COALESCE($3::jsonb, r.payload),
 		ready_generation = r.ready_generation + (c.target = 'queued' AND r.state <> 'queued')::int,
 		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END,

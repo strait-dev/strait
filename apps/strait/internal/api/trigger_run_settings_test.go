@@ -59,3 +59,46 @@ func TestTriggerRunMaxAttempts(t *testing.T) {
 		assert.Nil(t, run)
 	})
 }
+
+func TestTriggerRunTimeout(t *testing.T) {
+	t.Parallel()
+	job := domain.Job{ProjectID: "proj-1", Enabled: true, MaxAttempts: 3, TimeoutSecs: 30, RunTimeoutSecs: 600}
+
+	trigger := func(t *testing.T, body string) (int, *domain.JobRun) {
+		t.Helper()
+		var enqueued *domain.JobRun
+		srv := newRunSettingsTestServer(t, job, func(run *domain.JobRun) { enqueued = run })
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body, "proj-1"))
+		return w.Code, enqueued
+	}
+
+	for name, tc := range map[string]struct {
+		body string
+		want int
+	}{
+		"zero keeps the job's": {body: `{"run_timeout_secs":0}`, want: 0},
+		"one second":           {body: `{"run_timeout_secs":1}`, want: 1},
+		"the largest allowed":  {body: `{"run_timeout_secs":2592000}`, want: 2592000},
+	} {
+		t.Run("RUNS-132 "+name, func(t *testing.T) {
+			t.Parallel()
+			code, run := trigger(t, tc.body)
+			require.Equal(t, http.StatusCreated, code)
+			require.NotNil(t, run)
+			assert.Equal(t, tc.want, run.RunTimeoutSecsOverride)
+		})
+	}
+
+	for name, body := range map[string]string{
+		"above the largest": `{"run_timeout_secs":2592001}`,
+		"negative":          `{"run_timeout_secs":-1}`,
+	} {
+		t.Run("RUNS-132 "+name+" is refused and no run is made", func(t *testing.T) {
+			t.Parallel()
+			code, run := trigger(t, body)
+			assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, code)
+			assert.Nil(t, run)
+		})
+	}
+}

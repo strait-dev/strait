@@ -16,8 +16,8 @@ this file covers who makes each move.
 | `paused` | open | Held by an operator. |
 | `completed` | final | The work succeeded. |
 | `failed` | final, failure | The work failed and the run was not dead-lettered. |
-| `timed_out` | final, failure | The run stopped waiting because its event did not arrive in time. |
-| `expired` | final | The run was not claimed before its time to live ran out. |
+| `timed_out` | final, failure | The run timeout passed, or an awaited event did not arrive in time. |
+| `expired` | final | The run did not start before its start deadline. |
 | `canceled` | final | A caller canceled the run. |
 | `dead_letter` | final, failure | No further attempt will be made. The run can be replayed. |
 
@@ -82,15 +82,36 @@ that no heartbeat arrived since it judged the run stale.
 | `running` to `queued` | A retry, a snooze (the call could not be made yet), a restart, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, or `spawn` with `await_completion`. |
 | `waiting` to `queued` | The event arriving, or the last child run ending. |
-| `waiting` to `timed_out` | The reaper, when the event does not arrive in time. |
+| `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. |
+| `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. |
-| `scheduled` or `queued` to `expired` | The reaper. |
+| `scheduled` or `queued` to `expired` | The reaper, for a run that has not started. |
 | any open state to `canceled` | A cancel call. |
 
 A `paused` run is unfinished: it keeps its idempotency key, a cancel of its job's runs cancels
 it, and its job cannot be deleted.
 
 SDK `complete` and `fail` on a `waiting` run answer `409`: the run has to be running again first.
+
+## Timeouts
+
+| Timeout | Set by | Counts | When it passes |
+|---|---|---|---|
+| Attempt timeout | The job's `timeout_secs`, or the endpoint override. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
+| Run timeout | The job's `run_timeout_secs`, or the trigger's. Zero means none; the most is 30 days. | The whole run, retries and waits included, from the time it is due. Stored as `runs.deadline_at`; a reschedule moves it. | The run ends `timed_out`, with no further attempt. |
+| Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only. | The run ends `expired`. |
+
+A run has started once a claim of it got as far as a call. A run handed back to the queue before
+any call (a snooze, or no worker free) has not, and its attempt row ends `canceled`. A retry, a
+resume, or a wake of a started run is limited by the run timeout alone.
+
+The claim passes over a run past either deadline, so one that the reaper has not reached yet
+starts no call. The executor bounds each call by what is left of the run timeout. A run that ends
+`timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
+`400`. A job chained on the failure is not a descendant.
+
+An answer that arrives for a `canceled` or `timed_out` run changes nothing. It is kept in
+`run_attempts.late_result`, and the timeline gets a `late_result` event.
 
 ## Failure reasons
 

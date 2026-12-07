@@ -74,6 +74,8 @@ eligible AS (
 	JOIN jobs j ON j.id = r.definition_id
 	WHERE j.enabled AND NOT j.paused
 	  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())
+	  AND (r.deadline_at IS NULL OR r.deadline_at > now())
+	  AND (r.expires_at IS NULL OR r.expires_at > now() OR NOT ` + store.RunNeverStarted("r") + `)
 	  AND r.execution_mode = $4::text
 	  AND ($5::text = '' OR r.project_id = NULLIF($5::text, '')::uuid)
 	  AND ($4::text <> 'worker' OR EXISTS (

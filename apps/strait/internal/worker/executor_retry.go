@@ -47,6 +47,8 @@ func (e *Executor) requeueRunForRetry(
 			"job_id", run.JobID,
 			"error", err,
 		)
+		errMsg, _ := fields["error"].(string)
+		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateFailed), Error: errMsg})
 		return false
 	}
 	crashpoint.Hit(crashpoint.WorkerAfterRetrySchedule)

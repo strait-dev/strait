@@ -92,6 +92,7 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 			"job_id", run.JobID,
 			"error", updateErr,
 		)
+		e.recordLateResult(ctx, run, updateErr, lateResult{Status: string(domain.RunStateFailed), Error: errMsg})
 		return false
 	}
 	e.recordTerminalRunCost(ctx, job, run)

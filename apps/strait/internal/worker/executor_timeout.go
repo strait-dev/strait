@@ -15,6 +15,11 @@ const executionTimedOutError = "execution timed out"
 func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, execTrace *domain.ExecutionTrace) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleTimeout")
 	defer span.End()
+	if run.PastDeadline(time.Now()) {
+		e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
+		e.handleRunTimeout(ctx, run, job, execTrace)
+		return
+	}
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run timed out", run, job, map[string]any{
 		"timeout_secs": policy.timeoutSecs,
 		"max_attempts": policy.maxAttempts,

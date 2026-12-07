@@ -14,6 +14,10 @@ var (
 	// should retry by looking up the existing run via GetRunByIdempotencyKey.
 	ErrIdempotencyConflict = errors.New("idempotency key conflict")
 
+	// ErrParentDeadlinePassed is returned when a run tries to spawn a child after its own run
+	// timeout has passed.
+	ErrParentDeadlinePassed = errors.New("invalid trigger: the parent run is past its run timeout deadline")
+
 	// ErrCronFireAlreadyRun is returned when a workflow run for a schedule's fire
 	// time already exists (idx_workflow_runs_cron_fire_key).
 	ErrCronFireAlreadyRun = errors.New("schedule fire already has a workflow run")

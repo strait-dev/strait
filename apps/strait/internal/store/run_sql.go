@@ -82,18 +82,20 @@ run_slot_release AS (
 )`
 
 // A run that leaves running ends its open attempt, except into waiting or paused, which suspend
-// the attempt: the same attempt continues when the run runs again.
+// the attempt: the same attempt continues when the run runs again. A run handed back to the queue
+// on the same attempt made no call, so that attempt ends canceled and does not count as a start.
 const runAttemptCloseEffect = `
 run_attempt_close AS (
 	UPDATE run_attempts a SET
 		lease_expires_at = NULL,
-		outcome = o.outcome,
+		outcome = CASE WHEN o.requeued AND a.attempt_number = o.attempt THEN 'canceled' ELSE o.outcome END,
 		finished_at = CASE WHEN o.outcome IS NOT NULL THEN clock_timestamp() END,
 		duration_ms = CASE WHEN o.outcome IS NOT NULL
 		                   THEN (extract(epoch FROM clock_timestamp() - a.started_at) * 1000)::bigint END,
 		error = CASE WHEN o.outcome IN ('failed', 'timed_out') THEN o.error END
 	FROM (
-		SELECT m.id, m.error,
+		SELECT m.id, m.error, m.attempt,
+		       m.state = 'queued' AND m.from_state = 'running' AS requeued,
 		       CASE
 		           WHEN m.state = 'completed' THEN 'succeeded'
 		           WHEN m.state = 'timed_out' THEN 'timed_out'
@@ -164,6 +166,13 @@ func RunHeartbeatColumn(r string) string {
 		".id AND hb.attempt_number = " + r + ".attempt)"
 }
 
+// RunNeverStarted is the condition that runs alias r has not started yet: it is on its first
+// attempt, and no claim of it got as far as a call.
+func RunNeverStarted(r string) string {
+	return "(" + r + ".attempt = 1 AND NOT EXISTS (SELECT 1 FROM run_attempts ra WHERE ra.run_id = " + r +
+		".id AND ra.outcome IS DISTINCT FROM 'canceled'))"
+}
+
 // RunColumns is the select list over runs alias r that dbscan.ScanRun reads. heartbeat is the
 // expression for the heartbeat column, usually RunHeartbeatColumn(r).
 func RunColumns(r, heartbeat string) string {
@@ -174,6 +183,7 @@ func RunColumns(r, heartbeat string) string {
 		"job_version", "created_at", "workflow_step_run_id", "execution_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", "tags", "version_id", "created_by", "batch_id",
 		"concurrency_key", "execution_mode", "is_rollback", "replayed_run_id", "max_attempts",
+		"deadline_at",
 	}
 	for i, column := range columns {
 		if column == "" {
@@ -249,10 +259,11 @@ const runInsertColumns = `id, project_id, environment_id, definition_id, version
 	execution_mode, payload, result, error, metadata, tags, debug_mode, execution_trace,
 	parent_run_id, root_run_id, workflow_step_run_id, replayed_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
-	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at`
+	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
 
-// The environment and the attempt limit come from the job when the run is created. A job of
-// another project matches no row.
+// The environment, the attempt limit and the run timeout come from the job when the run is
+// created. The run timeout counts from the time the run is due. A job of another project matches
+// no row.
 const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, $4::text, $5::int,
 	$6::text, $7::text, $8::int, COALESCE(NULLIF($9::int, 0), j.max_attempts, 1), $10::text,
 	$11::int, $12::text, $13::text, $14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
@@ -261,7 +272,8 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, $4::tex
 	$22::uuid, $23::uuid, $24::uuid, $25::int, $26::text, $27::text, $28::uuid, $29::boolean,
 	$30::text, $31::timestamptz,
 	CASE WHEN $6::text = 'queued' THEN now() END,
-	$32::timestamptz, $33::timestamptz, $34::timestamptz, $35::timestamptz`
+	$32::timestamptz, $33::timestamptz, $34::timestamptz, $35::timestamptz,
+	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($37::int, 0), j.run_timeout_secs), 0))`
 
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
@@ -272,6 +284,15 @@ const runInsertIdempotencyGuard = `
 		WHERE d.definition_id = j.id AND d.idempotency_key = $30::text
 		  AND d.state IN ` + runUnfinishedStates + `
 	  )`
+
+// A run its parent spawns is part of the parent's work, so it cannot start after the parent's
+// run timeout. A job chained on the parent's outcome is not.
+const runInsertParentDeadlineGuard = `
+	  AND NOT EXISTS (SELECT 1 FROM runs p WHERE p.id = $21::uuid AND p.deadline_at <= now())`
+
+func isSpawnedChild(run *domain.JobRun) bool {
+	return run.ParentRunID != "" && run.TriggeredBy == domain.TriggerSpawn
+}
 
 // runProjectLock reads the project of a run about to start work, holding its row until commit.
 // FOR KEY SHARE conflicts with the FOR UPDATE of DeleteProject and with nothing a running project
@@ -286,8 +307,9 @@ func runProjectLock(project string) string {
 const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at IS NOT NULL)"
 
 // RunInsert is the statement that creates one run and returns its created_at. It returns no row
-// when the job does not exist in the run's project, when the project is deleted, or when another
-// unfinished run of the job holds the idempotency key.
+// when the job does not exist in the run's project, when the project is deleted, when another
+// unfinished run of the job holds the idempotency key, or when the run is spawned by a parent
+// whose run timeout has passed.
 type RunInsert struct {
 	SQL  string
 	Args []any
@@ -336,6 +358,9 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if run.IdempotencyKey != "" {
 		where += runInsertIdempotencyGuard
 	}
+	if isSpawnedChild(run) {
+		where += runInsertParentDeadlineGuard
+	}
 	query := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
 		"\n\tFROM jobs j\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
 		runInsertEffects() + "\nSELECT m.created_at FROM moved m"
@@ -379,17 +404,29 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			run.ExpiresAt,
 			run.NextRetryAt,
 			run.HeartbeatAt,
+			run.RunTimeoutSecsOverride,
 		},
 	}, nil
 }
 
 // InsertRun runs a prepared insert on db and sets run.CreatedAt. It returns
-// domain.ErrIdempotencyConflict when an unfinished run of the job holds the key, and
+// domain.ErrIdempotencyConflict when an unfinished run of the job holds the key,
+// domain.ErrParentDeadlinePassed when a spawned child's parent is past its run timeout, and
 // ErrJobNotFound when the job is not in the run's project or the project is deleted.
 func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInsert) error {
 	err := db.QueryRow(ctx, insert.SQL, insert.Args...).Scan(&run.CreatedAt)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
+	}
+	if isSpawnedChild(run) {
+		var late bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND deadline_at <= now())`,
+			run.ParentRunID, run.ProjectID).Scan(&late); err != nil {
+			return fmt.Errorf("look up parent of run: %w", err)
+		}
+		if late {
+			return domain.ErrParentDeadlinePassed
+		}
 	}
 	if run.IdempotencyKey == "" {
 		return ErrJobNotFound

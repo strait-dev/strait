@@ -48,6 +48,8 @@ func newBulkTriggerRun(ctx context.Context, request bulkTriggerRunRequest) *doma
 		ConcurrencyKey: request.item.ConcurrencyKey,
 
 		MaxAttemptsOverride: request.item.MaxAttempts,
+
+		RunTimeoutSecsOverride: request.item.RunTimeoutSecs,
 	}
 	run.Metadata = applyDefaultRunMetadata(run.Metadata, request.job.DefaultRunMetadata)
 	return run

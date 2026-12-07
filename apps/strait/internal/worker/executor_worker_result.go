@@ -55,6 +55,9 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 		errorMessage: errorMessage,
 		output:       output,
 	}
+	if run.Status == domain.RunStateCanceled || run.Status == domain.RunStateTimedOut {
+		return e.keepLateWorkerResult(ctx, run, runResult), nil
+	}
 	taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, runResult)
 	if !transitioned {
 		if !runResult.succeeded() {
@@ -64,6 +67,17 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 	}
 
 	return taskStatus, nil
+}
+
+// keepLateWorkerResult records a worker's answer for a run that was canceled or
+// timed out, and returns the status that closes the worker task.
+func (e *Executor) keepLateWorkerResult(ctx context.Context, run *domain.JobRun, result workerRunResult) domain.WorkerTaskStatus {
+	if result.succeeded() {
+		e.storeLateResult(ctx, run, lateResult{Status: string(domain.RunStateCompleted), Result: result.output})
+		return domain.WorkerTaskStatusCompleted
+	}
+	e.storeLateResult(ctx, run, lateResult{Status: string(domain.RunStateFailed), Error: result.failureMessage()})
+	return domain.WorkerTaskStatusFailed
 }
 
 func (e *Executor) applyWorkerRunResult(

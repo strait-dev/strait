@@ -453,20 +453,25 @@ type JobRun struct {
 	// MaxAttempts is the attempt budget stored on the run when it was created.
 	MaxAttempts int `json:"max_attempts,omitempty"`
 	// MaxAttemptsOverride sets MaxAttempts on a new run in place of the job's value.
-	MaxAttemptsOverride   int             `json:"max_attempts_override,omitempty"`
-	TimeoutSecsOverride   int             `json:"timeout_secs_override,omitempty"`
-	RetryBackoff          string          `json:"retry_backoff,omitempty"`
-	RetryInitialDelaySecs int             `json:"retry_initial_delay_secs,omitempty"`
-	RetryMaxDelaySecs     int             `json:"retry_max_delay_secs,omitempty"`
-	ExecutionTrace        *ExecutionTrace `json:"execution_trace,omitempty"`
-	DebugMode             bool            `json:"debug_mode"`
-	ContinuationOf        string          `json:"continuation_of,omitempty"`
-	LineageDepth          int             `json:"lineage_depth"`
-	CreatedBy             string          `json:"created_by,omitempty"`
-	BatchID               string          `json:"batch_id,omitempty"`
-	ConcurrencyKey        string          `json:"concurrency_key,omitempty"`
-	ExecutionMode         ExecutionMode   `json:"execution_mode,omitempty"`
-	QueueName             string          `json:"queue_name,omitempty"`
+	MaxAttemptsOverride int `json:"max_attempts_override,omitempty"`
+	// DeadlineAt is the end of the run timeout, which spans retries and waits. A run past it
+	// ends timed_out. Nil means the run has none.
+	DeadlineAt *time.Time `json:"deadline_at,omitempty"`
+	// RunTimeoutSecsOverride sets the run timeout of a new run in place of the job's value.
+	RunTimeoutSecsOverride int             `json:"run_timeout_secs_override,omitempty"`
+	TimeoutSecsOverride    int             `json:"timeout_secs_override,omitempty"`
+	RetryBackoff           string          `json:"retry_backoff,omitempty"`
+	RetryInitialDelaySecs  int             `json:"retry_initial_delay_secs,omitempty"`
+	RetryMaxDelaySecs      int             `json:"retry_max_delay_secs,omitempty"`
+	ExecutionTrace         *ExecutionTrace `json:"execution_trace,omitempty"`
+	DebugMode              bool            `json:"debug_mode"`
+	ContinuationOf         string          `json:"continuation_of,omitempty"`
+	LineageDepth           int             `json:"lineage_depth"`
+	CreatedBy              string          `json:"created_by,omitempty"`
+	BatchID                string          `json:"batch_id,omitempty"`
+	ConcurrencyKey         string          `json:"concurrency_key,omitempty"`
+	ExecutionMode          ExecutionMode   `json:"execution_mode,omitempty"`
+	QueueName              string          `json:"queue_name,omitempty"`
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
 	// ReplayedRunID is set on a dead-letter run after it has been successfully
@@ -488,6 +493,11 @@ func (r *JobRun) AttemptBudget(jobMaxAttempts int) int {
 		return r.MaxAttempts
 	}
 	return max(jobMaxAttempts, 1)
+}
+
+// PastDeadline reports whether the run timeout has passed at now.
+func (r *JobRun) PastDeadline(now time.Time) bool {
+	return r != nil && r.DeadlineAt != nil && !now.Before(*r.DeadlineAt)
 }
 
 type BatchOperation struct {

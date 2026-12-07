@@ -91,6 +91,8 @@ func (s *Server) newImmediateTriggerRun(
 		Metadata:       metadata,
 
 		MaxAttemptsOverride: req.MaxAttempts,
+
+		RunTimeoutSecsOverride: req.RunTimeoutSecs,
 	}
 	run.Metadata = applyDefaultRunMetadata(run.Metadata, job.DefaultRunMetadata)
 	run.ConcurrencyKey = req.ConcurrencyKey

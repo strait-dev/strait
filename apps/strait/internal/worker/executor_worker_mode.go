@@ -48,7 +48,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	defer e.heartbeat.Deregister(run.ID)
 
 	timeout := time.Duration(policy.timeoutSecs) * time.Second
-	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	execCtx, cancel := attemptContext(ctx, run, timeout)
 	defer cancel()
 
 	result, err := e.callWorker(execCtx, run, job)

@@ -495,15 +495,28 @@ func (q *Queries) ListDueRuns(ctx context.Context) ([]domain.JobRun, error) {
 	return q.queryRuns(ctx, "list due runs", query)
 }
 
-// ListExpiredRuns lists runs that were not started before their deadline.
+// ListExpiredRuns lists runs that were not started before their start deadline. A run that has
+// made an attempt is past it: only its run timeout limits the waits that follow.
 func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListExpiredRuns")
 	defer span.End()
 
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.state IN ('scheduled', 'queued') AND r.expires_at <= now()
+		  AND ` + RunNeverStarted("r") + `
 		ORDER BY r.expires_at LIMIT 1000`
 	return q.queryRuns(ctx, "list expired runs", query)
+}
+
+// ListRunsPastDeadline lists the runs whose run timeout has passed, oldest deadline first.
+func (q *Queries) ListRunsPastDeadline(ctx context.Context) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsPastDeadline")
+	defer span.End()
+
+	query := `SELECT ` + runSelectColumns() + `
+		FROM runs r WHERE r.state IN ('queued', 'running', 'waiting', 'paused') AND r.deadline_at <= now()
+		ORDER BY r.deadline_at LIMIT 1000`
+	return q.queryRuns(ctx, "list runs past deadline", query)
 }
 
 // ListChildRuns lists the children of a run, oldest first.

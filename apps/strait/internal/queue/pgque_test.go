@@ -3921,8 +3921,8 @@ func (r *pgQueClaimedRunRows) Next() bool {
 }
 
 func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
-	if len(dest) != 36 {
-		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 36", len(dest))
+	if len(dest) != 38 {
+		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 38", len(dest))
 	}
 	run := r.values[r.idx-1]
 	now := time.Now()
@@ -3962,10 +3962,12 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 		func() error { return assignStringPtrDest(dest[32], stringPtr(string(domain.ExecutionModeHTTP))) },
 		func() error { return assignBoolDest(dest[33], false) },
 		func() error { return assignStringPtrDest(dest[34], nil) },
+		func() error { return assignIntDest(dest[35], run.MaxAttempts) },
+		func() error { return assignTimePtrDest(dest[36], run.DeadlineAt) },
 		func() error {
-			generation, ok := dest[35].(*int64)
+			generation, ok := dest[37].(*int64)
 			if !ok {
-				return fmt.Errorf("destination %T is not *int64", dest[35])
+				return fmt.Errorf("destination %T is not *int64", dest[37])
 			}
 			*generation = max(run.ClaimGeneration, 1)
 			return nil

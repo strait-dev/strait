@@ -33,10 +33,20 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 | `paused` | The run is paused by an operator. |
 | `completed` | The work finished successfully. |
 | `failed` | The run failed without being dead-lettered, for example because your code called the SDK `fail` endpoint. |
-| `timed_out` | The event the run waited for did not arrive in time. |
-| `expired` | The run was not picked up before its TTL. |
+| `timed_out` | The run timeout passed, or an awaited event did not arrive in time. |
+| `expired` | The run did not start before its start deadline. |
 | `canceled` | The run was canceled before completion. |
 | `dead_letter` | No further attempt will be made. The run can be inspected and replayed. |
+
+### Timeouts
+
+| Timeout | Field | What it limits |
+|---|---|---|
+| Attempt timeout | `timeout_secs` on the job | One call to your endpoint or worker. A timed-out attempt is retried like any other failure. |
+| Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
+| Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start. The run ends `expired`. Defaults to the attempt timeout plus 60 seconds. |
+
+When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored.
 
 ### Failure Reasons
 

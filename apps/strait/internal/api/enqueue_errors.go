@@ -1,14 +1,21 @@
 package api
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
 
+	"strait/internal/domain"
 	"strait/internal/queue"
+
+	"github.com/danielgtaylor/huma/v2"
 )
 
 func enqueueAPIError(err error) error {
+	if errors.Is(err, domain.ErrParentDeadlinePassed) {
+		return huma.Error400BadRequest(domain.ErrParentDeadlinePassed.Error())
+	}
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr
 	}

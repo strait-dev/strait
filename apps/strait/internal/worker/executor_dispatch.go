@@ -88,7 +88,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	defer e.heartbeat.Deregister(run.ID)
 
 	attemptTimeout := e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats)
-	execCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	execCtx, cancel := attemptContext(ctx, run, attemptTimeout)
 	defer cancel()
 
 	crashpoint.Hit(crashpoint.WorkerBeforeDispatch)
@@ -180,7 +180,7 @@ type fallbackAttempt struct {
 
 // tryFallbackDispatch calls the fallback endpoint after a transient failure of
 // the primary. ctx is the run's context, not the one the primary call spent: the
-// fallback gets a full attempt timeout of its own.
+// fallback gets a full attempt timeout of its own, still inside the run timeout.
 func (e *Executor) tryFallbackDispatch(
 	ctx context.Context,
 	job *domain.Job,
@@ -188,10 +188,10 @@ func (e *Executor) tryFallbackDispatch(
 	primaryErr error,
 	timeout time.Duration,
 ) fallbackAttempt {
-	if job.FallbackEndpointURL == "" || !fallbackWorthTrying(primaryErr) || ctx.Err() != nil {
+	if job.FallbackEndpointURL == "" || !fallbackWorthTrying(primaryErr) || ctx.Err() != nil || run.PastDeadline(time.Now()) {
 		return fallbackAttempt{}
 	}
-	fallbackCtx, cancel := context.WithTimeout(ctx, timeout)
+	fallbackCtx, cancel := attemptContext(ctx, run, timeout)
 	defer cancel()
 
 	// The fallback sends the same auth and durable-resume headers as the primary,

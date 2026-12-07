@@ -27,10 +27,15 @@ type TriggerRequest struct {
 	// MaxAttempts is the attempt budget of this run, in place of the job's. Like
 	// DebugMode, a debounced or batched trigger does not carry it.
 	MaxAttempts int `json:"max_attempts,omitempty" validate:"omitempty,min=1,max=100"`
+	// RunTimeoutSecs bounds this whole run, retries and waits included, in place
+	// of the job's run timeout. Zero keeps the job's. Like DebugMode, a
+	// debounced or batched trigger does not carry it.
+	RunTimeoutSecs int `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
 }
 
 const (
 	maxTriggerTTLSecs = 30 * 24 * 60 * 60
+	maxRunTimeoutSecs = 30 * 24 * 60 * 60
 	// maxRunAttempts bounds the attempt budget of a job or of one run.
 	maxRunAttempts = 100
 )

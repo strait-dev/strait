@@ -426,6 +426,7 @@ func (r *Reaper) Run(ctx context.Context) {
 func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
 	r.reapStale(ctx)
 	r.reapExpired(ctx)
+	r.reapRunDeadlines(ctx)
 	r.reapTimedOutWorkflows(ctx)
 	r.reapExpiredApprovals(ctx)
 	r.reapApprovalReminders(ctx)

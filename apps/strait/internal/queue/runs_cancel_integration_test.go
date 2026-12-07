@@ -117,3 +117,39 @@ func TestRunsExpireAfterClaim(t *testing.T) {
 		assert.NotEqual(t, domain.RunStateExpired, got.Status)
 	})
 }
+
+func TestRunsDeadlinesAtClaim(t *testing.T) {
+	passed := func(t *testing.T, set *limitedRunSet, column, runID string) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(set.ctx, `UPDATE runs SET `+column+` = now() - interval '1 second' WHERE id = $1`, runID)
+		require.NoError(t, err)
+	}
+
+	t.Run("RUNS-058 a run never started is not claimed past its start deadline", func(t *testing.T) {
+		set := newLimitedRunSet(t, testutil.ID("project-runs-058"))
+		runID := set.enqueue(t, "")
+		passed(t, set, "expires_at", runID)
+
+		assert.Empty(t, set.claim(t, 1))
+	})
+
+	t.Run("RUNS-061 a retried run past its start deadline is still claimed", func(t *testing.T) {
+		set := newLimitedRunSet(t, testutil.ID("project-runs-061"))
+		runID := set.backoffRun(t)
+		passed(t, set, "expires_at", runID)
+		_, err := set.q.ActivateDueRuns(set.ctx, 10)
+		require.NoError(t, err)
+
+		claimed := set.claim(t, 1)
+		require.Len(t, claimed, 1)
+		assert.Equal(t, 2, claimed[0].Attempt)
+	})
+
+	t.Run("RUNS-129 a run past its run timeout is not claimed", func(t *testing.T) {
+		set := newLimitedRunSet(t, testutil.ID("project-runs-129"))
+		runID := set.enqueue(t, "")
+		passed(t, set, "deadline_at", runID)
+
+		assert.Empty(t, set.claim(t, 1))
+	})
+}

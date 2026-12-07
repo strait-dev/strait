@@ -40,6 +40,7 @@ func (e *Executor) handleSuccessWithStats(
 			"job_id", run.JobID,
 			"error", err,
 		)
+		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result})
 		return false
 	}
 	e.recordSuccessfulDispatchSignals(ctx, job, transition)

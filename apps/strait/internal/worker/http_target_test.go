@@ -440,6 +440,22 @@ func TestDISP071_RunTokenExpiry(t *testing.T) {
 		require.ErrorIs(t, err, jwt.ErrTokenExpired, "rejected after the run ends")
 	})
 
+	t.Run("DISP-071 a retry after the start deadline gets a token that is still valid", func(t *testing.T) {
+		t.Parallel()
+		exec := &Executor{jwtSigningKey: targetTestJWTKey}
+		started := time.Now().Add(-time.Minute)
+		run := testRun(2)
+		run.ExpiresAt = &started
+		before := time.Now()
+
+		headers, err := sentCallHeaders(exec, testJob("https://example.com", 3, 30), run)
+		require.NoError(t, err)
+
+		claims, err := parse(t, headers.Get("X-Run-Token"), time.Now())
+		require.NoError(t, err)
+		assert.InDelta(t, before.Add(90*time.Second).Unix(), claims.ExpiresAt.Unix(), 2)
+	})
+
 	t.Run("DISP-071 a run with no expiry gets the job timeout plus 60 seconds", func(t *testing.T) {
 		t.Parallel()
 		exec := &Executor{jwtSigningKey: targetTestJWTKey}
