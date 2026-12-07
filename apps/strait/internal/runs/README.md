@@ -1,8 +1,8 @@
 # runs
 
 This module owns how a run comes into being and is the interface to runs by tenant scope. The API,
-the cron scheduler, the debounce poller, the batch flusher and event dispatch create runs through
-`Triggerer`, so one set of rules decides whether a trigger creates a run.
+the cron scheduler, the debounce poller, the batch flusher, event dispatch and job chaining create
+runs through `Triggerer`, so one set of rules decides whether a trigger creates a run.
 
 ## Interface
 
@@ -14,10 +14,18 @@ the cron scheduler, the debounce poller, the batch flusher and event dispatch cr
 - `Triggerer.CheckDeadLetterLimit(ctx, projectID, jobID)` is for sources that accept a trigger now
   and create the run later.
 - `CheckJob(job)` is the job-state rule: disabled before paused.
+- `Admission` holds the limits a new run must pass. `CheckCostBudget` checks the project's daily
+  cost budget. `Guard(ctx, job, quota, fn)` checks the queued and executing quotas and the job's
+  rate limit and calls `fn` in the transaction that holds them; `CountQueued`, `CountExecuting` and
+  `CountRunsSince` are the same counts for a caller that checks many items at once.
+- `Chain` starts what a finished run chains to. `Enqueue` creates the run of a chained job;
+  `TriggerWorkflow` starts a chained workflow. Both start a target once per finished run.
 - `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`.
 
 Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled` or `job_paused`),
-`ErrLimitReached`, `ErrDeadLetterFull` (an `ErrLimitReached`), `ErrJobNotFound`, `ErrRunNotFound`.
+`ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,
+`ErrCostBudget` (each an `ErrLimitReached`), `ErrAdmissionBusy` (the locks were held too long, so
+the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`.
 A queue refusal (throttled, usage limit) passes through unchanged.
 
 A caller must know:
@@ -28,8 +36,11 @@ A caller must know:
 - With a nil store, `Trigger` returns `domain.ErrIdempotencyConflict` for a held key. Schedule,
   debounce and batch sources derive their keys, so a held key means the run was already created.
 - `TriggerRequest.Tx` makes the run commit with the caller's other writes.
-- Limits checked against counts (rate limit, quotas) stay with the caller, which holds the locks
-  that make them exact.
+- `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
+  `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
+- `Chain` does not wait for job dependencies and applies no payload schema or buffering window.
+- `Chain` claims a chained workflow's key before the engine starts it. A start that fails leaves
+  the key held, so that run's end does not start the workflow later.
 
 ## Hides
 
@@ -38,16 +49,18 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 ## Seams
 
 - `Queue`: the PgQue queue in production, fakes in tests. Real.
-- `TriggerStore`, `RunStore`, `DeadLetterStore`: `*store.Queries` in production, fakes in tests.
-  Real.
+- `TriggerStore`, `RunStore`, `DeadLetterStore`, `AdmissionStore`, `ChainStore`: `*store.Queries`
+  in production, fakes in tests. Real.
+- `WorkflowStarter`: the workflow engine, handed in by `cmd/strait`. Real.
 
 ## Edges
 
-Imports `domain` and `store`. Imported by `api` and `scheduler`.
+Imports `domain` and `store`. Imported by `api`, `scheduler` and `cmd/strait`.
 
 ## Data
 
-Writes `runs` and `trigger_keys` through the queue and `store`. Reads dead-letter counts.
+Writes `runs` and `trigger_keys` through the queue and `store`. Reads dead-letter counts, run
+counts, the day's cost and project quotas.
 
 ## How it works
 
@@ -71,5 +84,5 @@ real queue. Scenario IDs are `RUNS-*`.
 
 ## Changing it
 
-Update the callers in `api` and `scheduler`, this README, `docs/architecture/run-lifecycle.md`, and
+Update the callers in `api`, `scheduler` and `cmd/strait`, this README, `docs/architecture/run-lifecycle.md`, and
 `specs/triggers` when the key rule changes.

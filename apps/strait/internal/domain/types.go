@@ -18,6 +18,15 @@ const (
 	TriggerReplay        = "replay"
 )
 
+// Tags set on what a finished run chains to.
+const (
+	ChainTagSourceJob = "source_job_id"
+	ChainTagSourceRun = "source_run_id"
+	// ChainTagDepth carries on a chained workflow run how deep in a chain it is,
+	// so that a chain through workflows stays inside the lineage depth limit.
+	ChainTagDepth = "strait_lineage_depth"
+)
+
 const (
 	WebhookEventRunCompleted      = "run.completed"
 	WebhookEventRunFailed         = "run.failed"

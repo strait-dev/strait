@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"strait/internal/domain"
 )
+
+// chainTimeout bounds starting what a finished run chains to.
+const chainTimeout = 30 * time.Second
 
 // OnCompleteTrigger handles triggering a workflow or job when a job run completes.
 type OnCompleteTrigger struct {
@@ -48,6 +52,15 @@ func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun
 		return
 	}
 
+	// The run has already ended, so a drain that cancels ctx must not drop what
+	// it chains to.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
+	defer cancel()
+	depth, ok := t.nextChainDepth(ctx, run, job)
+	if !ok {
+		return
+	}
+
 	payload := result
 	if len(job.OnCompletePayloadMapping) > 0 {
 		mapped, mapErr := applyPayloadMapping(result, job.OnCompletePayloadMapping)
@@ -63,10 +76,10 @@ func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun
 	}
 
 	if hasWorkflow {
-		t.triggerWorkflow(ctx, run, job, payload, job.OnCompleteTriggerWorkflow, domain.TriggerJobCompletion)
+		t.triggerWorkflow(ctx, run, job, payload, job.OnCompleteTriggerWorkflow, domain.TriggerJobCompletion, depth)
 	}
 	if hasJob {
-		t.triggerJob(ctx, run, job, payload, job.OnCompleteTriggerJob, domain.TriggerJobChain)
+		t.triggerJob(ctx, run, job, payload, job.OnCompleteTriggerJob, domain.TriggerJobChain, depth)
 	}
 }
 
@@ -87,6 +100,13 @@ func (t *OnCompleteTrigger) MaybeTriggerOnFailure(ctx context.Context, run *doma
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
+	defer cancel()
+	depth, ok := t.nextChainDepth(ctx, run, job)
+	if !ok {
+		return
+	}
+
 	failurePayload, _ := marshalOnFailurePayload(job, run, errMsg)
 
 	payload := json.RawMessage(failurePayload)
@@ -104,10 +124,10 @@ func (t *OnCompleteTrigger) MaybeTriggerOnFailure(ctx context.Context, run *doma
 	}
 
 	if hasWorkflow {
-		t.triggerWorkflow(ctx, run, job, payload, job.OnFailureTriggerWorkflow, domain.TriggerJobFailure)
+		t.triggerWorkflow(ctx, run, job, payload, job.OnFailureTriggerWorkflow, domain.TriggerJobFailure, depth)
 	}
 	if hasJob {
-		t.triggerJob(ctx, run, job, payload, job.OnFailureTriggerJob, domain.TriggerJobFailure)
+		t.triggerJob(ctx, run, job, payload, job.OnFailureTriggerJob, domain.TriggerJobFailure, depth)
 	}
 }
 
