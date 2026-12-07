@@ -31,6 +31,7 @@ func TestComposeRuntimeContract(t *testing.T) {
 	for _, name := range []string{"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY"} {
 		requireContains(t, selfhost, name+": ${"+name+":?run ./packages/scripts/selfhost-init.sh}")
 	}
+	requireContains(t, selfhost, "DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}")
 
 	dev := readRepoFile(t, "../../docker-compose.yml")
 	for _, want := range []string{

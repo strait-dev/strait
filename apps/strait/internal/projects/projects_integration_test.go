@@ -428,6 +428,50 @@ func (f serviceFixture) appRolePool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// purgeRolePool logs in as strait_purge, as DATABASE_PURGE_URL does: an operator
+// gives the role the migration made a password.
+func (f serviceFixture) purgeRolePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	const password = "purge-role-password"
+	_, err := f.db.Pool.Exec(t.Context(), "ALTER ROLE strait_purge LOGIN PASSWORD '"+password+"'")
+	require.NoError(t, err)
+	cfg := f.db.Pool.Config().Copy()
+	cfg.ConnConfig.User = "strait_purge"
+	cfg.ConnConfig.Password = password
+	cfg.AfterConnect = nil
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// purgeRoleStore is a store on purgeRolePool that signs what it appends.
+func (f serviceFixture) purgeRoleStore(t *testing.T, pool *pgxpool.Pool) *store.Queries {
+	t.Helper()
+	q := store.New(pool)
+	auditKey, err := store.DeriveAuditSigningKey("purge-role-internal-secret")
+	require.NoError(t, err)
+	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
+	q.SetAuditSigningKey(auditKey)
+	return q
+}
+
+// requireDenied asserts the database refused query for lack of a privilege. The
+// message tells that apart from a refusal the called function raises itself.
+func requireDenied(t *testing.T, pool *pgxpool.Pool, query string) {
+	t.Helper()
+	_, err := pool.Exec(t.Context(), query)
+	requirePermissionDenied(t, err, query)
+}
+
+func requirePermissionDenied(t *testing.T, err error, query string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr, query)
+	assert.Equal(t, "42501", pgErr.Code, query)
+	assert.Contains(t, pgErr.Message, "permission denied", query)
+}
+
 // projectWithContent makes a project holding runs, a pipeline run with a child
 // pipeline run, an environment tree, a secret and a connection.
 func (f serviceFixture) projectWithContent(t *testing.T, orgID, name string, runs int) (*domain.Project, store.ProjectScope) {
@@ -580,7 +624,9 @@ func TestPurgeProjectRecord(t *testing.T) {
 	ctx := t.Context()
 	const day = 24 * time.Hour
 	app := f.appRoleStore(t)
-	purger := projects.NewPurger(app)
+	purgePool := f.purgeRolePool(t)
+	records := f.purgeRoleStore(t, purgePool)
+	purger := projects.NewPurger(app).WithRecordStore(records)
 
 	exec := func(t *testing.T, query string, args ...any) {
 		t.Helper()
@@ -681,39 +727,71 @@ func TestPurgeProjectRecord(t *testing.T) {
 			`SELECT last_seq, last_hash FROM record_heads WHERE project_id = $1`, project.ID).Scan(&lastSeq, &lastHash))
 		total := int64(entries(t, project.ID))
 
-		first, err := app.PurgeRecordBatch(ctx, scope, 2)
+		// The chain is due, so only the missing privilege stops this call.
+		_, err := app.PurgeRecordBatch(ctx, scope, 2)
+		requirePermissionDenied(t, err, "record_purge_project as strait_app")
+		assert.Equal(t, total, int64(entries(t, project.ID)))
+
+		first, err := records.PurgeRecordBatch(ctx, scope, 2)
 		require.NoError(t, err)
 		assert.Equal(t, store.PurgeBatch{Deleted: 2}, first)
 		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM record_heads WHERE project_id = $1`, project.ID))
 
-		rest, err := app.PurgeRecordBatch(ctx, scope, 1000)
+		rest, err := records.PurgeRecordBatch(ctx, scope, 1000)
 		require.NoError(t, err)
 		assert.Equal(t, store.PurgeBatch{Deleted: total - 2, Done: true}, rest)
 		for table := range f.rowsByTable(t, project.ID) {
 			assert.Equal(t, "project_tombstones", table)
 		}
 
-		var details string
+		var details, signature string
 		require.NoError(t, f.db.Pool.QueryRow(ctx, `
-			SELECT data::text FROM record_entries
+			SELECT data::text, signature FROM record_entries
 			WHERE project_id = '00000000-0000-0000-0000-000000000000' AND action = $1 AND subject_id = $2`,
-			domain.AuditActionRecordPurged, project.ID).Scan(&details))
+			domain.AuditActionRecordPurged, project.ID).Scan(&details, &signature))
+		assert.NotEmpty(t, signature)
 		assert.JSONEq(t, fmt.Sprintf(`{"project_id":%q,"last_seq":%d,"last_hash":%q}`, project.ID, lastSeq, lastHash), details)
 		assert.Equal(t, neighbourEntries, entries(t, neighbour.ID), "another project's record is untouched")
 	})
 
-	t.Run("the application role has no other way in", func(t *testing.T) {
+	t.Run("the application role has no way in", func(t *testing.T) {
 		pool := f.appRolePool(t)
-		var pgErr *pgconn.PgError
+		call := `SELECT record_purge_project('` + neighbour.ID + `', 10)`
 		for _, query := range []string{
-			`SELECT record_purge_project('` + neighbour.ID + `', 10)`,
+			call,
 			`UPDATE project_tombstones SET purged_at = now()`,
 			`INSERT INTO project_tombstones (project_id) VALUES ('` + neighbour.ID + `')`,
 			`DELETE FROM record_heads WHERE project_id = '` + neighbour.ID + `'`,
 		} {
-			_, err := pool.Exec(ctx, query)
-			require.ErrorAs(t, err, &pgErr, query)
-			assert.Equal(t, "42501", pgErr.Code, query)
+			requireDenied(t, pool, query)
+		}
+		// A grant on every function is undone by restricting the role again.
+		exec(t, `GRANT EXECUTE ON FUNCTION record_purge_project(uuid, bigint) TO strait_app`)
+		exec(t, `SELECT record_restrict_role('strait_app')`)
+		requireDenied(t, pool, call)
+	})
+
+	t.Run("the purge role can do nothing else", func(t *testing.T) {
+		var superuser, bypassRLS, appMember bool
+		require.NoError(t, f.db.Pool.QueryRow(ctx, `
+			SELECT rolsuper, rolbypassrls, pg_has_role('strait_app', 'strait_purge', 'MEMBER')
+			FROM pg_roles WHERE rolname = 'strait_purge'`).Scan(&superuser, &bypassRLS, &appMember))
+		assert.False(t, superuser)
+		assert.False(t, bypassRLS)
+		assert.False(t, appMember, "the application role must not inherit the delete")
+
+		for _, query := range []string{
+			`SELECT 1 FROM record_entries`,
+			`DELETE FROM record_entries`,
+			`UPDATE record_entries SET action = 'x'`,
+			`DELETE FROM record_heads`,
+			`DELETE FROM record_legal_holds`,
+			`UPDATE project_tombstones SET purged_at = now()`,
+			`SELECT 1 FROM projects`,
+			`DELETE FROM audit_signing_keys`,
+			`SELECT record_trim('` + neighbour.ID + `', 1)`,
+		} {
+			requireDenied(t, purgePool, query)
 		}
 	})
 }

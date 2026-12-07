@@ -326,6 +326,7 @@ job's dedup or rate limit window counts it. A deleted project is purged 30 days 
 
 | Variable | Default | Description |
 |---|---|---|
+| `DATABASE_PURGE_URL` | - | PostgreSQL connection as the `strait_purge` role, which deletes the audit log of a purged project. Unset keeps those logs. Needs the same `sslmode` as `DATABASE_URL`. See [the purge role](/guides/deployment#purge-role). |
 | `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
 | `WORKFLOW_RUN_RETENTION_DAYS` | `30` | Retention for workflow run data. |

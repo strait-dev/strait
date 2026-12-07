@@ -87,11 +87,12 @@ Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_
 ## Invariants and gotchas
 
 - The chain of a purged project is removed whole by `record_purge_project`, called by
-  `store.PurgeRecordBatch`; the platform chain gets an `audit.record_purged` entry. A legal hold
-  keeps it. See
+  `store.PurgeRecordBatch` on a `strait_purge` connection; the platform chain gets an
+  `audit.record_purged` entry. A legal hold keeps it. See
   [retention and purge](../../docs/architecture/data-and-tenancy.md#retention-and-purge).
-- The application role has no UPDATE or DELETE on `record_entries`. `record_restrict_role` sets
-  its privileges; run it again after any broad `GRANT ON ALL TABLES`.
+- The application role has no UPDATE or DELETE on `record_entries` and cannot call
+  `record_purge_project`. `record_restrict_role` sets its privileges; run it again after any broad
+  grant on all tables or functions. `record_grant_purge_role` sets the purge role's.
 - `record_trim` and `record_purge_project` are the only deletes. `record_trim` refuses a range
   with no anchor, with an entry younger than 364 days, or under a legal hold, and a transaction
   scoped to another project.

@@ -94,7 +94,7 @@ One response holds at most the project's export row cap. A capped export ends wi
 
 Audit events are kept for at least 365 days. After the retention window, the oldest part of the chain is removed, a signed anchor takes its place so the rest still verifies, and an `audit.retention_trimmed` event records what was removed: `deleted_count`, `trimmed_before`, and the `anchor_seq` and `anchor_hash` of the last removed event. The deployment sets the shortest window, 365 days by default.
 
-Deleting a project ends its retention. Once the deleted project is purged, 30 days after the delete, its whole chain is removed, whatever the window says, and the platform's own chain records the sequence number and hash the removed chain ended at. A legal hold keeps the chain until the hold is released.
+Deleting a project ends its retention. Once the deleted project is purged, 30 days after the delete, its whole chain is removed, whatever the window says, and the platform's own chain records the sequence number and hash the removed chain ended at. A legal hold keeps the chain until the hold is released. A self-hosted installation removes the chain only once it has [a purge role connection](/guides/deployment#purge-role), and keeps it until then.
 
 A project can keep its events longer, with the `retention_record_days` and `retention_record_forever` [project settings](/concepts/projects) or these admin endpoints, which read and write the same values:
 

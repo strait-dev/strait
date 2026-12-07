@@ -184,6 +184,50 @@ func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, er
 	return nil, fmt.Errorf("connect to postgres: failed after %d retries: %w", maxRetries, err)
 }
 
+// setQueryKeys gives queries the keys that open stored secrets and sign Record
+// entries. Every Queries that appends to the Record needs them.
+func setQueryKeys(queries *store.Queries, cfg *config.Config) error {
+	queries.SetSecretEncryptionKey(cfg.SecretEncryptionKey)
+	queries.SetOldSecretEncryptionKeys(cfg.EncryptionKeyOld)
+	if cfg.InternalSecret == "" {
+		return nil
+	}
+	auditKey, err := store.DeriveAuditSigningKey(cfg.InternalSecret)
+	if err != nil {
+		return fmt.Errorf("derive audit signing key: %w", err)
+	}
+	queries.SetAuditSigningKey(auditKey)
+	return nil
+}
+
+// purgePoolConns is all the scheduler's one purge loop needs.
+const purgePoolConns = 2
+
+// newProjectPurger builds the purge of deleted projects. With DATABASE_PURGE_URL
+// it also removes their Records, on a pool of its own as the strait_purge role;
+// without it they are kept. The returned func closes that pool.
+func newProjectPurger(ctx context.Context, cfg *config.Config, queries *store.Queries) (projects.Purger, func(), error) {
+	purger := projects.NewPurger(queries)
+	if cfg.DatabasePurgeURL == "" {
+		slog.Info("records of purged projects are kept: DATABASE_PURGE_URL is not set")
+		return purger, func() {}, nil
+	}
+	purgeCfg := *cfg
+	purgeCfg.DatabaseURL = cfg.DatabasePurgeURL
+	purgeCfg.DBMaxConns = purgePoolConns
+	purgeCfg.DBMinConns = 0
+	pool, err := connectDatabase(ctx, &purgeCfg)
+	if err != nil {
+		return projects.Purger{}, nil, fmt.Errorf("connect with DATABASE_PURGE_URL: %w", err)
+	}
+	records := store.New(pool)
+	if err := setQueryKeys(records, cfg); err != nil {
+		pool.Close()
+		return projects.Purger{}, nil, err
+	}
+	return purger.WithRecordStore(records), pool.Close, nil
+}
+
 // connectRedis creates and verifies the required Redis client for pub/sub.
 // It retries with exponential backoff up to 5 times on transient failures.
 func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *redis.Client, error) {
@@ -912,7 +956,13 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	schedOpts = append(schedOpts, scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
 	schedOpts = append(schedOpts, scheduler.WithRecordRetention(
 		record.NewRetention(queries, queries, cfg.AuditRetentionDefaultDays)))
-	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps)))
+	purger, closePurger, err := newProjectPurger(ctx, cfg, queries)
+	if err != nil {
+		return err
+	}
+	// Deferred past sched.Stop, so a purge in flight keeps its connection.
+	defer closePurger()
+	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps, purger)))
 
 	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
@@ -925,10 +975,10 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 }
 
 // newRetention builds the background deletes of the scheduler.
-func newRetention(deps workerRuntimeDeps) *scheduler.Retention {
+func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *scheduler.Retention {
 	return scheduler.NewRetention(scheduler.RetentionConfig{
 		Store:        deps.queries,
-		Projects:     projects.NewPurger(deps.queries),
+		Projects:     purger,
 		Connections:  projects.NewConnections(deps.queries),
 		RunDaysLimit: usageRunDaysLimit(deps.usage),
 		Locker:       deps.queries,

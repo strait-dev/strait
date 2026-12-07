@@ -13,6 +13,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/pubsub"
 	"strait/internal/scheduler"
+	"strait/internal/store"
 	"strait/internal/worker"
 
 	"github.com/sourcegraph/conc"
@@ -276,4 +277,22 @@ func (p flakyPingPub) Ping(ctx context.Context) error {
 		return p.pingFn(ctx)
 	}
 	return nil
+}
+
+// A Record is deleted only over the DATABASE_PURGE_URL connection: without it
+// the purge keeps Records, and a connection that fails does not fall back to the
+// application's.
+func TestNewProjectPurger(t *testing.T) {
+	t.Parallel()
+
+	purger, closePurger, err := newProjectPurger(t.Context(), &config.Config{}, &store.Queries{})
+	require.NoError(t, err)
+	closePurger()
+	require.False(t, purger.PurgesRecords())
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cfg := &config.Config{DatabasePurgeURL: "postgres://strait_purge@127.0.0.1:1/strait?sslmode=disable"}
+	_, _, err = newProjectPurger(cancelled, cfg, &store.Queries{})
+	require.ErrorContains(t, err, "DATABASE_PURGE_URL")
 }

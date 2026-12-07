@@ -108,6 +108,20 @@ Edit `.env.selfhost`, or add entries to the `environment:` block in `docker-comp
 
 The full list lives in [Environment Variables](/configuration/environment-variables).
 
+## Audit logs of deleted projects
+
+A deleted project is purged 30 days after the delete. Its audit log is kept unless you give Strait a second database connection, as the `strait_purge` role. Migrations create that role with no login. With the stack running:
+
+```bash
+PASSWORD=$(openssl rand -hex 24)
+docker exec strait-postgres psql -U strait strait \
+  -c "ALTER ROLE strait_purge LOGIN PASSWORD '$PASSWORD'"
+echo "DATABASE_PURGE_URL=postgres://strait_purge:$PASSWORD@postgres:5432/strait?sslmode=disable" >> .env.selfhost
+make selfhost
+```
+
+A backup does not carry database roles. After restoring onto a new PostgreSQL server, follow [the purge role steps](/guides/deployment#purge-role) again.
+
 ## Compose profiles
 
 | Profile | Included services | Command |

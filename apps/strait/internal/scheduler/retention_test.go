@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -57,11 +58,14 @@ func (f *fakeRetentionStore) SweepReadyEvents(context.Context, store.SystemScope
 }
 
 type fakeProjectPurger struct {
-	due     []string
-	records []string
-	batches map[string]int
-	broken  map[string]bool
+	due         []string
+	records     []string
+	batches     map[string]int
+	broken      map[string]bool
+	keepRecords bool
 }
+
+func (f *fakeProjectPurger) PurgesRecords() bool { return !f.keepRecords }
 
 func (f *fakeProjectPurger) DueRecords(context.Context) ([]string, error) { return f.records, nil }
 
@@ -174,6 +178,29 @@ func TestRetention_PurgeProjects(t *testing.T) {
 	require.Error(t, err)
 	assert.EqualValues(t, 6, deleted)
 	assert.Equal(t, map[string]int{"large": 0, "small": 0, "record old": 0}, purger.batches)
+}
+
+// With no purge role connection the projects are still purged, and the Records
+// that wait are logged and left alone.
+func TestRetention_PurgeProjectsKeepsRecordsWithoutThePurgeRole(t *testing.T) {
+	t.Parallel()
+
+	purger := &fakeProjectPurger{
+		due:         []string{"small"},
+		records:     []string{"old", "older"},
+		batches:     map[string]int{"small": 1, "record old": 2, "record older": 1},
+		keepRecords: true,
+	}
+	var logs bytes.Buffer
+	r := NewRetention(RetentionConfig{Projects: purger, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+
+	deleted, err := r.purgeProjects(context.Background(), time.Now())
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+	assert.Equal(t, map[string]int{"small": 0, "record old": 2, "record older": 1}, purger.batches)
+	assert.Contains(t, logs.String(), "DATABASE_PURGE_URL is not set")
+	assert.Contains(t, logs.String(), "projects_waiting=2")
 }
 
 func TestRetention_Components(t *testing.T) {

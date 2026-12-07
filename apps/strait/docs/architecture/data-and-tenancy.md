@@ -191,9 +191,14 @@ purge, so a revived project has them all.
 The purge deletes children before parents and the project row last. Its first transaction sets
 `projects.purge_started_at`, and a project that has it is not revived.
 
-The Record goes after the project row, whatever the project's record retention says. The
-application role removes a chain only through `record_purge_project`, which refuses unless the
-project row is gone, the database saw the soft delete at least 29 days ago, no legal hold is open,
+The Record goes after the project row, whatever the project's record retention says. Only the
+`strait_purge` database role may call `record_purge_project`, the one way a chain is removed; the
+application role cannot. The scheduler calls it over a pool of its own from `DATABASE_PURGE_URL`,
+and without that variable it keeps the Records and logs how many wait. The role also appends to the
+Record, and reads no entry. A superuser or the owner of the tables is not held back by this, so the
+application must connect as neither.
+
+`record_purge_project` refuses unless the project row is gone, the database saw the soft delete at least 29 days ago, no legal hold is open,
 and the transaction is scoped to the project. `project_tombstones` holds the two times and is
 written by a trigger on `projects` alone, so setting `deleted_at` in the past opens nothing. The
 function removes entries 1000 at a time, then the head, checkpoints, released holds, signing keys,

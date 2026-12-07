@@ -8,7 +8,8 @@ connections, and members, and the sealing of every secret value. The API calls i
 ## Interface
 
 `NewService(store)`, `NewConnections(store)`, and `NewPurger(store)` take the part of
-`store.Queries` they use.
+`store.Queries` they use. `Purger.WithRecordStore(store)` takes a second one, on the
+`strait_purge` role's connection.
 
 - Projects: `CreateProject`, `Project`, `ListProjects`, `DeleteProject`, `SetSuspended`,
   `RequireWritable`, `Settings`, `UpdateSettings`.
@@ -22,6 +23,8 @@ connections, and members, and the sealing of every secret value. The API calls i
   `PurgeRevoked` (rows revoked longer than `RevokedConnectionTTL`).
 - Purge: `Due(ctx, now)` lists projects deleted longer than `domain.ProjectReviveWindow`,
   `PurgeBatch(ctx, projectID, now)` deletes part of one and reports when it is done.
+  `DueRecords` and `PurgeRecordBatch` do the same for the Records of purged projects;
+  `PurgesRecords` is false, and `PurgeRecordBatch` fails, without a record store.
 - Errors, matched with `errors.Is`; each also matches the store error behind it:
   `ErrProjectNotFound`, `ErrProjectSuspended`, `ErrActiveRuns`, `ErrEnvironmentNotFound`,
   `ErrSlugTaken`, `ErrLimitReached`, `ErrStandardEnvironmentProtected`, `ErrEnvironmentInUse`,
@@ -64,8 +67,8 @@ store errors behind each typed error.
 ## Seams
 
 - **Key store** (`crypto.KeyProvider`): the local key and AWS KMS. Real.
-- **Database** (`Store`, `ConnectionStore`, `PurgeStore`): `store.Queries`, and fakes in unit
-  tests. Hypothetical.
+- **Database** (`Store`, `ConnectionStore`, `PurgeStore`, `RecordPurgeStore`): `store.Queries`,
+  and fakes in unit tests. Hypothetical.
 
 ## Edges
 
@@ -78,7 +81,8 @@ Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `int
 Owns `organizations`, `org_members`, `projects`, `project_settings`, `environments`,
 `secrets`, and `connections`. The SQL lives in `internal/store`. Deleting a project reads
 `job_runs` and `workflow_runs` and disables the project's jobs and workflows; archiving an
-environment pauses its jobs. The purge deletes every table of a project and then its Record
+environment pauses its jobs. The purge deletes every table of a project and then, with a purge
+role connection, its Record
 ([retention and purge](../../docs/architecture/data-and-tenancy.md#retention-and-purge)).
 
 ## How it works

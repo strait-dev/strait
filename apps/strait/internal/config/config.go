@@ -18,7 +18,10 @@ type Config struct {
 	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
 	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
 	// the session the outbox relay holds. Empty means DatabaseURL is direct.
-	DatabaseDirectURL         string        `env:"DATABASE_DIRECT_URL" secret:"true"`
+	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
+	// DatabasePurgeURL connects as the strait_purge role, the only one that may
+	// delete a purged project's Record. Empty means the Record is kept.
+	DatabasePurgeURL          string        `env:"DATABASE_PURGE_URL" secret:"true"`
 	RedisURL                  string        `env:"REDIS_URL" secret:"true"`
 	RedisSentinelMaster       string        `env:"REDIS_SENTINEL_MASTER"`
 	RedisSentinelAddrs        []string      `env:"REDIS_SENTINEL_ADDRS"`
@@ -499,7 +502,13 @@ func validateMigrationConfig(cfg *Config) error {
 }
 
 func validateDatabaseConfig(cfg *Config) error {
-	return ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment)
+	if err := ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment); err != nil {
+		return err
+	}
+	if cfg.DatabasePurgeURL == "" {
+		return nil
+	}
+	return validateSSLMode("DATABASE_PURGE_URL", cfg.DatabasePurgeURL, cfg.DeploymentEnvironment)
 }
 
 // insecureSSLModes are libpq sslmode values that permit (or silently fall back
@@ -530,18 +539,24 @@ func databaseSSLMode(databaseURL string) string {
 // well: libpq treats it as "prefer", which silently uses a plaintext
 // connection when the server does not advertise TLS.
 func ValidateDatabaseSSLMode(databaseURL, environment string) error {
+	return validateSSLMode("DATABASE_URL", databaseURL, environment)
+}
+
+// validateSSLMode applies the TLS rule to the connection string of the variable
+// named field.
+func validateSSLMode(field, databaseURL, environment string) error {
 	if IsRelaxedDeploymentEnvironment(environment) {
 		if databaseSSLMode(databaseURL) == "disable" {
-			slog.Warn("DATABASE_URL has sslmode=disable; connections are not encrypted")
+			slog.Warn(field + " has sslmode=disable; connections are not encrypted")
 		}
 		return nil
 	}
 	sslMode := databaseSSLMode(databaseURL)
 	if sslMode == "" {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"}
+		return &domain.ConfigError{Field: field, Message: "sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"}
 	}
 	if insecureSSLModes[sslMode] {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "sslmode=" + sslMode + " is not allowed in non-development environments; use require, verify-ca, or verify-full"}
+		return &domain.ConfigError{Field: field, Message: "sslmode=" + sslMode + " is not allowed in non-development environments; use require, verify-ca, or verify-full"}
 	}
 	return nil
 }

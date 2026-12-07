@@ -561,3 +561,10 @@ CREATE TRIGGER event_capture_update AFTER UPDATE ON job_dependencies
 CREATE TRIGGER event_capture_delete AFTER DELETE ON job_dependencies
     REFERENCING OLD TABLE AS changed
     FOR EACH STATEMENT EXECUTE FUNCTION capture_job_dependency_change();
+
+-- The purge role writes event_outbox, so its grants come last.
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'strait_purge') THEN
+        PERFORM record_grant_purge_role('strait_purge');
+    END IF;
+END $$;

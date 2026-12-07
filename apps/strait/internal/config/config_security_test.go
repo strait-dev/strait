@@ -174,6 +174,26 @@ func TestValidateDatabaseSSLMode_UnsetRejectedOutsideDevelopment(t *testing.T) {
 	assert.Equal(t, want, err.Error())
 }
 
+// The purge connection carries a database password too, so it follows the same
+// TLS rule as DATABASE_URL.
+func TestSSLMode_PurgeURL_FollowsTheDatabaseURLRule(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
+	t.Setenv("DATABASE_PURGE_URL", "postgres://strait_purge@localhost:5432/test?sslmode=disable")
+	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
+	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+	setRequiredRuntimeEnv(t)
+	t.Setenv("STRAIT_ENV", "production")
+
+	_, err := Load()
+	require.Error(t, err)
+	assert.Equal(t, "DATABASE_PURGE_URL", loadErrorField(t, err))
+
+	t.Setenv("DATABASE_PURGE_URL", "postgres://strait_purge@localhost:5432/test?sslmode=verify-full")
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.Equal(t, "postgres://strait_purge@localhost:5432/test?sslmode=verify-full", cfg.DatabasePurgeURL)
+}
+
 func TestSSLMode_Disable_AllowedInDev(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=disable")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")

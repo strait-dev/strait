@@ -222,8 +222,8 @@ REVOKE ALL ON FUNCTION project_tombstone() FROM PUBLIC;
 CREATE TRIGGER project_tombstone AFTER UPDATE OF deleted_at OR DELETE ON projects
     FOR EACH ROW EXECUTE FUNCTION project_tombstone();
 
--- The only way the application role removes a whole chain: that of a project whose purge has
--- finished. It refuses a transaction not scoped to the project, a project that is live or still
+-- The only way a whole chain is removed: that of a project whose purge has finished. Only the
+-- strait_purge role may call it, never the application role. It refuses a transaction not scoped to the project, a project that is live or still
 -- being purged, one the database has not seen deleted for the 30 day revive window (one day of
 -- clock difference allowed), and one under a legal hold. Each call removes up to p_limit entries,
 -- oldest first; a call that removes fewer also removes the head, checkpoints, released holds,
@@ -277,8 +277,8 @@ REVOKE ALL ON FUNCTION record_purge_project(uuid, bigint) FROM PUBLIC;
 
 -- Gives an application role what the Record needs and nothing more: it appends and reads entries
 -- and checkpoints, moves the head, manages legal holds, reads project tombstones, trims only through
--- record_trim, and removes a chain only through record_purge_project. Run it again after any broad
--- GRANT on all tables.
+-- record_trim, and cannot remove a chain. Run it again after any broad GRANT on all tables or
+-- functions.
 CREATE FUNCTION record_restrict_role(p_role name) RETURNS void
     LANGUAGE plpgsql
     AS $$
@@ -288,7 +288,7 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE ON record_heads, record_legal_holds TO %I', p_role);
     EXECUTE format('GRANT SELECT ON project_tombstones TO %I', p_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record_trim(uuid, bigint) TO %I', p_role);
-    EXECUTE format('GRANT EXECUTE ON FUNCTION record_purge_project(uuid, bigint) TO %I', p_role);
+    EXECUTE format('REVOKE ALL ON FUNCTION record_purge_project(uuid, bigint) FROM %I', p_role);
 END;
 $$;
 
@@ -299,4 +299,34 @@ DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'strait_app') THEN
         PERFORM record_restrict_role('strait_app');
     END IF;
+END $$;
+
+-- Gives the purge role what removing one purged chain needs and nothing more: it calls
+-- record_purge_project and appends the entry about it to the platform chain. It reads no entry.
+CREATE FUNCTION record_grant_purge_role(p_role name) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', p_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION record_purge_project(uuid, bigint) TO %I', p_role);
+    EXECUTE format('GRANT INSERT ON record_entries, event_outbox TO %I', p_role);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON record_heads TO %I', p_role);
+    EXECUTE format('GRANT SELECT, INSERT ON audit_signing_keys TO %I', p_role);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION record_grant_purge_role(name) FROM PUBLIC;
+
+-- The role the scheduler removes purged chains with. An operator gives it a password to turn that
+-- on. Roles belong to the cluster, so another database may have created it already. The last
+-- migration grants it, once every table it writes exists.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'strait_purge') THEN
+        CREATE ROLE strait_purge NOLOGIN NOBYPASSRLS;
+    END IF;
+EXCEPTION
+    WHEN duplicate_object OR unique_violation THEN
+        NULL;
+    WHEN insufficient_privilege THEN
+        RAISE WARNING 'cannot create the strait_purge role: create it, then run SELECT record_grant_purge_role(''strait_purge'')';
 END $$;

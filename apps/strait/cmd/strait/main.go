@@ -280,20 +280,14 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if chClient != nil {
 		queries.SetClickHouseDB(chClient.DB())
 	}
-	queries.SetSecretEncryptionKey(cfg.SecretEncryptionKey)
-	queries.SetOldSecretEncryptionKeys(cfg.EncryptionKeyOld)
+	if err := setQueryKeys(queries, cfg); err != nil {
+		return err
+	}
 	sealer, err := newSealer(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	queries.SetSealer(sealer)
-	if cfg.InternalSecret != "" {
-		auditKey, auditKeyErr := store.DeriveAuditSigningKey(cfg.InternalSecret)
-		if auditKeyErr != nil {
-			return fmt.Errorf("derive audit signing key: %w", auditKeyErr)
-		}
-		queries.SetAuditSigningKey(auditKey)
-	}
 	bp := queue.NewBackpressure(dbPool, queue.BackpressureConfig{
 		DefaultMaxTokens:    cfg.BackpressureDefaultMaxTokens,
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,

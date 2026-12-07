@@ -30,6 +30,24 @@ Set these through your platform's secret manager.
 
 Generate unique values per environment. Do not reuse production secrets in staging or development.
 
+## Purge Role
+
+A deleted project is purged 30 days after the delete. Deleting its audit log takes a second database connection, `DATABASE_PURGE_URL`, as the `strait_purge` role. Without the variable the logs are kept, and the scheduler logs how many purged projects still have one.
+
+Migrations create `strait_purge` with no login. To turn the delete on, give it a password and set the variable on every `worker` or `all` instance:
+
+```sql
+ALTER ROLE strait_purge LOGIN PASSWORD '<password>';
+```
+
+```bash
+DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strait?sslmode=require"
+```
+
+- If the database server has no `strait_purge` role, because the migration user may not create roles or because you restored a backup onto a new server, run `CREATE ROLE strait_purge NOLOGIN;` and then, as the migration user, `SELECT record_grant_purge_role('strait_purge');`.
+- Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is neither a superuser nor the owner of the tables, either of which can delete anything.
+- With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
+
 ## Choose a Mode
 
 | Mode | Use it when |

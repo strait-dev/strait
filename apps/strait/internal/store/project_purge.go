@@ -14,9 +14,9 @@ import (
 // parents and the project row last, in transactions of bounded size.
 // specs/purge models it against a revive, a run insert and a crash.
 //
-// The Record is not part of these transactions. The application role removes a
-// chain only through record_purge_project, which waits for the project row to be
-// gone; PurgeRecordBatch calls it afterwards.
+// The Record is not part of these transactions, and the application role cannot
+// remove it. PurgeRecordBatch does, on a strait_purge connection, once the
+// project row is gone.
 
 // PurgeBatch is the result of one purge transaction.
 type PurgeBatch struct {

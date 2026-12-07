@@ -61,6 +61,8 @@ type ProjectPurger interface {
 	Due(ctx context.Context, now time.Time) ([]string, error)
 	PurgeBatch(ctx context.Context, projectID string, now time.Time) (deleted int64, done bool, err error)
 	DueRecords(ctx context.Context) ([]string, error)
+	// PurgesRecords is false with no strait_purge connection: Records are kept.
+	PurgesRecords() bool
 	PurgeRecordBatch(ctx context.Context, projectID string) (deleted int64, done bool, err error)
 }
 
@@ -321,6 +323,13 @@ func (r *Retention) purgeProjects(ctx context.Context, now time.Time) (int64, er
 	records, err := r.cfg.Projects.DueRecords(ctx)
 	if err != nil {
 		return deleted, errors.Join(append(errs, err)...)
+	}
+	if !r.cfg.Projects.PurgesRecords() {
+		if len(records) > 0 {
+			r.logger.Warn("kept the records of purged projects: DATABASE_PURGE_URL is not set",
+				"projects_waiting", len(records))
+		}
+		return deleted, errors.Join(errs...)
 	}
 	entries, recordErrs := purgeEach(records, within, func(projectID string) (int64, bool, error) {
 		return r.cfg.Projects.PurgeRecordBatch(ctx, projectID)

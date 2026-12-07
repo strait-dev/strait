@@ -42,6 +42,20 @@ make selfhost-reset   # stop and wipe data and secrets
 
 Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. If Strait reaches PostgreSQL through a transaction-mode pooler, also set `DATABASE_DIRECT_URL` to a direct connection for the event relay.
 
+## Audit logs of deleted projects
+
+A deleted project is purged 30 days after the delete. Its audit log is kept unless you give Strait
+a second database connection, as the `strait_purge` role. Migrations create that role with no
+login. With the stack running:
+
+```bash
+PASSWORD=$(openssl rand -hex 24)
+docker exec strait-postgres psql -U strait strait \
+  -c "ALTER ROLE strait_purge LOGIN PASSWORD '$PASSWORD'"
+echo "DATABASE_PURGE_URL=postgres://strait_purge:$PASSWORD@postgres:5432/strait?sslmode=disable" >> .env.selfhost
+make selfhost
+```
+
 ## Operations
 
 Useful commands:

@@ -29,6 +29,8 @@ services:
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       ALLOW_PRIVATE_ENDPOINTS: "false"
+      # Set it to delete the audit log of purged projects. See SELFHOST.md.
+      DATABASE_PURGE_URL: ${DATABASE_PURGE_URL:-}
 
   strait-app-migrate:
     profiles: ["dashboard"]
