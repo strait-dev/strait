@@ -255,3 +255,38 @@ func TestCountProjectsByOrg(t *testing.T) {
 	require.EqualValues(t, 1, count2)
 
 }
+
+// A caller allowed into a sibling project writes its settings from inside its
+// own request transaction, where the row level security context still names
+// the caller's project and the change event belongs to the target.
+func TestUpdateProjectSettings_FromSiblingProjectContext_PROJ016(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	caller := &domain.Project{ID: newID(), OrgID: "org-sibling", Name: "caller", Slug: "caller"}
+	target := &domain.Project{ID: newID(), OrgID: "org-sibling", Name: "target", Slug: "target"}
+	require.NoError(t, q.CreateProject(ctx, caller))
+	require.NoError(t, q.CreateProject(ctx, target))
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `SELECT set_config('app.current_project_id', $1, true)`, caller.ID)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `SET LOCAL ROLE strait_app`)
+	require.NoError(t, err)
+
+	zone := "Europe/Paris"
+	require.NoError(t, store.New(tx).UpdateProjectSettings(ctx, scopedProject(target.ID),
+		domain.ProjectSettingsPatch{Timezone: &zone}))
+
+	var current string
+	require.NoError(t, tx.QueryRow(ctx, `SELECT current_setting('app.current_project_id', true)`).Scan(&current))
+	require.Equal(t, caller.ID, current, "the caller's context is restored")
+	require.NoError(t, tx.Commit(ctx))
+
+	settings, err := q.GetProjectSettings(ctx, scopedProject(target.ID))
+	require.NoError(t, err)
+	require.Equal(t, zone, settings.Timezone)
+}
