@@ -1,6 +1,7 @@
 package depguardcheck
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -181,6 +182,24 @@ func TestRulesStaysPure(t *testing.T) {
 	})
 }
 
+// holdsGoFiles reports whether dir or a directory below it has Go source. A
+// removed package can leave empty directories in a working copy.
+func holdsGoFiles(t *testing.T, dir string) bool {
+	t.Helper()
+	found := false
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".go") {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	}))
+	return found
+}
+
 func TestUnlistedPackage(t *testing.T) {
 	file := "internal/foo/a.go"
 	files := map[string]string{file: goSource(file, internalImport("internal/domain"))}
@@ -199,7 +218,7 @@ func TestUnlistedPackage(t *testing.T) {
 		entries, err := os.ReadDir(filepath.Join(moduleRoot(), "internal"))
 		require.NoError(t, err)
 		for _, e := range entries {
-			if !e.IsDir() {
+			if !e.IsDir() || !holdsGoFiles(t, filepath.Join(moduleRoot(), "internal", e.Name())) {
 				continue
 			}
 			file := "internal/" + e.Name() + "/x.go"

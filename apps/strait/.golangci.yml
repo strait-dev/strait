@@ -1398,7 +1398,6 @@ linters:
           list-mode: lax
           files:
             - "**/cmd/**"
-            - "!**/cmd/strait/backfill.go"
             - "!**/cmd/strait/main.go"
             - "!**/cmd/strait/migrate.go"
             - "!**/cmd/strait/services.go"

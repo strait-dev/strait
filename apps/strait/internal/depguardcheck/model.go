@@ -259,7 +259,6 @@ func ExemptDirs() []string {
 // the store and the database driver. The rest of cmd/strait may not.
 func WiringFiles() []string {
 	return []string{
-		"cmd/strait/backfill.go",
 		"cmd/strait/main.go",
 		"cmd/strait/migrate.go",
 		"cmd/strait/services.go",
