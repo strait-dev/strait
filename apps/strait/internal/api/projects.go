@@ -196,6 +196,9 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 	if input.ProjectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
+	if err := requireProjectWideScope(ctx, "deleting a project"); err != nil {
+		return nil, err
+	}
 
 	// API key callers can only delete their own project.
 	if scopesFromContext(ctx) != nil {
