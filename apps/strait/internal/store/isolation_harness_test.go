@@ -1,0 +1,304 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The harness reads the catalog for every table with a project_id column. Each
+// one is either driven from a second project below, or listed in
+// isolationUnscoped with the work that will scope it. A new table in neither
+// list fails the test, and so does a listed table that no longer exists.
+
+// isolationRow is one row owned by a project, with every statement the store
+// offers on it run under a scope of another project. A nil operation means the
+// store has none.
+type isolationRow struct {
+	// get reports whether the scope can see the row.
+	get func(ctx context.Context, other store.ProjectScope) (bool, error)
+	// list reports whether the scope's list holds the row.
+	list func(ctx context.Context, other store.ProjectScope) (bool, error)
+	// update and remove attempt to change the row.
+	update func(ctx context.Context, other store.ProjectScope) error
+	remove func(ctx context.Context, other store.ProjectScope) error
+	// where selects the row for the unchanged check.
+	where string
+	args  []any
+}
+
+type isolationCase func(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow
+
+var isolationScoped = map[string]isolationCase{
+	"environments":     isolationEnvironment,
+	"job_groups":       isolationJobGroup,
+	"idempotency_keys": isolationIdempotencyKey,
+}
+
+var isolationUnscoped = map[string]string{
+	"job_runs":               "P3-13",
+	"job_run_queue":          "P3-13",
+	"job_run_state":          "P3-13",
+	"job_run_terminal_state": "P3-13",
+	"job_runs_history":       "P3-13",
+	"queue_entries":          "P3-13",
+	"enqueue_outbox":         "P3-13",
+	"enqueue_outbox_history": "P3-13",
+	"dlq_counts":             "P3-13",
+
+	"project_quotas": "P3-14",
+	"job_secrets":    "P3-14",
+
+	"audit_events":            "P3-15",
+	"audit_chain_checkpoints": "P3-15",
+	"audit_events_deadletter": "phase G",
+	"audit_signing_keys":      "phase G",
+
+	"jobs":               "P3-17",
+	"job_versions":       "P3-17",
+	"canary_deployments": "P3-17",
+	"batch_operations":   "P3-17",
+
+	"batch_buffer":     "P3-18",
+	"debounce_pending": "P3-18",
+	"event_sources":    "P3-18",
+	"event_triggers":   "P3-18",
+
+	"api_keys":             "P3-20",
+	"cli_device_codes":     "P3-20",
+	"project_member_roles": "P3-20",
+	"project_roles":        "P3-20",
+	"resource_policies":    "P3-20",
+	"tag_policies":         "P3-20",
+
+	"billing_cost_events": "P3-21",
+	"cost_stats_hourly":   "P3-21",
+	"usage_daily":         "P3-21",
+
+	"job_memory":          "P3-22",
+	"project_rate_limits": "P3-22",
+
+	"workers":      "phase 4",
+	"worker_tasks": "phase 4",
+
+	"workflow_policies":    "phase 5",
+	"workflow_runs":        "phase 5",
+	"workflow_simulations": "phase 5",
+	"workflow_snapshots":   "phase 5",
+	"workflow_versions":    "phase 5",
+	"workflows":            "phase 5",
+
+	"log_drains":              "phase 6",
+	"notification_channels":   "phase 6",
+	"notification_deliveries": "phase 6",
+	"webhook_deliveries":      "phase 6",
+	"webhook_subscriptions":   "phase 6",
+	"job_slos":                "phase 6",
+	"job_stats_hourly":        "phase 6",
+	"deployment_versions":     "phase 6",
+}
+
+func isolationProjectTables(t *testing.T, ctx context.Context) []string {
+	t.Helper()
+	rows, err := testDB.Pool.Query(ctx, `
+		SELECT c.relname
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+		ORDER BY c.relname`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var tables []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		tables = append(tables, name)
+	}
+	require.NoError(t, rows.Err())
+	return tables
+}
+
+func TestProjectIsolationHarness(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	// A role that bypasses row level security proves the statements filter on
+	// their own.
+	var bypassesPolicies bool
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypassesPolicies))
+	require.True(t, bypassesPolicies, "the harness must run without row level security underneath")
+
+	tables := isolationProjectTables(t, ctx)
+	require.NotEmpty(t, tables)
+
+	for _, table := range tables {
+		_, scoped := isolationScoped[table]
+		_, excepted := isolationUnscoped[table]
+		assert.True(t, scoped != excepted, "table %s must be in exactly one of isolationScoped and isolationUnscoped", table)
+	}
+	for _, table := range slices.Sorted(maps.Keys(isolationScoped)) {
+		assert.Contains(t, tables, table, "scoped table is not in the schema")
+	}
+	t.Log("tables not scoped yet:")
+	for _, table := range slices.Sorted(maps.Keys(isolationUnscoped)) {
+		assert.Contains(t, tables, table, "exception for a table that is not in the schema")
+		t.Logf("  %s (%s)", table, isolationUnscoped[table])
+	}
+
+	for _, table := range slices.Sorted(maps.Keys(isolationScoped)) {
+		owner, other := scopedProject(newID()), scopedProject(newID())
+		row := isolationScoped[table](t, ctx, q, owner)
+		before := isolationSnapshot(t, ctx, table, row)
+
+		if row.get != nil {
+			t.Run("DB-002 get from another project: "+table, func(t *testing.T) {
+				seen, err := row.get(ctx, other)
+				require.NoError(t, err)
+				assert.False(t, seen)
+				seen, err = row.get(ctx, owner)
+				require.NoError(t, err)
+				assert.True(t, seen, "the owner must still see the row, or the check proves nothing")
+			})
+		}
+		if row.list != nil {
+			t.Run("DB-002 list from another project: "+table, func(t *testing.T) {
+				seen, err := row.list(ctx, other)
+				require.NoError(t, err)
+				assert.False(t, seen)
+				seen, err = row.list(ctx, owner)
+				require.NoError(t, err)
+				assert.True(t, seen, "the owner must still list the row, or the check proves nothing")
+			})
+		}
+		if row.update != nil {
+			t.Run("DB-008 update from another project: "+table, func(t *testing.T) {
+				require.NoError(t, row.update(ctx, other))
+				assert.Equal(t, before, isolationSnapshot(t, ctx, table, row))
+			})
+		}
+		if row.remove != nil {
+			t.Run("DB-009 delete from another project: "+table, func(t *testing.T) {
+				require.NoError(t, row.remove(ctx, other))
+				assert.Equal(t, before, isolationSnapshot(t, ctx, table, row))
+			})
+		}
+	}
+}
+
+func isolationSnapshot(t *testing.T, ctx context.Context, table string, row isolationRow) string {
+	t.Helper()
+	var snapshot string
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT to_jsonb(x)::text FROM `+table+` x WHERE `+row.where, row.args...).Scan(&snapshot))
+	return snapshot
+}
+
+// isolationSeen turns a lookup into "was the row visible": not found is the
+// expected answer for a foreign scope and any other error fails the test.
+func isolationSeen(err, notFound error) (bool, error) {
+	if errors.Is(err, notFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// isolationRefused accepts the not found answer of a refused write. Success
+// would mean a statement matched a foreign row.
+func isolationRefused(err, notFound error) error {
+	if errors.Is(err, notFound) {
+		return nil
+	}
+	if err == nil {
+		return errors.New("write from another project succeeded")
+	}
+	return err
+}
+
+func isolationEnvironment(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	env := &domain.Environment{Name: "isolated", Slug: "isolated-" + newID()}
+	require.NoError(t, q.CreateEnvironment(ctx, owner, env))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetEnvironment(ctx, scope, env.ID)
+			return isolationSeen(err, store.ErrEnvironmentNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListEnvironments(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(e domain.Environment) bool { return e.ID == env.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			err := q.UpdateEnvironment(ctx, scope, &domain.Environment{ID: env.ID, Name: "taken", Slug: "taken"})
+			return isolationRefused(err, store.ErrEnvironmentNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteEnvironment(ctx, scope, env.ID), store.ErrEnvironmentNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{env.ID},
+	}
+}
+
+func isolationJobGroup(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	group := &domain.JobGroup{Name: "isolated", Slug: "isolated-" + newID()}
+	require.NoError(t, q.CreateJobGroup(ctx, owner, group))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			_, err := q.GetJobGroup(ctx, scope, group.ID)
+			return isolationSeen(err, store.ErrJobGroupNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListJobGroups(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(g domain.JobGroup) bool { return g.ID == group.ID }), err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			err := q.UpdateJobGroup(ctx, scope, &domain.JobGroup{ID: group.ID, Name: "taken", Slug: "taken"})
+			return isolationRefused(err, store.ErrJobGroupNotFound)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.DeleteJobGroup(ctx, scope, group.ID), store.ErrJobGroupNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{group.ID},
+	}
+}
+
+// Idempotency keys have no get or list: acquiring is the only read, and under
+// another project it claims a separate row.
+func isolationIdempotencyKey(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	key := "isolated-" + newID()
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, owner, key, time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, store.IdempotencyAcquired, status)
+	return isolationRow{
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return q.CompleteIdempotencyKey(ctx, scope, key, http.StatusTeapot, nil, nil)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			deleted, err := q.DeleteIdempotencyKey(ctx, scope, key)
+			if err == nil && deleted != 0 {
+				return errors.New("delete from another project removed a row")
+			}
+			return err
+		},
+		where: `project_id = $1 AND key = $2`,
+		args:  []any{owner.ProjectID(), key},
+	}
+}
