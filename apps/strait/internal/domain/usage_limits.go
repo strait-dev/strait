@@ -24,8 +24,8 @@ const (
 	UsageLimitChannels      UsageLimitKey = "channels"
 	UsageLimitCronSchedules UsageLimitKey = "cron_schedules"
 	UsageLimitWorkers       UsageLimitKey = "workers"
-	// UsageLimitEventTriggers counts the event waits a project holds open, not the rows of
-	// waits that ended.
+	// UsageLimitEventTriggers counts the event waits the job runs of a project hold open, not the
+	// rows of waits that ended. Waits of workflow steps are left out: no caller can be refused.
 	UsageLimitEventTriggers UsageLimitKey = "event_triggers"
 	// UsageLimitProjects counts the live projects of one organization. It has no per-project
 	// entry: only the instance default applies.

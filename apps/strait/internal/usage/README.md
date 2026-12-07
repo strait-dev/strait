@@ -105,7 +105,8 @@ Existing connections are never evicted.
 `max_dispatch_priority` (the highest priority a project may dispatch), and `pipeline_steps` (the
 most steps one pipeline may have). A value is a positive integer or
 `"unlimited"`. Zero, negative, fractional, non-numeric, and unknown keys fail the load with a
-`*ConfigError` that names the key.
+`*ConfigError` that names the key. `event_triggers` counts only the open event waits of job runs,
+not those of workflow steps.
 
 **Modes**: `enforce` (default), `warn` (allow and report the breach through `OnBreach`), and
 `disabled` (skip the check; meters are still recorded).

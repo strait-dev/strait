@@ -93,8 +93,8 @@ usage module README for how each caller treats a refusal.
 **A counted resource is created.** The environment, log drain, notification channel, job, and
 cron schedule create handlers call `usage.AdmitCreate` with the request's own transaction. The
 two SDK calls that open an event wait (wait-for-event and an awaited spawn) call it for
-`event_triggers` in the transaction that writes the wait, which counts the waits still open;
-waits a workflow step opens are counted but not refused. A worker stream registers through
+`event_triggers` in the transaction that writes the wait, which counts the waits job runs still
+hold open; waits a workflow step opens are neither counted nor refused. A worker stream registers through
 `usage.ConnectionLimiter`.
 
 ## Events
