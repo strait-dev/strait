@@ -75,3 +75,34 @@ func TestOrganizationReadsRefuseEnvironmentKeys_ACC137(t *testing.T) {
 		assert.Empty(t, ms.ListJobsByOrgCalls(), path)
 	}
 }
+
+// An organization key bound to one environment must not read what the whole
+// organization used, or the thresholds it watches that with.
+func TestOrganizationUsageReadsRefuseEnvironmentKeys_ACC137(t *testing.T) {
+	t.Parallel()
+	const window = "&from=2026-01-01&to=2026-01-31"
+	paths := []string{
+		"/v1/usage/history?org_id=org-1" + window,
+		"/v1/usage/projects?org_id=org-1" + window,
+		"/v1/usage/export?org_id=org-1" + window,
+		"/v1/usage/anomalies?org_id=org-1",
+		"/v1/anomaly-config?org_id=org-1",
+	}
+	read := func(t *testing.T, environmentID, path string) int {
+		t.Helper()
+		srv := newUsageTestServerFull(t, usageTestServerOpts{
+			store:   orgKeyProjectStore("org-1", environmentID, domain.ScopeProjectsRead),
+			costSvc: &mockCostService{}, anomalySvc: &mockAnomalyService{},
+		})
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+orgKeyRaw)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	for _, path := range paths {
+		assert.Equal(t, http.StatusForbidden, read(t, "env-a", path), path)
+		assert.Equal(t, http.StatusOK, read(t, "", path), path)
+	}
+}

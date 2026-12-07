@@ -240,7 +240,7 @@ Organization (org_id)
 
 Everything lives inside a project. Organizations group projects but do not own resources directly. They exist for cross-project queries and cross-project API key access.
 
-`GET /v1/organizations/{orgID}/runs` and `/jobs` list across every project, so they need an organization key that is not bound to an environment, or the management secret.
+`GET /v1/organizations/{orgID}/runs` and `/jobs` list across every project, so they need an organization key that is not bound to an environment, or the management secret. The same holds for the organization's usage history, project costs, usage export, anomaly alerts, and anomaly settings.
 
 ## Related
 

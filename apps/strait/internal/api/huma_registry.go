@@ -94,25 +94,25 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Usage cost, budgets, and anomalies --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-usage-history", Method: http.MethodGet, Path: "/v1/usage/history",
-		Summary: "Get usage history", Description: "Returns the daily run cost for an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost.",
+		Summary: "Get usage history", Description: "Returns the daily run cost for an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost. It needs an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetUsageHistory)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-costs", Method: http.MethodGet, Path: "/v1/usage/projects",
-		Summary: "Get project costs", Description: "Returns the run cost of each project in an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost.",
+		Summary: "Get project costs", Description: "Returns the run cost of each project in an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost. It needs an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectCosts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-alerts", Method: http.MethodGet, Path: "/v1/usage/anomalies",
-		Summary: "Get anomaly alerts", Description: "Returns cost spike alerts for an organization based on its configured thresholds. An alert of kind spend is about the run cost; one of kind reported_cost is about what runs reported they spent themselves. The two are judged separately and can both be present.",
+		Summary: "Get anomaly alerts", Description: "Returns cost spike alerts for an organization based on its configured thresholds. An alert of kind spend is about the run cost; one of kind reported_cost is about what runs reported they spent themselves. The two are judged separately and can both be present. It needs an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyAlerts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-usage", Method: http.MethodGet, Path: "/v1/usage/export",
-		Summary: "Export usage data", Description: "Exports the daily run cost of an organization as CSV with the columns date, project, runs, orchestration_cost_usd, total_usd, and reported_cost_usd. reported_cost_usd is what runs reported they spent themselves and is not part of total_usd.",
+		Summary: "Export usage data", Description: "Exports the daily run cost of an organization as CSV with the columns date, project, runs, orchestration_cost_usd, total_usd, and reported_cost_usd. reported_cost_usd is what runs reported they spent themselves and is not part of total_usd. It needs an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 500, 501},
 	}, s.handleExportUsage)
 
@@ -138,13 +138,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-config", Method: http.MethodGet, Path: "/v1/anomaly-config",
-		Summary: "Get anomaly detection config", Description: "Returns the cost spike thresholds of an organization and the smallest daily amount that can raise an alert.",
+		Summary: "Get anomaly detection config", Description: "Returns the cost spike thresholds of an organization and the smallest daily amount that can raise an alert. It needs an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyConfig)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-anomaly-config", Method: http.MethodPut, Path: "/v1/anomaly-config",
-		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization and, optionally, the smallest daily amount that can raise an alert.",
+		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization and, optionally, the smallest daily amount that can raise an alert. It needs an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateAnomalyConfig)
 

@@ -71,6 +71,9 @@ func requireOrgScopedRead(ctx context.Context, orgID string) error {
 	if isInternalCaller(ctx) || scopesFromContext(ctx) == nil {
 		return nil
 	}
+	if environmentIDFromContext(ctx) != "" {
+		return huma.Error403Forbidden("reading across an organization requires a key bound to no environment")
+	}
 	if callerOrg := orgIDFromContext(ctx); callerOrg == "" || callerOrg != orgID {
 		return huma.Error403Forbidden("org-scoped read requires authentication bound to the target organization")
 	}
