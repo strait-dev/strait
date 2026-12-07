@@ -16,6 +16,7 @@ const (
 
 	refillGranted     = "granted"
 	refillNothingLeft = "nothing_left"
+	refillBusy        = "busy"
 	refillFailed      = "error"
 
 	returnDrain   = "drain"

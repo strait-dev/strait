@@ -31,6 +31,9 @@ const usageLeaseStripes = 64
 // usageLeaseLockTimeout bounds how long a grant waits behind exact checks.
 const usageLeaseLockTimeout = "250ms"
 
+// ErrUsageLeaseBusy is a grant that gave up waiting for the meter's lock.
+var ErrUsageLeaseBusy = errors.New("usage lease: the meter's lock is busy")
+
 // SpendUsageLease counts amount on the project's lease in the caller's transaction. It
 // reports false when the lease is gone, and the caller then decides against the limit.
 func (q *Queries) SpendUsageLease(ctx context.Context, scope ProjectScope, leaseID string, amount int64) (bool, error) {
@@ -141,7 +144,8 @@ func (q *Queries) ListUsageDaily(ctx context.Context, scope ProjectScope, from, 
 // GrantUsageLease leases a slice of what the grant's limits have left, adding to the lease
 // the node holds or opening one. It runs in its own transaction, under the lock exact
 // checks take, so it must not be called inside a caller's transaction. It returns an empty
-// slice when nothing is left to lease or the lock is busy.
+// slice when nothing is left to lease, and ErrUsageLeaseBusy when exact checks held the
+// lock too long.
 func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant domain.UsageLeaseGrant) (domain.UsageLeaseSlice, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GrantUsageLease")
 	defer span.End()
@@ -231,7 +235,7 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
-		return domain.UsageLeaseSlice{}, nil
+		return domain.UsageLeaseSlice{}, ErrUsageLeaseBusy
 	}
 	if err != nil {
 		return domain.UsageLeaseSlice{}, fmt.Errorf("grant usage lease: %w", err)

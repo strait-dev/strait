@@ -265,6 +265,28 @@ func TestUsageLeases(t *testing.T) {
 		assert.Equal(t, counted(t, project), usedTotal(t, testDB.Pool, project, usage.MeterRuns))
 	})
 
+	t.Run("USE-036 a refill that found the lock busy is asked for again at once", func(t *testing.T) {
+		ctx := t.Context()
+		project := newProject()
+		svc, _ := leasingNode(t, dailyLimit("1000"), quiet)
+		// A long exact check holds the meter's lock past what a refill waits.
+		holder, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+		_, err = holder.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "usage:"+project+":runs")
+		require.NoError(t, err)
+
+		var wg conc.WaitGroup
+		wg.Go(func() { assert.NoError(t, admit(t, svc, project, 1)) })
+		time.Sleep(500 * time.Millisecond)
+		require.NoError(t, holder.Rollback(ctx))
+		wg.Wait()
+
+		started := time.Now()
+		warm(t, svc, project)
+		assert.Less(t, time.Since(started), 400*time.Millisecond)
+	})
+
 	t.Run("USE-017 USE-036 a lease past its expiry is reaped by another node with its count", func(t *testing.T) {
 		project := newProject()
 		dead, _ := leasingNode(t, dailyLimit("1000"), quiet)
