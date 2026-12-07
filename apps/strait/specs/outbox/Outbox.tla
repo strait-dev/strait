@@ -1,8 +1,9 @@
 ------------------------------- MODULE Outbox -------------------------------
-(* The event outbox and its relay, for the events of one aggregate (one run).*)
-(* Producers take a seq before they commit. Relays elect a leader with a     *)
-(* session advisory lock, fence their passes with one row, write delivery    *)
-(* rows in the pass transaction, and publish to Redis before it commits.     *)
+(* The event outbox and its relay, for the events of one or two aggregates   *)
+(* (runs). Producers take a seq before they commit. Relays elect a leader    *)
+(* with a session advisory lock, fence their passes with one row, write the  *)
+(* delivery rows of a batch together in the pass transaction, one event at a *)
+(* time when that fails, and publish to Redis before the commit.             *)
 (* A relay can stall anywhere; the database ends its quiet session and its   *)
 (* idle transaction. See README.md for what each action stands for.          *)
 EXTENDS Naturals, FiniteSets
@@ -22,7 +23,11 @@ CONSTANTS
     Watermark,       \* mutation: scan after the highest published seq
     FenceOnSession,  \* the fence is raised on the leader's own session
     FencedExport,    \* the export holds the fence while it reads and marks
-    ClientBySeq      \* a client ignores a seq lower than one it has seen
+    ClientBySeq,     \* a client ignores a seq lower than one it has seen
+    TwoAggregates,   \* odd seqs are of one aggregate and even ones of another
+    Isolation        \* what an event that cannot be written holds back:
+                     \* "aggregate" it and the later ones of its aggregate;
+                     \* the mutations "event" only it, "batch" every event
 
 VARIABLES
     ev,              \* "none", "open", "committed", "rolledback", per seq
@@ -38,15 +43,17 @@ VARIABLES
 vars == <<ev, row, sinkRows, fence, lock, relay, sent, budget, flags>>
 
 Seqs == 1..MaxEvents
+Agg(s) == IF TwoAggregates /\ s % 2 = 0 THEN 2 ELSE 1
+Same(S, s) == {u \in S : Agg(u) = Agg(s)}
 \* Nothing in the actions limits takeovers; TypeOK checks that this is enough.
 MaxFence == 1 + 2 * (MaxFaults + MaxFreezes)
 NoOne == "noone"
 
 Flags == {"rowOrder", "sentOrder", "firstSentOrder", "staleMark",
-          "staleExport", "lateFence", "clientRegressed"}
+          "staleExport", "lateFence", "clientRegressed", "collateral"}
 
 Fresh == [pc |-> "follow", fence |-> 0, session |-> FALSE, leads |-> FALSE,
-          tx |-> "none", batch |-> {}, bad |-> 0, export |-> {},
+          tx |-> "none", batch |-> {}, bad |-> {}, poison |-> 0, export |-> {},
           exportFence |-> 0, frozen |-> FALSE]
 
 TypeOK ==
@@ -59,9 +66,11 @@ TypeOK ==
     /\ lock \in Relays \cup {NoOne}
     /\ \A r \in Relays :
           /\ relay[r].pc \in {"follow", "fencing", "idle", "held", "listed",
-                              "delivered", "sent"}
+                              "apart", "delivered", "sent"}
           /\ relay[r].tx \in {"none", "open", "dead"}
           /\ relay[r].batch \subseteq Seqs
+          /\ relay[r].bad \subseteq Seqs
+          /\ relay[r].poison \in Seqs \cup {0}
           /\ relay[r].export \subseteq Seqs
           /\ relay[r].exportFence \in 0..MaxFence
     /\ sent \subseteq Seqs
@@ -89,7 +98,7 @@ Init ==
 Insert(s) ==
     /\ ev[s] = "none"
     /\ \A u \in Seqs : u < s => ev[u] # "none"
-    /\ Serialized => \A u \in Seqs : ev[u] # "open"
+    /\ Serialized => \A u \in Same(Seqs, s) : ev[u] # "open"
     /\ ev' = [ev EXCEPT ![s] = "open"]
     /\ UNCHANGED <<row, sinkRows, fence, lock, relay, sent, budget, flags>>
 
@@ -154,7 +163,7 @@ Pending ==
     {s \in Seqs :
         /\ Waiting(s)
         /\ ~row[s].backoff
-        /\ \A u \in Seqs : (u < s /\ Waiting(u)) => ~row[u].backoff
+        /\ \A u \in Same(Seqs, s) : (u < s /\ Waiting(u)) => ~row[u].backoff
         /\ Watermark => s > Highest({u \in Seqs : row[u].published})}
 
 \* HoldOutboxFence: errFenced ends the session.
@@ -173,29 +182,49 @@ List(r) ==
 
 \* The database ended the transaction: the next statement fails.
 Abort(r) ==
-    /\ Running(r) /\ relay[r].pc \in {"held", "listed"} /\ relay[r].tx = "dead"
+    /\ Running(r) /\ relay[r].pc \in {"held", "listed", "apart"}
+    /\ relay[r].tx = "dead"
     /\ relay' = [relay EXCEPT ![r].pc = "idle", ![r].tx = "none",
-                              ![r].batch = {}]
+                              ![r].batch = {}, ![r].poison = 0]
     /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
 
-\* The savepoint writes. One event may fail, and later events of its
-\* aggregate are then skipped. `batch` keeps the ones that succeeded.
-Deliver(r) ==
+\* writeRows for the whole pass under one savepoint. Everything goes in, or the
+\* savepoint is rolled back: because of one event that cannot be written, or for
+\* a reason that no single event carries (0).
+Bulk(r) ==
     /\ Running(r) /\ relay[r].pc = "listed" /\ relay[r].tx = "open"
     /\ \/ /\ relay' = [relay EXCEPT ![r].pc = "delivered"]
           /\ UNCHANGED budget
-       \/ \E f \in relay[r].batch :
-             /\ budget.fails > 0
-             /\ budget' = [budget EXCEPT !.fails = @ - 1]
-             /\ relay' = [relay EXCEPT
-                           ![r].pc = "delivered",
-                           ![r].batch = {s \in @ : s < f},
-                           ![r].bad = f]
+       \/ /\ budget.fails > 0 /\ relay[r].batch # {}
+          /\ budget' = [budget EXCEPT !.fails = @ - 1]
+          /\ \E f \in relay[r].batch \cup {0} :
+                relay' = [relay EXCEPT ![r].pc = "apart", ![r].poison = f]
     /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags>>
+
+\* The events that wait for the one that cannot be written, itself included.
+Behind(S, f) == IF f = 0 THEN {} ELSE {s \in Same(S, f) : s >= f}
+
+\* writeApart: one event at a time, each under its own savepoint. `batch` keeps
+\* the events that were written and `bad` the ones that count an attempt.
+Fallback(r) ==
+    /\ Running(r) /\ relay[r].pc = "apart" /\ relay[r].tx = "open"
+    /\ LET b == relay[r].batch
+           f == relay[r].poison
+           poisoned == {f} \ {0}
+           ok == CASE Isolation = "aggregate" -> b \ Behind(b, f)
+                   [] Isolation = "event" -> b \ poisoned
+                   [] Isolation = "batch" -> {}
+           bad == IF Isolation = "batch" THEN b ELSE poisoned
+       IN
+       /\ relay' = [relay EXCEPT ![r].pc = "delivered", ![r].batch = ok,
+                                 ![r].bad = bad, ![r].poison = 0]
+       /\ flags' = IF bad \ poisoned # {} \/ (b \ ok) \ Behind(b, f) # {}
+                   THEN flags \cup {"collateral"} ELSE flags
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget>>
 
 \* A client connected all along has seen what Redis carried. By seq it applies an
 \* event that is not older than any of those; by id alone, any it has not seen.
-Applies(s) == IF ClientBySeq THEN s >= Highest(sent) ELSE s \notin sent
+Applies(s) == IF ClientBySeq THEN s >= Highest(Same(sent, s)) ELSE s \notin sent
 
 \* broadcast: Redis, in seq order, before the commit. It uses no database
 \* connection, so it happens even when the transaction is already gone. A
@@ -205,11 +234,11 @@ Broadcast(r) ==
     /\ \/ LET b == relay[r].batch IN
           /\ sent' = sent \cup b
           /\ flags' = flags
-               \cup (IF \E s \in b : \E u \in sent \ b : u > s
+               \cup (IF \E s \in b : \E u \in Same(sent \ b, s) : u > s
                      THEN {"sentOrder"} ELSE {})
-               \cup (IF \E s \in b \ sent : \E u \in sent : u > s
+               \cup (IF \E s \in b \ sent : \E u \in Same(sent, s) : u > s
                      THEN {"firstSentOrder"} ELSE {})
-               \cup (IF \E s \in b : Applies(s) /\ \E u \in sent : u > s
+               \cup (IF \E s \in b : Applies(s) /\ \E u \in Same(sent, s) : u > s
                      THEN {"clientRegressed"} ELSE {})
           /\ UNCHANGED budget
        \/ /\ relay[r].batch # {} /\ budget.redis > 0
@@ -222,13 +251,13 @@ Broadcast(r) ==
 Commit(r) ==
     /\ Running(r) /\ relay[r].pc = "sent"
     /\ LET ok == relay[r].batch
-           f == relay[r].bad
+           bad == relay[r].bad
        IN
        IF relay[r].tx = "open"
        THEN /\ row' = [s \in Seqs |->
                   IF s \in ok
                   THEN [row[s] EXCEPT !.published = TRUE, !.backoff = FALSE]
-                  ELSE IF s = f
+                  ELSE IF s \in bad
                   THEN [row[s] EXCEPT
                           !.attempts = IF @ < MaxAttempts THEN @ + 1 ELSE @,
                           !.failed = row[s].attempts + 1 >= MaxAttempts,
@@ -238,14 +267,14 @@ Commit(r) ==
                   IF s \in ok /\ sinkRows[s] < 2 THEN sinkRows[s] + 1
                   ELSE sinkRows[s]]
             /\ flags' = flags
-                  \cup (IF \E s \in ok : \E u \in Seqs \ ok :
+                  \cup (IF \E s \in ok : \E u \in Same(Seqs \ ok, s) :
                               u > s /\ sinkRows[u] > 0
                         THEN {"rowOrder"} ELSE {})
-                  \cup (IF relay[r].fence # fence /\ (ok # {} \/ f # 0)
+                  \cup (IF relay[r].fence # fence /\ (ok # {} \/ bad # {})
                         THEN {"staleMark"} ELSE {})
        ELSE UNCHANGED <<row, sinkRows, flags>>
     /\ relay' = [relay EXCEPT ![r].pc = "idle", ![r].tx = "none",
-                              ![r].batch = {}, ![r].bad = 0]
+                              ![r].batch = {}, ![r].bad = {}]
     /\ UNCHANGED <<ev, fence, lock, sent, budget>>
 
 BackoffElapses(s) ==
@@ -331,7 +360,8 @@ Thaw(r) ==
 ---------------------------------------------------------------------------
 
 PassStep(r) ==
-    Hold(r) \/ List(r) \/ Abort(r) \/ Deliver(r) \/ Broadcast(r) \/ Commit(r)
+    \/ Hold(r) \/ List(r) \/ Abort(r) \/ Bulk(r) \/ Fallback(r)
+    \/ Broadcast(r) \/ Commit(r)
 
 Next ==
     \/ \E s \in Seqs :
@@ -373,6 +403,10 @@ RowsExactlyOnce ==
 
 \* Delivery rows of one aggregate are written in seq order.
 RowsInOrder == "rowOrder" \notin flags
+
+\* An event that cannot be written holds back itself and the later events of its
+\* aggregate, and is the only one that counts an attempt.
+FailureIsolated == "collateral" \notin flags
 
 \* A relay that was fenced off marks nothing in a pass.
 FencedPassWritesNothing == "staleMark" \notin flags

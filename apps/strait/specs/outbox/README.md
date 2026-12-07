@@ -1,8 +1,9 @@
 # Event outbox relay model
 
-`Outbox.tla` models the events of one aggregate (one run): producers that take a `seq` before they
-commit, relays that elect a leader and fence their passes and exports, the sinks, and a client of
-the live updates. Model last confirmed against the code at `b1012b9d7`.
+`Outbox.tla` models the events of one or two aggregates (runs): producers that take a `seq` before
+they commit, relays that elect a leader and fence their passes and exports, the write of a batch's
+delivery rows together and its fallback, and a client of the live updates. Model last confirmed
+against the code at `73832ab9c`.
 
 ```sh
 cd apps/strait
@@ -21,6 +22,7 @@ says about each:
 | A fenced-off old leader writes nothing to PostgreSQL | holds | holds for `exported_at` and `event_export_dead`; its ClickHouse rows can remain | not a database write |
 | A leader that lost its session cannot fence off its successor | holds | | |
 | A rolled back transaction yields no event | holds | holds | holds |
+| An event that cannot be written holds back its own aggregate only, and only it counts an attempt | holds | not checked | |
 
 Delivery rows are also written exactly once per published event, and a relay that stops running at
 any point, in or between passes, does not stop delivery: the database ends its session (30 s) and
@@ -47,10 +49,11 @@ comment of `events.Publish` states the requirement. Only the crash test harness 
 
 | File | Model | Checks | Result today |
 |---|---|---|---|
-| `Outbox.cfg` | the code | `TypeOK`, `NothingFromUncommitted`, `RowsExactlyOnce`, `RowsInOrder`, `FencedPassWritesNothing`, `FencedRelayWritesNothing`, `SuccessorKeepsFence`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 207,541 distinct states |
+| `Outbox.cfg` | the code | `TypeOK`, `NothingFromUncommitted`, `RowsExactlyOnce`, `RowsInOrder`, `FailureIsolated`, `FencedPassWritesNothing`, `FencedRelayWritesNothing`, `SuccessorKeepsFence`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 260,341 distinct states |
 | `OutboxAnalytics.cfg` | the code with the export loop | the same, `EveryEventDelivered` including analytics | holds, 33,724 states |
 | `OutboxRealtime.cfg` | the code, no sink or Redis failure | the same safety, `FirstSentInOrder`, `EveryEventSent` | holds, 54,517 states |
 | `OutboxClient.cfg` | the code, one failed Redis publish | `ClientNeverGoesBack` | holds, 7,152 states |
+| `OutboxBulk.cfg` | the code with two aggregates in a batch and a failed write | the delivery row promises, `FailureIsolated`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 25,928 states |
 | `OutboxBroken*.cfg` | mutated | see below | must fail |
 | `OutboxFinding*.cfg` | the code | a promise the code does not make | fail, by design |
 
@@ -68,6 +71,10 @@ The mutations, each removing one guard of the code:
   leader keeps the lock and nothing is delivered.
 - `OutboxBrokenWatermark.cfg`: scan after the highest published `seq`. A lower `seq` that commits
   late is never delivered.
+- `OutboxBrokenBulkIsolation.cfg`: no fallback after the write of a batch fails. Every event of the
+  batch counts an attempt and waits.
+- `OutboxBrokenBulkOrder.cfg`: a fallback that writes the events behind the one that failed. The
+  failed one is later written after a newer one of its aggregate.
 
 The failures that are by design:
 
@@ -87,9 +94,12 @@ publishes has no `seq` to compare an old resend with, and the model does not cov
 ## Bounds
 
 One aggregate; 2 events; 2 relays; 2 lost sessions, transactions or processes, and 1 relay that
-stops running (1 fault in the analytics configurations); 1 failed delivery; 3 attempts before an
-event is given up on (10 in the code). Safety was also run once and held with 3 events (1.1 million
-states) and with 3 relays (1.1 million states); liveness was not run at those sizes.
+stops running (1 fault in the analytics configurations); 1 failed write; 3 attempts before an
+event is given up on (10 in the code). `OutboxBulk.cfg` and the bulk mutations have 2 aggregates
+and 3 events, with 1 fault and no relay that stops. Safety was also run once and held for the bulk
+model with 4 events and 2 failed writes (330,718 states) and with 3 events, 2 faults and 1 stopped
+relay (2,804,144 states). Liveness at that last size does not fit in 8 GB. Safety with 3 relays was
+run once before the bulk write was added.
 
 ## What each action stands for
 
@@ -97,26 +107,29 @@ Line numbers are at the commit above.
 
 | Action | Code |
 |---|---|
-| `Insert`, `End` | `InsertOutboxEvents`, `internal/store/event_outbox.go:110`, or a capture trigger, `migrations/000011_events_outbox.up.sql:131` to `240`; then the producer's commit or rollback |
-| `TryLead` | `internal/events/relay.go:134`; `internal/store/event_outbox_listener.go:68` |
-| `TakeFence` | `internal/events/relay.go:151`; `OutboxListener.TakeFence`, `internal/store/event_outbox_listener.go:81`; `AcquireOutboxFence`, `internal/store/event_outbox.go:153` |
-| `Notice` | `TakeFence` or `Wait` fails, `internal/events/relay.go:151` and `172` |
-| `Hold` | `holdFence`, `internal/events/relay.go:247`; `HoldOutboxFence`, `internal/store/event_outbox.go:166` |
-| `List` | `ListPendingOutboxEvents`, `internal/store/event_outbox.go:186` |
-| `Deliver` | `deliver` per event under a savepoint and the `blocked` aggregates, `internal/events/relay.go:263` to `278` |
-| `Broadcast` | `r.broadcast`, `internal/events/relay.go:279`; `internal/events/sinks.go:479` |
-| `Commit` | `MarkOutboxEvents`, `internal/events/relay.go:280`; `internal/store/event_outbox.go:252` |
-| `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go:310` |
-| `ExportRead` | `export`, `internal/events/export.go:24`; the reading transaction of `exportPass`, `export.go:70` and `79` |
-| `ExportMark` | `insertAnalytics`, `internal/events/export.go:112`; the marking transaction, `export.go:120` to `132` |
+| `Insert`, `End` | `InsertOutboxEvents`, `internal/store/event_outbox.go:114`, or a capture trigger, `migrations/000011_events_outbox.up.sql:131` to `240`; then the producer's commit or rollback |
+| `TryLead` | `internal/events/relay.go:138`; `internal/store/event_outbox_listener.go:70` |
+| `TakeFence` | `internal/events/relay.go:155`; `OutboxListener.TakeFence`, `internal/store/event_outbox_listener.go:83`; `AcquireOutboxFence`, `internal/store/event_outbox.go:163` |
+| `Notice` | `TakeFence` or `Wait` fails, `internal/events/relay.go:155` and `176` |
+| `Hold` | `holdFence`, `internal/events/relay.go:206`; `HoldOutboxFence`, `internal/store/event_outbox.go:176` |
+| `List` | `ListPendingOutboxEvents`, `internal/store/event_outbox.go:196`; `admit` and `plan`, `internal/events/plan.go:87` and `112` |
+| `Bulk` | `write`: `writeRows` for every event under one savepoint, `internal/events/relay.go:318` |
+| `Fallback` | `writeApart` per event and the `blocked` aggregates, `internal/events/relay.go:314` to `360` |
+| `Broadcast` | `r.broadcast`, `internal/events/relay.go:293`; `internal/events/sinks.go:423` |
+| `Commit` | `MarkOutboxEvents`, `internal/events/relay.go:294`; `internal/store/event_outbox.go:262` |
+| `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go:417` |
+| `ExportRead` | `export`, `internal/events/export.go:24`; the reading transaction of `exportPass`, `export.go:70` and `82` |
+| `ExportMark` | `insertAnalytics`, `internal/events/export.go:146`; the marking transaction, `export.go:119` to `135` |
 | `Applies` | `activityStreamOrder.admit`, `internal/api/activity_stream.go`; the client rule in `apps/docs/concepts/real-time.mdx` |
-| `SessionEnds` | `idle_session_timeout`, `internal/store/event_outbox_listener.go:59`, or a lost connection |
+| `SessionEnds` | `idle_session_timeout`, `internal/store/event_outbox_listener.go:61`, or a lost connection |
 | `TxEnds` | `idle_in_transaction_session_timeout`, `internal/store/pool.go:116`, or a lost connection |
 | `Crash`, `Freeze`, `Thaw` | the process dies, or stops running and maybe resumes |
 
 ## Left out
 
-Several aggregates and batches larger than the events at hand; the 500-event batch and the
+More than two aggregates and batches larger than the events at hand; a delivery that cannot be
+built in memory, which waits like one that cannot be written; the log drain's bound on a pass; the
+500-event batch and the
 keepalive between batches; cache invalidations and SLO wakes (both best effort); partitions and
 pruning (`maintain` is not fenced; its statements are safe to repeat); `Event.ID` repeats;
 `Relay.Drain` and `Relay.ExportPending`, which take the fence without the lock (no caller in
