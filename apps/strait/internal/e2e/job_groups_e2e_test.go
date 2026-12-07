@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -302,6 +304,36 @@ func TestE2E_JobDependency_InvalidConditionRejected(t *testing.T) {
 
 }
 
+// requireEnvironmentVariables asserts that the API names the variables an environment resolves
+// to and returns no value of them, and that the stored values are want.
+func requireEnvironmentVariables(t *testing.T, projectID, envID string, want map[string]string) {
+	t.Helper()
+	w := doRequest(t, http.MethodGet, "/v1/environments/"+envID+"/variables", "", projectID)
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+
+	masked := make(map[string]any, len(want))
+	for name, value := range want {
+		masked[name] = "[redacted]"
+		assert.NotContains(t, body, `:"`+value+`"`)
+	}
+	assert.Equal(t, masked, asObject(t, mustDecodeObject(t, w), "variables"))
+
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	stored, err := testStore.GetResolvedEnvironmentVariables(context.Background(), scope, envID)
+	require.NoError(t, err)
+	assert.Equal(t, want, stored)
+}
+
+// createDevEnvironment gives a project the environment its secrets name.
+func createDevEnvironment(t *testing.T, projectID string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"project_id":"%s","name":"Dev","slug":"dev"}`, projectID)
+	w := doRequest(t, http.MethodPost, "/v1/environments/", body, projectID)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+}
+
 func TestE2E_Environment_CreateAndGet(t *testing.T) {
 	mustClean(t)
 
@@ -326,19 +358,7 @@ func TestE2E_Environment_CreateAndGet(t *testing.T) {
 
 		asString(t, env, "id"))
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/"+envID+"/variables", "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	resolved := asObject(t, mustDecodeObject(t, w), "variables")
-	require.Equal(t, "us-east-1",
-
-		asString(t,
-			resolved,
-			"REGION"),
-	)
-
+	requireEnvironmentVariables(t, projectID, envID, map[string]string{"REGION": "us-east-1"})
 }
 
 func TestE2E_Environment_ListByProject(t *testing.T) {
@@ -402,30 +422,7 @@ func TestE2E_Environment_Inheritance(t *testing.T) {
 
 	childID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/"+childID+"/variables", "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	variables := asObject(t, mustDecodeObject(t, w), "variables")
-	require.Equal(t, "1",
-
-		asString(
-			t, variables,
-			"A"),
-	)
-	require.Equal(t, "child",
-
-		asString(t, variables,
-
-			"B"))
-	require.Equal(t, "3",
-
-		asString(
-			t, variables,
-			"C"),
-	)
-
+	requireEnvironmentVariables(t, projectID, childID, map[string]string{"A": "1", "B": "child", "C": "3"})
 }
 
 func TestE2E_Environment_Delete(t *testing.T) {
@@ -480,18 +477,7 @@ func TestE2E_Environment_Update(t *testing.T) {
 			"name",
 		))
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/"+envID+"/variables", "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	vars := asObject(t, mustDecodeObject(t, w), "variables")
-	require.Equal(t, "debug",
-
-		asString(t, vars,
-			"LOG_LEVEL",
-		))
-
+	requireEnvironmentVariables(t, projectID, envID, map[string]string{"LOG_LEVEL": "debug", "REGION": "eu"})
 }
 
 func TestE2E_Environment_ResolvedVariablesEndpoint(t *testing.T) {
@@ -507,18 +493,7 @@ func TestE2E_Environment_ResolvedVariablesEndpoint(t *testing.T) {
 
 	envID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/"+envID+"/variables", "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	vars := asObject(t, mustDecodeObject(t, w), "variables")
-	require.Equal(t, "abc",
-
-		asString(t, vars,
-			"TOKEN",
-		))
-
+	requireEnvironmentVariables(t, projectID, envID, map[string]string{"TOKEN": "abc"})
 }
 
 func TestE2E_JobHealth_GetStats(t *testing.T) {
@@ -751,6 +726,7 @@ func TestE2E_Secret_CreateAndList(t *testing.T) {
 	projectID := testutil.ID("proj-secret-create-" + newID())
 	job := createJob(t, projectID, "Secret Job", "secret-job-"+newID())
 	jobID := asString(t, job, "id")
+	createDevEnvironment(t, projectID)
 
 	secretBody := fmt.Sprintf(`{"project_id":"%s","job_id":"%s","environment":"dev","secret_key":"API_KEY","value":"super-secret"}`,
 		projectID, jobID)
@@ -793,6 +769,7 @@ func TestE2E_Secret_Delete(t *testing.T) {
 	projectID := testutil.ID("proj-secret-delete-" + newID())
 	job := createJob(t, projectID, "Secret Delete Job", "secret-delete-"+newID())
 	jobID := asString(t, job, "id")
+	createDevEnvironment(t, projectID)
 
 	w := doRequest(t, http.MethodPost, "/v1/secrets/", fmt.Sprintf(`{"project_id":"%s","job_id":"%s","environment":"dev","secret_key":"TOKEN","value":"abc123"}`,
 		projectID, jobID), projectID)

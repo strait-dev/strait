@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -38,6 +39,7 @@ import (
 
 	grpcpkg "strait/internal/api/grpc"
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -145,23 +147,19 @@ func countWorkerTasksByStatus(t *testing.T, ctx context.Context, workerID string
 func verifyHMACSignature(secret string, r *http.Request) bool {
 	sig := r.Header.Get("X-Strait-Signature")
 	ts := r.Header.Get("X-Strait-Timestamp")
-	if sig == "" || ts == "" {
+	runID := r.Header.Get("X-Run-ID")
+	if sig == "" || ts == "" || runID == "" {
+		return false
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
 		return false
 	}
 
-	var body []byte
-	if r.Body != nil {
-		buf := make([]byte, 1<<20)
-		n, _ := r.Body.Read(buf)
-		body = buf[:n]
-	}
-
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts))
-	mac.Write([]byte("."))
+	mac.Write([]byte(ts + "." + runID + "."))
 	mac.Write(body)
-	expected := "v1=" + hex.EncodeToString(mac.Sum(nil))
-	return sig == expected
+	return hmac.Equal([]byte(sig), []byte("v1="+hex.EncodeToString(mac.Sum(nil))))
 }
 
 // TestEndToEndWorkerMode verifies the complete worker-mode execution path:
@@ -249,7 +247,8 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	}
 
 	// Build a WorkerDispatcher wired to the same registry and result channels.
-	dispatcher := grpcpkg.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels)
+	dispatcher := grpcpkg.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
+		WithSecretDecryptor(newSTR526Encryptor(t))
 	costStore := usage.NewCostPGStore(testEnv.DB.Pool)
 	rdb := redis.NewClient(testEnv.Redis.Options())
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -426,7 +425,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 	// Verify HMAC signing contract:
 	// For each run's payload, compute X-Strait-Signature and verify it against
 	// an httptest.Server that implements the same verification the SDK would use.
-	// This proves the signing algorithm (HMAC-SHA256, v1=<hex>, timestamp.payload)
+	// This proves the signing algorithm (HMAC-SHA256, v1=<hex>, timestamp.run_id.payload)
 	// matches what the SDK expects.
 	var sigOK, sigBad atomic.Int64
 	sdkServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -456,12 +455,8 @@ func TestEndToEndHTTPMode(t *testing.T) {
 		}
 		ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 
-		// Compute HMAC as the HTTP executor would.
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(ts))
-		mac.Write([]byte("."))
-		mac.Write(payload)
-		sig := "v1=" + hex.EncodeToString(mac.Sum(nil))
+		// Sign with the executor's own signer; the server verifies on its own.
+		sig := straitcrypto.SignRequest([]byte(secret), ts, runID, payload)
 
 		// POST to the SDK server (directly, not through the SSRF guard).
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, sdkServer.URL,
@@ -469,6 +464,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 		require.NoError(t, err)
 
 		req.Header.Set("X-Strait-Signature", sig)
+		req.Header.Set("X-Run-ID", runID)
 		req.Header.Set("X-Strait-Timestamp", ts)
 		req.Header.Set("Content-Type", "application/json")
 

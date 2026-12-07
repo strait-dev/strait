@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,20 +83,29 @@ func insertE2EProject(t *testing.T, projectID, org, name string) {
 	require.NoError(t, err)
 }
 
-func resetE2EHarness(ctx context.Context) error {
+// stopE2EHarness stops what the last harness left running. Its ticker, and the Record entries
+// its server still writes in the background, would deadlock with the next truncate.
+func stopE2EHarness() {
 	if cancelTestQueue != nil {
 		cancelTestQueue()
+		cancelTestQueue = nil
 	}
+	if testServer != nil {
+		testServer.Close()
+		testServer = nil
+	}
+}
 
-	queueCtx, cancel := context.WithCancel(ctx)
-	cancelTestQueue = cancel
+func resetE2EHarness(ctx context.Context) error {
+	stopE2EHarness()
+
 	testQueue = queue.NewPgQueQueue(testEnv.DB.Pool, queue.NewPostgresRunWriter(testEnv.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "e2e-" + uuid.Must(uuid.NewV7()).String(),
 		ReceiveWindow: 100,
 		RunAdmission:  e2eRunAdmission(),
 	})
-	go testQueue.RunTicker(queueCtx)
+	cancelTestQueue = startTicker(testQueue)
 
 	testEncryptor, err := crypto.NewKeyRotatorFromStrings(testEncryptionKey)
 	if err != nil {
@@ -124,6 +134,7 @@ func resetE2EHarness(ctx context.Context) error {
 
 func mustClean(t *testing.T) {
 	t.Helper()
+	stopE2EHarness()
 	require.NoError(t, testEnv.
 		DB.CleanTables(
 		context.Background()))
@@ -135,17 +146,26 @@ func mustClean(t *testing.T) {
 func newIsolatedQueue(t testing.TB) *queue.PgQueQueue {
 	t.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-
 	q := queue.NewPgQueQueue(testEnv.DB.Pool, queue.NewPostgresRunWriter(testEnv.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "e2e-" + uuid.Must(uuid.NewV7()).String(),
 		ReceiveWindow: 100,
 		RunAdmission:  e2eRunAdmission(),
 	})
-	go q.RunTicker(ctx)
+	t.Cleanup(startTicker(q))
 	return q
+}
+
+// startTicker ticks q until the returned stop is called. Stop returns once the ticker is gone:
+// one still running deadlocks with the next test's truncate.
+func startTicker(q *queue.PgQueQueue) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var ticking sync.WaitGroup
+	ticking.Go(func() { q.RunTicker(ctx) })
+	return func() {
+		cancel()
+		ticking.Wait()
+	}
 }
 
 // e2eRunAdmission meters runs into usage_daily the way the server does, with no limits, so
@@ -900,14 +920,11 @@ func TestE2E_RunEvents(t *testing.T) {
 		StatusOK,
 		w.Code)
 
+	// The timeline holds the run's moves beside what it logged.
 	events := mustDecodeList(t, w)
-	require.Len(t, events,
-
-		1)
-	require.Equal(t, "Processing started",
-
-		asString(t, events[0], "message"))
-
+	require.Len(t, events, 2)
+	require.Equal(t, "run moved to running", asString(t, events[0], "message"))
+	require.Equal(t, "Processing started", asString(t, events[1], "message"))
 }
 
 func TestE2E_RunAnnotations(t *testing.T) {
@@ -1357,6 +1374,9 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 
 	// Assign member.
 	assignBody := fmt.Sprintf(`{"user_id":"e2e-user-1","role_id":"%s"}`, roleID)
+	outsider := doRequest(t, http.MethodPost, "/v1/members",
+		fmt.Sprintf(`{"user_id":"e2e-outsider","role_id":"%s"}`, roleID), projectID)
+	require.Equal(t, http.StatusBadRequest, outsider.Code, "a user outside the organization takes no role")
 	aw := doRequest(t, http.MethodPost, "/v1/members", assignBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
