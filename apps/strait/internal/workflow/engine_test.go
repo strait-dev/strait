@@ -1981,28 +1981,64 @@ func TestStepCallback_OnJobRunTerminal_PausedWorkflowDoesNotScheduleChildren(t *
 
 func TestMapRunStatusToStepStatus(t *testing.T) {
 	t.Parallel()
+	result := json.RawMessage(`{"ok":true}`)
 	tests := []struct {
-		name      string
-		runStatus domain.RunStateName
-		want      domain.StepRunStatus
+		name       string
+		run        domain.JobRun
+		want       domain.StepRunStatus
+		wantFields map[string]any
 	}{
-		{name: "completed", runStatus: domain.RunStateCompleted, want: domain.StepCompleted},
-		{name: "canceled", runStatus: domain.RunStateCanceled, want: domain.StepCanceled},
-		{name: "failed", runStatus: domain.RunStateFailed, want: domain.StepFailed},
-		{name: "timed_out", runStatus: domain.RunStateTimedOut, want: domain.StepFailed},
-		{name: "dead_letter", runStatus: domain.RunStateDeadLetter, want: domain.StepFailed},
-		{name: "expired", runStatus: domain.RunStateExpired, want: domain.StepFailed},
-		{name: "unexpected queued", runStatus: domain.RunStateQueued, want: domain.StepFailed},
+		{
+			name:       "PIPE-072 a completed job run completes the step and keeps its result",
+			run:        domain.JobRun{Status: domain.RunStateCompleted, Result: result},
+			want:       domain.StepCompleted,
+			wantFields: map[string]any{"output": result},
+		},
+		{
+			name:       "PIPE-072 a canceled job run cancels the step",
+			run:        domain.JobRun{Status: domain.RunStateCanceled},
+			want:       domain.StepCanceled,
+			wantFields: map[string]any{},
+		},
+		{
+			name:       "PIPE-072 a failed job run fails the step with its error",
+			run:        domain.JobRun{Status: domain.RunStateFailed, FailureReason: domain.FailureReasonJobError, Error: "boom"},
+			want:       domain.StepFailed,
+			wantFields: map[string]any{"error": "boom"},
+		},
+		{
+			name:       "PIPE-072 a dead_letter job run fails the step with its error",
+			run:        domain.JobRun{Status: domain.RunStateDeadLetter, FailureReason: domain.FailureReasonCrash, Error: "heartbeat lost"},
+			want:       domain.StepFailed,
+			wantFields: map[string]any{"error": "heartbeat lost"},
+		},
+		{
+			name:       "PIPE-072 a timed_out job run without an error names its status",
+			run:        domain.JobRun{Status: domain.RunStateTimedOut},
+			want:       domain.StepFailed,
+			wantFields: map[string]any{"error": "job run ended with status timed_out"},
+		},
+		{
+			name:       "PIPE-072 an expired job run fails the step with its error",
+			run:        domain.JobRun{Status: domain.RunStateExpired, Error: "run expired"},
+			want:       domain.StepFailed,
+			wantFields: map[string]any{"error": "run expired"},
+		},
+		{
+			name:       "PIPE-072 a job run in a state that is not an end fails the step with a status message",
+			run:        domain.JobRun{Status: domain.RunStateQueued},
+			want:       domain.StepFailed,
+			wantFields: map[string]any{"error": "job run ended with unexpected status queued"},
+		},
 	}
 
 	for i := range tests {
 		tt := tests[i]
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			status, _ := mapRunStatusToStepStatus(&domain.JobRun{Status: tt.runStatus, Error: "err", Result: json.RawMessage(`{"ok":true}`)})
-			require.Equal(t,
-				tt.want, status,
-			)
+			status, fields := mapRunStatusToStepStatus(&tt.run)
+			require.Equal(t, tt.want, status)
+			require.Equal(t, tt.wantFields, fields)
 		})
 	}
 }

@@ -896,8 +896,6 @@ func TestMapRunStatusToStepStatus_AllTerminalStatuses(t *testing.T) {
 		{domain.RunStateFailed, domain.StepFailed, true, false},
 		{domain.RunStateDeadLetter, domain.StepFailed, true, false},
 		{domain.RunStateTimedOut, domain.StepFailed, true, false},
-		{domain.RunStateDeadLetter, domain.StepFailed, true, false},
-		{domain.RunStateDeadLetter, domain.StepFailed, true, false},
 		{domain.RunStateExpired, domain.StepFailed, true, false},
 		// Unexpected status should also map to failed.
 		{domain.RunStateName("something_weird"), domain.StepFailed, true, false},
