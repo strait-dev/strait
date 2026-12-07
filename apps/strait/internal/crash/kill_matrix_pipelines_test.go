@@ -542,3 +542,38 @@ func TestDUR034PipelineGracefulDrain(t *testing.T) {
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
+
+// TestDUR030PipelineKilledBeforeResultSaved kills the engine process after a
+// pipeline step's endpoint answered and before the step's result is written.
+func TestDUR030PipelineKilledBeforeResultSaved(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))
+	defer cancel()
+	m := startPipelineMatrix(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true}})
+
+	resume := m.pauseWorker2(t)
+	m.armWorker1(ctx, t, crashpoint.WorkerAfterDispatch)
+	runID := m.trigger(ctx, t, "dur030")()
+	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
+	defer wcancel()
+	require.NoError(t, waitExit(wctx, m.w1))
+	require.True(t, m.w1.SelfKilled(), "worker-1 exited without its kill point")
+	killAt := time.Now()
+	resume()
+	k := m.observeTakeover(ctx, t, runID, StepPrepare, killAt)
+	ensureRunning(ctx, t, m.w1)
+	m.approval(ctx, t, runID)()
+	rep, err := m.s.WaitPipelinesFinished(ctx, map[string]string{"dur030": runID}, recoveryBound)
+	require.NoError(t, err)
+
+	t.Run("DUR-030 the step's call is repeated with the same key, with one effect and one saved result", func(t *testing.T) {
+		calls := m.tap.CallsFor(k.JobRunID)
+		require.GreaterOrEqual(t, len(calls), 2, "the next owner did not make the call again")
+		keys := idempotencyKeys(calls)
+		require.Len(t, keys, 1, "calls carried different keys")
+		assert.NotEmpty(t, keys[0])
+		assert.Equal(t, 1, m.s.Endpoint.Effects()[k.JobRunID], "effects at the endpoint")
+		assert.Equal(t, 1, succeededAttempts(ctx, t, m.s, k.JobRunID), "attempts saved as succeeded")
+		assert.Equal(t, 1, rep.ByStatus[domain.WfStatusCompleted], rep.String())
+		assert.Empty(t, rep.Problems(), rep.String())
+	})
+}

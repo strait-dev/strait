@@ -79,7 +79,7 @@ func (g *Gate) close() {
 
 func (g *Gate) serve(w http.ResponseWriter, r *http.Request) {
 	attempt, _ := strconv.Atoi(r.Header.Get("X-Attempt"))
-	i := g.begin(Call{Key: r.Header.Get(KeyHeader), Attempt: attempt, At: time.Now()})
+	i := g.begin(Call{Key: r.Header.Get(KeyHeader), IdempotencyKey: r.Header.Get(IdempotencyHeader), Attempt: attempt, At: time.Now()})
 	answered := func(fn func(*Call)) {
 		g.update(i, func(c *Call) {
 			fn(c)

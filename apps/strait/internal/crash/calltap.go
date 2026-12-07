@@ -33,7 +33,7 @@ func (s *Stack) NewCallTap() *CallTap {
 	t := &CallTap{}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	t.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := t.begin(Call{Key: r.Header.Get(KeyHeader), At: time.Now()})
+		i := t.begin(Call{Key: r.Header.Get(KeyHeader), IdempotencyKey: r.Header.Get(IdempotencyHeader), At: time.Now()})
 		defer t.update(i, func(c *Call) { c.AnsweredAt = time.Now() })
 		proxy.ServeHTTP(w, r)
 	}))

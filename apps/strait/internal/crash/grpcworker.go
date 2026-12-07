@@ -104,7 +104,9 @@ type WorkerClientConfig struct {
 type Task struct {
 	RunID        string
 	AssignmentID string
-	Attempt      int32
+	// IdempotencyKey is the dedupe key the assignment carried.
+	IdempotencyKey string
+	Attempt        int32
 	// Gateway is the address of the stream the task arrived on.
 	Gateway string
 	At      time.Time
@@ -348,7 +350,10 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			running++
 			w.mu.Lock()
 			idx := len(w.tasks)
-			w.tasks = append(w.tasks, Task{RunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), Attempt: a.GetAttempt(), Gateway: addr, At: time.Now()})
+			w.tasks = append(w.tasks, Task{
+				RunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), IdempotencyKey: a.GetIdempotencyKey(),
+				Attempt: a.GetAttempt(), Gateway: addr, At: time.Now(),
+			})
 			w.progress.broadcast()
 			w.mu.Unlock()
 			attempt := int(a.GetAttempt())

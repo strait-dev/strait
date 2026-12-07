@@ -12,10 +12,13 @@ import (
 	"time"
 )
 
-// KeyHeader is the request header the endpoint reads the idempotency key
-// from. The engine sends no separate key header: the run ID is the key that
-// every attempt of one run carries.
+// KeyHeader is the request header the recorders and the endpoint ledger key
+// calls on: the run ID, which every attempt of one run carries.
 const KeyHeader = "X-Run-ID"
+
+// IdempotencyHeader carries the key the engine gives a customer to dedupe by.
+// Each Call records it.
+const IdempotencyHeader = "Strait-Idempotency-Key"
 
 // EndpointConfig sets how a fake customer endpoint behaves.
 type EndpointConfig struct {
@@ -87,7 +90,10 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(io.Discard, r.Body)
 	key := r.Header.Get(KeyHeader)
 	attempt, _ := strconv.Atoi(r.Header.Get("X-Attempt"))
-	i := e.begin(Call{Key: key, Attempt: attempt, At: time.Now(), Signed: r.Header.Get("X-Strait-Signature") != ""})
+	i := e.begin(Call{
+		Key: key, IdempotencyKey: r.Header.Get(IdempotencyHeader), Attempt: attempt, At: time.Now(),
+		Signed: r.Header.Get("X-Strait-Signature") != "",
+	})
 	gone := func() { e.update(i, func(c *Call) { c.AnsweredAt = time.Now() }) }
 
 	if !e.hold.wait(r.Context(), attempt) {

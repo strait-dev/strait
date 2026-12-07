@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -163,5 +165,79 @@ func TestTimerDueDuringFailover(t *testing.T) {
 		assert.Less(t, samplePercentile(t, late, timers, 100, "timer wake"), failoverBound, "latest timer wake")
 		assert.Greater(t, maxLate, downtime, "no timer came due while both workers were down")
 		assert.Empty(t, rep.Problems(), rep.String())
+	})
+}
+
+// deadlineLateness reads how long after the instant in column a run finished,
+// and the instant itself.
+func deadlineLateness(ctx context.Context, t *testing.T, s *Stack, runID, column string) (time.Time, time.Duration) {
+	t.Helper()
+	var at time.Time
+	var lateSecs float64
+	require.NoError(t, s.DB.QueryRow(ctx,
+		`SELECT `+column+`, COALESCE(extract(epoch FROM finished_at - `+column+`), 0)::float8 FROM runs WHERE id = $1`,
+		runID).Scan(&at, &lateSecs))
+	return at, time.Duration(lateSecs * float64(time.Second))
+}
+
+// TestRunDeadlinesAcrossCrash kills every process while a run timeout and a
+// start deadline are counting.
+func TestRunDeadlinesAcrossCrash(t *testing.T) {
+	// bound is how late after its instant a deadline may be acted on: reaper
+	// cycles of a second, plus the takeover of the killed processes' work.
+	const bound = 15 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
+	defer cancel()
+	s := Start(t, Config{})
+
+	t.Run("DUR-090 a run timeout fires at its stated time after a crash", func(t *testing.T) {
+		ep := s.NewEndpoint(EndpointConfig{Dedupe: true})
+		ep.Hold()
+		defer ep.Release()
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "run-timeout", TimeoutSecs: 600}, JobOptions{
+			EndpointURL: ep.URL(),
+			Fields:      map[string]any{"run_timeout_secs": 30},
+		})
+		require.NoError(t, err)
+		runID, err := s.TriggerRun(ctx, jobID, "run-timeout-1")
+		require.NoError(t, err)
+		_, err = ep.WaitCalls(ctx, 1)
+		require.NoError(t, err)
+		before, _ := deadlineLateness(ctx, t, s, runID, "deadline_at")
+
+		require.NoError(t, KillAll(ctx, s.Processes()))
+		require.NoError(t, sleepCtx(ctx, 5*time.Second))
+		ensureRunning(ctx, t, s.Processes()...)
+
+		status, err := s.WaitRunStatus(ctx, runID, isTerminal)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateTimedOut, status)
+		after, late := deadlineLateness(ctx, t, s, runID, "deadline_at")
+		assert.True(t, before.Equal(after), "the crash restarted the run timeout: %s then %s", before, after)
+		assert.GreaterOrEqual(t, late, time.Duration(0), "timed out before the deadline")
+		assert.Less(t, late, bound)
+	})
+
+	t.Run("DUR-090 a start deadline expires the run at its stated time after a crash", func(t *testing.T) {
+		// No worker is connected for the queue, so the run cannot start.
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "start-deadline"}, JobOptions{
+			Fields: map[string]any{"execution_mode": "worker", "queue_name": "nobody"},
+		})
+		require.NoError(t, err)
+		runID, err := s.triggerJob(ctx, jobID, "start-deadline-1", map[string]any{"ttl_secs": 20})
+		require.NoError(t, err)
+		before, _ := deadlineLateness(ctx, t, s, runID, "expires_at")
+
+		require.NoError(t, KillAll(ctx, s.Processes()))
+		require.NoError(t, sleepCtx(ctx, 5*time.Second))
+		ensureRunning(ctx, t, s.Processes()...)
+
+		status, err := s.WaitRunStatus(ctx, runID, isTerminal)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateExpired, status)
+		after, late := deadlineLateness(ctx, t, s, runID, "expires_at")
+		assert.True(t, before.Equal(after), "the crash restarted the start deadline: %s then %s", before, after)
+		assert.GreaterOrEqual(t, late, time.Duration(0), "expired before the deadline")
+		assert.Less(t, late, bound)
 	})
 }

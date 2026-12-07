@@ -50,7 +50,7 @@ Everything except `doc.go` builds only with `-tags crash`.
 - `JobRuns`, `WaitRunStatus` (a timeout wraps `ErrRunNotFinished`), `ScheduleRuns`.
 
 **Recorders** (`recorder.go`, `endpoint.go`, `gate.go`, `calltap.go`): all four log the same
-`Call` (key, attempt, arrival and answer times, status, effect, signed, and the gate's
+`Call` (key, idempotency key, attempt, arrival and answer times, status, effect, signed, and the gate's
 `Forwarded`, `Abandoned`, `Failed`) and share `Calls()`, `CallsFor(key)`, `WaitFor(ctx, what,
 pred)`, `WaitCalls(ctx, n)`, and `ByKey(calls)`; the endpoint and gate also share `Hold()`,
 `HoldFrom(attempt)`, and `Release()`. Each has `URL()`.
@@ -158,8 +158,8 @@ database.
 ## Invariants and gotchas
 
 - The database is the source of truth: a run is created when its row exists, even when the
-  trigger response was lost to a kill. The engine sends no separate key header, so the run ID
-  (`X-Run-ID`) is the key every attempt carries and the ledgers key on it.
+  trigger response was lost to a kill. The ledgers key calls on the run ID (`X-Run-ID`), and
+  record the engine's `Strait-Idempotency-Key` on each call for the tests that check it.
 - Calls and effects differ. A deduping endpoint applies one effect per key by design, so a test
   that claims a run is dispatched once asserts on calls (`RepeatedCallKeys`) and one that claims
   an idempotent outcome asserts on effects (`RepeatedEffects`).

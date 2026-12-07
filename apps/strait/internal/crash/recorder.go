@@ -15,8 +15,10 @@ import (
 // set stay zero.
 type Call struct {
 	// Key is the run ID the call carried (KeyHeader).
-	Key     string
-	Attempt int
+	Key string
+	// IdempotencyKey is the engine's dedupe key (IdempotencyHeader).
+	IdempotencyKey string
+	Attempt        int
 	// At is when the call arrived, on the test's clock.
 	At time.Time
 	// AnsweredAt is when the adapter answered, or saw the caller go away. It is
