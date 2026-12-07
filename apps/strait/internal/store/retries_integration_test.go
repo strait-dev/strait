@@ -34,7 +34,7 @@ func TestRunRetryTimer(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
-	t.Run("DB-028 a passed retry time makes a queued run ready until it is cleared", func(t *testing.T) {
+	t.Run("a passed retry time makes a queued run ready until it is cleared", func(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("retry-ready"))
 		run := mustCreateRun(t, ctx, q, job)
