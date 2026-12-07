@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,5 +75,23 @@ func TestIntegration_SDKEventTriggerLimit(t *testing.T) {
 			assert.Equal(t, http.StatusTooManyRequests, code)
 		}
 		assert.Equal(t, 1, created)
+	})
+
+	// A workflow step has no caller to refuse, so its waits must not use up the room SDK calls have.
+	t.Run("USE-124 waits of workflow steps do not count toward the limit", func(t *testing.T) {
+		reset(t)
+		for _, triggerType := range []string{domain.TriggerTypeEvent, domain.TriggerTypeSleep, domain.TriggerTypeEvent} {
+			id := uuid.Must(uuid.NewV7()).String()
+			require.NoError(t, f.q.CreateEventTrigger(context.Background(), &domain.EventTrigger{
+				ID: id, EventKey: "step:" + id, ProjectID: f.job.ProjectID, SourceType: domain.EventSourceWorkflowStep,
+				TriggerType: triggerType, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
+				RequestedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
+			}))
+		}
+
+		f.mustSpawn(t, f.newParent(t).ID)
+		w := waitForEvent(t, f.newParent(t).ID)
+		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		refused(t, waitForEvent(t, f.newParent(t).ID))
 	})
 }

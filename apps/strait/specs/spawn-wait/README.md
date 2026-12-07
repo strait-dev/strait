@@ -43,5 +43,5 @@ The broken configurations remove one guard each:
 ## Bounds and limits
 
 Two runs, one wait each, a limit of one. Pause is not modelled: the reaper also times out a paused
-run, which keeps what it did before. Workflow `wait_for_event` steps open event triggers without
-the limit check, so the limit holds for SDK calls only.
+run, which keeps what it did before. Waits of workflow steps are not modelled: the limit neither
+counts nor refuses them.
