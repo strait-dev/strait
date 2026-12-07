@@ -3,6 +3,7 @@
 package record_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -116,6 +117,30 @@ func TestRetentionTrim(t *testing.T) {
 		assert.Zero(t, run(800))
 
 		f.requireValid(t, project, 3)
+	})
+
+	t.Run("DB-027 each chain is trimmed in its own transaction", func(t *testing.T) {
+		f := newRecordFixture(t)
+		healthy := testutil.ID("record-retention-healthy")
+		failing := testutil.ID("record-retention-failing")
+		f.appendAt(t, healthy, daysAgo(400))
+		f.appendAt(t, failing, daysAgo(400))
+		f.exec(t, `CREATE FUNCTION record_test_refuse_one() RETURNS trigger LANGUAGE plpgsql
+			AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+		f.exec(t, fmt.Sprintf(`CREATE TRIGGER record_test_refuse_one BEFORE INSERT ON event_outbox
+			FOR EACH ROW WHEN (NEW.project_id = '%s') EXECUTE FUNCTION record_test_refuse_one()`, failing))
+		defer func() {
+			f.exec(t, `DROP TRIGGER record_test_refuse_one ON event_outbox`)
+			f.exec(t, `DROP FUNCTION record_test_refuse_one()`)
+		}()
+
+		removed, err := record.NewRetention(f.queries, f.queries, 365).Run(f.ctx)
+
+		require.Error(t, err)
+		assert.EqualValues(t, 1, removed)
+		assert.Equal(t, 1, f.count(t, anchorCount, healthy))
+		assert.Zero(t, f.count(t, anchorCount, failing))
+		assert.Equal(t, 1, f.count(t, entryCount, failing))
 	})
 
 	t.Run("a legal hold stops the trim at the first held entry", func(t *testing.T) {
