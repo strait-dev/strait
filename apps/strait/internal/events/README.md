@@ -86,6 +86,9 @@ entries that `record.appended` events name.
 | `member.added`, `.updated`, `.removed` | triggers on `project_member_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append | log drain |
+| `usage.recorded` | the statement that adds to `usage_daily` (`internal/store`) | none |
+| `usage.limit_reached` | the admission that uses up a usage limit (`internal/store`) | none |
+| `budget.breached` | the first decision or cost write that finds a cost budget breached in a period (`internal/store`) | none |
 
 ## How it works
 

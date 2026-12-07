@@ -154,3 +154,52 @@ func TestCountedResources(t *testing.T) {
 		require.Error(t, h.svc.AdmitResource(ctx, nil, "", LimitJobs, counter(0)))
 	})
 }
+
+// callerTx stands for a caller's transaction, which MemoryStore ignores.
+type callerTx struct{ DBTX }
+
+func TestUsageLimitReachedAnnouncement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	admit := func(h *harness, amount int64) error {
+		_, err := h.svc.Admit(ctx, nil, "p1", MeterRuns, amount)
+		return err
+	}
+
+	t.Run("USE-118 the use that reaches a limit announces it once and refusals do not", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, `{"default":{"runs_per_day":3,"runs_per_month":4}}`, ModeEnforce)
+		require.NoError(t, admit(h, 2))
+		assert.Empty(t, h.store.reached)
+		require.NoError(t, admit(h, 1))
+		require.Error(t, admit(h, 1))
+		assert.Equal(t, []string{"p1 runs_per_day " + fixedNow.UTC().Format(time.DateOnly)}, h.store.reached)
+
+		h.clock.t = fixedNow.AddDate(0, 0, 1)
+		require.NoError(t, admit(h, 1))
+		assert.Equal(t, "p1 runs_per_month "+fixedNow.UTC().Format("2006-01"), h.store.reached[len(h.store.reached)-1])
+		assert.Len(t, h.store.reached, 2)
+	})
+
+	t.Run("USE-118 warn mode announces the crossing once", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, `{"default":{"runs_per_day":2}}`, ModeWarn)
+		require.NoError(t, admit(h, 5))
+		require.NoError(t, admit(h, 1))
+		assert.Len(t, h.store.reached, 1)
+	})
+
+	t.Run("USE-118 the create that takes the last place announces it when the caller has a transaction", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, `{"default":{"jobs":2}}`, ModeEnforce)
+		count := func(n int64) func(context.Context) (int64, error) {
+			return func(context.Context) (int64, error) { return n, nil }
+		}
+		require.NoError(t, h.svc.AdmitResource(ctx, callerTx{}, "p1", "jobs", count(0)))
+		require.NoError(t, h.svc.AdmitResource(ctx, nil, "p1", "jobs", count(1)))
+		assert.Empty(t, h.store.reached)
+		require.NoError(t, h.svc.AdmitResource(ctx, callerTx{}, "p1", "jobs", count(1)))
+		require.Error(t, h.svc.AdmitResource(ctx, callerTx{}, "p1", "jobs", count(2)))
+		assert.Equal(t, []string{"p1 jobs "}, h.store.reached)
+	})
+}

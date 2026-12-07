@@ -122,6 +122,14 @@ type periodLimit struct {
 	limit  int64
 }
 
+// windowName names the day or month the limit is counting.
+func (p periodLimit) windowName() string {
+	if p.window.Period == PeriodMonth {
+		return p.window.Start.Format("2006-01")
+	}
+	return p.window.Start.Format(time.DateOnly)
+}
+
 func (s *Service) periodLimits(projectID string, meter Meter, now time.Time) []periodLimit {
 	var out []periodLimit
 	for _, p := range []Period{PeriodDay, PeriodMonth} {
@@ -173,6 +181,8 @@ func (s *Service) Record(ctx context.Context, tx DBTX, projectID string, meter M
 // and the write, so two callers at limit minus one see exactly one allowed (USE-036).
 // Projects with no limit never take the lock.
 //
+// The call that uses up a limit publishes usage.limit_reached in the same transaction.
+//
 // In enforce mode a store failure while checking fails closed with *DegradedError
 // (USE-Q8). In warn mode the breach is reported and the call goes through, and a failed
 // check fails open. In disabled mode the check is skipped and the meter is still recorded.
@@ -194,30 +204,42 @@ func (s *Service) Admit(ctx context.Context, tx DBTX, projectID string, meter Me
 	tx = s.txOrDB(tx)
 	now := s.now()
 	limits := s.periodLimits(projectID, meter, now)
+	var reached []periodLimit
 	if s.mode != ModeDisabled && len(limits) > 0 {
-		if err := s.check(ctx, tx, projectID, meter, amount, limits); err != nil {
+		var err error
+		if reached, err = s.check(ctx, tx, projectID, meter, amount, limits); err != nil {
 			return Receipt{}, err
 		}
 	}
 	if err := s.store.Add(ctx, tx, projectID, meter, now, amount); err != nil {
 		return Receipt{}, degraded("record "+string(meter), err)
 	}
+	for _, pl := range reached {
+		if err := s.store.LimitReached(ctx, tx, projectID, pl.key, pl.windowName(), pl.limit); err != nil {
+			return Receipt{}, degraded("announce "+string(pl.key), err)
+		}
+	}
 	return Receipt{svc: s, projectID: projectID, meter: meter, amount: amount, at: now}, nil
 }
 
-func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) error {
+// check reports a breach, or the limits that this amount uses up.
+func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) ([]periodLimit, error) {
 	lockKey := "usage:" + projectID + ":" + string(meter)
 	if err := s.store.Lock(ctx, tx, lockKey); err != nil {
-		return s.checkFailed("lock", err)
+		return nil, s.checkFailed("lock", err)
 	}
 
 	var breach *OverLimitError
+	var reached []periodLimit
 	for _, pl := range limits {
 		used, err := s.store.Used(ctx, tx, projectID, meter, pl.window.Start, pl.window.End)
 		if err != nil {
-			return s.checkFailed("read usage", err)
+			return nil, s.checkFailed("read usage", err)
 		}
 		// limit-used cannot overflow: used and limit are non-negative.
+		if used < pl.limit && pl.limit-used <= amount {
+			reached = append(reached, pl)
+		}
 		if pl.limit-used < amount {
 			// A later period ends later, so the last breach is the one the caller waits for.
 			breach = &OverLimitError{
@@ -231,13 +253,13 @@ func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Me
 		}
 	}
 	if breach == nil {
-		return nil
+		return reached, nil
 	}
 	if s.mode == ModeWarn {
 		s.warn(breach)
-		return nil
+		return reached, nil
 	}
-	return breach
+	return nil, breach
 }
 
 // checkFailed applies USE-Q8: a hard limit that cannot be checked fails closed.
@@ -309,6 +331,9 @@ func (s *Service) AdmitRun(ctx context.Context, tx DBTX, run RunMeta) (Receipt, 
 // leaves existing rows alone and refuses new ones (USE-125). A lock or count failure fails
 // closed with *DegradedError and the caller writes no row (USE-044). Disabled mode skips
 // the check.
+//
+// The create that takes the last place publishes usage.limit_reached in the caller's
+// transaction. Without one nothing is published, because the row may never be written.
 func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, key LimitKey, count func(context.Context) (int64, error)) error {
 	if projectID == "" {
 		return errors.New("usage: project id is required")
@@ -323,6 +348,7 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 	if !ok {
 		return nil
 	}
+	callerTx := tx != nil
 	tx = s.txOrDB(tx)
 
 	if err := s.store.Lock(ctx, tx, "usage:"+projectID+":"+string(key)); err != nil {
@@ -333,6 +359,11 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 		return s.checkFailed("count "+string(key), err)
 	}
 	if used < limit {
+		if callerTx && used == limit-1 {
+			if err := s.store.LimitReached(ctx, tx, projectID, key, "", limit); err != nil {
+				return degraded("announce "+string(key), err)
+			}
+		}
 		return nil
 	}
 	breach := &OverLimitError{ProjectID: projectID, Kind: string(key), Limit: limit, Used: used}
