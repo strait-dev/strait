@@ -670,6 +670,37 @@ func TestAnnounceProjectDelete(t *testing.T) {
 		require.True(t, revived)
 	}
 
+	// raced lets eight schedulers act on one listed delete and returns how many
+	// say they announced it.
+	raced := func(t *testing.T, deleted domain.ProjectDelete) int32 {
+		t.Helper()
+		var announced atomic.Int32
+		var wg conc.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				ok, err := app.AnnounceProjectDelete(ctx, system, deleted)
+				if assert.NoError(t, err) && ok {
+					announced.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		return announced.Load()
+	}
+
+	// The platform chain has no head row to lock until its first entry.
+	t.Run("two schedulers announce the first delete of an install once", func(t *testing.T) {
+		require.Zero(t, f.count(t, `SELECT count(*) FROM record_heads
+			WHERE project_id = '00000000-0000-0000-0000-000000000000'`))
+		project, scope := f.createProject(t, "org-alert", "First")
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		listed := due(t, project.ID)
+		require.Len(t, listed, 1)
+
+		assert.EqualValues(t, 1, raced(t, listed[0]))
+		assert.Equal(t, 1, platformEntries(t, project.ID))
+	})
+
 	t.Run("each delete is announced once, and a delete after a revive again", func(t *testing.T) {
 		project, scope := f.createProject(t, "org-alert", "Twice")
 		require.Empty(t, due(t, project.ID))
@@ -716,19 +747,7 @@ func TestAnnounceProjectDelete(t *testing.T) {
 		listed := due(t, project.ID)
 		require.Len(t, listed, 1)
 
-		var announced atomic.Int32
-		var wg conc.WaitGroup
-		for range 8 {
-			wg.Go(func() {
-				ok, err := app.AnnounceProjectDelete(ctx, system, listed[0])
-				if assert.NoError(t, err) && ok {
-					announced.Add(1)
-				}
-			})
-		}
-		wg.Wait()
-
-		assert.EqualValues(t, 1, announced.Load())
+		assert.EqualValues(t, 1, raced(t, listed[0]))
 		assert.Equal(t, 1, platformEntries(t, project.ID))
 	})
 
@@ -879,12 +898,20 @@ func TestPurgeProjectRecord(t *testing.T) {
 		}
 
 		var details, signature string
+		var seq int64
 		require.NoError(t, f.db.Pool.QueryRow(ctx, `
-			SELECT data::text, signature FROM record_entries
+			SELECT data::text, signature, seq FROM record_entries
 			WHERE project_id = '00000000-0000-0000-0000-000000000000' AND action = $1 AND subject_id = $2`,
-			domain.AuditActionRecordPurged, project.ID).Scan(&details, &signature))
+			domain.AuditActionRecordPurged, project.ID).Scan(&details, &signature, &seq))
 		assert.NotEmpty(t, signature)
 		assert.JSONEq(t, fmt.Sprintf(`{"project_id":%q,"last_seq":%d,"last_hash":%q}`, project.ID, lastSeq, lastHash), details)
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM event_outbox
+			WHERE project_id = '00000000-0000-0000-0000-000000000000' AND topic = $1
+			  AND (payload->>'first_seq')::bigint = $2 AND (payload->>'last_seq')::bigint = $2`,
+			store.RecordAppendedTopic, seq), "the append is announced on the platform chain")
+		verified, err := f.signingStore(t, f.appRolePool(t)).VerifyAuditChain(ctx, "")
+		require.NoError(t, err)
+		assert.True(t, verified.Valid, "%+v", verified)
 		assert.Equal(t, neighbourEntries, entries(t, neighbour.ID), "another project's record is untouched")
 	})
 
