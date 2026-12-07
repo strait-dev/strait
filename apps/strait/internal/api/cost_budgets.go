@@ -260,8 +260,17 @@ func (s *Server) handlePutCostBudget(ctx context.Context, input *PutCostBudgetIn
 	if err != nil {
 		return nil, budgetAPIError(err, "save cost budget")
 	}
+	s.forgetDailyBudget(ctx, req.ProjectID)
 	s.auditCostBudget(ctx, budget)
 	return &CostBudgetOutput{Body: budget}, nil
+}
+
+// forgetDailyBudget drops the cached project quota, which carries the limit of the
+// project's blocking daily budget, so that a change applies to the next trigger.
+func (s *Server) forgetDailyBudget(ctx context.Context, projectID string) {
+	if s.quotaCache != nil {
+		s.quotaCache.InvalidateContext(ctx, projectID)
+	}
 }
 
 func (s *Server) auditCostBudget(ctx context.Context, budget domain.CostBudget) {
@@ -286,6 +295,7 @@ func (s *Server) handleDeleteCostBudget(ctx context.Context, input *DeleteCostBu
 	if err := s.budgetService.DeleteProjectBudget(ctx, scope, input.BudgetID); err != nil {
 		return nil, budgetAPIError(err, "delete cost budget")
 	}
+	s.forgetDailyBudget(ctx, input.ProjectID)
 	s.emitAuditEvent(ctx, domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
 		"scope": "project",
 	})
