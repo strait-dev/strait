@@ -214,12 +214,15 @@ func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	return job, nil
 }
 
-// GetJobsByIDs returns the jobs that exist among ids, keyed by ID. An empty or
-// unknown ID has no entry.
-func (q *Queries) GetJobsByIDs(ctx context.Context, ids []string) (map[string]*domain.Job, error) {
+// GetJobsByIDs returns the jobs that exist among ids, keyed by ID, across every
+// project. An empty or unknown ID has no entry.
+func (q *Queries) GetJobsByIDs(ctx context.Context, system SystemScope, ids []string) (map[string]*domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobsByIDs")
 	defer span.End()
 
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("get jobs by ids: %w", err)
+	}
 	ids = lo.Compact(lo.Uniq(ids))
 	jobs := make(map[string]*domain.Job, len(ids))
 	if len(ids) == 0 {
