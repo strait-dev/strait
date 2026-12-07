@@ -15,10 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// purgeKeptTables are the project tables the purge leaves: the Record and what
-// verifies and completes it.
+// purgeKeptTables are the project tables the purge leaves: the Record with what
+// verifies and completes it, which PurgeRecordBatch removes, and the tombstone
+// that lets it.
 var purgeKeptTables = []string{
-	"audit_events_deadletter", "audit_signing_keys",
+	"audit_events_deadletter", "audit_signing_keys", "project_tombstones",
 	"record_checkpoints", "record_entries", "record_heads", "record_legal_holds",
 }
 
@@ -74,7 +75,7 @@ func TestPurgeCoversEveryProjectTable(t *testing.T) {
 	for _, table := range owned {
 		kept := slices.Contains(purgeKeptTables, table)
 		assert.True(t, kept || slices.Contains(purged, table), "DB-079: project table %s is neither purged nor kept", table)
-		assert.False(t, kept && slices.Contains(purged, table), "record table %s must not be purged", table)
+		assert.False(t, kept && slices.Contains(purged, table), "kept table %s must not be purged", table)
 	}
 	for _, table := range []string{"runs", "run_attempts", "run_events", "run_slots", "run_state", "run_outputs"} {
 		assert.Contains(t, purged, table)

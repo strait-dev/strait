@@ -35,6 +35,7 @@ const (
 	AuditActionAuditChainVerified = "audit.chain_verified"
 	AuditActionKeyRotated         = "audit.key_rotated"
 	AuditActionRetentionTrimmed   = "audit.retention_trimmed"
+	AuditActionRecordPurged       = "audit.record_purged"
 	AuditActionDeadletterRead     = "audit.deadletter_read"
 	AuditActionDeadletterReplayed = "audit.deadletter_replayed"
 	AuditActionDeadletterDropped  = "audit.deadletter_dropped"
@@ -239,6 +240,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionAuditChainVerified:              {},
 	AuditActionKeyRotated:                      {},
 	AuditActionRetentionTrimmed:                {},
+	AuditActionRecordPurged:                    {},
 	AuditActionDeadletterRead:                  {},
 	AuditActionDeadletterReplayed:              {},
 	AuditActionDeadletterDropped:               {},

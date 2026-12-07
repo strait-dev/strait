@@ -14,10 +14,9 @@ import (
 // parents and the project row last, in transactions of bounded size.
 // specs/purge models it against a revive, a run insert and a crash.
 //
-// The Record is not purged. The application role trims a chain only through
-// record_trim, so a purged project's chain, its checkpoints, signing keys, legal
-// holds and undelivered entries stay, and record retention ages the chain out. A
-// project with a chain also keeps its settings row, which holds how long.
+// The Record is not part of these transactions. The application role removes a
+// chain only through record_purge_project, which waits for the project row to be
+// gone; PurgeRecordBatch calls it afterwards.
 
 // PurgeBatch is the result of one purge transaction.
 type PurgeBatch struct {
@@ -204,30 +203,6 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 	return int64(len(ids)), more, nil
 }
 
-// purgeSettings removes the settings row, or strips it to what record retention
-// reads when the project has a chain.
-func purgeSettings(ctx context.Context, q *Queries, projectID string, _ int64) (int64, bool, error) {
-	var chained bool
-	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM record_heads WHERE project_id = $1)`, projectID).Scan(&chained); err != nil {
-		return 0, false, fmt.Errorf("purge project settings: %w", err)
-	}
-	if chained {
-		// The condition keeps a repeated batch from capturing a change each time.
-		if _, err := q.db.Exec(ctx, `
-			UPDATE project_settings SET preferences = '{}'::jsonb, timezone = NULL, default_region = NULL
-			WHERE project_id = $1 AND (preferences <> '{}'::jsonb OR timezone IS NOT NULL OR default_region IS NOT NULL)`,
-			projectID); err != nil {
-			return 0, false, fmt.Errorf("purge project settings: %w", err)
-		}
-		return 0, false, nil
-	}
-	tag, err := q.db.Exec(ctx, `DELETE FROM project_settings WHERE project_id = $1`, projectID)
-	if err != nil {
-		return 0, false, fmt.Errorf("purge project settings: %w", err)
-	}
-	return tag.RowsAffected(), false, nil
-}
-
 const (
 	purgeOfSources     = `t.source_id IN (SELECT id FROM event_sources WHERE project_id = $1)`
 	purgeOfWorkflowRun = `t.workflow_run_id IN (SELECT id FROM workflow_runs WHERE project_id = $1)`
@@ -235,9 +210,8 @@ const (
 )
 
 // purgeSteps runs in order: a table comes after every table that points at it.
-// A table that carries a project id belongs here or among the Record tables the
-// purge keeps; TestPurgeCoversEveryProjectTable holds the two lists to the
-// schema.
+// A table that carries a project id belongs here or among the tables the purge
+// keeps; TestPurgeCoversEveryProjectTable holds the two lists to the schema.
 var purgeSteps = []purgeStep{
 	// Delivery configuration goes first, so nothing is sent for the deletes that
 	// follow.
@@ -308,7 +282,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("idempotency_keys"),
 	purgeOwned("worker_tasks"),
 	purgeOwned("workers"),
-	purgeSettings,
+	purgeOwned("project_settings"),
 
 	// Last, so that the events captured for the deletes above go too.
 	purgeOwned("event_export_dead"),

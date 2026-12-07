@@ -5,6 +5,7 @@ package projects_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -405,9 +407,15 @@ func TestStoredSettings(t *testing.T) {
 	})
 }
 
-// appRoleStore is a store on connections of the application role that never set
-// a project, as a worker's pool is.
+// appRoleStore is a store on appRolePool.
 func (f serviceFixture) appRoleStore(t *testing.T) *store.Queries {
+	t.Helper()
+	return store.New(f.appRolePool(t))
+}
+
+// appRolePool connects as the application role and never sets a project, as a
+// worker's pool does.
+func (f serviceFixture) appRolePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	cfg := f.db.Pool.Config().Copy()
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
@@ -417,7 +425,7 @@ func (f serviceFixture) appRoleStore(t *testing.T) *store.Queries {
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return store.New(pool)
+	return pool
 }
 
 // projectWithContent makes a project holding runs, a pipeline run with a child
@@ -528,10 +536,7 @@ func TestPurgeProject(t *testing.T) {
 		for table, n := range f.rowsByTable(t, project.ID) {
 			switch table {
 			case "record_entries", "record_heads", "record_checkpoints", "record_legal_holds",
-				"audit_events_deadletter", "audit_signing_keys":
-			case "project_settings":
-				assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM record_heads WHERE project_id = $1`, project.ID),
-					"settings stay only for a project with a Record")
+				"audit_events_deadletter", "audit_signing_keys", "project_tombstones":
 			default:
 				assert.Failf(t, "rows left behind", "%d rows in %s", n, table)
 			}
@@ -564,5 +569,151 @@ func TestPurgeProject(t *testing.T) {
 		f.deletedAgo(t, project.ID, 31*day)
 		purgeAll(t, purger, project.ID)
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, project.ID))
+	})
+}
+
+// The Record of a project goes only after its purge: the database refuses a
+// project that is live, still being purged, not seen deleted for the window, or
+// under a legal hold, and the delete is named in the platform chain.
+func TestPurgeProjectRecord(t *testing.T) {
+	f := newServiceFixture(t)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	app := f.appRoleStore(t)
+	purger := projects.NewPurger(app)
+
+	exec := func(t *testing.T, query string, args ...any) {
+		t.Helper()
+		_, err := f.db.Pool.Exec(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	// withRecord makes a project whose chain holds five entries.
+	withRecord := func(t *testing.T, name string) (*domain.Project, store.ProjectScope) {
+		t.Helper()
+		project, scope := f.createProject(t, "org-record-purge", name)
+		for range 5 {
+			require.NoError(t, f.q.CreateAuditEvent(ctx, &domain.AuditEvent{
+				ProjectID: project.ID, ActorID: "user-1", ActorType: "user",
+				Action: domain.AuditActionAuditChainVerified, ResourceType: "record",
+			}))
+		}
+		return project, scope
+	}
+	entries := func(t *testing.T, projectID string) int {
+		t.Helper()
+		return f.count(t, `SELECT count(*) FROM record_entries WHERE project_id = $1`, projectID)
+	}
+	// seenDeletedAgo moves the time the database saw the delete, which the
+	// application role cannot.
+	seenDeletedAgo := func(t *testing.T, projectID string, ago time.Duration) {
+		t.Helper()
+		exec(t, `UPDATE project_tombstones SET deleted_at = $2 WHERE project_id = $1`, projectID, time.Now().Add(-ago))
+	}
+	purge := func(t *testing.T, scope store.ProjectScope) {
+		t.Helper()
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		f.deletedAgo(t, scope.ProjectID(), 31*day)
+		purgeAll(t, purger, scope.ProjectID())
+	}
+	refused := func(t *testing.T, projectID, reason string) {
+		t.Helper()
+		before := entries(t, projectID)
+		_, _, err := purger.PurgeRecordBatch(ctx, projectID)
+		require.ErrorContains(t, err, reason)
+		assert.Equal(t, before, entries(t, projectID))
+		due, err := purger.DueRecords(ctx)
+		require.NoError(t, err)
+		assert.NotContains(t, due, projectID)
+	}
+
+	neighbour, _ := withRecord(t, "Neighbour")
+	neighbourEntries := entries(t, neighbour.ID)
+
+	t.Run("a live or not yet purged project keeps its record", func(t *testing.T) {
+		project, scope := withRecord(t, "Live")
+		refused(t, project.ID, "has not finished its purge")
+
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		seenDeletedAgo(t, project.ID, 31*day)
+		refused(t, project.ID, "has not finished its purge")
+
+		// Reviving forgets that the project was deleted.
+		again := &domain.Project{OrgID: "org-record-purge", Name: "Live"}
+		revived, err := f.svc.CreateProject(ctx, again, nil)
+		require.NoError(t, err)
+		require.True(t, revived)
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM project_tombstones WHERE project_id = $1`, project.ID))
+	})
+
+	t.Run("a backdated project row does not open the record", func(t *testing.T) {
+		project, scope := withRecord(t, "Backdated")
+		purge(t, scope)
+		refused(t, project.ID, "has not finished its purge")
+	})
+
+	t.Run("a legal hold keeps the record until it is released", func(t *testing.T) {
+		project, scope := withRecord(t, "Held")
+		exec(t, `INSERT INTO record_legal_holds (project_id, reason, from_seq) VALUES ($1, 'case', 3)`, project.ID)
+		purge(t, scope)
+		seenDeletedAgo(t, project.ID, 31*day)
+		refused(t, project.ID, "legal hold")
+
+		chains, err := f.q.ListRecordChains(ctx, store.NewSystemScope("test"))
+		require.NoError(t, err)
+		for _, chain := range chains {
+			assert.NotEqual(t, project.ID, chain.ProjectID(), "retention leaves a purged chain alone")
+		}
+
+		exec(t, `UPDATE record_legal_holds SET released_at = now() WHERE project_id = $1`, project.ID)
+		due, err := purger.DueRecords(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, due, project.ID)
+	})
+
+	t.Run("the whole chain goes in batches and the platform chain names it", func(t *testing.T) {
+		project, scope := withRecord(t, "Doomed")
+		exec(t, `INSERT INTO audit_events_deadletter (project_id, action, resource_type) VALUES ($1, 'x', 'y')`, project.ID)
+		purge(t, scope)
+		seenDeletedAgo(t, project.ID, 31*day)
+		var lastSeq int64
+		var lastHash string
+		require.NoError(t, f.db.Pool.QueryRow(ctx,
+			`SELECT last_seq, last_hash FROM record_heads WHERE project_id = $1`, project.ID).Scan(&lastSeq, &lastHash))
+		total := int64(entries(t, project.ID))
+
+		first, err := app.PurgeRecordBatch(ctx, scope, 2)
+		require.NoError(t, err)
+		assert.Equal(t, store.PurgeBatch{Deleted: 2}, first)
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM record_heads WHERE project_id = $1`, project.ID))
+
+		rest, err := app.PurgeRecordBatch(ctx, scope, 1000)
+		require.NoError(t, err)
+		assert.Equal(t, store.PurgeBatch{Deleted: total - 2, Done: true}, rest)
+		for table := range f.rowsByTable(t, project.ID) {
+			assert.Equal(t, "project_tombstones", table)
+		}
+
+		var details string
+		require.NoError(t, f.db.Pool.QueryRow(ctx, `
+			SELECT data::text FROM record_entries
+			WHERE project_id = '00000000-0000-0000-0000-000000000000' AND action = $1 AND subject_id = $2`,
+			domain.AuditActionRecordPurged, project.ID).Scan(&details))
+		assert.JSONEq(t, fmt.Sprintf(`{"project_id":%q,"last_seq":%d,"last_hash":%q}`, project.ID, lastSeq, lastHash), details)
+		assert.Equal(t, neighbourEntries, entries(t, neighbour.ID), "another project's record is untouched")
+	})
+
+	t.Run("the application role has no other way in", func(t *testing.T) {
+		pool := f.appRolePool(t)
+		var pgErr *pgconn.PgError
+		for _, query := range []string{
+			`SELECT record_purge_project('` + neighbour.ID + `', 10)`,
+			`UPDATE project_tombstones SET purged_at = now()`,
+			`INSERT INTO project_tombstones (project_id) VALUES ('` + neighbour.ID + `')`,
+			`DELETE FROM record_heads WHERE project_id = '` + neighbour.ID + `'`,
+		} {
+			_, err := pool.Exec(ctx, query)
+			require.ErrorAs(t, err, &pgErr, query)
+			assert.Equal(t, "42501", pgErr.Code, query)
+		}
 	})
 }

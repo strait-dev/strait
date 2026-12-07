@@ -70,6 +70,8 @@ var isolationUnscoped = map[string]string{
 	// No store query reads or writes a hold. The retention trim reads the holds
 	// of the chain it trims.
 	"record_legal_holds": "phase G",
+	// Written by a trigger on projects and read only by the system sweeps.
+	"project_tombstones": "no tenant data",
 
 	"jobs":               "P3-17",
 	"job_versions":       "P3-17",

@@ -63,6 +63,8 @@ A new project comes with the `development`, `staging`, and `production` environm
 
 A deleted project is hidden, its API keys are removed, and its jobs and workflows are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
 
+After 30 days the project is deleted for good, with everything in it, including its [audit log](/concepts/audit-logging#retention). If you need to keep the audit log, export it before you delete the project.
+
 ---
 
 ## Suspension

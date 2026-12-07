@@ -164,7 +164,7 @@ time.
 | `sweep_keys` | 5 minutes | Expired idempotency keys, job memory, and CLI device codes |
 | `sweep_engine` | 15 minutes | Ready-event rows of runs that ended more than 7 days ago |
 | `sweep_buffers` | 15 minutes | Debounce rows and batch items more than 24 hours past their fire time |
-| `purge_project` | 1 hour | Projects deleted more than 30 days ago, 1000 rows in a transaction |
+| `purge_project` | 1 hour | Projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
 | `purge_connections` | 1 hour | Connections revoked more than 30 days ago |
 
 A project keeps finished runs for `retention_runs_days` (30 by default), counted from
@@ -189,11 +189,17 @@ the export reads parts of a run from its row. The runs of a deleted project are 
 purge, so a revived project has them all.
 
 The purge deletes children before parents and the project row last. Its first transaction sets
-`projects.purge_started_at`, and a project that has it is not revived. It keeps the project's
-Record (entries, heads, checkpoints, legal holds, signing keys, and undelivered entries), because
-the application role removes entries only through `record_trim`. A project with a Record also
-keeps its `project_settings` row, stripped of its description, time zone, and region, so record
-retention still reads how long to keep the chain.
+`projects.purge_started_at`, and a project that has it is not revived.
+
+The Record goes after the project row, whatever the project's record retention says. The
+application role removes a chain only through `record_purge_project`, which refuses unless the
+project row is gone, the database saw the soft delete at least 29 days ago, no legal hold is open,
+and the transaction is scoped to the project. `project_tombstones` holds the two times and is
+written by a trigger on `projects` alone, so setting `deleted_at` in the past opens nothing. The
+function removes entries 1000 at a time, then the head, checkpoints, released holds, signing keys,
+and undelivered entries. The transaction that empties a chain appends `audit.record_purged` to the
+platform chain with the seq and hash the chain ended at. A held chain stays until the hold is
+released, and record retention leaves a purged chain alone.
 
 A new table with a `project_id` joins the purge in `internal/store/project_purge.go`;
 `TestPurgeCoversEveryProjectTable` fails until it does.

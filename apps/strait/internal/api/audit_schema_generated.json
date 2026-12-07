@@ -397,6 +397,43 @@
         "bearer"
       ]
     },
+    "audit.record_purged": {
+      "type": "object",
+      "description": "The Record of a purged project was deleted; written to the platform chain with the seq and hash the deleted chain ended at.",
+      "properties": {
+        "last_hash": {
+          "type": "string",
+          "description": "required"
+        },
+        "last_seq": {
+          "type": "string",
+          "description": "required"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "project_id",
+        "last_seq",
+        "last_hash"
+      ],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "audit.retention_trimmed": {
       "type": "object",
       "description": "Retention reaper trimmed old audit rows; writes a tombstone anchor row giving positive forensic proof of the trim (count, cutoff, and chain tail at trim time).",

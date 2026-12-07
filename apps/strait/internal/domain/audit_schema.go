@@ -92,6 +92,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"deleted_count", "trimmed_before", "previous_hash"},
 		Description: "Retention reaper trimmed old audit rows; writes a tombstone anchor row giving positive forensic proof of the trim (count, cutoff, and chain tail at trim time).",
 	},
+	AuditActionRecordPurged: {
+		Required:    []string{"project_id", "last_seq", "last_hash"},
+		Description: "The Record of a purged project was deleted; written to the platform chain with the seq and hash the deleted chain ended at.",
+	},
 	AuditActionDeadletterRead: {
 		Required:    []string{"filter"},
 		Description: "Admin operator listed audit deadletter queue entries. Filter records the serialized query params with any secret-shaped values redacted.",

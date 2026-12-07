@@ -58,8 +58,15 @@ func (f *fakeRetentionStore) SweepReadyEvents(context.Context, store.SystemScope
 
 type fakeProjectPurger struct {
 	due     []string
+	records []string
 	batches map[string]int
 	broken  map[string]bool
+}
+
+func (f *fakeProjectPurger) DueRecords(context.Context) ([]string, error) { return f.records, nil }
+
+func (f *fakeProjectPurger) PurgeRecordBatch(ctx context.Context, id string) (int64, bool, error) {
+	return f.PurgeBatch(ctx, "record "+id, time.Time{})
 }
 
 func (f *fakeProjectPurger) Due(context.Context, time.Time) ([]string, error) { return f.due, nil }
@@ -156,16 +163,17 @@ func TestRetention_PurgeProjects(t *testing.T) {
 
 	purger := &fakeProjectPurger{
 		due:     []string{"broken", "large", "small"},
-		batches: map[string]int{"large": 3, "small": 1},
-		broken:  map[string]bool{"broken": true},
+		records: []string{"held", "old"},
+		batches: map[string]int{"large": 3, "small": 1, "record old": 2},
+		broken:  map[string]bool{"broken": true, "record held": true},
 	}
 	r := quietRetention(RetentionConfig{Projects: purger})
 
 	deleted, err := r.purgeProjects(context.Background(), time.Now())
 
 	require.Error(t, err)
-	assert.EqualValues(t, 4, deleted)
-	assert.Equal(t, map[string]int{"large": 0, "small": 0}, purger.batches)
+	assert.EqualValues(t, 6, deleted)
+	assert.Equal(t, map[string]int{"large": 0, "small": 0, "record old": 0}, purger.batches)
 }
 
 func TestRetention_Components(t *testing.T) {

@@ -187,17 +187,108 @@ $$;
 
 REVOKE ALL ON FUNCTION record_trim(uuid, bigint) FROM PUBLIC;
 
+-- When the database saw each project soft-deleted, and when its purge removed the row. Only the
+-- trigger below writes it, so the application role can move neither time.
+CREATE TABLE project_tombstones (
+    project_id uuid NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL,
+    purged_at timestamp with time zone,
+    CONSTRAINT project_tombstones_pkey PRIMARY KEY (project_id)
+);
+
+CREATE FUNCTION project_tombstone() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = public, pg_temp
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        -- Only the purge marks a project before deleting its row.
+        IF OLD.purge_started_at IS NOT NULL THEN
+            UPDATE project_tombstones SET purged_at = now() WHERE project_id = OLD.id;
+        END IF;
+        RETURN OLD;
+    END IF;
+    IF NEW.deleted_at IS NULL THEN
+        DELETE FROM project_tombstones WHERE project_id = NEW.id;
+    ELSE
+        INSERT INTO project_tombstones (project_id) VALUES (NEW.id) ON CONFLICT (project_id) DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION project_tombstone() FROM PUBLIC;
+
+CREATE TRIGGER project_tombstone AFTER UPDATE OF deleted_at OR DELETE ON projects
+    FOR EACH ROW EXECUTE FUNCTION project_tombstone();
+
+-- The only way the application role removes a whole chain: that of a project whose purge has
+-- finished. It refuses a transaction not scoped to the project, a project that is live or still
+-- being purged, one the database has not seen deleted for the 30 day revive window (one day of
+-- clock difference allowed), and one under a legal hold. Each call removes up to p_limit entries,
+-- oldest first; a call that removes fewer also removes the head, checkpoints, released holds,
+-- signing keys, and undelivered entries.
+CREATE FUNCTION record_purge_project(p_project_id uuid, p_limit bigint) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = public, pg_temp
+    AS $$
+DECLARE
+    removed bigint;
+BEGIN
+    IF p_project_id IS DISTINCT FROM rls_project_id() THEN
+        RAISE EXCEPTION 'record purge: the transaction is not scoped to the project'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF p_limit IS NULL OR p_limit < 1 THEN
+        RAISE EXCEPTION 'record purge: the limit must be positive'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    -- Held until commit, so an append waits for the batch.
+    PERFORM 1 FROM record_heads WHERE project_id = p_project_id FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM projects WHERE id = p_project_id)
+        OR NOT EXISTS (
+            SELECT 1 FROM project_tombstones
+            WHERE project_id = p_project_id AND purged_at IS NOT NULL
+              AND deleted_at <= now() - interval '29 days'
+        ) THEN
+        RAISE EXCEPTION 'record purge: the project has not finished its purge'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (SELECT 1 FROM record_legal_holds WHERE project_id = p_project_id AND released_at IS NULL) THEN
+        RAISE EXCEPTION 'record purge: the record is under a legal hold'
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    DELETE FROM record_entries WHERE id IN (
+        SELECT id FROM record_entries WHERE project_id = p_project_id ORDER BY seq LIMIT p_limit);
+    GET DIAGNOSTICS removed = ROW_COUNT;
+    IF removed < p_limit THEN
+        DELETE FROM record_checkpoints WHERE project_id = p_project_id;
+        DELETE FROM record_legal_holds WHERE project_id = p_project_id AND released_at IS NOT NULL;
+        DELETE FROM audit_signing_keys WHERE project_id = p_project_id;
+        DELETE FROM audit_events_deadletter WHERE project_id = p_project_id;
+        DELETE FROM record_heads WHERE project_id = p_project_id;
+    END IF;
+    RETURN removed;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION record_purge_project(uuid, bigint) FROM PUBLIC;
+
 -- Gives an application role what the Record needs and nothing more: it appends and reads entries
--- and checkpoints, moves the head, manages legal holds, and trims only through record_trim. Run it
--- again after any broad GRANT on all tables.
+-- and checkpoints, moves the head, manages legal holds, reads project tombstones, trims only through
+-- record_trim, and removes a chain only through record_purge_project. Run it again after any broad
+-- GRANT on all tables.
 CREATE FUNCTION record_restrict_role(p_role name) RETURNS void
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    EXECUTE format('REVOKE ALL ON record_entries, record_heads, record_checkpoints, record_legal_holds FROM %I', p_role);
+    EXECUTE format('REVOKE ALL ON record_entries, record_heads, record_checkpoints, record_legal_holds, project_tombstones FROM %I', p_role);
     EXECUTE format('GRANT SELECT, INSERT ON record_entries, record_checkpoints TO %I', p_role);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE ON record_heads, record_legal_holds TO %I', p_role);
+    EXECUTE format('GRANT SELECT ON project_tombstones TO %I', p_role);
     EXECUTE format('GRANT EXECUTE ON FUNCTION record_trim(uuid, bigint) TO %I', p_role);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION record_purge_project(uuid, bigint) TO %I', p_role);
 END;
 $$;
 

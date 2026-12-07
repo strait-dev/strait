@@ -55,10 +55,13 @@ type RetentionStore interface {
 
 var _ RetentionStore = (*store.Queries)(nil)
 
-// ProjectPurger removes deleted projects, one transaction at a time.
+// ProjectPurger removes deleted projects, and then their Records, one
+// transaction at a time.
 type ProjectPurger interface {
 	Due(ctx context.Context, now time.Time) ([]string, error)
 	PurgeBatch(ctx context.Context, projectID string, now time.Time) (deleted int64, done bool, err error)
+	DueRecords(ctx context.Context) ([]string, error)
+	PurgeRecordBatch(ctx context.Context, projectID string) (deleted int64, done bool, err error)
 }
 
 // ConnectionPurger removes connections revoked long enough ago.
@@ -303,21 +306,35 @@ func (r *Retention) sweepBuffers(ctx context.Context, _ time.Time) (int64, error
 	return deleted, nil
 }
 
-// purgeProjects works through the due projects in order. One that fails is
-// reported and does not stop the rest.
+// purgeProjects purges the due projects and then the Records of purged ones. A
+// project that fails is reported and does not stop the rest.
 func (r *Retention) purgeProjects(ctx context.Context, now time.Time) (int64, error) {
+	within := r.deadline(ctx)
 	due, err := r.cfg.Projects.Due(ctx, now)
 	if err != nil {
 		return 0, err
 	}
-	var (
-		deleted int64
-		errs    []error
-		within  = r.deadline(ctx)
-	)
-	for _, projectID := range due {
+	deleted, errs := purgeEach(due, within, func(projectID string) (int64, bool, error) {
+		return r.cfg.Projects.PurgeBatch(ctx, projectID, now)
+	})
+
+	records, err := r.cfg.Projects.DueRecords(ctx)
+	if err != nil {
+		return deleted, errors.Join(append(errs, err)...)
+	}
+	entries, recordErrs := purgeEach(records, within, func(projectID string) (int64, bool, error) {
+		return r.cfg.Projects.PurgeRecordBatch(ctx, projectID)
+	})
+	return deleted + entries, errors.Join(append(errs, recordErrs...)...)
+}
+
+// purgeEach repeats batch for each project until it is done or time runs out.
+func purgeEach(
+	projectIDs []string, within func() bool, batch func(projectID string) (int64, bool, error),
+) (deleted int64, errs []error) {
+	for _, projectID := range projectIDs {
 		for within() {
-			n, done, err := r.cfg.Projects.PurgeBatch(ctx, projectID, now)
+			n, done, err := batch(projectID)
 			deleted += n
 			if err != nil {
 				errs = append(errs, err)
@@ -328,7 +345,7 @@ func (r *Retention) purgeProjects(ctx context.Context, now time.Time) (int64, er
 			}
 		}
 	}
-	return deleted, errors.Join(errs...)
+	return deleted, errs
 }
 
 func (r *Retention) purgeConnections(ctx context.Context, now time.Time) (int64, error) {

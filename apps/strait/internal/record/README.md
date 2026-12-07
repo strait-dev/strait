@@ -86,19 +86,22 @@ Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_
 
 ## Invariants and gotchas
 
-- Purging a deleted project leaves its chain, and the settings row that says how long to keep it.
-  Retention goes on trimming it; each trim appends its own entry, so the chain does not empty.
+- The chain of a purged project is removed whole by `record_purge_project`, called by
+  `store.PurgeRecordBatch`; the platform chain gets an `audit.record_purged` entry. A legal hold
+  keeps it. See
+  [retention and purge](../../docs/architecture/data-and-tenancy.md#retention-and-purge).
 - The application role has no UPDATE or DELETE on `record_entries`. `record_restrict_role` sets
   its privileges; run it again after any broad `GRANT ON ALL TABLES`.
-- `record_trim` is the only delete. It refuses a range with no anchor, with an entry younger than
-  364 days, or under a legal hold, and a transaction scoped to another project.
+- `record_trim` and `record_purge_project` are the only deletes. `record_trim` refuses a range
+  with no anchor, with an entry younger than 364 days, or under a legal hold, and a transaction
+  scoped to another project.
 - An append waits at most 20 seconds for the head when the session sets no `lock_timeout`.
 - `created_at` is stamped under the head lock, so time order follows chain order. Trimming relies
   on that to remove only a prefix.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.
-- The chains of soft-deleted projects are not trimmed.
+- The chains of soft-deleted and purged projects are not trimmed.
 - No API creates or releases a legal hold. A hold is a row in `record_legal_holds`.
 - Changing `INTERNAL_SECRET` changes the hidden-value hashes of new entries, so they no longer
   match older ones for the same value.
