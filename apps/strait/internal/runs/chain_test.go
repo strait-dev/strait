@@ -2,6 +2,8 @@ package runs_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -21,6 +23,35 @@ type fakeChainStore struct {
 	quota  *store.ProjectQuota
 	spent  int64
 	queued int
+
+	policy    *domain.WorkflowPolicy
+	policyErr error
+	steps     []domain.WorkflowStep
+}
+
+func (s *fakeChainStore) GetWorkflowPolicyByProjectScoped(context.Context, store.ProjectScope) (*domain.WorkflowPolicy, error) {
+	return s.policy, s.policyErr
+}
+
+func (s *fakeChainStore) GetWorkflowScoped(_ context.Context, _ store.ProjectScope, id string) (*domain.Workflow, error) {
+	return &domain.Workflow{ID: id, Version: 3}, nil
+}
+
+func (s *fakeChainStore) ListStepsByWorkflowVersionScoped(_ context.Context, _ store.ProjectScope, _ string, version int) ([]domain.WorkflowStep, error) {
+	if version != 3 {
+		return nil, nil
+	}
+	return s.steps, nil
+}
+
+// fakeWorkflowStarter records whether the engine was asked to start a workflow.
+type fakeWorkflowStarter struct{ started int }
+
+func (f *fakeWorkflowStarter) TriggerWorkflow(_ context.Context, workflowID, projectID string, _ json.RawMessage,
+	_ string, _ []domain.StepOverride, _ map[string]string,
+) (*domain.WorkflowRun, error) {
+	f.started++
+	return &domain.WorkflowRun{ID: "wf-run", WorkflowID: workflowID, ProjectID: projectID}, nil
 }
 
 func (s *fakeChainStore) GetJob(context.Context, string) (*domain.Job, error) { return s.job, nil }
@@ -165,4 +196,57 @@ func TestChainEnqueue(t *testing.T) {
 			assert.Empty(t, q.enqueued)
 		})
 	}
+}
+
+func TestChainTriggerWorkflowPolicy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	gated := []domain.WorkflowStep{{StepRef: "deploy", StepType: domain.WorkflowStepTypeJob}}
+	tags := map[string]string{domain.ChainTagSourceRun: "run-1"}
+	trigger := func(s *fakeChainStore) (*fakeWorkflowStarter, error) {
+		starter := &fakeWorkflowStarter{}
+		_, err := runs.NewChain(s, &fakeQueue{}, starter, runs.ChainConfig{}).
+			TriggerWorkflow(ctx, "wf", "project", nil, domain.TriggerJobCompletion, nil, tags)
+		return starter, err
+	}
+
+	t.Run("PIPE-021 a chained workflow that breaks the project policy is refused", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := trigger(&fakeChainStore{
+			policy: &domain.WorkflowPolicy{RequireApprovalForDeploy: true}, steps: gated,
+		})
+
+		require.ErrorIs(t, err, domain.ErrChainRefused)
+		require.ErrorContains(t, err, "approval step is required")
+		assert.Zero(t, starter.started, "the workflow was started")
+	})
+
+	t.Run("PIPE-021 a chained workflow the policy allows is started", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := trigger(&fakeChainStore{policy: &domain.WorkflowPolicy{MaxDepth: 1}, steps: gated})
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, starter.started)
+	})
+
+	t.Run("PIPE-021 a project without a policy starts the chained workflow", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := trigger(&fakeChainStore{})
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, starter.started)
+	})
+
+	t.Run("PIPE-021 a policy that cannot be read is tried again", func(t *testing.T) {
+		t.Parallel()
+
+		starter, err := trigger(&fakeChainStore{policyErr: errors.New("connection reset")})
+
+		require.Error(t, err)
+		require.NotErrorIs(t, err, domain.ErrChainRefused)
+		assert.Zero(t, starter.started)
+	})
 }

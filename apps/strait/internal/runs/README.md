@@ -57,6 +57,8 @@ A caller must know:
   engine; `idx_workflow_runs_chain_source` lets only one create the run, and the other returns as
   a repeat (`domain.ErrChainAlreadyStarted`). A chained job needs no such index: its key and its
   run are written in one transaction.
+- An error from `Chain` that wraps `domain.ErrChainRefused` is a refusal: the project's workflow
+  policy forbids the chained workflow. The chain is not tried again.
 
 ## Hides
 

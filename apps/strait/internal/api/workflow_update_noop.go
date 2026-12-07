@@ -77,7 +77,7 @@ func normalizedWorkflowStepDefinition(step domain.WorkflowStep) domain.WorkflowS
 	step.ID = ""
 	step.WorkflowID = ""
 	step.CreatedAt = time.Time{}
-	step.StepType = normalizedWorkflowStepType(step.StepType)
+	step.StepType = step.StepType.OrJob()
 	if step.OnFailure == "" {
 		step.OnFailure = domain.FailWorkflow
 	}

@@ -17,7 +17,7 @@ const chainTimeout = 30 * time.Second
 
 // ErrChainRefused marks a start that was refused for good: a limit, the state of the job, or a job
 // that no longer exists. The chain is not tried again. Any other error from a start may pass.
-var ErrChainRefused = errors.New("chain refused")
+var ErrChainRefused = domain.ErrChainRefused
 
 // ChainLedger holds the record a run that ended keeps of the chain it still owes. The move that ends
 // the run writes the record, so a chain that never started is found again.

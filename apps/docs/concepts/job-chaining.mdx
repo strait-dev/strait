@@ -99,6 +99,7 @@ Use failure chains for notifications, cleanup, or a recovery job that can safely
 A chained job run passes the same checks as a [triggered](/concepts/runs) run, and it is pinned to the target job's current version in the same way. Nothing is created when:
 
 - The target job or workflow does not exist in the project, or is disabled. A paused job is refused too.
+- The target workflow breaks the project's workflow policy, the same check a manual trigger of it passes.
 - The project does not accept runs, or the target job's environment is archived.
 - The project's queued or executing run quota, the target job's rate limit, or the project's daily cost budget is used up.
 - The dead-letter queue is full and the overflow policy is `reject`.

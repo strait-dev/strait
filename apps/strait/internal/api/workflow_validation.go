@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -93,144 +91,7 @@ func (s *Server) validateWorkflowPolicy(ctx context.Context, projectID string, s
 	if err != nil {
 		return fmt.Errorf("load workflow policy: %w", err)
 	}
-	if policy == nil {
-		return nil
-	}
-
-	if err := validateWorkflowPolicyFanOut(policy, steps); err != nil {
-		return err
-	}
-	if err := validateWorkflowPolicyDepth(policy, steps); err != nil {
-		return err
-	}
-	if err := validateWorkflowPolicyForbiddenTypes(policy, steps); err != nil {
-		return err
-	}
-	if err := validateWorkflowPolicyDeployApproval(policy, steps); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func validateWorkflowPolicyFanOut(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if policy.MaxFanOut <= 0 {
-		return nil
-	}
-	fanOutByRef := make(map[string]int, len(steps))
-	for _, step := range steps {
-		for _, dep := range step.DependsOn {
-			fanOutByRef[dep]++
-		}
-	}
-	for ref, fanOut := range fanOutByRef {
-		if fanOut > policy.MaxFanOut {
-			return fmt.Errorf("workflow policy violation: step %s fan-out %d exceeds max_fan_out %d", ref, fanOut, policy.MaxFanOut)
-		}
-	}
-	return nil
-}
-
-func validateWorkflowPolicyDepth(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if policy.MaxDepth <= 0 {
-		return nil
-	}
-
-	stepByRef := lo.KeyBy(steps, func(step domain.WorkflowStep) string { return step.StepRef })
-	memo := make(map[string]int, len(steps))
-	visiting := make(map[string]bool, len(steps))
-
-	maxDepth := 0
-	for _, step := range steps {
-		depth, err := workflowStepDepth(step.StepRef, stepByRef, memo, visiting)
-		if err != nil {
-			return fmt.Errorf("workflow policy violation: %w", err)
-		}
-		if depth > maxDepth {
-			maxDepth = depth
-		}
-	}
-	if maxDepth > policy.MaxDepth {
-		return fmt.Errorf("workflow policy violation: workflow depth %d exceeds max_depth %d", maxDepth, policy.MaxDepth)
-	}
-	return nil
-}
-
-func workflowStepDepth(
-	ref string,
-	stepByRef map[string]domain.WorkflowStep,
-	memo map[string]int,
-	visiting map[string]bool,
-) (int, error) {
-	if depth, ok := memo[ref]; ok {
-		return depth, nil
-	}
-	if visiting[ref] {
-		return 0, fmt.Errorf("cycle detected at step_ref %q", ref)
-	}
-	step, ok := stepByRef[ref]
-	if !ok {
-		return 0, nil
-	}
-
-	visiting[ref] = true
-	maxParentDepth := 0
-	for _, dep := range step.DependsOn {
-		depDepth, err := workflowStepDepth(dep, stepByRef, memo, visiting)
-		if err != nil {
-			return 0, err
-		}
-		if depDepth > maxParentDepth {
-			maxParentDepth = depDepth
-		}
-	}
-	visiting[ref] = false
-	memo[ref] = maxParentDepth + 1
-	return memo[ref], nil
-}
-
-func validateWorkflowPolicyForbiddenTypes(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if len(policy.ForbiddenStepTypes) == 0 {
-		return nil
-	}
-	forbidden := make(map[string]struct{}, len(policy.ForbiddenStepTypes))
-	for _, stepType := range policy.ForbiddenStepTypes {
-		forbidden[strings.ToLower(strings.TrimSpace(stepType))] = struct{}{}
-	}
-	for _, step := range steps {
-		stepType := normalizedWorkflowStepType(step.StepType)
-		if _, blocked := forbidden[strings.ToLower(string(stepType))]; blocked {
-			return fmt.Errorf("workflow policy violation: step %s uses forbidden step_type %s", step.StepRef, stepType)
-		}
-	}
-	return nil
-}
-
-func validateWorkflowPolicyDeployApproval(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if !policy.RequireApprovalForDeploy {
-		return nil
-	}
-	hasApproval := lo.ContainsBy(steps, func(step domain.WorkflowStep) bool {
-		return step.StepType == domain.WorkflowStepTypeApproval
-	})
-	hasDeployLikeStep := lo.ContainsBy(steps, func(step domain.WorkflowStep) bool {
-		if normalizedWorkflowStepType(step.StepType) != domain.WorkflowStepTypeJob {
-			return false
-		}
-		ref := strings.ToLower(step.StepRef)
-		return strings.Contains(ref, "deploy") || strings.Contains(ref, "release")
-	})
-	if hasDeployLikeStep && !hasApproval {
-		return fmt.Errorf("workflow policy violation: approval step is required for deploy-like workflows")
-	}
-	return nil
-}
-
-func normalizedWorkflowStepType(stepType domain.WorkflowStepType) domain.WorkflowStepType {
-	if stepType == "" {
-		return domain.WorkflowStepTypeJob
-	}
-	return stepType
+	return policy.CheckSteps(steps)
 }
 
 const maxWorkflowSteps = 1000
@@ -267,7 +128,7 @@ func workflowStepRefs(steps []workflowStepRequest) (map[string]bool, error) {
 }
 
 func validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]bool) error {
-	stepType := normalizedWorkflowStepType(step.StepType)
+	stepType := step.StepType.OrJob()
 	if !isValidWorkflowStepType(stepType) {
 		return fmt.Errorf("step %s has invalid step_type %q", step.StepRef, stepType)
 	}
