@@ -175,8 +175,15 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		Results:    s.eventDispatchVisibleOutcomes(ctx, d),
 	}
 	if d.failed > 0 {
-		slog.Warn("event dispatch: a target failed, asking for a redelivery",
-			"source_id", source.ID, "project_id", source.ProjectID, "event_id", d.event.ID, "failed", d.failed)
+		retryable := dedupeKey != ""
+		slog.Warn("event dispatch: a target failed",
+			"source_id", source.ID, "project_id", source.ProjectID, "event_id", d.event.ID,
+			"failed", d.failed, "redelivery_asked", retryable)
+		// Without a key or a signature a redelivery is a new event, which would
+		// start the targets that succeeded a second time.
+		if !retryable {
+			return &DispatchEventOutput{Body: response}, nil
+		}
 		// The event and the targets that succeeded must outlive the 503.
 		commitRequestTxOnServerError(ctx)
 		return nil, &rawStatusError{status: http.StatusServiceUnavailable, body: response}

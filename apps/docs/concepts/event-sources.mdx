@@ -90,7 +90,7 @@ Strait stores the accepted event once, then hands it to each enabled subscriptio
 | `started` | A run of the target was created. |
 | `woke` | The wait received the payload. |
 | `rejected` | The target will not take this event: it is paused, disabled or gone, the filter cannot be evaluated, or a limit was reached. `reason` says which. Each rejected subscription is also published as a `trigger.rejected` event. |
-| `failed` | A fault stopped this target. The dispatch answers `503`; redelivering the event with the same `dedupe_key` retries it. |
+| `failed` | A fault stopped this target. For an event with a dedupe key or a signature the dispatch answers `503`, and sending the event again retries the target. Otherwise it answers `200`. |
 
 A run started by an event has `triggered_by: "event"` and acts as the project through the subscription: it records `event_subscription:<id>` as its creator, and the subscription records who made it.
 
@@ -121,10 +121,10 @@ Subscribing follows the same rule: an environment-scoped key gets `404` when it 
 
 A `503` asks for the same event again after a short wait. It comes in two forms, and both release the signature replay claim.
 
-- A target failed. The body is the same as for a `200`, with the failures in `results`. The event is stored, and the targets that started or woke stay that way.
+- A target failed on an event with a dedupe key or a signature. The body is the same as for a `200`, with the failures in `results`. The event is stored, and the targets that started or woke stay that way.
 - Strait could not read the source or store the event. The body is an error without `results`, and nothing was started.
 
-Send a `dedupe_key` with every event you may send again. Without one (and without a signature), the redelivery is a new event and starts the targets that already succeeded a second time.
+An event without a dedupe key or a signature cannot be sent again safely: the redelivery would be a new event and would start the targets that already succeeded a second time. So a failed target of such an event answers `200`, with the failure in `results`, and nothing retries it. Send a `dedupe_key` with every event whose targets must be retried.
 
 ## Schema
 

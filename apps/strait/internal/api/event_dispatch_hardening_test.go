@@ -276,12 +276,13 @@ func TestTRIG068_EventsDuringAnOutageAreRetryable(t *testing.T) {
 			return nil
 		}}
 		srv := newTestServer(t, es.mock(), rec.queue(), nil)
+		key := map[string]string{"Idempotency-Key": "delivery-68"}
 
-		first := trigDispatch(t, srv, `{"type":"deploy"}`, nil)
+		first := trigDispatch(t, srv, `{"type":"deploy"}`, key)
 		require.Equal(t, http.StatusServiceUnavailable, first.Code)
 		assert.Empty(t, rec.jobIDs(), "nothing is accepted while the write failed")
 
-		second := trigDispatch(t, srv, `{"type":"deploy"}`, nil)
+		second := trigDispatch(t, srv, `{"type":"deploy"}`, key)
 		require.Equal(t, http.StatusOK, second.Code)
 		assert.Equal(t, 1, trigDispatched(t, second))
 		assert.Equal(t, []string{"job-1"}, rec.jobIDs())
@@ -493,7 +494,7 @@ func TestTRIG084_OneEventManySubscriptions(t *testing.T) {
 
 		w := trigDispatch(t, srv, `{"type":"deploy"}`, nil)
 
-		require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		require.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, 2, trigDispatched(t, w))
 		assert.ElementsMatch(t, []string{"job-a", "job-c"}, rec.jobIDs())
 	})

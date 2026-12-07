@@ -206,6 +206,19 @@ func TestEventDispatch_PartialFailureAndRedelivery(t *testing.T) {
 		assert.Equal(t, []string{"job-a"}, rec.jobIDs())
 	})
 
+	t.Run("TRIG-085 an event without a key or signature answers 200 with the failed target", func(t *testing.T) {
+		t.Parallel()
+		srv, rec := newServer(t)
+
+		status, resp := eventDispatchSend(t, srv, "", nil)
+
+		require.Equal(t, http.StatusOK, status, "a retry would start job-a again")
+		assert.Equal(t, 1, resp.Dispatched)
+		assert.Equal(t, domain.InboundEventStarted, resp.of(t, "sub-a").Result)
+		assert.Equal(t, domain.InboundEventFailed, resp.of(t, "sub-b").Result)
+		assert.Equal(t, []string{"job-a"}, rec.jobIDs())
+	})
+
 	t.Run("TRIG-086 a redelivery with the same Idempotency-Key header starts nothing twice", func(t *testing.T) {
 		t.Parallel()
 		es := newTrigEventStore("job-a")
@@ -268,8 +281,8 @@ func TestEventDispatch_WakesAWaitAndStartsARun(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "TRIG-088 one event wakes the wait and starts the run", wantRuns: 1, wantWoken: 1, wantStatus: http.StatusOK},
-		{name: "TRIG-088 a wait that cannot be woken does not block the run", wakeErr: errors.New("down"), wantRuns: 1, wantStatus: http.StatusServiceUnavailable},
-		{name: "TRIG-088 a run that cannot be started does not block the wake", enqueueErr: errors.New("down"), wantWoken: 1, wantStatus: http.StatusServiceUnavailable},
+		{name: "TRIG-088 a wait that cannot be woken does not block the run", wakeErr: errors.New("down"), wantRuns: 1, wantStatus: http.StatusOK},
+		{name: "TRIG-088 a run that cannot be started does not block the wake", enqueueErr: errors.New("down"), wantWoken: 1, wantStatus: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
