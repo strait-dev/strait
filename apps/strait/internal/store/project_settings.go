@@ -100,8 +100,22 @@ func (q *Queries) GetProjectSettings(ctx context.Context, scope ProjectScope) (d
 }
 
 // UpdateProjectSettings changes the settings the patch sets and leaves the
-// rest.
+// rest. The write runs in the target project's row level security context: the
+// change events it captures belong to that project, which need not be the one
+// the surrounding request transaction names.
 func (q *Queries) UpdateProjectSettings(ctx context.Context, scope ProjectScope, patch domain.ProjectSettingsPatch) error {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update project settings: %w", err)
+	}
+	return q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		return q.inProjectContext(ctx, projectID, func() error {
+			return q.writeProjectSettings(ctx, scope, patch)
+		})
+	})
+}
+
+func (q *Queries) writeProjectSettings(ctx context.Context, scope ProjectScope, patch domain.ProjectSettingsPatch) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectSettings")
 	defer span.End()
 
