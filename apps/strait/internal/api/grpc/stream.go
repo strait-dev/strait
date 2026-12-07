@@ -1902,7 +1902,7 @@ func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker)
 // the workers row stays in `active` forever after a clean disconnect and the
 // audit log is missing the disconnect event entirely.
 func (s *workerService) finalizeDisconnect(projectID, workerID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(store.PlatformContext(context.Background(), store.PlatformWorkerStream), 5*time.Second)
 	defer cancel()
 	reason := "worker disconnected before reporting result"
 	openRunIDs := s.openWorkerTaskRunIDs(ctx, workerID, projectID)

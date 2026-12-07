@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/store"
+
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 
@@ -76,7 +78,7 @@ func NewClickHouseSubscriberHandle(exporter *clickhouse.Exporter, events EventLi
 			case sem <- struct{}{}:
 				h.wg.Go(func() {
 					defer func() { <-sem }()
-					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), run.ProjectID), 30*time.Second)
 					defer cancel()
 
 					// Use a high single-query limit because ListEvents uses backward

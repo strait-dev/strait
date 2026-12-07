@@ -328,7 +328,7 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 		projectScoped[0].ProjectID !=
 			key1.ProjectID)
 	require.NoError(t, routed.
-		ClearProjectContext(ctx))
+		EnterPlatformScope(ctx))
 
 	orgScoped, err := routed.ListAPIKeysByOrg(ctx, orgID, 100, nil)
 	require.NoError(t, err)

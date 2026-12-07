@@ -22,21 +22,25 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// CostDB is what the cost store reads and writes through: one pool, or the
+// scoped pools that follow the caller's context.
+type CostDB interface {
+	store.DBTX
+	store.TxBeginner
+}
+
 // CostPGStore implements Store with PostgreSQL via pgx.
 type CostPGStore struct {
-	pool *pgxpool.Pool
+	pool CostDB
 }
 
 // NewCostPGStore creates the PostgreSQL store for run cost records. It returns nil for a nil pool.
-func NewCostPGStore(pool *pgxpool.Pool) *CostPGStore {
-	if pool == nil {
+func NewCostPGStore(db CostDB) *CostPGStore {
+	if pool, isPool := db.(*pgxpool.Pool); db == nil || (isPool && pool == nil) {
 		return nil
 	}
-	return &CostPGStore{pool: pool}
+	return &CostPGStore{pool: db}
 }
-
-// Pool returns the underlying pool for stores that share the connection.
-func (s *CostPGStore) Pool() *pgxpool.Pool { return s.pool }
 
 func (s *CostPGStore) GetProjectOrgID(ctx context.Context, projectID string) (string, error) {
 	var orgID *string

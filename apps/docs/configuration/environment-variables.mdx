@@ -50,7 +50,7 @@ export STRAIT_ENV="production"
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. `auto` and `validate` refuse a `DATABASE_URL` on a connection pooler port (`6432` or `6543`), because migrations need a direct connection; behind a pooler, use `manual` and run `strait migrate up` against the direct port. Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 18 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
-| `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
+| `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
 
 ## Scheduler
 
@@ -387,8 +387,10 @@ Use these when running connected workers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_MAX_CONNS` | `50` | Maximum PostgreSQL pool size per Strait process. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside the pool for the database health check. |
-| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process. |
+| `DB_MAX_CONNS` | `50` | Maximum PostgreSQL connections per Strait process, shared by the application pool and the platform pool. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside the pool for the database health check. |
+| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, shared the same way. |
+| `DB_PLATFORM_MAX_CONNS` | `0` | How many of `DB_MAX_CONNS` the platform pool gets. `0` follows the mode: one fifth in `api`, four fifths in `worker`, half in `all`. |
+| `DATABASE_PLATFORM_URL` | - | PostgreSQL connection for background work that spans projects, as a role with `app.platform_scope = 'on'`. Unset connects to `DATABASE_DIRECT_URL`, or `DATABASE_URL`, and asks for the setting at connect time. Required only when those go through a transaction-mode pooler, or the setting is refused. See [the platform connection](/guides/deployment#platform-connection). |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |
 | `DB_HEALTH_CHECK_PERIOD` | `30s` | PostgreSQL pool health-check period. |

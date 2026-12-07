@@ -734,7 +734,7 @@ func TestAnnounceProjectDelete(t *testing.T) {
 	t.Run("a delete made with SQL by the application role is announced", func(t *testing.T) {
 		project, _ := f.createProject(t, "org-alert", "Direct")
 		_, err := f.appRolePool(t).Exec(ctx,
-			`WITH scope AS (SELECT set_config('app.current_project_id', '', true))
+			`WITH scope AS (SELECT set_config('app.platform_scope', 'on', true))
 			 UPDATE projects SET deleted_at = now() FROM scope WHERE id = $1`, project.ID)
 		require.NoError(t, err)
 

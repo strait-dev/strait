@@ -135,6 +135,8 @@ type Stack struct {
 	projectID string
 	dbName    string
 	dbURL     string
+	// appURL is dbURL as the application role, which the processes use.
+	appURL string
 	// internalSecret authenticates the harness against the API through the
 	// internal management secret flow. Every secret is random per stack.
 	internalSecret string
@@ -240,6 +242,9 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		readyWait = 60 * time.Second
 	}
 	base := s.baseEnv()
+	if err := s.prepareDatabase(ctx, binary, base); err != nil {
+		tb.Fatalf("crash harness: %v", err)
+	}
 	switch lease := os.Getenv(LeaseEnv); lease {
 	case "", "short":
 	case leaseProduction:
@@ -262,8 +267,8 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		s.procs = append(s.procs, p)
 		s.byName[spec.Name] = p
 	}
-	// The first start migrates the empty database; start one process alone
-	// so the others do not wait on the migration lock.
+	// Start one process alone first, so a broken build or configuration fails
+	// once and not in every process.
 	if err := s.procs[0].Start(ctx); err != nil {
 		tb.Fatalf("crash harness: %v\n%s", err, strings.Join(s.procs[0].LogTail(), "\n"))
 	}
@@ -291,7 +296,8 @@ func (s *Stack) baseEnv() map[string]string {
 	// 16 random bytes in hex: the 32-character key the encryptors expect.
 	encryptionKey := randomHex(16)
 	return map[string]string{
-		"DATABASE_URL":    s.dbURL,
+		"DATABASE_URL":    s.appURL,
+		"MIGRATION_MODE":  "validate",
 		"REDIS_URL":       redisURL,
 		"INTERNAL_SECRET": s.internalSecret,
 		"JWT_SIGNING_KEY": randomSecret(),
@@ -357,6 +363,9 @@ func (s *Stack) Stop() {
 			_ = p.Kill()
 			p.life.Wait()
 		}
+		if s.DB != nil {
+			s.checkNoUnscopedAccess(context.Background())
+		}
 		s.closeMu.Lock()
 		closers := slices.Clone(s.closers)
 		s.closeMu.Unlock()
@@ -395,7 +404,8 @@ func (s *Stack) createDatabase(ctx context.Context) error {
 	}
 	u.Path = "/" + name
 	s.dbURL = u.String()
-	return nil
+	s.appURL, err = appURL(s.dbURL)
+	return err
 }
 
 // openCheckerPool opens the harness's own pool and holds its connections

@@ -113,7 +113,7 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 		}
 
 		ctx := context.WithValue(r.Context(), ctxInternalCallerKey, true)
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 

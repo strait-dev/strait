@@ -441,3 +441,113 @@ func TestRequestCodeCannotReachSystemAccess(t *testing.T) {
 			references(t, "../access", "ResolveOrgScope", "NewOrgScope"))
 	})
 }
+
+// platformAccess is every function that asks to read across projects, with how
+// many times it asks. A statement runs under row level security for one project
+// unless it was reached through one of these. Adding an entry widens what the
+// server can read, so say why in the review.
+var platformAccess = map[string]int{
+	// Background services, each started under its reason, and the checks the
+	// process runs on itself.
+	"cmd/strait/main.go goPlatform":                     1,
+	"cmd/strait/main.go runServe":                       3,
+	"cmd/strait/services.go registerWorkerHealthChecks": 1,
+	"cmd/strait/services.go registerWorkerMetrics":      2,
+	"cmd/strait/services.go startLogDrainWorker":        1,
+	"cmd/strait/services.go startNotificationWorker":    1,
+	"cmd/strait/services.go startOutboxRelay":           1,
+	"cmd/strait/services.go startQueueHealthSampler":    1,
+	"cmd/strait/services.go startWebhookWorker":         2,
+	"cmd/strait/services.go startWorker":                4,
+	"cmd/strait/usage.go startBudgetRelease":            1,
+	"cmd/strait/usage.go startUsageReconcile":           1,
+
+	// Requests: an operator or an organization route that names no project, and
+	// an organization read after its own authorization.
+	"internal/api/api_keys.go useOrgWideAPIKeyListContext": 1,
+	"internal/api/database_scope.go databaseScope":         2,
+	"internal/api/usage.go organizationReadContext":        1,
+
+	// Credentials are looked up before the caller's project is known.
+	"internal/api/middleware.go apiKeyAuth":          1,
+	"internal/api/middleware.go lookupAPIKeyForAuth": 1,
+	"internal/api/sdk.go runTokenAuth":               1,
+
+	// The audit drainer writes the entries of every project.
+	"internal/api/audit_emit.go auditWriterContext": 1,
+
+	// Workers are not bound to a project until SEC-011.
+	"internal/api/grpc/interceptors.go streamPlatformScopeInterceptor": 1,
+	"internal/api/grpc/interceptors.go unaryPlatformScopeInterceptor":  1,
+	"internal/api/grpc/stream.go finalizeDisconnect":                   1,
+
+	// One transaction each.
+	"internal/events/export.go exportPass":                                                     2,
+	"internal/events/relay.go checkBacklog":                                                    1,
+	"internal/events/relay.go pass":                                                            1,
+	"internal/store/audit_record_purge.go PurgeRecordBatch":                                    1,
+	"internal/store/platform.go inPlatformScope":                                               1,
+	"internal/store/project_purge.go PurgeProjectBatch":                                        1,
+	"internal/store/sweeps.go inEveryProject":                                                  1,
+	"internal/store/webhook_subscriptions.go countWebhookSubscriptionsByOrgIgnoringProjectRLS": 1,
+	"internal/store/org_members.go RemoveOrgMember":                                            1,
+	"internal/store/org_members.go SyncOrgMembers":                                             1,
+	"internal/store/audit_record_retention.go inRecordChainScope":                              1,
+}
+
+// TestPlatformAccessIsListed keeps the paths that skip a project scope few and
+// named.
+func TestPlatformAccessIsListed(t *testing.T) {
+	t.Parallel()
+
+	asks := map[string]bool{"PlatformContext": true, "goPlatform": true, "EnterPlatformScope": true, "inPlatformScope": true}
+	found := map[string]int{}
+	for _, root := range []string{"../../cmd", "../../internal"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			// The harnesses arrange the very access they test.
+			if entry.IsDir() && (entry.Name() == "testutil" || entry.Name() == "crash") {
+				return filepath.SkipDir
+			}
+			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				return err
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok {
+					continue
+				}
+				ast.Inspect(fn, func(node ast.Node) bool {
+					call, ok := node.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					var name string
+					switch callee := call.Fun.(type) {
+					case *ast.Ident:
+						name = callee.Name
+					case *ast.SelectorExpr:
+						name = callee.Sel.Name
+					}
+					if asks[name] {
+						found[strings.TrimPrefix(filepath.ToSlash(path), "../../")+" "+fn.Name.Name]++
+					}
+					return true
+				})
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	}
+
+	t.Run("DB-025 only the listed functions ask to read across projects", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, platformAccess, found)
+	})
+}

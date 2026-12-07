@@ -16,6 +16,8 @@ Everything except `doc.go` builds only with `-tags crash`.
   `DefaultProcesses()`: `api`, `worker-1`, `worker-2`). The first process migrates alone, then
   the rest start together. `Config.Env` adds environment to every process,
   `ProcessSpec.Env` to one; `Config.ReadyTimeout` bounds each start (60 s).
+- The processes connect as the application role `strait_app` and validate the migrations the
+  harness ran as the owner (`approle.go`). `Stack.DB` stays the owner's.
 - `Stop` runs on `tb.Cleanup`: it kills every process, runs the closers of the helpers below
   (gates, taps, loads, approvers, proxies, extra endpoints), then logs the last 200 lines of each
   process when the test failed. Helpers register with the stack, not with the test.
@@ -34,6 +36,7 @@ Everything except `doc.go` builds only with `-tags crash`.
   advisory lock; `Stack.ReaperLockHeld(ctx)` reads the lock and `Stack.DescribeDatabase(ctx,
   runIDs...)` reports open transactions, advisory locks, and run state for a failure message.
 - `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point), `CrashpointHits()`,
+  `RefusedStatementLogs()` (log lines about a statement row level security refused),
   `Starts()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
 
 **Runs and load** (`client.go`, `jobs.go`, `load.go`)
@@ -167,6 +170,11 @@ database.
 
 ## Invariants and gotchas
 
+- Row level security is armed to raise on a statement that reaches a tenant table with neither a
+  project nor the platform scope (`testutil.TripUnscopedAccess`), and `Stop` fails the test when
+  one did. An empty result would otherwise pass for nothing to do. A policy is only evaluated on a
+  row a statement scans, so `scope_test.go` fills every tenant table before it drives the server.
+
 - The database is the source of truth: a run is created when its row exists, even when the
   trigger response was lost to a kill. The ledgers key calls on the run ID (`X-Run-ID`), and
   record the engine's `Strait-Idempotency-Key` on each call for the tests that check it.
@@ -229,6 +237,8 @@ shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, `RUNS` for
 for the outbox.
 
 - `harness_test.go`, `kills_test.go`, `clock_overlay_test.go`: the harness itself and its unit tests.
+- `scope_test.go`: every API operation, a job and a pipeline as the application role, with no
+  statement left without a scope (DB-025).
 - `p0_bar_test.go`, `p0_bar_pipeline_test.go`: job and pipeline kill mixes (DUR-001, DUR-004,
   DUR-005).
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the

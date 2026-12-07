@@ -93,7 +93,7 @@ func (q *Queries) PurgeRecordBatch(ctx context.Context, scope ProjectScope, limi
 			return fmt.Errorf("encode purge details: %w", err)
 		}
 		// The platform chain is outside the project's scope.
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		if err := tx.appendRecordEntries(ctx, []*domain.AuditEvent{{

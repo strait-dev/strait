@@ -362,7 +362,6 @@ linters:
             - "**/internal/clickhouse/**"
             - "!$test"
           allow:
-            - "github.com/jackc/pgx/v5/pgxpool$"
             - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/clickhouse$"
             - "strait/internal/clickhouse/"
@@ -695,7 +694,6 @@ linters:
             - "!$test"
           allow:
             - "github.com/jackc/pgx/v5$"
-            - "github.com/jackc/pgx/v5/pgxpool$"
             - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"

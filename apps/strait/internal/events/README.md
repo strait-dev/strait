@@ -205,9 +205,10 @@ entries in the `seq` ranges that `record.appended` events name.
 - An approval or an event wait that a project purge removed before the export has no row.
 - The executor writes some webhook deliveries in the transaction that moves the run. The relay's
   insert skips a subscription that already has a delivery of the same type from that transaction.
-- Run statements and capture triggers also write for sessions with no project context, so the
-  `event_outbox` insert policy allows a session that never set one. Reads stay scoped. A run
-  statement inserts without `RETURNING` or a conflict target, which that policy requires.
+- Run statements and capture triggers write the outbox in the transaction that made the change,
+  under that transaction's scope: a session with neither a project nor the platform scope cannot
+  insert. The relay and the exporter work in platform-scope transactions, since a pass covers
+  many projects.
 - Alerts are on `strait_events_outbox_oldest_unpublished_seconds` (over 60) and
   `strait_events_outbox_failed` (over 0). Every node reports them, leader or not.
 

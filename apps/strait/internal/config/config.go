@@ -23,6 +23,10 @@ type Config struct {
 	// the sessions that listen for wakes: the outbox relay's and the executors'.
 	// Empty means DatabaseURL is direct.
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
+	// DatabasePlatformURL connects as a role whose sessions have
+	// app.platform_scope on, for work that spans projects. Empty means the server
+	// connects directly with DatabaseURL's role and sets it as it connects.
+	DatabasePlatformURL string `env:"DATABASE_PLATFORM_URL" secret:"true"`
 	// DatabasePurgeURL connects as the strait_purge role, the only one that may
 	// delete a purged project's Record. Empty means the Record is kept.
 	DatabasePurgeURL string `env:"DATABASE_PURGE_URL" secret:"true"`
@@ -97,8 +101,11 @@ type Config struct {
 	AuditExportRowCapDefault   int64 `env:"AUDIT_EXPORT_ROW_CAP_DEFAULT" default:"1000000"`
 
 	// Database connection pool tuning
-	DBMaxConns          int32         `env:"DB_MAX_CONNS" default:"50"`
-	DBMinConns          int32         `env:"DB_MIN_CONNS" default:"10"`
+	DBMaxConns int32 `env:"DB_MAX_CONNS" default:"50"`
+	DBMinConns int32 `env:"DB_MIN_CONNS" default:"10"`
+	// DBPlatformMaxConns is the share of DBMaxConns kept for work that spans
+	// projects. 0 follows the mode.
+	DBPlatformMaxConns  int32         `env:"DB_PLATFORM_MAX_CONNS" default:"0"`
 	DBMaxConnLifetime   time.Duration `env:"DB_MAX_CONN_LIFETIME" default:"30m"`
 	DBMaxConnIdleTime   time.Duration `env:"DB_MAX_CONN_IDLE_TIME" default:"5m"`
 	DBHealthCheckPeriod time.Duration `env:"DB_HEALTH_CHECK_PERIOD" default:"30s"`
@@ -527,6 +534,7 @@ func validateDatabaseConfig(cfg *Config) error {
 	}
 	optional := []struct{ field, url string }{
 		{field: "DATABASE_DIRECT_URL", url: cfg.DatabaseDirectURL},
+		{field: "DATABASE_PLATFORM_URL", url: cfg.DatabasePlatformURL},
 		{field: "DATABASE_PURGE_URL", url: cfg.DatabasePurgeURL},
 	}
 	for _, database := range optional {

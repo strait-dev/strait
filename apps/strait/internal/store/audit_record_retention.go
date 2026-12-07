@@ -34,6 +34,16 @@ func ProjectRecordChain(ctx context.Context, scope ProjectScope) (RecordChain, e
 // ProjectID is the chain's project, and "" for the platform chain.
 func (c RecordChain) ProjectID() string { return auditProjectID(c.key) }
 
+// inRecordChainScope runs fn, on a transaction, with the scope the chain's rows
+// belong to: its project, or every project for the platform chain, whose rows
+// carry none.
+func (q *Queries) inRecordChainScope(ctx context.Context, chain RecordChain, fn func(*Queries) error) error {
+	if chain.ProjectID() == "" {
+		return q.inPlatformScope(ctx, func() error { return fn(q) })
+	}
+	return q.inProjectContext(ctx, chain.ProjectID(), func() error { return fn(q) })
+}
+
 // ListRecordChains returns every chain that has had an entry, except those of
 // soft-deleted and purged projects. Their settings read as the defaults, which
 // could trim entries the project asked to keep, and a purged project's chain is
@@ -88,7 +98,7 @@ func (q *Queries) TrimRecordChain(ctx context.Context, chain RecordChain, cutoff
 		return RecordTrim{}, fmt.Errorf("trim record chain: %w", ErrMissingScope)
 	}
 	var trim RecordTrim
-	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
+	trimChain := func(tx *Queries) error {
 		// The head lock keeps appends, rotations and other trims out until the
 		// anchor, the delete and the marker entry commit together.
 		head, err := tx.lockRecordHead(ctx, chain.key)
@@ -153,6 +163,10 @@ func (q *Queries) TrimRecordChain(ctx context.Context, chain RecordChain, cutoff
 		}
 		trim = RecordTrim{Deleted: deleted, AnchorSeq: through}
 		return nil
+	}
+	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
+		// The database removes nothing outside the transaction's scope.
+		return tx.inRecordChainScope(ctx, chain, trimChain)
 	})
 	if err != nil {
 		return RecordTrim{}, fmt.Errorf("trim record chain: %w", err)

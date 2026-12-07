@@ -84,6 +84,11 @@ func requireSelfhostDatabaseRoles(t *testing.T, base, selfhost string) {
 		requireContains(t, script, want)
 	}
 	require.NotContains(t, script, "GRANT strait_purge", "the server must not inherit the delete")
+	// DB-025: a default would hand every session a scope it never asked for. The
+	// reset removes the one earlier versions of this script set.
+	requireContains(t, script, "ALTER ROLE strait_app RESET app.current_project_id;")
+	require.NotContains(t, script, " SET app.current_project_id")
+	require.NotContains(t, script, "app.platform_scope", "the server asks for the platform scope itself")
 
 	// The dashboard connects as its own role and is given none of the other
 	// credentials that its env file carries.

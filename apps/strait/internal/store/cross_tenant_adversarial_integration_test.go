@@ -24,13 +24,10 @@ import (
 // application-level tenant filter inside each query; together they
 // form defense in depth.
 //
-// The definitive "RLS is actually enforced at the DB layer" test at
-// the end — TestCrossTenant_DirectSQLWithoutContext_Empty — proves
-// that a query run with no app.current_project_id bound AND no escape
-// hatch match sees zero rows. Today this passes only because the
-// escape hatch = '' still matches (see the deferred sentinel
-// tightening); the test is shaped to still be useful once that
-// deferral is addressed.
+// The pools here are superuser ones, which skip row level security; the
+// policies themselves are checked in rls_policy_coverage_integration_test.go and
+// rls_platform_integration_test.go.
+
 // GetJob / DeleteJob wrong-project guards
 
 func TestCrossTenant_GetJob_WrongProjectID_NoLeakThroughStore(t *testing.T) {
@@ -41,13 +38,8 @@ func TestCrossTenant_GetJob_WrongProjectID_NoLeakThroughStore(t *testing.T) {
 	projA := testutil.ID("proj-xt-get-a-" + newID())
 	jobA := mustCreateJob(t, ctx, q, projA)
 
-	// GetJob takes only id (no projectID), so it relies on the caller
-	// to enforce tenancy via RLS. Outside the rlsTxMiddleware (as the
-	// direct pool path here), the query still succeeds because
-	// set_config never stuck. This test documents the current state
-	// so a future regression that "fixes" GetJob's signature to take
-	// projectID doesn't break it — and so the rls_isolation_integration
-	// test covers the real enforcement path.
+	// GetJob takes only an id, so tenancy is the policy's job. This superuser
+	// pool skips the policy and finds the row.
 	got, err := q.GetJob(ctx, jobA.ID)
 	require.NoError(t, err)
 	require.Equal(t, jobA.ID,

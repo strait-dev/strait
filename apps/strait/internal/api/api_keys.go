@@ -556,7 +556,7 @@ func (s *Server) useOrgWideAPIKeyListContext(ctx context.Context) (func(), error
 		return func() {}, nil
 	}
 	projectID := projectIDFromContext(ctx)
-	if err := setter.ClearProjectContext(ctx); err != nil {
+	if err := setter.EnterPlatformScope(ctx); err != nil {
 		return nil, err
 	}
 	return func() {

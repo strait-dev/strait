@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
@@ -50,6 +51,13 @@ type PoolTuner struct {
 	waitCountGauge metric.Int64Gauge
 
 	state poolTuningState
+	name  string
+}
+
+// Named labels the tuner's gauges and advice with the pool it watches.
+func (t *PoolTuner) Named(name string) *PoolTuner {
+	t.name = name
+	return t
 }
 
 func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns int32) (*PoolTuner, error) {
@@ -136,15 +144,17 @@ func (t *PoolTuner) sample(ctx context.Context) {
 		WaitDuration: stat.EmptyAcquireWaitTime(),
 	}
 
-	t.acquiredGauge.Record(ctx, int64(snapshot.Acquired))
-	t.idleGauge.Record(ctx, int64(snapshot.Idle))
-	t.totalGauge.Record(ctx, int64(snapshot.Total))
-	t.waitCountGauge.Record(ctx, snapshot.WaitCount)
+	pool := metric.WithAttributes(attribute.String("pool", t.name))
+	t.acquiredGauge.Record(ctx, int64(snapshot.Acquired), pool)
+	t.idleGauge.Record(ctx, int64(snapshot.Idle), pool)
+	t.totalGauge.Record(ctx, int64(snapshot.Total), pool)
+	t.waitCountGauge.Record(ctx, snapshot.WaitCount, pool)
 
 	recommendations := evaluatePoolRecommendations(snapshot, t.maxConns, t.minConns, &t.state)
 	for _, recommendation := range recommendations {
 		t.logger.Warn("connection pool tuning recommendation",
 			"recommendation", recommendation,
+			"pool", t.name,
 			"acquired", snapshot.Acquired,
 			"idle", snapshot.Idle,
 			"total", snapshot.Total,

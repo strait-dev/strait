@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"runtime/debug"
 
+	"strait/internal/store"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -20,6 +22,7 @@ func unaryInterceptorChainWithMetadata(meta grpcSentryMetadata) []grpc.UnaryServ
 		unaryRecoveryInterceptor(),
 		unarySentryInterceptor(meta),
 		unaryLoggingInterceptor(),
+		unaryPlatformScopeInterceptor(),
 	}
 }
 
@@ -33,8 +36,34 @@ func streamInterceptorChainWithMetadata(meta grpcSentryMetadata) []grpc.StreamSe
 		streamRecoveryInterceptor(),
 		streamSentryInterceptor(meta),
 		streamLoggingInterceptor(),
+		streamPlatformScopeInterceptor(),
 	}
 }
+
+// The worker plane authenticates each call and then claims, leases and finishes
+// runs through the same paths as the executor, so its statements run with the
+// platform scope.
+func unaryPlatformScopeInterceptor() grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		return handler(store.PlatformContext(ctx, store.PlatformWorkerStream), req)
+	}
+}
+
+func streamPlatformScopeInterceptor() grpc.StreamServerInterceptor {
+	return func(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		return handler(srv, scopedServerStream{
+			ServerStream: stream,
+			scoped:       store.PlatformContext(stream.Context(), store.PlatformWorkerStream),
+		})
+	}
+}
+
+type scopedServerStream struct {
+	grpc.ServerStream
+	scoped context.Context //nolint:containedctx // grpc.ServerStream hands out its context from a method
+}
+
+func (s scopedServerStream) Context() context.Context { return s.scoped }
 
 // unaryRecoveryInterceptor recovers from panics in unary handlers.
 func unaryRecoveryInterceptor() grpc.UnaryServerInterceptor {

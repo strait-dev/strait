@@ -24,6 +24,7 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/workflow"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lmittmann/tint"
 	"github.com/redis/go-redis/v9"
 	concpool "github.com/sourcegraph/conc/pool"
@@ -198,17 +199,17 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	// DB pool must be deferred before the exporter so LIFO order ensures:
-	// exporter.Stop() (flush + goroutine drain) runs before dbPool.Close().
+	// exporter.Stop() (flush + goroutine drain) runs before dbs.Close().
 	waker := wake.New(slog.Default())
-	dbPool, err := connectDatabase(ctx, cfg, waker.Instrument)
+	dbs, err := connectDatabases(ctx, cfg, waker.Instrument)
 	if err != nil {
 		if chClient != nil {
 			_ = chClient.Close()
 		}
 		return err
 	}
-	defer dbPool.Close()
-	defer startWaker(ctx, waker, dbPool)()
+	defer dbs.Close()
+	defer startWaker(ctx, waker, dbs.app)()
 	if chClient != nil {
 		defer chClient.Close()
 	}
@@ -233,9 +234,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		)
 	}
 
-	poolTuner, err := store.NewPoolTuner(dbPool, slog.Default(), cfg.DBMaxConns, cfg.DBMinConns)
+	poolTuners, err := newPoolTuners(cfg, dbs)
 	if err != nil {
-		return fmt.Errorf("init pool tuner: %w", err)
+		return err
 	}
 
 	// Run migrations
@@ -243,7 +244,13 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
-	cacheWarmer, err := store.NewCacheWarmer(dbPool, slog.Default())
+	if err := store.CheckPlatformScope(ctx, dbs.app, dbs.platform); err != nil {
+		return err
+	}
+	// Startup reads and the health probes span projects.
+	startupCtx := store.PlatformContext(ctx, store.PlatformMonitoring)
+
+	cacheWarmer, err := store.NewCacheWarmer(dbs.platform, slog.Default())
 	if err != nil {
 		return fmt.Errorf("init cache warmer: %w", err)
 	}
@@ -253,16 +260,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Create dependencies.
 	//
-	// NewWithContextRouting wraps the pool in a DBTX that transparently
-	// routes through a per-request transaction when one is bound to the
-	// request context (see store.ContextWithTx and the rlsTxMiddleware
-	// in internal/api). Worker-mode code paths never bind a tx so the
-	// wrapper falls through to the pool — zero behavior change there.
-	// The API path gets real RLS enforcement because the middleware
-	// begins a tx, runs SELECT set_config('app.current_project_id', ...)
-	// on it, and every subsequent store call inside the request runs on
-	// the same tx.
-	queries := store.NewWithContextRouting(dbPool)
+	// Statements go through the context routed Queries: on the request
+	// transaction when the context holds one (rlsTxMiddleware names the project
+	// on it), and otherwise through the scoped pool, which runs them under the
+	// scope the context names. A context that names none reaches no tenant row.
+	queries := store.NewWithContextRouting(dbs.scoped)
 	if chClient != nil {
 		queries.SetClickHouseDB(chClient.DB())
 	}
@@ -274,13 +276,13 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 	queries.SetSealer(sealer)
-	bp := queue.NewBackpressure(dbPool, queue.BackpressureConfig{
+	bp := queue.NewBackpressure(dbs.scoped, queue.BackpressureConfig{
 		DefaultMaxTokens:    cfg.BackpressureDefaultMaxTokens,
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,
 		LocalLeaseSize:      cfg.BackpressureLocalLeaseSize,
 	}, cfg.BackpressureEnabled)
 	runWriter := queue.NewPostgresRunWriter(
-		dbPool,
+		dbs.scoped,
 		queue.WithBackpressureController(bp),
 	)
 	pub, rdb, err := connectRedis(ctx, cfg)
@@ -291,11 +293,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 	// Runs first: the publisher's subscriptions must stop before their client.
 	defer func() { _ = pub.Close() }()
 
-	usageRT, err := newUsageRuntime(cfg, dbPool, rdb)
+	usageRT, err := newUsageRuntime(cfg, dbs.scoped, rdb)
 	if err != nil {
 		return err
 	}
-	q := queue.NewPgQueQueue(dbPool, runWriter, queue.PgQueConfig{
+	q := queue.NewPgQueQueue(dbs.scoped, runWriter, queue.PgQueConfig{
 		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
 		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
 		Lease:               cfg.StaleThreshold,
@@ -303,11 +305,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 	})
 
 	g := concpool.New().WithContext(ctx).WithFailFast()
-	g.Go(func(ctx context.Context) error {
-		return poolTuner.Run(ctx)
-	})
+	for _, tuner := range poolTuners {
+		g.Go(tuner.Run)
+	}
 	cacheRegistry, cacheBus := startCacheBus(g, pub)
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
 		q.RunTicker(ctx)
 		return nil
 	})
@@ -349,7 +351,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		Limit:    100,
 		Logger:   slog.Default(),
 	})
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
 		processor.Run(ctx)
 		return nil
 	})
@@ -365,7 +367,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
 	healthReg.Register(health.NewAuditProbe(queries))
 	healthReg.Register(health.NewAuditDMLGuardProbe(queries))
-	logAuditDMLGuardStartup(ctx, queries, metrics)
+	logAuditDMLGuardStartup(startupCtx, queries, metrics)
 
 	var apiEncryptor api.Encryptor
 	apiEncryptor, err = crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
@@ -375,10 +377,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Startup safety checks prevent silent corruption when required queue
 	// triggers or migrations are missing.
-	if err := scheduler.EnsureQueueTriggersPresent(ctx, dbPool); err != nil {
+	if err := scheduler.EnsureQueueTriggersPresent(startupCtx, dbs.platform); err != nil {
 		return fmt.Errorf("queue trigger check: %w", err)
 	}
-	if err := queries.CheckMigrationState(ctx, nil); err != nil {
+	if err := queries.CheckMigrationState(startupCtx, nil); err != nil {
 		return fmt.Errorf("migration state: %w", err)
 	}
 
@@ -386,12 +388,13 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startNotificationWorker(g, cfg, queries, metrics)
 	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).WithEstimator(queries))
 	startLogDrainWorker(g, cfg, queries, metrics)
-	startDBWatchdog(g, cfg, dbPool)
-	startQueueHealthSampler(g, dbPool)
-	startDBPoolSampler(g, dbPool)
+	startDBWatchdog(g, cfg, dbs.platform)
+	startQueueHealthSampler(g, dbs.platform)
+	startDBPoolSampler(g, "app", dbs.app)
+	startDBPoolSampler(g, "platform", dbs.platform)
 	var chAnalytics api.AnalyticsStore
 	if chClient != nil {
-		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(dbPool))
+		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(dbs.scoped))
 	}
 	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, version, apiEncryptor,
 		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
@@ -402,8 +405,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		group:              g,
 		config:             cfg,
 		queries:            queries,
-		txPool:             dbPool,
-		dbPool:             dbPool,
+		txPool:             dbs.scoped,
+		db:                 dbs.scoped,
+		appPool:            dbs.app,
 		queue:              q,
 		publisher:          pub,
 		cacheRegistry:      cacheRegistry,
@@ -423,8 +427,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 		group:              g,
 		config:             cfg,
 		queries:            queries,
-		txPool:             dbPool,
-		dbPool:             dbPool,
+		txPool:             dbs.scoped,
+		dbPool:             dbs.platform,
 		queue:              q,
 		backpressure:       bp,
 		publisher:          pub,
@@ -526,4 +530,72 @@ func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivile
 	}
 	slog.Info("record_entries is append-only for the database role", "status", "enforced")
 	recordStatus("enforced")
+}
+
+// usageWork is the platform reason of the usage loops, named here because
+// usage.go is not a wiring file and does not import the store.
+var usageWork = store.PlatformScheduler
+
+// databases are the server's connections. A statement through scoped goes to the
+// platform pool when its context says it spans projects, and otherwise to app,
+// under the project the context names. Code that holds platform directly reaches
+// every project, so only background work does.
+type databases struct {
+	app      *pgxpool.Pool
+	platform *pgxpool.Pool
+	scoped   *store.ScopedPool
+}
+
+// connectDatabases opens both pools, sized to share DB_MAX_CONNS.
+func connectDatabases(ctx context.Context, cfg *config.Config, instrument ...func(*pgxpool.Config)) (databases, error) {
+	appShare, platformShare := store.PoolShares(cfg)
+
+	appConfig, err := store.NewPoolConfig(cfg)
+	if err != nil {
+		return databases{}, err
+	}
+	appConfig.MaxConns, appConfig.MinConns = appShare.Max, appShare.Min
+	platformConfig, err := store.NewPlatformPoolConfig(cfg)
+	if err != nil {
+		return databases{}, err
+	}
+	platformConfig.MaxConns, platformConfig.MinConns = platformShare.Max, platformShare.Min
+
+	app, err := connectPool(ctx, cfg, "app", appConfig, instrument...)
+	if err != nil {
+		return databases{}, err
+	}
+	platform, err := connectPool(ctx, cfg, "platform", platformConfig, instrument...)
+	if err != nil {
+		app.Close()
+		return databases{}, fmt.Errorf("platform pool: %w", err)
+	}
+	return databases{app: app, platform: platform, scoped: store.NewScopedPool(app, platform)}, nil
+}
+
+func (d databases) Close() {
+	d.platform.Close()
+	d.app.Close()
+}
+
+// goPlatform runs a background service on g with a context that spans projects
+// for reason. Request serving never starts from one of these contexts.
+func goPlatform(g *concpool.ContextPool, reason store.PlatformReason, service func(context.Context) error) {
+	g.Go(func(ctx context.Context) error {
+		return service(store.PlatformContext(ctx, reason))
+	})
+}
+
+// newPoolTuners watches both pools against the share each was given.
+func newPoolTuners(cfg *config.Config, dbs databases) ([]*store.PoolTuner, error) {
+	appShare, platformShare := store.PoolShares(cfg)
+	app, err := store.NewPoolTuner(dbs.app, slog.Default(), appShare.Max, appShare.Min)
+	if err != nil {
+		return nil, fmt.Errorf("init app pool tuner: %w", err)
+	}
+	platform, err := store.NewPoolTuner(dbs.platform, slog.Default(), platformShare.Max, platformShare.Min)
+	if err != nil {
+		return nil, fmt.Errorf("init platform pool tuner: %w", err)
+	}
+	return []*store.PoolTuner{app.Named("app"), platform.Named("platform")}, nil
 }

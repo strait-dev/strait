@@ -74,7 +74,7 @@ func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 		pending []pendingExport
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		if err := holdFence(ctx, tx, fence); err != nil {
@@ -102,7 +102,7 @@ func (r *Relay) exportPass(ctx context.Context, fence int64) (int, error) {
 		return 0, err
 	}
 	err = r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.ClearProjectContext(ctx); err != nil {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
 			return err
 		}
 		if err := holdFence(ctx, tx, fence); err != nil {

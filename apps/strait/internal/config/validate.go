@@ -120,6 +120,9 @@ func (c Config) Validate() error {
 	if c.DBMaxConns < 1 {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
+	if c.DBPlatformMaxConns < 0 || (c.DBPlatformMaxConns > 0 && c.DBPlatformMaxConns >= c.DBMaxConns) {
+		errs = append(errs, fmt.Errorf("DB_PLATFORM_MAX_CONNS (%d) must be 0 or below DB_MAX_CONNS (%d)", c.DBPlatformMaxConns, c.DBMaxConns))
+	}
 	if c.DBBackpressureAcquireWaitThreshold < 0 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD must be >= 0, got %v", c.DBBackpressureAcquireWaitThreshold))
 	}

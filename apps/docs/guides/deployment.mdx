@@ -57,14 +57,30 @@ Run migrations as the user that owns the database, and give the server a role th
 ```sql
 CREATE ROLE strait_app LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
 SELECT strait_grant_app_role('strait_app');
-ALTER ROLE strait_app SET app.current_project_id = '';
 ```
 
 Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, and set `MIGRATION_MODE=validate` or `manual` on the server.
 
 - `strait_grant_app_role` is safe to run again. Run it after upgrading.
-- The last statement is required: the server's background work reads across projects without naming one, and a session that never set a project sees no rows. A transaction that names a project is still held to it; every other session of the role passes row level security. See [tenant isolation](/guides/security#tenant-isolation-in-the-database). On a managed database the user running it needs the right to set that parameter.
+- Set no default for `app.current_project_id` or `app.platform_scope` on this role. If you ran an earlier version of these steps, run `ALTER ROLE strait_app RESET app.current_project_id;`. See [tenant isolation](/guides/security#tenant-isolation-in-the-database).
 - With `DB_PGBOUNCER_MODE=true`, also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
+
+## Platform Connection
+
+Besides the connections it uses for requests, the server keeps a platform pool for work that spans projects, such as dispatch and scheduling. Its connections ask for that reach with the startup parameter `app.platform_scope=on`, and the two pools share `DB_MAX_CONNS`. `DB_PLATFORM_MAX_CONNS` sets the platform share.
+
+The platform pool connects to `DATABASE_DIRECT_URL` when it is set, and to `DATABASE_URL` otherwise. Nothing more is needed unless a transaction-mode pooler such as PgBouncer is the only way to your database: it does not pass startup parameters through. In that case give the platform pool its own role that carries the setting, and point `DATABASE_PLATFORM_URL` at it:
+
+```sql
+CREATE ROLE strait_platform LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
+SELECT strait_grant_app_role('strait_platform');
+ALTER ROLE strait_platform SET app.platform_scope = 'on';
+```
+
+- Never set `app.platform_scope` on the role of `DATABASE_URL`.
+- The server refuses to start when the platform pool does not reach every project, or the other pool does.
+- On a managed database, the user running `ALTER ROLE` needs the right to set that parameter.
+- With the `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` you set on `strait_app` for a pooler, set the same on this role.
 
 ## Dashboard Role
 

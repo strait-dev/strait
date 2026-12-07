@@ -24,4 +24,4 @@ ALTER TABLE job_run_stats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_run_stats FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON job_run_stats
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));

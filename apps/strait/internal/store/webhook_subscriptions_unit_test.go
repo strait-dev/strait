@@ -43,7 +43,7 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 			}}
 		case strings.Contains(sql, "current_setting"):
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*string) = "project-ctx"
+				*dest[0].(*string), *dest[1].(*string) = "project-ctx", ""
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "projects WHERE org_id"):
@@ -79,10 +79,10 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		execs = append(execs, sql)
 		switch {
-		case strings.Contains(sql, "set_config('app.current_project_id', '', true)"):
+		case strings.Contains(sql, "set_config('app.platform_scope', 'on', true)"):
 			require.Empty(t, args)
-		case strings.Contains(sql, "set_config('app.current_project_id', $1, true)"):
-			require.Equal(t, []any{"project-ctx"}, args)
+		case strings.Contains(sql, "set_config('app.platform_scope', $2, true)"):
+			require.Equal(t, []any{"project-ctx", ""}, args)
 		default:
 			require.Failf(t, "unexpected exec", "%s", sql)
 		}
@@ -102,16 +102,18 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	require.Equal(t, now, sub.CreatedAt)
 	require.Equal(t, 1, insertCalls)
 	require.Len(t, execs, 2)
-	require.Contains(t, execs[0], "set_config('app.current_project_id', '', true)")
-	require.Contains(t, execs[1], "set_config('app.current_project_id', $1, true)")
+	require.Contains(t, execs[0], "set_config('app.platform_scope', 'on', true)")
+	require.Contains(t, execs[1], "set_config('app.platform_scope', $2, true)")
 
-	limitDB := &mockDBTX{queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+	limitDB := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+		return pgconn.NewCommandTag("SELECT 1"), nil
+	}, queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
 				*dest[0].(*bool) = true
 			case strings.Contains(sql, "current_setting"):
-				*dest[0].(*string) = ""
+				*dest[0].(*string), *dest[1].(*string) = "", ""
 			case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "projects WHERE org_id"):
 				*dest[0].(*int) = 3
 			default:
@@ -197,7 +199,7 @@ func TestWebhookSubscriptionOrgCountRestoreErrorJoinsOriginalUnit(t *testing.T) 
 		switch {
 		case strings.Contains(sql, "current_setting"):
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*string) = "project-ctx"
+				*dest[0].(*string), *dest[1].(*string) = "project-ctx", ""
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)"):
@@ -209,11 +211,11 @@ func TestWebhookSubscriptionOrgCountRestoreErrorJoinsOriginalUnit(t *testing.T) 
 	}
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		switch {
-		case strings.Contains(sql, "set_config('app.current_project_id', '', true)"):
+		case strings.Contains(sql, "set_config('app.platform_scope', 'on', true)"):
 			require.Empty(t, args)
 			return pgconn.NewCommandTag("SELECT 1"), nil
-		case strings.Contains(sql, "set_config('app.current_project_id', $1, true)"):
-			require.Equal(t, []any{"project-ctx"}, args)
+		case strings.Contains(sql, "set_config('app.platform_scope', $2, true)"):
+			require.Equal(t, []any{"project-ctx", ""}, args)
 			return pgconn.CommandTag{}, restoreErr
 		default:
 			require.Failf(t, "unexpected exec", "%s", sql)

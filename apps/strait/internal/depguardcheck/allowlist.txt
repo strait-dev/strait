@@ -31,9 +31,7 @@ internal/api/grpc strait/internal/pubsub P4 workers
 internal/api/grpc strait/internal/ratelimit P4 workers
 internal/apikeycache strait/internal/cache P3 access
 internal/cache strait/internal/pubsub P6 events
-internal/clickhouse github.com/jackc/pgx/v5/pgxpool P6 events
 internal/insights github.com/jackc/pgx/v5 P6 insights
-internal/insights github.com/jackc/pgx/v5/pgxpool P6 insights
 internal/insights strait/internal/usage P6 insights
 internal/queue github.com/jackc/pgx/v5 P3 runs
 internal/queue github.com/jackc/pgx/v5/pgconn P3 runs

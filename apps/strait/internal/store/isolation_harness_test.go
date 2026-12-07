@@ -137,6 +137,43 @@ var isolationUnscoped = map[string]string{
 	"log_drain_cursors": "log drain worker",
 }
 
+// isolationNoPolicy is the project tables row level security does not guard:
+// the scope in each statement is all that separates projects there. Any session
+// reads them, whatever it set. A new table needs a policy, not an entry here.
+var isolationNoPolicy = map[string]string{
+	"billing_cost_events": "usage",
+	"cost_budgets":        "usage",
+	"cost_holds":          "usage",
+	"cost_reservations":   "usage",
+	"usage_daily":         "usage",
+
+	"oidc_claim_mappings":  "read to authorize a caller",
+	"project_member_roles": "read to authorize a caller",
+	"project_roles":        "read to authorize a caller",
+	"project_rate_limits":  "read to admit a request",
+	"project_settings":     "project settings",
+
+	"cli_device_codes": "looked up by its secret codes, before there is a project",
+	"idempotency_keys": "keyed by project",
+
+	"canary_deployments":     "definitions",
+	"deployment_versions":    "definitions",
+	"job_versions":           "definitions",
+	"workflow_simulations":   "definitions",
+	"workflow_snapshots":     "definitions",
+	"batch_buffer":           "queue",
+	"debounce_pending":       "queue",
+	"enqueue_outbox":         "queue",
+	"enqueue_outbox_history": "queue",
+	"worker_tasks":           "worker plane",
+	"workers":                "worker plane",
+	"job_stats_hourly":       "rollup",
+
+	"audit_events_deadletter": "record",
+	"audit_signing_keys":      "record",
+	"project_tombstones":      "no tenant data",
+}
+
 func isolationProjectTables(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 	rows, err := testDB.Pool.Query(ctx, `
@@ -187,10 +224,46 @@ func TestProjectIsolationHarness(t *testing.T) {
 		t.Logf("  %s (%s)", table, isolationUnscoped[table])
 	}
 
+	t.Run("DB-025 every project table is guarded by a scope", func(t *testing.T) {
+		rows, err := testDB.Pool.Query(ctx, `
+			SELECT c.relname,
+			       c.relrowsecurity AND c.relforcerowsecurity,
+			       COALESCE((SELECT string_agg(concat_ws(' ', p.qual, p.with_check), ' ')
+			                 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname), '')
+			FROM pg_class c
+			WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1)`, tables)
+		require.NoError(t, err)
+		defer rows.Close()
+		for rows.Next() {
+			var table, policies string
+			var forced bool
+			require.NoError(t, rows.Scan(&table, &forced, &policies))
+			if _, ok := isolationNoPolicy[table]; ok {
+				assert.False(t, forced, "%s has a policy now: drop its exception", table)
+				continue
+			}
+			assert.True(t, forced, "%s: row level security is not forced", table)
+			assert.Contains(t, policies, "rls_platform()", "%s: policy", table)
+			// A policy that reads a setting itself could treat an unset or
+			// empty project as every project.
+			assert.NotContains(t, policies, "current_setting", "%s: policy", table)
+		}
+		require.NoError(t, rows.Err())
+	})
+
 	for _, table := range slices.Sorted(maps.Keys(isolationScoped)) {
 		owner, other := scopedProject(newID()), scopedProject(newID())
 		row := isolationScoped[table](t, ctx, q, owner)
 		before := isolationSnapshot(t, ctx, table, row)
+
+		if _, ok := isolationNoPolicy[table]; !ok {
+			t.Run("DB-025 a session with no scope sees no row: "+table, func(t *testing.T) {
+				query := `SELECT count(*) FROM ` + table + ` x WHERE ` + row.where
+				assert.Zero(t, countAsProject(t, ctx, testDB.Pool, "", query, row.args...))
+				assert.Equal(t, 1, countAsProject(t, ctx, testDB.Pool, owner.ProjectID(), query, row.args...),
+					"the owner must see the row, or the check proves nothing")
+			})
+		}
 
 		if row.get != nil {
 			t.Run("DB-002 get from another project: "+table, func(t *testing.T) {

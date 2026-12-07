@@ -52,8 +52,8 @@ func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID stri
 	}
 	err := q.atomically(ctx, func(ctx context.Context, q *Queries) error {
 		// The rows span the organization's projects, so no single project
-		// context applies.
-		return q.inProjectContext(ctx, "", func() error {
+		// scope applies.
+		return q.inPlatformScope(ctx, func() error {
 			if _, err := q.ensureOrganization(ctx, org.OrgID()); err != nil {
 				return err
 			}
@@ -85,7 +85,7 @@ func (q *Queries) SyncOrgMembers(ctx context.Context, org OrgScope, members []do
 
 	var removed []string
 	err := q.atomically(ctx, func(ctx context.Context, q *Queries) error {
-		return q.inProjectContext(ctx, "", func() error {
+		return q.inPlatformScope(ctx, func() error {
 			orgID, err := q.ensureOrganization(ctx, org.OrgID())
 			if err != nil {
 				return err
@@ -126,7 +126,7 @@ func (q *Queries) SyncOrgMembers(ctx context.Context, org OrgScope, members []do
 
 // removeOrgMembers deletes users from one organization and everything they hold
 // in its projects, and records that they were removed. The caller runs it in a
-// transaction with no project set, after the organization exists.
+// transaction in the platform scope, after the organization exists.
 func (q *Queries) removeOrgMembers(ctx context.Context, orgRef string, userIDs []string) error {
 	if len(userIDs) == 0 {
 		return nil
