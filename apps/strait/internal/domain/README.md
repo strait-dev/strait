@@ -1,8 +1,8 @@
 # domain
 
 The shared package of types that every module speaks: projects, jobs, runs, pipelines, keys and
-audit events, plus the rules that need no input or output: ids, state moves, size limits and
-errors. Almost every package under `internal/` imports it; it imports none of them.
+audit events, plus the rules that need no input or output: ids, state moves, schedule times,
+size limits and errors. Almost every package under `internal/` imports it; it imports none of them.
 
 ## Interface
 
@@ -20,6 +20,7 @@ risk tier, limits and `SealedValue` have no caller yet.
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` |
+| Schedules (used by `api` and `scheduler`) | `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that
 `DecodeError` reads back): `InvalidIDError`, `UnknownValueError`, `InvalidTransitionError`,
@@ -39,8 +40,8 @@ The base32 layout of a public id, the move tables, and how the id generator stay
 
 ## Edges
 
-Imports only the standard library, `google/uuid` and `matoous/go-nanoid`. It imports no other
-package of this module.
+Imports only the standard library, `google/uuid`, `matoous/go-nanoid` and `robfig/cron`. It
+imports no other package of this module.
 
 ## Data
 
@@ -66,6 +67,8 @@ None. It owns no table. Types with `Scan` and `Value` are written and read by `i
 - A run is `waiting` while a live action is held. A held draft action does not hold its run,
   and no draft move leads to `running`.
 - The zero `RiskTier` is unclassified, never `read`.
+- An execution window is open in every minute its expression matches, read on the local wall
+  clock: a skipped hour never opens it and a repeated hour opens it twice.
 - Errors never repeat the input that caused them, which may hold a secret.
 - `SealedValue` cannot be decoded, so the `[sealed]` placeholder is never stored as a secret.
 - `RunState` is the key and value state a run keeps; the lifecycle state is `RunStateName`.
