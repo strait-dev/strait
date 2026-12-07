@@ -663,7 +663,7 @@ func TestAnomalyDetector_Floor(t *testing.T) {
 		alerts, err := NewAnomalyDetectorWithConfig(&mockAnomalyStore{usageRecords: spike(todayAmount)}, cfg).
 			DetectAnomalies(context.Background(), []string{"org-1"})
 		require.NoError(t, err)
-		var got []AnomalyKind
+		got := make([]AnomalyKind, 0, len(alerts))
 		for _, alert := range alerts {
 			got = append(got, alert.Kind)
 		}
