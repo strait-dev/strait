@@ -97,6 +97,15 @@ func TestTenantGrid(t *testing.T) {
 	}
 }
 
+// An organization-wide read covers every environment of every project, so a
+// key bound to one environment never gets it.
+func TestOrganizationReadNeedsAnUnboundKey(t *testing.T) {
+	t.Parallel()
+	bound := access.Actor{Kind: access.KindAPIKey, ProjectID: testProject, OrgID: testOrg, EnvironmentID: "env-a"}
+
+	require.ErrorIs(t, access.CanReadOrg(bound, testOrg), access.ErrForbidden, "ACC-137")
+}
+
 // FuzzTenantGrid holds every credential to its own project whatever project and
 // permission a request names.
 func FuzzTenantGrid(f *testing.F) {

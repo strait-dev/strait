@@ -46,7 +46,7 @@ the API wires to the store and its caches.
   suspension need a caller bound to no environment. The routes still check the permission.
   Get, delete, suspension, settings, usage meters, and project budgets call it.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects: a key of that
-  organization, or the management secret.
+  organization that is bound to no environment, or the management secret.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
   `ErrKeyRevoked`, `ErrGraceExpired`, `ErrLockedOut`, `ErrTokenInvalid`, `ErrUnavailable`.

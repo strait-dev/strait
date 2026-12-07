@@ -32,13 +32,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Organizations --
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-org-runs", Method: http.MethodGet, Path: "/v1/organizations/{orgID}/runs",
-		Summary: "List runs across organization", Description: "Returns runs across all projects in an organization.",
+		Summary: "List runs across organization", Description: "Returns runs across all projects in an organization. Requires an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleListOrgRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-org-jobs", Method: http.MethodGet, Path: "/v1/organizations/{orgID}/jobs",
-		Summary: "List jobs across organization", Description: "Returns jobs across all projects in an organization.",
+		Summary: "List jobs across organization", Description: "Returns jobs across all projects in an organization. Requires an organization key that is not bound to an environment, or the management secret.",
 		Tags: []string{"Organizations"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleListOrgJobs)
 
