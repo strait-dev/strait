@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/redis/go-redis/v9"
@@ -146,4 +147,16 @@ func redisAttrsMatch(got []attribute.KeyValue, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func TestRedisCommandAttrsAreCachedAndBounded(t *testing.T) {
+	attrs := &redisCommandAttrs{}
+	first := attrs.option("get", "success")
+	require.Equal(t, first, attrs.option("get", "success"), "the same pair returns the cached option")
+	require.EqualValues(t, 1, attrs.size.Load())
+
+	for i := range 2 * maxRedisCommandAttrs {
+		attrs.option("cmd-"+strconv.Itoa(i), "success")
+	}
+	require.LessOrEqual(t, attrs.size.Load(), int32(maxRedisCommandAttrs), "the cache stops growing at its bound")
 }

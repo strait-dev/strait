@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -16,8 +17,44 @@ import (
 type redisMetricsHook struct {
 	metrics  redisRuntimeMetrics
 	poolName string
-	stats    redisPoolStatsProvider
-	waits    *redisPoolWaitState
+	// poolAttrs is the pool attribute set, built once: every command records
+	// the pool gauge, and WithAttributes builds and sorts a set on each call.
+	poolAttrs metric.MeasurementOption
+	stats     redisPoolStatsProvider
+	waits     *redisPoolWaitState
+	commands  *redisCommandAttrs
+}
+
+// redisCommandAttrs caches the attribute option of each command and outcome
+// pair. Commands come from this process's own call sites, so the set is a few
+// dozen entries; a bound keeps a misuse from growing it without limit, past
+// which an option is built per call as before.
+type redisCommandAttrs struct {
+	options sync.Map // redisCommandKey -> metric.MeasurementOption
+	size    atomic.Int32
+}
+
+type redisCommandKey struct{ command, outcome string }
+
+const maxRedisCommandAttrs = 512
+
+func (c *redisCommandAttrs) option(command, outcome string) metric.MeasurementOption {
+	key := redisCommandKey{command: command, outcome: outcome}
+	if cached, ok := c.options.Load(key); ok {
+		if option, ok := cached.(metric.MeasurementOption); ok {
+			return option
+		}
+	}
+	option := metric.WithAttributes(
+		attribute.String("command", command),
+		attribute.String("outcome", outcome),
+	)
+	if c.size.Load() < maxRedisCommandAttrs {
+		if _, loaded := c.options.LoadOrStore(key, option); !loaded {
+			c.size.Add(1)
+		}
+	}
+	return option
 }
 
 type redisRuntimeMetrics struct {
@@ -85,10 +122,12 @@ func newRedisMetricsHook(metrics redisRuntimeMetrics, poolName string, stats red
 		poolName = "default"
 	}
 	return redisMetricsHook{
-		metrics:  metrics,
-		poolName: poolName,
-		stats:    stats,
-		waits:    &redisPoolWaitState{},
+		metrics:   metrics,
+		poolName:  poolName,
+		poolAttrs: metric.WithAttributes(attribute.String("pool", poolName)),
+		stats:     stats,
+		waits:     &redisPoolWaitState{},
+		commands:  &redisCommandAttrs{},
 	}
 }
 
@@ -117,10 +156,8 @@ func (h redisMetricsHook) ProcessPipelineHook(next redis.ProcessPipelineHook) re
 }
 
 func (h redisMetricsHook) recordCommand(ctx context.Context, command string, duration time.Duration, err error) {
-	h.metrics.commandDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(
-		attribute.String("command", normalizeRedisCommand(command)),
-		attribute.String("outcome", redisCommandOutcome(err)),
-	))
+	h.metrics.commandDuration.Record(ctx, duration.Seconds(),
+		h.commands.option(normalizeRedisCommand(command), redisCommandOutcome(err)))
 }
 
 func (h redisMetricsHook) recordPool(ctx context.Context) {
@@ -135,7 +172,7 @@ func (h redisMetricsHook) recordPool(ctx context.Context) {
 	if stats.TotalConns > stats.IdleConns {
 		active = int64(stats.TotalConns - stats.IdleConns)
 	}
-	attrs := metric.WithAttributes(attribute.String("pool", h.poolName))
+	attrs := h.poolAttrs
 	h.metrics.poolActive.Record(ctx, active, attrs)
 
 	h.waits.mu.Lock()
