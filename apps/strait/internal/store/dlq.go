@@ -226,6 +226,11 @@ func (q *Queries) UnmaskDLQRun(ctx context.Context, scope TenantScope, runID str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UnmaskDLQRun")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("unmask dlq run: %w", err)
+	}
+
 	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
 		return fmt.Errorf("unmask dlq run: %w", err)
 	}
@@ -247,6 +252,11 @@ func (q *Queries) UnmaskDLQRun(ctx context.Context, scope TenantScope, runID str
 func (q *Queries) PurgeDLQRun(ctx context.Context, scope TenantScope, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeDLQRun")
 	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("purge dlq run: %w", err)
+	}
 
 	if err := q.requireRunsInScope(ctx, scope, runID); err != nil {
 		return fmt.Errorf("purge dlq run: %w", err)
