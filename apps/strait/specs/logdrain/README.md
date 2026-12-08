@@ -49,6 +49,7 @@ liveness were also run once with runs 1 and 2 refused, and with 4 runs and 3 fau
 
 ## Left out
 
-More than one drain (their cursors share nothing but the feed); the removal of feed rows every
+Which drains a claim reads is [logdrainpending](../logdrainpending/README.md). More than one
+drain (their cursors share nothing but the feed); the removal of feed rows every
 drain has passed, and of rows older than the retention; a run deleted before it was sent; the
 count of attempts after which a run that keeps failing is given up on; disabled drains.

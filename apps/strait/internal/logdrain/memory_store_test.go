@@ -242,13 +242,13 @@ func (m *memoryStore) DeferLogDrain(_ context.Context, claim domain.LogDrainClai
 	return true, nil
 }
 
-func (m *memoryStore) SweepLogDrainFeed(context.Context, store.SystemScope, time.Duration, int) (int64, int64, error) {
+func (m *memoryStore) SweepLogDrainFeed(context.Context, store.SystemScope, time.Duration, int) (domain.LogDrainSweep, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.fail["sweep"]; err != nil {
-		return 0, 0, err
+		return domain.LogDrainSweep{}, err
 	}
-	return 0, m.expired, nil
+	return domain.LogDrainSweep{Expired: m.expired}, nil
 }
 
 // drainDue sends everything that is due, as Run does, but on the caller's

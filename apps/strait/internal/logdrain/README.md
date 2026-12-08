@@ -32,17 +32,25 @@ Imports `store`, `domain`, and `httputil`. Imported by `cmd/strait` and `interna
 
 ## Data
 
-Owns `log_drain_cursors`. Reads and deletes `log_drain_feed`, which only the event relay writes.
+Owns `log_drain_cursors`. Reads and deletes `log_drain_feed`, which only the event relay writes; the
+relay also writes `log_drain_cursors.fed_seq` in the statement that appends the feed.
 Reads `log_drains`, `runs`, and `run_events`.
 
 ## How it works
 
-The model is `specs/logdrain/LogDrain.tla`.
+The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrainPending.tla`.
 
-1. The relay appends each finished run of a project that has a log drain to `log_drain_feed`.
+1. The relay appends each finished run of a project that has a log drain to `log_drain_feed`, and in
+   the same statement sets `fed_seq` on the cursor row of each drain of that project, creating the
+   row if the drain has none.
 2. When woken by a committed feed, when a send of its own ends, and every interval, a node claims
-   up to 10 drains that have rows past their cursor, the longest unserved first. The claim leases the cursor for 2 minutes and
-   stores where the batch ends: at most 100 runs.
+   up to 10 drains that are behind their feed (`fed_seq > last_seq`, read through
+   `idx_log_drain_cursors_behind`), the longest unserved first. The claim leases the cursor for 2
+   minutes and stores where the batch ends: at most 100 runs. Its cost follows the drains behind,
+   not the drains that exist. The claim picks its drains without a lock, locks them in key
+   order, checks them again and writes the lease only while `last_seq` is what it read, so two
+   nodes never take the same drain and no lock waits in a cycle. A claim waits for a relay pass
+   that holds the drain's cursor row, which lasts one batch.
 3. The node reads the batch's events in one query, leaving out the levels the drain's
    `level_filter` does not name. A batch left with no event moves the cursor and sends nothing. Over
    1,000 events it ends the batch earlier and stores that end before it sends. A run over the bound
@@ -52,7 +60,10 @@ The model is `specs/logdrain/LogDrain.tla`.
    the refused run is alone; that run, or a batch answered with another permanent status, is
    counted dead and passed.
 5. Every minute each node removes the feed rows every drain of the project has passed and those
-   older than 7 days.
+   older than 7 days. It lists again a drain that has a fed row past both marks, which happens to a
+   drain created while a relay pass ran, then sets `fed_seq = last_seq` on drains whose remaining
+   rows are gone, so they leave the list. That write checks both marks are still what it read, so a run fed in
+   between keeps its drain listed. `strait_log_drain_behind` reports how many drains remain behind.
 
 ## Invariants and gotchas
 
@@ -60,6 +71,9 @@ The model is `specs/logdrain/LogDrain.tla`.
 - A batch sent again holds the same events, so its `Idempotency-Key` is the same.
 - A cursor over `event_outbox.seq` would skip rows: that number is taken before commit. The feed has
   its own, written by one relay pass at a time.
+- `fed_seq` is written by the relay and the sweep, `last_seq` by the lease holder, so neither loses
+  the other's write. A drain with no cursor row is not claimed until the relay feeds its project
+  or a sweep lists it, at most a minute later; the migration backfilled the existing ones.
 - A new drain receives runs fed after it was created. A disabled drain keeps its cursor, and feed
   rows are written while the project has any drain.
 - A `500` is retried like other server errors for about an hour (20 attempts) before the batch is
@@ -80,9 +94,10 @@ The model is `specs/logdrain/LogDrain.tla`.
 
 Unit tests drive the worker against an in-memory `DrainStore` and `httptest` endpoints.
 `*_integration_test.go` runs it against PostgreSQL. `BenchmarkLogDrain` measures delivery with one
-hanging endpoint. Scenario ID prefix: `EVT`.
+hanging endpoint; `BenchmarkClaimLogDrains` in `internal/store` measures the claim at 1,000 drains. Scenario ID prefix: `EVT`.
 
 ## Changing it
 
-- A change to the claim, the batch end, or an outcome write starts in `specs/logdrain`.
+- A change to the claim, the batch end, or an outcome write starts in `specs/logdrain`. A change
+  to what puts a drain on the claim's list or takes it off starts in `specs/logdrainpending`.
 - A new column in `log_drains` that the send needs goes in the claim query too.

@@ -566,6 +566,16 @@ type LogDrainEvent struct {
 	Event RunEvent
 }
 
+// LogDrainSweep is what one sweep of the log drain feed did.
+type LogDrainSweep struct {
+	// Passed counts feed rows removed after every drain of their project had them.
+	Passed int64
+	// Expired counts rows retention removed before some drain received them.
+	Expired int64
+	// Behind counts the drains left with fed runs they have not received.
+	Behind int64
+}
+
 // LogDrainRetry gives a claimed cursor back without moving it.
 type LogDrainRetry struct {
 	// UpTo ends the batch the next claim sends again.

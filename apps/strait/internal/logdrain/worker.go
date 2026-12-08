@@ -67,7 +67,7 @@ type DrainStore interface {
 	PinLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, upTo int64) (bool, error)
 	AdvanceLogDrain(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) (bool, error)
 	DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) (bool, error)
-	SweepLogDrainFeed(ctx context.Context, system store.SystemScope, retention time.Duration, limit int) (passed, expired int64, err error)
+	SweepLogDrainFeed(ctx context.Context, system store.SystemScope, retention time.Duration, limit int) (domain.LogDrainSweep, error)
 }
 
 var _ DrainStore = (*store.Queries)(nil)
@@ -427,14 +427,15 @@ func (w *Worker) sweep(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	_, expired, err := w.store.SweepLogDrainFeed(ctx, drainScope, feedRetention, sweepLimit)
+	swept, err := w.store.SweepLogDrainFeed(ctx, drainScope, feedRetention, sweepLimit)
 	if err != nil {
 		slog.Error("log drain worker: sweep feed", "error", err)
 		return
 	}
-	if expired > 0 {
-		drainMetrics().expired.Add(ctx, expired)
+	drainMetrics().behind.Record(ctx, swept.Behind)
+	if swept.Expired > 0 {
+		drainMetrics().expired.Add(ctx, swept.Expired)
 		slog.Warn("log drain worker: runs expired from the feed before a drain received them",
-			"runs", expired, "retention", feedRetention)
+			"runs", swept.Expired, "retention", feedRetention)
 	}
 }
