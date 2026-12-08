@@ -180,6 +180,9 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		where = append(where, "r.project_id = "+project, liveProject(project),
 			"("+environment+"::text = '' OR r.environment_id = NULLIF("+environment+"::text, '')::uuid)")
 	}
+	if runMustBeUnstarted(ctx, id) {
+		where = append(where, "r.started_at IS NULL")
+	}
 	var with []string
 	// Locking the open attempt orders this move after a heartbeat in flight, which then no
 	// longer matches the one the caller saw. The run is locked first, as every move locks it.

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -685,7 +686,10 @@ func (s *StepCallback) tryReleaseDependencyRuns(ctx context.Context, run *domain
 		if !satisfied {
 			continue
 		}
-		if err := s.store.UpdateRunStatus(ctx, candidate.ID, domain.RunStateWaiting, domain.RunStateQueued, nil); err != nil {
+		releaseCtx := storepkg.WithRunNeverStarted(ctx, candidate.ID)
+		err := s.store.UpdateRunStatus(releaseCtx, candidate.ID, domain.RunStateWaiting, domain.RunStateQueued, nil)
+		// A conflict means the run moved since the list, so there is nothing to release.
+		if err != nil && !errors.Is(err, storepkg.ErrRunConflict) {
 			s.logger.Error("dependency release: failed to queue waiting run", "run_id", candidate.ID, "error", err)
 		}
 	}

@@ -334,6 +334,20 @@ func runSilentSince(ctx context.Context, runID string) (*time.Time, bool) {
 	return silence.lastBeat, true
 }
 
+type runUnstartedKey struct{}
+
+// WithRunNeverStarted marks ctx as releasing a run held from before its first start. A status
+// write for that run is refused with ErrRunConflict once it has started, so a release that read it
+// earlier cannot resume it out of a wait it opened since.
+func WithRunNeverStarted(ctx context.Context, runID string) context.Context {
+	return context.WithValue(ctx, runUnstartedKey{}, runID)
+}
+
+func runMustBeUnstarted(ctx context.Context, runID string) bool {
+	held, ok := ctx.Value(runUnstartedKey{}).(string)
+	return ok && held == runID
+}
+
 func runClaimGeneration(ctx context.Context, runID string) (int64, bool) {
 	claims, ok := ctx.Value(runClaimKey{}).(map[string]int64)
 	if !ok {
