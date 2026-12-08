@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,11 @@ const (
 	// logPublishTimeout bounds one pipeline, and how long a result waits for
 	// the lines queued before it.
 	logPublishTimeout = 2 * time.Second
+	// logPublishShutdownBudget bounds the publishing of what is still queued
+	// when the node stops. Past it the lines left are dropped: with a Redis that
+	// does not answer, one timeout per queued batch would hold the shutdown for
+	// minutes.
+	logPublishShutdownBudget = 5 * time.Second
 )
 
 // logPublisher publishes the log lines of every worker stream on this node.
@@ -32,6 +38,10 @@ type logPublisher struct {
 	pending atomic.Int64
 	// stopped is closed when run returns.
 	stopped chan struct{}
+	// publishTimeout and shutdownBudget override logPublishTimeout and
+	// logPublishShutdownBudget when set.
+	publishTimeout time.Duration
+	shutdownBudget time.Duration
 }
 
 // logPublishItem is a log line, or a marker when reached is set.
@@ -52,6 +62,13 @@ func newLogPublisher(pub pubsub.Publisher, capacity int) *logPublisher {
 // enqueue adds a line without waiting. It reports false when the queue is full
 // and the line was dropped.
 func (p *logPublisher) enqueue(ctx context.Context, msg pubsub.PubSubMessage) bool {
+	select {
+	case <-p.stopped:
+		// Nothing reads the queue any more, so a line queued now would only sit.
+		recordWorkerLogLines(ctx, logLineDropped, 1)
+		return false
+	default:
+	}
 	p.pending.Add(1)
 	select {
 	case p.queue <- logPublishItem{msg: msg}:
@@ -71,7 +88,7 @@ func (p *logPublisher) drain(ctx context.Context) {
 	if p == nil || p.pending.Load() == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, logPublishTimeout)
+	ctx, cancel := context.WithTimeout(ctx, p.timeout())
 	defer cancel()
 	reached := make(chan struct{})
 	select {
@@ -88,25 +105,66 @@ func (p *logPublisher) drain(ctx context.Context) {
 	}
 }
 
-// run publishes queued lines until ctx ends, then publishes what is left.
+// run publishes queued lines until ctx ends, then publishes what is left for at
+// most the shutdown budget and drops the rest.
 func (p *logPublisher) run(ctx context.Context) {
 	defer close(p.stopped)
 	publishCtx := context.WithoutCancel(ctx)
 	for {
+		// A full queue keeps the first case ready, and select would then pick
+		// it as often as the shutdown: look at the shutdown first.
+		if ctx.Err() != nil {
+			p.flushOnShutdown(publishCtx)
+			return
+		}
 		select {
 		case item := <-p.queue:
 			p.publishFrom(publishCtx, item)
 		case <-ctx.Done():
-			for {
-				select {
-				case item := <-p.queue:
-					p.publishFrom(publishCtx, item)
-				default:
-					return
-				}
-			}
 		}
 	}
+}
+
+func (p *logPublisher) flushOnShutdown(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, p.budget())
+	defer cancel()
+	for {
+		select {
+		case item := <-p.queue:
+			if ctx.Err() != nil {
+				p.discard(ctx, item)
+				continue
+			}
+			p.publishFrom(ctx, item)
+		default:
+			return
+		}
+	}
+}
+
+// discard drops a queued line the shutdown budget left no time for. A marker is
+// released, so the result waiting behind it goes on.
+func (p *logPublisher) discard(ctx context.Context, item logPublishItem) {
+	if item.reached != nil {
+		close(item.reached)
+		return
+	}
+	p.pending.Add(-1)
+	recordWorkerLogLines(context.WithoutCancel(ctx), logLineDropped, 1)
+}
+
+func (p *logPublisher) timeout() time.Duration {
+	if p.publishTimeout > 0 {
+		return p.publishTimeout
+	}
+	return logPublishTimeout
+}
+
+func (p *logPublisher) budget() time.Duration {
+	if p.shutdownBudget > 0 {
+		return p.shutdownBudget
+	}
+	return logPublishShutdownBudget
 }
 
 // publishFrom publishes item together with whatever else is already queued.
@@ -137,12 +195,20 @@ collect:
 	}
 }
 
+// publish sends one batch. A failure, or a panic in the publisher, costs the
+// batch and not the loop behind it: the lines are counted as failed.
 func (p *logPublisher) publish(ctx context.Context, batch []pubsub.PubSubMessage) {
 	if len(batch) == 0 {
 		return
 	}
 	defer p.pending.Add(-int64(len(batch)))
-	ctx, cancel := context.WithTimeout(ctx, logPublishTimeout)
+	defer func() {
+		if r := recover(); r != nil {
+			recordWorkerLogLines(ctx, logLineFailed, len(batch))
+			slog.Error("grpc log line publish panicked", "lines", len(batch), "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, p.timeout())
 	defer cancel()
 	if err := p.pub.PublishBatch(ctx, batch); err != nil {
 		recordWorkerLogLines(ctx, logLineFailed, len(batch))

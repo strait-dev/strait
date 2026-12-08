@@ -3,7 +3,9 @@ package grpc
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -106,12 +108,27 @@ func (l *workerLiveness) run(ctx context.Context) {
 			return
 		case <-timer.C:
 			wait := interval
-			if lapse := l.flush(ctx, time.Now()); !lapse.IsZero() {
+			if lapse := l.flushSafely(ctx, time.Now()); !lapse.IsZero() {
 				wait = min(wait, time.Until(lapse))
 			}
 			timer.Reset(wait)
 		}
 	}
+}
+
+// flushSafely is flush for the loop: a panic in one pass is logged and counted,
+// and the next pass runs on schedule. The node's workers hold their leases by
+// these passes, so one bad pass must not end them. flush releases its lock on the
+// way out of a panic.
+func (l *workerLiveness) flushSafely(ctx context.Context, now time.Time) (lapse time.Time) {
+	defer func() {
+		if r := recover(); r != nil {
+			recordWorkerLivenessFlush(ctx, 0, fmt.Errorf("liveness flush panicked: %v", r))
+			slog.ErrorContext(ctx, "grpc liveness: flush panicked", "panic", r, "stack", string(debug.Stack()))
+			lapse = time.Time{}
+		}
+	}()
+	return l.flush(ctx, now)
 }
 
 // quiesce returns once no flush is running. A caller that has deregistered a
