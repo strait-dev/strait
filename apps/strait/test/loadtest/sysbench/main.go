@@ -167,6 +167,7 @@ func writeResult(dir string, r *result) error {
 	if err != nil {
 		return fmt.Errorf("marshal result: %w", err)
 	}
+	data = append(data, '\n')
 	name := fmt.Sprintf("%s__%s__r%d.json", r.Scenario, r.Binary, r.Round)
 	if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", name, err)

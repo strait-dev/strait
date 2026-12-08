@@ -54,6 +54,7 @@ func (r *Report) WriteFiles(dir, label string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode report: %w", err)
 	}
+	encoded = append(encoded, '\n')
 	if err := write(label+".diag.json", encoded); err != nil {
 		return written, err
 	}
