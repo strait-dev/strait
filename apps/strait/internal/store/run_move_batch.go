@@ -381,15 +381,21 @@ run_owed AS (
 	ON CONFLICT (run_id) DO NOTHING
 )`
 
-// The circuit rows are written in key order so that concurrent batches cannot deadlock on them.
+// A success closes its endpoint's circuit, and only a circuit that is not already closed has
+// anything to close: a missing row reads as closed everywhere, and rewriting a closed row on every
+// success made all the finishes of one endpoint queue on its single row. The rows to close are
+// locked in key order, so that concurrent batches cannot deadlock on them.
 func runCircuitClose(source string) string {
 	return `run_circuits AS (
-	INSERT INTO endpoint_circuit_state (endpoint_url, state, consecutive_failures, opened_at, half_open_until)
-	SELECT DISTINCT i.circuit, 'closed', 0, NULL::timestamptz, NULL::timestamptz
-	` + source + `
-	ORDER BY 1
-	ON CONFLICT (endpoint_url) DO UPDATE SET
-		state = 'closed', consecutive_failures = 0, opened_at = NULL, half_open_until = NULL, updated_at = NOW()
+	UPDATE endpoint_circuit_state c
+	SET state = 'closed', consecutive_failures = 0, opened_at = NULL, half_open_until = NULL, updated_at = NOW()
+	WHERE c.endpoint_url IN (
+		SELECT e.endpoint_url FROM endpoint_circuit_state e
+		WHERE e.endpoint_url IN (SELECT i.circuit ` + source + `)
+		  AND (e.state <> 'closed' OR e.consecutive_failures <> 0 OR e.opened_at IS NOT NULL OR e.half_open_until IS NOT NULL)
+		ORDER BY e.endpoint_url
+		FOR UPDATE
+	)
 )`
 }
 
