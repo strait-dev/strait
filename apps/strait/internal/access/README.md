@@ -115,6 +115,9 @@ seams.
 
 - The API key hash lookup is the one read made before a project is known. The project comes
   from the row, never from the request.
+- `KeyAuthenticator.Checked` is a lockout read the caller already made, in a round trip it shared
+  with other reads; it replaces the read `Authenticate` would make and is used as that read is.
+  `KeyHash` is the hash `Authenticate` looks a key up by, for a caller that reads it earlier.
 - The lockout counter is cleared by any correct key, before the scope check. The check reads the
   counter with the lockout (`ratelimit.Check`), so the clear sends nothing when the address has no
   failure on record.

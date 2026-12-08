@@ -132,6 +132,9 @@ Where a statement that spans projects runs:
   sweeps of connected workers keep the `worker_stream` platform reason. `TestIntegration_WorkerPlane_ProjectScopedSession`
   runs a whole session as the application role with no platform pool.
 - Looking up an API key or a run token spans projects, because the project is what the lookup finds.
+  The API may guess a key's project to read its quota with the key (`keyProjectHints`), but the
+  project of a request always comes from the key row: a guess that differs is dropped, never applied
+  and never loaded (`specs/key-hint`).
 
 ### Reads and writes of a request
 
