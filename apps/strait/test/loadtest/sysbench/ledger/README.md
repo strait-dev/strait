@@ -17,6 +17,7 @@ what each run measured and what to trust in it.
 | Date | Baseline (master) | v2 | Machine | Report |
 |---|---|---|---|---|
 | 2026-12-08 | `ac094a3c8` | `950e5aa80` (v2-local) | 4 vCPU, 8 GB sandbox; Postgres 18 and Redis 8 in Docker on the same host | [report](2026-12-08/report.md) |
+| 2026-12-08, 200 connections | `ac094a3c8` | `950e5aa80` (v2-old), `280f54ffd` (v2-new, one connection trigger), `798bf1640` (v2-head) | same host | [report](2026-12-08-pool200/report.md) |
 
 ## Method that applies to every run
 
@@ -53,6 +54,19 @@ what each run measured and what to trust in it.
   429 up to eight times. Neither hides the refusals: both are counted in the 429 rate.
 - Job creation is limited to 30 per minute per address. Setup uses `TRUSTED_PROXIES` and a
   distinct `X-Forwarded-For` per request, which does not touch the measured path.
+
+## 2026-12-08, 200 connections: what to trust
+
+- `master`, `v2-old` and `v2-new` alternated order within each round. `v2-head` ran alone
+  afterwards against the same database image, so its figures are not interleaved with
+  master's; the report still compares it with the master rounds of the first batch.
+- `v2-new` is `280f54ffd` plus only harness commits, so its engine code is that of
+  `280f54ffd`. The report labels the builds `v2-old`, `v2-new` and `v2-head`.
+- The 300 per second scenarios sit well under what each binary completes at 200 connections,
+  so a shed rate above a few percent there is a finding, not a pool limit.
+- The `a-http-fast-300-pool200` scenario uses one project and one job, which is what exposes a
+  per project row lock. `b-tenants-300-pool200` and `b-tenants-pool200` spread the same load
+  over 10 projects with a concurrency limit of 5 per job.
 
 ## Plan-repo rows this run informs
 

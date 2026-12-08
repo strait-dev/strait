@@ -80,6 +80,29 @@ The 200 client API mix answers whether the API pool needs to be larger than the 
 
 Goodput counts successful requests. At 50 connections the v2 API pool is too small for 200 concurrent clients, and admission control sheds nearly everything. At 200 connections v2 serves more successful requests than master. The pool size, not the server CPU, is the limit: server CPU is under 100 percent of one core in the 50 connection run.
 
+## Rerun at 200 connections after the one connection trigger
+
+The first run was repeated at `DB_MAX_CONNS=200` on two later v2 builds, with master alongside: `280f54ffd`, which takes one database connection per trigger and binds only what a session lacks, and `798bf1640`, the head after the later write cuts. "Before" is the build from the first run (`950e5aa80`). Same host, same scripts, 2 rounds each. Shed rate is the share of trigger requests answered 429.
+
+| Scenario | Build | Completed/s | Start p99 | Shed rate |
+|---|---|---:|---:|---:|
+| 300 triggers/s, one project | master | 298.9 | 79 ms | 0.04% |
+| | v2 before | 294.0 | 13,002 ms | 0.42% |
+| | v2 280f54ffd | 159.1 | 2,656 ms | 46.6% |
+| | v2 798bf1640 | 132.6 | 3,235 ms | 55.5% |
+| 300 triggers/s, 10 projects with limits | master | 291.8 | 7,004 ms | 0.39% |
+| | v2 before | 281.9 | 10,357 ms | 0.29% |
+| | v2 280f54ffd | 270.3 | 22,552 ms | 0.56% |
+| | v2 798bf1640 | 183.9 | 87,034 ms | 8.7% |
+| 1,000 triggers/s, 10 projects with limits | master | 345.8 | 109,108 ms | 36.9% |
+| | v2 before | 136.4 | 117,391 ms | 54.4% |
+| | v2 280f54ffd | 110.8 | 119,654 ms | 63.9% |
+| | v2 798bf1640 | 132.1 | 114,996 ms | 75.4% |
+
+In the single project row the start p99 of the two newer builds is lower only because they accepted half the triggers. Read it together with the shed rate. The newer builds are slower than the first v2 build in the 300 per second rows, and the 1,000 per second row did not improve.
+
+Likely cause: a `pg_stat_activity` sample of a short single project run on `280f54ffd` showed 60 to 100 of about 160 connections waiting on `INSERT INTO project_rate_limits ... ON CONFLICT DO UPDATE` (row and transaction id locks), all on one row. With the trigger on one connection the bucket take is part of the trigger transaction, so the row lock is held until commit and triggers of one project queue on it while each holds a connection from the API pool, which then reads as full and sheds. Before, the bucket take committed on its own connection and held the lock for one statement. This is a hypothesis from one sample, not a confirmed profile.
+
 ## Reproduce
 
 Build the two binaries, then run the harness. It needs Docker for Postgres and Redis.
