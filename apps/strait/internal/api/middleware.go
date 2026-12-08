@@ -1133,9 +1133,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		_, err = tx.Exec(admissionCtx, "SELECT set_config('app.current_project_id', $1, true)", projectID)
 		admissionCancel()
 		if err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-				slog.Warn("failed to rollback RLS tx after set_config error", "error", rbErr)
-			}
+			rollbackDetached(ctx, tx, "after set_config error")
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
 				slog.Info("retryable RLS project context failure", "project_id", projectID, "error", err)
 				respondDatabaseAdmission429(w, r)
@@ -1155,9 +1153,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		panicked := true
 		defer func() {
 			if panicked {
-				if rbErr := tx.Rollback(context.Background()); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-					slog.Warn("failed to rollback RLS tx after panic", "error", rbErr)
-				}
+				rollbackDetached(ctx, tx, "after panic")
 				hooks.runRollback(context.Background())
 			}
 		}()
@@ -1168,17 +1164,13 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 
 		panicked = false
 		if err := bw.Err(); err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-				slog.Warn("failed to rollback RLS tx after oversized response", "error", rbErr)
-			}
+			rollbackDetached(ctx, tx, "after oversized response")
 			hooks.runRollback(context.Background())
 			respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
 		if bw.status >= http.StatusInternalServerError && !hooks.commitsOnServerError() {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-				slog.Warn("failed to rollback RLS tx after server error response", "error", rbErr)
-			}
+			rollbackDetached(ctx, tx, "after server error response")
 			hooks.runRollback(context.Background())
 			bw.FlushTo(w)
 			return
@@ -1344,6 +1336,21 @@ func (h *txCompletionHooks) runRollback(ctx context.Context) {
 
 const maxRLSBufferedResponseBytes = 16 << 20
 const databaseAdmissionOperationTimeout = 250 * time.Millisecond
+
+// txRollbackTimeout bounds a rollback that runs after the request context may
+// be gone. A rollback on a canceled context fails inside pgx and closes the
+// connection, so the pool would lose it instead of reusing it.
+const txRollbackTimeout = 2 * time.Second
+
+// rollbackDetached rolls the transaction back on a context that survives the
+// request's cancellation, and logs a failure that is not a cancellation.
+func rollbackDetached(ctx context.Context, tx interface{ Rollback(context.Context) error }, reason string) {
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txRollbackTimeout)
+	defer cancel()
+	if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
+		slog.Warn("failed to rollback RLS tx "+reason, "error", rbErr)
+	}
+}
 
 var errRLSBufferedResponseTooLarge = errors.New("response too large")
 
