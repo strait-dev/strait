@@ -134,7 +134,7 @@ func TestDefaultPerformanceComplexityLedger(t *testing.T) {
 		{area: "workflow progression", current: ComplexityWorkflowSteps, target: ComplexityBatch},
 		{area: "endpoint circuit check", current: ComplexityConstant, target: ComplexityConstant},
 		{area: "health percentiles", current: ComplexityJobHistory, target: ComplexityConstant},
-		{area: "rate limit checks", current: ComplexityRequest, target: ComplexityConstant},
+		{area: "rate limit checks", current: ComplexityConstant, target: ComplexityConstant},
 	}
 	for _, tt := range tests {
 		t.Run(tt.area, func(t *testing.T) {

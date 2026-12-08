@@ -207,10 +207,10 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 		},
 		{
 			Area:              "rate limit checks",
-			Current:           ComplexityRequest,
+			Current:           ComplexityConstant,
 			Target:            ComplexityConstant,
-			Evidence:          "projectRateLimit uses one Redis Lua Eval per limited request",
-			ImprovementReason: "local-first and unlimited short-circuiting remove avoidable Redis round trips",
+			Evidence:          "projectRateLimit admits from a slice of the window the node leased: a busy key costs a Redis call per slice and per second, not per request",
+			ImprovementReason: "a small limit, or under one request a second on a node, still costs one call per request",
 		},
 		{
 			Area:              "access logging",

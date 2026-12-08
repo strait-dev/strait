@@ -50,7 +50,10 @@ const effectivelyUnlimitedRequests = 1_000_000
 
 // RateLimitResult contains the outcome of a rate limit check.
 type RateLimitResult struct {
-	Allowed   bool
+	Allowed bool
+	// Remaining is exact from AllowStrict and Allow. From AllowOrLocal it is
+	// this node's view: its unspent slice plus what no node had leased at its
+	// last call to Redis.
 	Remaining int
 }
 
