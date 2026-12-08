@@ -1,0 +1,481 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	vegeta "github.com/tsenart/vegeta/v12/lib"
+)
+
+// result is one scenario run of one binary, as written to the results
+// directory.
+type result struct {
+	Scenario string `json:"scenario"`
+	Binary   string `json:"binary"`
+	Round    int    `json:"round"`
+	VCPU     int    `json:"vcpu"`
+
+	DurationSecs float64 `json:"duration_secs"`
+	Accepted     int     `json:"accepted"`
+	Requests     int     `json:"requests"`
+	// Codes counts trigger answers by status code ("0" is a transport error).
+	Codes map[string]int `json:"codes"`
+
+	TriggersPerSec  float64 `json:"triggers_per_sec"`
+	RunsCompleted   int     `json:"runs_completed"`
+	RunsNotComplete int     `json:"runs_not_completed"`
+	CompletedPerSec float64 `json:"completed_per_sec"`
+	ErrorRate       float64 `json:"error_rate"`
+	Rate429         float64 `json:"rate_429"`
+
+	// Latencies holds named samples: trigger_to_start, completion_to_next_step,
+	// and per scenario ones.
+	Latencies map[string]latency `json:"latencies"`
+	// Values holds named numbers a scenario reports.
+	Values map[string]float64 `json:"values"`
+
+	StatementsPerRun  float64  `json:"statements_per_run"`
+	CommitsPerRun     float64  `json:"commits_per_run"`
+	WALBytesPerRun    float64  `json:"wal_bytes_per_run"`
+	ServerCPUPerRun   float64  `json:"server_cpu_ms_per_run"`
+	PostgresCPUPerRun float64  `json:"postgres_cpu_ms_per_run"`
+	ServerCPUPct      float64  `json:"server_cpu_pct_of_one_core"`
+	PostgresCPUPct    float64  `json:"postgres_cpu_pct_of_one_core"`
+	HarnessCPUPct     float64  `json:"harness_cpu_pct_of_one_core"`
+	PeakConnections   int      `json:"peak_connections"`
+	AvgConnections    float64  `json:"avg_connections"`
+	ServerRSSMB       float64  `json:"server_rss_mb"`
+	Duplicates        int64    `json:"duplicate_calls"`
+	Notes             []string `json:"notes,omitempty"`
+}
+
+func (r *result) notef(format string, args ...any) {
+	r.Notes = append(r.Notes, fmt.Sprintf(format, args...))
+}
+
+func (r *result) latency(name string, sample []time.Duration) {
+	if r.Latencies == nil {
+		r.Latencies = map[string]latency{}
+	}
+	r.Latencies[name] = summarize(sample)
+}
+
+func (r *result) value(name string, v float64) {
+	if r.Values == nil {
+		r.Values = map[string]float64{}
+	}
+	r.Values[name] = v
+}
+
+// env is what a scenario runs in: one server on a fresh database, the
+// endpoint, and the counters.
+type env struct {
+	infra    *infra
+	server   *server
+	endpoint *endpoint
+	client   *client
+	database string
+	scale    scale
+	// rate is the scenario's own offered rate, or zero for its default.
+	rate int
+
+	runsTable   string
+	stateColumn string
+	runsConn    *pgx.Conn
+	runsMu      sync.Mutex
+
+	beginSnap   dbSnap
+	beginAt     time.Time
+	beginServer time.Duration
+	beginSelf   time.Duration
+	sampler     *connSampler
+}
+
+// scale shrinks a scenario for a quick pass.
+type scale struct {
+	Duration float64
+	Rate     float64
+	Size     float64
+}
+
+func (s scale) dur(d time.Duration) time.Duration {
+	return max(time.Duration(float64(d)*s.Duration), time.Second)
+}
+
+func (s scale) rate(n int) int {
+	return max(int(float64(n)*s.Rate), 1)
+}
+
+func (s scale) size(n int) int {
+	return max(int(float64(n)*s.Size), 1)
+}
+
+// connSampler samples the sessions on the database once a second.
+type connSampler struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	mu     sync.Mutex
+	peak   int
+	sum    int
+	n      int
+}
+
+func (e *env) startSampler(ctx context.Context) *connSampler {
+	ctx, cancel := context.WithCancel(ctx)
+	s := &connSampler{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				n, err := e.infra.connections(ctx, e.database)
+				if err != nil {
+					continue
+				}
+				s.mu.Lock()
+				s.peak = max(s.peak, n)
+				s.sum += n
+				s.n++
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
+
+func (s *connSampler) stop() (peak int, avg float64) {
+	s.cancel()
+	<-s.done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n == 0 {
+		return s.peak, 0
+	}
+	return s.peak, float64(s.sum) / float64(s.n)
+}
+
+// begin starts the measured window.
+func (e *env) begin(ctx context.Context) error {
+	snap, err := e.infra.snapshot(ctx, e.database)
+	if err != nil {
+		return err
+	}
+	e.beginSnap = snap
+	e.beginAt = time.Now()
+	e.beginServer = e.server.cpu()
+	e.beginSelf = processCPU(selfPID())
+	e.sampler = e.startSampler(ctx)
+	return nil
+}
+
+// end closes the measured window and fills the resource figures of res.
+// runs is how many runs the window created; per-run figures divide by it.
+func (e *env) end(ctx context.Context, res *result, runs int) error {
+	snap, err := e.infra.snapshot(ctx, e.database)
+	if err != nil {
+		return err
+	}
+	wall := time.Since(e.beginAt)
+	peak, avg := e.sampler.stop()
+	wal, err := e.infra.walBytes(ctx, e.beginSnap.LSN, snap.LSN)
+	if err != nil {
+		return err
+	}
+	serverCPU := e.server.cpu() - e.beginServer
+	pgCPU := snap.PostgresCPU - e.beginSnap.PostgresCPU
+	selfCPU := processCPU(selfPID()) - e.beginSelf
+	res.PeakConnections, res.AvgConnections = peak, avg
+	res.ServerRSSMB = float64(e.server.rssKB()) / 1024
+	res.Duplicates = e.endpoint.duplicates.Load()
+	res.ServerCPUPct = 100 * serverCPU.Seconds() / wall.Seconds()
+	res.PostgresCPUPct = 100 * pgCPU.Seconds() / wall.Seconds()
+	res.HarnessCPUPct = 100 * selfCPU.Seconds() / wall.Seconds()
+	if runs > 0 {
+		n := float64(runs)
+		res.StatementsPerRun = float64(snap.Statements-e.beginSnap.Statements) / n
+		res.CommitsPerRun = float64(snap.Commits+snap.Rollbacks-e.beginSnap.Commits-e.beginSnap.Rollbacks) / n
+		res.WALBytesPerRun = float64(wal) / n
+		res.ServerCPUPerRun = serverCPU.Seconds() * 1000 / n
+		res.PostgresCPUPerRun = pgCPU.Seconds() * 1000 / n
+	}
+	return nil
+}
+
+func selfPID() int {
+	return os.Getpid()
+}
+
+// target is one job a load triggers.
+type target struct {
+	Project string
+	JobID   string
+}
+
+// sample is one trigger that returned a run.
+type sample struct {
+	RunID  string
+	SentAt time.Time
+	Target int
+}
+
+// attackOut is the outcome of one open-loop trigger load.
+type attackOut struct {
+	Samples  []sample
+	Codes    map[string]int
+	Requests int
+	Started  time.Time
+	Ended    time.Time
+	API      latency
+	// FirstRefusal is the body of the first answer that was not a success.
+	FirstRefusal string
+}
+
+// attack triggers the targets round robin at a constant rate for the
+// duration and records every answer.
+func (e *env) attack(targets []target, perSecond int, duration time.Duration, name string) attackOut {
+	var next atomic.Uint64
+	bodies := make([][]byte, len(targets))
+	headers := make([]http.Header, len(targets))
+	urls := make([]string, len(targets))
+	for i, t := range targets {
+		bodies[i] = []byte(`{"payload":{"bench":true}}`)
+		urls[i] = e.server.URL + "/v1/jobs/" + t.JobID + "/trigger"
+		headers[i] = http.Header{
+			"Content-Type":      []string{"application/json"},
+			"X-Internal-Secret": []string{internalSecret},
+			"X-Project-Id":      []string{t.Project},
+		}
+	}
+	targeter := func(tgt *vegeta.Target) error {
+		i := int((next.Add(1) - 1) % uint64(len(targets)))
+		tgt.Method = http.MethodPost
+		tgt.URL = urls[i]
+		tgt.Body = bodies[i]
+		tgt.Header = headers[i]
+		return nil
+	}
+	workers := uint64(min(max(perSecond/10, 10), 400))
+	attacker := vegeta.NewAttacker(
+		vegeta.Workers(workers),
+		vegeta.MaxWorkers(4000),
+		vegeta.Timeout(30*time.Second),
+		vegeta.KeepAlive(true),
+		vegeta.Connections(4000),
+	)
+	pacer := vegeta.ConstantPacer{Freq: perSecond, Per: time.Second}
+	out := attackOut{Codes: map[string]int{}, Started: time.Now()}
+	out.Samples = make([]sample, 0, perSecond*int(duration.Seconds())+16)
+	var metrics vegeta.Metrics
+	for r := range attacker.Attack(targeter, pacer, duration, name) {
+		metrics.Add(r)
+		out.Requests++
+		out.Codes[fmt.Sprintf("%d", r.Code)]++
+		if r.Code != http.StatusCreated && r.Code != http.StatusOK {
+			if out.FirstRefusal == "" {
+				out.FirstRefusal = fmt.Sprintf("%d %s", r.Code, truncate(r.Body, 300))
+			}
+			continue
+		}
+		var run idResponse
+		if err := json.Unmarshal(r.Body, &run); err != nil || run.ID == "" {
+			out.Codes["undecodable"]++
+			continue
+		}
+		// The target is not in the answer; the run id is enough to find the
+		// job from the endpoint's tag.
+		out.Samples = append(out.Samples, sample{RunID: run.ID, SentAt: r.Timestamp})
+	}
+	metrics.Close()
+	out.Ended = time.Now()
+	out.API = latency{
+		N:   out.Requests,
+		P50: millis(metrics.Latencies.P50),
+		P95: millis(metrics.Latencies.P95),
+		P99: millis(metrics.Latencies.P99),
+		Max: millis(metrics.Latencies.Max),
+	}
+	return out
+}
+
+// fill copies an attack's counts into res.
+func (a attackOut) fill(res *result) {
+	res.Requests += a.Requests
+	res.Accepted += len(a.Samples)
+	if res.Codes == nil {
+		res.Codes = map[string]int{}
+	}
+	for code, n := range a.Codes {
+		res.Codes[code] += n
+	}
+	if a.FirstRefusal != "" {
+		res.notef("first refusal: %s", a.FirstRefusal)
+	}
+	window := a.Ended.Sub(a.Started)
+	res.TriggersPerSec = rate(res.Accepted, window)
+	res.ErrorRate = ratio(res.Requests-res.Codes["201"]-res.Codes["200"], res.Requests)
+	res.Rate429 = ratio(res.Codes["429"], res.Requests)
+	res.DurationSecs = window.Seconds()
+}
+
+// waitArrivals waits until every run has called the endpoint or the timeout
+// passes, and returns how many did.
+func (e *env) waitArrivals(ctx context.Context, runIDs []string, timeout time.Duration) int {
+	deadline := time.Now().Add(timeout)
+	for {
+		n := e.endpoint.arrived(runIDs)
+		if n >= len(runIDs) || time.Now().After(deadline) || ctx.Err() != nil {
+			return n
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// runCounts is the state of the database's runs.
+type runCounts struct {
+	Total     int
+	Finished  int
+	Completed int
+	FirstDone time.Time
+	LastDone  time.Time
+}
+
+// counts reads the runs table: runs.state in v2. In v1 job_runs keeps a run's
+// first row and the final state goes to job_run_terminal_state, so that table
+// holds the finished runs and Total counts only them.
+func (e *env) counts(ctx context.Context) (runCounts, error) {
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	if e.runsConn == nil {
+		conn, err := pgx.Connect(ctx, adminDSN(e.database))
+		if err != nil {
+			return runCounts{}, fmt.Errorf("connect to %s: %w", e.database, err)
+		}
+		if err := conn.QueryRow(ctx, statementMarker+`
+			SELECT table_name, column_name FROM information_schema.columns
+			WHERE table_schema = 'public'
+			  AND ((table_name = 'runs' AND column_name = 'state')
+			    OR (table_name = 'job_run_terminal_state' AND column_name = 'status'))
+			ORDER BY table_name DESC LIMIT 1`).Scan(&e.runsTable, &e.stateColumn); err != nil {
+			_ = conn.Close(ctx)
+			return runCounts{}, fmt.Errorf("find the runs table: %w", err)
+		}
+		e.runsConn = conn
+	}
+	var c runCounts
+	var first, last *time.Time
+	err := e.runsConn.QueryRow(ctx, statementMarker+` SELECT count(*)::int,
+		count(finished_at)::int,
+		count(*) FILTER (WHERE `+e.stateColumn+` = 'completed')::int,
+		min(finished_at) FILTER (WHERE `+e.stateColumn+` = 'completed'),
+		max(finished_at) FILTER (WHERE `+e.stateColumn+` = 'completed')
+		FROM `+e.runsTable).Scan(&c.Total, &c.Finished, &c.Completed, &first, &last)
+	if err != nil {
+		return c, fmt.Errorf("count runs: %w", err)
+	}
+	if first != nil {
+		c.FirstDone = *first
+	}
+	if last != nil {
+		c.LastDone = *last
+	}
+	return c, nil
+}
+
+// waitFinished waits until at least want runs are finished, or the timeout
+// passes, and returns the last counts.
+func (e *env) waitFinished(ctx context.Context, want int, timeout time.Duration) (runCounts, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		c, err := e.counts(ctx)
+		if err != nil {
+			return c, err
+		}
+		if c.Finished >= want || time.Now().After(deadline) {
+			return c, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return c, fmt.Errorf("wait for runs to finish: %w", err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func (e *env) closeConns(ctx context.Context) {
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	if e.runsConn != nil {
+		_ = e.runsConn.Close(ctx)
+		e.runsConn = nil
+	}
+}
+
+// triggerToStart is the latency from each trigger's send to the endpoint's
+// first call, and how many runs never called.
+func (e *env) triggerToStart(samples []sample) ([]time.Duration, int) {
+	out := make([]time.Duration, 0, len(samples))
+	missing := 0
+	for _, s := range samples {
+		c, ok := e.endpoint.arrival(s.RunID)
+		if !ok {
+			missing++
+			continue
+		}
+		out = append(out, c.Arrived.Sub(s.SentAt))
+	}
+	return out, missing
+}
+
+func (e *env) stop(ctx context.Context) {
+	e.closeConns(ctx)
+	if e.server != nil {
+		e.server.stop()
+	}
+	if e.endpoint != nil {
+		e.endpoint.close(ctx)
+	}
+}
+
+// errScenarioFailed marks a scenario that could not produce a result.
+var errScenarioFailed = errors.New("scenario failed")
+
+func vcpu() int {
+	return runtime.NumCPU()
+}
+
+// newProject registers a project row, which the workflow engine requires to
+// find the project runnable before it starts a run. Both binaries accept the
+// id as text, whatever column type their schema gives it.
+func (e *env) newProject(ctx context.Context) (string, error) {
+	id := uuid.NewString()
+	conn, err := pgx.Connect(ctx, adminDSN(e.database))
+	if err != nil {
+		return "", fmt.Errorf("connect to seed a project: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	if _, err := conn.Exec(ctx, statementMarker+" INSERT INTO projects (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", id, "sysbench-"+id[:8]); err != nil {
+		return "", fmt.Errorf("seed project %s: %w", id, err)
+	}
+	return id, nil
+}
+
+// offered is the offered triggers per second: the scenario's own, else def.
+func (e *env) offered(def int) int {
+	if e.rate > 0 {
+		return e.rate
+	}
+	return def
+}

@@ -208,7 +208,7 @@ Gotchas:
 
 ## Load tests
 
-Four places hold load tests, each with its own harness:
+Five places hold load tests, each with its own harness:
 
 - `test/loadtest` `TestP0*` (`-tags "loadtest,integration"`): the engine baseline. The
   real `strait` binary runs in `all` mode against test containers and measures trigger to
@@ -223,6 +223,32 @@ Four places hold load tests, each with its own harness:
     go test -tags loadtest,integration -count=1 -v -run '^TestP0' -timeout 90m ./test/loadtest/
   ```
 
+- `test/loadtest/sysbench` (no build tags): the whole-system benchmark. It is a command that
+  runs the same scenarios against two prebuilt `strait` binaries, a baseline and a candidate,
+  on one Postgres and one Redis, and compares them. It measures triggers accepted per second,
+  runs completed per second, trigger to start and completion to next step latency, statements,
+  commits and WAL bytes per run, server and Postgres CPU, connections, and the error and 429
+  rates (LOAD-001, LOAD-009, LOAD-011, LOAD-013, LOAD-014, LOAD-033). Each scenario runs on a
+  fresh database and a fresh server, and the binaries alternate order from one scenario and
+  round to the next. The baseline binary is built from `master`, which needs a Sequin
+  endpoint to start; the harness serves a fake that reports a healthy consumer and returns
+  no message. Run it from `apps/strait` with Docker running (about 40 minutes per round on
+  4 vCPU):
+
+  ```bash
+  go build -o .strait/bench/strait-v2 ./cmd/strait
+  # build the baseline the same way from a checkout of master
+  go build -o .strait/bench/sysbench ./test/loadtest/sysbench
+  .strait/bench/sysbench -bin master=.strait/bench/strait-master -bin v2=.strait/bench/strait-v2 \
+    -rounds 2 -out .strait/bench/results
+  .strait/bench/sysbench -report -out .strait/bench/results   # markdown tables and findings
+  ```
+
+  `-list` names the scenarios, `-scenarios` picks some, and `-scale-duration`, `-scale-rate`
+  and `-scale-size` shrink a run for a quick pass. A figure is the median of its rounds; the
+  report flags every figure where a binary is more than 10% worse than the baseline, the binary
+  labeled `master` or else the first label in alphabetical order. The
+  recorded results are in [the system benchmark ledger](../test/loadtest/sysbench/ledger/README.md).
 - `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
   area against an in-process server on the integration containers.
 - `internal/loadtest` (`-tags loadtest`): ramps, ceilings, chaos, and endurance against a
