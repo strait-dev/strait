@@ -436,3 +436,27 @@ func (mock *APIStoreMock) ListJobDependenciesScoped(ctx context.Context, _ store
 func (mock *APIStoreMock) GetJobDependencyListVersionScoped(context.Context, store.ProjectScope, string) (int64, error) {
 	return 0, nil
 }
+
+func (mock *APIStoreMock) ListWorkflowsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	return mock.ListWorkflows(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) ListWorkflowsByTagScoped(ctx context.Context, scope store.ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	return mock.ListWorkflowsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	return mock.ListWorkflowRunsByProject(ctx, scope.ProjectID(), status, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListWorkflowRunsByTagScoped(ctx context.Context, scope store.ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	return mock.ListWorkflowRunsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListDeadLetterRunsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	return mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	return mock.ListDeadLetterRunsFiltered(ctx, scope.ProjectID(), jobID, masked, limit, cursor)
+}

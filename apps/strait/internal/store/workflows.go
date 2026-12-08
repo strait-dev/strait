@@ -142,15 +142,22 @@ func (q *Queries) GetWorkflowBySlug(ctx context.Context, projectID, slug string)
 	return w, nil
 }
 
-func (q *Queries) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflows")
+// ListWorkflowsScoped lists the workflows of the project, newest first. A soft-deleted project lists
+// none.
+func (q *Queries) ListWorkflowsScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflows: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
 		FROM workflows
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
@@ -459,15 +466,22 @@ func (q *Queries) queryCronWorkflows(ctx context.Context, op, query string, args
 	return workflows, nil
 }
 
-func (q *Queries) ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTag")
+// ListWorkflowsByTagScoped lists the workflows of the project that carry the tag, newest first. An
+// empty tagValue matches any value of the key.
+func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTagScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflows by tag: %w", err)
+	}
 
 	base := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
 		FROM workflows
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID, tagKey}
 	if tagValue == "" {

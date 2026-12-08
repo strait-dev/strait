@@ -3512,7 +3512,7 @@ func TestWorkflow_CRUD(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWorkflow(ctx, other))
 
-	workflows, err := q.ListWorkflows(ctx, projectID, 100, nil)
+	workflows, err := q.ListWorkflowsScoped(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, workflows,
 
@@ -3575,7 +3575,7 @@ func TestWorkflow_CRUD(t *testing.T) {
 			"UpdateWorkflow() not found error = %v, want ErrWorkflowNotFound", err)
 	}
 
-	empty, err := q.ListWorkflows(ctx, testutil.ID("project-workflow-empty"), 100, nil)
+	empty, err := q.ListWorkflowsScoped(ctx, scopedProject(testutil.ID("project-workflow-empty")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -3909,14 +3909,14 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 
 		paged[0].ID)
 
-	allByProject, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 10, nil)
+	allByProject, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, allByProject,
 
 		3)
 
 	status := domain.WfStatusRunning
-	onlyRunning, err := q.ListWorkflowRunsByProject(ctx, projectID, &status, 10, nil)
+	onlyRunning, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), &status, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, onlyRunning,
 
@@ -5640,7 +5640,7 @@ func TestListDeadLetterRuns(t *testing.T) {
 	run2 := mustCreateRun(t, ctx, q, job)
 	_ = run2
 
-	runs, err := q.ListDeadLetterRuns(ctx, projectID, 50, nil)
+	runs, err := q.ListDeadLetterRunsScoped(ctx, scopedProject(projectID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run.ID,
@@ -6487,13 +6487,13 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 			Now()}))
 
 	// List all — should be 3
-	all, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 100, nil)
+	all, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 3)
 
 	// Filter by running status
 	runningStatus := domain.WfStatusRunning
-	running, err := q.ListWorkflowRunsByProject(ctx, projectID, &runningStatus, 100, nil)
+	running, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), &runningStatus, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, running,
 
@@ -6504,7 +6504,7 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 
 	// Filter by completed status
 	completedStatus := domain.WfStatusCompleted
-	completed, err := q.ListWorkflowRunsByProject(ctx, projectID, &completedStatus, 100, nil)
+	completed, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), &completedStatus, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, completed,
 
@@ -6514,17 +6514,17 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 		completed[0].ID)
 
 	// Pagination: limit=2
-	page1, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 2, nil)
+	page1, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 2, &domain.PageCursor{CreatedAt: cursor})
+	page2, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
 	// Different project should be empty
-	empty, err := q.ListWorkflowRunsByProject(ctx, testutil.ID("nonexistent-project"), nil, 100, nil)
+	empty, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, empty, 0)
 
@@ -7411,14 +7411,14 @@ func TestListWorkflowsByTag(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWorkflow(ctx, w))
 
-	workflows, err := q.ListWorkflowsByTag(ctx, testutil.ID("proj-wf-tags"), "service", "payments", 50, nil)
+	workflows, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "payments", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, workflows,
 
 		1)
 
 	// Wrong value
-	workflows2, err := q.ListWorkflowsByTag(ctx, testutil.ID("proj-wf-tags"), "service", "wrong", 50, nil)
+	workflows2, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "wrong", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, workflows2,
 
@@ -8304,7 +8304,7 @@ func TestListWorkflowsByTag_KeyOnly(t *testing.T) {
 	require.NoError(t, q.CreateWorkflow(ctx, w))
 
 	// Key-only search.
-	workflows, err := q.ListWorkflowsByTag(ctx, projID, "env", "", 50, nil)
+	workflows, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(projID), "env", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, workflows,
 
@@ -8312,7 +8312,7 @@ func TestListWorkflowsByTag_KeyOnly(t *testing.T) {
 
 }
 
-func TestListRunsByTag(t *testing.T) {
+func TestListRunsByProjectFilteredByTag(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -8355,7 +8355,7 @@ func TestListRunsByTag(t *testing.T) {
 	require.NoError(t, pq.Enqueue(ctx,
 		run2))
 
-	runs, err := q.ListRunsByTag(ctx, projectID, "team", "infra", 100, nil)
+	runs, err := q.ListRunsByProjectFiltered(ctx, projectID, nil, nil, "team", "infra", nil, nil, nil, nil, nil, nil, nil, nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run.ID,
@@ -8396,7 +8396,7 @@ func TestListWorkflowRunsByTag(t *testing.T) {
 	require.NoError(t, q.CreateWorkflowRun(ctx,
 		wfRun2))
 
-	runs, err := q.ListWorkflowRunsByTag(ctx, projectID, "release", "v2", 100, nil)
+	runs, err := q.ListWorkflowRunsByTagScoped(ctx, scopedProject(projectID), "release", "v2", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, wfRun.

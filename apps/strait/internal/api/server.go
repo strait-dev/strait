@@ -190,9 +190,8 @@ type RunLifecycleStore interface {
 		limit int,
 		cursor *domain.PageCursor,
 	) ([]domain.JobRun, error)
-	ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
-	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
-	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListDeadLetterRunsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string) (int, error)
 	GetRunEnvironmentID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
@@ -325,8 +324,8 @@ type WorkflowStore interface {
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
-	ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	ListWorkflowsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	ListWorkflowsByTagScoped(ctx context.Context, scope store.ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	DeleteWorkflow(ctx context.Context, id string) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
@@ -337,8 +336,8 @@ type WorkflowStore interface {
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
 	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByTagScoped(ctx context.Context, scope store.ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)

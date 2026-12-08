@@ -6,6 +6,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func (s *Server) runMatchesEnvironment(ctx context.Context, run domain.JobRun, jobEnvCache map[string]bool) (bool, error) {
@@ -29,14 +30,14 @@ func (s *Server) runMatchesEnvironment(ctx context.Context, run domain.JobRun, j
 	return allowed, nil
 }
 
-func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	jobEnvCache := make(map[string]bool)
 	filtered := make([]domain.JobRun, 0, limit)
 	pageCursor := cursor
 	fetchLimit := max(limit, 25)
 
 	for {
-		page, err := s.store.ListDeadLetterRuns(ctx, projectID, fetchLimit, pageCursor)
+		page, err := s.store.ListDeadLetterRunsScoped(ctx, scope, fetchLimit, pageCursor)
 		if err != nil {
 			return nil, err
 		}
@@ -66,13 +67,13 @@ func (s *Server) listDeadLetterRunsForEnvironment(ctx context.Context, projectID
 	}
 }
 
-func (s *Server) deadLetterRunIDsForEnvironment(ctx context.Context, projectID string, limit int) ([]string, error) {
+func (s *Server) deadLetterRunIDsForEnvironment(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error) {
 	var cursor *domain.PageCursor
 	jobEnvCache := make(map[string]bool)
 	runIDs := make([]string, 0, limit)
 
 	for len(runIDs) < limit {
-		page, err := s.store.ListDeadLetterRuns(ctx, projectID, limit+1, cursor)
+		page, err := s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 		if err != nil {
 			return nil, err
 		}

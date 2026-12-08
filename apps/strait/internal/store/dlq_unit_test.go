@@ -34,12 +34,12 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "r.state = 'dead_letter'")
 				require.Contains(t, sql, "r.created_at < $2")
-				require.Equal(t, []any{"project-1", cursor, 50}, args)
+				require.Equal(t, []any{unitScopeProjectID, cursor, 50}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{dlqRunScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListDeadLetterRuns(context.Background(), "project-1", 0, &domain.PageCursor{CreatedAt: cursor})
+		got, err := New(db).ListDeadLetterRunsScoped(context.Background(), scopedProject(unitScopeProjectID), 0, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, domain.RunStateDeadLetter, got[0].Status)
@@ -62,7 +62,7 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 				require.Contains(t, sql, "$3::bool IS NULL")
 				if calls == 1 {
 					require.Contains(t, sql, "r.created_at < $4")
-					require.Equal(t, []any{"project-1", "job-1", &masked, cursor, 25}, args)
+					require.Equal(t, []any{unitScopeProjectID, "job-1", &masked, cursor, 25}, args)
 				} else {
 					require.NotContains(t, sql, "r.created_at <")
 					require.Nil(t, args[1])
@@ -74,11 +74,11 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		}
 		q := New(db)
 
-		got, err := q.ListDeadLetterRunsFiltered(context.Background(), "project-1", &jobID, &masked, 25, &domain.PageCursor{CreatedAt: cursor})
+		got, err := q.ListDeadLetterRunsFilteredScoped(context.Background(), scopedProject(unitScopeProjectID), &jobID, &masked, 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 
-		got, err = q.ListDeadLetterRunsFiltered(context.Background(), "project-1", &emptyJobID, nil, 0, nil)
+		got, err = q.ListDeadLetterRunsFilteredScoped(context.Background(), scopedProject(unitScopeProjectID), &emptyJobID, nil, 0, nil)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 	})
@@ -118,11 +118,11 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 					},
 				}
 				if tt.filtered {
-					_, err := New(db).ListDeadLetterRunsFiltered(context.Background(), "project-1", nil, nil, 10, nil)
+					_, err := New(db).ListDeadLetterRunsFilteredScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, 10, nil)
 					require.ErrorContains(t, err, tt.wantString)
 					return
 				}
-				_, err := New(db).ListDeadLetterRuns(context.Background(), "project-1", 10, nil)
+				_, err := New(db).ListDeadLetterRunsScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				require.ErrorContains(t, err, tt.wantString)
 			})
 		}

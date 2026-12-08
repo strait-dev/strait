@@ -389,16 +389,6 @@ func (q *Queries) ListRunsByProjectFiltered(ctx context.Context, projectID strin
 	})
 }
 
-// ListRunsByTag lists the project's runs that carry a tag, newest first.
-func (q *Queries) ListRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByTag")
-	defer span.End()
-
-	return q.listRuns(ctx, "list runs by tag", projectID, runListFilter{
-		tagKey: tagKey, tagValue: tagValue, limit: limit, cursor: cursor,
-	})
-}
-
 // ListStaleRuns lists running runs whose attempt stopped heartbeating for threshold, or for the
 // lease its claim gave it, oldest heartbeat first. It reads the open attempts through their
 // partial index and judges each by heartbeat_at, which no index covers. A worker-mode run is

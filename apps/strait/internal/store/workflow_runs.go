@@ -201,16 +201,23 @@ func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit
 	return runs, nil
 }
 
-func (q *Queries) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProject")
+// ListWorkflowRunsByProjectScoped lists the workflow runs of the project, newest first, optionally
+// of one status. A soft-deleted project lists none.
+func (q *Queries) ListWorkflowRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProjectScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow runs by project: %w", err)
+	}
 
 	baseQuery := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
 		FROM workflow_runs
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
@@ -641,16 +648,23 @@ func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Du
 	return runs, nil
 }
 
-func (q *Queries) ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTag")
+// ListWorkflowRunsByTagScoped lists the workflow runs of the project that carry the tag, newest
+// first. An empty tagValue matches any value of the key.
+func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTagScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow runs by tag: %w", err)
+	}
 
 	base := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
 		FROM workflow_runs
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID, tagKey}
 	if tagValue == "" {

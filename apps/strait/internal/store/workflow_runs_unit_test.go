@@ -317,12 +317,12 @@ func TestWorkflowRunListQueries(t *testing.T) {
 				require.Contains(t, sql, "status = $2")
 				require.Contains(t, sql, "created_at < $3")
 				require.Contains(t, sql, "LIMIT $4")
-				require.Equal(t, []any{"project-1", status, cursor, 5}, args)
+				require.Equal(t, []any{unitScopeProjectID, status, cursor, 5}, args)
 				return &mockRows{}, nil
 			},
 		}
 
-		_, err := New(db).ListWorkflowRunsByProject(context.Background(), "project-1", &status, 5, &domain.PageCursor{CreatedAt: cursor})
+		_, err := New(db).ListWorkflowRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), &status, 5, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 	})
 
@@ -345,11 +345,11 @@ func TestWorkflowRunListQueries(t *testing.T) {
 				return err
 			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("scan failed") }}}, want: "list workflow runs scan"},
 			{name: "project rows", call: func(q *Queries) error {
-				_, err := q.ListWorkflowRunsByProject(context.Background(), "project-1", nil, 2, nil)
+				_, err := q.ListWorkflowRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, 2, nil)
 				return err
 			}, rows: &mockRows{err: errors.New("rows failed")}, want: "list workflow runs by project rows"},
 			{name: "project scan", call: func(q *Queries) error {
-				_, err := q.ListWorkflowRunsByProject(context.Background(), "project-1", nil, 2, nil)
+				_, err := q.ListWorkflowRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, 2, nil)
 				return err
 			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("project scan failed") }}}, want: "list workflow runs by project scan"},
 			{name: "parent scan", call: func(q *Queries) error {
@@ -369,7 +369,7 @@ func TestWorkflowRunListQueries(t *testing.T) {
 				return err
 			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("stalled scan failed") }}}, want: "list stalled workflow runs scan"},
 			{name: "tag scan", call: func(q *Queries) error {
-				_, err := q.ListWorkflowRunsByTag(context.Background(), "project-1", "release", "v2", 2, nil)
+				_, err := q.ListWorkflowRunsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "release", "v2", 2, nil)
 				return err
 			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("tag scan failed") }}}, want: "list workflow runs by tag scan"},
 		}
@@ -400,11 +400,11 @@ func TestWorkflowRunListQueries(t *testing.T) {
 				switch calls {
 				case 1:
 					require.Contains(t, sql, "tags ? $2")
-					require.Equal(t, []any{"project-1", "release", 3}, args)
+					require.Equal(t, []any{unitScopeProjectID, "release", 3}, args)
 				case 2:
 					require.Contains(t, sql, "tags ->> $2 = $3")
 					require.Contains(t, sql, "created_at < $4")
-					require.Equal(t, []any{"project-1", "release", "v2", cursor, 3}, args)
+					require.Equal(t, []any{unitScopeProjectID, "release", "v2", cursor, 3}, args)
 				default:
 					require.Fail(t, "unexpected query")
 				}
@@ -413,9 +413,9 @@ func TestWorkflowRunListQueries(t *testing.T) {
 		}
 		q := New(db)
 
-		_, err := q.ListWorkflowRunsByTag(context.Background(), "project-1", "release", "", 3, nil)
+		_, err := q.ListWorkflowRunsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "release", "", 3, nil)
 		require.NoError(t, err)
-		_, err = q.ListWorkflowRunsByTag(context.Background(), "project-1", "release", "v2", 3, &domain.PageCursor{CreatedAt: cursor})
+		_, err = q.ListWorkflowRunsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "release", "v2", 3, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Equal(t, 2, calls)
 	})
