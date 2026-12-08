@@ -33,7 +33,7 @@ Imports `redisadapter`. Imported by `api`, `api/grpc` and `cmd/strait`.
 ## Data
 
 Redis keys only. No tables. Metrics: `strait_ratelimit_leases_total{outcome}` and
-`strait_ratelimit_lease_size`.
+`strait_ratelimit_lease_items`.
 
 ## How it works
 

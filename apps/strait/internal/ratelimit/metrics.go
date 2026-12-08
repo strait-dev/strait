@@ -34,7 +34,7 @@ func initMetrics() {
 		meter := otel.Meter("strait/ratelimit")
 		leaseCalls, _ = meter.Int64Counter("strait_ratelimit_leases_total",
 			metric.WithDescription("Calls to Redis for a slice of a rate limit window"))
-		leaseSlices, _ = meter.Int64Histogram("strait_ratelimit_lease_size",
+		leaseSlices, _ = meter.Int64Histogram("strait_ratelimit_lease_items",
 			metric.WithDescription("Requests granted by one slice"),
 			metric.WithExplicitBucketBoundaries(1, 2, 5, 10, 25, 50, 100, 250, 500, 1000))
 	})
