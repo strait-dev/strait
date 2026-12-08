@@ -65,8 +65,9 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
    insert statement also sends the event, marks it and counts the run (`store.RunWrite`).
 2. A tick turns the events committed since the last tick into one batch. Every claim pays the
    same fixed statements for one run as for a hundred, so the executor polls on a wake at most
-   once per `QUEUE_PGQUE_TICK_INTERVAL` (250 ms; the first wake after a quiet spell polls at
-   once), and the wakes between polls become one poll.
+   once per `QUEUE_WAKE_POLL_GAP` (40 ms; the first wake after a quiet spell polls at once), and
+   the wakes between polls become one poll. The gap doubles up to `QUEUE_WAKE_POLL_GAP_MAX`
+   while polls claim many runs and halves back as they claim few.
 3. A consumer reads the whole batch and claims from it with one round trip: the claim moves a
    run to `running` only while it is queued at the generation its event names. It also says
    whether any cost budget covers the run's project or organization (`JobRun.NoCostBudget`),

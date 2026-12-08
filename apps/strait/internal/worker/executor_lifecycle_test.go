@@ -758,3 +758,17 @@ func TestClaimContext(t *testing.T) {
 		})
 	})
 }
+
+// PERF-12: the gap between wake-driven polls widens while polls fill up and narrows as they do not.
+func TestNextWakePollGap(t *testing.T) {
+	t.Parallel()
+	const base, ceiling = 40 * time.Millisecond, 250 * time.Millisecond
+
+	assert.Equal(t, 80*time.Millisecond, nextWakePollGap(base, base, ceiling, 20), "a full poll doubles the gap")
+	assert.Equal(t, ceiling, nextWakePollGap(200*time.Millisecond, base, ceiling, 100), "the gap stops at the ceiling")
+	assert.Equal(t, 100*time.Millisecond, nextWakePollGap(200*time.Millisecond, base, ceiling, 1), "a poll that claims little halves it")
+	assert.Equal(t, base, nextWakePollGap(base, base, ceiling, 0), "the gap never goes under its base")
+	assert.Equal(t, 80*time.Millisecond, nextWakePollGap(80*time.Millisecond, base, ceiling, 10), "a middling poll leaves it")
+	assert.Equal(t, base, nextWakePollGap(base, base, 0, 50), "no ceiling means the gap does not grow")
+	assert.Zero(t, nextWakePollGap(0, 0, ceiling, 50), "no base means every wake polls")
+}

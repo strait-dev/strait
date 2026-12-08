@@ -75,6 +75,7 @@ func (e *Executor) poll(ctx context.Context) {
 	if e.metrics != nil {
 		e.metrics.DequeueDuration.Record(ctx, time.Since(start).Seconds())
 	}
+	e.lastClaimed.Store(int64(len(runs)))
 	if dequeueErr != nil {
 		e.drain.observePoll(requested, 0, dequeueErr)
 		if errors.Is(dequeueErr, queue.ErrCircuitOpen) {

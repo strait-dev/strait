@@ -19,6 +19,30 @@ func (e *Executor) doPoll(ctx context.Context, trigger string) {
 	e.poll(ctx)
 }
 
+const (
+	// wakeBacklogClaims is how many runs a poll claims for the next gap to double.
+	wakeBacklogClaims = 16
+	// wakeIdleClaims is how many or fewer runs a poll claims for the next gap to halve.
+	wakeIdleClaims = 4
+)
+
+// nextWakePollGap is the gap after a poll that claimed claimed runs: wider while polls fill up,
+// back toward base as they do not.
+func nextWakePollGap(gap, base, ceiling time.Duration, claimed int) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	ceiling = max(ceiling, base)
+	switch {
+	case claimed >= wakeBacklogClaims:
+		return min(gap*2, ceiling)
+	case claimed <= wakeIdleClaims:
+		return max(gap/2, base)
+	default:
+		return gap
+	}
+}
+
 // Run starts the heartbeat manager, event loop, and polling loop. Blocks until ctx is canceled.
 func (e *Executor) Run(ctx context.Context) {
 	e.runStarted.Store(true)
@@ -55,11 +79,13 @@ func (e *Executor) Run(ctx context.Context) {
 	}
 	inDegradedMode := false
 
-	// A wake means a commit left work, not that a poll can find it: the queue closes a batch of
-	// ready events only every tick, and every poll costs the database the same fixed statements
-	// whether it claims one run or a hundred. Polls caused by wakes are therefore kept at least
-	// wakePollGap apart, and the wakes between them become one poll at the end of the gap. The
-	// first wake after a quiet spell polls at once.
+	// Every poll costs the database the same fixed statements whether it claims one run or a
+	// hundred, so polls that wakes cause are kept at least a gap apart, and the wakes between
+	// them become one poll at the end of the gap. The first wake after a quiet spell polls at
+	// once. The gap starts at wakePollGap, which keeps the start of a run short, and doubles up
+	// to wakePollGapMax while polls claim many runs (a backlog is building, so a poll is worth
+	// waiting for), then halves back as they claim few.
+	gap := e.wakePollGap
 	var lastPoll time.Time
 	var wakeDue <-chan time.Time
 	var wakeTimer *time.Timer
@@ -71,6 +97,7 @@ func (e *Executor) Run(ctx context.Context) {
 	poll := func(trigger string) {
 		lastPoll = time.Now()
 		e.doPoll(ctx, trigger)
+		gap = nextWakePollGap(gap, e.wakePollGap, e.wakePollGapMax, int(e.lastClaimed.Load()))
 	}
 
 	for {
@@ -94,7 +121,7 @@ func (e *Executor) Run(ctx context.Context) {
 				}
 				e.logger.Info("executor restored normal poll interval after wake reconnect")
 			}
-			if wait := e.wakePollGap - time.Since(lastPoll); wait > 0 {
+			if wait := gap - time.Since(lastPoll); wait > 0 {
 				if wakeDue == nil {
 					wakeTimer = time.NewTimer(wait)
 					wakeDue = wakeTimer.C

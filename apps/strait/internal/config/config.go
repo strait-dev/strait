@@ -139,10 +139,13 @@ type Config struct {
 	// shed. Zero sheds a request that finds the pool full without waiting.
 	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms"`
 
-	// QueuePgQueTickInterval is how often the ready-event log closes a batch. Every claim reads
-	// whole batches, so a longer interval spreads the fixed statements of a claim over more runs
-	// and adds up to that long to the start of a run that arrives alone.
-	QueuePgQueTickInterval        time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"250ms"`
+	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
+	QueuePgQueTickInterval time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"50ms"`
+	// QueueWakePollGap is the least time between two polls that a wake causes. It is what a run
+	// that arrives among others waits for its poll; the gap doubles up to QueueWakePollGapMax
+	// while polls claim many runs.
+	QueueWakePollGap              time.Duration `env:"QUEUE_WAKE_POLL_GAP" default:"40ms"`
+	QueueWakePollGapMax           time.Duration `env:"QUEUE_WAKE_POLL_GAP_MAX" default:"250ms"`
 	QueuePgQueMaintenanceInterval time.Duration `env:"QUEUE_PGQUE_MAINTENANCE_INTERVAL" default:"30s"`
 	QueuePgQueRotationPeriod      time.Duration `env:"QUEUE_PGQUE_ROTATION_PERIOD" default:"5m"`
 

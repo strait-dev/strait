@@ -22,13 +22,16 @@ type Executor struct {
 	concurrencyLimit ConcurrencyLimitProvider
 	queue            queue.Queue
 	// gates is queue when it can hold runs behind an endpoint gate, else nil.
-	gates                        GateParker
-	wake                         <-chan struct{}
-	store                        ExecutorStore
-	completions                  *completionCoalescer // nil without a database pool
-	httpClient                   *http.Client
-	pollInterval                 time.Duration
-	wakePollGap                  time.Duration
+	gates          GateParker
+	wake           <-chan struct{}
+	store          ExecutorStore
+	completions    *completionCoalescer // nil without a database pool
+	httpClient     *http.Client
+	pollInterval   time.Duration
+	wakePollGap    time.Duration
+	wakePollGapMax time.Duration
+	// lastClaimed is how many runs the last poll claimed.
+	lastClaimed                  atomic.Int64
 	heartbeat                    *HeartbeatSender
 	metrics                      *telemetry.Metrics
 	workflowCallback             WorkflowCallback

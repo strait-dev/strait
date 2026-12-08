@@ -28,7 +28,10 @@ type ExecutorConfig struct {
 	PollInterval     time.Duration
 	// WakePollGap is the least time between two polls that wakes caused. Zero polls on every
 	// wake.
-	WakePollGap                time.Duration
+	WakePollGap time.Duration
+	// WakePollGapMax is the widest the gap grows to while polls claim many runs. At or below
+	// WakePollGap the gap does not grow.
+	WakePollGapMax             time.Duration
 	HeartbeatInterval          time.Duration
 	Metrics                    *telemetry.Metrics
 	WorkflowCallback           WorkflowCallback
@@ -176,6 +179,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		httpClient:               httpClient,
 		pollInterval:             cfg.PollInterval,
 		wakePollGap:              cfg.WakePollGap,
+		wakePollGapMax:           cfg.WakePollGapMax,
 		heartbeat:                NewHeartbeatSender(cfg.Store, cfg.HeartbeatInterval),
 		metrics:                  cfg.Metrics,
 		workflowCallback:         cfg.WorkflowCallback,
