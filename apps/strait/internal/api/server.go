@@ -203,7 +203,8 @@ type RunLifecycleStore interface {
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
 	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
-	BulkCancelRuns(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
+	GetRunsByIDsScoped(ctx context.Context, scope store.TenantScope, ids []string) (map[string]*domain.JobRun, error)
+	BulkCancelRunsScoped(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 	CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
 	ResetRunIdempotencyKey(ctx context.Context, scope store.TenantScope, runID string) error
 }

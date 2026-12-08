@@ -79,7 +79,7 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "project-1")
 	ms := &APIStoreMock{
-		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
+		GetRunsByIDsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string) (map[string]*domain.JobRun, error) {
 			require.True(
 				t, reflect.
 					DeepEqual(ids,
@@ -93,7 +93,7 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 				},
 			}, nil
 		},
-		BulkCancelRunsFunc: func(context.Context, []string, time.Time, string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(context.Context, store.TenantScope, []string, time.Time, string) ([]store.BulkCancelResult, error) {
 			require.Fail(t,
 
 				"BulkCancelRuns must not be called when no runs are cancelable")

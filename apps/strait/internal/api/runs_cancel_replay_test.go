@@ -202,7 +202,7 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 			}
 			return out, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			bulkCalls.Add(1)
 			mu.Lock()
 			defer mu.Unlock()

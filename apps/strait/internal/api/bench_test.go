@@ -454,7 +454,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 	runs := make(map[string]*domain.JobRun, totalRuns)
 	for i := range totalRuns {
 		id := fmt.Sprintf("run-%d", i)
-		runs[id] = &domain.JobRun{ID: id, Status: domain.RunStateRunning}
+		runs[id] = &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}
 	}
 
 	var mu sync.Mutex
@@ -471,7 +471,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			results := make([]store.BulkCancelResult, 0, len(ids))
