@@ -4,20 +4,20 @@ package scheduler_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
-	"strait/internal/scheduler"
 	"strait/internal/testutil"
+	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// SDK-092: the reaper times out a child a run waits for, and the parent is
+// SDK-092: the timer leader times out a child a run waits for, and the parent is
 // queued again at once.
-func TestReaperResumesTheParentOfAChildItTimesOut(t *testing.T) {
+func TestTimerLeaderResumesTheParentOfAChildItTimesOut(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
@@ -31,10 +31,16 @@ func TestReaperResumesTheParentOfAChildItTimesOut(t *testing.T) {
 	child := &domain.JobRun{ID: intNewID(), JobID: job.ID, ProjectID: job.ProjectID, ParentRunID: parent.ID}
 	require.NoError(t, q.Enqueue(ctx, child))
 	testutil.MustAwaitChild(t, ctx, st, parent, child.ID)
-	_, err := pool.Exec(ctx, `UPDATE runs SET deadline_at = now() - interval '1 second' WHERE id = $1`, child.ID)
+	_, err := pool.Exec(ctx,
+		`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', $1, $2, now() - interval '1 second')`,
+		child.ID, child.ProjectID)
 	require.NoError(t, err)
 
-	scheduler.NewReaper(st, time.Hour, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil).ReapOnce(ctx)
+	logger := slog.New(slog.DiscardHandler)
+	callback := workflow.NewStepCallback(st, workflow.NewWorkflowEngine(st, q, logger), logger)
+	fired, err := workflow.NewTimerDriver(st, callback, pool.Config().ConnString(), logger).FireDue(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, fired)
 
 	ended, err := st.GetRun(ctx, child.ID)
 	require.NoError(t, err)
