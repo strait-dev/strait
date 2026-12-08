@@ -356,15 +356,25 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 		return nil, huma.Error503ServiceUnavailable("api key revocation unavailable: pubsub not configured")
 	}
 	alreadyRevoked := key.RevokedAt != nil
+	cacheVersion := key.CacheVersion
 	if !alreadyRevoked {
 		if err := s.store.RevokeAPIKey(ctx, scope, input.KeyID); err != nil {
 			return nil, huma.Error404NotFound("api key not found or already revoked")
 		}
 		revoked, getErr := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
-		version := apiKeyCacheVersionAfterMutation(key.CacheVersion, revoked, getErr)
-		s.apiKeyCache.InvalidateWithVersion(ctx, key.KeyHash, version)
+		cacheVersion = apiKeyCacheVersionAfterMutation(key.CacheVersion, revoked, getErr)
 		slog.Info("api key revoked", "key_id", input.KeyID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
 		s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRevoked, "api_key", input.KeyID, nil)
+	}
+	// A revoked key must stop authenticating everywhere, so the cached entry has
+	// to be cleared before success is reported. A retry of an already revoked
+	// key clears it again, which is how a failed first attempt is finished.
+	if err := s.apiKeyCache.InvalidateWithVersion(ctx, key.KeyHash, cacheVersion); err != nil {
+		slog.Error("api key revoke: cache entry not cleared",
+			"key_id", input.KeyID,
+			"error", err,
+		)
+		return nil, huma.Error503ServiceUnavailable("api key revoked but its cached entry could not be cleared; retry the request")
 	}
 
 	// Broadcast revocation to all gRPC replicas so any worker streams authenticated
@@ -478,7 +488,15 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	s.apiKeyCache.Set(ctx, newKey)
 	rotatedOldKey, getErr := s.store.GetAPIKeyByID(ctx, scope, oldKey.ID)
 	oldKeyVersion := apiKeyCacheVersionAfterMutation(oldKey.CacheVersion, rotatedOldKey, getErr)
-	s.apiKeyCache.InvalidateWithVersion(ctx, oldKey.KeyHash, oldKeyVersion)
+	if err := s.apiKeyCache.InvalidateWithVersion(ctx, oldKey.KeyHash, oldKeyVersion); err != nil {
+		// The old key stays valid for its grace period regardless, and the new raw
+		// key is only returned here, so this is logged, not refused. The stale
+		// entry lasts at most the cache TTL.
+		slog.Error("api key rotate: old key cache entry not cleared",
+			"key_id", oldKey.ID,
+			"error", err,
+		)
+	}
 	if s.pubsub != nil && oldKey.ID != "" {
 		expireChannel := apiKeyExpiresChannel(oldKey.ID)
 		if pubErr := s.pubsub.Publish(ctx, expireChannel, []byte(graceExpiresAt.UTC().Format(time.RFC3339Nano))); pubErr != nil {

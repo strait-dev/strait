@@ -66,6 +66,9 @@ type Tier[K comparable, V any] struct {
 	// drops what it stored if it moved: that value may predate a change the
 	// process never heard of.
 	flushes atomic.Uint64
+	// floors holds the barrier versions this process failed to write to L2, so
+	// it does not serve an older L2 entry for them. See raiseFloor.
+	floors floorSet[K]
 }
 
 func NewTier[K comparable, V any](cfg TierConfig[K, V]) *Tier[K, V] {
@@ -288,7 +291,8 @@ func (t *Tier[K, V]) applyUpdate(ctx context.Context, key K, entry cacheEntry[V]
 		return
 	}
 	if entry.Barrier {
-		t.applyBarrier(ctx, key, entry.Version)
+		// A bus message cannot be refused: the tier keeps its floor and counts the failure.
+		_ = t.applyBarrier(ctx, key, entry.Version)
 		return
 	}
 	if t.l1Available() {
@@ -353,6 +357,7 @@ func (t *Tier[K, V]) loadThroughL2(
 	loader LoadFunc[K, V],
 ) (cacheEntry[V], error) {
 	since := t.flushes.Load()
+	minVersion = max(minVersion, t.floors.get(key))
 	if !t.disableL2 && t.l2 != nil {
 		entry, err := t.l2.Get(ctx, key)
 		if err == nil && entry.Barrier {
@@ -428,9 +433,14 @@ func (t *Tier[K, V]) valueFromEntry(entry cacheEntry[V], err error) (V, error) {
 	return t.clone(entry.Value), nil
 }
 
-func (t *Tier[K, V]) applyBarrier(ctx context.Context, key K, version int64) {
+// applyBarrier writes the barrier for key to L2 and reports whether L2 can
+// still hold an entry older than it. A barrier that cannot be written is
+// retried once, then replaced by deleting the entry; if that fails too the
+// version is kept as a floor in this process and the error is returned so the
+// caller does not report the change as complete.
+func (t *Tier[K, V]) applyBarrier(ctx context.Context, key K, version int64) error {
 	if t == nil {
-		return
+		return nil
 	}
 	if version <= 0 {
 		version = time.Now().UnixNano()
@@ -440,12 +450,23 @@ func (t *Tier[K, V]) applyBarrier(ctx context.Context, key K, version int64) {
 		t.l1.Invalidate(key)
 	}
 	if t.disableL2 || t.l2 == nil {
-		return
+		return nil
 	}
 	ok, err := t.l2.CompareAndSet(ctx, key, entry, t.ttl)
 	if err != nil {
 		t.failOpen(ctx, "barrier", err)
-		return
+		ok, err = t.l2.CompareAndSet(ctx, key, entry, t.ttl)
+	}
+	if err != nil {
+		if delErr := t.l2.Delete(ctx, key); delErr != nil {
+			t.failOpen(ctx, "barrier_delete", delErr)
+			t.floors.raise(key, version, t.ttl)
+			return fmt.Errorf("cache %s: barrier for the key could not be written: %w", t.name, errors.Join(err, delErr))
+		}
+		// The entry is gone, but an older value could be put back by a slow
+		// fill, so keep the floor for this process as well.
+		t.floors.raise(key, version, t.ttl)
+		return nil
 	}
 	if !ok {
 		recordCacheCASReject(ctx, t.name)
@@ -453,6 +474,7 @@ func (t *Tier[K, V]) applyBarrier(ctx context.Context, key K, version int64) {
 			t.cfg.OnCASRejected()
 		}
 	}
+	return nil
 }
 
 func (t *Tier[K, V]) clone(v V) V {
