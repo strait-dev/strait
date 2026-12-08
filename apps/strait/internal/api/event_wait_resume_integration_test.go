@@ -122,7 +122,7 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		var sendErr error
 		var wg conc.WaitGroup
 		wg.Go(func() {
-			sendErr = f.q.ReceiveEventAndRequeueRun(ctx, trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID)
+			sendErr = f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(trigger.ProjectID), trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID)
 		})
 		require.Eventually(t, func() bool {
 			var blocked bool

@@ -10,6 +10,16 @@ import (
 // fake database: a scoped query refuses anything else before it is sent.
 const unitScopeProjectID = "01890000-0000-7000-8000-000000000001"
 
+const unitScopeEnvironmentID = "01890000-0000-7000-8000-000000000002"
+
+func scopedEnvironment() Scope {
+	scope, err := NewScope(unitScopeProjectID, unitScopeEnvironmentID)
+	if err != nil {
+		panic(err)
+	}
+	return scope
+}
+
 func scopedProject(projectID string) ProjectScope {
 	scope, err := NewProjectScope(projectID)
 	if err != nil {

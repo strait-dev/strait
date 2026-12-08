@@ -393,8 +393,9 @@ type EventTriggerStore interface {
 	GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
 	GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	UpdateEventTriggerStatusFrom(
+	UpdateEventTriggerStatusFromScoped(
 		ctx context.Context,
+		scope store.TenantScope,
 		id string,
 		from string,
 		status string,
@@ -409,13 +410,13 @@ type EventTriggerStore interface {
 		cursor *time.Time,
 	) ([]domain.EventTrigger, error)
 	ListEventTriggersByKeyPrefix(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error)
-	CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
-	ReceiveEventAndRequeueRun(ctx context.Context, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-	SetEventTriggerSentBy(ctx context.Context, id, sentBy string) error
+	CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error)
+	ReceiveEventAndRequeueRun(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
+	SetEventTriggerSentBy(ctx context.Context, scope store.TenantScope, id, sentBy string) error
 	GetEventTriggerStats(ctx context.Context, projectID, environmentID string) (*store.EventTriggerStats, error)
-	BatchReceiveEventTriggers(ctx context.Context, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
-	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time, limit int) (int64, error)
-	CountEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time) (int64, error)
+	BatchReceiveEventTriggers(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
+	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time, limit int) (int64, error)
+	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time) (int64, error)
 	CountActiveEventTriggersByProject(ctx context.Context, projectID string) (int, error)
 }
 

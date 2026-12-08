@@ -1369,9 +1369,9 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getWorkflowRunCalls++
 				if getWorkflowRunCalls == 1 {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 				}
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCanceled}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCanceled}, nil
 			},
 			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
 				require.False(t, from != domain.

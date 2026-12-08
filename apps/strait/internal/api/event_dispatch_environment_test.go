@@ -79,7 +79,7 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 				Status: domain.EventTriggerStatusWaiting, RequestedAt: time.Now(),
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(context.Context, string, string, string, json.RawMessage, *time.Time, string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
 			return nil
 		},
 		GetActiveCanaryDeploymentFunc: func(context.Context, store.ProjectScope, string) (*domain.CanaryDeployment, error) {
@@ -255,7 +255,7 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
 		var wakeErr error
 		woken := 0
-		f.store.UpdateEventTriggerStatusFromFunc = func(context.Context, string, string, string, json.RawMessage, *time.Time, string) error {
+		f.store.UpdateEventTriggerStatusFromScopedFunc = func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
 			if wakeErr != nil {
 				return wakeErr
 			}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -205,10 +206,17 @@ func (q *Queries) UpdateEventTriggerStatus(
 		return fmt.Errorf("update event trigger status: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("event trigger not found: %s", id)
+		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
 	}
 
 	return nil
+}
+
+// eventTriggerInScope is the SQL condition that an event trigger belongs to the live project bound
+// to parameter project and, when the next parameter is not empty, to that environment.
+func eventTriggerInScope(project int) string {
+	p, env := "$"+strconv.Itoa(project), "$"+strconv.Itoa(project+1)+"::text"
+	return "project_id = " + p + " AND (" + env + " = '' OR environment_id = NULLIF(" + env + ", '')::uuid) AND " + liveProject(p)
 }
 
 // UpdateEventTriggerStatusFrom updates an event trigger only when its current
@@ -226,6 +234,43 @@ func (q *Queries) UpdateEventTriggerStatusFrom(
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventTriggerStatusFrom")
 	defer span.End()
 
+	return q.moveEventTrigger(ctx, nil, id, from, status, responsePayload, receivedAt, errMsg)
+}
+
+// UpdateEventTriggerStatusFromScoped is UpdateEventTriggerStatusFrom for a trigger of the scope;
+// one outside it is ErrEventTriggerNotFound.
+func (q *Queries) UpdateEventTriggerStatusFromScoped(
+	ctx context.Context,
+	scope TenantScope,
+	id string,
+	from string,
+	status string,
+	responsePayload json.RawMessage,
+	receivedAt *time.Time,
+	errMsg string,
+) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventTriggerStatusFromScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update event trigger status: %w", err)
+	}
+	return q.moveEventTrigger(ctx, []any{projectID, environmentID}, id, from, status, responsePayload, receivedAt, errMsg)
+}
+
+// moveEventTrigger moves a trigger out of from. tenant is empty, or the project and environment the
+// trigger must belong to.
+func (q *Queries) moveEventTrigger(
+	ctx context.Context,
+	tenant []any,
+	id string,
+	from string,
+	status string,
+	responsePayload json.RawMessage,
+	receivedAt *time.Time,
+	errMsg string,
+) error {
 	query := `
 		UPDATE event_triggers
 		SET status = $1,
@@ -234,17 +279,21 @@ func (q *Queries) UpdateEventTriggerStatusFrom(
 		    error = $4
 		WHERE id = $5
 		  AND status = $6`
+	current := `SELECT status FROM event_triggers WHERE id = $1`
+	if len(tenant) > 0 {
+		query += " AND " + eventTriggerInScope(7)
+		current += " AND " + eventTriggerInScope(2)
+	}
 
-	tag, err := q.db.Exec(
-		ctx,
-		query,
+	args := append([]any{
 		status,
 		dbscan.NilIfEmptyRawMessage(responsePayload),
 		receivedAt,
 		dbscan.NilIfEmptyString(errMsg),
 		id,
 		from,
-	)
+	}, tenant...)
+	tag, err := q.db.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("update event trigger status from %s: %w", from, err)
 	}
@@ -253,9 +302,9 @@ func (q *Queries) UpdateEventTriggerStatusFrom(
 	}
 
 	var actual string
-	if err := q.db.QueryRow(ctx, `SELECT status FROM event_triggers WHERE id = $1`, id).Scan(&actual); err != nil {
+	if err := q.db.QueryRow(ctx, current, append([]any{id}, tenant...)...).Scan(&actual); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("event trigger not found: %s", id)
+			return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
 		}
 		return fmt.Errorf("read event trigger status after conflict: %w", err)
 	}
@@ -263,13 +312,21 @@ func (q *Queries) UpdateEventTriggerStatusFrom(
 }
 
 // SetEventTriggerSentBy records who resolved an event trigger (audit trail).
-func (q *Queries) SetEventTriggerSentBy(ctx context.Context, id, sentBy string) error {
+func (q *Queries) SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetEventTriggerSentBy")
 	defer span.End()
 
-	_, err := q.db.Exec(ctx, `UPDATE event_triggers SET sent_by = $1 WHERE id = $2`, sentBy, id)
+	projectID, environmentID, err := bindScope(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("set event trigger sent_by: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `UPDATE event_triggers SET sent_by = $1 WHERE id = $2 AND `+eventTriggerInScope(3),
+		sentBy, id, projectID, environmentID)
+	if err != nil {
+		return fmt.Errorf("set event trigger sent_by: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
 	}
 	return nil
 }
@@ -521,6 +578,27 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 	return triggers, nil
 }
 
+// CancelEventTriggersByWorkflowRunScoped is CancelEventTriggersByWorkflowRun for the triggers of
+// the scope.
+func (q *Queries) CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope TenantScope, workflowRunID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByWorkflowRunScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		UPDATE event_triggers
+		SET status = 'canceled', error = 'workflow canceled'
+		WHERE workflow_run_id = $1
+		  AND status = 'waiting' AND `+eventTriggerInScope(2), workflowRunID, projectID, environmentID)
+	if err != nil {
+		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // CancelEventTriggersByWorkflowRun cancels all waiting event triggers for a given workflow run.
 func (q *Queries) CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByWorkflowRun")
@@ -569,7 +647,7 @@ func (q *Queries) UpdateEventTriggerNotifyStatus(ctx context.Context, id string,
 		return fmt.Errorf("update event trigger notify status: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("event trigger not found: %s", id)
+		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
 	}
 	return nil
 }
@@ -612,14 +690,20 @@ func (q *Queries) DeleteEventTriggersFinishedBefore(ctx context.Context, before 
 	return tag.RowsAffected(), nil
 }
 
-func (q *Queries) CountEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time) (int64, error) {
+func (q *Queries) CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountEventTriggersFinishedBeforeForProject")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("count old project event triggers: %w", err)
+	}
 
 	query := `
 		SELECT COUNT(*) FROM event_triggers
 		WHERE project_id = $1
 		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+		  AND ` + liveProject("$1") + `
 		  AND status IN ('received', 'timed_out', 'canceled')
 		  AND COALESCE(received_at, expires_at) < $3`
 
@@ -630,9 +714,14 @@ func (q *Queries) CountEventTriggersFinishedBeforeForProject(ctx context.Context
 	return count, nil
 }
 
-func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time, limit int) (int64, error) {
+func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEventTriggersFinishedBeforeForProject")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("delete old project event triggers: %w", err)
+	}
 
 	query := `
 		DELETE FROM event_triggers
@@ -640,6 +729,7 @@ func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Contex
 			SELECT id FROM event_triggers
 			WHERE project_id = $1
 			  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+			  AND ` + liveProject("$1") + `
 			  AND status IN ('received', 'timed_out', 'canceled')
 			  AND COALESCE(received_at, expires_at) < $3
 			LIMIT $4
@@ -734,7 +824,7 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 // re-queues the associated job run (waiting → queued) with checkpoint data.
 // This prevents a crash between the two steps from leaving the system
 // inconsistent. Only applicable to job_run source type triggers.
-func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
+func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndRequeueRun")
 	defer span.End()
 
@@ -747,14 +837,25 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, triggerID strin
 		return fmt.Errorf("receive event and requeue run requires transaction support: %w", ErrTransactionUnsupported)
 	}
 
+	// The run is held to the trigger's project: the trigger carries the caller's
+	// environment, and the run it resumes is the one it names.
+	project, err := NewProjectScope(scope.ProjectID())
+	if err != nil {
+		return fmt.Errorf("receive event: %w", err)
+	}
+	within, err := bindRunTenant(ctx, project)
+	if err != nil {
+		return fmt.Errorf("receive event: %w", err)
+	}
+
 	return q.withTx(ctx, func(txQ *Queries) error {
 		if _, _, err := txQ.lockRun(ctx, jobRunID); err != nil {
 			return err
 		}
-		if err := txQ.UpdateEventTriggerStatusFrom(ctx, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
+		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)
 		}
-		return txQ.requeueWaitingRun(ctx, jobRunID, payload)
+		return txQ.requeueWaitingRun(ctx, jobRunID, payload, within)
 	})
 }
 
@@ -853,7 +954,7 @@ func (q *Queries) ResumeFromReceivedWait(ctx context.Context, triggerID, runID s
 		if err != nil {
 			return fmt.Errorf("read received wait: %w", err)
 		}
-		if err := txQ.requeueWaitingRun(ctx, runID, payload); err != nil {
+		if err := txQ.requeueWaitingRun(ctx, runID, payload, nil); err != nil {
 			return err
 		}
 		resumed = true
@@ -867,12 +968,15 @@ func (q *Queries) ResumeFromReceivedWait(ctx context.Context, triggerID, runID s
 
 // requeueWaitingRun is the one resume edge from waiting to queued, so it skips the move table and
 // keeps the compare-and-set. It runs inside the caller's transaction.
-func (q *Queries) requeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
-	moved, err := q.moveRun(ctx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil, nil)
+func (q *Queries) requeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage, within *runTenant) error {
+	moved, err := q.moveRun(ctx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil, within)
 	if err != nil {
 		return fmt.Errorf("requeue run: %w", err)
 	}
 	if !moved {
+		if err := q.requireRunInTenant(ctx, runID, within); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w: id %s from %s", ErrRunConflict, runID, domain.RunStateWaiting)
 	}
 	if len(payload) == 0 {
@@ -933,7 +1037,7 @@ func (q *Queries) ReceiveSpawnWait(ctx context.Context, parentRunID, childRunID 
 // within a single transaction. Returns the list of trigger IDs that were
 // successfully updated. If the underlying DBTX doesn't support transactions,
 // falls back to sequential updates.
-func (q *Queries) BatchReceiveEventTriggers(ctx context.Context, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
+func (q *Queries) BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BatchReceiveEventTriggers")
 	defer span.End()
 
@@ -944,14 +1048,14 @@ func (q *Queries) BatchReceiveEventTriggers(ctx context.Context, triggerIDs []st
 	do := func(txQ *Queries) ([]string, error) {
 		var resolved []string
 		for _, id := range triggerIDs {
-			if err := txQ.UpdateEventTriggerStatusFrom(ctx, id, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
+			if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, id, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 				if errors.Is(err, ErrEventTriggerConflict) {
 					continue
 				}
 				return resolved, fmt.Errorf("update trigger %s: %w", id, err)
 			}
 			if sentBy != "" {
-				_ = txQ.SetEventTriggerSentBy(ctx, id, sentBy) // non-fatal
+				_ = txQ.SetEventTriggerSentBy(ctx, scope, id, sentBy) // non-fatal
 			}
 			resolved = append(resolved, id)
 		}

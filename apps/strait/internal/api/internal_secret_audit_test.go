@@ -250,7 +250,7 @@ func TestSendEvent_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		UpdateEventTriggerStatusFunc: func(_ context.Context, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		SetEventTriggerSentByFunc: func(_ context.Context, _, _ string) error { return nil },
+		SetEventTriggerSentByFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error { return nil },
 		AppendAuditEventsFunc:     perAuditEvent(cap.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

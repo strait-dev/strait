@@ -130,7 +130,7 @@ func TestWorkflow_CancelRunningWorkflow(t *testing.T) {
 			jobsCanceled = true
 			return 2, nil
 		},
-		CancelEventTriggersByWorkflowRunFunc: func(_ context.Context, _ string) (int64, error) {
+		CancelEventTriggersByWorkflowRunScopedFunc: func(_ context.Context, _ store.TenantScope, _ string) (int64, error) {
 			return 0, nil
 		},
 	}

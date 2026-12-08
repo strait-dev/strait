@@ -449,7 +449,7 @@ func TestReceiveEventAndRequeueRun_NoTxSupport(t *testing.T) {
 	// mockDBTX does not implement TxBeginner, so the fallback path triggers.
 	db := &mockDBTX{}
 	q := New(db)
-	err := q.ReceiveEventAndRequeueRun(context.Background(), "trigger-1", nil, time.Now(), "run-1")
+	err := q.ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", nil, time.Now(), "run-1")
 	require.Error(t,
 		err)
 

@@ -21,7 +21,7 @@ var unscopedReads = map[string][]string{
 	// show where the id came from.
 	"takes the project or organization id as a string and binds it": {
 		"CountActiveEventTriggersByProject", "CountCronJobsByOrg", "CountEnvironmentsByOrg",
-		"CountEnvironmentsByProject", "CountEventTriggersFinishedBeforeForProject",
+		"CountEnvironmentsByProject",
 		"CountExecutingRunsByOrg", "CountLogDrainsByOrg", "CountNotificationChannelsByProject",
 		"CountProjectActiveRuns", "CountProjectQueuedRuns", "CountWebhookSubscriptionsByOrg",
 		"CountWebhookSubscriptionsByProject", "GetApprovalStats", "GetAuditEvent",

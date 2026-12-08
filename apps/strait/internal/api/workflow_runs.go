@@ -177,7 +177,11 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 	}
 
 	// Cancel any pending event triggers for this workflow (non-fatal).
-	if _, triggerErr := s.store.CancelEventTriggersByWorkflowRun(ctx, run.ID); triggerErr != nil {
+	triggerScope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, triggerErr := s.store.CancelEventTriggersByWorkflowRunScoped(ctx, triggerScope, run.ID); triggerErr != nil {
 		slog.Warn("failed to cancel event triggers for workflow (non-fatal)", "workflow_run_id", run.ID, "error", triggerErr)
 	}
 

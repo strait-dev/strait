@@ -232,7 +232,7 @@ func TestHandleSendEvent_SameProject_Succeeds(t *testing.T) {
 		UpdateEventTriggerStatusFunc: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		SetEventTriggerSentByFunc: func(_ context.Context, _, _ string) error {
+		SetEventTriggerSentByFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 	}

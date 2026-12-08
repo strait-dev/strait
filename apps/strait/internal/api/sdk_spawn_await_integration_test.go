@@ -261,7 +261,7 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		trigger, err := f.q.GetEventTriggerByEventKeyForProject(ctx, first, f.job.ProjectID)
 		require.NoError(t, err)
 
-		require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
+		require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(f.job.ProjectID), trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
 
 		assert.Equal(t, []string{domain.EventTriggerStatusReceived, domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
 	})
@@ -299,7 +299,7 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		require.NoError(t, err)
 
 		reapOnce(resumeAfterList{Queries: f.q, resume: func() {
-			require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, other.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
+			require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(f.job.ProjectID), other.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
 		}})
 
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
