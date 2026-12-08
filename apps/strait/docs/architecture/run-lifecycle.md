@@ -491,7 +491,10 @@ at once and deletes the row (`OnCompleteTrigger.finish`). A process that dies in
 row, and `scheduler.ChainRelay` starts the chain of every row older than its grace through
 `ChainingCallback.ChainRun`, under the leader lock of the `chain_relay` loop. The key
 `chain:<run_id>` makes a second start of the same end start nothing, so the inline start and the
-relay cannot both create a run. A start the engine refuses for good (a limit, a missing target, a
+relay cannot both create a run: a chained job claims the key in the transaction that inserts the
+run, and a chained workflow run is refused by a unique index on its source run
+(`idx_workflow_runs_chain_source`) when a start that stalled past the relay's grace meets the
+relay's start. A start the engine refuses for good (a limit, a missing target, a
 project that does not accept runs) deletes the row without a chained run. Any other failure retries
 with a backoff and, after ten attempts, leaves the row with `failed_at` set. Retention and the
 project purge delete the rows with the run. Model: `specs/job-chain`.

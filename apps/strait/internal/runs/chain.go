@@ -148,7 +148,9 @@ func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {
 
 // TriggerWorkflow starts a chained workflow once per run that finished, which
 // extraTags names under domain.ChainTagSourceRun. A repeat starts nothing and returns a
-// workflow run with only its ids set.
+// workflow run with only its ids set. The key claim commits before the engine creates the run, and
+// the next start takes over a claim that names no run, so two starts can both reach the engine; the
+// unique index on the source run lets only one of them create the run.
 func (c *Chain) TriggerWorkflow(
 	ctx context.Context,
 	workflowID, projectID string,
@@ -188,6 +190,11 @@ func (c *Chain) TriggerWorkflow(
 	}
 
 	run, err := c.workflows.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+	if errors.Is(err, domain.ErrChainAlreadyStarted) {
+		// Another start of the same end took over this claim and created the run first, so the
+		// database refused this one. The chain has started; the claim is no longer this start's.
+		return &domain.WorkflowRun{WorkflowID: workflowID, ProjectID: projectID}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("chain workflow: %w", err)
 	}

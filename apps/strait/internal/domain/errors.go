@@ -22,6 +22,11 @@ var (
 	// time already exists (idx_workflow_runs_cron_fire_key).
 	ErrCronFireAlreadyRun = errors.New("schedule fire already has a workflow run")
 
+	// ErrChainAlreadyStarted is returned when a workflow run for the end of a job run already
+	// exists (idx_workflow_runs_chain_source), so a second start of the same chain has nothing
+	// to create.
+	ErrChainAlreadyStarted = errors.New("chain already has a workflow run")
+
 	// ErrWorkflowRunLimit is returned when a workflow already has as many running
 	// runs as max_concurrent_runs, or skip_if_running for a scheduled run, allows.
 	ErrWorkflowRunLimit = errors.New("workflow run limit")

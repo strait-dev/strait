@@ -52,7 +52,11 @@ A caller must know:
   claim that names no run, and the next start of the same end takes it over. The chain relay
   (`scheduler.ChainRelay`) is that next start: the move that ends a run writes a `run_chains` row,
   and the row stays until a start finishes it. Keep the key `chain:<run_id>`: it is what lets the
-  inline start and the relay both try without creating two runs.
+  inline start and the relay both try without creating two runs. The takeover also lets a start
+  that stalls past the relay's grace meet the relay's start, so two starts can both reach the
+  engine; `idx_workflow_runs_chain_source` lets only one create the run, and the other returns as
+  a repeat (`domain.ErrChainAlreadyStarted`). A chained job needs no such index: its key and its
+  run are written in one transaction.
 
 ## Hides
 

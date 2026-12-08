@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -482,5 +484,66 @@ func TestJobChainRelay(t *testing.T) {
 		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
 		require.Eventually(t, func() bool { return len(env.chainedRuns(t, run.ID)) == 1 && env.records(t, run.ID) == 0 },
 			10*time.Second, 50*time.Millisecond, "the executor chains the run and deletes its record")
+	})
+}
+
+// stalledWorkflows holds the first start it is given until release is closed, as an engine that is
+// slow to create a run does, and lets every later start through.
+type stalledWorkflows struct {
+	inner   *workflow.WorkflowEngine
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *stalledWorkflows) TriggerWorkflow(
+	ctx context.Context,
+	workflowID, projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+) (*domain.WorkflowRun, error) {
+	s.once.Do(func() {
+		close(s.entered)
+		<-s.release
+	})
+	return s.inner.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+}
+
+// TestJobChainWorkflowStall holds RUNS-236 for a chained workflow whose inline start is slower than
+// the relay's grace: the relay starts the chain while the inline start still holds its claim, and
+// the workflow still gets one run.
+func TestJobChainWorkflowStall(t *testing.T) {
+	env := newChainingEnv(t)
+	ctx := context.Background()
+
+	t.Run("RUNS-236 a stalled inline start and the relay start one workflow run", func(t *testing.T) {
+		target := env.job(t, "stall-target", "/ok", nil)
+		wf := env.workflow(t, "stall-workflow", target)
+		source := env.job(t, "stall-source", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = wf.Slug })
+		run := env.runningRun(t, source)
+		env.end(t, run, domain.RunStateCompleted)
+		stored, err := env.queries.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+
+		stalled := &stalledWorkflows{inner: env.deps.workflowEngine, entered: make(chan struct{}), release: make(chan struct{})}
+		chain := &chainStarter{Chain: runs.NewChain(env.queries, env.queue, stalled, runs.ChainConfig{})}
+		inline := worker.NewOnCompleteTrigger(env.queries, chain, env.queries, chain, slog.Default()).WithLedger(env.queries)
+		inlineDone := make(chan error, 1)
+		go func() { inlineDone <- inline.TriggerOnComplete(ctx, stored, source, stored.Result) }()
+		<-stalled.entered
+
+		env.makeDue(t, run.ID)
+		require.NoError(t, env.relay().RunOnce(ctx))
+		require.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID),
+			"the relay started the chain while the inline start was stalled")
+
+		close(stalled.release)
+		require.NoError(t, <-inlineDone)
+
+		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID),
+			"the stalled start created a second workflow run")
+		assert.Zero(t, env.records(t, run.ID))
 	})
 }

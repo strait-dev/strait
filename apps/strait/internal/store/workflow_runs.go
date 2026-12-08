@@ -22,6 +22,10 @@ import (
 // cronFireRunIndex is the unique index on the fire key of cron workflow runs.
 const cronFireRunIndex = "idx_workflow_runs_cron_fire_key"
 
+// chainSourceRunIndex is the unique index on the source run of the workflow runs that a job chain
+// starts.
+const chainSourceRunIndex = "idx_workflow_runs_chain_source"
+
 func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRun")
@@ -112,6 +116,9 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == cronFireRunIndex {
 			return fmt.Errorf("create workflow run: %w", domain.ErrCronFireAlreadyRun)
+		}
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == chainSourceRunIndex {
+			return fmt.Errorf("create workflow run: %w", domain.ErrChainAlreadyStarted)
 		}
 		return fmt.Errorf("create workflow run snapshot_id=%q: %w", run.WorkflowSnapshotID, err)
 	}
