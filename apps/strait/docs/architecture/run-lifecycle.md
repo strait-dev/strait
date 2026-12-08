@@ -157,7 +157,7 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 | `running` to `completed` | The executor, or the SDK `complete` call. |
 | `running` to `queued` | A retry, a restart, no worker free, a closed endpoint gate, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
-| `waiting` to `queued` | The event arriving, the last child run it awaits reporting its end through the SDK, or a snoozed run reaching its wake time. |
+| `waiting` to `queued` | The event arriving, the last child run it awaits reporting its end through the SDK, a snoozed run reaching its wake time, or, for a run that never started, the job dependencies it is held on finishing. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. A budget hold ends as [below](#cost-budgets). |
