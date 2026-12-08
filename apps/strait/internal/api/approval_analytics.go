@@ -33,7 +33,11 @@ func (s *Server) handleGetApprovalStats(ctx context.Context, input *ApprovalStat
 		return nil, huma.Error400BadRequest("time range must not exceed 90 days")
 	}
 
-	stats, sErr := s.analytics().GetApprovalStats(ctx, projectID, from, to)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	stats, sErr := s.analytics().GetApprovalStatsScoped(ctx, scope, from, to)
 	if sErr != nil {
 		return nil, huma.Error500InternalServerError("failed to get approval stats")
 	}

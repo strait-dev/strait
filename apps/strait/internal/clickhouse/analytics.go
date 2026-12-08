@@ -1383,3 +1383,36 @@ func (s *AnalyticsStore) GetCostByTrigger(ctx context.Context, projectID string,
 	}
 	return result, nil
 }
+
+// The scoped forms of the reads Postgres also serves. ClickHouse holds no row level security, so
+// the scope is what names the one project whose rows a query may read.
+
+// GetPerformanceAnalyticsScoped is GetPerformanceAnalytics for the project of the scope.
+func (s *AnalyticsStore) GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, periodHours int) (*store.PerformanceAnalytics, error) {
+	return s.GetPerformanceAnalytics(ctx, scope.ProjectID(), periodHours)
+}
+
+// GetCostAnalyticsScoped is GetCostAnalytics for the project of the scope.
+func (s *AnalyticsStore) GetCostAnalyticsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.CostAnalytics, error) {
+	return s.GetCostAnalytics(ctx, scope.ProjectID(), from, to)
+}
+
+// GetCostTrendsScoped is GetCostTrends for the project of the scope.
+func (s *AnalyticsStore) GetCostTrendsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) ([]store.CostTrendPoint, error) {
+	return s.GetCostTrends(ctx, scope.ProjectID(), from, to)
+}
+
+// GetTopCostsScoped is GetTopCosts for the project of the scope.
+func (s *AnalyticsStore) GetTopCostsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, limit int) ([]store.TopCostItem, error) {
+	return s.GetTopCosts(ctx, scope.ProjectID(), from, to, limit)
+}
+
+// GetCostOutliersScoped is GetCostOutliers for the project of the scope.
+func (s *AnalyticsStore) GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error) {
+	return s.GetCostOutliers(ctx, scope.ProjectID(), from, to, threshold)
+}
+
+// GetApprovalStatsScoped is GetApprovalStats for the project of the scope.
+func (s *AnalyticsStore) GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error) {
+	return s.GetApprovalStats(ctx, scope.ProjectID(), from, to)
+}

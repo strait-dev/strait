@@ -365,7 +365,7 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "COUNT(*) AS total_requested")
-				require.Equal(t, []any{"project-1", from, to}, args)
+				require.Equal(t, []any{unitScopeProjectID, from, to}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*int)) = 10
 					*(dest[1].(*int)) = 7
@@ -377,7 +377,7 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).GetApprovalStats(context.Background(), "project-1", from, to)
+		got, err := New(db).GetApprovalStatsScoped(context.Background(), scopedProject(unitScopeProjectID), from, to)
 		require.NoError(t, err)
 		require.Equal(t, &ApprovalStats{
 			TotalRequested:      10,
@@ -398,7 +398,7 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).GetApprovalStats(context.Background(), "project-1", time.Now(), time.Now())
+		_, err := New(db).GetApprovalStatsScoped(context.Background(), scopedProject(unitScopeProjectID), time.Now(), time.Now())
 		require.ErrorContains(t, err, "get approval stats")
 		require.ErrorIs(t, err, scanErr)
 	})

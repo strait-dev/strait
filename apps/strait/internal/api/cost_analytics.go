@@ -32,7 +32,11 @@ func (s *Server) handleGetCostAnalytics(ctx context.Context, input *CostTimeRang
 
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 
-	analytics, aErr := s.analytics().GetCostAnalytics(ctx, projectID, from, to)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	analytics, aErr := s.analytics().GetCostAnalyticsScoped(ctx, scope, from, to)
 	if aErr != nil {
 		return nil, huma.Error500InternalServerError("failed to get cost analytics")
 	}
@@ -56,7 +60,11 @@ func (s *Server) handleGetCostTrends(ctx context.Context, input *CostTrendsInput
 	}
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 
-	trends, tErr := s.analytics().GetCostTrends(ctx, projectID, from, to)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	trends, tErr := s.analytics().GetCostTrendsScoped(ctx, scope, from, to)
 	if tErr != nil {
 		return nil, huma.Error500InternalServerError("failed to get cost trends")
 	}
@@ -88,7 +96,11 @@ func (s *Server) handleGetTopCosts(ctx context.Context, input *TopCostsInput) (*
 	}
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 
-	items, iErr := s.analytics().GetTopCosts(ctx, projectID, from, to, limit)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	items, iErr := s.analytics().GetTopCostsScoped(ctx, scope, from, to, limit)
 	if iErr != nil {
 		return nil, huma.Error500InternalServerError("failed to get top costs")
 	}

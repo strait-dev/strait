@@ -222,7 +222,7 @@ func TestGetApprovalStats(t *testing.T) {
 
 	from := now.Add(-1 * time.Hour)
 	to := now.Add(1 * time.Hour)
-	stats, err := q.GetApprovalStats(ctx, projectID, from, to)
+	stats, err := q.GetApprovalStatsScoped(ctx, scopedProject(projectID), from, to)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, stats.
 		TotalRequested,
@@ -232,7 +232,7 @@ func TestGetApprovalStats(t *testing.T) {
 	)
 
 	// Empty range.
-	emptyStats, err := q.GetApprovalStats(ctx, projectID, now.Add(-2*time.Hour), now.Add(-1*time.Hour))
+	emptyStats, err := q.GetApprovalStatsScoped(ctx, scopedProject(projectID), now.Add(-2*time.Hour), now.Add(-1*time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, emptyStats.
 		TotalRequested,

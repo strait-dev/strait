@@ -966,7 +966,7 @@ func TestGetCostOutliers_EmptyResult(t *testing.T) {
 	from := time.Now().UTC().Add(-24 * time.Hour)
 	to := time.Now().UTC()
 
-	outliers, err := q.GetCostOutliers(ctx, testutil.ID("nonexistent-project"), from, to, 2.0)
+	outliers, err := q.GetCostOutliersScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), from, to, 2.0)
 	require.NoError(t, err)
 	require.Len(t, outliers,
 

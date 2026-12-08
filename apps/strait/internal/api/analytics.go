@@ -60,7 +60,11 @@ func (s *Server) handleGetPerformanceAnalytics(ctx context.Context, input *Perfo
 	if asErr != nil {
 		return nil, asErr
 	}
-	analytics, err := as.GetPerformanceAnalytics(ctx, projectID, periodHours)
+	scope, scopeErr := requestProjectScope(projectID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	analytics, err := as.GetPerformanceAnalyticsScoped(ctx, scope, periodHours)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get analytics")
 	}

@@ -52,12 +52,24 @@ func isShortPeriod(from, to time.Time) bool {
 }
 
 // GetCostAnalytics returns aggregated cost data for a project over a time range.
-func (q *Queries) GetCostAnalytics(ctx context.Context, projectID string, from, to time.Time) (*CostAnalytics, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostAnalytics")
+// GetCostAnalyticsScoped reports the cost of the project's runs. A soft-deleted project reports none.
+func (q *Queries) GetCostAnalyticsScoped(ctx context.Context, scope ProjectScope, from, to time.Time) (*CostAnalytics, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostAnalyticsScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get cost analytics: %w", err)
+	}
 	result := &CostAnalytics{
 		ByJob: make([]CostByJob, 0),
+	}
+	live, err := q.getProjectIsLive(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("get cost analytics: %w", err)
+	}
+	if !live {
+		return result, nil
 	}
 
 	if isShortPeriod(from, to) {
@@ -211,9 +223,23 @@ func (q *Queries) GetReportedCostByPeriod(ctx context.Context, scope ProjectScop
 // GetCostTrends returns a time-series of cost data points.
 // Short periods (<=24h) group by hour from live data; longer periods aggregate
 // cost_stats_hourly by day.
-func (q *Queries) GetCostTrends(ctx context.Context, projectID string, from, to time.Time) ([]CostTrendPoint, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostTrends")
+// GetCostTrendsScoped reports the cost of the project's runs by period. A soft-deleted project
+// reports none.
+func (q *Queries) GetCostTrendsScoped(ctx context.Context, scope ProjectScope, from, to time.Time) ([]CostTrendPoint, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostTrendsScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get cost trends: %w", err)
+	}
+	live, err := q.getProjectIsLive(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("get cost trends: %w", err)
+	}
+	if !live {
+		return []CostTrendPoint{}, nil
+	}
 
 	if isShortPeriod(from, to) {
 		return q.getCostTrendsLive(ctx, projectID, from, to)
@@ -289,10 +315,13 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 
 // GetTopCosts returns top-cost entities. The cost events do not carry
 // per-job cost attribution, so this returns an empty list until that is wired.
-func (q *Queries) GetTopCosts(ctx context.Context, projectID string, from, to time.Time, limit int) ([]TopCostItem, error) {
-	_, span := otel.Tracer("strait").Start(ctx, "store.GetTopCosts")
+func (q *Queries) GetTopCostsScoped(ctx context.Context, scope ProjectScope, from, to time.Time, limit int) ([]TopCostItem, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTopCostsScoped")
 	defer span.End()
 
+	if _, _, err := bindScope(ctx, scope); err != nil {
+		return nil, fmt.Errorf("get top costs: %w", err)
+	}
 	return []TopCostItem{}, nil
 }
 
@@ -344,9 +373,12 @@ type CostOutlier struct {
 
 // GetCostOutliers finds runs whose total cost exceeds the per-job average by
 // more than threshold standard deviations within the given time range.
-func (q *Queries) GetCostOutliers(ctx context.Context, projectID string, from, to time.Time, threshold float64) ([]CostOutlier, error) {
-	_, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliers")
+func (q *Queries) GetCostOutliersScoped(ctx context.Context, scope ProjectScope, from, to time.Time, threshold float64) ([]CostOutlier, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliersScoped")
 	defer span.End()
 
+	if _, _, err := bindScope(ctx, scope); err != nil {
+		return nil, fmt.Errorf("get cost outliers: %w", err)
+	}
 	return []CostOutlier{}, nil
 }
