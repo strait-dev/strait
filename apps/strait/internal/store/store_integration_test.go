@@ -1151,7 +1151,7 @@ func TestListRunsByProject(t *testing.T) {
 	))
 
 	status := domain.RunStateQueued
-	filtered, err := q.ListRunsByProject(ctx, projectID, &status, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+	filtered, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), &status, nil, nil, nil, nil, nil, nil, nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -1166,7 +1166,7 @@ func TestListRunsByProject(t *testing.T) {
 
 	}
 
-	firstPage, err := q.ListRunsByProject(ctx, projectID, nil, nil, nil, nil, nil, nil, nil, nil, 2, nil)
+	firstPage, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), nil, nil, nil, nil, nil, nil, nil, nil, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, firstPage,
 
@@ -1175,7 +1175,7 @@ func TestListRunsByProject(t *testing.T) {
 	assertTimesDesc(t, extractRunCreatedAt(firstPage))
 
 	cursor := firstPage[len(firstPage)-1].CreatedAt
-	secondPage, err := q.ListRunsByProject(ctx, projectID, nil, nil, nil, nil, nil, nil, nil, nil, 2, &domain.PageCursor{CreatedAt: cursor})
+	secondPage, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), nil, nil, nil, nil, nil, nil, nil, nil, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, secondPage,
 
@@ -1216,7 +1216,7 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 
 	key := "env"
 	value := "prod"
-	filtered, err := q.ListRunsByProject(ctx, projectID, nil, &key, &value, nil, nil, nil, nil, nil, 20, nil)
+	filtered, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), nil, &key, &value, nil, nil, nil, nil, nil, 20, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -1225,7 +1225,7 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 		ID, filtered[0].ID,
 	)
 
-	keyOnly, err := q.ListRunsByProject(ctx, projectID, nil, &key, nil, nil, nil, nil, nil, nil, 20, nil)
+	keyOnly, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), nil, &key, nil, nil, nil, nil, nil, nil, 20, nil)
 	require.NoError(t, err)
 	require.Len(t, keyOnly,
 
@@ -1298,7 +1298,7 @@ func TestUpdateRunStatusMergesMetadata(t *testing.T) {
 
 	key := "snooze_count"
 	value := "1"
-	listed, err := q.ListRunsByProject(ctx, run.ProjectID, nil, &key, &value, nil, nil, nil, nil, nil, 10, nil)
+	listed, err := q.ListRunsByProjectScoped(ctx, scopedProject(run.ProjectID), nil, &key, &value, nil, nil, nil, nil, nil, 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(listed) != 1 ||
 		listed[0].ID !=
@@ -1979,13 +1979,13 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	metadataKey := "sdk"
 	metadataValue := "active-v2"
-	listed, err := q.ListRunsByProject(ctx, activeRun.ProjectID, nil, &metadataKey, &metadataValue, nil, nil, nil, nil, nil, 10, nil)
+	listed, err := q.ListRunsByProjectScoped(ctx, scopedProject(activeRun.ProjectID), nil, &metadataKey, &metadataValue, nil, nil, nil, nil, nil, 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(listed) != 1 ||
 		listed[0].ID !=
 			activeRun.ID)
 
-	filtered, err := q.ListRunsByProjectFiltered(ctx, activeRun.ProjectID, nil, nil, "", "", nil, &metadataKey, &metadataValue, nil, nil, nil, nil, nil, 10, nil)
+	filtered, err := q.ListRunsByProjectFilteredScoped(ctx, scopedProject(activeRun.ProjectID), nil, nil, "", "", &metadataKey, &metadataValue, nil, nil, nil, nil, nil, 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(filtered) !=
 		1 || filtered[0].ID !=
@@ -8382,7 +8382,7 @@ func TestListRunsByProjectFilteredByTag(t *testing.T) {
 	require.NoError(t, pq.Enqueue(ctx,
 		run2))
 
-	runs, err := q.ListRunsByProjectFiltered(ctx, projectID, nil, nil, "team", "infra", nil, nil, nil, nil, nil, nil, nil, nil, 100, nil)
+	runs, err := q.ListRunsByProjectFilteredScoped(ctx, scopedProject(projectID), nil, nil, "team", "infra", nil, nil, nil, nil, nil, nil, nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run.ID,

@@ -35,7 +35,7 @@ var unscopedReads = map[string][]string{
 		"ListDeploymentVersions", "ListEnabledNotificationChannels",
 		"ListEnabledNotificationChannelsByProjectIDs", "ListEventTriggersByKeyPrefix",
 		"ListEventTriggersByProject", "ListProjectMembers", "ListProjectRoles", "ListQuarantinedOutbox",
-		"ListResourcePolicies", "ListRunsByProject", "ListRunsByProjectFiltered", "ListTagPolicies",
+		"ListResourcePolicies", "ListTagPolicies",
 		"ListWebhookSubscriptions", "ListWorkerTasksByWorker", "ListWorkflowSnapshotsByWorkflow",
 	},
 	// A request that has a project reads these through their scoped forms.
