@@ -486,3 +486,23 @@ func (mock *APIStoreMock) ListNotificationDeliveriesScoped(ctx context.Context, 
 func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	return mock.ListRunsByProject(ctx, scope.ProjectID(), status, metadataKey, metadataValue, triggeredBy, batchID, payloadContains, executionMode, failureReason, limit, cursor)
 }
+
+func (mock *APIStoreMock) ListEventTriggersByProjectScoped(ctx context.Context, scope store.TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+	return mock.ListEventTriggersByProject(ctx, scope.ProjectID(), tenantEnvironmentID(scope), status, workflowRunID, sourceType, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope store.ProjectScope, prefix string) ([]domain.EventTrigger, error) {
+	return mock.ListEventTriggersByKeyPrefix(ctx, prefix, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetEventTriggerStatsScoped(ctx context.Context, scope store.TenantScope) (*store.EventTriggerStats, error) {
+	return mock.GetEventTriggerStats(ctx, scope.ProjectID(), tenantEnvironmentID(scope))
+}
+
+// tenantEnvironmentID is the environment of a scope, or "" for a project-wide scope.
+func tenantEnvironmentID(scope store.TenantScope) string {
+	if env, ok := scope.(store.Scope); ok {
+		return env.EnvironmentID()
+	}
+	return ""
+}

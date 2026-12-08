@@ -9875,19 +9875,19 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-job-waiting-"+newID(), now.Add(-10*time.Second), nil, nil)
 	mustCreateJobRunEventTrigger(t, ctx, q, otherProjectID, runOther.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-other-"+newID(), now.Add(-5*time.Second), nil, nil)
 
-	waiting, err := q.ListEventTriggersByProject(ctx, projectID, "", domain.EventTriggerStatusWaiting, "", "", 20, nil)
+	waiting, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), domain.EventTriggerStatusWaiting, "", "", 20, nil)
 	require.NoError(t, err)
 	require.Len(t, waiting,
 
 		2)
 
-	byWorkflowRun, err := q.ListEventTriggersByProject(ctx, projectID, "", "", wfRun.ID, "", 20, nil)
+	byWorkflowRun, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", wfRun.ID, "", 20, nil)
 	require.NoError(t, err)
 	require.Len(t, byWorkflowRun,
 
 		2)
 
-	bySourceType, err := q.ListEventTriggersByProject(ctx, projectID, "", "", "", "job_run", 20, nil)
+	bySourceType, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", "", "job_run", 20, nil)
 	require.NoError(t, err)
 	require.Len(t, bySourceType,
 
@@ -9936,11 +9936,11 @@ func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
 		staging),
 	)
 
-	all, err := q.ListEventTriggersByProject(ctx, projectID, "", domain.EventTriggerStatusWaiting, "", "", 10, nil)
+	all, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), domain.EventTriggerStatusWaiting, "", "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 
-	filtered, err := q.ListEventTriggersByProject(ctx, projectID, testutil.ID("env-prod"), domain.EventTriggerStatusWaiting, "", "", 10, nil)
+	filtered, err := q.ListEventTriggersByProjectScoped(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")), domain.EventTriggerStatusWaiting, "", "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -10004,7 +10004,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 
 	}
 
-	all, err := q.GetEventTriggerStats(ctx, projectID, "")
+	all, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.False(t, all.TotalCount !=
 		3 || all.
@@ -10013,7 +10013,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		1,
 	)
 
-	prod, err := q.GetEventTriggerStats(ctx, projectID, testutil.ID("env-prod"))
+	prod, err := q.GetEventTriggerStatsScoped(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")))
 	require.NoError(t, err)
 	require.False(t, prod.TotalCount !=
 		2 || prod.
@@ -10041,31 +10041,18 @@ func TestListEventTriggersByKeyPrefix_ProjectScoping(t *testing.T) {
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, "other.prefix."+newID(), now.Add(-time.Second), nil, nil)
 	matchOtherProject := mustCreateJobRunEventTrigger(t, ctx, q, otherProjectID, runB.ID, domain.EventTriggerStatusWaiting, prefix+"two", now, nil, nil)
 
-	global, err := q.ListEventTriggersByKeyPrefix(ctx, prefix, "")
+	scoped, err := q.ListEventTriggersByKeyPrefixScoped(ctx, scopedProject(projectID), prefix)
 	require.NoError(t, err)
-	require.Len(t, global,
-		2,
-	)
+	require.Len(t, scoped, 1)
+	require.Equal(t, matchA.ID, scoped[0].ID)
 
-	scoped, err := q.ListEventTriggersByKeyPrefix(ctx, prefix, projectID)
+	otherScoped, err := q.ListEventTriggersByKeyPrefixScoped(ctx, scopedProject(otherProjectID), prefix)
 	require.NoError(t, err)
-	require.Len(t, scoped,
-		1,
-	)
-	require.Equal(t, matchA.
-		ID, scoped[0].ID)
-	require.False(t, global[0].ID !=
-		matchA.ID &&
-		global[1].ID != matchA.ID,
-	)
-	require.False(t, global[0].ID !=
-		matchOtherProject.
-			ID &&
-		global[1].ID !=
-			matchOtherProject.
-				ID,
-	)
+	require.Len(t, otherScoped, 1)
+	require.Equal(t, matchOtherProject.ID, otherScoped[0].ID)
 
+	_, err = q.ListEventTriggersByKeyPrefixScoped(ctx, store.ProjectScope{}, prefix)
+	require.ErrorIs(t, err, store.ErrMissingScope)
 }
 
 func TestListEventTriggersByProject_Cursor(t *testing.T) {
@@ -10080,7 +10067,7 @@ func TestListEventTriggersByProject_Cursor(t *testing.T) {
 	middle := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-middle-"+newID(), now.Add(-2*time.Minute), nil, nil)
 	old := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-old-"+newID(), now.Add(-3*time.Minute), nil, nil)
 
-	list, err := q.ListEventTriggersByProject(ctx, projectID, "", "", "", "", 10, new(domain.NewPageCursor(middle.RequestedAt, middle.ID)))
+	list, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", "", "", 10, new(domain.NewPageCursor(middle.RequestedAt, middle.ID)))
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.Equal(t, old.ID,

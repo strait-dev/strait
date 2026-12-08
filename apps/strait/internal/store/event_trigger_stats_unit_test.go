@@ -19,7 +19,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 		var calls int
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Equal(t, []any{"project-1", "env-prod"}, args)
+				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID}, args)
 				calls++
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "COUNT(*)") {
@@ -36,7 +36,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).GetEventTriggerStats(context.Background(), "project-1", "env-prod")
+		got, err := New(db).GetEventTriggerStatsScoped(context.Background(), scopedEnvironment())
 		require.NoError(t, err)
 		require.Equal(t, 2, calls)
 		require.Equal(t, &EventTriggerStats{
@@ -59,7 +59,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).GetEventTriggerStats(context.Background(), "project-1", "")
+		_, err := New(db).GetEventTriggerStatsScoped(context.Background(), scopedProject(unitScopeProjectID))
 		require.ErrorContains(t, err, "count event triggers")
 		require.ErrorIs(t, err, countErr)
 	})
@@ -86,7 +86,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).GetEventTriggerStats(context.Background(), "project-1", "")
+		_, err := New(db).GetEventTriggerStatsScoped(context.Background(), scopedProject(unitScopeProjectID))
 		require.ErrorContains(t, err, "avg wait duration")
 		require.ErrorIs(t, err, avgErr)
 	})

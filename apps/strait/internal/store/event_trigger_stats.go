@@ -17,11 +17,16 @@ type EventTriggerStats struct {
 	AvgWaitDuration float64 `json:"avg_wait_duration_secs"` // average seconds from requested_at to received_at
 }
 
-// GetEventTriggerStats returns aggregate statistics for a project's event triggers.
-// When environmentID is non-empty, only triggers in that environment are included.
-func (q *Queries) GetEventTriggerStats(ctx context.Context, projectID, environmentID string) (*EventTriggerStats, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerStats")
+// GetEventTriggerStatsScoped returns aggregate statistics for the event triggers of the project.
+// A scope of one environment counts only the triggers in that environment.
+func (q *Queries) GetEventTriggerStatsScoped(ctx context.Context, scope TenantScope) (*EventTriggerStats, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerStatsScoped")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get event trigger stats: %w", err)
+	}
 
 	var stats EventTriggerStats
 
@@ -33,10 +38,10 @@ func (q *Queries) GetEventTriggerStats(ctx context.Context, projectID, environme
 			COUNT(*) FILTER (WHERE status = 'timed_out') AS timed_out,
 			COUNT(*) FILTER (WHERE status = 'canceled') AS canceled
 			FROM event_triggers
-			WHERE project_id = $1
+			WHERE project_id = $1 AND ` + liveProject("$1") + `
 			  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)`
 
-	err := q.db.QueryRow(ctx, countQuery, projectID, environmentID).Scan(
+	err = q.db.QueryRow(ctx, countQuery, projectID, environmentID).Scan(
 		&stats.TotalCount,
 		&stats.WaitingCount,
 		&stats.ReceivedCount,
@@ -50,7 +55,7 @@ func (q *Queries) GetEventTriggerStats(ctx context.Context, projectID, environme
 	avgQuery := `
 		SELECT COALESCE(AVG(EXTRACT(EPOCH FROM (received_at - requested_at))), 0)
 		FROM event_triggers
-		WHERE project_id = $1
+		WHERE project_id = $1 AND ` + liveProject("$1") + `
 		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND status = 'received'
 		  AND received_at IS NOT NULL`

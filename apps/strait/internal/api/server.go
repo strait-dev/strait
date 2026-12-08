@@ -399,18 +399,19 @@ type EventTriggerStore interface {
 		receivedAt *time.Time,
 		errMsg string,
 	) error
-	ListEventTriggersByProject(
+	ListEventTriggersByProjectScoped(
 		ctx context.Context,
-		projectID, environmentID, status, workflowRunID, sourceType string,
+		scope store.TenantScope,
+		status, workflowRunID, sourceType string,
 		limit int,
 		cursor *domain.PageCursor,
 	) ([]domain.EventTrigger, error)
-	ListEventTriggersByKeyPrefix(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error)
+	ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope store.ProjectScope, prefix string) ([]domain.EventTrigger, error)
 	CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error)
 	ReceiveEventAndCompleteStep(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
 	ReceiveEventAndRequeueRun(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
 	SetEventTriggerSentBy(ctx context.Context, scope store.TenantScope, id, sentBy string) error
-	GetEventTriggerStats(ctx context.Context, projectID, environmentID string) (*store.EventTriggerStats, error)
+	GetEventTriggerStatsScoped(ctx context.Context, scope store.TenantScope) (*store.EventTriggerStats, error)
 	BatchReceiveEventTriggers(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
 	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time, limit int) (int64, error)
 	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time) (int64, error)

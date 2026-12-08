@@ -540,12 +540,12 @@ func TestEventTriggerListUnit(t *testing.T) {
 				require.Contains(t, sql, "source_type = $5")
 				require.Contains(t, sql, "requested_at < $6")
 				require.Contains(t, sql, "LIMIT $7")
-				require.Equal(t, []any{"project-1", "env-prod", "waiting", "workflow-run-1", "workflow_step", cursor, 25}, args)
+				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, "waiting", "workflow-run-1", "workflow_step", cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListEventTriggersByProject(context.Background(), "project-1", "env-prod", "waiting", "workflow-run-1", "workflow_step", 25, &domain.PageCursor{CreatedAt: cursor})
+		got, err := New(db).ListEventTriggersByProjectScoped(context.Background(), scopedEnvironment(), "waiting", "workflow-run-1", "workflow_step", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "env-prod", got[0].EnvironmentID)
@@ -582,47 +582,35 @@ func TestEventTriggerListUnit(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListEventTriggersByProject(context.Background(), "project-1", "", "", "", "", 10, nil)
+				_, err := New(db).ListEventTriggersByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), "", "", "", 10, nil)
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
 	})
 
-	t.Run("lists by escaped key prefix with and without project scope", func(t *testing.T) {
+	t.Run("lists by escaped key prefix inside the project", func(t *testing.T) {
 		t.Parallel()
 
 		now := time.Now().UTC()
-		tests := []struct {
-			name           string
-			projectID      string
-			wantArgs       []any
-			wantProjectSQL bool
-		}{
-			{name: "global", wantArgs: []any{`acme\\\%\_.%`}},
-			{name: "project", projectID: "project-1", wantArgs: []any{`acme\\\%\_.%`, "project-1"}, wantProjectSQL: true},
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				require.Contains(t, sql, "event_key LIKE $1")
+				require.Contains(t, sql, "project_id = $2")
+				require.Equal(t, []any{`acme\\\%\_.%`, unitScopeProjectID}, args)
+				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, false)}}, nil
+			},
 		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
 
-				db := &mockDBTX{
-					queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-						require.Contains(t, sql, "event_key LIKE $1")
-						if tc.wantProjectSQL {
-							require.Contains(t, sql, "project_id = $2")
-						} else {
-							require.NotContains(t, sql, "project_id = $2")
-						}
-						require.Equal(t, tc.wantArgs, args)
-						return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, false)}}, nil
-					},
-				}
+		got, err := New(db).ListEventTriggersByKeyPrefixScoped(context.Background(), scopedProject(unitScopeProjectID), `acme\%_.`)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+	})
 
-				got, err := New(db).ListEventTriggersByKeyPrefix(context.Background(), `acme\%_.`, tc.projectID)
-				require.NoError(t, err)
-				require.Len(t, got, 1)
-			})
-		}
+	t.Run("refuses a key prefix list without a project", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := New(&mockDBTX{}).ListEventTriggersByKeyPrefixScoped(context.Background(), ProjectScope{}, "event.")
+		require.ErrorIs(t, err, ErrMissingScope)
 	})
 
 	t.Run("lists by key prefix maps query scan and row errors", func(t *testing.T) {
@@ -656,7 +644,7 @@ func TestEventTriggerListUnit(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListEventTriggersByKeyPrefix(context.Background(), "event.", "")
+				_, err := New(db).ListEventTriggersByKeyPrefixScoped(context.Background(), scopedProject(unitScopeProjectID), "event.")
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
