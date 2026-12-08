@@ -1,50 +1,47 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
+import { clickUntilVisible } from "../../support/navigation";
+
+const ACTIVE_PROJECT = "Default project";
 
 test.describe("Project switching", () => {
-  test("project dropdown visible in sidebar", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    const projectDropdown = page
-      .getByText("Default project")
-      .or(
-        page
-          .locator("[class*='project-switcher'], [data-slot='select']")
-          .first()
-      );
-    if (await projectDropdown.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(projectDropdown).toBeVisible();
-    }
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
   });
 
-  test("project name shown in sidebar", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    const projectName = page.getByText(/default project/i);
-    if (await projectName.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(projectName).toBeVisible();
-    }
+  const switcher = (page: Page) =>
+    page.getByRole("button", { name: ACTIVE_PROJECT }).first();
+
+  test("the sidebar shows the active project in the switcher", async ({
+    page,
+  }) => {
+    await expect(switcher(page)).toBeVisible();
+    await expect(switcher(page)).toBeEnabled();
   });
 
-  test("clicking project dropdown shows options", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    const dropdown = page.getByText("Default project").first();
-    if (await dropdown.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await dropdown.click();
-      await page.waitForTimeout(500);
-      // Should show dropdown menu or popover
-      await expect(page.locator("body")).toBeVisible();
-    }
+  test("opening the switcher lists the active project as the checked one", async ({
+    page,
+  }) => {
+    const option = page.getByRole("menuitemcheckbox", {
+      name: ACTIVE_PROJECT,
+    });
+    await expect(switcher(page)).toBeEnabled();
+    await clickUntilVisible(switcher(page), option);
+
+    await expect(option).toBeChecked();
   });
 
-  test("sidebar shows workspace name", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    // Workspace name should be visible at bottom of sidebar
-    const workspace = page.getByText(/workspace/i);
-    if (
-      await workspace
-        .first()
-        .isVisible({ timeout: 5000 })
-        .catch(() => false)
-    ) {
-      await expect(workspace.first()).toBeVisible();
-    }
+  test("the switcher offers to create a project", async ({ page }) => {
+    const newProject = page.getByRole("menuitem", { name: "New project" });
+    await expect(switcher(page)).toBeEnabled();
+    await clickUntilVisible(switcher(page), newProject);
+
+    await newProject.click();
+
+    await expect(
+      page
+        .getByRole("dialog")
+        .getByRole("heading", { name: "Create new project" })
+    ).toBeVisible();
   });
 });
