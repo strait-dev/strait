@@ -85,6 +85,22 @@ export async function clickUntilVisible(trigger: Locator, effect: Locator) {
 /** Check a checkbox until it reports checked, for the same hydration reason. */
 export async function checkUntilChecked(checkbox: Locator) {
   await expect(async () => {
-    await checkbox.check({ timeout: 2000 });
+    await checkbox.click({ timeout: 2000 });
+    await expect(checkbox).toBeChecked({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+}
+
+/**
+ * Fill an input until the page reacts to it. Text typed before React attaches
+ * its handlers is lost, so the effect, not the fill, is what proves the step.
+ */
+export async function fillUntil(
+  input: Locator,
+  value: string,
+  effect: () => Promise<void>
+) {
+  await expect(async () => {
+    await input.fill(value);
+    await effect();
   }).toPass({ timeout: 30_000 });
 }
