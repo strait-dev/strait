@@ -67,7 +67,18 @@ func (r *redisL2[K, V]) Get(ctx context.Context, key K) (cacheEntry[V], error) {
 		var zero cacheEntry[V]
 		return zero, ErrCacheMiss
 	}
-	raw, err := r.client.Get(redisadapter.With(ctx, redisadapter.Cache), r.redisKey(key)).Bytes()
+	cmd := r.client.Get(redisadapter.With(ctx, redisadapter.Cache), r.redisKey(key))
+	return r.decodeGet(cmd)
+}
+
+// queueGet adds the read Get would make to pipe.
+func (r *redisL2[K, V]) queueGet(ctx context.Context, pipe redis.Pipeliner, key K) *redis.StringCmd {
+	return pipe.Get(ctx, r.redisKey(key))
+}
+
+// decodeGet reads the answer of a GET of an entry, sent alone or in a pipeline.
+func (r *redisL2[K, V]) decodeGet(cmd *redis.StringCmd) (cacheEntry[V], error) {
+	raw, err := cmd.Bytes()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			var zero cacheEntry[V]
