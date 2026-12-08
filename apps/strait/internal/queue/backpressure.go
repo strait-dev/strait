@@ -420,7 +420,9 @@ type TokenSample struct {
 
 // SampleAvailableTokens reads up to sampleN project buckets ordered by
 // most-recently-updated. Used by a scheduler sampler to populate the
-// backpressure_tokens_available gauge. Read-only and index-friendly.
+// backpressure_tokens_available gauge. Read-only. The table holds one row per
+// project and has no index on updated_at, because one would make every take a
+// non-HOT update; the sampler sorts the rows once per sample instead.
 func (b *Backpressure) SampleAvailableTokens(ctx context.Context, sampleN int) ([]TokenSample, error) {
 	if b == nil {
 		return nil, nil

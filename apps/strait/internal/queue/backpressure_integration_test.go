@@ -197,3 +197,25 @@ func TestBackpressure_ConcurrentConsumers(t *testing.T) {
 	// Allowed should be at least 1 and at most ~max_tokens + small slack.
 
 }
+
+// BP-021: the gauge sample still names the most recently updated buckets first
+// when no index orders them.
+func TestBackpressure_SampleNamesMostRecentlyUpdatedFirst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens:    10,
+		DefaultRefillPerSec: 1,
+		LocalLeaseSize:      1,
+	}, true)
+	older, newer := testutil.ID("proj-bp-sample-older"), testutil.ID("proj-bp-sample-newer")
+	require.NoError(t, bp.TryConsume(ctx, older))
+	require.NoError(t, bp.TryConsume(ctx, newer))
+
+	samples, err := bp.SampleAvailableTokens(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, samples, 1)
+	assert.Equal(t, newer, samples[0].ProjectID)
+}

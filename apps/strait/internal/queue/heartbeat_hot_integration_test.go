@@ -98,4 +98,63 @@ func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
 		assert.Zero(t, slots.updates-slotsBefore.updates, "a heartbeat must not write run_slots")
 	})
 
+	t.Run("DB-056 ending an attempt is a HOT update", func(t *testing.T) {
+		runs := claimedAttempts(t, ctx, running)
+		conn, err := testDB.Pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer conn.Release()
+		queries := store.New(conn)
+
+		before := tableUpdates(t, ctx, conn, "run_attempts")
+		for _, run := range runs {
+			require.NoError(t, queries.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil))
+		}
+		after := tableUpdates(t, ctx, conn, "run_attempts")
+
+		require.EqualValues(t, running, after.updates-before.updates, "each run closes its one attempt")
+		assert.EqualValues(t, running, after.hot-before.hot,
+			"no index covers outcome, so closing an attempt writes no index entry")
+	})
+
+	t.Run("DB-056 taking a token from a project bucket is a HOT update", func(t *testing.T) {
+		require.NoError(t, testDB.CleanTables(ctx))
+		var options []string
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT reloptions FROM pg_class WHERE oid = 'project_rate_limits'::regclass`).Scan(&options))
+		assert.Subset(t, options, []string{"fillfactor=50", "autovacuum_vacuum_scale_factor=0.02"})
+
+		conn, err := testDB.Pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer conn.Release()
+		bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{DefaultMaxTokens: 100000, DefaultRefillPerSec: 1000}, true)
+		project := testutil.ID("proj-bucket-hot")
+		take := func() {
+			tx, err := conn.Begin(ctx)
+			require.NoError(t, err)
+			require.NoError(t, bp.TryConsumeInTx(ctx, tx, project))
+			require.NoError(t, tx.Commit(ctx))
+		}
+		take() // the first take inserts the bucket
+
+		const takes = 200
+		before := tableUpdates(t, ctx, conn, "project_rate_limits")
+		for range takes {
+			take()
+		}
+		after := tableUpdates(t, ctx, conn, "project_rate_limits")
+
+		require.EqualValues(t, takes, after.updates-before.updates)
+		assert.EqualValues(t, takes, after.hot-before.hot,
+			"no index covers a column a take writes, so a take writes no index entry")
+	})
+
+	t.Run("DB-056 no index is kept that no query reads", func(t *testing.T) {
+		for _, name := range []string{"idx_run_attempts_open", "record_entries_project_kind_seq", "idx_project_rate_limits_updated_at_desc"} {
+			var found bool
+			require.NoError(t, testDB.Pool.QueryRow(ctx,
+				`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1)`, name).Scan(&found))
+			assert.False(t, found, "%s only costs an entry on every write: every reader reaches an open attempt by run and attempt number, no query filters the Record by kind, and the one reader of the bucket recency reads a table of one row per project", name)
+		}
+	})
+
 }
