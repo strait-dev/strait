@@ -65,10 +65,21 @@ project is set. No role carries a default for either setting.
 | Never set, or empty | Anything else | None |
 | Anything else, including the nil UUID | Anything | None |
 
-Superusers and roles with `BYPASSRLS` skip every policy. Some tables with a `project_id` have no
-policy, and there the scope in each query is all that separates projects; `isolationNoPolicy` in
-`internal/store/isolation_harness_test.go` lists them, and a new table may not join the list
-without saying why.
+Superusers and roles with `BYPASSRLS` skip every policy. A table with a `project_id` carries this
+policy unless `isolationNoPolicy` in `internal/store/isolation_harness_test.go` says why it does
+not, and a new table may not join that list without a reason. One table is on it:
+
+- `cli_device_codes`: a device code is created before any project exists and is approved from
+  whichever project the approving user picks, by a code the user types. Its project id is a value
+  the approval writes, not the tenant that owns the row, so a project policy would refuse the
+  create. The row is reached by the hash of its secret code and expires in minutes.
+
+`cost_budgets` has a policy of its own. A budget of the whole organization has no project, and a
+project session shows it when the project belongs to that organization (`org_id` of the budget is
+the `org_id` of `rls_project_id()`); a project session writes only rows of its own project, and an
+organization budget is written from the platform scope. `TestRLSOrganizationBudgetsReachTheirProjects`
+holds this, and `TestRLSEveryPolicyBlocksCrossProjectWrites` tries an insert, an update and a delete
+of another project's row on every table that has a policy.
 
 Policies are the second layer. Store queries for a tenant also filter by `project_id`.
 

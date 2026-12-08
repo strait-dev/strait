@@ -109,6 +109,14 @@ func goPlatform(g *concpool.ContextPool, reason store.PlatformReason, service fu
 	})
 }
 
+// monitoredAuditCounter counts the audit deadletter under the monitoring scope:
+// a health probe is no request and names no project.
+type monitoredAuditCounter struct{ queries *store.Queries }
+
+func (m monitoredAuditCounter) CountAuditEventsDeadletter(ctx context.Context) (int64, error) {
+	return m.queries.CountAuditEventsDeadletter(store.PlatformContext(ctx, store.PlatformMonitoring))
+}
+
 // Close closes every pool, the last one opened first.
 func (p *databasePools) Close() {
 	for _, opened := range slices.Backward(p.opened) {

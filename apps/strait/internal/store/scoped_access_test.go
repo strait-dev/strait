@@ -448,6 +448,7 @@ var platformAccess = map[string]int{
 	// process runs on itself.
 	"cmd/strait/main.go runServe":                       3,
 	"cmd/strait/pools.go goPlatform":                    1,
+	"cmd/strait/pools.go CountAuditEventsDeadletter":    1,
 	"cmd/strait/services.go registerWorkerHealthChecks": 1,
 	"cmd/strait/services.go registerWorkerMetrics":      2,
 	"cmd/strait/services.go startGRPCServer":            1,

@@ -15,6 +15,10 @@ CREATE TABLE usage_leases (
 
 CREATE INDEX idx_usage_leases_project ON usage_leases USING btree (project_id, meter, day);
 
+ALTER TABLE usage_leases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE usage_leases FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON usage_leases USING (((project_id = rls_project_id()) OR rls_platform()));
+
 -- A lease counts into several rows, so concurrent transactions spending one lease do not
 -- wait for each other's row lock.
 CREATE TABLE usage_lease_stripes (
