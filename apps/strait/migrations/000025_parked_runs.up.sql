@@ -45,7 +45,7 @@ ALTER TABLE run_parked ENABLE ROW LEVEL SECURITY;
 ALTER TABLE run_parked FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON run_parked
-    USING (((project_id = rls_project_id()) OR (current_setting('app.current_project_id'::text, true) = ''::text)));
+    USING (((project_id = rls_project_id()) OR rls_platform()));
 
 -- Parking a job's runs and releasing them take this lock, so a release cannot miss a run that
 -- is being parked. It is not the claim's job lock: a release runs inside whatever transaction
