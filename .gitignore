@@ -35,6 +35,7 @@ coverage
 # ==============================================================================
 # PACKAGE MANAGERS & DEPENDENCIES
 # ==============================================================================
+.context/
 node_modules/
 jspm_packages/
 bower_components/
