@@ -65,6 +65,8 @@ type ExecutorConfig struct {
 	WorkflowTriggerer WorkflowTriggerer
 	JobLookup         JobLookup
 	JobEnqueuer       JobEnqueuer
+	// ChainLedger deletes the record of a chain once the executor has started it. Nil keeps no record.
+	ChainLedger ChainLedger
 	// RunAdmission, when set, is consulted before each run executes; see RunAdmission.
 	RunAdmission RunAdmission
 	// RunCostRecorder, when set, records the cost of each completed run; see RunCostRecorder.
@@ -224,7 +226,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 			cfg.JobLookup,
 			cfg.JobEnqueuer,
 			slog.Default(),
-		),
+		).WithLedger(cfg.ChainLedger),
 		stop:                 make(chan struct{}),
 		done:                 make(chan struct{}),
 		degradedPollInterval: resolveDegradedPollInterval(cfg.DegradedPollInterval),
