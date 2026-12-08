@@ -41,6 +41,7 @@ type QueueMetrics struct {
 	NotifyDegradedDurationSeconds metric.Float64Histogram
 	EventChannelSaturationRatio   metric.Float64Gauge
 	SchedulerShutdownTimeouts     metric.Int64Counter
+	SchedulerComponentPanics      metric.Int64Counter
 	IndexDeadItems                metric.Int64Gauge
 	ClaimDuration                 metric.Float64Histogram
 	VisibilityTimeoutExpirations  metric.Int64Counter
@@ -273,6 +274,14 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scheduler shutdown timeouts counter: %w", err)
 	}
+	schedulerComponentPanics, err := meter.Int64Counter(
+		"strait_scheduler_component_panics_total",
+		metric.WithDescription("Scheduler component panics by what the supervisor did: restarted, or crash_loop_exit when the panic budget was spent"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler component panics counter: %w", err)
+	}
 	eventChannelSaturation, err := meter.Float64Gauge(
 		"strait_worker_event_channel_saturation_ratio",
 		metric.WithDescription("Fraction of the executor event channel buffer in use (0.0-1.0)"),
@@ -394,6 +403,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		DLQOldestUnmaskedAge:        dlqOldestAge,
 		EventChannelSaturationRatio: eventChannelSaturation,
 		SchedulerShutdownTimeouts:   schedulerShutdownTimeouts,
+		SchedulerComponentPanics:    schedulerComponentPanics,
 		PgQueBackgroundErrors:       pgqueBackgroundErrors,
 		PgQueReturnedEvents:         pgqueReturnedEvents,
 		ParkedRunsTotal:             parkedRunsTotal,

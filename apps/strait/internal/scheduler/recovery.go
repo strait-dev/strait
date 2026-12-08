@@ -20,12 +20,30 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// exitFunc is called when a scheduler component panics. Defaults to
-// os.Exit(1). Tests override this to verify the crash path without
+// exitFunc is called when a scheduler component has spent its panic budget.
+// Defaults to os.Exit(1). Tests override this to verify the crash path without
 // actually killing the process.
 var exitFunc = func(code int) { os.Exit(code) }
 
 var captureSchedulerCheckIn = sentry.CaptureCheckIn
+
+// restartPolicy decides what a panic in a scheduler component costs.
+type restartPolicy struct {
+	// initialBackoff is the wait before the first restart. It doubles with each
+	// further panic inside window, up to maxBackoff.
+	initialBackoff time.Duration
+	maxBackoff     time.Duration
+	// maxPanics panics of one component inside window end the process.
+	maxPanics int
+	window    time.Duration
+}
+
+var componentRestartPolicy = restartPolicy{
+	initialBackoff: time.Second,
+	maxBackoff:     30 * time.Second,
+	maxPanics:      5,
+	window:         5 * time.Minute,
+}
 
 type schedulerCheckInContextKey struct{}
 
@@ -34,11 +52,8 @@ type schedulerCheckInContext struct {
 	component string
 }
 
-// safeGo wraps a goroutine with panic recovery. If the function panics,
-// the panic is logged with a stack trace, reported to Sentry, and the
-// process is terminated. A silently dead scheduler component is worse
-// than a restart, so we crash to let the process manager
-// restart us.
+// safeGo wraps a goroutine with panic recovery and the restart policy of
+// safeGoWithContext.
 func safeGo(wg *conc.WaitGroup, name string, fn func()) {
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{}, wg, name, func(context.Context) {
 		fn()
@@ -53,53 +68,123 @@ type sentrySchedulerMetadata struct {
 	checkInMonitorPrefix string
 }
 
+// safeGoWithContext runs fn in the wait group and survives its panics.
+//
+// A panic is logged with its stack, reported to Sentry and counted, and the
+// component starts again after a doubling backoff. Every scheduler component is
+// a loop over state that lives in PostgreSQL, so a panic in one pass leaves
+// nothing in memory that the next start needs, and taking the node down would
+// stop the API and the workers on it for a fault in a background pass. A
+// component that panics componentRestartPolicy.maxPanics times inside the
+// window is not passing through a bad row: its state or the code is broken, so
+// the process exits and the process manager replaces it. A shutdown during the
+// backoff ends the component without a restart.
 func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *conc.WaitGroup, name string, fn func(context.Context)) {
 	wg.Go(func() {
-		ctx := context.WithValue(telemetry.EnsureSentryHub(ctx), schedulerCheckInContextKey{}, schedulerCheckInContext{
-			meta:      meta,
-			component: name,
-		})
-		checkInID := startSchedulerLifecycleCheckIn(meta, name)
-		checkInStart := time.Now()
-		checkInFinished := false
-		defer func() {
-			if !checkInFinished {
-				finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusOK, time.Since(checkInStart))
+		policy := componentRestartPolicy
+		var panics []time.Time
+		for {
+			if !runComponentAttempt(ctx, meta, name, fn) {
+				return
 			}
-		}()
-		telemetry.AddSentryBreadcrumb(ctx, "scheduler.component", "scheduler component started", map[string]any{
-			"component": name,
-		})
-		defer func() {
-			if r := recover(); r != nil {
-				checkInFinished = true
-				finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusError, time.Since(checkInStart))
-				stack := string(debug.Stack())
-				telemetry.AddSentryBreadcrumb(ctx, "scheduler.component", "scheduler component panic", map[string]any{
-					"component": name,
-					"panic":     fmt.Sprintf("%v", r),
-				})
-				slog.Error("scheduler component panicked, crashing process",
-					"component", name,
-					"panic", fmt.Sprintf("%v", r),
-					"stack", stack,
-				)
 
-				if hub := sentry.GetHubFromContext(ctx); hub != nil {
-					hub.WithScope(func(scope *sentry.Scope) {
-						applySchedulerSentryScope(scope, meta, name, r)
-						hub.Recover(r)
-					})
-					sentry.Flush(2 * time.Second)
+			now := time.Now()
+			kept := panics[:0]
+			for _, at := range panics {
+				if now.Sub(at) < policy.window {
+					kept = append(kept, at)
 				}
-
-				exitFunc(1)
 			}
-		}()
-		fn(ctx)
-		checkInFinished = true
-		finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusOK, time.Since(checkInStart))
+			panics = append(kept, now)
+
+			if len(panics) >= policy.maxPanics {
+				slog.Error("scheduler component keeps panicking, crashing process",
+					"component", name, "panics", len(panics), "window", policy.window)
+				recordComponentPanic(ctx, name, "crash_loop_exit")
+				exitFunc(1)
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+
+			backoff := policy.initialBackoff << (len(panics) - 1)
+			if backoff <= 0 || backoff > policy.maxBackoff {
+				backoff = policy.maxBackoff
+			}
+			slog.Warn("scheduler component restarting after panic",
+				"component", name, "backoff", backoff, "panics_in_window", len(panics))
+			recordComponentPanic(ctx, name, "restarted")
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
 	})
+}
+
+// runComponentAttempt runs fn once and reports whether it panicked.
+func runComponentAttempt(parent context.Context, meta sentrySchedulerMetadata, name string, fn func(context.Context)) (panicked bool) {
+	ctx := context.WithValue(telemetry.EnsureSentryHub(parent), schedulerCheckInContextKey{}, schedulerCheckInContext{
+		meta:      meta,
+		component: name,
+	})
+	checkInID := startSchedulerLifecycleCheckIn(meta, name)
+	checkInStart := time.Now()
+	checkInFinished := false
+	defer func() {
+		if !checkInFinished {
+			finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusOK, time.Since(checkInStart))
+		}
+	}()
+	telemetry.AddSentryBreadcrumb(ctx, "scheduler.component", "scheduler component started", map[string]any{
+		"component": name,
+	})
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		panicked = true
+		checkInFinished = true
+		finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusError, time.Since(checkInStart))
+		telemetry.AddSentryBreadcrumb(ctx, "scheduler.component", "scheduler component panic", map[string]any{
+			"component": name,
+			"panic":     fmt.Sprintf("%v", r),
+		})
+		slog.Error("scheduler component panicked",
+			"component", name,
+			"panic", fmt.Sprintf("%v", r),
+			"stack", string(debug.Stack()),
+		)
+
+		if hub := sentry.GetHubFromContext(ctx); hub != nil {
+			hub.WithScope(func(scope *sentry.Scope) {
+				applySchedulerSentryScope(scope, meta, name, r)
+				hub.Recover(r)
+			})
+			sentry.Flush(2 * time.Second)
+		}
+	}()
+	fn(ctx)
+	checkInFinished = true
+	finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusOK, time.Since(checkInStart))
+	return false
+}
+
+// recordComponentPanic counts a component panic by what the supervisor did.
+func recordComponentPanic(ctx context.Context, component, outcome string) {
+	qm, err := queue.Metrics()
+	if err != nil || qm == nil || qm.SchedulerComponentPanics == nil {
+		return
+	}
+	qm.SchedulerComponentPanics.Add(context.WithoutCancel(ctx), 1, metric.WithAttributes(
+		attribute.String("component", component),
+		attribute.String("outcome", outcome),
+	))
 }
 
 func startSchedulerLifecycleCheckIn(meta sentrySchedulerMetadata, component string) sentry.EventID {

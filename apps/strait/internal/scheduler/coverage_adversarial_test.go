@@ -559,6 +559,7 @@ func TestSafeGo_RecoversPanic(t *testing.T) {
 		exitCalled = true
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGo(&wg, "test-panic", func() {
