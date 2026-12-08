@@ -103,6 +103,18 @@ In the single project row the start p99 of the two newer builds is lower only be
 
 Likely cause: a `pg_stat_activity` sample of a short single project run on `280f54ffd` showed 60 to 100 of about 160 connections waiting on `INSERT INTO project_rate_limits ... ON CONFLICT DO UPDATE` (row and transaction id locks), all on one row. With the trigger on one connection the bucket take is part of the trigger transaction, so the row lock is held until commit and triggers of one project queue on it while each holds a connection from the API pool, which then reads as full and sheds. Before, the bucket take committed on its own connection and held the lock for one statement. This is a hypothesis from one sample, not a confirmed profile.
 
+### After the one connection trigger and the bucket token fixes
+
+The 200 client API mix and 300 triggers per second against one project were rerun on a head that takes one connection per trigger and takes the project's enqueue token before the request transaction begins (`v2-local` at `dd3328f01`). Two rounds each, mean shown, one pool split per `DB_MAX_CONNS`, on the same 4 vCPU host.
+
+| `DB_MAX_CONNS` | f: v2 goodput/s | f: v2 429 rate | a, 300/s: triggers accepted/s | a, 300/s: runs completed/s |
+|---:|---:|---:|---:|---:|
+| 50 | 1,647 | 5.8% | 300 | 238 |
+| 100 | 1,334 | 6.5% | 300 | 252 |
+| 200 | 1,262 | 5.1% | 300 | 264 |
+
+The API pool no longer limits either scenario at the default of 50: the mix serves over a thousand successful requests a second where it served 1.4, and every trigger of the 300 per second run is accepted at all three sizes. A larger pool does not raise goodput on this host, because Postgres shares the four cores and spends more CPU per run with more connections. Runs completed per second sit below the offered rate in scenario a at every size, which is the run completion path and not the API pool. Moving connections from the API pool to dispatch (15 and 19 at a budget of 50) completed 292 to 294 runs per second in scenario a but served fewer requests in scenario f, so the split was left as it is.
+
 ## Reproduce
 
 Build the two binaries, then run the harness. It needs Docker for Postgres and Redis.

@@ -262,7 +262,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | Variable | Default | Description |
 |---|---|---|
 | `SSE_KEEPALIVE_INTERVAL` | `15s` | Interval for SSE keepalive comments. |
-| `SSE_MAX_CONNS` | `5000` | Global max concurrent SSE connections. |
+| `SSE_MAX_CONNS` | `5000` | Global max concurrent SSE connections. Raise it to hold more, for example 10,000: a stream costs about 65 KB, each holds one file descriptor, and `SSE_MAX_CONNS_PER_PROJECT` still applies. See [sizing a node for 10,000 streams](/concepts/real-time#sizing-a-node-for-10000-streams). |
 | `SSE_MAX_CONNS_PER_PROJECT` | `100` | Max concurrent SSE connections per project. |
 | `SSE_MAX_CONN_DURATION` | `30m` | Maximum lifetime for one SSE connection before the client must reconnect. |
 | `SSE_WRITE_TIMEOUT` | `10s` | How long one write to a stream may take before the client is disconnected. |
