@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"runtime/pprof"
 	"slices"
 	"strconv"
@@ -131,6 +132,10 @@ func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window ti
 		projectIDs[i] = fmt.Sprintf("proj-%03d", i)
 	}
 
+	var baseline runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&baseline)
+
 	// Connect every subscriber and read until the response head, which the node sends
 	// before it subscribes.
 	clients := make([]*sseFanoutClient, subs)
@@ -195,6 +200,9 @@ func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window ti
 	// Let every handler finish subscribing before the first event counts.
 	time.Sleep(3 * time.Second)
 	require.Equal(t, int64(subs), srv.sseGlobalConns.Load(), "every subscriber holds a stream")
+	var held runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&held)
 
 	pad := strings.Repeat("x", 300)
 	var seq atomic.Int64
@@ -289,6 +297,11 @@ func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window ti
 		return float64(r.Utime.Sec+r.Stime.Sec) + float64(r.Utime.Usec+r.Stime.Usec)/1e6
 	}
 	cores := (cpu(cpuAfter) - cpu(cpuBefore)) / window.Seconds()
+	// The process holds both ends of every stream, so this is an upper bound on what the
+	// serving side keeps for one: the client's buffer and goroutine are in it.
+	t.Logf("FANOUT_MEMORY subs=%d heap_mb=%.1f stack_mb=%.1f goroutines=%d bytes_per_stream=%.0f",
+		subs, float64(held.HeapInuse)/(1<<20), float64(held.StackInuse)/(1<<20), runtime.NumGoroutine(),
+		float64(held.HeapInuse+held.StackInuse-baseline.HeapInuse-baseline.StackInuse)/float64(subs))
 	t.Logf("FANOUT subs=%d projects=%d burst=%d events_per_project_s=%d published=%d delivered=%d delivered_per_s=%.0f delivered_pct=%.1f p50_ms=%.1f p99_ms=%.1f max_ms=%.1f cpu_cores=%.2f",
 		subs, projects, burst, perProject, published, delivered, float64(delivered)/window.Seconds(),
 		100*float64(delivered)/max(expected, 1), pct(0.5), pct(0.99), pct(1), cores)
