@@ -94,4 +94,37 @@ func TestWorkflowDeadLettersE2E(t *testing.T) {
 			`SELECT count(*) FROM timers WHERE project_id = $1 AND kind = 'sleep'`, owner).Scan(&timers))
 		assert.Equal(t, 1, timers)
 	})
+	t.Run("PIPE-194 project B lists only its own dead letters and cannot replay project A's", func(t *testing.T) {
+		mustClean(t)
+		a, b := newID(), newID()
+		for _, project := range []string{a, b} {
+			require.NoError(t, testStore.CreateProject(ctx, &domain.Project{ID: project, OrgID: testutil.ID("dead-letter-org"), Name: project}))
+		}
+		insert := func(project string) string {
+			var id string
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `
+				INSERT INTO workflow_dead_letters (project_id, kind, subject_id, attempts, last_error)
+				VALUES ($1, 'sleep', $2, 11, 'dependent could not start') RETURNING id::text`,
+				project, "trigger-of-"+project).Scan(&id))
+			return id
+		}
+		letterA, letterB := insert(a), insert(b)
+		keyB := projectAPIKey(t, b, "", domain.ScopeWorkflowsRead, domain.ScopeWorkflowsWrite)
+
+		listed := keyRequest(http.MethodGet, "/v1/workflow-dead-letters", keyB)
+		require.Equal(t, http.StatusOK, listed.Code, listed.Body.String())
+		assert.Contains(t, listed.Body.String(), letterB)
+		assert.NotContains(t, listed.Body.String(), letterA)
+
+		replay := keyRequest(http.MethodPost, "/v1/workflow-dead-letters/"+letterA+"/replay", keyB)
+		assert.Equal(t, http.StatusNotFound, replay.Code, replay.Body.String())
+
+		var kept, timers int
+		require.NoError(t, testEnv.DB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM workflow_dead_letters WHERE id = $1 AND project_id = $2`, letterA, a).Scan(&kept))
+		assert.Equal(t, 1, kept, "the refused replay leaves the dead letter of project A in place")
+		require.NoError(t, testEnv.DB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM timers WHERE project_id IN ($1, $2)`, a, b).Scan(&timers))
+		assert.Zero(t, timers, "the refused replay makes no timer for either project")
+	})
 }
