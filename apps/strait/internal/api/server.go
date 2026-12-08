@@ -355,7 +355,7 @@ type WorkflowStore interface {
 	ListWorkflowVersionsScoped(ctx context.Context, scope store.ProjectScope, workflowID string, limit int) ([]domain.WorkflowVersion, error)
 	GetWorkflowVersionByVersionIDScoped(ctx context.Context, scope store.ProjectScope, workflowID, versionID string) (*domain.WorkflowVersion, error)
 	UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error
-	GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error)
+	GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error)
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	BulkCancelWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, ids []string, now time.Time) ([]string, error)
@@ -376,8 +376,8 @@ type WorkflowStore interface {
 // DeploymentStore handles deployment version lifecycle operations.
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
-	GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
+	GetDeploymentVersionScoped(ctx context.Context, scope store.ProjectScope, deploymentID string) (*domain.DeploymentVersion, error)
+	ListDeploymentVersionsScoped(ctx context.Context, scope store.ProjectScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
 	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)

@@ -66,14 +66,19 @@ func (q *Queries) UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPo
 	return nil
 }
 
-func (q *Queries) GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowPolicyByProject")
+func (q *Queries) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope ProjectScope) (*domain.WorkflowPolicy, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowPolicyByProjectScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("get workflow policy by project: %w", bindErr)
+	}
 	var p domain.WorkflowPolicy
 	err := q.db.QueryRow(ctx, `
 		SELECT id, project_id, max_fan_out, max_depth, forbidden_step_types, require_approval_for_deploy, created_at, updated_at
 		FROM workflow_policies
-		WHERE project_id = $1`, projectID).
+		WHERE project_id = $1 AND `+liveProject("$1"), projectID).
 		Scan(&p.ID, &p.ProjectID, &p.MaxFanOut, &p.MaxDepth, &p.ForbiddenStepTypes, &p.RequireApprovalForDeploy, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

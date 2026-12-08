@@ -542,3 +542,15 @@ func (mock *APIStoreMock) GetTagPolicyActionsScoped(ctx context.Context, scope s
 func (mock *APIStoreMock) ListAuditEventsScoped(ctx context.Context, scope store.ProjectScope, actorID, resourceType, resourceID string, limit int, cursor *domain.PageCursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
 	return mock.ListAuditEvents(ctx, scope.ProjectID(), actorID, resourceType, resourceID, limit, cursor, from, to, ascending)
 }
+
+func (mock *APIStoreMock) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error) {
+	return mock.GetWorkflowPolicyByProject(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetDeploymentVersionScoped(ctx context.Context, scope store.ProjectScope, deploymentID string) (*domain.DeploymentVersion, error) {
+	return mock.GetDeploymentVersion(ctx, deploymentID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListDeploymentVersionsScoped(ctx context.Context, scope store.ProjectScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
+	return mock.ListDeploymentVersions(ctx, scope.ProjectID(), environment, limit, cursor)
+}

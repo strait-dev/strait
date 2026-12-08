@@ -30,7 +30,7 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 		_, err := q.PromoteDeploymentVersion(ctx, dep.ID, dep.ProjectID, dep.Environment, "op")
 		require.ErrorIs(t, err, store.ErrDeploymentVersionNotFinalized)
 
-		got, err := q.GetDeploymentVersion(ctx, dep.ID, dep.ProjectID)
+		got, err := q.GetDeploymentVersionScoped(ctx, scopedProject(dep.ProjectID), dep.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.DeploymentVersionStatusDraft, got.Status)
 		assert.Nil(t, got.PromotedAt)
@@ -49,7 +49,7 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 		_, err = q.PromoteDeploymentVersion(ctx, draft.ID, draft.ProjectID, draft.Environment, "op")
 		require.ErrorIs(t, err, store.ErrDeploymentVersionNotFinalized)
 
-		got, err := q.GetDeploymentVersion(ctx, live.ID, live.ProjectID)
+		got, err := q.GetDeploymentVersionScoped(ctx, scopedProject(live.ProjectID), live.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.DeploymentVersionStatusPromoted, got.Status)
 		assert.NotNil(t, got.PromotedAt)
@@ -104,7 +104,7 @@ func TestBUN067_DeploymentStateMovesInOrder(t *testing.T) {
 		_, err = retainFor(ctx, q, dep.ProjectID, time.Hour)
 		require.NoError(t, err)
 
-		got, err := q.GetDeploymentVersion(ctx, dep.ID, dep.ProjectID)
+		got, err := q.GetDeploymentVersionScoped(ctx, scopedProject(dep.ProjectID), dep.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.DeploymentVersionStatusPromoted, got.Status)
 	})

@@ -150,14 +150,19 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 	return nil
 }
 
-func (q *Queries) GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDeploymentVersion")
+func (q *Queries) GetDeploymentVersionScoped(ctx context.Context, scope ProjectScope, deploymentID string) (*domain.DeploymentVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDeploymentVersionScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get deployment version: %w", err)
+	}
 
 	query := `
 		SELECT ` + deploymentVersionColumns + `
 		FROM deployment_versions
-		WHERE id = $1 AND project_id = $2`
+		WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2")
 
 	deployment, err := scanDeploymentVersion(q.db.QueryRow(ctx, query, deploymentID, projectID))
 	if err != nil {
@@ -170,9 +175,14 @@ func (q *Queries) GetDeploymentVersion(ctx context.Context, deploymentID, projec
 	return deployment, nil
 }
 
-func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeploymentVersions")
+func (q *Queries) ListDeploymentVersionsScoped(ctx context.Context, scope ProjectScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeploymentVersionsScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list deployment versions: %w", bindErr)
+	}
 
 	if limit <= 0 {
 		limit = 50
@@ -182,7 +192,7 @@ func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environ
 	query := `
 		SELECT ` + deploymentVersionColumns + `
 		FROM deployment_versions
-		WHERE project_id = $1
+		WHERE project_id = $1 AND ` + liveProject("$1") + `
 			AND ($2 = '' OR environment = $2)` +
 		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
 		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)

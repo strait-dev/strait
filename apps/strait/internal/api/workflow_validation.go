@@ -11,6 +11,7 @@ import (
 	"github.com/samber/lo"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.WorkflowStep {
@@ -84,7 +85,11 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 }
 
 func (s *Server) validateWorkflowPolicy(ctx context.Context, projectID string, steps []domain.WorkflowStep) error {
-	policy, err := s.store.GetWorkflowPolicyByProject(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return fmt.Errorf("load workflow policy: %w", err)
+	}
+	policy, err := s.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("load workflow policy: %w", err)
 	}
