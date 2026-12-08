@@ -84,7 +84,7 @@ import {
   XCircleIcon,
 } from "@/lib/icons";
 import { seo } from "@/lib/seo";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
+import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/jobs/$id")({
@@ -176,6 +176,7 @@ function JobHeaderActions({
 }
 
 function JobDetailPage() {
+  const rowClickGuard = useInteractiveRowClickGuard();
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
   usePageEvent("job_detail_viewed", { job_id: id });
@@ -442,7 +443,7 @@ function JobDetailPage() {
         </TabsContent>
 
         <TabsContent className="mt-6" value="runs">
-          <div onClickCapture={stopInteractiveRowClick}>
+          <div onClickCapture={rowClickGuard.onClickCapture}>
             <DataGrid
               emptyMessage={
                 <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
@@ -461,7 +462,7 @@ function JobDetailPage() {
                 </Empty>
               }
               loading={tableData.isLoading}
-              onRowClick={handleRowClick}
+              onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
               recordCount={tableData.isHydrated ? jobRuns.length : 0}
               table={table}
               tableClassNames={{ base: "min-w-[1200px]" }}

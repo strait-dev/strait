@@ -63,7 +63,7 @@ import {
 import { runResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import { RUN_STATUS_OPTIONS } from "@/lib/status";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
+import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 const searchArraySchema = z.preprocess(
@@ -118,6 +118,7 @@ function getRunSummary(runs: RunSummary[]) {
 }
 
 function RunsPage() {
+  const rowClickGuard = useInteractiveRowClickGuard();
   const { hasProject, session } = Route.useLoaderData();
   const search = Route.useSearch();
   usePageEvent("runs_list_viewed", {
@@ -302,11 +303,11 @@ function RunsPage() {
         />
       </div>
 
-      <section aria-label="Runs" onClickCapture={stopInteractiveRowClick}>
+      <section aria-label="Runs" onClickCapture={rowClickGuard.onClickCapture}>
         <DataGrid
           emptyMessage={emptyState}
           loading={tableData.isLoading}
-          onRowClick={handleRowClick}
+          onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
           recordCount={
             tableData.isHydrated ? table.getRowModel().rows.length : 0
           }
