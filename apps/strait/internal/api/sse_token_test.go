@@ -579,6 +579,7 @@ func FuzzParseSSEToken(f *testing.F) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
+	f.Cleanup(srv.Close)
 
 	f.Fuzz(func(t *testing.T, token string) {
 		// Should never panic.
