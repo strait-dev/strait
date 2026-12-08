@@ -118,6 +118,7 @@ itself; check there first.
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
 | `events/` | Transactional event outbox and its relay |
 | `wake/` | The notification a node sends after its commits, to wake the relay and the executors |
+| `pgtuning/` | The PostgreSQL server settings Strait recommends, and the startup check that logs where a server differs |
 | `record/` | The Record: one hash chain of audit events per project, its verification, export and retention |
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
 | `logdrain/` | Datadog, Splunk, and HTTP log forwarding |
@@ -182,7 +183,7 @@ Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
   types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
-  `crashpoint`, and `wake`. `rules`
+  `crashpoint`, `pgtuning`, and `wake`. `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
 - Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks

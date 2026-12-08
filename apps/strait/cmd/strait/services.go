@@ -25,6 +25,7 @@ import (
 	"strait/internal/insights"
 	"strait/internal/logdrain"
 	"strait/internal/notification"
+	"strait/internal/pgtuning"
 	"strait/internal/projects"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
@@ -1473,6 +1474,25 @@ func startDBPoolSamplers(g *pool.ContextPool, pools *databasePools) {
 			return nil
 		})
 	}
+}
+
+// logPostgresSettings logs the server settings that differ from the recommendation in
+// internal/pgtuning. It never stops the start: a managed database may not let its operator change
+// a setting, and the log is how they learn what it costs.
+func logPostgresSettings(ctx context.Context, queries *store.Queries) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pgtuning.Log(ctx, func(ctx context.Context, names []string) ([]pgtuning.Observed, error) {
+		settings, err := queries.PostgresSettings(ctx, names)
+		if err != nil {
+			return nil, err
+		}
+		observed := make([]pgtuning.Observed, len(settings))
+		for i, s := range settings {
+			observed[i] = pgtuning.Observed{Name: s.Name, Setting: s.Setting, Unit: s.Unit, Shown: s.Shown}
+		}
+		return observed, nil
+	}, slog.Default())
 }
 
 // startDBWatchdog launches the MVCC-horizon watchdog.
