@@ -15,7 +15,9 @@ CONSTANTS
     Policy,         \* on_failure of step a: "fail_workflow", "skip_dependents" or "continue"
     Pauses,         \* how many times an operator pauses the run
     WaitTimeouts,   \* TRUE: a waiting step can fail (approval, event or sleep timeout)
-    RetryAttempts,  \* TRUE: an operator retries a step that ended (the retry and replay routes)
+    Retries,        \* how many times an operator retries a step that ended (the retry and replay routes)
+    ReopensRun,     \* TRUE: a retry takes a failed or timed out run back to running
+    FailsPausedRuns, \* TRUE: a step that fails while the run is paused fails the run
     Reconcile,      \* TRUE: the stalled-run pass reconciles a running run whose steps are all final
     Compensate,     \* TRUE: a failed or timed out run can compensate
     ExpireRuns,     \* TRUE: the reaper times out a running or paused run
@@ -26,9 +28,9 @@ VARIABLES
     sr,        \* sr[s]: workflow_step_runs.status of step s
     due,       \* a completion check is owed to the run (the callback that moved a step calls it)
     paused,    \* pauses used so far
-    refused    \* a store call the API makes was refused by a guard
+    retried    \* retries used so far
 
-vars == <<wr, sr, due, paused, refused>>
+vars == <<wr, sr, due, paused, retried>>
 
 Steps == {"a", "b"}
 Kind(s) == IF s = "a" THEN AKind ELSE "job"
@@ -45,12 +47,12 @@ Blocking == \E s \in Steps : sr[s] = "failed" /\ PolicyOf(s) = "fail_workflow"
 Init ==
     /\ wr = "pending"
     /\ sr = [s \in Steps |-> "pending"]
-    /\ due = FALSE /\ paused = 0 /\ refused = FALSE
+    /\ due = FALSE /\ paused = 0 /\ retried = 0
 
 \* Engine.StartWorkflow: pending -> running.
 Start ==
     /\ wr = "pending" /\ wr' = "running"
-    /\ UNCHANGED <<sr, due, paused, refused>>
+    /\ UNCHANGED <<sr, due, paused, retried>>
 
 \* startStep, for a step whose dependencies are done and a run that is running: a job step
 \* becomes running once its job run is enqueued, a wait step becomes waiting.
@@ -59,7 +61,7 @@ DepsMet(s) == s = "a" \/ sr["a"] = "completed" \/ (sr["a"] = "failed" /\ Policy 
 Begin(s) ==
     /\ wr = "running" /\ sr[s] = "pending" /\ DepsMet(s)
     /\ sr' = [sr EXCEPT ![s] = IF Kind(s) = "job" THEN "running" ELSE "waiting"]
-    /\ UNCHANGED <<wr, due, paused, refused>>
+    /\ UNCHANGED <<wr, due, paused, retried>>
 
 \* OnJobRunTerminal, an event received, a sleep over, an approval granted: the step completes and
 \* its progression owes the run a completion check.
@@ -67,15 +69,15 @@ StepOk(s) ==
     /\ sr[s] = IF Kind(s) = "job" THEN "running" ELSE "waiting"
     /\ sr' = [sr EXCEPT ![s] = "completed"]
     /\ due' = TRUE
-    /\ UNCHANGED <<wr, paused, refused>>
+    /\ UNCHANGED <<wr, paused, retried>>
 
 \* handleFailedStep, by the step's on_failure policy.
 FailEnd(s) ==
     LET failed == [sr EXCEPT ![s] = "failed"] IN
     \/ /\ PolicyOf(s) = "fail_workflow"
-       \* failWorkflowAndCancel moves the run only while it is running, cancels the open steps
-       \* either way, and does not call checkWorkflowCompletion.
-       /\ wr' = IF wr = "running" THEN "failed" ELSE wr
+       \* failWorkflowAndCancel moves a running or paused run to failed, cancels the open steps,
+       \* and does not call checkWorkflowCompletion.
+       /\ wr' = IF wr = "running" \/ (FailsPausedRuns /\ wr = "paused") THEN "failed" ELSE wr
        /\ sr' = CancelOpen(failed)
        /\ UNCHANGED due
     \/ /\ PolicyOf(s) = "skip_dependents"
@@ -89,14 +91,14 @@ FailEnd(s) ==
 JobFails(s) ==
     /\ Kind(s) = "job" /\ sr[s] = "running"
     /\ FailEnd(s)
-    /\ UNCHANGED <<paused, refused>>
+    /\ UNCHANGED <<paused, retried>>
 
 \* The timer driver's approval and event timeouts (TimerDriver.apply) and the canceled event
 \* trigger fail the step run of a step that is waiting.
 WaitFails(s) ==
     /\ WaitTimeouts /\ Kind(s) = "wait" /\ sr[s] = "waiting"
     /\ FailEnd(s)
-    /\ UNCHANGED <<paused, refused>>
+    /\ UNCHANGED <<paused, retried>>
 
 \* checkWorkflowCompletion: no open step left, so the run completes, or fails when a failed step
 \* blocks. A run that is no longer running or paused is left alone.
@@ -105,56 +107,62 @@ Check ==
     /\ IF wr \in {"running", "paused"} /\ AllFinal
           THEN wr' = IF Blocking THEN "failed" ELSE "completed"
           ELSE UNCHANGED wr
-    /\ UNCHANGED <<sr, paused, refused>>
+    /\ UNCHANGED <<sr, paused, retried>>
 
 \* ReconcileWorkflowRun, from the reaper's stalled-run pass: a running run is closed when every
 \* step is final.
 Reconcile_ ==
     /\ Reconcile /\ wr = "running" /\ AllFinal
     /\ wr' = IF Blocking THEN "failed" ELSE "completed"
-    /\ UNCHANGED <<sr, due, paused, refused>>
+    /\ UNCHANGED <<sr, due, paused, retried>>
 
 \* The pause and resume routes.
 Pause ==
     /\ paused < Pauses /\ wr = "running"
     /\ wr' = "paused" /\ paused' = paused + 1
-    /\ UNCHANGED <<sr, due, refused>>
+    /\ UNCHANGED <<sr, due, retried>>
 
 \* ResumeWorkflowRun: paused -> running, then the runnable steps start. It does not check completion.
 Resume ==
     /\ wr = "paused" /\ wr' = "running"
-    /\ UNCHANGED <<sr, due, paused, refused>>
+    /\ UNCHANGED <<sr, due, paused, retried>>
 
 \* The cancel route: any run that is not over, and the steps still open.
 Cancel ==
     /\ wr \in {"pending", "running", "paused", "compensating"}
     /\ wr' = "canceled" /\ sr' = CancelOpen(sr)
-    /\ UNCHANGED <<due, paused, refused>>
+    /\ UNCHANGED <<due, paused, retried>>
 
 \* TimerDriver.timeOutWorkflow: a workflow_timeout timer ends running and paused runs.
 Expire ==
     /\ ExpireRuns /\ wr \in {"running", "paused"}
     /\ wr' = "timed_out" /\ sr' = CancelOpen(sr)
-    /\ UNCHANGED <<due, paused, refused>>
+    /\ UNCHANGED <<due, paused, retried>>
 
 \* The compensation route and the callback of the compensation jobs.
 BeginCompensation ==
     /\ Compensate /\ wr \in {"failed", "timed_out"}
     /\ wr' = "compensating"
-    /\ UNCHANGED <<sr, due, paused, refused>>
+    /\ UNCHANGED <<sr, due, paused, retried>>
 
 EndCompensation ==
     /\ wr = "compensating"
     /\ wr' \in {"compensated", "compensation_failed"}
-    /\ UNCHANGED <<sr, due, paused, refused>>
+    /\ UNCHANGED <<sr, due, paused, retried>>
 
-\* handleRetryWorkflowStep and handleReplayWorkflowSubtree: reopen a run that ended, which the
-\* table allows only from paused, and reset an ended step to pending, which UpdateStepRunStatus
-\* refuses for every final step. Either refusal answers the caller 409 and changes nothing.
+\* handleRetryWorkflowStep and handleReplayWorkflowSubtree, through StepCallback.ReopenSteps: a
+\* failed or timed out run goes back to running, and a step that ended goes back to pending. A
+\* run that completed, was canceled or compensated is not reopened. A step whose dependencies
+\* are not done is not retried, and one whose dependents already ran is not retried alone: the
+\* replay route resets the subtree.
 Retry(s) ==
-    /\ RetryAttempts /\ sr[s] \in FinalSRStates
-    /\ refused' = TRUE
-    /\ UNCHANGED <<wr, sr, due, paused>>
+    /\ retried < Retries /\ sr[s] \in FinalSRStates /\ DepsMet(s)
+    /\ wr \in {"failed", "timed_out", "paused", "running"}
+    /\ (s = "b" \/ sr["b"] \in {"pending", "canceled", "skipped"})
+    /\ wr' = IF ReopensRun /\ wr \in {"failed", "timed_out"} THEN "running" ELSE wr
+    /\ sr' = [sr EXCEPT ![s] = "pending"]
+    /\ retried' = retried + 1
+    /\ UNCHANGED <<due, paused>>
 
 Next ==
     \/ Start \/ Check \/ Reconcile_ \/ Pause \/ Resume \/ Cancel \/ Expire
@@ -171,20 +179,20 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 TypeOK ==
     /\ wr \in WfStates
     /\ sr \in [Steps -> SRStates]
-    /\ due \in BOOLEAN /\ paused \in 0..Pauses /\ refused \in BOOLEAN
+    /\ due \in BOOLEAN /\ paused \in 0..Pauses /\ retried \in 0..Retries
 
-\* Every write of the workflow run is an edge of the table, and so is every write of a step run.
+\* Every write of the workflow run is an edge of the table, and so is every write of a step run,
+\* except that a retry takes an ended step back to pending (SRReopens).
 WfMovesLegal == [][WfStep(wr, wr')]_vars
-StepMovesLegal == [][\A s \in Steps : SRStep(sr[s], sr'[s])]_vars
+StepMovesLegal ==
+    [][\/ \A s \in Steps : SRStep(sr[s], sr'[s])
+       \/ \E s \in Steps : Retry(s) /\ SRReopen(sr[s], sr'[s])]_vars
 
 \* A run that is over holds no open step.
 NoOpenStepInEndedRun == wr \in TerminalWfStates \cup {"compensating"} => AllFinal
 
-\* A run that is paused has a step to resume.
-PausedRunHasWork == wr = "paused" => ~AllFinal
-
-\* No call the API makes is refused by a guard.
-NoRefusedRetry == ~refused
+\* A run that is paused has a step to resume, or a completion check owed that ends it.
+PausedRunHasWork == wr = "paused" => (~AllFinal \/ due)
 
 \* A running run ends, under fair steps, fair completion checks and the stalled-run pass.
 WorkflowEnds == (wr = "running") ~> (wr \in TerminalWfStates)

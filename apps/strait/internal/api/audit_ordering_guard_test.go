@@ -62,7 +62,7 @@ var orderingExempt = map[string]string{
 	"handleSkipWorkflowStep":          "callback-based, store call is inside callback",
 	"handleForceCompleteWorkflowStep": "callback-based, store call is inside callback",
 	"handleRetryWorkflowStep":         "callback-based, store call is inside callback",
-	"handleReplayWorkflowSubtree":     "iterates UpdateStepRunStatus",
+	"handleReplayWorkflowSubtree":     "callback-based, store call is inside callback",
 	"handleCompensateWorkflowRun":     "load-mutate-reload pattern",
 
 	// Job pause/resume: we call GetJob first, then PauseJob, then GetJob

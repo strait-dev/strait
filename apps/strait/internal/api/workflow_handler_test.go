@@ -24,6 +24,7 @@ type mockWorkflowTrigger struct {
 	skipStepFn          func(ctx context.Context, workflowRunID, stepRef, reason string) error
 	forceCompleteStepFn func(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error
 	resumeWorkflowFn    func(ctx context.Context, workflowRunID string) error
+	reopenStepsFn       func(ctx context.Context, workflowRunID string, stepRefs []string) (int, error)
 	onJobRunTerminal    func(ctx context.Context, run *domain.JobRun) error
 	onEventReceivedFn   func(ctx context.Context, trigger *domain.EventTrigger) error
 	onStepFailedFn      func(ctx context.Context, workflowRunID string, stepRunID string)
@@ -62,6 +63,13 @@ func (m *mockWorkflowTrigger) ResumeWorkflowRun(ctx context.Context, workflowRun
 		return m.resumeWorkflowFn(ctx, workflowRunID)
 	}
 	return nil
+}
+
+func (m *mockWorkflowTrigger) ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error) {
+	if m.reopenStepsFn != nil {
+		return m.reopenStepsFn(ctx, workflowRunID, stepRefs)
+	}
+	return len(stepRefs), nil
 }
 
 func (m *mockWorkflowTrigger) RetryWorkflowRun(ctx context.Context, originalRunID string) (*domain.WorkflowRun, error) {
@@ -3213,26 +3221,43 @@ func TestHandleRetryWorkflowStep_ErrorPaths(t *testing.T) {
 				Code)
 	})
 
-	t.Run("reset_error", func(t *testing.T) {
+	t.Run("reopen_refused", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
 			},
-			UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
-				return errors.New("db write failed")
-			},
 		}
-		cb := &mockWorkflowTrigger{}
+		cb := &mockWorkflowTrigger{reopenStepsFn: func(context.Context, string, []string) (int, error) {
+			return 0, fmt.Errorf("%w: a workflow run that is completed cannot be reopened", domain.ErrReopenRefused)
+		}}
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusConflict,
-			w.
-				Code)
+		require.Equal(t, http.StatusConflict, w.Code)
+		require.Contains(t, w.Body.String(), "cannot be reopened")
+	})
+
+	t.Run("reopen_error", func(t *testing.T) {
+		t.Parallel()
+		ms := &APIStoreMock{
+			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusFailed}, nil
+			},
+			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
+				return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
+			},
+		}
+		cb := &mockWorkflowTrigger{reopenStepsFn: func(context.Context, string, []string) (int, error) {
+			return 0, errors.New("db write failed")
+		}}
+		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/steps/review/retry", ""))
+		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 }
 

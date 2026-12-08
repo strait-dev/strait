@@ -28,9 +28,7 @@ func TestValidateWorkflowTransition_InvalidTransitions(t *testing.T) {
 	}{
 		{WfStatusCompleted, WfStatusRunning},
 		{WfStatusCompleted, WfStatusPending},
-		{WfStatusFailed, WfStatusRunning},
 		{WfStatusFailed, WfStatusCompleted},
-		{WfStatusTimedOut, WfStatusRunning},
 		{WfStatusCompensated, WfStatusRunning},
 		{WfStatusCompensationFailed, WfStatusRunning},
 		{WfStatusPending, WfStatusCompleted},
@@ -72,14 +70,12 @@ func TestValidateWorkflowTransition_TerminalHaveNoTransitions(t *testing.T) {
 			assert.Empty(t, transitions)
 		})
 	}
-	// failed and timed_out can transition to compensating.
+	// failed and timed_out can compensate, or reopen when an operator retries a step.
 	for _, status := range []WorkflowRunStatus{WfStatusFailed, WfStatusTimedOut} {
-		t.Run(string(status)+"_can_compensate", func(t *testing.T) {
-			transitions := validWorkflowTransitions[status]
-			assert.False(t,
-				len(transitions) !=
-
-					1 || transitions[0] != WfStatusCompensating)
+		t.Run(string(status)+"_can_compensate_or_reopen", func(t *testing.T) {
+			assert.ElementsMatch(t,
+				[]WorkflowRunStatus{WfStatusRunning, WfStatusCompensating},
+				validWorkflowTransitions[status])
 		})
 	}
 }
@@ -222,7 +218,6 @@ func TestValidateStepTransition_InvalidTransitions(t *testing.T) {
 		{"canceled_to_running", StepCanceled, StepRunning},
 		{"canceled_to_pending", StepCanceled, StepPending},
 		{"pending_to_failed", StepPending, StepFailed},
-		{"waiting_to_failed", StepWaiting, StepFailed},
 		{"running_to_running", StepRunning, StepRunning},
 		{"running_to_pending", StepRunning, StepPending},
 		{"running_to_waiting", StepRunning, StepWaiting},

@@ -1234,6 +1234,7 @@ func BenchmarkMergePayloads(b *testing.B) {
 }
 
 type mockCallbackStore struct {
+	reopenStepRunsFn                    func(ctx context.Context, scope store.ProjectScope, workflowRunID string, reopen []store.StepReopen, uncount map[string]int) (int64, error)
 	getStepRunByJobRunIDFn              func(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
 	getWorkflowStepRunFn                func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
 	listWorkflowStepRunsByIDsFn         func(ctx context.Context, ids []string) ([]domain.WorkflowStepRun, error)
@@ -1697,6 +1698,17 @@ func (m *mockCallbackStore) AreJobDependenciesSatisfied(ctx context.Context, run
 
 func (m *mockCallbackStore) GetWorkflowSnapshot(_ context.Context, _, _ string) (*domain.WorkflowSnapshot, error) {
 	return nil, nil // Fallback to live table by default in tests.
+}
+
+func (m *mockCallbackStore) ListStepRunsWithCounts(ctx context.Context, scope store.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error) {
+	return m.ListStepRunsByWorkflowRun(ctx, workflowRunID, 10000, nil)
+}
+
+func (m *mockCallbackStore) ReopenStepRuns(ctx context.Context, scope store.ProjectScope, workflowRunID string, reopen []store.StepReopen, uncount map[string]int) (int64, error) {
+	if m.reopenStepRunsFn != nil {
+		return m.reopenStepRunsFn(ctx, scope, workflowRunID, reopen, uncount)
+	}
+	return int64(len(reopen)), nil
 }
 
 func (m *mockCallbackStore) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {

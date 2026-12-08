@@ -120,6 +120,10 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 			f.record("resume " + id)
 			return nil
 		},
+		reopenStepsFn: func(_ context.Context, id string, _ []string) (int, error) {
+			f.record("reopen " + id)
+			return 1, nil
+		},
 	}
 	f.store, f.engine = ms, engine
 	f.srv = newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, engine, engine)

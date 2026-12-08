@@ -15,7 +15,8 @@ WfStates == {"pending", "running", "paused", "completed", "failed", "timed_out",
              "canceled", "compensating", "compensated", "compensation_failed"}
 
 \* internal/domain/workflow_fsm.go, validWorkflowTransitions: a state with no
-\* entry is final.
+\* entry is final. A failed or timed out run moves to running when an operator retries
+\* one of its steps.
 WfMoves == {
     <<"pending", "running">>,
     <<"pending", "canceled">>,
@@ -29,7 +30,9 @@ WfMoves == {
     <<"paused", "failed">>,
     <<"paused", "timed_out">>,
     <<"paused", "canceled">>,
+    <<"failed", "running">>,
     <<"failed", "compensating">>,
+    <<"timed_out", "running">>,
     <<"timed_out", "compensating">>,
     <<"compensating", "compensated">>,
     <<"compensating", "compensation_failed">>,

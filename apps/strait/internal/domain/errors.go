@@ -9,6 +9,10 @@ import (
 var (
 	ErrJobDisabled = errors.New("job is disabled")
 
+	// ErrReopenRefused is wrapped by the error the retry and replay routes get when the workflow
+	// run or a step is in a state they do not reopen. Its message says which.
+	ErrReopenRefused = errors.New("reopen refused")
+
 	// ErrIdempotencyConflict is returned when an insert fails due to the
 	// idempotency unique index constraint (idx_runs_idempotency). Callers
 	// should retry by looking up the existing run via GetRunByIdempotencyKey.
