@@ -231,6 +231,13 @@ database.
   closes the connection instead of signalling a process. Worker-mode runs make no endpoint call,
   so `Report.Problems()` counts them as completed without an effect; check the fake worker's
   ledger instead.
+- `DeliverySinks` is one receiver for webhook, notification, and log drain requests, keyed by the
+  delivery id (or the drain's `Idempotency-Key`), so `TestDeliveryKills` can compare what reached
+  the customer with the delivery rows after kills at the six delivery kill points. The log drain
+  sender refuses a loopback endpoint and has no `ALLOW_PRIVATE_ENDPOINTS` opt-in, so no drain batch
+  can arrive in this harness: `TestLogDrainKills` proves the lease and cursor side only, and the
+  drain sink must stay empty. A failed send doubles the drain's wait for its next claim up to five
+  minutes, which is why that test runs few kills.
 - Goroutines: every helper's goroutines end through its owner, which is `Stop` of the helper or
   the stack's closers, and a process's log readers end when the process exits. `RunKills` polls in
   the caller's goroutine.
