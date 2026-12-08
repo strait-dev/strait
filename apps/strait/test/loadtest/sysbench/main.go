@@ -23,6 +23,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"strait/test/loadtest/diag"
 )
 
 type binaryFlag []string
@@ -188,13 +190,15 @@ func runOne(ctx context.Context, in *infra, s scenario, bin namedBinary, round i
 		return res, err
 	}
 	e := &env{infra: in, endpoint: ep, database: database, scale: sc, rate: s.Rate}
+	e.diagEnv, e.diagOn = diag.FromEnv()
+	e.diagLabel = fmt.Sprintf("%s__%s__r%d", s.Name, bin.Label, round)
 	defer e.stop(context.WithoutCancel(ctx))
 	sequin, err := startFakeSequin()
 	if err != nil {
 		return res, err
 	}
 	defer sequin.close()
-	srv, err := startServer(ctx, bin.Path, bin.Label, database, logDir, mergeSettings(sequin.settings(), s.Env))
+	srv, err := startServer(ctx, bin.Path, bin.Label, database, logDir, mergeSettings(sequin.settings(), s.Env, e.diagEnv.ServerSettings()))
 	if err != nil {
 		return res, err
 	}

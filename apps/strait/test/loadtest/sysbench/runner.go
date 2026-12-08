@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/test/loadtest/diag"
 )
 
 // result is one scenario run of one binary, as written to the results
@@ -99,6 +101,13 @@ type env struct {
 	beginServer time.Duration
 	beginSelf   time.Duration
 	sampler     *connSampler
+
+	// diagEnv is the diagnostics a run asked for with LOADDIAG_DIR; diagOn is
+	// false when it asked for none.
+	diagEnv     diag.Env
+	diagOn      bool
+	diagLabel   string
+	diagSession *diag.Session
 }
 
 // scale shrinks a scenario for a quick pass.
@@ -179,6 +188,13 @@ func (e *env) begin(ctx context.Context) error {
 	e.beginServer = e.server.cpu()
 	e.beginSelf = processCPU(selfPID())
 	e.sampler = e.startSampler(ctx)
+	if e.diagOn {
+		session, err := e.diagEnv.Start(ctx, adminDSN(e.database), adminDSN("postgres"), e.server.URL)
+		if err != nil {
+			return fmt.Errorf("start diagnostics: %w", err)
+		}
+		e.diagSession = session
+	}
 	return nil
 }
 
@@ -198,6 +214,16 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 	serverCPU := e.server.cpu() - e.beginServer
 	pgCPU := snap.PostgresCPU - e.beginSnap.PostgresCPU
 	selfCPU := processCPU(selfPID()) - e.beginSelf
+	if e.diagSession != nil {
+		report, err := e.diagSession.Stop(ctx, runs)
+		e.diagSession = nil
+		if err != nil {
+			return fmt.Errorf("stop diagnostics: %w", err)
+		}
+		if _, err := report.WriteFiles(e.diagEnv.Dir, e.diagLabel); err != nil {
+			return fmt.Errorf("write diagnostics: %w", err)
+		}
+	}
 	res.PeakConnections, res.AvgConnections = peak, avg
 	res.ServerRSSMB = float64(e.server.rssKB()) / 1024
 	res.Duplicates = e.endpoint.duplicates.Load()
