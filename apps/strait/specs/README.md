@@ -43,6 +43,7 @@ which function or statement each action stands for.
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
 | [project-state](project-state/README.md) | the cached project state gate on several nodes: a suspension against reads in flight and lost invalidations |
+| [revoke-barrier](revoke-barrier/README.md) | a revoked API key against its shared cache entry: the barrier write, its fallbacks, and what the handler answers |
 | [lock-sessions](lock-sessions/README.md) | scheduler leader lock sessions against the background connection pool: no pool deadlock |
 
 ## Running

@@ -125,7 +125,7 @@ func (s *Server) ensureSDKRunActive(ctx context.Context, runID string) error {
 		}
 		return nil
 	}
-	return s.revalidateRunTokenState(ctx)
+	return s.revalidateRun(ctx, runID)
 }
 
 func sdkVersionFromContext(ctx context.Context) string {
@@ -324,8 +324,15 @@ func (s *Server) emitRunTokenRejectedAudit(ctx context.Context, runID, projectID
 
 func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 	runID, _ := ctx.Value(ctxRunIDKey).(string)
+	return s.revalidateRun(ctx, runID)
+}
+
+// revalidateRun checks the live state of runID for the request in ctx.
+func (s *Server) revalidateRun(ctx context.Context, runID string) error {
 	if runID == "" {
-		return nil
+		// Run-token routes always carry the run id from runTokenAuth. Without one
+		// there is nothing to check the request against, so it is refused.
+		return huma.Error401Unauthorized("missing run identity")
 	}
 	current, err := s.getRunTokenState(ctx, runID)
 	if err != nil {
@@ -333,7 +340,7 @@ func (s *Server) revalidateRunTokenState(ctx context.Context) error {
 			return huma.Error404NotFound("run not found")
 		}
 		if errors.Is(err, errRunTokenStateUnsupported) {
-			return nil
+			return huma.Error401Unauthorized("run token state lookup unavailable")
 		}
 		return huma.Error500InternalServerError("failed to verify run status")
 	}
