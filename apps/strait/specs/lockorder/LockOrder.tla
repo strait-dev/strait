@@ -10,9 +10,12 @@ CONSTANTS
   \* The silence fence takes a run before its attempt, like every other move.
   SilenceLocksRunFirst,
   \* The heartbeat batch takes attempts in run order.
-  BeatOrdered
+  BeatOrdered,
+  \* A heartbeat of one run takes no explicit lock, so it holds the one attempt its update writes
+  \* and nothing else. Without the guard the same plain update would be used for two runs.
+  LoneBeatHoldsOne
 
-Actors == {"set", "silent", "beat", "single"}
+Actors == {"set", "silent", "beat", "lone", "single"}
 
 Run1 == "run1"  Run2 == "run2"
 Att1 == "att1"  Att2 == "att2"
@@ -34,6 +37,9 @@ Plans(a) ==
     [] a = "beat" ->
          \* BatchUpdateHeartbeat writes attempts and no run.
          IF BeatOrdered THEN {InOrder} ELSE {InOrder, Reversed}
+    [] a = "lone" ->
+         \* beatRuns of one run: a plain update of its open attempt.
+         IF LoneBeatHoldsOne THEN {<<Att1>>, <<Att2>>} ELSE {InOrder, Reversed}
     [] a = "single" ->
          \* One move of one run.
          {<<Run2, Att2>>}
