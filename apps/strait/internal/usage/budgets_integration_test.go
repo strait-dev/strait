@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -185,6 +186,32 @@ func TestBudgetsPostgres(t *testing.T) {
 		assert.EqualValues(t, 51, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
 		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost), "a priced meter never holds reported cost")
 		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
+	})
+
+	t.Run("RUNS-142 a stop under DropOldest hides what it overflows in its own transaction", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		_, err := store.New(testDB.Pool).UpsertCostBudget(ctx, f.scope, domain.CostBudget{
+			Scope: domain.CostBudgetJob, ScopeID: f.job.ID, Period: domain.CostPeriodRun,
+			LimitMicroUSD: 50, OnBreach: domain.CostBudgetBlock,
+		})
+		require.NoError(t, err)
+		budgets := newPGBudgets().WithDeadLetterCap(deadletter.NewCap(
+			store.New(testDB.Pool), deadletter.Limits{MaxPerJob: 1, Policy: deadletter.DropOldest}, nil))
+		first, second := f.claim(t), f.claim(t)
+
+		for _, claim := range []usage.RunClaim{first, second} {
+			_, err = reportCost(ctx, t, budgets, claim, 51)
+			require.ErrorIs(t, err, usage.ErrBudgetExhausted)
+		}
+
+		var visible, hidden int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT count(*) FILTER (WHERE visible_until IS NULL), count(*) FILTER (WHERE visible_until IS NOT NULL)
+			FROM runs WHERE project_id = $1 AND state = 'dead_letter'`, f.project).Scan(&visible, &hidden))
+		assert.Equal(t, 1, visible, "the queue is at its cap of one")
+		assert.Equal(t, 1, hidden, "the oldest dead letter was hidden by the second stop")
+		assert.Equal(t, "dead_letter", runState(t, first.RunID))
+		assert.Equal(t, "dead_letter", runState(t, second.RunID))
 	})
 
 	t.Run("USE-061 concurrent reports of one run record its largest total once", func(t *testing.T) {

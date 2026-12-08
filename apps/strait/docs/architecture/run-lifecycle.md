@@ -444,8 +444,8 @@ transaction of the move (`RunMove.DeadLetterLimits`, `store/dlq_trim.go`), so st
 process cannot leave the queue over a cap. The movers of one project trim one after another, so
 two of them cannot each count the queue without the other's letters. A job gives up at most one letter for each it brought and
 never its only one, so a job's first dead letter can still pass a full project cap. The reaper
-decides `reject` for a whole pass before its move. A cost budget stop hides its one letter
-before the move, and two of them at once can pass the cap by one.
+decides `reject` for a whole pass before its move. A cost budget stop carries the limits in its
+own transaction (`UpdateRunStatusTrimmed`) and hides its overflow there, like the other movers.
 `specs/deadletter-trim` is the model.
 
 Under `reject` a full cap also refuses new triggers of the job with 409 and `reason=dead_letter_full`

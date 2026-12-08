@@ -40,6 +40,8 @@ type fakeBudgetData struct {
 	queries []domain.CostUseQuery
 
 	setErr, useErr, txErr error
+	// trimmed lists the runs whose move into dead_letter carried the dead-letter limits.
+	trimmed []string
 	// reportCap is the project's max_reported_cost_per_run_microusd. Zero is the default.
 	reportCap int64
 
@@ -352,6 +354,18 @@ func (f *fakeBudgetData) UpdateRunStatus(_ context.Context, id string, from, to 
 	// The store raises the generation whenever a run leaves its claim.
 	if to == domain.RunStateQueued || to == domain.RunStateWaiting || to == domain.RunStatePaused {
 		run.generation++
+	}
+	return nil
+}
+
+func (f *fakeBudgetData) UpdateRunStatusTrimmed(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, limits store.DLQLimits) error {
+	if err := f.UpdateRunStatus(ctx, id, from, to, fields); err != nil {
+		return err
+	}
+	if to == domain.RunStateDeadLetter && limits != (store.DLQLimits{}) {
+		f.mu.Lock()
+		f.trimmed = append(f.trimmed, id)
+		f.mu.Unlock()
 	}
 	return nil
 }

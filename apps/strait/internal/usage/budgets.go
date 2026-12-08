@@ -61,6 +61,9 @@ type BudgetTx interface {
 	GetCostHold(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostHold, error)
 	ApprovedCostBudgets(ctx context.Context, scope store.ProjectScope, runID string) ([]string, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	// UpdateRunStatusTrimmed moves a run and, into dead_letter, hides what the limits overflow in
+	// the same transaction.
+	UpdateRunStatusTrimmed(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, limits store.DLQLimits) error
 	// The dead-letter cap counts and hides in the transaction that stops a run.
 	deadletter.Store
 }
