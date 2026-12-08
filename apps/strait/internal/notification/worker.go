@@ -28,6 +28,8 @@ type Worker struct {
 
 	// interval is the poll period; zero means defaultPollInterval.
 	interval time.Duration
+	// claimTimeout bounds one claim; zero means notificationClaimTimeout.
+	claimTimeout time.Duration
 	// grace is how long a send in flight outlives the shutdown; zero means
 	// shutdownGrace.
 	grace time.Duration
@@ -49,6 +51,9 @@ const deliveryLeaseDuration time.Duration = 120_000_000_000
 const (
 	notificationClaimBatchSize   = 16
 	notificationWorkerConcurrent = 8
+	// notificationClaimTimeout bounds one claim. The claim locks its rows in key
+	// order and waits for one another node holds, so it must not wait without end.
+	notificationClaimTimeout = 30 * time.Second
 )
 
 // NewWorker creates a notification delivery worker.
@@ -170,7 +175,7 @@ func (w *Worker) process(ctx context.Context) { w.processWith(ctx, ctx) }
 // processWith claims on claimCtx and sends on sendCtx, which may outlive it.
 func (w *Worker) processWith(claimCtx, sendCtx context.Context) {
 	for {
-		deliveries, err := w.store.ClaimPendingNotificationDeliveries(claimCtx, notificationClaimBatchSize, deliveryLeaseDuration)
+		deliveries, err := w.claim(claimCtx)
 		if err != nil {
 			if claimCtx.Err() == nil {
 				slog.Error("failed to claim pending notification deliveries", "error", err)
@@ -183,6 +188,19 @@ func (w *Worker) processWith(claimCtx, sendCtx context.Context) {
 
 		w.dispatchBatch(sendCtx, deliveries)
 	}
+}
+
+// claim leases a batch of due deliveries. The claim waits for a row another node
+// holds, so it has a deadline: a holder that never lets go ends this pass, not
+// the loop.
+func (w *Worker) claim(ctx context.Context) ([]domain.NotificationDelivery, error) {
+	timeout := w.claimTimeout
+	if timeout <= 0 {
+		timeout = notificationClaimTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return w.store.ClaimPendingNotificationDeliveries(ctx, notificationClaimBatchSize, deliveryLeaseDuration)
 }
 
 func (w *Worker) dispatchBatch(ctx context.Context, deliveries []domain.NotificationDelivery) {
