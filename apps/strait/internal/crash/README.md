@@ -95,6 +95,14 @@ processes were given.
   `MaxGap` (100 ms to 1.5 s), restarts any target that exits within `RestartTimeout` (60 s), and
   returns after `Kills` kills with every target running. `KillStats` splits harness kills,
   kill point kills (`ByPoint`), and unexpected exits.
+- `RunScheduledKills(ctx, ScheduledKillPlan) (KillStats, error)` is `RunKills` without chance in
+  the kill points. One target at a time is armed with one point at probability 1, in a fixed order
+  (`Points` by process name, `BlockLen` kills per target in turn), and the target kills itself at
+  its first run that reaches the point. A SIGKILL arms the first point of each block, and one
+  SIGKILL at a random time hits an unarmed target after every `RandomEvery` point kills. Only the
+  gaps and the victims are random, drawn from `Seed` (`SeedFromEnv`, `STRAIT_CRASH_SEED`), so a
+  run repeats. Each point fires at least as often as the schedule holds, and a point no run
+  reaches fails the loop after `PointTimeout`.
 - `KillAll(ctx, procs)` and `KillsFromEnv(tb, def)` (`STRAIT_CRASH_KILLS`).
 
 **Timers and clocks** (`timers.go`, `clock.go`): `TimerWakes(ctx)` reads every scheduled run with
@@ -234,6 +242,15 @@ for the outbox, and `TRIG` for schedules.
   DUR-005). Each first runs `sweepKillPoints` (`p0_sweep_test.go`), which arms one kill point of
   the run path at a time on one process and drives it until it fires, so every point is
   required, not left to the random kills.
+- `p3_bar_test.go`: the job crash bar of P3 on `RunScheduledKills`: every kill point on the run
+  path fires a known number of times, a run finishes only as D18 counts it (completed, or
+  dead_letter with reason crash after its attempts), and the key is honored once and carried
+  unchanged (DUR-001 to DUR-004).
+- `runs_engine_kill_test.go`: three engines in all mode killed at every point on the run path
+  (RUNS-272). `runs_crash_attempts_test.go`: a run that crashes on every attempt ends
+  dead_letter with reason crash (DUR-061, RUNS-269). `dashboard_latency_test.go`: commit to live
+  update p99 under steady writes (EVT-204, LOAD-008). `bar_inventory_test.go`: each P3 crash bar
+  names a test that exists. `kill_schedule_test.go`: the schedule of `RunScheduledKills`.
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
   all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
   signature through the job cache.
