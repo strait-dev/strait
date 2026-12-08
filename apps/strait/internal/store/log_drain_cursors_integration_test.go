@@ -217,16 +217,16 @@ func TestLogDrainCursor(t *testing.T) {
 		claim := f.claim(t, ctx, 10)[0]
 		f.feedRun(t, ctx, 1)
 
-		passed, expired, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		sweep, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 		require.NoError(t, err)
-		assert.Zero(t, passed+expired, "a row was removed before its drain passed it")
+		assert.Zero(t, sweep.Passed+sweep.Expired, "a row was removed before its drain passed it")
 
 		_, err = f.q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0)
 		require.NoError(t, err)
-		passed, expired, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		sweep, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 		require.NoError(t, err)
-		assert.Equal(t, int64(1), passed)
-		assert.Zero(t, expired)
+		assert.Equal(t, int64(1), sweep.Passed)
+		assert.Zero(t, sweep.Expired)
 
 		// Runs of a project whose drains are gone go with retention, and no
 		// drain missed them.
@@ -238,10 +238,10 @@ func TestLogDrainCursor(t *testing.T) {
 		require.NoError(t, err)
 		_, err = testDB.Pool.Exec(ctx, `UPDATE log_drains SET created_at = now() - interval '3 hours'`)
 		require.NoError(t, err)
-		passed, expired, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		sweep, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 		require.NoError(t, err)
-		assert.Zero(t, passed)
-		assert.Equal(t, int64(1), expired, "only a run a drain still needed counts as expired")
+		assert.Zero(t, sweep.Passed)
+		assert.Equal(t, int64(1), sweep.Expired, "only a run a drain still needed counts as expired")
 		var left int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM log_drain_feed`).Scan(&left))
 		assert.Zero(t, left)
@@ -262,11 +262,133 @@ func TestLogDrainCursor(t *testing.T) {
 		assert.Equal(t, healthy.drain.ID, claims[0].Drain.ID)
 	})
 
+	t.Run("EVT-194 a drain disabled while runs were fed gets them when enabled again", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		require.NoError(t, f.q.UpdateLogDrain(ctx, f.drain.ID, f.drain.ProjectID, map[string]any{"enabled": false}))
+		run := f.feedRun(t, ctx, 1)
+		assert.Empty(t, f.claim(t, ctx, 10))
+
+		require.NoError(t, f.q.UpdateLogDrain(ctx, f.drain.ID, f.drain.ProjectID, map[string]any{"enabled": true}))
+		claims := f.claim(t, ctx, 10)
+		require.Len(t, claims, 1)
+		assert.Equal(t, []string{run.ID}, runIDsOf(f.batch(t, ctx, claims[0])))
+	})
+
+	t.Run("EVT-199 a claim waits for the relay's feed and then takes the drain", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		f.feedRun(t, ctx, 1)
+		run := mustCreateRun(t, ctx, f.q, f.job)
+
+		relay, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = relay.Rollback(ctx) }()
+		require.NoError(t, store.New(relay).CreateOutboxLogDrainRuns(ctx, logDrainTestScope, []store.OutboxLogDrainRun{
+			{ProjectID: run.ProjectID, RunID: run.ID},
+		}))
+
+		var (
+			wg      conc.WaitGroup
+			claimed []domain.LogDrainClaim
+		)
+		wg.Go(func() {
+			var err error
+			claimed, err = f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute)
+			assert.NoError(t, err)
+		})
+		require.Eventually(t, func() bool {
+			var waiting int
+			err := testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+			return err == nil && waiting > 0
+		}, 10*time.Second, 10*time.Millisecond, "the claim did not wait for the relay")
+		require.NoError(t, relay.Commit(ctx))
+		wg.Wait()
+
+		require.Len(t, claimed, 1)
+		assert.Equal(t, f.drain.ID, claimed[0].Drain.ID)
+	})
+
+	t.Run("EVT-199 a drain whose runs expired is not read again until it is fed", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		f.feedRun(t, ctx, 1)
+		expireLogDrainFeed(t, ctx)
+
+		sweep, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), sweep.Expired)
+		assert.Zero(t, sweep.Behind, "a drain with nothing left is still listed")
+		assert.Zero(t, listedLogDrains(t, ctx))
+
+		run := f.feedRun(t, ctx, 1)
+		claims := f.claim(t, ctx, 10)
+		require.Len(t, claims, 1)
+		assert.Equal(t, []string{run.ID}, runIDsOf(f.batch(t, ctx, claims[0])))
+		sweep, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), sweep.Behind)
+	})
+
+	t.Run("EVT-199 a run fed while the sweep runs stays listed", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		f.feedRun(t, ctx, 1)
+		_, err := testDB.Pool.Exec(ctx, `DELETE FROM log_drain_feed`)
+		require.NoError(t, err)
+		run := mustCreateRun(t, ctx, f.q, f.job)
+		require.NoError(t, f.q.InsertEvent(ctx, &domain.RunEvent{RunID: run.ID, Type: "log", Level: "info", Message: "line"}))
+
+		relay, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = relay.Rollback(ctx) }()
+		require.NoError(t, store.New(relay).CreateOutboxLogDrainRuns(ctx, logDrainTestScope, []store.OutboxLogDrainRun{
+			{ProjectID: run.ProjectID, RunID: run.ID},
+		}))
+
+		// The sweep reads the cursor before the feed commits and writes after it.
+		var wg conc.WaitGroup
+		wg.Go(func() {
+			_, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+			assert.NoError(t, err)
+		})
+		require.Eventually(t, func() bool {
+			var waiting int
+			err := testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+			return err == nil && waiting > 0
+		}, 10*time.Second, 10*time.Millisecond)
+		require.NoError(t, relay.Commit(ctx))
+		wg.Wait()
+
+		claims := f.claim(t, ctx, 10)
+		require.Len(t, claims, 1, "the sweep unlisted a drain that had just been fed")
+		assert.Equal(t, []string{run.ID}, runIDsOf(f.batch(t, ctx, claims[0])))
+	})
+
+	t.Run("EVT-199 a run fed past a drain the relay did not see is listed by the next sweep", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		run := f.feedRun(t, ctx, 1)
+		// The drain was created while the relay pass ran: the pass wrote no mark for it.
+		_, err := testDB.Pool.Exec(ctx, `DELETE FROM log_drain_cursors`)
+		require.NoError(t, err)
+		assert.Empty(t, f.claim(t, ctx, 10))
+
+		sweep, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), sweep.Behind)
+		claims := f.claim(t, ctx, 10)
+		require.Len(t, claims, 1)
+		assert.Equal(t, []string{run.ID}, runIDsOf(f.batch(t, ctx, claims[0])))
+	})
+
 	t.Run("EVT-189 the cross-project statements need a system scope", func(t *testing.T) {
 		q := mustStore(t)
 		_, err := q.ClaimLogDrains(ctx, store.SystemScope{}, 1, 1, time.Minute)
 		require.ErrorIs(t, err, store.ErrMissingScope)
-		_, _, err = q.SweepLogDrainFeed(ctx, store.SystemScope{}, time.Hour, 1)
+		_, err = q.SweepLogDrainFeed(ctx, store.SystemScope{}, time.Hour, 1)
 		require.ErrorIs(t, err, store.ErrMissingScope)
 		err = q.CreateOutboxLogDrainRuns(ctx, store.SystemScope{}, nil)
 		require.ErrorIs(t, err, store.ErrMissingScope)
@@ -296,10 +418,10 @@ func TestClaimLogDrains_ReadsHeadsWithStaleStatistics(t *testing.T) {
 	exec(`INSERT INTO log_drain_feed (project_id, run_id)
 		SELECT d.project_id, uuidv7() FROM generate_series(1, $1::int), log_drains d`, perDrain)
 	// Nine drains in ten have caught up.
-	exec(`INSERT INTO log_drain_cursors (project_id, drain_id, last_seq)
-		SELECT d.project_id, d.id, (SELECT max(seq) FROM log_drain_feed f WHERE f.project_id = d.project_id)
+	exec(`INSERT INTO log_drain_cursors (project_id, drain_id, fed_seq, last_seq)
+		SELECT d.project_id, d.id, h.head, CASE WHEN d.n % 10 = 0 THEN 0 ELSE h.head END
 		FROM (SELECT project_id, id, row_number() OVER (ORDER BY id) AS n FROM log_drains) d
-		WHERE d.n % 10 <> 0`)
+		CROSS JOIN LATERAL (SELECT max(seq) AS head FROM log_drain_feed f WHERE f.project_id = d.project_id) h`)
 
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
@@ -317,4 +439,44 @@ func TestClaimLogDrains_ReadsHeadsWithStaleStatistics(t *testing.T) {
 
 	assert.Len(t, claims, 10, "EVT-195")
 	assert.Less(t, rowsRead()-before, drains*perDrain, "EVT-195 feed rows read by one claim")
+}
+
+// expireLogDrainFeed ages every drain and fed run past a retention of an hour.
+func expireLogDrainFeed(t *testing.T, ctx context.Context) {
+	t.Helper()
+	_, err := testDB.Pool.Exec(ctx, `UPDATE log_drains SET created_at = now() - interval '3 hours'`)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE log_drain_feed SET created_at = now() - interval '2 hours'`)
+	require.NoError(t, err)
+}
+
+// listedLogDrains counts the drains a claim reads.
+func listedLogDrains(t *testing.T, ctx context.Context) (n int) {
+	t.Helper()
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT count(*) FROM log_drain_cursors WHERE fed_seq > last_seq`).Scan(&n))
+	return n
+}
+
+// A claim reads the drains with something to send, not every enabled drain.
+func TestClaimLogDrains_ReadsOnlyDrainsBehindTheirFeed(t *testing.T) {
+	const drains, behind = 500, 3
+	ctx := context.Background()
+	mustClean(t, ctx)
+	seedLogDrains(t, ctx, drains, behind)
+	// The seed's updates leave dead index entries, which autovacuum removes on a
+	// live system. The statistics stay as the seed left them.
+	_, err := testDB.Pool.Exec(ctx, `VACUUM log_drain_cursors`)
+	require.NoError(t, err)
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	tables := []string{"log_drains", "log_drain_cursors", "log_drain_feed"}
+	before := rowsReturned(t, ctx, tx, tables...)
+	claims, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 20, time.Minute)
+	require.NoError(t, err)
+
+	assert.Len(t, claims, behind, "EVT-195")
+	assert.Less(t, rowsReturned(t, ctx, tx, tables...)-before, int64(drains), "EVT-195 rows read by one claim")
 }

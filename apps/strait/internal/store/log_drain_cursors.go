@@ -14,7 +14,8 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// The log drain's feed and cursors. The model is specs/logdrain/LogDrain.tla.
+// The log drain's feed and cursors. The models are specs/logdrain/LogDrain.tla
+// and specs/logdrainpending/LogDrainPending.tla.
 
 // OutboxLogDrainRun is a finished run the event relay hands to the log drains of
 // its project.
@@ -23,9 +24,9 @@ type OutboxLogDrainRun struct {
 	RunID     string
 }
 
-// CreateOutboxLogDrainRuns appends the runs to the feed, in order, in one
-// statement. Only the fenced relay pass calls it: that keeps seq in commit
-// order, which the cursors rely on.
+// CreateOutboxLogDrainRuns appends the runs to the feed, in order, and marks the
+// drains of their projects as behind, in one statement. Only the fenced relay
+// pass calls it: that keeps seq in commit order, which the cursors rely on.
 func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemScope, runs []OutboxLogDrainRun) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateOutboxLogDrainRuns")
 	defer span.End()
@@ -40,11 +41,27 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 	for i := range runs {
 		projects[i], ids[i] = runs[i].ProjectID, runs[i].RunID
 	}
+	// Cursor rows are locked in key order. FOR KEY SHARE passes over a drain
+	// deleted while the statement ran, where the foreign key would fail it.
 	const query = `
-		INSERT INTO log_drain_feed (project_id, run_id)
-		SELECT f.project_id, f.run_id
-		FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS f(project_id, run_id, position)
-		ORDER BY f.position`
+		WITH fed AS (
+			INSERT INTO log_drain_feed (project_id, run_id)
+			SELECT f.project_id, f.run_id
+			FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS f(project_id, run_id, position)
+			ORDER BY f.position
+			RETURNING project_id, seq
+		), heads AS (
+			SELECT project_id, max(seq) AS head FROM fed GROUP BY project_id
+		), listening AS (
+			SELECT d.project_id, d.id, h.head
+			FROM heads h
+			JOIN log_drains d ON d.project_id = h.project_id
+			ORDER BY d.project_id, d.id
+			FOR KEY SHARE OF d
+		)
+		INSERT INTO log_drain_cursors (project_id, drain_id, fed_seq)
+		SELECT project_id, id, head FROM listening
+		ON CONFLICT (project_id, drain_id) DO UPDATE SET fed_seq = GREATEST(log_drain_cursors.fed_seq, EXCLUDED.fed_seq)`
 	if _, err := q.db.Exec(ctx, query, projects, ids); err != nil {
 		return fmt.Errorf("create log drain runs: %w", err)
 	}
@@ -56,6 +73,8 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 // A drain has one holder at a time. A batch already fixed, by a failed or an
 // expired attempt, is claimed unchanged. A drain whose credentials cannot be
 // read is left out and named in the error, beside the claims of the others.
+// A claim waits for a relay pass that holds the drain's cursor row, which lasts
+// one batch.
 func (q *Queries) ClaimLogDrains(
 	ctx context.Context, system SystemScope, limit, batchRuns int, lease time.Duration,
 ) ([]domain.LogDrainClaim, error) {
@@ -68,38 +87,59 @@ func (q *Queries) ClaimLogDrains(
 	if limit <= 0 {
 		return nil, nil
 	}
-	// last_seq is carried into the upsert so that a claim computed before another
-	// node moved the cursor writes nothing.
+	// Only the drains behind their feed are read, through a partial index. The
+	// EXISTS check drops a drain whose unsent rows retention removed. OFFSET 0
+	// keeps the planner from joining every drain first: it cannot estimate how
+	// many rows have fed_seq past last_seq.
+	//
+	// The candidates are picked without a lock, then locked in key order, so two
+	// claims and the relay never wait on each other in a cycle. A lock taken
+	// after another claim or the relay released it is checked again: a drain that
+	// is no longer free or behind is left out, and the update names last_seq as
+	// read, so a claim computed before another node moved the cursor writes
+	// nothing.
 	const query = `
-		WITH due AS (
-			SELECT d.project_id, d.id, d.created_at, COALESCE(c.last_seq, 0) AS last_seq
-			FROM log_drains d
-			LEFT JOIN log_drain_cursors c ON c.project_id = d.project_id AND c.drain_id = d.id
-			WHERE d.enabled
+		WITH picked AS MATERIALIZED (
+			SELECT c.project_id, c.drain_id
+			FROM log_drain_cursors c
+			CROSS JOIN LATERAL (
+				SELECT d.created_at FROM log_drains d
+				WHERE d.id = c.drain_id AND d.project_id = c.project_id AND d.enabled
+				  AND EXISTS (
+					SELECT 1 FROM log_drain_feed f
+					WHERE f.project_id = c.project_id AND f.seq > c.last_seq AND f.created_at >= d.created_at)
+				OFFSET 0
+			) d
+			WHERE c.fed_seq > c.last_seq
 			  AND (c.lease_until IS NULL OR c.lease_until <= now())
 			  AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= now())
-			  AND EXISTS (
-				SELECT 1 FROM log_drain_feed f
-				WHERE f.project_id = d.project_id AND f.seq > COALESCE(c.last_seq, 0) AND f.created_at >= d.created_at)
-			ORDER BY c.last_attempt_at NULLS FIRST, d.id
+			ORDER BY c.last_attempt_at NULLS FIRST, c.drain_id
 			LIMIT $1
+		), locked AS MATERIALIZED (
+			SELECT l.project_id, l.drain_id, l.last_seq, l.created_at
+			FROM (SELECT project_id, drain_id FROM picked ORDER BY project_id, drain_id) p
+			CROSS JOIN LATERAL (
+				SELECT c.project_id, c.drain_id, c.last_seq, d.created_at
+				FROM log_drain_cursors c
+				JOIN log_drains d ON d.id = c.drain_id AND d.project_id = c.project_id
+				WHERE c.project_id = p.project_id AND c.drain_id = p.drain_id
+				  AND c.fed_seq > c.last_seq
+				  AND (c.lease_until IS NULL OR c.lease_until <= now())
+				  AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= now())
+				FOR UPDATE OF c
+			) l
 		), claimed AS (
-			INSERT INTO log_drain_cursors AS c (
-				project_id, drain_id, last_seq, batch_upto, lease_owner, lease_until, last_attempt_at)
-			SELECT due.project_id, due.id, due.last_seq,
-			       (SELECT max(b.seq) FROM (
-				       SELECT f.seq FROM log_drain_feed f
-				       WHERE f.project_id = due.project_id AND f.seq > due.last_seq AND f.created_at >= due.created_at
-				       ORDER BY f.seq
-				       LIMIT $2) b),
-			       $3, now() + $4::interval, now()
-			FROM due
-			ON CONFLICT (project_id, drain_id) DO UPDATE
-			SET batch_upto = COALESCE(c.batch_upto, EXCLUDED.batch_upto),
-			    lease_owner = EXCLUDED.lease_owner,
-			    lease_until = EXCLUDED.lease_until,
-			    last_attempt_at = EXCLUDED.last_attempt_at
-			WHERE c.last_seq = EXCLUDED.last_seq
+			UPDATE log_drain_cursors c
+			SET batch_upto = COALESCE(c.batch_upto,
+			        (SELECT max(b.seq) FROM (
+				        SELECT f.seq FROM log_drain_feed f
+				        WHERE f.project_id = locked.project_id AND f.seq > locked.last_seq AND f.created_at >= locked.created_at
+				        ORDER BY f.seq
+				        LIMIT $2) b)),
+			    lease_owner = $3, lease_until = now() + $4::interval, last_attempt_at = now()
+			FROM locked
+			WHERE c.project_id = locked.project_id AND c.drain_id = locked.drain_id
+			  AND c.last_seq = locked.last_seq
 			  AND (c.lease_until IS NULL OR c.lease_until <= now())
 			  AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= now())
 			RETURNING c.project_id, c.drain_id, c.last_seq, c.batch_upto, c.failures
@@ -255,16 +295,16 @@ func (q *Queries) DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim,
 }
 
 // SweepLogDrainFeed removes up to limit feed rows every drain of their project
-// has passed, and up to limit rows older than retention. expired counts those of
-// the second kind that some drain never received.
+// has passed, and up to limit rows older than retention. It then takes up to
+// limit drains with nothing left to receive off the claim's list.
 func (q *Queries) SweepLogDrainFeed(
 	ctx context.Context, system SystemScope, retention time.Duration, limit int,
-) (passed, expired int64, err error) {
+) (sweep domain.LogDrainSweep, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepLogDrainFeed")
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
-		return 0, 0, fmt.Errorf("sweep log drain feed: %w", err)
+		return sweep, fmt.Errorf("sweep log drain feed: %w", err)
 	}
 	// Each project's rows are read by range, up to its slowest drain, so a long
 	// backlog is not walked on every sweep.
@@ -280,9 +320,9 @@ func (q *Queries) SweepLogDrainFeed(
 			LIMIT $1)`
 	tag, err := q.db.Exec(ctx, passedQuery, limit)
 	if err != nil {
-		return 0, 0, fmt.Errorf("sweep passed log drain runs: %w", err)
+		return sweep, fmt.Errorf("sweep passed log drain runs: %w", err)
 	}
-	passed = tag.RowsAffected()
+	sweep.Passed = tag.RowsAffected()
 
 	const expiredQuery = `
 		WITH gone AS (
@@ -298,8 +338,52 @@ func (q *Queries) SweepLogDrainFeed(
 			SELECT 1 FROM log_drains d
 			LEFT JOIN log_drain_cursors c ON c.project_id = d.project_id AND c.drain_id = d.id
 			WHERE d.project_id = g.project_id AND g.created_at >= d.created_at AND g.seq > COALESCE(c.last_seq, 0))`
-	if err := q.db.QueryRow(ctx, expiredQuery, retention, limit).Scan(&expired); err != nil {
-		return passed, 0, fmt.Errorf("sweep expired log drain runs: %w", err)
+	if err := q.db.QueryRow(ctx, expiredQuery, retention, limit).Scan(&sweep.Expired); err != nil {
+		return sweep, fmt.Errorf("sweep expired log drain runs: %w", err)
 	}
-	return passed, expired, nil
+
+	// A drain created while a relay pass ran can have a run fed past it with no
+	// mark. This statement lists such a drain again: it raises the mark and never
+	// lowers it, so it cannot undo a later feed.
+	const repairQuery = `
+		INSERT INTO log_drain_cursors AS c (project_id, drain_id, fed_seq)
+		SELECT d.project_id, d.id, h.head
+		FROM log_drains d
+		CROSS JOIN LATERAL (
+			SELECT max(f.seq) AS head FROM log_drain_feed f
+			WHERE f.project_id = d.project_id AND f.created_at >= d.created_at) h
+		LEFT JOIN log_drain_cursors k ON k.project_id = d.project_id AND k.drain_id = d.id
+		WHERE d.enabled AND h.head > COALESCE(k.fed_seq, 0) AND h.head > COALESCE(k.last_seq, 0)
+		ORDER BY d.project_id, d.id
+		LIMIT $1
+		ON CONFLICT (project_id, drain_id) DO UPDATE SET fed_seq = GREATEST(c.fed_seq, EXCLUDED.fed_seq)`
+	if _, err := q.db.Exec(ctx, repairQuery, limit); err != nil {
+		return sweep, fmt.Errorf("repair log drain cursors: %w", err)
+	}
+	// The update writes only while the marks are the ones the statement read: a
+	// run fed in between keeps its drain listed.
+	const settleQuery = `
+		WITH idle AS (
+			SELECT c.project_id, c.drain_id, c.fed_seq, c.last_seq
+			FROM log_drain_cursors c
+			JOIN log_drains d ON d.id = c.drain_id AND d.project_id = c.project_id
+			WHERE c.fed_seq > c.last_seq
+			  AND (c.lease_until IS NULL OR c.lease_until <= now())
+			  AND NOT EXISTS (
+				SELECT 1 FROM log_drain_feed f
+				WHERE f.project_id = c.project_id AND f.seq > c.last_seq AND f.created_at >= d.created_at)
+			LIMIT $1
+		), settled AS (
+			UPDATE log_drain_cursors c
+			SET fed_seq = c.last_seq
+			FROM idle
+			WHERE c.project_id = idle.project_id AND c.drain_id = idle.drain_id
+			  AND c.fed_seq = idle.fed_seq AND c.last_seq = idle.last_seq
+			RETURNING 1
+		)
+		SELECT (SELECT count(*) FROM log_drain_cursors WHERE fed_seq > last_seq) - (SELECT count(*) FROM settled)`
+	if err := q.db.QueryRow(ctx, settleQuery, limit).Scan(&sweep.Behind); err != nil {
+		return sweep, fmt.Errorf("settle log drain cursors: %w", err)
+	}
+	return sweep, nil
 }
