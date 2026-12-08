@@ -32,12 +32,20 @@ type memoryStore struct {
 	looks int
 
 	// fail names a call that returns its error: "claim", "list", "pin",
-	// "advance", "defer" or "sweep".
+	// "advance", "defer", "record" or "sweep".
 	fail map[string]error
 	// delays are the delays of every deferral, in order.
 	delays []time.Duration
 	// expired is what a sweep reports.
 	expired int64
+	// dead is every batch of runs given up on, in order, with the cursor
+	// position when it was recorded.
+	dead []memoryDead
+}
+
+type memoryDead struct {
+	domain.LogDrainDead
+	cursorThen int64
 }
 
 type memoryFeedRow struct {
@@ -240,6 +248,16 @@ func (m *memoryStore) DeferLogDrain(_ context.Context, claim domain.LogDrainClai
 	m.delays = append(m.delays, retry.Delay)
 	c.upTo, c.failures, c.owner, c.nextAt = retry.UpTo, retry.Failures, "", time.Now().Add(retry.Delay)
 	return true, nil
+}
+
+func (m *memoryStore) RecordLogDrainDead(_ context.Context, _ store.SystemScope, claim domain.LogDrainClaim, dead domain.LogDrainDead) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail["record"]; err != nil {
+		return err
+	}
+	m.dead = append(m.dead, memoryDead{LogDrainDead: dead, cursorThen: m.cursors[claim.Drain.ID].last})
+	return nil
 }
 
 func (m *memoryStore) SweepLogDrainFeed(context.Context, store.SystemScope, time.Duration, int) (domain.LogDrainSweep, error) {

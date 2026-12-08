@@ -175,6 +175,8 @@ const (
 	AuditActionLogDrainCreated = "log_drain.created"
 	AuditActionLogDrainUpdated = "log_drain.updated"
 	AuditActionLogDrainDeleted = "log_drain.deleted"
+	// AuditActionLogDrainRunsDropped records runs a log drain gave up on.
+	AuditActionLogDrainRunsDropped = "log_drain.runs_dropped"
 
 	// Notification channels.
 	AuditActionNotificationChannelCreated = "notification_channel.created"
@@ -353,6 +355,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionLogDrainCreated:                 {},
 	AuditActionLogDrainUpdated:                 {},
 	AuditActionLogDrainDeleted:                 {},
+	AuditActionLogDrainRunsDropped:             {},
 	AuditActionNotificationChannelCreated:      {},
 	AuditActionNotificationChannelUpdated:      {},
 	AuditActionNotificationChannelDeleted:      {},

@@ -576,6 +576,24 @@ type LogDrainSweep struct {
 	Behind int64
 }
 
+// LogDrainDead is a batch of runs a drain gives up on: the cursor passes them
+// and they are never sent.
+type LogDrainDead struct {
+	RunIDs []string
+	// Reason is DeadRefused when the endpoint rejected the events, and
+	// DeadServerError when it answered a lone run with a server error for
+	// longer than the backoff.
+	Reason     string
+	StatusCode int
+	Events     int
+}
+
+// Reasons a log drain gives up on runs.
+const (
+	LogDrainDeadRefused     = "endpoint_refused"
+	LogDrainDeadServerError = "server_error_outlasted_retries"
+)
+
 // LogDrainRetry gives a claimed cursor back without moving it.
 type LogDrainRetry struct {
 	// UpTo ends the batch the next claim sends again.

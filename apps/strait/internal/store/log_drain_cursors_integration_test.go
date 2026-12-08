@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -384,6 +385,56 @@ func TestLogDrainCursor(t *testing.T) {
 		assert.Equal(t, []string{run.ID}, runIDsOf(f.batch(t, ctx, claims[0])))
 	})
 
+	t.Run("EVT-198 runs a drain gives up on are named in the project's audit record", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		run := f.feedRun(t, ctx, 1)
+		claim := f.claim(t, ctx, 10)[0]
+
+		require.NoError(t, f.q.RecordLogDrainDead(ctx, logDrainTestScope, claim, domain.LogDrainDead{
+			RunIDs: []string{run.ID}, Reason: domain.LogDrainDeadServerError, StatusCode: 500, Events: 1,
+		}))
+
+		entries, err := f.q.ListAuditEvents(ctx, f.drain.ProjectID, "", "log_drain", f.drain.ID, 10, nil, nil, nil, true)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, domain.AuditActionLogDrainRunsDropped, entries[0].Action)
+		assert.Equal(t, "system", entries[0].ActorType)
+		var details map[string]any
+		require.NoError(t, json.Unmarshal(entries[0].Details, &details))
+		assert.Equal(t, map[string]any{
+			"run_count": float64(1), "run_ids": []any{run.ID}, "reason": domain.LogDrainDeadServerError,
+			"status_code": float64(500), "event_count": float64(1), "drain_name": f.drain.Name,
+		}, details)
+		assert.NotContains(t, string(entries[0].Details), "drain-token", "the entry carries a credential")
+	})
+
+	t.Run("EVT-198 an audit entry names at most 100 runs and counts them all", func(t *testing.T) {
+		mustClean(t, ctx)
+		f := newLogDrainFixture(t, ctx)
+		f.feedRun(t, ctx, 1)
+		claim := f.claim(t, ctx, 10)[0]
+		runs := make([]string, 250)
+		for i := range runs {
+			runs[i] = newID()
+		}
+
+		require.NoError(t, f.q.RecordLogDrainDead(ctx, logDrainTestScope, claim, domain.LogDrainDead{
+			RunIDs: runs, Reason: domain.LogDrainDeadRefused, StatusCode: 400, Events: 250,
+		}))
+
+		entries, err := f.q.ListAuditEvents(ctx, f.drain.ProjectID, "", "log_drain", f.drain.ID, 10, nil, nil, nil, true)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		var details struct {
+			RunCount int      `json:"run_count"`
+			RunIDs   []string `json:"run_ids"`
+		}
+		require.NoError(t, json.Unmarshal(entries[0].Details, &details))
+		assert.Equal(t, 250, details.RunCount)
+		assert.Equal(t, runs[:100], details.RunIDs)
+	})
+
 	t.Run("EVT-189 the cross-project statements need a system scope", func(t *testing.T) {
 		q := mustStore(t)
 		_, err := q.ClaimLogDrains(ctx, store.SystemScope{}, 1, 1, time.Minute)
@@ -391,6 +442,8 @@ func TestLogDrainCursor(t *testing.T) {
 		_, err = q.SweepLogDrainFeed(ctx, store.SystemScope{}, time.Hour, 1)
 		require.ErrorIs(t, err, store.ErrMissingScope)
 		err = q.CreateOutboxLogDrainRuns(ctx, store.SystemScope{}, nil)
+		require.ErrorIs(t, err, store.ErrMissingScope)
+		err = q.RecordLogDrainDead(ctx, store.SystemScope{}, domain.LogDrainClaim{}, domain.LogDrainDead{})
 		require.ErrorIs(t, err, store.ErrMissingScope)
 	})
 }

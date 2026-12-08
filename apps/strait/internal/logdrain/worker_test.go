@@ -342,6 +342,75 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 		assert.Equal(t, int64(20), memory.cursor("drain-1").last)
 	})
 
+	t.Run("EVT-198 a run given up on is recorded before the cursor passes it", func(t *testing.T) {
+		t.Parallel()
+		_, srv := newDrainReceiver(t, func(_ int, req drainRequest) int {
+			if holdsBad(req) {
+				return http.StatusBadRequest
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 20)
+
+		drainDue(t, NewWorker(memory, NewService(), time.Hour))
+
+		require.Len(t, memory.dead, 1)
+		assert.Equal(t, []string{bad}, memory.dead[0].RunIDs)
+		assert.Equal(t, domain.LogDrainDeadRefused, memory.dead[0].Reason)
+		assert.Equal(t, http.StatusBadRequest, memory.dead[0].StatusCode)
+		assert.Equal(t, int64(6), memory.dead[0].cursorThen, "the cursor had already passed the run when it was recorded")
+	})
+
+	t.Run("EVT-198 a long outage that answers only 500 gives runs up visibly", func(t *testing.T) {
+		t.Parallel()
+		_, srv := newDrainReceiver(t, func(int, drainRequest) int { return http.StatusInternalServerError })
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 4)
+		w := NewWorker(memory, NewService(), time.Hour)
+
+		for range 12 * failuresBeforeSplit {
+			drainDue(t, w)
+			memory.makeDue()
+		}
+
+		require.Equal(t, int64(4), memory.cursor("drain-1").last, "the outage did not run through the feed")
+		var recorded []string
+		for _, d := range memory.dead {
+			assert.Equal(t, domain.LogDrainDeadServerError, d.Reason)
+			assert.Equal(t, http.StatusInternalServerError, d.StatusCode)
+			recorded = append(recorded, d.RunIDs...)
+		}
+		assert.ElementsMatch(t, []string{"proj-1-run-0000", "proj-1-run-0001", "proj-1-run-0002", "proj-1-run-0003"}, recorded)
+	})
+
+	t.Run("EVT-198 a give-up that cannot be recorded keeps the cursor and is tried again", func(t *testing.T) {
+		t.Parallel()
+		_, srv := newDrainReceiver(t, func(_ int, req drainRequest) int {
+			if holdsBad(req) {
+				return http.StatusBadRequest
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 7)
+		memory.fail["record"] = errors.New("audit chain busy")
+		w := NewWorker(memory, NewService(), time.Hour)
+
+		for range 4 {
+			drainDue(t, w)
+			memory.makeDue()
+		}
+		assert.Equal(t, int64(6), memory.cursor("drain-1").last, "the cursor passed a run nobody was told about")
+		assert.Empty(t, memory.dead)
+
+		delete(memory.fail, "record")
+		drainDue(t, w)
+		require.Len(t, memory.dead, 1)
+		assert.Equal(t, []string{bad}, memory.dead[0].RunIDs)
+		assert.Equal(t, int64(7), memory.cursor("drain-1").last)
+	})
+
 	t.Run("EVT-198 a hanging endpoint holds back its own drain only", func(t *testing.T) {
 		t.Parallel()
 		release := make(chan struct{})

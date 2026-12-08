@@ -13,6 +13,7 @@ type drainInstruments struct {
 	lag      metric.Float64Histogram
 	expired  metric.Int64Counter
 	behind   metric.Int64Gauge
+	deadRuns metric.Int64Counter
 }
 
 var drainMetrics = sync.OnceValue(func() drainInstruments {
@@ -27,6 +28,8 @@ var drainMetrics = sync.OnceValue(func() drainInstruments {
 		metric.WithUnit("s"))
 	m.expired, _ = meter.Int64Counter("strait_log_drain_feed_expired_total",
 		metric.WithDescription("Fed runs removed by retention before every drain received them"))
+	m.deadRuns, _ = meter.Int64Counter("strait_log_drain_runs_given_up_total",
+		metric.WithDescription("Runs a log drain gave up on and passed without sending, by reason"))
 	m.behind, _ = meter.Int64Gauge("strait_log_drain_behind",
 		metric.WithDescription("Drains with fed runs they have not received, at the last sweep"))
 	return m

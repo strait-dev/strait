@@ -163,7 +163,9 @@ Each request carries an `Idempotency-Key` header. Every attempt to send the same
 | `400`, `413`, `422` | The batch is halved until the run the endpoint refuses is alone. The other runs are delivered, and that run is settled as dead. |
 | Other `4xx`, and any `3xx` | Not retried. Redirects are never followed. The batch is settled as dead. |
 
-A dead run is not sent again. The error is logged with the drain, the first run, and the status, and the dead events are counted under `status="dead"` in the log drain events metric. A batch answered with `500` for about an hour is also halved, so that one run that breaks your endpoint cannot block the drain.
+A dead run is not sent again. Before the drain passes it, Strait writes an audit entry with the action `log_drain.runs_dropped` to the project's audit record. It names the drain (as the resource), the first 100 run ids, how many runs there were (`run_count`), the endpoint status, and the `reason`: `endpoint_refused` when the endpoint refused the events, or `server_error_outlasted_retries` when it answered a single run with `500` for about an hour. If the entry cannot be written, the drain waits and tries again instead of passing the run. The error is also logged, and the runs are counted in `strait_log_drain_runs_given_up_total` by `reason` and the events under `status="dead"` in the log drain events metric.
+
+A batch answered with `500` for about an hour is halved, so that one run that breaks your endpoint cannot block the drain. When the endpoint is down and answers every request with `500`, each run is given up on in turn, so a long outage of that kind loses runs. Watch `strait_log_drain_runs_given_up_total` and the `log_drain.runs_dropped` entries, and answer `502`, `503` or `504` while you are down: those are retried until the 7 days end.
 
 Strait never writes drain credentials or the query string of the endpoint URL to its logs or to error messages.
 
