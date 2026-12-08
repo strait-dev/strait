@@ -731,20 +731,55 @@ FROM runs r
 WHERE r.id = $1::uuid AND a.run_id = r.id AND a.attempt_number = r.attempt
   AND a.outcome IS NULL AND ($2::bigint = 0 OR a.claim_generation = $2::bigint)`
 
+// heartbeatCommitsAsync ends a heartbeat statement's WHERE clause so that its transaction commits
+// without waiting for its WAL to reach disk. A database crash can lose the last beats, which is
+// safe: a lease is tens of seconds long, the next beat refreshes it, and the reaper acts only on a
+// beat that is older than the lease. The setting is local to the statement's own transaction, so
+// the statement must never run inside a caller's transaction, where it would make that
+// transaction's other writes asynchronous too.
+const heartbeatCommitsAsync = `
+  AND (SELECT set_config('synchronous_commit', 'off', true)) = 'off'`
+
+const (
+	runHeartbeatAsyncSQL    = runHeartbeatSQL + heartbeatCommitsAsync
+	runHeartbeatOneAsyncSQL = runHeartbeatOneSQL + heartbeatCommitsAsync
+)
+
 // beatRuns heartbeats the open attempts of ids and returns how many it found.
 func (q *Queries) beatRuns(ctx context.Context, ids []string, claims []int64) (int64, error) {
-	if len(ids) == 1 {
-		tag, err := q.db.Exec(ctx, runHeartbeatOneSQL, ids[0], claims[0])
-		if err != nil {
-			return 0, err
-		}
-		return tag.RowsAffected(), nil
+	async := q.commitsOnItsOwn(ctx)
+	var (
+		tag pgconn.CommandTag
+		err error
+	)
+	switch {
+	case len(ids) == 1 && async:
+		tag, err = q.db.Exec(ctx, runHeartbeatOneAsyncSQL, ids[0], claims[0])
+	case len(ids) == 1:
+		tag, err = q.db.Exec(ctx, runHeartbeatOneSQL, ids[0], claims[0])
+	case async:
+		tag, err = q.db.Exec(ctx, runHeartbeatAsyncSQL, ids, claims)
+	default:
+		tag, err = q.db.Exec(ctx, runHeartbeatSQL, ids, claims)
 	}
-	tag, err := q.db.Exec(ctx, runHeartbeatSQL, ids, claims)
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// commitsOnItsOwn reports whether a statement run on q commits a transaction of its own, so that
+// a setting made local to it reaches nothing else. A statement inside a caller's transaction, a
+// savepoint, or a read scope does not.
+func (q *Queries) commitsOnItsOwn(ctx context.Context) bool {
+	if _, ok := TxFromContext(ctx); ok {
+		return false
+	}
+	if _, ok := readScopeFromContext(ctx); ok {
+		return false
+	}
+	_, inTx := q.db.(pgx.Tx)
+	return !inTx
 }
 
 // UpdateHeartbeat records that the holder of a run is alive. It returns ErrRunNotFound for a run
