@@ -25,7 +25,9 @@ func admissionLimitedJob() *domain.Job {
 	}
 }
 
-func TestAdmissionLocksRowsNotAdvisoryKeys(t *testing.T) {
+// The schedule fires take the project's advisory lock alone, so an API trigger
+// takes it first and then the rows: one order for both.
+func TestTRIG044_AdmissionTakesTheProjectLockBeforeItsRows(t *testing.T) {
 	t.Parallel()
 
 	tx := &admissionTx{}
@@ -34,10 +36,13 @@ func TestAdmissionLocksRowsNotAdvisoryKeys(t *testing.T) {
 		&store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}))
 
 	joined := strings.Join(append(tx.execSQL, tx.queryRowSQL...), "\n")
-	assert.NotContains(t, joined, "pg_advisory_xact_lock")
 	assert.Contains(t, joined, "SET LOCAL lock_timeout")
-	assert.Contains(t, joined, "FROM project_settings")
-	assert.Contains(t, joined, "FROM jobs")
+	lock := strings.Index(joined, "pg_advisory_xact_lock")
+	settings := strings.Index(joined, "FROM project_settings")
+	jobs := strings.Index(joined, "FROM jobs")
+	require.NotEqual(t, -1, lock)
+	assert.Less(t, lock, settings)
+	assert.Less(t, settings, jobs)
 }
 
 func TestAdmissionWithoutLimitsDoesNoDatabaseWork(t *testing.T) {

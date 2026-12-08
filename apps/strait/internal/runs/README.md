@@ -36,6 +36,10 @@ A caller must know:
 - With a nil store, `Trigger` returns `domain.ErrIdempotencyConflict` for a held key. Schedule,
   debounce and batch sources derive their keys, so a held key means the run was already created.
 - `TriggerRequest.Tx` makes the run commit with the caller's other writes.
+- `Guard` takes the project's admission lock (`store.ProjectAdmissionLockID`), then the settings
+  row, then the job row, for a project or job with a count limit. A schedule fire and a debounce
+  take the same advisory lock alone, so a fire and a trigger cannot both take the last free
+  place. Model: `specs/admission`. Take the locks in that order or not at all.
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
 - `Chain` does not wait for job dependencies and applies no payload schema or buffering window.

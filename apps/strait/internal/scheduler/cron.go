@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"time"
 
@@ -380,10 +379,7 @@ func cronExpressionWithValidatedTimezone(expr, timezone string) (string, error) 
 }
 
 func cronAdmissionLockID(projectID string) int64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte("trigger-limit:"))
-	_, _ = h.Write([]byte(projectID))
-	return int64(h.Sum64() >> 1)
+	return store.ProjectAdmissionLockID(projectID)
 }
 
 // recordCronDrift records how far behind its scheduled time an on-time fire ran.

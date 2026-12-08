@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -42,33 +43,61 @@ func ResetAdmissionTimeouts(ctx context.Context, tx DBTX) error {
 	return nil
 }
 
-// LockAdmissionRows locks the project's settings row and the job's row until tx
-// ends, so that two triggers under one limit cannot both count the last free
-// place. An empty id locks nothing.
-func LockAdmissionRows(ctx context.Context, tx DBTX, projectID, jobID string) error {
-	if projectID == "" && jobID == "" {
+// ProjectAdmissionLockID is the advisory lock key of a project's admission. Every
+// source of runs that counts a limit of the project (an API trigger, a schedule
+// fire, a debounce) holds it while it counts and inserts, so two of them cannot
+// both take the last free place.
+func ProjectAdmissionLockID(projectID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("trigger-limit:"))
+	_, _ = h.Write([]byte(projectID))
+	return int64(h.Sum64() >> 1)
+}
+
+// AdmissionLocks names what an admission locks. An empty field locks nothing.
+type AdmissionLocks struct {
+	// ProjectID is the project whose admission lock is taken.
+	ProjectID string
+	// SettingsProjectID is the project whose settings row is locked.
+	SettingsProjectID string
+	// JobID is the job whose row is locked.
+	JobID string
+}
+
+// LockAdmission takes the locks of an admission until tx ends, so that two
+// triggers under one limit cannot both count the last free place. The order is
+// the same for every caller: the project's admission lock, then its settings
+// row, then the job's row. A schedule fire takes the first alone, which is why
+// the API takes it too.
+func LockAdmission(ctx context.Context, tx DBTX, locks AdmissionLocks) error {
+	if locks == (AdmissionLocks{}) {
 		return nil
 	}
 	if _, err := tx.Exec(ctx, setAdmissionLockTimeoutSQL); err != nil {
 		return fmt.Errorf("set trigger admission lock timeout: %w", err)
 	}
-	if projectID != "" {
+	if locks.ProjectID != "" {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", ProjectAdmissionLockID(locks.ProjectID)); err != nil {
+			return classifyAdmissionLockError(err)
+		}
+	}
+	if locks.SettingsProjectID != "" {
 		var locked string
 		if err := tx.QueryRow(ctx, `
 			SELECT project_id
 			FROM project_settings
 			WHERE project_id = $1
-			FOR UPDATE`, projectID).Scan(&locked); err != nil {
+			FOR UPDATE`, locks.SettingsProjectID).Scan(&locked); err != nil {
 			return classifyAdmissionLockError(err)
 		}
 	}
-	if jobID != "" {
+	if locks.JobID != "" {
 		var locked string
 		if err := tx.QueryRow(ctx, `
 			SELECT id
 			FROM jobs
 			WHERE id = $1
-			FOR UPDATE`, jobID).Scan(&locked); err != nil {
+			FOR UPDATE`, locks.JobID).Scan(&locked); err != nil {
 			return classifyAdmissionLockError(err)
 		}
 	}

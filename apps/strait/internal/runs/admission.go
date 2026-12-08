@@ -134,19 +134,23 @@ func hasRunQuota(quota *store.ProjectQuota) bool {
 	return quota != nil && (quota.MaxQueuedRuns > 0 || quota.MaxExecutingRuns > 0)
 }
 
-// lockAdmissionRows locks the rows whose limits are about to be counted.
+// lockAdmissionRows locks what the limits about to be counted need: the project's
+// admission lock, shared with the schedule fires, and the rows of the limits.
 func lockAdmissionRows(ctx context.Context, tx store.DBTX, job *domain.Job, quota *store.ProjectQuota) error {
 	if tx == nil || job == nil {
 		return nil
 	}
-	var projectID, jobID string
+	var locks store.AdmissionLocks
 	if hasRunQuota(quota) {
-		projectID = job.ProjectID
+		locks.SettingsProjectID = job.ProjectID
 	}
 	if hasRateLimit(job) {
-		jobID = job.ID
+		locks.JobID = job.ID
 	}
-	return store.LockAdmissionRows(ctx, tx, projectID, jobID)
+	if locks != (store.AdmissionLocks{}) {
+		locks.ProjectID = job.ProjectID
+	}
+	return store.LockAdmission(ctx, tx, locks)
 }
 
 // checkCounts compares the run counts with the limits. With a transaction it
