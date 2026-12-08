@@ -290,6 +290,45 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 		assert.Equal(t, untouched, f.readStepWait(t, wait))
 	})
 
+	// An approval step opens a wait too. Approving takes a permission and an approver identity
+	// that sending an event does not, so a send must not pass the step.
+	t.Run("APPR-020 a send does not complete a step that awaits an approval", func(t *testing.T) {
+		wait := f.newStepWait(t, domain.WfStatusRunning)
+		require.NoError(t, f.q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
+			ID:                uuid.Must(uuid.NewV7()).String(),
+			WorkflowRunID:     wait.workflowRunID,
+			WorkflowStepRunID: wait.stepRunID,
+			Approvers:         []string{"user:approver"},
+			Status:            domain.ApprovalStatusPending,
+			RequestedAt:       time.Now(),
+		}))
+
+		single := f.send(t, wait.eventKey, `{"payload":{}}`)
+		byPrefix := f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`)
+
+		assert.Equal(t, http.StatusConflict, single.Code, single.Body.String())
+		assert.Contains(t, byPrefix.Body.String(), `"resolved":0`)
+		assert.Equal(t, untouched, f.readStepWait(t, wait))
+	})
+
+	// A step approved before it started, as a cost gate is, then waits like any other.
+	t.Run("APPR-020 a send completes a step whose approval was granted", func(t *testing.T) {
+		wait := f.newStepWait(t, domain.WfStatusRunning)
+		require.NoError(t, f.q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
+			ID:                uuid.Must(uuid.NewV7()).String(),
+			WorkflowRunID:     wait.workflowRunID,
+			WorkflowStepRunID: wait.stepRunID,
+			Approvers:         []string{"user:approver"},
+			Status:            domain.ApprovalStatusApproved,
+			RequestedAt:       time.Now(),
+		}))
+
+		single := f.send(t, wait.eventKey, `{"payload":{}}`)
+
+		require.Equal(t, http.StatusOK, single.Code, single.Body.String())
+		assert.Equal(t, domain.StepCompleted, f.readStepWait(t, wait).Step)
+	})
+
 	// The paths that advance a workflow hold its run while they write its steps and waits.
 	t.Run("WFL-074 a send takes the workflow run before the wait", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusRunning)

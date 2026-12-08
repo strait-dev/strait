@@ -133,6 +133,8 @@ curl -X POST https://api.strait.dev/v1/events/prefix/batch-42:/send \
 
 This resolves all waiting triggers with keys starting with `batch-42:`. A job run that is waiting is re-queued with the payload, and a workflow step is completed with it, as its trigger is resolved. A run or step that can no longer move keeps its trigger waiting and is left out of the `resolved` count.
 
+An event does not pass an approval step: the trigger an approval step opens stays waiting until the step is approved through the approve endpoint.
+
 Sending to a single trigger whose run or step has moved on answers `409`. For a run that is no longer waiting the error is `invalid_run_state` with the `operation` `send_event`.
 
 ## Durable Sleep
