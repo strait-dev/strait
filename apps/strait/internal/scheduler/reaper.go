@@ -396,10 +396,39 @@ func (r *Reaper) ReapOnce(ctx context.Context) {
 	r.runMaintenanceCycle(ctx)
 }
 
+// minReaperScanTick is the shortest time between two looks for stale runs.
+const minReaperScanTick = 100 * time.Millisecond
+
+// reaperScanTicks splits the maintenance interval into ticks short enough that a
+// run whose heartbeat stopped is found within a quarter of the stale threshold
+// after it goes stale, and says how many ticks make one full maintenance cycle.
+// Every tick looks for stale runs; every cycleEach-th tick runs the rest of the
+// cycle, so the other passes keep the interval they were configured with.
+func reaperScanTicks(interval, staleThreshold time.Duration) (tick time.Duration, cycleEach int) {
+	if interval <= 0 || staleThreshold <= 0 {
+		return interval, 1
+	}
+	longest := max(staleThreshold/4, minReaperScanTick)
+	if interval <= longest {
+		return interval, 1
+	}
+	cycleEach = int((interval + longest - 1) / longest)
+	return interval / time.Duration(cycleEach), cycleEach
+}
+
 func (r *Reaper) Run(ctx context.Context) {
 	r.logger.Info("reaper configured", "interval", r.interval, "stale_threshold", r.staleThreshold)
-	loop := NewMaintenanceLoop("reaper", r.interval, r.logger, func(loopCtx context.Context) {
+	tick, cycleEach := reaperScanTicks(r.interval, r.staleThreshold)
+	// ticks counts the ticks that took the lock; only this loop's goroutine
+	// reads or writes it.
+	ticks := 0
+	loop := NewMaintenanceLoop("reaper", tick, r.logger, func(loopCtx context.Context) {
 		runCycle := func(ctx context.Context) error {
+			ticks++
+			if cycleEach > 1 && ticks%cycleEach != 0 {
+				r.reapStale(ctx)
+				return nil
+			}
 			r.runMaintenanceCycle(ctx)
 			if r.retentionEnabled {
 				r.reapOutboxRetention(ctx)

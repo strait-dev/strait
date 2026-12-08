@@ -11,6 +11,9 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -133,6 +136,7 @@ func retryTrigger(ctx context.Context, what string, send func(context.Context) (
 	var first error
 	for {
 		id, status, err := send(ctx)
+		triggerAnswers.count(status)
 		if err == nil && (status == http.StatusCreated || status == http.StatusOK) && id != "" {
 			return id, nil
 		}
@@ -215,3 +219,37 @@ func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, 
 	}
 	return resp.StatusCode, nil
 }
+
+// triggerAnswers counts every answer retryTrigger saw, by HTTP status (0 for no
+// answer), so a test can report how often the API pushed back.
+var triggerAnswers statusCounts
+
+type statusCounts struct {
+	mu     sync.Mutex
+	counts map[int]int
+}
+
+func (c *statusCounts) count(status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.counts == nil {
+		c.counts = make(map[int]int)
+	}
+	c.counts[status]++
+}
+
+// String returns the counts so far, as "status=count" in status order.
+func (c *statusCounts) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	statuses := slices.Sorted(maps.Keys(c.counts))
+	parts := make([]string, 0, len(statuses))
+	for _, status := range statuses {
+		parts = append(parts, fmt.Sprintf("%d=%d", status, c.counts[status]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// TriggerAnswers reports the statuses every trigger of this test binary has
+// been answered with, as "status=count" in status order.
+func TriggerAnswers() string { return triggerAnswers.String() }

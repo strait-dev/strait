@@ -174,6 +174,15 @@ acts only on a beat older than the lease. Run state, the outbox, and the audit l
 synchronously. A slot has no lease: it is freed when its run leaves `running`, which for
 a lost holder is the reaper's move.
 
+A process that dies is replaced within about `STALE_THRESHOLD` (20 s) plus a quarter of it: the
+holder beats every `HEARTBEAT_INTERVAL` (5 s), the lease is over once the last beat is older than
+`STALE_THRESHOLD`, and the reaper's leader looks for such runs four times in each threshold
+(`reaperScanTicks`), not once in each `REAPER_INTERVAL`, which keeps its 30 s for the other
+passes. The retry delay follows, 1 s by default. DUR-006 measures it: first progress of a
+surviving process 21 to 27 s after a SIGKILL, against a bar of 45 s. A holder that is stopped
+for longer than the threshold loses its runs, and its late writes match no row. A lock a silent
+network leaves behind is a separate, bounded wait: see `specs/leader-failover`.
+
 Times that decide when a run is due, retried, or expired come from the database clock. A caller
 that computes `time.Now().Add(delay)` hands the store a time on its own clock, and the store
 writes `now() + delay` (`store/db_clock.go`), so a process whose clock is an hour slow retries and

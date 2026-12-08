@@ -87,7 +87,7 @@ func TestTimersFireOnceWithTwoEngineProcesses(t *testing.T) {
 	scheduleStart := time.Now()
 	accepted, err := s.ScheduleRuns(ctx, jobID, scheduleSpread("once", timers, first, window))
 	require.NoError(t, err)
-	t.Logf("scheduled %d timers in %s", len(accepted), time.Since(scheduleStart).Round(time.Millisecond))
+	t.Logf("scheduled %d timers in %s; trigger answers: %s", len(accepted), time.Since(scheduleStart).Round(time.Millisecond), TriggerAnswers())
 	require.Less(t, time.Now(), first, "scheduling took longer than the lead time")
 
 	require.NoError(t, waitUntil(ctx, first.Add(window)))
