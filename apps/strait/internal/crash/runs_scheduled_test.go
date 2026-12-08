@@ -31,7 +31,11 @@ func TestRunsScheduledSurviveEngineRestart(t *testing.T) {
 		afterRestart: now.Add(45 * time.Second),
 	})
 	require.NoError(t, err)
-	require.NoError(t, KillAll(ctx, s.Processes()))
+	// KillAll would start every process again at once; this test stays down until the first
+	// timer is overdue.
+	for _, p := range s.Processes() {
+		require.NoError(t, p.Kill())
+	}
 
 	atKill, err := s.TimerWakes(ctx)
 	require.NoError(t, err)

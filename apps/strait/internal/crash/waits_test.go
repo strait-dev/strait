@@ -129,7 +129,9 @@ func TestTimerDueDuringFailover(t *testing.T) {
 	require.NoError(t, err)
 	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
 
-	first := time.Now().Add(20 * time.Second)
+	// Scheduling 1,000 timers takes about a minute on a stack that has just started, so the
+	// lead covers it with room to spare, as the lead of the two-process test does.
+	first := time.Now().Add(120 * time.Second)
 	window := 30 * time.Second
 	accepted, err := s.ScheduleRuns(ctx, jobID, scheduleSpread("failover", timers, first, window))
 	require.NoError(t, err)
