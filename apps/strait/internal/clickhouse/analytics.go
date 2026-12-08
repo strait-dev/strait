@@ -52,12 +52,12 @@ func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID 
 	slowestQuery := `
 		SELECT ra.job_id,
 			COALESCE(jm.slug, ra.job_id) AS job_slug,
-			avg(ra.duration_ms / 1000.0) AS avg_duration,
-			quantile(0.95)(ra.duration_ms / 1000.0) AS p95_duration,
+			ifNotFinite(avg(ra.duration_ms / 1000.0), 0) AS avg_duration,
+			ifNotFinite(quantile(0.95)(ra.duration_ms / 1000.0), 0) AS p95_duration,
 			count() AS total_runs,
 			countIf(ra.status = 'failed') AS failed_runs
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ?
 			AND ra.created_at >= ?
 			AND ra.duration_ms > 0
@@ -114,7 +114,7 @@ func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID 
 				THEN round(countIf(status = 'completed') / count(), 4)
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(duration_ms / 1000.0), 0) AS avg_duration
+			ifNotFinite(avg(duration_ms / 1000.0), 0) AS avg_duration
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ?`
 
@@ -177,7 +177,7 @@ func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string,
 			coalesce(sum(ra.compute_cost_microusd), 0),
 			count()
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY coalesce(sum(ra.compute_cost_microusd), 0) DESC, count() DESC`
@@ -297,7 +297,7 @@ func (s *AnalyticsStore) GetTopCosts(ctx context.Context, projectID string, from
 			coalesce(sum(ra.compute_cost_microusd), 0) AS cost,
 			count() AS run_count
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY cost DESC, run_count DESC
@@ -654,8 +654,8 @@ func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, fr
 				THEN countIf(status = 'completed') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
@@ -680,7 +680,7 @@ func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string,
 			count() AS total,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY triggered_by
@@ -716,8 +716,8 @@ func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID str
 		SELECT %s(created_at) AS period,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND job_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY period
@@ -752,10 +752,10 @@ func (s *AnalyticsStore) GetJobComparison(ctx context.Context, projectID string,
 				THEN countIf(ra.status = 'completed') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(ra.duration_ms), 0) AS avg_duration_ms,
+			ifNotFinite(avg(ra.duration_ms), 0) AS avg_duration_ms,
 			coalesce(sum(ra.compute_cost_microusd), 0) AS cost
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.job_id IN ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY total DESC`
@@ -790,7 +790,7 @@ func (s *AnalyticsStore) GetJobReliability(ctx context.Context, projectID string
 			countIf(ra.status = 'failed') AS failed,
 			0 AS consecutive_failures
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		HAVING count() >= 5
@@ -821,7 +821,7 @@ func (s *AnalyticsStore) GetRunsByVersion(ctx context.Context, projectID, jobID 
 			count() AS total,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND job_id = ? AND created_at >= ? AND created_at < ?
 			AND job_version_id != ''
@@ -857,7 +857,7 @@ func (s *AnalyticsStore) GetJobCostRanking(ctx context.Context, projectID string
 				ELSE 0
 			END AS avg_cost_per_run
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY total_cost DESC, run_count DESC
@@ -892,7 +892,7 @@ func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string
 				ELSE 0
 			END AS failure_rate
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		HAVING countIf(ra.status = 'failed') > 0
@@ -927,9 +927,9 @@ func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, fr
 			count() AS total,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
-		ARRAY JOIN arrayJoin(JSONExtractKeysAndValues(tags, 'String')) AS kv
+		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
@@ -966,7 +966,7 @@ func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string
 				ELSE 0
 			END AS failure_rate
 		FROM run_analytics
-		ARRAY JOIN arrayJoin(JSONExtractKeysAndValues(tags, 'String')) AS kv
+		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
@@ -1000,7 +1000,7 @@ func (s *AnalyticsStore) GetTagCost(ctx context.Context, projectID string, from,
 			coalesce(sum(compute_cost_microusd), 0) AS total_cost,
 			count() AS run_count
 		FROM run_analytics
-		ARRAY JOIN arrayJoin(JSONExtractKeysAndValues(tags, 'String')) AS kv
+		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
@@ -1030,8 +1030,8 @@ func (s *AnalyticsStore) GetTagCost(ctx context.Context, projectID string, from,
 func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID, workflowID string, from, to time.Time) ([]store.StepDuration, error) {
 	query := `
 		SELECT step_ref,
-			coalesce(avg(duration_ms), 0) AS avg_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_ms,
+			ifNotFinite(avg(duration_ms), 0) AS avg_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_ms,
 			count() AS count,
 			CASE WHEN count() > 0
 				THEN countIf(status = 'failed') / count()
@@ -1106,7 +1106,7 @@ func (s *AnalyticsStore) GetWorkflowSummary(ctx context.Context, projectID strin
 				THEN countIf(status = 'completed') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM workflow_run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
@@ -1134,8 +1134,8 @@ func (s *AnalyticsStore) GetWebhookDeliveryStats(ctx context.Context, projectID 
 			countIf(status = 'delivered') AS delivered,
 			countIf(status = 'failed') AS failed,
 			countIf(status = 'dead') AS dead,
-			coalesce(avg(duration_ms), 0) AS avg_latency_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_latency_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_latency_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_latency_ms
 		FROM webhook_delivery_events
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY webhook_host
@@ -1173,7 +1173,7 @@ func (s *AnalyticsStore) GetWebhookEndpointHealth(ctx context.Context, projectID
 				THEN countIf(status = 'delivered') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(duration_ms), 0) AS avg_latency_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_latency_ms
 		FROM webhook_delivery_events
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY webhook_host, period
@@ -1323,12 +1323,12 @@ func (s *AnalyticsStore) GetCostForecast(ctx context.Context, projectID string, 
 			ORDER BY day
 		)
 		SELECT
-			coalesce(avg(daily_cost), 0) AS daily_rate,
-			coalesce(avg(daily_cost) * 30, 0) AS projected_monthly,
-			CASE WHEN count() >= 2
+			ifNotFinite(avg(daily_cost), 0) AS daily_rate,
+			ifNotFinite(avg(daily_cost) * 30, 0) AS projected_monthly,
+			ifNotFinite(CASE WHEN count() >= 2
 				THEN ((last_value(daily_cost) - first_value(daily_cost)) / greatest(first_value(daily_cost), 1)) * 100
 				ELSE 0
-			END AS trend_pct
+			END, 0) AS trend_pct
 		FROM daily`
 
 	var forecast store.CostForecast
