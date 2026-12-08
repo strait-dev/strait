@@ -50,6 +50,8 @@ func main() {
 	sizeScale := flag.Float64("scale-size", 1, "multiplier on counts such as 10,000 schedules")
 	reportOnly := flag.Bool("report", false, "only render the results directory as markdown")
 	list := flag.Bool("list", false, "list the scenarios")
+	overrides := envFlag{}
+	flag.Var(overrides, "env", "server setting as KEY=VALUE for every run, repeatable; wins over the scenario's own, such as DB_MAX_CONNS=100")
 	flag.Parse()
 
 	if *list {
@@ -69,7 +71,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale}
+	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides}
 	if err := runAll(ctx, bins, *only, *rounds, *out, sc); err != nil {
 		log.Fatal(err)
 	}
@@ -94,6 +96,20 @@ func selectScenarios(only string) ([]scenario, error) {
 		}
 	}
 	return picked, nil
+}
+
+// envFlag collects KEY=VALUE server settings.
+type envFlag map[string]string
+
+func (e envFlag) String() string { return fmt.Sprint(map[string]string(e)) }
+
+func (e envFlag) Set(v string) error {
+	key, value, ok := strings.Cut(v, "=")
+	if !ok || key == "" {
+		return errors.New("use KEY=VALUE")
+	}
+	e[key] = value
+	return nil
 }
 
 type namedBinary struct{ Label, Path string }
@@ -198,7 +214,7 @@ func runOne(ctx context.Context, in *infra, s scenario, bin namedBinary, round i
 		return res, err
 	}
 	defer sequin.close()
-	srv, err := startServer(ctx, bin.Path, bin.Label, database, logDir, mergeSettings(sequin.settings(), s.Env, e.diagEnv.ServerSettings()))
+	srv, err := startServer(ctx, bin.Path, bin.Label, database, logDir, mergeSettings(sequin.settings(), s.Env, e.diagEnv.ServerSettings(), sc.Env))
 	if err != nil {
 		return res, err
 	}

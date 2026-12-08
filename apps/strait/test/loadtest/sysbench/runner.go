@@ -115,6 +115,8 @@ type scale struct {
 	Duration float64
 	Rate     float64
 	Size     float64
+	// Env overrides server settings for every run, after the scenario's own.
+	Env map[string]string
 }
 
 func (s scale) dur(d time.Duration) time.Duration {
