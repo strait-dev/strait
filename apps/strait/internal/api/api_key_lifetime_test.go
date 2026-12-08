@@ -46,7 +46,7 @@ func newAPIKeyTestServer(t *testing.T, maxLifetimeDays int) *Server {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

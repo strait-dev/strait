@@ -36,7 +36,7 @@ func newWaitingTriggerServer(t *testing.T, admit func(context.Context, store.DBT
 		Queue:        &mockQueue{},
 		RunAdmission: admit,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

@@ -71,7 +71,7 @@ func TestEventDispatchStored(t *testing.T) {
 		Queue:  newTriggerLimitPgQueQueue(t, db),
 		TxPool: db.Pool,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-event-dispatch", Name: "event dispatch"}))

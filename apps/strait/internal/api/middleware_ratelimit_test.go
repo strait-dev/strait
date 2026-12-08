@@ -77,7 +77,7 @@ func TestGlobalRateLimit_DoesNotThrottleHealthProbes(t *testing.T) {
 		Store: &APIStoreMock{},
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		for range 3 {
@@ -102,7 +102,7 @@ func TestGlobalRateLimit_StillThrottlesAPIRoutes(t *testing.T) {
 		Store: &APIStoreMock{},
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/jobs", nil))

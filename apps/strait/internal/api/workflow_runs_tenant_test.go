@@ -111,7 +111,7 @@ func newWorkflowRunTestServerWithCallback(t *testing.T, s APIStore) *Server {
 		WorkflowCallback: trigger,
 		WorkflowEngine:   trigger,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

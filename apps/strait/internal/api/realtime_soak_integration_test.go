@@ -71,7 +71,7 @@ func TestIntegration_EVT268_ConnectionsDoNotGrowWithSubscribers(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: publisher,
 	})
-	t.Cleanup(server.Close)
+	closeOnCleanup(t, server)
 	ts := httptest.NewServer(server)
 	t.Cleanup(ts.Close)
 	transport := &http.Transport{MaxIdleConns: clients, MaxIdleConnsPerHost: clients}

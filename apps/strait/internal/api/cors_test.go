@@ -22,7 +22,7 @@ func TestCORS_AllowedOrigin(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")
@@ -51,7 +51,7 @@ func TestCORS_Preflight(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/jobs", nil)
 	req.Header.Set("Origin", "https://example.com")
@@ -87,7 +87,7 @@ func TestCORS_WildcardOrigin(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://any-domain.com")
@@ -113,7 +113,7 @@ func TestCORS_Credentials(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")
@@ -138,7 +138,7 @@ func TestCORS_NoOriginHeader(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 
@@ -162,7 +162,7 @@ func TestCORS_ExposedHeaders(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")

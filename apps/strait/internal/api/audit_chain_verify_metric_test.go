@@ -57,7 +57,7 @@ func newAuditVerifyMetricsServer(t *testing.T, ms *APIStoreMock, h *auditMetrics
 		Store:   ms,
 		Metrics: h.metrics,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

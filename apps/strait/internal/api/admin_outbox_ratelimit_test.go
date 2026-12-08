@@ -24,7 +24,7 @@ func TestAdminOutbox_MutationsRateLimited(t *testing.T) {
 			RateLimitWindow:     time.Minute,
 		}
 		srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 
 		var got429 bool
 		for range 15 {

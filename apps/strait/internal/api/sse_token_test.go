@@ -207,7 +207,7 @@ func TestParseSSEToken_Valid(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -248,7 +248,7 @@ func TestParseSSEToken_Expired(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -278,7 +278,7 @@ func TestParseSSEToken_WrongIssuer(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -308,7 +308,7 @@ func TestParseSSEToken_WrongKey(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -337,7 +337,7 @@ func TestParseSSEToken_GarbageInput(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	inputs := []string{"", "not-a-jwt", "a.b.c", "strait_realkey123", strings.Repeat("x", 1000)}
 	for _, input := range inputs {
@@ -357,7 +357,7 @@ func TestSSETokenAuth_ShortLivedJWT_BypassesAPIKeyAuth(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Create a valid SSE token.
 	claims := SSETokenClaims{
@@ -397,7 +397,7 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: nil,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -438,7 +438,7 @@ func TestSSETokenAuth_RestoresEnvironmentScope(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{

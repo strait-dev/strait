@@ -313,7 +313,7 @@ func TestDBBackpressureMetric_RecordsOccupancyReason(t *testing.T) {
 		Metrics:     metrics,
 		PoolStatter: newMockPoolStatter(24, 25),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", nil))
@@ -339,7 +339,7 @@ func TestDBBackpressureMetric_RecordsAcquireWaitReason(t *testing.T) {
 		Metrics:     metrics,
 		PoolStatter: statter,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	srv.poolBackpressure.Stop()
 	statter.emptyAcquire.Store(10)

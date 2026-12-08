@@ -273,7 +273,7 @@ func TestHandleRevokeAPIKey_GRPCEnabledRequiresPubSubBeforeRevoking(t *testing.T
 		Store: ms,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
@@ -310,7 +310,7 @@ func TestHandleRevokeAPIKey_GRPCEnabledPublishFailureReturnsUnavailable(t *testi
 			return errors.New("redis down")
 		}},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
@@ -357,7 +357,7 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 			return nil
 		}},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))

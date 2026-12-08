@@ -107,7 +107,7 @@ func TestSecurityPayloadCaps(t *testing.T) {
 			Store: ms,
 			Queue: mq,
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		return srv, &enqueued
 	}
 
@@ -159,7 +159,7 @@ func TestSecurityPayloadCaps(t *testing.T) {
 			PubSub:         &mockPublisher{},
 			WorkflowEngine: secSweepEngine{t: t},
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 		bodies.projectValue = secSweepOwner
 
@@ -531,7 +531,7 @@ func TestSecurityBackpressure(t *testing.T) {
 			Queue:       &mockQueue{},
 			PoolStatter: newMockPoolStatter(24, 25),
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 
 		for range 50 {
 			w := httptest.NewRecorder()
@@ -553,7 +553,7 @@ func TestSecurityBackpressure(t *testing.T) {
 			Queue:       &mockQueue{},
 			PoolStatter: newMockPoolStatter(2, 25),
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/jobs", "", "proj-1"))

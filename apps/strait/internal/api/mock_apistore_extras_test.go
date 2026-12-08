@@ -12,27 +12,20 @@ import (
 // runTokenStateOverrides is a per-mock map of overrides for the manually-added
 // runTokenStateGetter shim. The map is keyed by the *APIStoreMock pointer so
 // the override remains scoped to a single mock instance.
-var (
-	runTokenStateMu        sync.Mutex
-	runTokenStateOverrides = make(map[*APIStoreMock]func(context.Context, string) (domain.RunStateName, int, string, error))
-)
+var runTokenStateOverrides mockKeyed[func(context.Context, string) (domain.RunStateName, int, string, error)]
 
 // SetRunTokenStateFunc lets tests opt in to the runTokenStateGetter contract
 // on APIStoreMock without regenerating moq. Production stores implement this
 // directly; runTokenAuth fails closed when neither path is available.
 func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) (domain.RunStateName, int, string, error)) {
-	runTokenStateMu.Lock()
-	defer runTokenStateMu.Unlock()
-	runTokenStateOverrides[mock] = fn
+	runTokenStateOverrides.set(mock, fn)
 }
 
 // GetRunTokenState is the manual implementation of the runTokenStateGetter
 // interface on the moq-generated APIStoreMock. The default is a running run
 // that still holds the claim the test tokens carry.
 func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (store.RunTokenState, error) {
-	runTokenStateMu.Lock()
-	fn := runTokenStateOverrides[mock]
-	runTokenStateMu.Unlock()
+	fn, _ := runTokenStateOverrides.get(mock)
 	if fn == nil {
 		return fakeRunTokenState(domain.RunStateRunning, 1, "", nil)
 	}
@@ -111,25 +104,18 @@ func perAuditEvent(fn func(context.Context, *domain.AuditEvent) error) func(cont
 	}
 }
 
-var (
-	deadLetterRefusalMu sync.Mutex
-	deadLetterRefusals  = make(map[*APIStoreMock]func(string) error)
-)
+var deadLetterRefusals mockKeyed[func(string) error]
 
 // SetDeadLetterRefusal makes ReplayDeadLetter refuse the runs fn returns an
 // error for, as the store does for one that is not a dead letter any more.
 func (mock *APIStoreMock) SetDeadLetterRefusal(fn func(runID string) error) {
-	deadLetterRefusalMu.Lock()
-	defer deadLetterRefusalMu.Unlock()
-	deadLetterRefusals[mock] = fn
+	deadLetterRefusals.set(mock, fn)
 }
 
 // ReplayDeadLetter runs enqueue and then the audit write, as the store does in
 // one transaction.
 func (mock *APIStoreMock) ReplayDeadLetter(ctx context.Context, _ store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error {
-	deadLetterRefusalMu.Lock()
-	refusal := deadLetterRefusals[mock]
-	deadLetterRefusalMu.Unlock()
+	refusal, _ := deadLetterRefusals.get(mock)
 	if refusal != nil {
 		if err := refusal(runID); err != nil {
 			return err
@@ -167,19 +153,16 @@ type eventDispatchMockTable struct {
 
 var (
 	eventDispatchMockMu     sync.Mutex
-	eventDispatchMockTables = make(map[*APIStoreMock]*eventDispatchMockTable)
+	eventDispatchMockTables mockKeyed[*eventDispatchMockTable]
 )
 
 func eventDispatchMockTableOf(mock *APIStoreMock) *eventDispatchMockTable {
-	table := eventDispatchMockTables[mock]
-	if table == nil {
-		table = &eventDispatchMockTable{
+	return eventDispatchMockTables.getOrCreate(mock, func() *eventDispatchMockTable {
+		return &eventDispatchMockTable{
 			accepted:  map[string]domain.InboundEvent{},
 			committed: map[string]domain.InboundEvent{},
 		}
-		eventDispatchMockTables[mock] = table
-	}
-	return table
+	})
 }
 
 func eventDispatchMockKey(event *domain.InboundEvent) string {
@@ -191,16 +174,14 @@ func eventDispatchMockKey(event *domain.InboundEvent) string {
 
 // CountChildRunsForUpdate reports no children unless a test sets the count.
 func (mock *APIStoreMock) CountChildRunsForUpdate(_ context.Context, _ store.ProjectScope, parentRunID string) (int, error) {
-	if count, ok := triggerChildCounts.Load(mock); ok {
-		if fn, ok := count.(func(string) int); ok {
-			return fn(parentRunID), nil
-		}
+	if fn, ok := triggerChildCounts.get(mock); ok {
+		return fn(parentRunID), nil
 	}
 	return 0, nil
 }
 
 // triggerChildCounts holds the child count a test gives a mock store.
-var triggerChildCounts sync.Map
+var triggerChildCounts mockKeyed[func(string) int]
 
 // AcceptEvent mirrors the dedupe of the production store, without the window.
 func (mock *APIStoreMock) AcceptEvent(_ context.Context, scope store.ProjectScope, event *domain.InboundEvent, _ time.Duration) (bool, error) {

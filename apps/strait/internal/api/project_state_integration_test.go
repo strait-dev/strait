@@ -61,7 +61,7 @@ func TestSuspendedProjectIsRefusedByEveryNode(t *testing.T) {
 			CacheRegistry: registry,
 			CacheBus:      straitcache.NewBus(wire, straitcache.BusConfig{Origin: registry.Origin()}),
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		return srv
 	}
 	suspending, connected, cutOff := node(true), node(true), node(false)

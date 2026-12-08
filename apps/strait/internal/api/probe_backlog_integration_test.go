@@ -131,7 +131,7 @@ func TestIntegration_REST172_ProbesHoldWithABacklogAndAFullPool(t *testing.T) {
 		Queue:          &mockQueue{},
 		HealthRegistry: probeChecks(requests, probe),
 	})
-	t.Cleanup(server.Close)
+	closeOnCleanup(t, server)
 
 	for range 4 {
 		held, err := requests.Acquire(ctx)

@@ -56,7 +56,7 @@ func newSpawnFixture(t *testing.T, usageLimits string) *spawnFixture {
 		require.NoError(t, err)
 	}
 	srv := NewServer(deps)
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	_, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "awaited spawn project")

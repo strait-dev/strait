@@ -289,7 +289,7 @@ func TestDoS_SSEConnectionLimitGlobal(t *testing.T) {
 		Store:  &APIStoreMock{},
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	require.True(
 		t, srv.acquireSSEConn("proj-a"))
 	require.True(
@@ -324,7 +324,7 @@ func TestDoS_SSEConnectionLimitPerProject(t *testing.T) {
 		Store:  &APIStoreMock{},
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	require.True(
 		t, srv.acquireSSEConn("proj-1"))
 	require.True(
@@ -353,7 +353,7 @@ func TestDoS_SSEConnectionLimitPerProjectConcurrent(t *testing.T) {
 		Store:  &APIStoreMock{},
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	const contenders = 64
 	start := make(chan struct{})
@@ -398,7 +398,7 @@ func TestDoS_SSEConnectionLimit503Response(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: pub,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Exhaust the single allowed connection.
 	srv.acquireSSEConn("proj-1")

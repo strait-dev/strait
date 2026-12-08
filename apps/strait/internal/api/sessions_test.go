@@ -85,7 +85,7 @@ func (i sessIssuer) serve(t *testing.T, ms *APIStoreMock, request *http.Request)
 		Store: ms,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, request)
 	return w

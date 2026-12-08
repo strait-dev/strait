@@ -151,7 +151,7 @@ func TestCLIDeviceFlow(t *testing.T) {
 		Queue:  newTriggerLimitPgQueQueue(t, db),
 		TxPool: db.Pool,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-cli-device-flow")
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-cli-device-flow", Name: "cli device flow"}))

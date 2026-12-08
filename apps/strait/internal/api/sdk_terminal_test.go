@@ -142,7 +142,7 @@ func TestSDKTerminal_Complete_ResultExceedsMaxSize(t *testing.T) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Create a result larger than 10 bytes.
 	bigResult := `{"result":"` + strings.Repeat("x", 20) + `"}`
@@ -457,7 +457,7 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// 500 bytes is well within 1MB.
 	largeResult := `{"result":"` + strings.Repeat("a", 500) + `"}`

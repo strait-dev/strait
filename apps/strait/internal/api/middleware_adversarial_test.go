@@ -553,7 +553,7 @@ func newTriggerTestServer(t *testing.T, ms *APIStoreMock) *Server {
 		Queue:  &mockQueue{},
 		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -766,7 +766,7 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 		Queue:        &mockQueue{},
 		ProjectLimit: limit,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	body := `{"org_id":"org-1","name":"Over Limit"}`
 	w := httptest.NewRecorder()

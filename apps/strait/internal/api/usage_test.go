@@ -238,7 +238,7 @@ func newUsageTestServerFull(t *testing.T, opts usageTestServerOpts) *Server {
 		deps.BudgetService = opts.budgetSvc
 	}
 	srv := NewServer(deps)
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

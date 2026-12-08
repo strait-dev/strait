@@ -57,8 +57,20 @@ func newTestServer(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher) *
 		Queue:  q,
 		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
+}
+
+// closeOnCleanup closes srv when the test ends. It lets go of the Server after
+// closing it: the testing package keeps a finished test's cleanup functions
+// until the test binary exits, and a function holding the Server would keep
+// its route tree, audit buffer and caches alive for the whole run.
+func closeOnCleanup(tb testing.TB, srv *Server) {
+	tb.Helper()
+	tb.Cleanup(func() {
+		srv.Close()
+		srv = nil
+	})
 }
 
 func authedRequest(method, path string, body string) *http.Request {
@@ -110,7 +122,7 @@ func TestHandleHealth_PublicResponseFields(t *testing.T) {
 		Store:  &APIStoreMock{},
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -2397,7 +2409,7 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenPoolExhausted(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(24, 25), // 96% > 90%
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		w := httptest.NewRecorder()
@@ -2426,7 +2438,7 @@ func TestDBBackpressure_TriggerRouteShortCircuitsBeforeAuthAndStore(t *testing.T
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(24, 25), // 96% > 90%
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
@@ -2463,7 +2475,7 @@ func TestDBBackpressure_DisabledDoesNotShortCircuitTriggerRoute(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(24, 25), // would shed if DB backpressure were enabled
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
@@ -2489,7 +2501,7 @@ func TestDBBackpressure_AllowsRequestsWhenPoolHealthy(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(10, 25), // 40% < 90%
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -2514,7 +2526,7 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenAcquireWaitSpikes(t *testing.T)
 		Queue:       &mockQueue{},
 		PoolStatter: statter,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Stop the async sampler so we can drive a single deterministic sample
 	// without racing the ticker; the published shedding atomic is what the
@@ -2546,7 +2558,7 @@ func TestDBBackpressure_AllowsSmallAcquireWait(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: statter,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	srv.poolBackpressure.Stop()
 	statter.emptyAcquire.Store(10)
@@ -2623,7 +2635,7 @@ func TestMetrics_Unauthenticated_Returns401(t *testing.T) {
 		Queue:          &mockQueue{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -2645,7 +2657,7 @@ func TestMetrics_Authenticated_Returns200(t *testing.T) {
 		Queue:          &mockQueue{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -2667,7 +2679,7 @@ func TestMetrics_AuthorizationBearerInternalSecret_Returns200(t *testing.T) {
 		Queue:          &mockQueue{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)

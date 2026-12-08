@@ -169,7 +169,7 @@ func newSecSecretsServer(t *testing.T) (*Server, *secSweepStore) {
 		Encryptor:      enc,
 		WorkflowEngine: secSweepEngine{t: t},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, st
 }
 

@@ -579,7 +579,7 @@ func TestOIDCAuth_NilStoreReturns503(t *testing.T) {
 		},
 		Store: nil, // nil store
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)

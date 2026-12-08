@@ -30,7 +30,7 @@ func newTestServerWithCapConfig(t *testing.T, s APIStore, defaultCap int64) *Ser
 		Config: cfg,
 		Store:  s,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

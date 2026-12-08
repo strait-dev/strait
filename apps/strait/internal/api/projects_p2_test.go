@@ -59,7 +59,7 @@ func TestProjectLimitsAreReadOnlyForProjectCallers(t *testing.T) {
 			Queue:          &mockQueue{},
 			RetentionLimit: fixedRetention{runs: 30, record: 400},
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 
 		for _, body := range []string{
 			`{"retention_runs_days":31}`,

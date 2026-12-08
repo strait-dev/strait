@@ -682,7 +682,7 @@ func advNewTestServerWithWorkflowEngine(t *testing.T, s APIStore, we WorkflowTri
 		Queue:          &mockQueue{},
 		WorkflowEngine: we,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

@@ -148,7 +148,7 @@ func newTestServerWithRequestTimeout(t *testing.T, s APIStore, timeout time.Dura
 		Store: s,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

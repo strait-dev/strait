@@ -40,7 +40,7 @@ func TestDB039_RequestsOnANewRouteNeedOneConnection(t *testing.T) {
 		Queue:  queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{}),
 		TxPool: pool,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(t, seed.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-route-setup", Name: "route setup"}))

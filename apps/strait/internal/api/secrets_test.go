@@ -31,7 +31,7 @@ func newTestServerWithEncryption(t *testing.T, s APIStore, q *mockQueue) *Server
 		Queue:  q,
 		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -112,7 +112,7 @@ func TestHandleCreateSecret_LeavesEncryptionToStore(t *testing.T) {
 		Queue:     &mockQueue{},
 		Encryptor: apiEncryptor,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	body := `{"project_id":"proj-1","job_id":"job-1","environment":"production","secret_key":"API_KEY","value":"super-secret"}`
 	w := httptest.NewRecorder()

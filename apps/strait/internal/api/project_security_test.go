@@ -107,7 +107,7 @@ func TestProject_OrgLimitEnforcement(t *testing.T) {
 		Queue:        &mockQueue{},
 		ProjectLimit: limit,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	body := `{"org_id":"org-limited","name":"Second Project"}`
 	w := httptest.NewRecorder()
