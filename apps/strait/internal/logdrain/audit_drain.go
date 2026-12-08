@@ -43,6 +43,10 @@ const (
 const (
 	defaultSIEMFlushInterval time.Duration = 10_000_000_000
 	siemShutdownTimeout      time.Duration = 5_000_000_000
+	// siemAbortGrace is how long Stop waits for the run loop to leave after it
+	// cut the in-flight forward. The cut ends the HTTP request at once, so the
+	// loop only has to move what is queued to the sub-DLQ.
+	siemAbortGrace time.Duration = 500_000_000
 )
 
 // Tunables exposed as vars (not consts) so tests can shrink timings.
@@ -110,10 +114,12 @@ type AuditSIEMDrain struct {
 	stopped     atomic.Bool
 	droppedFull metric.Int64Counter
 
-	// parentCtx is the long-lived context handed to Start. flush calls derive
-	// their per-batch 30s deadline from it so a Stop-driven cancellation
-	// reaches the in-flight HTTP request even mid-flush.
+	// parentCtx is the context the run loop forwards under, a child of the one
+	// handed to Start. flush calls derive their per-batch 30s deadline from it
+	// so cancelRun, which Stop calls when its budget is spent, reaches the
+	// in-flight HTTP request even mid-flush.
 	parentCtx context.Context
+	cancelRun context.CancelFunc
 
 	// flushMu guards FlushNow against the run loop's flush so a final
 	// synchronous flush never races with the goroutine reading from d.ch.
@@ -384,8 +390,10 @@ func (d *AuditSIEMDrain) Start(ctx context.Context) {
 		d.ch = make(chan domain.AuditEvent, bufSize)
 		d.done = make(chan struct{})
 		d.shutdownCh = make(chan struct{})
-		d.parentCtx = ctx
-		go d.run(ctx)
+		runCtx, cancel := context.WithCancel(ctx)
+		d.parentCtx = runCtx
+		d.cancelRun = cancel
+		go d.run(runCtx)
 	})
 }
 
@@ -419,10 +427,12 @@ func (d *AuditSIEMDrain) Enqueue(ev domain.AuditEvent) {
 }
 
 // Stop signals shutdown to the run goroutine and waits for it to drain any
-// queued events. Bounded by a 5s timeout so a misbehaving SIEM endpoint
-// cannot indefinitely block shutdown. Stop never closes d.ch directly —
-// closing shutdownCh is sufficient and avoids a send-to-closed race with a
-// concurrent Enqueue.
+// queued events. It waits at most the shorter of ctx and siemShutdownTimeout,
+// so a misbehaving SIEM endpoint cannot hold shutdown. When that time is
+// spent, Stop cuts the in-flight forward, gives the loop a moment to leave,
+// and moves what is still queued to the sub-DLQ: the loop never outlives Stop
+// by a 30s HTTP deadline. Stop never closes d.ch directly: closing shutdownCh
+// is sufficient and avoids a send-to-closed race with a concurrent Enqueue.
 func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	if d == nil {
 		return
@@ -436,15 +446,28 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	if d.done == nil {
 		return
 	}
-	timeout := siemShutdownTimeout
+	timer := time.NewTimer(siemShutdownTimeout)
+	defer timer.Stop()
 	select {
 	case <-d.done:
+		return
 	case <-ctx.Done():
-	case <-time.After(timeout):
+		d.logger.Warn("audit SIEM drain stop budget ended before the drain finished", "error", ctx.Err())
+	case <-timer.C:
 		d.logger.Warn("audit SIEM drain did not finish within shutdown timeout",
-			"timeout", timeout)
-		d.drainRemainingToSubDLQ()
+			"timeout", siemShutdownTimeout)
 	}
+
+	if d.cancelRun != nil {
+		d.cancelRun()
+	}
+	grace := time.NewTimer(siemAbortGrace)
+	defer grace.Stop()
+	select {
+	case <-d.done:
+	case <-grace.C:
+	}
+	d.drainRemainingToSubDLQ()
 }
 
 func (d *AuditSIEMDrain) drainRemainingToSubDLQ() {
@@ -524,6 +547,9 @@ flush:
 // instead of running to its 30s deadline.
 func (d *AuditSIEMDrain) run(ctx context.Context) {
 	defer close(d.done)
+	if d.cancelRun != nil {
+		defer d.cancelRun()
+	}
 	ticker := time.NewTicker(d.flushInterval)
 	defer ticker.Stop()
 
