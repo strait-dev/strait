@@ -37,6 +37,12 @@ import (
 //	STRAIT_API_LOAD=1 go test -tags integration -run TestAPIPoolSizeUnderLoad -v ./internal/api/
 //
 // STRAIT_API_LOAD_SIZES (default "18,20,28,34,50") are the pool sizes to compare.
+// STRAIT_API_LOAD_CLIENTS (default 200) is the number of closed-loop clients, so a size of 2x
+// or 5x the default is an overload of that factor. STRAIT_API_LOAD_ROUNDS (default 3),
+// STRAIT_API_LOAD_NETS (default "near,far") and STRAIT_API_LOAD_OPS (default "trigger,read")
+// narrow the run. STRAIT_API_LOAD_MAX_WAIT_MS sets DB_BACKPRESSURE_MAX_WAIT (default 75); 0
+// sheds a full pool at once, as before the wait existed. STRAIT_API_LOAD_GATE=off turns the
+// admission control off, to show what the database does without it.
 // Clients are closed loops that wait 50ms after a 429 before they send the next request.
 // "far" puts 1ms between the server and PostgreSQL, so that a request holds its connection
 // while it waits for the network, as it does against a database on another machine.
@@ -53,8 +59,25 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 	const (
 		warmup  = 2 * time.Second
 		measure = 6 * time.Second
-		rounds  = 3
 	)
+	rounds, maxWait := 3, 75*time.Millisecond
+	if env := os.Getenv("STRAIT_API_LOAD_ROUNDS"); env != "" {
+		n, err := strconv.Atoi(env)
+		require.NoError(t, err)
+		rounds = n
+	}
+	if env := os.Getenv("STRAIT_API_LOAD_MAX_WAIT_MS"); env != "" {
+		n, err := strconv.Atoi(env)
+		require.NoError(t, err)
+		maxWait = time.Duration(n) * time.Millisecond
+	}
+	wanted := func(env, name, all string) bool {
+		list := all
+		if v := os.Getenv(env); v != "" {
+			list = v
+		}
+		return slices.Contains(strings.Split(list, ","), name)
+	}
 	sizes := []int{18, 20, 28, 34, 50}
 	if env := os.Getenv("STRAIT_API_LOAD_SIZES"); env != "" {
 		sizes = nil
@@ -114,6 +137,10 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 				DBBackpressureSampleInterval:       100 * time.Millisecond,
 				DBBackpressureAcquireWaitThreshold: 50 * time.Millisecond,
 				DBBackpressureOccupancyThreshold:   0.9,
+				// The read share and the wait are the defaults of a server.
+				DBBackpressureReadOccupancyThreshold: 0.85,
+				DBBackpressureMaxWait:                maxWait,
+				DBBackpressureDisabled:               os.Getenv("STRAIT_API_LOAD_GATE") == "off",
 			},
 			Store: store.NewWithContextRouting(pool),
 			Queue: queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
@@ -170,6 +197,7 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 	type sample struct {
 		ok, shed, other int
 		latencies       []time.Duration
+		shedLatencies   []time.Duration
 	}
 	load := func(srv *Server, op func(*Server, int) int) (float64, sample) {
 		perClient := make([]sample, clients)
@@ -187,6 +215,7 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 					case code == http.StatusTooManyRequests:
 						if counted {
 							mine.shed++
+							mine.shedLatencies = append(mine.shedLatencies, time.Since(began))
 						}
 						time.Sleep(50 * time.Millisecond)
 					case code < http.StatusBadRequest:
@@ -207,8 +236,10 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 		for _, s := range perClient {
 			total.ok, total.shed, total.other = total.ok+s.ok, total.shed+s.shed, total.other+s.other
 			total.latencies = append(total.latencies, s.latencies...)
+			total.shedLatencies = append(total.shedLatencies, s.shedLatencies...)
 		}
 		slices.Sort(total.latencies)
+		slices.Sort(total.shedLatencies)
 		return float64(total.ok) / measure.Seconds(), total
 	}
 
@@ -222,19 +253,28 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 	// Rounds are interleaved so that drift over the run falls on every size alike.
 	for round := range rounds {
 		for _, network := range []struct{ name, connString string }{{"near", db.ConnStr}, {"far", far(direct)}} {
+			if !wanted("STRAIT_API_LOAD_NETS", network.name, "near,far") {
+				continue
+			}
 			for _, op := range []struct {
 				name string
 				do   func(*Server, int) int
 			}{{"trigger", trigger}, {"read", read}} {
+				if !wanted("STRAIT_API_LOAD_OPS", op.name, "trigger,read") {
+					continue
+				}
 				for _, size := range sizes {
 					srv, done := serve(t, network.connString, size)
+					cpuBefore := postgresCPUTicks()
 					rps, got := load(srv, op.do)
+					cpu := postgresCPUSince(cpuBefore) / (warmup + measure).Seconds()
 					done()
-					t.Logf("LOAD round=%d net=%s op=%s conns=%d ok_rps=%.0f shed_pct=%.1f other=%d p50_ms=%.1f p99_ms=%.1f",
+					t.Logf("LOAD round=%d net=%s op=%s conns=%d ok_rps=%.0f shed_pct=%.1f other=%d p50_ms=%.1f p99_ms=%.1f shed_p99_ms=%.1f db_cpu_cores=%.2f",
 						round, network.name, op.name, size, rps,
 						100*float64(got.shed)/float64(max(got.ok+got.shed+got.other, 1)), got.other,
 						float64(percentile(got.latencies, 50).Microseconds())/1000,
-						float64(percentile(got.latencies, 99).Microseconds())/1000)
+						float64(percentile(got.latencies, 99).Microseconds())/1000,
+						float64(percentile(got.shedLatencies, 99).Microseconds())/1000, cpu)
 				}
 			}
 		}
@@ -312,4 +352,46 @@ func delayedListener(t *testing.T, target string, delay time.Duration) func(*pgx
 		require.NoError(t, err)
 		return "postgres://" + cc.User + ":" + cc.Password + "@" + net.JoinHostPort(host, port) + "/" + cc.Database + "?sslmode=disable"
 	}
+}
+
+// postgresCPUTicks is the CPU time, user plus system, in clock ticks, of every postgres
+// process on the machine by process id. The database of the test runs in a container on the
+// same kernel, so what a process used between two calls is what the database used in between.
+func postgresCPUTicks() map[string]float64 {
+	ticks := map[string]float64{}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return ticks
+	}
+	for _, entry := range entries {
+		comm, err := os.ReadFile("/proc/" + entry.Name() + "/comm")
+		if err != nil || !strings.HasPrefix(string(comm), "postgres") {
+			continue
+		}
+		stat, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		// The process name is in parentheses and may hold spaces: count fields after it.
+		text := string(stat)
+		fields := strings.Fields(text[strings.LastIndex(text, ")")+1:])
+		if len(fields) < 13 {
+			continue
+		}
+		user, _ := strconv.ParseFloat(fields[11], 64)
+		system, _ := strconv.ParseFloat(fields[12], 64)
+		ticks[entry.Name()] = user + system
+	}
+	return ticks
+}
+
+// postgresCPUSince is the CPU seconds the postgres processes used since before was taken. A
+// process that started in between counts from zero. One that ended in between is not seen.
+func postgresCPUSince(before map[string]float64) float64 {
+	const ticksPerSecond = 100
+	var used float64
+	for pid, now := range postgresCPUTicks() {
+		used += now - before[pid]
+	}
+	return used / ticksPerSecond
 }
