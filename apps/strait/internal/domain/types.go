@@ -768,16 +768,19 @@ type WebhookDelivery struct {
 	WebhookSecret  string          `json:"-"`
 	Payload        json.RawMessage `json:"-"`
 	DedupeKey      string          `json:"-"`
-	RetryPolicy    string          `json:"webhook_retry_policy,omitempty"`
-	Status         string          `json:"status"`
-	Attempts       int             `json:"attempts"`
-	MaxAttempts    int             `json:"max_attempts"`
-	LastStatusCode *int            `json:"last_status_code,omitempty"`
-	LastError      string          `json:"last_error,omitempty"`
-	NextRetryAt    *time.Time      `json:"next_retry_at,omitempty"`
-	DeliveredAt    *time.Time      `json:"delivered_at,omitempty"`
-	ClaimToken     string          `json:"-"`
-	LeaseExpiresAt *time.Time      `json:"-"`
+	// EventID is the outbox event the delivery announces, empty when no event
+	// produced it.
+	EventID        string     `json:"-"`
+	RetryPolicy    string     `json:"webhook_retry_policy,omitempty"`
+	Status         string     `json:"status"`
+	Attempts       int        `json:"attempts"`
+	MaxAttempts    int        `json:"max_attempts"`
+	LastStatusCode *int       `json:"last_status_code,omitempty"`
+	LastError      string     `json:"last_error,omitempty"`
+	NextRetryAt    *time.Time `json:"next_retry_at,omitempty"`
+	DeliveredAt    *time.Time `json:"delivered_at,omitempty"`
+	ClaimToken     string     `json:"-"`
+	LeaseExpiresAt *time.Time `json:"-"`
 	// EndpointHost is the host a claim counted this delivery against.
 	EndpointHost string    `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`

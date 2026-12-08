@@ -254,13 +254,13 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 			RETURNING wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 			          wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
 			          wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id,
-			          wd.claim_token, wd.lease_expires_at, claimable.host
+			          wd.claim_token, wd.lease_expires_at, claimable.host, wd.event_id
 		)
 		SELECT claimed.id, claimed.run_id, claimed.job_id, claimed.webhook_url, claimed.webhook_retry_policy, claimed.status,
 		       claimed.attempts, claimed.max_attempts, claimed.last_status_code, claimed.last_error, claimed.next_retry_at,
 		       claimed.delivered_at, claimed.created_at, claimed.updated_at, claimed.event_trigger_id, claimed.subscription_id,
 		       claimed.payload, claimed.webhook_secret, claimed.project_id AS delivery_project_id, claimed.project_id AS scope_project_id,
-		       COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at, claimed.host
+		       COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at, claimed.host, claimed.event_id
 		FROM claimed
 		LEFT JOIN projects p ON p.id = claimed.project_id
 		ORDER BY claimed.next_retry_at, claimed.created_at`
@@ -631,13 +631,14 @@ func scanClaimedWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, er
 	var webhookSecret *string
 	var payload []byte
 	var claimToken *string
+	var eventID *string
 
 	err := scanner.Scan(
 		&d.ID, &runID, &jobID, &d.WebhookURL, &retryPolicy, &d.Status,
 		&d.Attempts, &d.MaxAttempts, &d.LastStatusCode, &lastError,
 		&d.NextRetryAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt,
 		&eventTriggerID, &subscriptionID, &payload, &webhookSecret, &d.ProjectID,
-		&d.ProjectID, &d.OrgID, &claimToken, &d.LeaseExpiresAt, &d.EndpointHost,
+		&d.ProjectID, &d.OrgID, &claimToken, &d.LeaseExpiresAt, &d.EndpointHost, &eventID,
 	)
 	if err != nil {
 		return nil, err
@@ -669,10 +670,14 @@ func scanClaimedWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, er
 	if claimToken != nil {
 		d.ClaimToken = *claimToken
 	}
+	if eventID != nil {
+		d.EventID = *eventID
+	}
 	return &d, nil
 }
 
-// ReplayWebhookDelivery creates a new delivery with the same payload as the original.
+// ReplayWebhookDelivery creates a new delivery with the same payload as the original,
+// announcing the same event.
 func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWebhookDelivery")
 	defer span.End()
@@ -684,10 +689,10 @@ func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id strin
 	query := `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
-			next_retry_at, webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id
+			next_retry_at, webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id
 		)
 		SELECT $1, run_id, job_id, webhook_url, webhook_retry_policy, 'pending', 0, max_attempts,
-		       NOW(), webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id
+		       NOW(), webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id
 		FROM webhook_deliveries
 		WHERE id = $2
 		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))

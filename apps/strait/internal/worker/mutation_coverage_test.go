@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -141,122 +140,6 @@ func TestMutationCoverage_RetryablePostgresErrorBranches(t *testing.T) {
 	assert.True(t, isRetryablePostgresError(&pgconn.PgError{Code: "25P02"}))
 	assert.True(t, isRetryablePostgresError(&pgconn.PgError{Code: "08006"}))
 	assert.False(t, isRetryablePostgresError(&pgconn.PgError{Code: "23505"}))
-}
-
-func TestMutationCoverage_RunSubscriptionHelpers(t *testing.T) {
-	t.Parallel()
-
-	subs := []domain.WebhookSubscription{{
-		ID:         "sub-1",
-		EventTypes: []string{domain.WebhookEventRunCompleted},
-	}}
-	clone := cloneWebhookSubscriptions(subs)
-	require.Len(t, clone, 1)
-	clone[0].EventTypes[0] = domain.WebhookEventRunFailed
-	assert.Equal(t, domain.WebhookEventRunCompleted, subs[0].EventTypes[0])
-	assert.Nil(t, cloneWebhookSubscriptions(nil))
-
-	for _, status := range []domain.RunStateName{
-		domain.RunStateCompleted,
-		domain.RunStateFailed,
-		domain.RunStateDeadLetter,
-		domain.RunStateDeadLetter,
-		domain.RunStateDeadLetter,
-		domain.RunStateTimedOut,
-		domain.RunStateCanceled,
-		domain.RunStateExpired,
-	} {
-		eventType, ok := runWebhookEventType(status)
-		require.True(t, ok)
-		assert.NotEmpty(t, eventType)
-	}
-	_, ok := runWebhookEventType(domain.RunStateRunning)
-	assert.False(t, ok)
-
-	assert.True(t, matchesRunSubscriptionEvent([]string{"*"}, domain.WebhookEventRunCompleted))
-	assert.True(t, matchesRunSubscriptionEvent([]string{domain.WebhookEventRunCompleted}, domain.WebhookEventRunCompleted))
-	assert.False(t, matchesRunSubscriptionEvent([]string{domain.WebhookEventRunFailed}, domain.WebhookEventRunCompleted))
-}
-
-func TestMutationCoverage_RunSubscriptionWebhookPayload(t *testing.T) {
-	t.Parallel()
-
-	payload, err := runSubscriptionWebhookPayload(&domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.RunStateCompleted,
-		Attempt:   2,
-		Result:    []byte(`{"ok":true}`),
-	}, domain.WebhookEventRunCompleted)
-	require.NoError(t, err)
-
-	assert.Contains(t, string(payload), `"type":"run.completed"`)
-	assert.Contains(t, string(payload), `"attempt":2`)
-}
-
-func TestMutationCoverage_RunSubscriptionWebhookDeliveries(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.RunStateCompleted,
-		Result:    json.RawMessage(`{"ok":true}`),
-	}
-	subs := []domain.WebhookSubscription{
-		{
-			ID:         "sub-active",
-			ProjectID:  "project-1",
-			WebhookURL: "https://example.com/active",
-			EventTypes: []string{domain.WebhookEventRunCompleted},
-			Active:     true,
-		},
-		{
-			ID:         "sub-inactive",
-			ProjectID:  "project-1",
-			WebhookURL: "https://example.com/inactive",
-			EventTypes: []string{domain.WebhookEventRunCompleted},
-			Active:     false,
-		},
-		{
-			ID:         "sub-wrong-event",
-			ProjectID:  "project-1",
-			WebhookURL: "https://example.com/wrong",
-			EventTypes: []string{domain.WebhookEventRunFailed},
-			Active:     true,
-		},
-	}
-
-	deliveries, err := buildRunSubscriptionWebhookDeliveries(
-		run,
-		domain.WebhookEventRunCompleted,
-		subs,
-		4,
-		now,
-	)
-	require.NoError(t, err)
-	require.Len(t, deliveries, 1)
-	delivery := deliveries[0]
-	assert.Equal(t, "sub-active", delivery.SubscriptionID)
-	assert.Equal(t, run.ID, delivery.RunID)
-	assert.Equal(t, run.JobID, delivery.JobID)
-	assert.Equal(t, 4, delivery.MaxAttempts)
-	require.NotNil(t, delivery.NextRetryAt)
-	assert.True(t, delivery.NextRetryAt.Equal(now.Add(-time.Second)))
-	assert.Contains(t, string(delivery.Payload), `"type":"run.completed"`)
-	assert.Equal(t, "webhook_subscriptions:project-1", runWebhookSubscriptionsCacheKey("project-1"))
-
-	_, err = buildRunSubscriptionWebhookDeliveries(
-		&domain.JobRun{ID: "run-bad-payload", Result: json.RawMessage(`{`)},
-		domain.WebhookEventRunCompleted,
-		subs,
-		4,
-		now,
-	)
-	require.Error(t, err)
 }
 
 func TestMutationCoverage_MappedPayloadFieldRawFallback(t *testing.T) {

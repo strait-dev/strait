@@ -91,16 +91,3 @@ func TestExecutorMetadataCacheExpires(t *testing.T) {
 
 	require.Equal(t, int64(2), calls.Load())
 }
-
-func TestCloneWebhookSubscriptionsCopiesEventTypes(t *testing.T) {
-	t.Parallel()
-
-	subs := []domain.WebhookSubscription{{
-		ID:         "sub-1",
-		EventTypes: []string{domain.WebhookEventRunCompleted},
-	}}
-	cloned := cloneWebhookSubscriptions(subs)
-	cloned[0].EventTypes[0] = domain.WebhookEventRunFailed
-
-	require.Equal(t, domain.WebhookEventRunCompleted, subs[0].EventTypes[0])
-}

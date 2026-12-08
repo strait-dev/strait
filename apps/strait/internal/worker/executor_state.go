@@ -23,7 +23,6 @@ type Executor struct {
 	queue                        queue.Queue
 	wake                         <-chan struct{}
 	store                        ExecutorStore
-	completionStore              completionStore
 	completions                  *completionCoalescer // nil without a database pool
 	httpClient                   *http.Client
 	pollInterval                 time.Duration
@@ -62,7 +61,6 @@ type Executor struct {
 	jobHealthCache               *tierJobHealthCache
 	endpointGuardCache           *dispatch.GuardCache
 	dispatchSecretsCache         *executorMetadataCache[[]domain.JobSecret]
-	webhookSubscriptionsCache    *executorMetadataCache[[]domain.WebhookSubscription]
 	memoryPressureThreshold      float64
 	maxSnoozeCount               int
 	jwtSigningKey                string

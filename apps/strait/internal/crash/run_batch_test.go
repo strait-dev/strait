@@ -156,6 +156,18 @@ func TestKillMidCompletionBatch(t *testing.T) {
 			for _, runID := range committed {
 				assert.Len(t, calls[runID], 1, "a run completed before the kill was called again")
 			}
+			// The relay writes subscription deliveries from the events the moves committed with.
+			_, _, err = pollUntil(ctx, recoveryBound,
+				func(ctx context.Context) (int, error) {
+					var pending int
+					err := s.DB.QueryRow(ctx, `
+						SELECT count(*) FROM event_outbox
+						WHERE project_id = $1 AND topic = 'run.state_changed' AND published_at IS NULL`,
+						s.ProjectID()).Scan(&pending)
+					return pending, err
+				},
+				func(pending int) bool { return pending == 0 })
+			require.NoError(t, err)
 			var runsDelivered, deliveries int
 			require.NoError(t, s.DB.QueryRow(ctx,
 				`SELECT count(DISTINCT run_id), count(*) FROM webhook_deliveries WHERE subscription_id = $1`,

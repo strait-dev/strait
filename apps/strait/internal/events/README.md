@@ -206,8 +206,11 @@ entries in the `seq` ranges that `record.appended` events name.
 - A wait's rows come from its events alone. A sleep that ends is also `received` in
   `event_triggers`, but gets no `received` row: no event arrived, and its length is not a latency.
   A timed out wait carries no time of its own, so its length runs to the change's transaction.
-- The executor writes some webhook deliveries in the transaction that moves the run. The relay's
-  insert skips a subscription that already has a delivery of the same type from that transaction.
+- The relay is the only writer of subscription deliveries, and each carries its event in
+  `webhook_deliveries.event_id`. An executor of the release before this one still writes them in
+  the transaction that moves the run, so the insert skips a subscription that already has a
+  delivery of the same type from that transaction. Those carry no event id. A job's own callback
+  URL is not a subscription: the executor writes it, with no event id either.
 - Run statements and capture triggers also write for sessions with no project context, so the
   `event_outbox` insert policy allows a session that never set one. Reads stay scoped. A run
   statement inserts without `RETURNING` or a conflict target, which that policy requires.

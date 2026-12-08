@@ -199,10 +199,6 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 			dispatchMetadataCacheTTL,
 			cloneJobSecrets,
 		),
-		webhookSubscriptionsCache: newExecutorMetadataCache(
-			dispatchMetadataCacheTTL,
-			cloneWebhookSubscriptions,
-		),
 		memoryPressureThreshold: cfg.MemoryPressureThresholdPct,
 		maxSnoozeCount:          cfg.MaxSnoozeCount,
 		jwtSigningKey:           cfg.JWTSigningKey,
@@ -241,9 +237,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	// Completions are written in batches, which needs a handle that runs a statement as well
 	// as opens a transaction; every pool does.
 	if db, ok := cfg.TxPool.(store.DBTX); ok {
-		queries := store.New(db)
-		e.completionStore = queries
-		e.completions = newCompletionCoalescer(queries, cfg.CompletionWindow, cfg.Metrics)
+		e.completions = newCompletionCoalescer(store.New(db), cfg.CompletionWindow, cfg.Metrics)
 	}
 	return e
 }
