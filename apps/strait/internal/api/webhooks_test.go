@@ -274,6 +274,7 @@ func TestHandleReplayWebhookDelivery_NotFound(t *testing.T) {
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
 	TypedHandler(srv, http.StatusCreated, srv.handleReplayWebhookDelivery)(w, r)

@@ -371,7 +371,7 @@ func TestExecutorCompletionReachesRunSubscription(t *testing.T) {
 	wake <- struct{}{}
 	waitForRunsCompleted(t, ctx, st, runIDs, 10*time.Second)
 
-	written, err := st.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
+	written, err := st.ListWebhookDeliveriesScoped(ctx, testutil.AccessProjectScope(job.ProjectID), "", 10, nil)
 	require.NoError(t, err)
 	require.Empty(t, written, "the executor writes no subscription delivery")
 	relay, err := events.NewRelay(events.Config{
@@ -381,7 +381,7 @@ func TestExecutorCompletionReachesRunSubscription(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, relay.Drain(ctx))
 
-	deliveries, err := st.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
+	deliveries, err := st.ListWebhookDeliveriesScoped(ctx, testutil.AccessProjectScope(job.ProjectID), "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	require.Equal(t, sub.ID, deliveries[0].SubscriptionID)

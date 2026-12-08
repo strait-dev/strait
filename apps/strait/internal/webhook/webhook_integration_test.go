@@ -113,7 +113,7 @@ func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *w
 
 	deadline := time.After(5 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, projectID, deliveryID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(projectID), deliveryID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -284,7 +284,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 	// but the DB update happens asynchronously after the response.
 	dbDeadline := time.After(5 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -301,7 +301,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 	cancel()
 	_ = worker.Shutdown(context.Background())
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDelivered,
 
@@ -362,7 +362,7 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 		cancel()
 		_ = worker.Shutdown(context.Background())
 
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -384,7 +384,7 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 		)
 	}
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDelivered,
 
@@ -456,7 +456,7 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 
 	}
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDead,
 
@@ -480,7 +480,7 @@ func waitForWebhookAttempt(t *testing.T, ctx context.Context, st *store.Queries,
 	defer ticker.Stop()
 
 	for {
-		got, err := st.GetWebhookDelivery(ctx, projectID, deliveryID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(projectID), deliveryID)
 		require.NoError(t, err)
 
 		if got.Attempts >= attempts || got.Status == domain.WebhookStatusDead {
@@ -565,7 +565,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 	for {
 		allDelivered := true
 		for _, id := range ids {
-			got, err := st.GetWebhookDelivery(ctx, testutil.ID("webhook-itest-proj"), id)
+			got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(testutil.ID("webhook-itest-proj")), id)
 			require.NoError(t, err)
 
 			if got.Status != domain.WebhookStatusDelivered {
@@ -589,7 +589,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 
 	// Final verification: all are marked delivered in the DB.
 	for _, id := range ids {
-		got, err := st.GetWebhookDelivery(ctx, testutil.ID("webhook-itest-proj"), id)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(testutil.ID("webhook-itest-proj")), id)
 		require.NoError(t, err)
 		require.Equal(t, domain.WebhookStatusDelivered,
 
@@ -702,7 +702,7 @@ func TestDeliveryStatusTracking(t *testing.T) {
 		d))
 	stampDeliveryProject(t, ctx, d)
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusPending,
 
@@ -734,7 +734,7 @@ func TestDeliveryStatusTracking(t *testing.T) {
 
 	deadline := time.After(5 * time.Second)
 	for {
-		got, err = st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err = st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -816,7 +816,7 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 	// Wait for the first attempt (which will timeout).
 	deadline := time.After(30 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Attempts >= 1 {
@@ -832,7 +832,7 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 	cancel()
 	_ = worker.Shutdown(context.Background())
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
@@ -893,7 +893,7 @@ func TestClientErrorDeadLetters(t *testing.T) {
 
 	deadline := time.After(5 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDead {
@@ -909,7 +909,7 @@ func TestClientErrorDeadLetters(t *testing.T) {
 	cancel()
 	_ = worker.Shutdown(context.Background())
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDead,
 

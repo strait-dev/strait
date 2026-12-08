@@ -1850,7 +1850,7 @@ func TestHandleGetWebhookDelivery_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -1868,7 +1868,7 @@ func TestHandleGetWebhookDelivery_RedactsWebhookURLSecrets(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -1900,7 +1900,7 @@ func TestHandleGetWebhookDelivery_NotFound(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodGet, "/v1/webhooks/deliveries/missing", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/missing", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -1921,7 +1921,7 @@ func TestHandleRetryWebhookDelivery_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -1968,7 +1968,7 @@ func TestHandleRetryWebhookDelivery_Conflict(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusConflict,
@@ -1992,7 +1992,7 @@ func TestHandleRetryWebhookDelivery_GetNotFoundErrorReturns404(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/missing/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/missing/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -2013,7 +2013,7 @@ func TestHandleRetryWebhookDelivery_NoLongerRetriableReturns409(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusConflict,
@@ -2051,7 +2051,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusOK,
 			w.Code)
 		require.True(
@@ -2076,7 +2076,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/missing/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/missing/retry", "", "proj-1"))
 		require.Equal(t, http.StatusNotFound,
 			w.
 				Code)
@@ -2092,7 +2092,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusConflict,
 			w.
 				Code)
@@ -2108,7 +2108,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusInternalServerError,
 
 			w.Code)
@@ -2127,7 +2127,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusInternalServerError,
 
 			w.Code)
@@ -2187,7 +2187,7 @@ func TestHandleRetryWebhookDelivery_RedactsWebhookURLSecrets(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,

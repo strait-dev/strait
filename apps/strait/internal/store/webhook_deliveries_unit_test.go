@@ -388,7 +388,7 @@ func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 				case strings.Contains(sql, "LEFT JOIN jobs"):
 					require.Contains(t, sql, "wd.status = $2")
 					require.Contains(t, sql, "wd.created_at < $3")
-					require.Equal(t, []any{"project-1", domain.WebhookStatusPending, cursor, 10}, args)
+					require.Equal(t, []any{unitScopeProjectID, domain.WebhookStatusPending, cursor, 10}, args)
 					return &mockRows{scanFns: []func(dest ...any) error{webhookDeliveryScanFn(now, true)}}, nil
 				case strings.Contains(sql, "LEFT JOIN projects"):
 					require.Empty(t, args)
@@ -401,7 +401,7 @@ func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 			},
 		}
 
-		list, err := New(db).ListWebhookDeliveries(context.Background(), "project-1", domain.WebhookStatusPending, 10, &domain.PageCursor{CreatedAt: cursor})
+		list, err := New(db).ListWebhookDeliveriesScoped(context.Background(), scopedProject(unitScopeProjectID), domain.WebhookStatusPending, 10, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 
@@ -425,11 +425,11 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "WHERE id = $1")
-				require.Equal(t, []any{"delivery-1", "project-1"}, args)
+				require.Equal(t, []any{"delivery-1", unitScopeProjectID}, args)
 				return &mockRow{scanFn: webhookDeliveryScanFn(now, true)}
 			},
 		}
-		got, err := New(db).GetWebhookDelivery(context.Background(), "project-1", "delivery-1")
+		got, err := New(db).GetWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.NoError(t, err)
 		require.Equal(t, "run-1", got.RunID)
 		require.Equal(t, "secret", got.WebhookSecret)
@@ -438,7 +438,7 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		_, err = New(db).GetWebhookDelivery(context.Background(), "project-1", "missing")
+		_, err = New(db).GetWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorContains(t, err, "webhook delivery not found")
 	})
 

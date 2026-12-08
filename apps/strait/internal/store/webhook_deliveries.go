@@ -365,9 +365,16 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 	return written, nil
 }
 
-func (q *Queries) GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookDelivery")
+// GetWebhookDeliveryScoped reads a delivery of the project. A delivery of another project, or of a
+// deleted one, is not found, with the error of an id that has no row.
+func (q *Queries) GetWebhookDeliveryScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookDeliveryScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get webhook delivery: %w", err)
+	}
 
 	// Explicit project scoping (in addition to RLS) per the dual-layer isolation
 	// standard. Deliveries are owned either directly (project_id) or via their job
@@ -377,7 +384,8 @@ func (q *Queries) GetWebhookDelivery(ctx context.Context, projectID, id string) 
 					 event_trigger_id, subscription_id, payload, webhook_secret, project_id
 			  FROM webhook_deliveries
 			  WHERE id = $1
-			    AND (project_id = $2 OR job_id IN (SELECT id FROM jobs WHERE project_id = $2))`
+			    AND (project_id = $2 OR job_id IN (SELECT id FROM jobs WHERE project_id = $2))
+			    AND ` + liveProject("$2")
 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, id, projectID))
 	if err != nil {
@@ -435,16 +443,22 @@ func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, id string
 	return ErrWebhookDeliveryNotRetriable
 }
 
-func (q *Queries) ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWebhookDeliveries")
+// ListWebhookDeliveriesScoped lists the deliveries of the project, newest first.
+func (q *Queries) ListWebhookDeliveriesScoped(ctx context.Context, scope ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWebhookDeliveriesScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list webhook deliveries: %w", err)
+	}
 
 	baseQuery := `SELECT wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 					 wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
 					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id
 				  FROM webhook_deliveries wd
 				  LEFT JOIN jobs j ON wd.job_id = j.id
-				  WHERE (j.project_id = $1 OR wd.project_id = $1)`
+				  WHERE (j.project_id = $1 OR wd.project_id = $1) AND ` + liveProject("$1")
 	args := sqlArgs{projectID}
 
 	if status != "" {

@@ -391,3 +391,15 @@ func (mock *APIStoreMock) CreateRunResourceSnapshotForActiveRun(ctx context.Cont
 func (mock *APIStoreMock) UpdateRunStatusForActiveRunScoped(ctx context.Context, scope store.ProjectScope, runID string, from, to domain.RunStateName, fields map[string]any, _ int) error {
 	return mock.UpdateRunStatusScoped(ctx, scope, runID, from, to, fields)
 }
+
+func (mock *APIStoreMock) ListWebhookDeliveriesScoped(ctx context.Context, scope store.ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+	return mock.ListWebhookDeliveries(ctx, scope.ProjectID(), status, limit, cursor)
+}
+
+func (mock *APIStoreMock) GetWebhookDeliveryScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error) {
+	return mock.GetWebhookDelivery(ctx, scope.ProjectID(), id)
+}
+
+func (mock *APIStoreMock) GetAuditEventScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.AuditEvent, error) {
+	return mock.GetAuditEvent(ctx, scope.ProjectID(), id)
+}

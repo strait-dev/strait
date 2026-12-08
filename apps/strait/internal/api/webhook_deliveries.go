@@ -7,6 +7,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -22,7 +23,10 @@ type ListWebhookDeliveriesOutput struct {
 }
 
 func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWebhookDeliveriesInput) (*ListWebhookDeliveriesOutput, error) {
-	projectID := projectIDFromContext(ctx)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
 	status := input.Status
 	if status != "" {
 		switch status {
@@ -37,9 +41,9 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	}
 	var deliveries []domain.WebhookDelivery
 	if environmentIDFromContext(ctx) != "" {
-		deliveries, err = s.listWebhookDeliveriesForEnvironment(ctx, projectID, status, limit+1, cursor)
+		deliveries, err = s.listWebhookDeliveriesForEnvironment(ctx, scope, status, limit+1, cursor)
 	} else {
-		deliveries, err = s.store.ListWebhookDeliveries(ctx, projectID, status, limit+1, cursor)
+		deliveries, err = s.store.ListWebhookDeliveriesScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list webhook deliveries")
@@ -50,7 +54,7 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	})}, nil
 }
 
-func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope store.ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -59,7 +63,7 @@ func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, projec
 	fetchLimit := max(limit, 25)
 	nextCursor := cursor
 	for len(deliveries) < limit {
-		batch, err := s.store.ListWebhookDeliveries(ctx, projectID, status, fetchLimit, nextCursor)
+		batch, err := s.store.ListWebhookDeliveriesScoped(ctx, scope, status, fetchLimit, nextCursor)
 		if err != nil {
 			return nil, err
 		}
@@ -101,7 +105,11 @@ func (s *Server) handleGetWebhookDelivery(ctx context.Context, input *GetWebhook
 	if deliveryID == "" {
 		return nil, huma.Error400BadRequest("delivery ID is required")
 	}
-	delivery, err := s.store.GetWebhookDelivery(ctx, projectIDFromContext(ctx), deliveryID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	delivery, err := s.store.GetWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			return nil, huma.Error404NotFound("delivery not found")
@@ -134,7 +142,11 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if deliveryID == "" {
 		return nil, huma.Error400BadRequest("delivery ID is required")
 	}
-	d, err := s.store.GetWebhookDelivery(ctx, projectIDFromContext(ctx), deliveryID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.store.GetWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			return nil, huma.Error404NotFound("delivery not found")
@@ -149,10 +161,6 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	}
 	if !isRetriableWebhookDeliveryStatus(d.Status) {
 		return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
-	}
-	scope, err := requestProjectScope(d.ProjectID)
-	if err != nil {
-		return nil, err
 	}
 	retried, err := s.store.RetryWebhookDelivery(ctx, scope, deliveryID)
 	if err != nil {

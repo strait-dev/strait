@@ -262,7 +262,7 @@ func TestUpdateClaimedWebhookDeliveries_Batch(t *testing.T) {
 		assert.ElementsMatch(t, ids[:2], written)
 
 		read := func(id string) *domain.WebhookDelivery {
-			d, err := f.q.GetWebhookDelivery(context.Background(), f.jobs.ProjectID, id)
+			d, err := f.q.GetWebhookDeliveryScoped(context.Background(), scopedProject(f.jobs.ProjectID), id)
 			require.NoError(t, err)
 			return d
 		}

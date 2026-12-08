@@ -223,8 +223,8 @@ type RunEventStore interface {
 
 // RunWebhookStore handles webhook subscriptions and delivery retries.
 type RunWebhookStore interface {
-	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
-	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
+	ListWebhookDeliveriesScoped(ctx context.Context, scope store.ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
+	GetWebhookDeliveryScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error)
 	RetryWebhookDelivery(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error)
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
@@ -489,7 +489,7 @@ type RBACStore interface {
 		cursor *domain.PageCursor, from, to *time.Time,
 		ascending bool,
 	) ([]domain.AuditEvent, error)
-	GetAuditEvent(ctx context.Context, projectID, id string) (*domain.AuditEvent, error)
+	GetAuditEventScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.AuditEvent, error)
 	StreamAuditEvents(ctx context.Context, projectID string, filter store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error
 	GetRecordHead(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error)
 	VerifyAuditChain(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)

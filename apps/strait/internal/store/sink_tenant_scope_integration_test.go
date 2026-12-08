@@ -92,15 +92,15 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 	})
 
 	t.Run("EVT-249 deliveries of another project are not listed or read", func(t *testing.T) {
-		list, err := st.ListWebhookDeliveries(ctx, projA, "", 50, nil)
+		list, err := st.ListWebhookDeliveriesScoped(ctx, scopedProject(projA), "", 50, nil)
 		require.NoError(t, err)
 		assert.Empty(t, list)
 
-		got, err := st.GetWebhookDelivery(ctx, projA, deliveryB.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, scopedProject(projA), deliveryB.ID)
 		assert.Nil(t, got)
 		assert.Error(t, err)
 
-		own, err := st.GetWebhookDelivery(ctx, projB, deliveryB.ID)
+		own, err := st.GetWebhookDeliveryScoped(ctx, scopedProject(projB), deliveryB.ID)
 		require.NoError(t, err)
 		assert.Equal(t, deliveryB.ID, own.ID)
 	})
