@@ -8,6 +8,10 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
 
 - `Tier[K, V]`: one cache. `Get` and `GetConsistent` read through to a loader;
   `CompareAndSet` and `BarrierConsistent` write by version; `FlushLocal` drops the L1.
+- `Tier.QueueGet` and `GetConsistentVersionedPrefetched`: the L2 read of a key queued on a
+  pipeline the caller sends with other reads, and the read that serves it. The tier serves the
+  answer only when `GetConsistentVersioned` would have served the entry it read (not a barrier, not
+  older than the minimum version or a floor); every other answer, or none, is read the ordinary way.
 - `L2[K, V]` and `NewRedisL2`: the shared level. An L2 failure is never a caller's error: the
   loader runs instead.
 - `Registry`: maps a bus namespace to a `NamespaceHandler`. `Handle` applies one message;
@@ -68,6 +72,8 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   A namespace it was not given a TTL for is skipped.
 - The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
+- A queued read bypasses the singleflight of `GetConsistentVersioned`: sharing a read made before a
+  caller started could hand it an entry older than a revocation it already saw.
 - `strait_cachebus_flushes_total` counts flushes by reason.
 
 ## Testing
