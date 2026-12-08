@@ -116,6 +116,11 @@ func (q *PostgresRunWriter) enqueueInManagedTx(
 	run *domain.JobRun,
 	insert store.RunInsert,
 ) error {
+	// The lease the backpressure refill takes is credited only once this
+	// transaction commits, and settles when the function ends either way.
+	ctx, settler := withLeaseSettler(ctx)
+	defer settler.settle(false)
+
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("enqueue run: begin tx: %w", err)
@@ -136,6 +141,7 @@ func (q *PostgresRunWriter) enqueueInManagedTx(
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("enqueue run: commit: %w", err)
 	}
+	settler.settle(true)
 	return nil
 }
 
@@ -143,7 +149,8 @@ func (q *PostgresRunWriter) consumeBackpressure(ctx context.Context, db store.DB
 	if q.backpressure == nil {
 		return nil
 	}
-	if err := q.backpressure.TryConsumeInTx(ctx, db, run.ProjectID); err != nil {
+	err := q.backpressure.consumeForRun(ctx, db, run.ProjectID)
+	if err != nil {
 		if errors.Is(err, ErrEnqueueThrottled) {
 			return err
 		}

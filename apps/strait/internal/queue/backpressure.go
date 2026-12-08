@@ -124,14 +124,96 @@ func (b *Backpressure) TryConsumeN(ctx context.Context, projectID string, n int)
 
 // TryConsumeInTx reserves one token inside the caller's transaction so enqueue
 // admission and row insertion can commit or roll back together.
+//
+// The caller owns the commit, so this never fills the process-local lease: a
+// lease taken here would stay in memory when the transaction rolls back and the
+// bucket row gets the tokens back, and the project would be admitted more than
+// the bucket kept. A token already in the lease is spent; otherwise exactly one
+// token is taken in the transaction. A caller that begins and ends its own
+// transaction uses TryConsumeInManagedTx to keep the lease.
 func (b *Backpressure) TryConsumeInTx(ctx context.Context, tx store.DBTX, projectID string) error {
-	return b.tryConsumeNOn(ctx, tx, projectID, 1)
+	return b.tryConsumeInCallerTx(ctx, tx, projectID, 1)
 }
 
 // TryConsumeNInTx is the transactional form used when callers need token
-// consumption to succeed or fail atomically with surrounding writes.
+// consumption to succeed or fail atomically with surrounding writes. It never
+// fills the local lease, for the reason given at TryConsumeInTx.
 func (b *Backpressure) TryConsumeNInTx(ctx context.Context, tx store.DBTX, projectID string, n int) error {
-	return b.tryConsumeNOn(ctx, tx, projectID, n)
+	return b.tryConsumeInCallerTx(ctx, tx, projectID, n)
+}
+
+func (b *Backpressure) tryConsumeInCallerTx(ctx context.Context, tx store.DBTX, projectID string, n int) error {
+	if !b.admits(projectID, n, tx) {
+		return nil
+	}
+	if n == 1 && b.cfg.LocalLeaseSize > 1 && b.takeLocalLease(projectID) {
+		return nil
+	}
+	return b.tryConsumeNOnDB(ctx, tx, projectID, n)
+}
+
+// TryConsumeInManagedTx reserves one token on a transaction the caller begins
+// and ends itself. The lease the refill takes from the bucket is credited to
+// memory only when settle(true) reports the commit; settle(false) after a
+// rollback credits nothing, because the bucket row got the tokens back. Callers
+// that wait on the refill wait for settle, so settle must always be called:
+// defer settle(false) right after this returns, and call settle(true) after a
+// successful commit. Calling settle again is a no-op.
+func (b *Backpressure) TryConsumeInManagedTx(ctx context.Context, tx store.DBTX, projectID string) (settle func(committed bool), err error) {
+	noop := func(bool) {}
+	if !b.admits(projectID, 1, tx) {
+		return noop, nil
+	}
+	if b.cfg.LocalLeaseSize <= 1 {
+		return noop, b.tryConsumeNOnDB(ctx, tx, projectID, 1)
+	}
+	for {
+		refill, owner := b.beginLocalLeaseRefill(projectID)
+		if owner {
+			return b.leadLeaseRefillInTx(ctx, tx, projectID, refill)
+		}
+		if refill == nil {
+			return noop, nil
+		}
+		if waitErr := waitForLeaseRefill(ctx, refill); waitErr != nil {
+			return noop, waitErr
+		}
+	}
+}
+
+// leadLeaseRefillInTx takes a whole lease from the bucket on tx and hands the
+// credit to the returned settle.
+func (b *Backpressure) leadLeaseRefillInTx(ctx context.Context, tx store.DBTX, projectID string, refill *leaseRefill) (func(bool), error) {
+	granted, err := b.consumeLease(ctx, tx, projectID)
+	if err != nil {
+		b.endLeaseRefill(projectID, refill, 0, err)
+		return func(bool) {}, err
+	}
+	var once sync.Once
+	return func(committed bool) {
+		once.Do(func() {
+			credit := 0
+			if committed && granted > 1 {
+				credit = granted - 1
+			}
+			b.endLeaseRefill(projectID, refill, credit, nil)
+		})
+	}, nil
+}
+
+// admits reports whether a consume of n tokens for projectID has anything to do.
+func (b *Backpressure) admits(projectID string, n int, db store.DBTX) bool {
+	return b != nil && b.enabled && projectID != "" && n > 0 && db != nil
+}
+
+func (b *Backpressure) takeLocalLease(projectID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.localLeases[projectID] > 0 {
+		b.localLeases[projectID]--
+		return true
+	}
+	return false
 }
 
 // tryConsumeNOn is the atomic bucket-decrement path. It relies on
@@ -178,20 +260,25 @@ func (b *Backpressure) tryConsumeWithLocalLease(ctx context.Context, db store.DB
 			return nil
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-refill.done:
-			if refill.err != nil {
-				// The leader's own context ending says nothing about this
-				// caller: refill again instead of failing with the leader's
-				// cancellation.
-				if isContextError(refill.err) && ctx.Err() == nil {
-					continue
-				}
-				return refill.err
-			}
+		if err := waitForLeaseRefill(ctx, refill); err != nil {
+			return err
 		}
+	}
+}
+
+// waitForLeaseRefill waits for the leader of a refill to end it. A nil error
+// means the caller looks at the lease again. The leader's own context ending
+// says nothing about this caller, so that error does not fail it: it refills
+// for itself.
+func waitForLeaseRefill(ctx context.Context, refill *leaseRefill) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-refill.done:
+		if refill.err != nil && (!isContextError(refill.err) || ctx.Err() != nil) {
+			return refill.err
+		}
+		return nil
 	}
 }
 
@@ -214,9 +301,21 @@ func (b *Backpressure) beginLocalLeaseRefill(projectID string) (*leaseRefill, bo
 }
 
 func (b *Backpressure) finishLocalLeaseRefill(ctx context.Context, db store.DBTX, projectID string, refill *leaseRefill) error {
+	granted, err := b.consumeLease(ctx, db, projectID)
+	credit := 0
+	if err == nil && granted > 1 {
+		credit = granted - 1
+	}
+	b.endLeaseRefill(projectID, refill, credit, err)
+	return err
+}
+
+// consumeLease takes a lease from the bucket on db and returns how many tokens
+// it got.
+func (b *Backpressure) consumeLease(ctx context.Context, db store.DBTX, projectID string) (granted int, err error) {
 	leaseSize := b.localLeaseSize()
-	granted := leaseSize
-	err := b.tryConsumeNOnDB(ctx, db, projectID, leaseSize)
+	granted = leaseSize
+	err = b.tryConsumeNOnDB(ctx, db, projectID, leaseSize)
 	if errors.Is(err, ErrEnqueueThrottled) && leaseSize > 1 {
 		// Explicit project buckets may be smaller than the default bucket.
 		// Fall back to a strict one-token consume instead of rejecting useful
@@ -226,17 +325,20 @@ func (b *Backpressure) finishLocalLeaseRefill(ctx context.Context, db store.DBTX
 		granted = 1
 		err = b.tryConsumeNOnDB(ctx, db, projectID, 1)
 	}
+	return granted, err
+}
 
+// endLeaseRefill adds credit to the lease and releases the callers waiting on
+// the refill.
+func (b *Backpressure) endLeaseRefill(projectID string, refill *leaseRefill, credit int, err error) {
 	b.mu.Lock()
-	if err == nil && granted > 1 {
-		b.localLeases[projectID] += granted - 1
+	if credit > 0 {
+		b.localLeases[projectID] += credit
 	}
 	refill.err = err
 	delete(b.leaseRefills, projectID)
 	close(refill.done)
 	b.mu.Unlock()
-
-	return err
 }
 
 func isContextError(err error) bool {
