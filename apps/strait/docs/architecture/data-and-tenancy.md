@@ -176,8 +176,8 @@ connections, job groups, idempotency keys, organization members, the organizatio
 and jobs, and the event relay's outbox queries, which run under a
 `SystemScope` except where they write or look up rows of one project. A request's writes to
 jobs, runs, event triggers and API keys are scoped too, and a run token's calls are held to the
-project of the token's run. A request that has a project reads a run, job, workflow or workflow
-run by id inside that project, and a key bound to one environment reads runs and jobs of that
+project of the token's run. A request that has a project reads a run, job, workflow, workflow
+run or webhook subscription by id inside that project, and a key bound to one environment reads runs and jobs of that
 environment; an internal-secret request that named no project reads by id. The scheduler and the
 executor reach those tables by id. The other tables take plain ids and rely on their
 `project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads

@@ -148,7 +148,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		return nil, err
 	}
 
-	sub, err := s.store.GetWebhookSubscription(ctx, input.ID)
+	sub, err := s.tenantWebhookSubscription(ctx, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
@@ -214,7 +214,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 		return nil, err
 	}
 
-	sub, err := s.store.GetWebhookSubscription(ctx, input.ID)
+	sub, err := s.tenantWebhookSubscription(ctx, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")

@@ -304,3 +304,11 @@ func (mock *APIStoreMock) GetWorkflowRunScoped(ctx context.Context, scope store.
 	}
 	return run, err
 }
+
+func (mock *APIStoreMock) GetWebhookSubscriptionScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookSubscription, error) {
+	sub, err := mock.GetWebhookSubscription(ctx, id)
+	if err == nil && sub != nil && sub.ProjectID != scope.ProjectID() {
+		return nil, store.ErrWebhookSubscriptionNotFound
+	}
+	return sub, err
+}

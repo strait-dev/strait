@@ -37,7 +37,24 @@ func TestScopedReadsByIDHoldTheProject(t *testing.T) {
 	workflow := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &projectID})
 	workflowRun := testutil.MustCreateWorkflowRun(t, ctx, q, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
 
+	subscription := &domain.WebhookSubscription{
+		ProjectID: projectID, WebhookURL: "https://example.com/hook", EventTypes: []string{"run.completed"}, Secret: "secret", Active: true,
+	}
+	require.NoError(t, q.CreateWebhookSubscription(ctx, subscription))
+
 	reads := []scopedRead{
+		{
+			name: "webhook subscription",
+			read: func(ctx context.Context, scope store.ProjectScope, id string) (string, error) {
+				got, err := q.GetWebhookSubscriptionScoped(ctx, scope, id)
+				if err != nil {
+					return "", err
+				}
+				return got.ProjectID, nil
+			},
+			id:       subscription.ID,
+			notFound: store.ErrWebhookSubscriptionNotFound,
+		},
 		{
 			name: "run",
 			read: func(ctx context.Context, scope store.ProjectScope, id string) (string, error) {

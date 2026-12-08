@@ -6,10 +6,10 @@ import (
 	"strait/internal/domain"
 )
 
-// Handlers read runs, jobs, workflows and workflow runs by id through these. A
-// caller with a project reads inside it, so the statement itself leaves out the
-// rows of other projects. A caller on the internal secret that named no project
-// reads by id.
+// Handlers read runs, jobs, workflows, workflow runs and webhook subscriptions
+// by id through these. A caller with a project reads inside it, so the statement
+// itself leaves out the rows of other projects. A caller on the internal secret
+// that named no project reads by id.
 
 func (s *Server) tenantRun(ctx context.Context, id string) (*domain.JobRun, error) {
 	projectID := projectIDFromContext(ctx)
@@ -75,4 +75,16 @@ func (s *Server) tenantWorkflowRun(ctx context.Context, id string) (*domain.Work
 		return nil, err
 	}
 	return s.store.GetWorkflowRunScoped(ctx, scope, id)
+}
+
+func (s *Server) tenantWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		return s.store.GetWebhookSubscription(ctx, id)
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetWebhookSubscriptionScoped(ctx, scope, id)
 }

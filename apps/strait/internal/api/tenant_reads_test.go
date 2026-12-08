@@ -41,12 +41,18 @@ func (s *tenantReadStore) GetWorkflowRunScoped(_ context.Context, scope store.Pr
 	return nil, store.ErrWorkflowRunNotFound
 }
 
+func (s *tenantReadStore) GetWebhookSubscriptionScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.WebhookSubscription, error) {
+	s.scopes = append(s.scopes, scope)
+	return nil, store.ErrWebhookSubscriptionNotFound
+}
+
 func readEachByID(ctx context.Context, srv *Server) {
 	_, _ = srv.tenantRun(ctx, "run-1")
 	_, _ = srv.tenantJob(ctx, "job-1")
 	_, _ = srv.projectJob(ctx, "job-1")
 	_, _ = srv.tenantWorkflow(ctx, "workflow-1")
 	_, _ = srv.tenantWorkflowRun(ctx, "workflow-run-1")
+	_, _ = srv.tenantWebhookSubscription(ctx, "subscription-1")
 }
 
 func TestReadsByIDCarryTheCallersScope(t *testing.T) {
@@ -68,12 +74,12 @@ func TestReadsByIDCarryTheCallersScope(t *testing.T) {
 		{
 			name: "DB-002 a project caller reads inside its project",
 			ctx:  projectCtx,
-			want: []store.TenantScope{project, project, project, project, project},
+			want: []store.TenantScope{project, project, project, project, project, project},
 		},
 		{
 			name: "DB-003 an environment key reads runs and jobs inside its environment",
 			ctx:  context.WithValue(projectCtx, ctxEnvironmentIDKey, "env-1"),
-			want: []store.TenantScope{environment, environment, project, project, project},
+			want: []store.TenantScope{environment, environment, project, project, project, project},
 		},
 		{
 			name:  "an internal caller that named no project reads by id",
@@ -93,17 +99,18 @@ func TestReadsByIDCarryTheCallersScope(t *testing.T) {
 			assert.Len(t, ms.GetJobCalls(), tc.jobBy)
 			assert.Len(t, ms.GetWorkflowCalls(), tc.by)
 			assert.Len(t, ms.GetWorkflowRunCalls(), tc.by)
+			assert.Len(t, ms.GetWebhookSubscriptionCalls(), tc.by)
 		})
 	}
 }
 
-// A handler reads a run, job, workflow or workflow run through tenant_reads.go,
+// A handler reads these rows by id through tenant_reads.go,
 // which scopes the read to the caller. The status read model loads by id into a
 // cache that its callers check against the caller.
 func TestDB002_HandlersDoNotReadByIDAroundTheScope(t *testing.T) {
 	t.Parallel()
 
-	unscoped := regexp.MustCompile(`\.store\.(GetRun|GetJob|GetWorkflow|GetWorkflowRun)\(`)
+	unscoped := regexp.MustCompile(`\.store\.(GetRun|GetJob|GetWorkflow|GetWorkflowRun|GetWebhookSubscription)\(`)
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
