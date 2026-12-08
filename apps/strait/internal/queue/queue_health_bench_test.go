@@ -744,10 +744,9 @@ func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
 			"SHOW wal_level",
 		).
 			Scan(&walLevel))
-	require.Equal(t,
-
-		"logical", walLevel,
-	)
+	if walLevel != "logical" {
+		t.Skipf("wal_level is %s: a logical slot needs STRAIT_TEST_POSTGRES_ARGS=wal_level=logical", walLevel)
+	}
 
 	slotName := fmt.Sprintf("strait_bench_%d", time.Now().UnixNano())
 	if _, err := testDB.Pool.Exec(ctx,
