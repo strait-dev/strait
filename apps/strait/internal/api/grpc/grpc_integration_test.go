@@ -186,9 +186,9 @@ func TestIntegration_Noop_Publisher(t *testing.T) {
 	assert.NoError(t,
 
 		err)
-	assert.NotNil(t,
-		sub,
-	)
+	if assert.NotNil(t, sub) {
+		sub.Close()
+	}
 	assert.NoError(t,
 
 		pub.Close())
@@ -229,6 +229,7 @@ func TestIntegration_CrossReplica_WorkerDisconnect(t *testing.T) {
 	client := redis.NewClient(r.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = pub.Close() })
 
 	workerID := "cross-replica-worker-1"
 	projectID := testutil.ID("proj-cross-replica")
@@ -280,6 +281,7 @@ func TestIntegration_CrossReplica_APIKeyRevoke(t *testing.T) {
 	client := redis.NewClient(r.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = pub.Close() })
 
 	apiKeyID := testutil.ID("key-revoke-cross-replica")
 	channel := fmt.Sprintf("apikey:revoked:%s", apiKeyID)
@@ -329,6 +331,7 @@ func TestIntegration_CrossReplica_APIKeyRevoke_RegistryCloseByAPIKey(t *testing.
 	client := redis.NewClient(r.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = pub.Close() })
 
 	apiKeyID := testutil.ID("key-full-revoke-flow")
 	channel := fmt.Sprintf("apikey:revoked:%s", apiKeyID)

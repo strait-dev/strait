@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"strait/internal/httputil"
+	"strait/internal/testutil/leakcheck"
+
+	"go.uber.org/goleak"
 )
 
 // TestMain installs a mock DNS resolver for the entire API test suite so that
@@ -31,5 +34,12 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	restore()
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code,
+		// The statsviz debug server is process-wide and has no stop; the tests of
+		// the debug routes build one.
+		goleak.IgnoreAnyFunction("github.com/arl/statsviz.(*Server).init.func1"),
+		// Tests of one cache build it without Stop; Server.Close stops every cache
+		// a Server owns, and the Server tests below it close their Servers.
+		goleak.IgnoreAnyFunction("github.com/maypok86/otter/v2.periodicCleanUp[...]"),
+	))
 }

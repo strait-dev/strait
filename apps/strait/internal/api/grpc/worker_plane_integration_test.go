@@ -274,7 +274,9 @@ func TestIntegration_WorkerPlane_ControlMessagesAcrossGatewayProcesses(t *testin
 	newPub := func() pubsub.Publisher {
 		client := redis.NewClient(r.Options())
 		t.Cleanup(func() { _ = client.Close() })
-		return pubsub.NewRedisPublisher(client)
+		pub := pubsub.NewRedisPublisher(client)
+		t.Cleanup(func() { _ = pub.Close() })
+		return pub
 	}
 	// Two gateway processes and the process that issues the control message
 	// (the API or the engine) each have their own Redis connection and registry.
