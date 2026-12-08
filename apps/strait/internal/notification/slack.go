@@ -43,7 +43,7 @@ func (s *SlackSender) Send(ctx context.Context, channel *domain.NotificationChan
 	if cfg.WebhookURL == "" {
 		return fmt.Errorf("slack webhook_url is empty")
 	}
-	if err := httputil.ValidateExternalURL(cfg.WebhookURL); err != nil {
+	if err := httputil.ValidateExternalURLContext(ctx, cfg.WebhookURL); err != nil {
 		return fmt.Errorf("slack webhook_url rejected: %w", err)
 	}
 

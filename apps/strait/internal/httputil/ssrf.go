@@ -79,7 +79,7 @@ var lookupHost = net.LookupHost
 
 // dnsLookupTimeout is the longest the guard waits for one answer from DNS, however long the
 // request that needs it is willing to wait.
-const dnsLookupTimeout = 10 * time.Second
+var dnsLookupTimeout = 10 * time.Second
 
 // lookupHostContext resolves host and returns when ctx ends or dnsLookupTimeout passes, whichever
 // is first. net.LookupHost takes no context, so a name server that never answers would hold the
@@ -428,7 +428,16 @@ func looksLikeNonStandardIP(host string) bool {
 //   - localhost and cloud metadata hostnames
 //   - IP literals in private/loopback/link-local/CGNAT ranges
 //   - hostnames that resolve to private IPs
+//
+// The host is resolved with a deadline (dnsLookupTimeout), so a name server that never answers
+// does not hold the caller. A caller that has a context should use ValidateExternalURLContext.
 func ValidateExternalURL(rawURL string) error {
+	return ValidateExternalURLContext(context.Background(), rawURL)
+}
+
+// ValidateExternalURLContext is ValidateExternalURL with the lookup of the host ending when ctx
+// does.
+func ValidateExternalURLContext(ctx context.Context, rawURL string) error {
 	if rawURL == "" {
 		return fmt.Errorf("URL must not be empty")
 	}
@@ -475,7 +484,7 @@ func ValidateExternalURL(rawURL string) error {
 	// Resolve hostname and check all returned IPs. DNS resolution failure
 	// is treated as a rejection to prevent DNS rebinding attacks where an
 	// attacker controls a DNS server that intermittently fails.
-	addrs, lookupErr := lookupHost(host)
+	addrs, lookupErr := lookupHostContext(ctx, host)
 	if lookupErr != nil {
 		return fmt.Errorf("ssrf: DNS lookup failed")
 	}
