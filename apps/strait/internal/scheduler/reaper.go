@@ -88,8 +88,9 @@ type DeadLetterCap interface {
 	// run that may not must end in another terminal state. An error is a failed
 	// depth check, which turns no run away.
 	AdmitDeadLetters(ctx context.Context, scopes []store.DLQScope) ([]bool, error)
-	// TrimDeadLetters makes room for the runs that entered the queue.
-	TrimDeadLetters(ctx context.Context, entered []store.DLQScope) error
+	// TrimOnEntry returns the limits the moves into the queue trim it to in
+	// their own transaction, or zero.
+	TrimOnEntry() store.DLQLimits
 }
 
 // DLQMonitorStore is an optional interface for DLQ depth monitoring.
@@ -1065,7 +1066,6 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	crashpoint.Hit(crashpoint.SchedulerAfterStaleMoves)
 
 	var ended []*domain.JobRun
-	var entered []store.DLQScope
 	for i, move := range moves {
 		run := moving[i]
 		if err := results[i]; err != nil {
@@ -1085,17 +1085,9 @@ func (r *Reaper) reapStale(ctx context.Context) {
 		run.FailureReason = domain.FailureReasonCrash
 		run.Error, _ = move.Fields["error"].(string)
 		ended = append(ended, run)
-		if move.To == domain.RunStateDeadLetter {
-			entered = append(entered, store.DLQScope{ProjectID: run.ProjectID, JobID: run.JobID})
-		}
 		slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", move.To)
 	}
 
-	if r.deadLetterCap != nil && len(entered) > 0 {
-		if err := r.deadLetterCap.TrimDeadLetters(ctx, entered); err != nil {
-			slog.Warn("dlq cap trim failed; the dead-letter queue may be over its cap", "runs", len(entered), "error", err)
-		}
-	}
 	for _, run := range ended {
 		// Anything the callback writes to this run stays fenced on the claim
 		// that was judged stale.
@@ -1175,7 +1167,9 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []s
 		return nil
 	}
 	var admitted []bool
+	var trim store.DLQLimits
 	if r.deadLetterCap != nil {
+		trim = r.deadLetterCap.TrimOnEntry()
 		var err error
 		admitted, err = r.deadLetterCap.AdmitDeadLetters(ctx, lo.Map(runs, func(run *domain.JobRun, _ int) store.DLQScope {
 			return store.DLQScope{ProjectID: run.ProjectID, JobID: run.JobID}
@@ -1196,6 +1190,9 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []s
 			"error":          errMsg,
 			"failure_reason": domain.FailureReasonCrash,
 		})
+		if target == domain.RunStateDeadLetter {
+			moves[i].DeadLetterLimits = trim
+		}
 	}
 	return moves
 }

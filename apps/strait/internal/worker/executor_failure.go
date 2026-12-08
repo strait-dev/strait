@@ -109,6 +109,10 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 // deadLetterTarget returns the state of a run that has no attempt left, and states
 // in fields why when the dead-letter cap ends it failed instead.
 func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fields map[string]any) domain.RunStateName {
+	// A move that trims the queue makes its own room.
+	if e.deadLetterTrim() != (domain.DLQLimits{}) {
+		return domain.RunStateDeadLetter
+	}
 	runError, _ := fields["error"].(string)
 	state, runError := e.deadLetterCap.Target(ctx,
 		deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: run.ID}, runError)
@@ -116,4 +120,13 @@ func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fie
 		fields["error"] = runError
 	}
 	return state
+}
+
+// deadLetterTrim returns the limits the executor's moves into dead_letter carry. Without a
+// database pool no move can carry them and deadLetterTarget makes the room before the move.
+func (e *Executor) deadLetterTrim() domain.DLQLimits {
+	if e.completions == nil {
+		return domain.DLQLimits{}
+	}
+	return e.deadLetterCap.TrimOnEntry()
 }

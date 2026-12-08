@@ -4,8 +4,10 @@ package crash
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -253,6 +255,119 @@ func TestKillMidStaleBatch(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, rep.Problems(), rep.String())
 			assert.Equal(t, batchKillRuns, rep.ByStatus[domain.RunStateCompleted], rep.String())
+		})
+	}
+}
+
+// TestKillMidDeadLetterTrim kills the reaping process around the statements that
+// move stale runs into a full dead-letter queue and make their room. No kill
+// leaves the queue over its cap.
+func TestKillMidDeadLetterTrim(t *testing.T) {
+	const limit, stale = 3, 6
+	cases := []struct {
+		name  string
+		point crashpoint.Point
+	}{
+		{name: "inside the trim"},
+		{name: "after the commit", point: crashpoint.SchedulerAfterStaleMoves},
+	}
+	for _, tc := range cases {
+		t.Run("RUNS-142 DUR-018 a reaper killed "+tc.name+" leaves the dead-letter queue within its cap", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
+			defer cancel()
+
+			capEnv := map[string]string{"DLQ_MAX_PER_JOB": strconv.Itoa(limit)}
+			processes := jobKillProcesses(capEnv)
+			processes[2].Env = maps.Clone(capEnv)
+			if tc.point != "" {
+				processes[2].Env[crashpoint.EnvVar] = string(tc.point)
+			}
+			s := Start(t, Config{Processes: processes, Endpoint: EndpointConfig{Dedupe: true}})
+			gate := s.NewGate()
+			jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "dead-letter-trim", MaxAttempts: 1}, JobOptions{EndpointURL: gate.URL()})
+			require.NoError(t, err)
+			holder, reaper := s.Process("worker-1"), s.Process("worker-2")
+			require.NoError(t, s.PauseOutsideReaperCycle(ctx, reaper))
+
+			visible := func() (letters int) {
+				require.NoError(t, s.DB.QueryRow(ctx,
+					`SELECT count(*) FROM runs WHERE project_id = $1 AND state = 'dead_letter' AND visible_until IS NULL`,
+					s.ProjectID()).Scan(&letters))
+				return letters
+			}
+			trigger := func(prefix string, n int) {
+				for i := range n {
+					_, err := s.TriggerRun(ctx, jobID, prefix+strconv.Itoa(i))
+					require.NoError(t, err)
+				}
+			}
+
+			gate.Fail(true)
+			trigger("full-", limit)
+			require.Eventually(t, func() bool { return visible() == limit }, time.Minute, 100*time.Millisecond,
+				"the queue is full before the runs that go stale")
+			gate.Fail(false)
+
+			gate.Hold()
+			trigger("stale-", stale)
+			_, err = gate.WaitCalls(ctx, limit+stale)
+			require.NoError(t, err)
+			require.NoError(t, holder.Kill())
+			require.Eventually(t, func() bool {
+				var silent int
+				err := s.DB.QueryRow(ctx, `
+					SELECT count(*) FROM run_attempts a JOIN runs r ON r.id = a.run_id
+					WHERE r.project_id = $1 AND a.outcome IS NULL AND a.heartbeat_at < now() - interval '6 seconds'`,
+					s.ProjectID()).Scan(&silent)
+				return err == nil && silent == stale
+			}, time.Minute, 100*time.Millisecond)
+
+			if tc.point != "" {
+				require.NoError(t, reaper.Resume())
+				wctx, wcancel := context.WithTimeout(ctx, time.Minute)
+				defer wcancel()
+				require.NoError(t, waitExit(wctx, reaper))
+				require.Positive(t, reaper.CrashpointHits()[tc.point], "kill point %s did not fire", tc.point)
+			} else {
+				// The trim locks the oldest letter, so holding it stops the reaper between
+				// its move and its commit.
+				tx, err := s.DB.Begin(ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+				_, err = tx.Exec(ctx, `SELECT 1 FROM runs WHERE project_id = $1 AND state = 'dead_letter'
+					ORDER BY finished_at, id LIMIT 1 FOR UPDATE`, s.ProjectID())
+				require.NoError(t, err)
+				trimming := func(waitingOnly bool) (n int) {
+					require.NoError(t, s.DB.QueryRow(ctx, `
+						SELECT count(*) FROM pg_stat_activity
+						WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'
+						  AND query LIKE '%WITH entrants AS (%' AND (NOT $1 OR wait_event_type = 'Lock')`,
+						waitingOnly).Scan(&n))
+					return n
+				}
+				require.NoError(t, reaper.Resume())
+				require.Eventually(t, func() bool { return trimming(true) > 0 }, 30*time.Second, 20*time.Millisecond)
+				require.Equal(t, limit, visible(), "nothing is committed while the trim waits")
+				require.NoError(t, reaper.Kill())
+				require.NoError(t, tx.Rollback(ctx))
+				require.Eventually(t, func() bool { return trimming(false) == 0 }, 30*time.Second, 20*time.Millisecond)
+			}
+
+			dead := len(runIDsIn(ctx, t, s, domain.RunStateDeadLetter))
+			t.Logf("%d dead letters at the kill, %d visible", dead, visible())
+			assert.Equal(t, limit, visible())
+			if tc.point != "" {
+				assert.Equal(t, limit+stale, dead, "the stale runs moved before the kill")
+			} else {
+				assert.Contains(t, []int{limit, limit + stale}, dead, "the move and its trim commit together or not at all")
+			}
+
+			gate.Release()
+			reaper.UnsetEnv(crashpoint.EnvVar)
+			require.NoError(t, reaper.Start(ctx))
+			require.Eventually(t, func() bool { return len(runIDsIn(ctx, t, s, domain.RunStateDeadLetter)) == limit+stale },
+				recoveryBound, 200*time.Millisecond, "every stale run ends")
+			assert.Equal(t, limit, visible())
 		})
 	}
 }

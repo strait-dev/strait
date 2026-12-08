@@ -11,3 +11,10 @@ type DLQCounts struct {
 	Jobs     map[DLQScope]int
 	Projects map[string]int
 }
+
+// DLQLimits are the dead letters a job and a project keep under drop_oldest, trimmed by the
+// move that adds one. A maximum of zero is no limit, and zero limits trim nothing.
+type DLQLimits struct {
+	MaxPerJob     int
+	MaxPerProject int
+}

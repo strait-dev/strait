@@ -9,7 +9,7 @@ import (
 
 // AdmitDeadLetters decides, in order, which of the runs about to be dead-lettered
 // together may enter. Only the Reject policy turns a run away (see TurnedAway);
-// DropOldest admits every run and makes room in TrimDeadLetters once they are in.
+// DropOldest admits every run, whose move makes the room (see TrimOnEntry).
 // With an error the depths could not be read and every run is admitted.
 func (c *Cap) AdmitDeadLetters(ctx context.Context, scopes []domain.DLQScope) ([]bool, error) {
 	admitted := make([]bool, len(scopes))
@@ -39,42 +39,15 @@ func (c *Cap) AdmitDeadLetters(ctx context.Context, scopes []domain.DLQScope) ([
 	return admitted, nil
 }
 
-// TrimDeadLetters hides, under DropOldest, what the runs that entered the queue
-// pushed past a cap: one of the oldest of the same job for each run that found its
-// job or project full, which is what Target does one run at a time. It is called
-// after they entered, so a batch larger than a cap can hide its own oldest.
-func (c *Cap) TrimDeadLetters(ctx context.Context, entered []domain.DLQScope) error {
-	if !c.capped() || c.limits.Policy == Reject || len(entered) == 0 {
-		return nil
+// TrimOnEntry returns the limits a move into dead_letter trims the queue to in its own
+// transaction, so that stopping the process cannot leave the queue over a cap. It is zero for
+// a nil Cap, without a cap, and under Reject, which turns runs away instead. A mover that
+// carries them must not call Target, which would hide a letter a second time.
+func (c *Cap) TrimOnEntry() domain.DLQLimits {
+	if !c.capped() || c.limits.Policy == Reject {
+		return domain.DLQLimits{}
 	}
-	depths, err := c.store.DLQDepths(ctx, entered)
-	if err != nil {
-		return fmt.Errorf("trim dead letters: %w", err)
-	}
-	// Rewind to the depths the first of them found.
-	for _, scope := range entered {
-		depths.Jobs[scope]--
-		depths.Projects[scope.ProjectID]--
-	}
-	drop := make(map[domain.DLQScope]int)
-	for _, scope := range entered {
-		if c.limits.fullAt(depths, scope) && depths.Jobs[scope] > 0 {
-			drop[scope]++
-			depths.Jobs[scope]--
-			depths.Projects[scope.ProjectID]--
-		}
-		depths.Jobs[scope]++
-		depths.Projects[scope.ProjectID]++
-	}
-	if len(drop) == 0 {
-		return nil
-	}
-	masked, err := c.store.MaskDLQOverflow(ctx, drop)
-	if err != nil {
-		return fmt.Errorf("trim dead letters: %w", err)
-	}
-	c.logger.Info("dlq overflow: dropped oldest rows", "rows", masked, "jobs", len(drop))
-	return nil
+	return domain.DLQLimits{MaxPerJob: c.limits.MaxPerJob, MaxPerProject: c.limits.MaxPerProject}
 }
 
 func (c *Cap) capped() bool {

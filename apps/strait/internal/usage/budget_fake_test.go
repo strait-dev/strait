@@ -380,10 +380,6 @@ func (f *fakeBudgetData) DLQDepths(context.Context, []domain.DLQScope) (domain.D
 	return domain.DLQCounts{}, nil
 }
 
-func (f *fakeBudgetData) MaskDLQOverflow(context.Context, map[domain.DLQScope]int) (int64, error) {
-	return 0, nil
-}
-
 func (f *fakeBudgetData) ListOpenCostHolds(_ context.Context, _ store.SystemScope, after string, limit int) ([]domain.CostHold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

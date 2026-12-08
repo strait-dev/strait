@@ -40,9 +40,6 @@ type Store interface {
 	MaskOldestDLQRow(ctx context.Context, projectID, jobID string) (string, error)
 	// DLQDepths is DLQDepth and DLQDepthByProject for many scopes in one statement.
 	DLQDepths(ctx context.Context, scopes []domain.DLQScope) (domain.DLQCounts, error)
-	// MaskDLQOverflow hides each scope's oldest dead letters, up to the number given
-	// for it.
-	MaskDLQOverflow(ctx context.Context, drop map[domain.DLQScope]int) (int64, error)
 }
 
 const (

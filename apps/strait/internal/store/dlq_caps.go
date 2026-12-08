@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"strait/internal/domain"
@@ -130,6 +129,7 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 type (
 	DLQScope  = domain.DLQScope
 	DLQCounts = domain.DLQCounts
+	DLQLimits = domain.DLQLimits
 )
 
 // DLQDepths is DLQDepth and DLQDepthByProject for many scopes in one statement.
@@ -182,46 +182,4 @@ func (q *Queries) DLQDepths(ctx context.Context, scopes []DLQScope) (DLQCounts, 
 		return DLQCounts{}, fmt.Errorf("dlq depths: %w", err)
 	}
 	return counts, nil
-}
-
-// MaskDLQOverflow soft-deletes, for each scope, its oldest visible dead_letter runs, up to the
-// number given for it, and returns how many it masked.
-func (q *Queries) MaskDLQOverflow(ctx context.Context, drop map[DLQScope]int) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MaskDLQOverflow")
-	defer span.End()
-
-	if len(drop) == 0 {
-		return 0, nil
-	}
-	projects := make([]string, 0, len(drop))
-	jobs := make([]string, 0, len(drop))
-	limits := make([]int32, 0, len(drop))
-	for scope, n := range drop {
-		projects = append(projects, scope.ProjectID)
-		jobs = append(jobs, scope.JobID)
-		limits = append(limits, int32(min(n, math.MaxInt32))) //nolint:gosec // bounded by min.
-	}
-	// The choice is materialized: a limited, locking subquery joined straight to the update can be
-	// rescanned, and each rescan would pick further rows.
-	tag, err := q.db.Exec(ctx, `
-		WITH chosen AS MATERIALIZED (
-			SELECT oldest.id
-			FROM unnest($1::text[], $2::text[], $3::int[]) AS s(project, job, n)
-			CROSS JOIN LATERAL (
-				SELECT r.id FROM runs r
-				WHERE r.project_id = NULLIF(s.project, '')::uuid AND r.definition_id = NULLIF(s.job, '')::uuid
-				  AND `+DeadLetterQueuedSQL+`
-				ORDER BY r.finished_at, r.id
-				LIMIT s.n
-				FOR UPDATE OF r
-			) oldest
-		)
-		UPDATE runs SET visible_until = now()
-		FROM chosen
-		WHERE runs.id = chosen.id AND runs.state = 'dead_letter' AND runs.visible_until IS NULL`,
-		projects, jobs, limits)
-	if err != nil {
-		return 0, fmt.Errorf("mask dlq overflow: %w", err)
-	}
-	return tag.RowsAffected(), nil
 }
