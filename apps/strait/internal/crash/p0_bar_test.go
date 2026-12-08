@@ -31,7 +31,7 @@ const mixWorkerSpec = "*=0.01," +
 // TestJobTriggerResponseLost, which owns the row about a trigger whose
 // response is lost; no mix claims it. APIBeforeIdempotencyComplete is on the
 // path without a request transaction, which no trigger takes.
-const mixAPISpec = string(crashpoint.QueueBeforeReadyEvent) + "=0.01"
+const mixAPISpec = string(crashpoint.QueueBeforeEnqueueCommit) + "=0.01"
 
 // TestP0BarJobKills runs the P0 pass bar for job runs: hard kills of the API
 // and worker processes, once at every kill point of the run path and then at

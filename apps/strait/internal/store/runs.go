@@ -185,14 +185,15 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	return run, nil
 }
 
+const countRunsForJobSinceSQL = `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= $2`
+
 // CountRunsForJobSince counts the runs of a job created since the given time.
 func (q *Queries) CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunsForJobSince")
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx, `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= $2`,
-		jobID, since).Scan(&count)
+	err := q.db.QueryRow(ctx, countRunsForJobSinceSQL, jobID, since).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count runs for job since: %w", err)
 	}

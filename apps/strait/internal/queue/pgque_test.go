@@ -3195,10 +3195,36 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
-		err := q.Enqueue(ctx, &domain.JobRun{ID: "run-a", JobID: "job-a", ProjectID: "project-a"})
+		err := q.Enqueue(ctx, &domain.JobRun{ID: "run-a", JobID: "job-a", ProjectID: "project-a", IdempotencyKey: "key-a"})
 
 		require.ErrorContains(t, err, "pgque enqueue: begin tx")
 		require.ErrorIs(t, err, wantErr)
+	})
+
+	t.Run("a run with nothing to claim is one statement and its failure begins no transaction", func(t *testing.T) {
+		wantErr := errors.New("insert failed")
+		var began bool
+		var statements []string
+		db := &mockTxDBTX{
+			beginFn: func(context.Context) (pgx.Tx, error) {
+				began = true
+				return &readyMockTx{}, nil
+			},
+		}
+		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+			statements = append(statements, sql)
+			return &mockRow{scanFn: func(...any) error { return wantErr }}
+		}
+		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
+
+		err := q.Enqueue(ctx, &domain.JobRun{ID: "run-a", JobID: "job-a", ProjectID: "project-a"})
+
+		require.ErrorIs(t, err, wantErr)
+		require.False(t, began)
+		require.Len(t, statements, 1)
+		require.Contains(t, statements[0], "INSERT INTO runs")
+		require.Contains(t, statements[0], "pgque.send")
 	})
 
 	t.Run("commit error", func(t *testing.T) {
@@ -3206,6 +3232,13 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 		tx := &readyMockTx{
 			commitErr: wantErr,
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+				if strings.Contains(sql, "trigger_keys") {
+					return &mockRow{scanFn: func(dest ...any) error {
+						*dest[0].(*string) = "key-row"
+						*dest[1].(*string) = "run-delayed"
+						return nil
+					}}
+				}
 				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					return assignTimeDest(dest[0], time.Now())
@@ -3221,10 +3254,11 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 
 		future := time.Now().Add(time.Hour)
 		err := q.Enqueue(ctx, &domain.JobRun{
-			ID:          "run-delayed",
-			JobID:       "job-a",
-			ProjectID:   "project-a",
-			ScheduledAt: &future,
+			ID:             "run-delayed",
+			JobID:          "job-a",
+			ProjectID:      "project-a",
+			IdempotencyKey: "key-a",
+			ScheduledAt:    &future,
 		})
 
 		require.ErrorContains(t, err, "pgque enqueue: commit")

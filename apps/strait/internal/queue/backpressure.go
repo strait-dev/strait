@@ -345,6 +345,32 @@ func isContextError(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
+// takeLocal takes one token without a round trip. It reports false when the process holds
+// none for the project, and the caller then consumes in its transaction, which refills.
+// A controller that does not limit always has one.
+func (b *Backpressure) takeLocal(projectID string) bool {
+	if b == nil || !b.enabled || projectID == "" {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.localLeases[projectID] <= 0 {
+		return false
+	}
+	b.localLeases[projectID]--
+	return true
+}
+
+// giveLocal returns a token takeLocal gave to an enqueue that consumed nothing.
+func (b *Backpressure) giveLocal(projectID string) {
+	if b == nil || !b.enabled || projectID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.localLeases[projectID]++
+}
+
 func (b *Backpressure) localLeaseSize() int {
 	leaseSize := b.cfg.LocalLeaseSize
 	if b.cfg.DefaultMaxTokens > 0 && leaseSize > b.cfg.DefaultMaxTokens {

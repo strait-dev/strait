@@ -512,7 +512,7 @@ func TestOutboxProducerKill(t *testing.T) {
 	}
 
 	t.Run("EVT-043 a producer killed before its commit leaves no run and no event", func(t *testing.T) {
-		killAPIAt(t, crashpoint.QueueBeforeReadyEvent, "producer-before-commit")
+		killAPIAt(t, crashpoint.QueueBeforeEnqueueCommit, "producer-before-commit")
 		require.NoError(t, api.Start(ctx))
 		// Longer than a poll, so anything committed would have been published.
 		require.NoError(t, sleepCtx(ctx, relayPollBound))

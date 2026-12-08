@@ -85,14 +85,17 @@ func (q *PostgresRunWriter) EnqueueInTx(ctx context.Context, tx store.DBTX, run 
 	if err != nil {
 		return err
 	}
+	return q.insertInTx(ctx, tx, run, insert)
+}
 
+// insertInTx claims the run's key and its backpressure token and inserts it, on tx.
+func (q *PostgresRunWriter) insertInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun, insert store.RunInsert) error {
 	if err := claimTriggerKey(ctx, tx, run, "enqueue run in tx"); err != nil {
 		return err
 	}
 	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run in tx"); err != nil {
 		return err
 	}
-
 	return q.insertPreparedRun(ctx, tx, run, insert, "enqueue run in tx")
 }
 

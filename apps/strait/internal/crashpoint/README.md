@@ -26,7 +26,7 @@ kill a process there.
 | `WorkerAfterComplete` | `worker.after_complete` | only after the terminal completion write succeeded, for every outcome |
 | `WorkerBeforeRetrySchedule` | `worker.before_retry_schedule` | before a failed attempt's retry is scheduled |
 | `WorkerAfterRetrySchedule` | `worker.after_retry_schedule` | retry row written, run not back to `queued` |
-| `QueueBeforeReadyEvent` | `queue.before_ready_event` | inside the enqueue transaction: run row written, PgQue ready event not sent |
+| `QueueBeforeEnqueueCommit` | `queue.before_enqueue_commit` | inside an enqueue transaction: run and PgQue ready event written, not committed |
 | `APIAfterIdempotencyCommit` | `api.after_idempotency_commit` | request succeeded under a pending idempotency key in a request transaction; the transaction committed the work and the key's result; response not written |
 | `APIBeforeIdempotencyComplete` | `api.before_idempotency_complete` | request succeeded under a pending idempotency key without a request transaction; result not saved on the key |
 | `QueueBeforeEnqueueExisting` | `queue.before_enqueue_existing` | a run already moved back to `queued` (worker requeue, worker disconnect recovery, replay), ready event not sent |

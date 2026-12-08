@@ -22,7 +22,7 @@ func TestKillSchedule(t *testing.T) {
 		crashpoint.WorkerAfterComplete,
 	}
 	points := map[string][]crashpoint.Point{
-		"api":      {crashpoint.QueueBeforeReadyEvent},
+		"api":      {crashpoint.QueueBeforeEnqueueCommit},
 		"worker-1": workerPoints,
 		"worker-2": workerPoints,
 	}
@@ -41,7 +41,7 @@ func TestKillSchedule(t *testing.T) {
 		schedule := killSchedule(order, points, 0, 13)
 		require.Len(t, schedule, 13)
 		got := count(schedule)
-		assert.Equal(t, 3, got[crashpoint.QueueBeforeReadyEvent])
+		assert.Equal(t, 3, got[crashpoint.QueueBeforeEnqueueCommit])
 		for _, p := range workerPoints {
 			assert.Equal(t, 2, got[p], "%s", p)
 		}
@@ -54,7 +54,7 @@ func TestKillSchedule(t *testing.T) {
 		for _, p := range workerPoints {
 			assert.InDelta(t, got[workerPoints[0]], got[p], 2, "%s", p)
 		}
-		assert.Positive(t, got[crashpoint.QueueBeforeReadyEvent])
+		assert.Positive(t, got[crashpoint.QueueBeforeEnqueueCommit])
 	})
 
 	t.Run("DUR-001 a block keeps its target until it ends", func(t *testing.T) {

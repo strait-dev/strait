@@ -30,20 +30,21 @@ func BenchmarkPrepareRunInsert(b *testing.B) {
 	}
 }
 
-// The memoized statement texts equal what is built from scratch, for each of
+// The statement text a run gets is the one built once for its guards, for each of
 // the four flag combinations.
 func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		key         string
 		spawned     bool
+		guards      int
 		wantGuards  []string
 		wantMissing []string
 	}{
-		{"plain", "", false, nil, []string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard}},
-		{"keyed", "key-1", false, []string{runInsertIdempotencyGuard}, []string{runInsertParentDeadlineGuard}},
-		{"spawned", "", true, []string{runInsertParentDeadlineGuard}, []string{runInsertIdempotencyGuard}},
-		{"keyed and spawned", "key-1", true, []string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard}, nil},
+		{"plain", "", false, 0, nil, []string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard}},
+		{"keyed", "key-1", false, runInsertKeyed, []string{runInsertIdempotencyGuard}, []string{runInsertParentDeadlineGuard}},
+		{"spawned", "", true, runInsertSpawned, []string{runInsertParentDeadlineGuard}, []string{runInsertIdempotencyGuard}},
+		{"keyed and spawned", "key-1", true, runInsertKeyed | runInsertSpawned, []string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := benchRunForInsert()
@@ -54,7 +55,7 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 			}
 			insert, err := PrepareRunInsert(run)
 			require.NoError(t, err)
-			require.Equal(t, buildRunInsertSQL(tc.key != "", tc.spawned), insert.SQL)
+			require.Equal(t, runInsertStatements[tc.guards].sql, insert.SQL)
 			for _, guard := range tc.wantGuards {
 				require.Contains(t, insert.SQL, guard)
 			}

@@ -14,6 +14,10 @@ outside Strait, which only exposes the meters and the costs.
 - `Admit(ctx, tx, project, meter, amount) (Receipt, error)`: check the project's day and
   month limits for the meter and record the amount, as one step in the caller's transaction.
   This is the write path for anything a limit can refuse.
+- `Prepare(ctx, project, meter, amount) (*Count, ok, error)` (`count.go`): the same admission
+  when nothing has to be read to decide it (a leased slice, or no limit). The caller makes
+  `Count.Write()` part of the statement that writes what is counted, then calls `Count.Done`.
+  `ok` false, or `Done` false (the lease was taken back), means the caller calls `Admit`.
 - `RunLeases(ctx) error` (`lease.go`): while it runs, `Admit` counts most calls on a slice of
   the limit that this node leased, with one statement and no lock. It refills slices, flushes
   counts into `usage_daily` every second, returns idle slices, reaps the leases of dead nodes,
@@ -172,8 +176,9 @@ budget uses the project's `timezone` setting.
 ## Where it is plugged in
 
 - **Run admission** (`internal/queue/run_admission.go`): `UsageRunAdmission` is the queue's
-  `RunAdmission` hook. `PgQueQueue.Enqueue`, `EnqueueInTx`, and `EnqueueBatch` call it after
-  the run insert and in the same transaction, so every path that creates a run counts it once
+  `RunAdmission` hook, and `UsageRunCounter` the same count for one run, made by the run insert
+  itself. `PgQueQueue.Enqueue`, `EnqueueInTx`, and `EnqueueBatch` count after or with the
+  insert and in the same transaction, so every path that creates a run counts it once
   and a rolled back insert rolls back the meter: REST trigger and bulk trigger, replay, SDK
   spawn and continuation, cron, the batch flusher, debounce, the outbox flusher (which creates
   the run at flush time), and the workflow engine. Retries (`Attempt > 1`) are not counted. A
