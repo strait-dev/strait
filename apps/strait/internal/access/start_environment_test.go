@@ -51,7 +51,7 @@ func (f startTargetsFake) GetWorkflowBySlug(ctx context.Context, _, slug string)
 	return f.GetWorkflow(ctx, slug)
 }
 
-func (f startTargetsFake) ListStepsByWorkflowVersion(_ context.Context, id string, version int) ([]domain.WorkflowStep, error) {
+func (f startTargetsFake) ListStepsByWorkflowVersionScoped(_ context.Context, _ store.ProjectScope, id string, version int) ([]domain.WorkflowStep, error) {
 	return f.steps[id][version], nil
 }
 

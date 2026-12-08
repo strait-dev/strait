@@ -142,6 +142,24 @@ func (q *Queries) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunsByWorkflowRun")
 	defer span.End()
 
+	return q.listStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor, "")
+}
+
+// ListStepRunsByWorkflowRunScoped is ListStepRunsByWorkflowRun for a workflow run of the project.
+func (q *Queries) ListStepRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunsByWorkflowRunScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list step runs by workflow run: %w", err)
+	}
+	return q.listStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor, projectID)
+}
+
+// listStepRunsByWorkflowRun lists the step runs of a workflow run. A projectID holds the workflow
+// run to that project.
+func (q *Queries) listStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor, projectID string) ([]domain.WorkflowStepRun, error) {
 	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
@@ -149,6 +167,10 @@ func (q *Queries) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID s
 		WHERE workflow_run_id = $1`
 
 	args := sqlArgs{workflowRunID}
+
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
 
 	query += keysetAfter(&args, cursor, "created_at", "id", oldestFirst)
 	query += keysetOrder("created_at", "id", oldestFirst) + " LIMIT " + args.add(limit)

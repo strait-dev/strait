@@ -96,7 +96,11 @@ func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWork
 		return nil, huma.Error404NotFound("workflow not found")
 	}
 
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, input.WorkflowID, wf.Version)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, wf.Version)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load workflow steps")
 	}

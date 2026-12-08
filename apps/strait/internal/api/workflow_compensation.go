@@ -46,13 +46,17 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	scope, err := requestProjectScope(wfRun.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
 		return nil, huma.Error500InternalServerError("failed to load workflow steps")
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, wfRun.ID, 1000, nil)
+	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
 		return nil, huma.Error500InternalServerError("failed to load step runs")
@@ -74,10 +78,6 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		return nil, huma.Error500InternalServerError("failed to build compensation jobs")
 	}
 
-	scope, err := requestProjectScope(wfRun.ProjectID)
-	if err != nil {
-		return nil, err
-	}
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
 		if err := txStore.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, wfRun.Status, domain.WfStatusCompensating, map[string]any{
 			"error": "compensation triggered manually",
@@ -203,12 +203,16 @@ func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompen
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
 
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	scope, err := requestProjectScope(wfRun.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load workflow steps")
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, wfRun.ID, 1000, nil)
+	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load step runs")
 	}

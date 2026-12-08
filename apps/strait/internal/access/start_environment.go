@@ -13,7 +13,7 @@ import (
 type StartTargetStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
 	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
 	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
@@ -60,7 +60,20 @@ func (t StartTargets) CheckRunEnvironment(ctx context.Context, actor Actor, work
 		return nil
 	}
 	walk := t.walk(actor)
-	if err := walk.versions(ctx, workflowID, version); err != nil {
+	wf, err := walk.store.GetWorkflow(ctx, workflowID)
+	switch {
+	case errors.Is(err, store.ErrWorkflowNotFound):
+		return startOutsideEnvironment()
+	case err != nil:
+		return startCheckFailed(fmt.Errorf("get workflow %s: %w", workflowID, err))
+	case wf == nil:
+		return startOutsideEnvironment()
+	}
+	project, err := store.NewProjectScope(wf.ProjectID)
+	if err != nil {
+		return startCheckFailed(fmt.Errorf("scope workflow %s: %w", workflowID, err))
+	}
+	if err := walk.versions(ctx, project, workflowID, version); err != nil {
 		return err
 	}
 	return walk.requireJob()
@@ -198,13 +211,13 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 		}
 	}
 
-	return w.versions(ctx, id, versions...)
+	return w.versions(ctx, project, id, versions...)
 }
 
-// versions walks the steps of these versions of one workflow.
-func (w *startWalk) versions(ctx context.Context, id string, versions ...int) error {
+// versions walks the steps of these versions of one workflow of the project.
+func (w *startWalk) versions(ctx context.Context, project store.ProjectScope, id string, versions ...int) error {
 	for _, version := range versions {
-		steps, err := w.store.ListStepsByWorkflowVersion(ctx, id, version)
+		steps, err := w.store.ListStepsByWorkflowVersionScoped(ctx, project, id, version)
 		if err != nil {
 			return startCheckFailed(fmt.Errorf("list steps of workflow %s version %d: %w", id, version, err))
 		}

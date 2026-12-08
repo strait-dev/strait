@@ -718,6 +718,31 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListActiveWorkflowVersions")
 	defer span.End()
 
+	return q.listActiveWorkflowVersions(ctx, workflowID, "")
+}
+
+// ListActiveWorkflowVersionsScoped is ListActiveWorkflowVersions for the runs of a workflow of the
+// project.
+func (q *Queries) ListActiveWorkflowVersionsScoped(ctx context.Context, scope ProjectScope, workflowID string) ([]ActiveVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListActiveWorkflowVersionsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list active workflow versions: %w", err)
+	}
+	return q.listActiveWorkflowVersions(ctx, workflowID, projectID)
+}
+
+// listActiveWorkflowVersions groups the active runs of a workflow by version. A projectID holds the
+// runs to that project.
+func (q *Queries) listActiveWorkflowVersions(ctx context.Context, workflowID, projectID string) ([]ActiveVersion, error) {
+	within := ""
+	args := []any{workflowID}
+	if projectID != "" {
+		within = " AND project_id = $2 AND " + liveProject("$2")
+		args = append(args, projectID)
+	}
 	rows, err := q.db.Query(ctx, `
 		SELECT
 			COALESCE(workflow_version_id, ''),
@@ -728,10 +753,10 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 			COUNT(*) AS total
 		FROM workflow_runs
 		WHERE workflow_id = $1
-		  AND status IN ('pending', 'running', 'paused')
+		  AND status IN ('pending', 'running', 'paused')`+within+`
 		GROUP BY workflow_version_id, workflow_version
 		ORDER BY workflow_version DESC
-	`, workflowID)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list active workflow versions: %w", err)
 	}

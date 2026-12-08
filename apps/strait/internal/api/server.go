@@ -341,20 +341,20 @@ type WorkflowStore interface {
 	DeleteWorkflow(ctx context.Context, id string) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
 	CreateWorkflowStep(ctx context.Context, step *domain.WorkflowStep) error
-	ListStepsByWorkflow(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error)
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	ListStepsByWorkflowScoped(ctx context.Context, scope store.ProjectScope, workflowID string) ([]domain.WorkflowStep, error)
+	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
 	DeleteStepsByWorkflow(ctx context.Context, workflowID string) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
 	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
+	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
 	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	UpdateStepRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
-	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
+	GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, scope store.ProjectScope, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	ListWorkflowStepDecisions(
 		ctx context.Context,
 		workflowRunID, stepRef, decisionType string,
@@ -363,8 +363,8 @@ type WorkflowStore interface {
 	) ([]domain.WorkflowStepDecision, error)
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	ListWorkflowVersions(ctx context.Context, workflowID string, limit int) ([]domain.WorkflowVersion, error)
-	GetWorkflowVersionByVersionID(ctx context.Context, workflowID, versionID string) (*domain.WorkflowVersion, error)
+	ListWorkflowVersionsScoped(ctx context.Context, scope store.ProjectScope, workflowID string, limit int) ([]domain.WorkflowVersion, error)
+	GetWorkflowVersionByVersionIDScoped(ctx context.Context, scope store.ProjectScope, workflowID, versionID string) (*domain.WorkflowVersion, error)
 	UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error
 	GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error)
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
@@ -374,7 +374,7 @@ type WorkflowStore interface {
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 	CountActiveWorkflowRunsByVersion(ctx context.Context, workflowID, versionID string) (int, error)
 	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
-	ListActiveWorkflowVersions(ctx context.Context, workflowID string) ([]store.ActiveVersion, error)
+	ListActiveWorkflowVersionsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) ([]store.ActiveVersion, error)
 
 	// Canary deployments.
 	CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error

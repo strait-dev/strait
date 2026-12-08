@@ -299,3 +299,31 @@ func (mock *APIStoreMock) GetWebhookSubscriptionScoped(ctx context.Context, scop
 	}
 	return sub, err
 }
+
+func (mock *APIStoreMock) ListStepsByWorkflowScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]domain.WorkflowStep, error) {
+	return mock.ListStepsByWorkflow(ctx, workflowID)
+}
+
+func (mock *APIStoreMock) ListStepsByWorkflowVersionScoped(ctx context.Context, _ store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
+	return mock.ListStepsByWorkflowVersion(ctx, workflowID, version)
+}
+
+func (mock *APIStoreMock) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+	return mock.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
+}
+
+func (mock *APIStoreMock) GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, _ store.ProjectScope, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
+	return mock.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
+}
+
+func (mock *APIStoreMock) ListWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
+	return mock.ListWorkflowVersions(ctx, workflowID, limit)
+}
+
+func (mock *APIStoreMock) GetWorkflowVersionByVersionIDScoped(ctx context.Context, _ store.ProjectScope, workflowID, versionID string) (*domain.WorkflowVersion, error) {
+	return mock.GetWorkflowVersionByVersionID(ctx, workflowID, versionID)
+}
+
+func (mock *APIStoreMock) ListActiveWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]store.ActiveVersion, error) {
+	return mock.ListActiveWorkflowVersions(ctx, workflowID)
+}

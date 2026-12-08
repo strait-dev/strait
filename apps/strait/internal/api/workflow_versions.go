@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -34,31 +35,35 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
-	versions, err := s.store.ListWorkflowVersions(ctx, input.WorkflowID, limit)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.store.ListWorkflowVersionsScoped(ctx, scope, input.WorkflowID, limit)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow versions")
 	}
 	return &ListWorkflowVersionsOutput{Body: versions}, nil
 }
 
-// requireOwnedWorkflow loads the workflow and answers 404 when it belongs to
+// loadOwnedWorkflow loads the workflow and answers 404 when it belongs to
 // another project, so a version or step read never confirms a foreign
 // workflow exists.
-func (s *Server) requireOwnedWorkflow(ctx context.Context, workflowID string) error {
+func (s *Server) loadOwnedWorkflow(ctx context.Context, workflowID string) (*domain.Workflow, error) {
 	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return huma.Error404NotFound("workflow not found")
+			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return huma.Error500InternalServerError("failed to get workflow")
+		return nil, huma.Error500InternalServerError("failed to get workflow")
 	}
 	if wf == nil {
-		return huma.Error404NotFound("workflow not found")
+		return nil, huma.Error404NotFound("workflow not found")
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return huma.Error404NotFound("workflow not found")
+		return nil, huma.Error404NotFound("workflow not found")
 	}
-	return nil
+	return wf, nil
 }
 
 type GetWorkflowVersionInput struct {
@@ -71,10 +76,15 @@ type GetWorkflowVersionOutput struct {
 }
 
 func (s *Server) handleGetWorkflowVersion(ctx context.Context, input *GetWorkflowVersionInput) (*GetWorkflowVersionOutput, error) {
-	if err := s.requireOwnedWorkflow(ctx, input.WorkflowID); err != nil {
+	wf, err := s.loadOwnedWorkflow(ctx, input.WorkflowID)
+	if err != nil {
 		return nil, err
 	}
-	version, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.VersionID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
 			return nil, huma.Error404NotFound("workflow version not found")
@@ -94,17 +104,22 @@ type ListWorkflowVersionStepsOutput struct {
 }
 
 func (s *Server) handleListWorkflowVersionSteps(ctx context.Context, input *ListWorkflowVersionStepsInput) (*ListWorkflowVersionStepsOutput, error) {
-	if err := s.requireOwnedWorkflow(ctx, input.WorkflowID); err != nil {
+	wf, err := s.loadOwnedWorkflow(ctx, input.WorkflowID)
+	if err != nil {
 		return nil, err
 	}
-	version, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.VersionID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
 			return nil, huma.Error404NotFound("workflow version not found")
 		}
 		return nil, huma.Error500InternalServerError("failed to get workflow version")
 	}
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, input.WorkflowID, version.Version)
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, version.Version)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow version steps")
 	}
@@ -132,19 +147,23 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
-	fromVersion, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.FromVersionID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	fromVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.FromVersionID)
 	if err != nil {
 		return nil, huma.Error404NotFound("from workflow version not found")
 	}
-	toVersion, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.ToVersionID)
+	toVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.ToVersionID)
 	if err != nil {
 		return nil, huma.Error404NotFound("to workflow version not found")
 	}
-	fromSteps, err := s.store.ListStepsByWorkflowVersion(ctx, input.WorkflowID, fromVersion.Version)
+	fromSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list from steps")
 	}
-	toSteps, err := s.store.ListStepsByWorkflowVersion(ctx, input.WorkflowID, toVersion.Version)
+	toSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, toVersion.Version)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list to steps")
 	}
@@ -191,7 +210,11 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
-	version, err := s.store.GetWorkflowVersionByVersionID(ctx, input.WorkflowID, input.VersionID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow version not found")
 	}
