@@ -83,7 +83,7 @@ func TestBulkCancelWorkflowRuns(t *testing.T) {
 	})
 
 	now := time.Now().UTC()
-	canceled, err := q.BulkCancelWorkflowRuns(ctx, projectID, []string{run1.ID, run2.ID, run3.ID}, now)
+	canceled, err := q.BulkCancelWorkflowRunsScoped(ctx, scopedProject(projectID), []string{run1.ID, run2.ID, run3.ID}, now)
 	require.NoError(t, err)
 	require.Len(t, canceled,
 
@@ -157,7 +157,7 @@ func TestBulkCancelWorkflowRuns_SkipsEveryTerminalStatus(t *testing.T) {
 	})
 	ids = append(ids, running.ID)
 
-	canceled, err := q.BulkCancelWorkflowRuns(ctx, projectID, ids, time.Now().UTC())
+	canceled, err := q.BulkCancelWorkflowRunsScoped(ctx, scopedProject(projectID), ids, time.Now().UTC())
 	require.NoError(t, err)
 	require.False(t, len(canceled) !=
 		1 || canceled[0] != running.
@@ -190,7 +190,7 @@ func TestBulkCancelWorkflowRuns_EmptyIDs(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	canceled, err := q.BulkCancelWorkflowRuns(ctx, testutil.ID("nonexistent-project"), []string{}, time.Now().UTC())
+	canceled, err := q.BulkCancelWorkflowRunsScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), []string{}, time.Now().UTC())
 	require.NoError(t, err)
 	require.Len(t, canceled,
 

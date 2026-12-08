@@ -746,7 +746,7 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "RETURNING id")
-				require.Equal(t, "project-1", args[2])
+				require.Equal(t, unitScopeProjectID, args[2])
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						*(dest[0].(*string)) = "run-1"
@@ -760,7 +760,7 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).BulkCancelWorkflowRuns(context.Background(), "project-1", []string{"run-1", "run-2"}, time.Now().UTC())
+		got, err := New(db).BulkCancelWorkflowRunsScoped(context.Background(), scopedProject(unitScopeProjectID), []string{"run-1", "run-2"}, time.Now().UTC())
 		require.NoError(t, err)
 		require.Equal(t, []string{"run-1", "run-2"}, got)
 	})

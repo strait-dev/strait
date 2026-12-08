@@ -1047,7 +1047,7 @@ func TestRuns_BulkCancelByFilter_ByJobID(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		r2))
 
-	ids, err := q.BulkCancelByFilter(ctx, projectID, store.BulkCancelFilter{JobID: job.ID}, time.Now().UTC(), "filter cancel")
+	ids, err := q.BulkCancelByFilterScoped(ctx, scopedProject(projectID), store.BulkCancelFilter{JobID: job.ID}, time.Now().UTC(), "filter cancel")
 	require.NoError(t, err)
 	require.Len(t, ids, 2)
 
@@ -1060,7 +1060,7 @@ func TestRuns_BulkCancelByFilter_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	ids, err := q.BulkCancelByFilter(ctx, testutil.ID("nonexistent-project"), store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
+	ids, err := q.BulkCancelByFilterScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.Len(t, ids, 0)
 
@@ -1079,7 +1079,7 @@ func TestRuns_BulkCancelByFilter_ExcludesExecuting(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
-	ids, err := q.BulkCancelByFilter(ctx, projectID, store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
+	ids, err := q.BulkCancelByFilterScoped(ctx, scopedProject(projectID), store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.Len(t, ids, 0)
 

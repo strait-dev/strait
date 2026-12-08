@@ -169,7 +169,7 @@ type RunStore interface {
 	CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
 	ResetRunIdempotencyKey(ctx context.Context, scope TenantScope, runID string) error
 	RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
-	BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error)
+	BulkCancelByFilterScoped(ctx context.Context, scope TenantScope, f BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	CreateRunResourceSnapshot(ctx context.Context, snapshot *domain.RunResourceSnapshot) error
 	ListRunResourceSnapshots(ctx context.Context, runID string, from, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error)
 	CountRunIterations(ctx context.Context, runID string) (int, error)
@@ -314,7 +314,7 @@ type WorkflowRunStore interface {
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error)
 	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
-	BulkCancelWorkflowRuns(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error)
+	BulkCancelWorkflowRunsScoped(ctx context.Context, scope ProjectScope, ids []string, now time.Time) ([]string, error)
 }
 
 type WorkflowStepRunStore interface {

@@ -209,7 +209,7 @@ type RunLifecycleStore interface {
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	GetRunsByIDsScoped(ctx context.Context, scope store.TenantScope, ids []string) (map[string]*domain.JobRun, error)
 	BulkCancelRunsScoped(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
-	CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
+	CancelChildRunsByParentIDsScoped(ctx context.Context, scope store.ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
 	ResetRunIdempotencyKey(ctx context.Context, scope store.TenantScope, runID string) error
 }
 
@@ -272,7 +272,7 @@ type RunBatchStore interface {
 	FinalizeBatchOperation(ctx context.Context, scope store.ProjectScope, batchID string, createdCount int) error
 	GetBatchOperation(ctx context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error)
 	ListBatchOperations(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error)
-	BulkCancelByFilter(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
+	BulkCancelByFilterScoped(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error
 	InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error
 	CountBatchBufferItems(ctx context.Context, jobID, batchKey string) (int, error)
@@ -352,8 +352,8 @@ type WorkflowStore interface {
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
-	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
+	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
+	UpdateStepRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	ListWorkflowStepDecisions(
 		ctx context.Context,
@@ -367,9 +367,9 @@ type WorkflowStore interface {
 	GetWorkflowVersionByVersionID(ctx context.Context, workflowID, versionID string) (*domain.WorkflowVersion, error)
 	UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error
 	GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error)
-	CancelNonTerminalStepRuns(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
-	CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
-	BulkCancelWorkflowRuns(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error)
+	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
+	BulkCancelWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, ids []string, now time.Time) ([]string, error)
 	MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 	CountActiveWorkflowRunsByVersion(ctx context.Context, workflowID, versionID string) (int, error)

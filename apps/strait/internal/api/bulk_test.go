@@ -453,7 +453,7 @@ func TestHandleBulkCancel_Success(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -499,7 +499,7 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -634,7 +634,7 @@ func TestHandleBulkCancel_WithChildren(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			require.False(t, len(parentIDs) != 1 ||
 				parentIDs[0] != "run-parent")
 

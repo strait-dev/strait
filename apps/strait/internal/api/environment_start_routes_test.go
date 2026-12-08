@@ -90,11 +90,11 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 		ListStepRunsByWorkflowRunFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: "run", Status: domain.StepFailed}}, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, id string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			f.record("reopen " + id)
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _ domain.StepRunStatus, _ map[string]any) error {
 			f.record("reset " + id)
 			return nil
 		},

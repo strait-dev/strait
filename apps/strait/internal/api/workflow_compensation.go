@@ -74,8 +74,12 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		return nil, huma.Error500InternalServerError("failed to build compensation jobs")
 	}
 
+	scope, err := requestProjectScope(wfRun.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UpdateWorkflowRunStatus(ctx, wfRun.ID, wfRun.Status, domain.WfStatusCompensating, map[string]any{
+		if err := txStore.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, wfRun.Status, domain.WfStatusCompensating, map[string]any{
 			"error": "compensation triggered manually",
 		}); err != nil {
 			return fmt.Errorf("start compensation: %w", err)
@@ -98,7 +102,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 	for i := range jobRuns {
 		if err := queue.EnqueueWithRetry(ctx, s.queue, jobRuns[i], queue.DefaultInternalEnqueueRetryConfig()); err != nil {
 			workflow.RecordWorkflowCompensation(ctx, "failure")
-			_ = s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
+			_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
 				"error": fmt.Sprintf("failed to enqueue compensation job for step %s", compensationRuns[i].StepRef),
 			})
 			return nil, huma.Error500InternalServerError("failed to enqueue compensation job")
@@ -106,7 +110,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		if compStore, ok := s.store.(workflowCompensationRunStore); ok {
 			if err := compStore.MarkCompensationRunStarted(ctx, compensationRuns[i].ID, jobRuns[i].ID, time.Now()); err != nil {
 				workflow.RecordWorkflowCompensation(ctx, "failure")
-				_ = s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
+				_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
 					"error": fmt.Sprintf("failed to persist compensation job for step %s", compensationRuns[i].StepRef),
 				})
 				return nil, huma.Error500InternalServerError("failed to persist compensation job")

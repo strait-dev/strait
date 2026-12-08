@@ -458,7 +458,7 @@ func TestReceiveEventAndRequeueRun_NoTxSupport(t *testing.T) {
 		err.Error(), want)
 }
 
-// Issue 20: BulkCancelByFilter SQL contains LIMIT 10000.
+// Issue 20: BulkCancelByFilterScoped SQL contains LIMIT 10000.
 func TestBulkCancelByFilter_HasLimit(t *testing.T) {
 	t.Parallel()
 
@@ -471,7 +471,7 @@ func TestBulkCancelByFilter_HasLimit(t *testing.T) {
 	}
 
 	q := New(db)
-	_, _ = q.BulkCancelByFilter(context.Background(), "proj-1", BulkCancelFilter{}, time.Now(), "test")
+	_, _ = q.BulkCancelByFilterScoped(context.Background(), scopedProject(unitScopeProjectID), BulkCancelFilter{}, time.Now(), "test")
 	require.Contains(t,
 		capturedSQL, "LIMIT 10000",
 	)

@@ -67,7 +67,7 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 			}
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -222,7 +222,7 @@ func TestRunLifecycle_CancelChildRuns(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			childCancelCalled.Store(true)
 			if len(parentIDs) == 0 {
 				return 0, nil
@@ -261,7 +261,7 @@ func TestRunLifecycle_CancelMaxDepthExceeded(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			depth.Add(1)
 			return 1, nil
 		},
@@ -409,7 +409,7 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}

@@ -199,7 +199,11 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		}
 	}
 
-	canceledCount := s.cancelChildRunsRecursive(ctx, run.ID)
+	childScope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	canceledCount := s.cancelChildRunsRecursive(ctx, childScope, run.ID)
 	if canceledCount > 0 && s.metrics != nil {
 		s.metrics.ChildCancellationsTotal.Add(ctx, canceledCount)
 	}
