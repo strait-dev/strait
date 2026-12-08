@@ -141,17 +141,47 @@ func (q *Queries) UpdateRunStatusForActiveRunTrimmed(ctx context.Context, id str
 		if err := txQ.updateRunStatusForAttempt(ctx, id, from, to, fields, attempt, nil); err != nil {
 			return err
 		}
-		letters := []string{id}
-		if _, err := txQ.db.Exec(ctx, dlqTrimLockSQL, letters); err != nil {
-			return fmt.Errorf("lock dead-letter queues: %w", err)
-		}
-		tag, err := txQ.db.Exec(ctx, dlqTrimSQL, letters, limits.MaxPerJob, limits.MaxPerProject)
-		if err != nil {
-			return fmt.Errorf("trim dead letters: %w", err)
-		}
-		recordTrim(ctx, tag.RowsAffected())
-		return nil
+		return txQ.trimDeadLetters(ctx, []string{id}, limits)
 	})
+}
+
+// UpdateRunStatusForActiveRunTrimmedScoped is UpdateRunStatusForActiveRunTrimmed for a run of the
+// project; a run outside it is ErrRunNotFound and nothing is trimmed.
+func (q *Queries) UpdateRunStatusForActiveRunTrimmedScoped(ctx context.Context, scope ProjectScope, id string, from, to domain.RunStateName, fields map[string]any, attempt int, limits DLQLimits) error {
+	if to != domain.RunStateDeadLetter || limits == (DLQLimits{}) {
+		return q.UpdateRunStatusForActiveRunScoped(ctx, scope, id, from, to, fields, attempt)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRunTrimmedScoped")
+	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
+	within, err := bindRunTenant(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
+	return q.withTx(ctx, func(txQ *Queries) error {
+		if err := txQ.updateRunStatusForAttempt(ctx, id, from, to, fields, attempt, within); err != nil {
+			return err
+		}
+		return txQ.trimDeadLetters(ctx, []string{id}, limits)
+	})
+}
+
+// trimDeadLetters hides the oldest dead letters past the limits in the queues of letters, in the
+// transaction it runs in.
+func (q *Queries) trimDeadLetters(ctx context.Context, letters []string, limits DLQLimits) error {
+	if _, err := q.db.Exec(ctx, dlqTrimLockSQL, letters); err != nil {
+		return fmt.Errorf("lock dead-letter queues: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, dlqTrimSQL, letters, limits.MaxPerJob, limits.MaxPerProject)
+	if err != nil {
+		return fmt.Errorf("trim dead letters: %w", err)
+	}
+	recordTrim(ctx, tag.RowsAffected())
+	return nil
 }
 
 func readMoveAndTrim(results pgx.BatchResults, moved []bool) (count int, hidden int64, err error) {
