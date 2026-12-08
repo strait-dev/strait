@@ -47,7 +47,9 @@ var (
 	// PlatformAudit is the Record writer, which appends the entries of many
 	// projects in one batch.
 	PlatformAudit = PlatformReason{name: "audit"}
-	// PlatformWorkerStream serves the gRPC worker plane.
+	// PlatformWorkerStream is the gRPC worker plane's own upkeep: the sweeps and
+	// syncs of connected workers. A worker session itself runs under the project
+	// of its API key.
 	PlatformWorkerStream = PlatformReason{name: "worker_stream"}
 	// PlatformMonitoring is startup work, health probes and metric samples.
 	PlatformMonitoring = PlatformReason{name: "monitoring"}

@@ -11,6 +11,8 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -670,4 +672,70 @@ func TestWorkerAPIKeyExpiresAt_NoDeadlineForNonExpiringKey(t *testing.T) {
 
 			"expected no expiry boundary in context")
 	}
+}
+
+// scopeRecordingDB is a store connection that answers no query and keeps the
+// context of the one it was asked.
+type scopeRecordingDB struct {
+	ctx context.Context //nolint:containedctx // the test reads the scope the store put on it
+}
+
+func (d *scopeRecordingDB) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	d.ctx = ctx
+	return pgconn.CommandTag{}, nil
+}
+
+func (d *scopeRecordingDB) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	d.ctx = ctx
+	return nil, pgx.ErrNoRows
+}
+
+func (d *scopeRecordingDB) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
+	d.ctx = ctx
+	return noRow{}
+}
+
+type noRow struct{}
+
+func (noRow) Scan(...any) error { return pgx.ErrNoRows }
+
+// TestWorkerSessionScope pins which scope each step of a worker session runs
+// in: the credential lookup names the credential reason because the project is
+// not known yet, and every statement after it names the project of the key.
+func TestWorkerSessionScope(t *testing.T) {
+	t.Run("WRK-130 a resolved key scopes the session to its project", func(t *testing.T) {
+		ctx := withAPIKeyContext(context.Background(), &domain.APIKey{ID: "k", ProjectID: "proj-a"})
+		project, ok := store.ScopedProject(ctx)
+		require.True(t, ok)
+		assert.Equal(t, "proj-a", project)
+		_, platform := store.PlatformReasonFrom(ctx)
+		assert.False(t, platform, "no platform reason survives authentication")
+	})
+
+	t.Run("WRK-130 the project of the key replaces any scope the caller arrived with", func(t *testing.T) {
+		arrived := store.PlatformContext(context.Background(), store.PlatformWorkerStream)
+		ctx := withAPIKeyContext(arrived, &domain.APIKey{ID: "k", ProjectID: "proj-a"})
+		_, platform := store.PlatformReasonFrom(ctx)
+		assert.False(t, platform)
+		project, _ := store.ScopedProject(ctx)
+		assert.Equal(t, "proj-a", project)
+	})
+
+	t.Run("DB-025 the credential lookup names the credential reason, not the session's project", func(t *testing.T) {
+		db := &scopeRecordingDB{}
+		resolver := queryAPIKeyResolver(store.New(db))
+		inSession := withAPIKeyContext(context.Background(), &domain.APIKey{ID: "k", ProjectID: "proj-a"})
+
+		_, err := resolver.LookupAPIKeyByHash(inSession, "hash")
+		require.Error(t, err)
+		reason, ok := store.PlatformReasonFrom(db.ctx)
+		require.True(t, ok, "the lookup runs under a platform reason")
+		assert.Equal(t, store.PlatformCredential, reason)
+	})
+
+	t.Run("WRK-005 a key that names no project is refused, so no session runs unscoped", func(t *testing.T) {
+		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", Scopes: []string{domain.ScopeWorkersConnect}})
+		require.Error(t, err)
+		assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	})
 }

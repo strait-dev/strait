@@ -470,17 +470,13 @@ var platformAccess = map[string]int{
 	"internal/store/read_scope.go ContextAcrossProjects":   1,
 
 	// Credentials are looked up before the caller's project is known.
+	"internal/api/grpc/auth.go queryAPIKeyResolver":  1,
 	"internal/api/middleware.go apiKeyAuth":          1,
 	"internal/api/middleware.go lookupAPIKeyForAuth": 1,
 	"internal/api/sdk.go runTokenAuth":               1,
 
 	// The audit drainer writes the entries of every project.
 	"internal/api/audit_emit.go auditWriterContext": 1,
-
-	// Workers are not bound to a project until SEC-011.
-	"internal/api/grpc/interceptors.go streamPlatformScopeInterceptor": 1,
-	"internal/api/grpc/interceptors.go unaryPlatformScopeInterceptor":  1,
-	"internal/api/grpc/stream.go finalizeDisconnect":                   1,
 
 	// One transaction each.
 	"internal/events/export.go exportTimelines":                                                1,
