@@ -337,6 +337,20 @@ func TestReaper_EndedRunsReachABatchingEngineTogether(t *testing.T) {
 		assert.Equal(t, [][]string{{"a:expired", "b:expired"}}, engine.calls)
 	})
 
+	t.Run("RUNS-269 an engine that does not batch is told run by run, and one failure does not stop the rest", func(t *testing.T) {
+		t.Parallel()
+		s := staleStore(staleRun("dead-1", "job-1", 3), staleRun("dead-2", "job-1", 3))
+		var told []string
+		engine := &mockWorkflowCallback{onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+			told = append(told, run.ID+":"+string(run.Status))
+			return errors.New("engine unavailable")
+		}}
+
+		NewReaper(s, time.Second, 30*time.Second, 0, 0, false, engine).reapStale(context.Background())
+
+		assert.Equal(t, []string{"dead-1:dead_letter", "dead-2:dead_letter"}, told)
+	})
+
 	t.Run("a pass that ends nothing does not call the engine", func(t *testing.T) {
 		t.Parallel()
 		engine := &batchCallback{}
