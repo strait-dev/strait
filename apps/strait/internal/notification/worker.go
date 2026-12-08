@@ -22,11 +22,27 @@ import (
 type Worker struct {
 	store             store.NotificationStore
 	senders           map[string]ChannelSender
-	ticker            *time.Ticker
 	done              chan struct{}
 	stopOnce          sync.Once
 	deliveriesCounter metric.Int64Counter
+
+	// interval is the poll period; zero means defaultPollInterval.
+	interval time.Duration
+	// grace is how long a send in flight outlives the shutdown; zero means
+	// shutdownGrace.
+	grace time.Duration
+	// exited is closed when the polling loop has returned. It is nil until Start.
+	exited    chan struct{}
+	cancelRun context.CancelFunc
 }
+
+const (
+	defaultPollInterval = 30 * time.Second
+	// shutdownGrace is how long a delivery that was being sent when the shutdown
+	// began has to finish and record its result. A result that cannot be recorded
+	// leaves the delivery leased, and it is sent a second time when the lease ends.
+	shutdownGrace = 10 * time.Second
+)
 
 const deliveryLeaseDuration time.Duration = 120_000_000_000
 
@@ -82,55 +98,90 @@ func (w *Worker) WithDeliveriesCounter(c metric.Int64Counter) *Worker {
 }
 
 // Start begins the polling loop owned by this worker. The loop exits when the
-// parent context is canceled or Stop closes done.
+// parent context is canceled or Stop is called.
 func (w *Worker) Start(ctx context.Context) {
-	w.ticker = time.NewTicker(30 * time.Second)
-	go w.run(ctx)
+	w.exited = make(chan struct{})
+	runCtx, cancel := context.WithCancel(ctx)
+	w.cancelRun = cancel
+	go w.run(runCtx)
 }
 
-// Stop signals the polling loop to exit. It is safe to call multiple times.
+// Stop signals the polling loop to exit and waits for it, and for the sends it
+// has in flight, to return. It is safe to call multiple times.
 func (w *Worker) Stop() {
 	w.stopOnce.Do(func() {
-		if w.ticker != nil {
-			w.ticker.Stop()
-		}
 		close(w.done)
+		if w.cancelRun != nil {
+			w.cancelRun()
+		}
 	})
+	if w.exited != nil {
+		<-w.exited
+	}
 }
 
 func (w *Worker) run(ctx context.Context) {
+	defer close(w.exited)
+
+	// A send in flight outlives ctx by the grace period: a result that cannot be
+	// recorded because the shutdown ended the context would send it twice.
+	sendCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
+	defer abort()
+	grace := w.grace
+	if grace <= 0 {
+		grace = shutdownGrace
+	}
+	stopGrace := context.AfterFunc(ctx, func() { time.AfterFunc(grace, abort) })
+	defer stopGrace()
+	interval := w.interval
+	if interval <= 0 {
+		interval = defaultPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	// Process once immediately on start.
+	w.processSafely(ctx, sendCtx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			w.processSafely(ctx, sendCtx)
+		}
+	}
+}
+
+// processSafely runs one pass. A panic ends that pass and is logged; the loop
+// goes on, because a recovered panic that ended the loop would leave every
+// notification unsent until the next restart.
+func (w *Worker) processSafely(ctx, sendCtx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("notification worker panic recovered", "panic", r)
 		}
 	}()
-	// Process once immediately on start.
-	w.process(ctx)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-w.done:
-			return
-		case <-w.ticker.C:
-			w.process(ctx)
-		}
-	}
+	w.processWith(ctx, sendCtx)
 }
 
-func (w *Worker) process(ctx context.Context) {
+// process claims and sends until nothing is waiting.
+func (w *Worker) process(ctx context.Context) { w.processWith(ctx, ctx) }
+
+// processWith claims on claimCtx and sends on sendCtx, which may outlive it.
+func (w *Worker) processWith(claimCtx, sendCtx context.Context) {
 	for {
-		deliveries, err := w.store.ClaimPendingNotificationDeliveries(ctx, notificationClaimBatchSize, deliveryLeaseDuration)
+		deliveries, err := w.store.ClaimPendingNotificationDeliveries(claimCtx, notificationClaimBatchSize, deliveryLeaseDuration)
 		if err != nil {
-			slog.Error("failed to claim pending notification deliveries", "error", err)
+			if claimCtx.Err() == nil {
+				slog.Error("failed to claim pending notification deliveries", "error", err)
+			}
 			return
 		}
 		if len(deliveries) == 0 {
 			return
 		}
 
-		w.dispatchBatch(ctx, deliveries)
+		w.dispatchBatch(sendCtx, deliveries)
 	}
 }
 
