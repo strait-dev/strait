@@ -116,6 +116,7 @@ func TestLoad_Defaults(t *testing.T) {
 		{"MigrationLockTimeout", cfg.MigrationLockTimeout, 30 * time.Second},
 		{"MaxSnoozeCount", cfg.MaxSnoozeCount, 50},
 		{"DebouncePollerInterval", cfg.DebouncePollerInterval, time.Second},
+		{"CronFireWorkers", cfg.CronFireWorkers, 4},
 		{"BatchFlushInterval", cfg.BatchFlushInterval, time.Second},
 		{"DefaultRegion", cfg.DefaultRegion, "iad"},
 		{"ClickHouseDatabase", cfg.ClickHouseDatabase, "strait"},

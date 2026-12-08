@@ -3,7 +3,10 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
+
+	"github.com/sourcegraph/conc/pool"
 )
 
 const (
@@ -45,11 +48,11 @@ func (cs *CronScheduler) lead(ctx context.Context) error {
 
 	term := time.Now().Add(cronLeaderTerm)
 	for ctx.Err() == nil && time.Now().Before(term) {
-		taken, err := cs.FireDue(ctx)
+		behind, err := cs.fireDueShards(ctx, term)
 		if err != nil {
 			return err
 		}
-		if taken >= cronBatchSize {
+		if behind {
 			continue
 		}
 		delay, found, err := cs.store.NextScheduleDelay(ctx)
@@ -63,6 +66,48 @@ func (cs *CronScheduler) lead(ctx context.Context) error {
 		sleepContext(ctx, wait)
 	}
 	return nil
+}
+
+// fireDueShards fires what is due, one worker for each shard of the projects, and
+// reports whether the schedules due were more than the term let it take.
+func (cs *CronScheduler) fireDueShards(ctx context.Context, term time.Time) (behind bool, err error) {
+	shards := cs.workers()
+	if shards == 1 {
+		taken, err := cs.FireDue(ctx)
+		return taken >= cs.batchLimit(), err
+	}
+	var stillDue atomic.Bool
+	workers := pool.New().WithContext(ctx).WithCancelOnError().WithMaxGoroutines(shards)
+	for shard := range shards {
+		workers.Go(func(ctx context.Context) error {
+			for {
+				taken, err := cs.fireDueShard(ctx, shard, shards)
+				if err != nil {
+					return err
+				}
+				if taken < cs.batchLimit() {
+					return nil
+				}
+				if !time.Now().Before(term) || contextDone(ctx) {
+					stillDue.Store(true)
+					return nil
+				}
+			}
+		})
+	}
+	err = workers.Wait()
+	return stillDue.Load(), err
+}
+
+// contextDone reports whether ctx has ended, without handing the error to a caller
+// that treats the end of a term as a normal stop.
+func contextDone(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 func sleepContext(ctx context.Context, d time.Duration) {

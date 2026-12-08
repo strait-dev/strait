@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -256,3 +257,53 @@ func TestTRIG043_ScheduleLimitReadsCoverEveryProjectAtOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, active[job.ID])
 }
+
+// The shards partition the projects: a schedule is in the shard of its project,
+// the shards share no schedule, and together they hold every due one.
+func TestTRIG025_ScheduleShardsAreDisjointAndCoverEveryDueSchedule(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	const shards = 3
+	projectOf := map[string]string{}
+	for range 7 {
+		projectID := newID()
+		for range 4 {
+			job := mustCreateCronJob(t, ctx, q, projectID)
+			projectOf[job.ID] = projectID
+		}
+	}
+
+	shardOf := map[string]int{}
+	taken := map[string]int{}
+	for shard := range shards {
+		err := q.WithTx(ctx, func(txCtx context.Context, _ store.DBTX) error {
+			due, err := q.TakeDueScheduleShard(txCtx, leaderScope, 1000, shard, shards)
+			require.NoError(t, err)
+			for _, s := range due.Schedules {
+				taken[s.Key.TargetID]++
+				if previous, seen := shardOf[s.ProjectID]; seen {
+					assert.Equal(t, previous, shard, "a project is in one shard only")
+				}
+				shardOf[s.ProjectID] = shard
+			}
+			// Rolled back, so the next shard sees the same rows unlocked.
+			return errRollbackShardProbe
+		})
+		require.ErrorIs(t, err, errRollbackShardProbe)
+	}
+
+	assert.Len(t, taken, len(projectOf), "every due schedule is in a shard")
+	for id, n := range taken {
+		assert.Equal(t, 1, n, "schedule %s is in one shard only", id)
+	}
+	assert.Greater(t, len(lo.Uniq(lo.Values(shardOf))), 1, "the projects are spread over more than one shard")
+
+	_, err := q.TakeDueScheduleShard(ctx, leaderScope, 10, 3, shards)
+	require.Error(t, err, "a shard outside the count is refused")
+	_, err = q.TakeDueScheduleShard(ctx, leaderScope, 10, 0, 0)
+	require.Error(t, err)
+}
+
+var errRollbackShardProbe = errors.New("roll back the shard probe")

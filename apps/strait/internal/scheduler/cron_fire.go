@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"strconv"
+	"sync"
 	"time"
 
 	"strait/internal/domain"
@@ -113,9 +114,54 @@ func cronLastDue(schedule cron.Schedule, now time.Time) time.Time {
 	return time.Time{}
 }
 
+// parsedSchedules remembers parsed expressions. Most schedules share a few
+// expressions, and reading one with its time zone costs more than the planning
+// that follows. A cron.Schedule is read only, so one value serves every caller.
+var parsedSchedules = newScheduleCache(parsedScheduleLimit)
+
+// parsedScheduleLimit bounds the cache. A full cache is emptied, which costs
+// one parse for each expression that is asked for again.
+const parsedScheduleLimit = 8192
+
+type scheduleCache struct {
+	mu    sync.Mutex
+	limit int
+	byKey map[scheduleCacheKey]cron.Schedule
+}
+
+type scheduleCacheKey struct{ expr, timezone string }
+
+func newScheduleCache(limit int) *scheduleCache {
+	return &scheduleCache{limit: limit, byKey: make(map[scheduleCacheKey]cron.Schedule)}
+}
+
+// get returns the schedule of the expression, parsing it when it is not
+// remembered. An expression that cannot be read is remembered as nil.
+func (c *scheduleCache) get(expr, timezone string) cron.Schedule {
+	key := scheduleCacheKey{expr: expr, timezone: timezone}
+	c.mu.Lock()
+	schedule, ok := c.byKey[key]
+	c.mu.Unlock()
+	if ok {
+		return schedule
+	}
+	schedule = parseCronScheduleUncached(expr, timezone)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.byKey) >= c.limit {
+		clear(c.byKey)
+	}
+	c.byKey[key] = schedule
+	return schedule
+}
+
 // parseCronSchedule returns the schedule of the expression, or nil when the
 // expression or time zone is invalid.
 func parseCronSchedule(expr, timezone string) cron.Schedule {
+	return parsedSchedules.get(expr, timezone)
+}
+
+func parseCronScheduleUncached(expr, timezone string) cron.Schedule {
 	spec, err := cronExpressionWithValidatedTimezone(expr, timezone)
 	if err != nil || spec == "" {
 		return nil

@@ -45,16 +45,34 @@ func (s *transactionalCronStore) WithTx(ctx context.Context, fn func(context.Con
 }
 
 type cronFakeTx struct {
-	lockIDs []int64
+	lockIDs []store.AdmissionLockKey
 }
 
 func (tx *cronFakeTx) Exec(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
-	if len(arguments) > 0 {
-		if lockID, ok := arguments[0].(int64); ok {
-			tx.lockIDs = append(tx.lockIDs, lockID)
-		}
-	}
+	tx.lockIDs = append(tx.lockIDs, admissionKeysOf(arguments)...)
 	return pgconn.NewCommandTag("SELECT 1"), nil
+}
+
+// admissionKeysOf reads the admission lock keys a statement was sent with: one
+// pair of int32, or two int32 slices.
+func admissionKeysOf(arguments []any) []store.AdmissionLockKey {
+	if len(arguments) != 2 {
+		return nil
+	}
+	if class, ok := arguments[0].(int32); ok {
+		object, _ := arguments[1].(int32)
+		return []store.AdmissionLockKey{{Class: class, Object: object}}
+	}
+	classes, ok := arguments[0].([]int32)
+	objects, _ := arguments[1].([]int32)
+	if !ok || len(classes) != len(objects) {
+		return nil
+	}
+	keys := make([]store.AdmissionLockKey, len(classes))
+	for i := range classes {
+		keys[i] = store.AdmissionLockKey{Class: classes[i], Object: objects[i]}
+	}
+	return keys
 }
 
 func (tx *cronFakeTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
@@ -604,7 +622,7 @@ func TestCronScheduler_TriggerJob_AdmissionGuardUsesTransactionLock(t *testing.T
 	cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx"})
 
 	require.True(t, enqueued)
-	require.Equal(t, []int64{cronAdmissionLockID("proj-tx")}, s.tx.lockIDs)
+	require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-tx")}, s.tx.lockIDs)
 }
 
 func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testing.T) {
@@ -613,7 +631,7 @@ func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testi
 	t.Run("S4 TRIG-038 the lock is held when active runs are counted", func(t *testing.T) {
 		t.Parallel()
 		s := &transactionalCronStore{mockCronStore: &mockCronStore{}}
-		var heldAtCount []int64
+		var heldAtCount []store.AdmissionLockKey
 		s.countActiveRunsForJobFn = func(context.Context, string) (int, error) {
 			heldAtCount = slices.Clone(s.tx.lockIDs)
 			return 0, nil
@@ -622,7 +640,7 @@ func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testi
 		cs := NewCronScheduler(s, &mockQueue{}, nil)
 		cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx", CronOverlapPolicy: domain.OverlapPolicySkip})
 
-		require.Equal(t, []int64{cronAdmissionLockID("proj-tx")}, heldAtCount)
+		require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-tx")}, heldAtCount)
 	})
 }
 

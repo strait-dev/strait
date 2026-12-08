@@ -90,6 +90,11 @@ type CronScheduler struct {
 	metrics           *telemetry.Metrics
 	defaultRunTTLSecs int
 	now               func() time.Time
+	// batchSize is how many due schedules one transaction takes; zero means
+	// cronBatchSize.
+	batchSize int
+	// fireWorkers is how many fire transactions run at once; zero means one.
+	fireWorkers int
 }
 
 // NewCronScheduler creates a new cron-based job and workflow scheduler.
@@ -106,6 +111,14 @@ func NewCronScheduler(s CronStore, q queue.Queue, workflowTrigger WorkflowTrigge
 // Without one, every process that runs is a leader.
 func (cs *CronScheduler) WithAdvisoryLocker(locker AdvisoryLocker) *CronScheduler {
 	cs.locker = locker
+	return cs
+}
+
+// WithFireWorkers sets how many fire transactions the leader runs at once. Each
+// worker owns the projects of one shard, so two workers never fire for the same
+// project.
+func (cs *CronScheduler) WithFireWorkers(n int) *CronScheduler {
+	cs.fireWorkers = n
 	return cs
 }
 
@@ -376,10 +389,6 @@ func cronExpressionWithValidatedTimezone(expr, timezone string) (string, error) 
 		return "", fmt.Errorf("invalid cron timezone %q: %w", timezone, err)
 	}
 	return cronExpressionWithTimezone(expr, timezone), nil
-}
-
-func cronAdmissionLockID(projectID string) int64 {
-	return store.ProjectAdmissionLockID(projectID)
 }
 
 // recordCronDrift records how far behind its scheduled time an on-time fire ran.

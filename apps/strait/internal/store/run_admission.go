@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -46,15 +47,79 @@ func ResetAdmissionTimeouts(ctx context.Context, tx DBTX) error {
 	return nil
 }
 
-// ProjectAdmissionLockID is the advisory lock key of a project's admission. Every
-// source of runs that counts a limit of the project (an API trigger, a schedule
-// fire, a debounce) holds it while it counts and inserts, so two of them cannot
-// both take the last free place.
-func ProjectAdmissionLockID(projectID string) int64 {
+// AdmissionLockKey is the two-part advisory lock key of a project's admission.
+// PostgreSQL keeps the locks taken with two integers apart from the locks taken
+// with one bigint, which every other lock of this service uses, among them the
+// leader locks and the ones keyed on a text hash. A project's key therefore can
+// only meet another project's.
+type AdmissionLockKey struct {
+	Class  int32
+	Object int32
+}
+
+// ProjectAdmissionLockKey is the key of a project's admission. Every source of
+// runs that counts a limit of the project (an API trigger, a schedule fire, a
+// debounce) holds it while it counts and inserts, so two of them cannot both
+// take the last free place.
+//
+// The key is a 64-bit hash of the project id, so two projects can share one in
+// about one case in 1.8e19 pairs. Sharing is harmless: the lock excludes, it
+// carries no data, so the two projects' admissions wait for each other and
+// nothing else changes. It cannot deadlock either, because holders take several
+// keys in the order of their value (see LockProjectsAdmission), and two projects
+// with one key are one key.
+func ProjectAdmissionLockKey(projectID string) AdmissionLockKey {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("trigger-limit:"))
 	_, _ = h.Write([]byte(projectID))
-	return int64(h.Sum64() >> 1)
+	sum := h.Sum64()
+	return AdmissionLockKey{Class: int32(sum >> 32), Object: int32(sum)} //nolint:gosec // the halves of a hash; wrapping is the point
+}
+
+// value orders keys. It is a total order over the pair.
+func (k AdmissionLockKey) value() int64 { return int64(k.Class)<<32 | int64(uint32(k.Object)) } //nolint:gosec // reinterprets the low half's bits
+
+const (
+	lockAdmissionKeySQL  = "SELECT pg_advisory_xact_lock($1::int, $2::int)"
+	lockAdmissionKeysSQL = "SELECT pg_advisory_xact_lock(k.class, k.object) FROM unnest($1::int[], $2::int[]) AS k(class, object)"
+)
+
+// LockProjectAdmission takes one project's admission lock until tx ends.
+func LockProjectAdmission(ctx context.Context, tx DBTX, projectID string) error {
+	key := ProjectAdmissionLockKey(projectID)
+	_, err := tx.Exec(ctx, lockAdmissionKeySQL, key.Class, key.Object)
+	return err
+}
+
+// LockProjectsAdmission takes the admission locks of the projects until tx
+// ends, in the order of their keys, so that two holders of overlapping sets
+// cannot wait for each other. A lock needed twice is taken once.
+func LockProjectsAdmission(ctx context.Context, tx DBTX, projectIDs []string) error {
+	keys := make(map[int64]AdmissionLockKey, len(projectIDs))
+	for _, id := range projectIDs {
+		key := ProjectAdmissionLockKey(id)
+		keys[key.value()] = key
+	}
+	ordered := make([]int64, 0, len(keys))
+	for value := range keys {
+		ordered = append(ordered, value)
+	}
+	slices.Sort(ordered)
+	switch len(ordered) {
+	case 0:
+		return nil
+	case 1:
+		key := keys[ordered[0]]
+		_, err := tx.Exec(ctx, lockAdmissionKeySQL, key.Class, key.Object)
+		return err
+	}
+	classes := make([]int32, len(ordered))
+	objects := make([]int32, len(ordered))
+	for i, value := range ordered {
+		classes[i], objects[i] = keys[value].Class, keys[value].Object
+	}
+	_, err := tx.Exec(ctx, lockAdmissionKeysSQL, classes, objects)
+	return err
 }
 
 // AdmissionLocks names what an admission locks. An empty field locks nothing.
@@ -78,7 +143,7 @@ func LockAdmission(ctx context.Context, tx DBTX, locks AdmissionLocks) error {
 		return nil
 	}
 	if locks.ProjectID != "" {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", ProjectAdmissionLockID(locks.ProjectID)); err != nil {
+		if err := LockProjectAdmission(ctx, tx, locks.ProjectID); err != nil {
 			return classifyAdmissionLockError(err)
 		}
 	}

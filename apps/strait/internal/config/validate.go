@@ -119,6 +119,9 @@ func (c Config) Validate() error {
 	if c.WorkerConcurrency <= 0 {
 		errs = append(errs, fmt.Errorf("WORKER_CONCURRENCY must be > 0, got %d", c.WorkerConcurrency))
 	}
+	if c.CronFireWorkers < 0 || c.CronFireWorkers > MaxCronFireWorkers {
+		errs = append(errs, fmt.Errorf("CRON_FIRE_WORKERS must be between 0 and %d, got %d", MaxCronFireWorkers, c.CronFireWorkers))
+	}
 	if c.DBMaxConns < 1 {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
@@ -167,6 +170,10 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
+
+// MaxCronFireWorkers bounds CRON_FIRE_WORKERS. Each worker holds a connection
+// while it fires.
+const MaxCronFireWorkers = 32
 
 // DBMinConnsForPoolSplit is the smallest DB_MAX_CONNS that is split into one
 // pool per path. Below it one pool serves every path.

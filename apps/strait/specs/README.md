@@ -55,6 +55,7 @@ which function or statement each action stands for.
 | [lock-sessions](lock-sessions/README.md) | scheduler leader lock sessions against the background connection pool: no pool deadlock |
 | [route-setup](route-setup/README.md) | the first setup of a queue route against callers that hold a transaction and a small pool: no pool deadlock |
 | [admission](admission/README.md) | the last free place of a project run quota, wanted by schedule fires and API triggers: one lock order for both |
+| [cron-shards](cron-shards/README.md) | schedule fire workers that own disjoint projects: no quota overrun, no double fire, no waiting for another worker, no deadlock |
 | [leader-failover](leader-failover/README.md) | a singleton loop whose lock session dies silently: the holder stops within a bound and a standby takes over within another |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, and the window of the list |
 | [common](common/README.md) | not a model: the run state machine that every model of a run takes from `internal/domain` |

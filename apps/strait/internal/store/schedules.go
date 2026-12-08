@@ -99,6 +99,31 @@ func (q *Queries) TakeDueSchedules(ctx context.Context, system SystemScope, limi
 		FOR UPDATE OF s`, limit)
 }
 
+// TakeDueScheduleShard is TakeDueSchedules for the projects of one shard out of
+// shards: a project always falls in the same shard, so workers that take
+// different shards never fire for the same project, and so never wait for one
+// another's admission lock.
+func (q *Queries) TakeDueScheduleShard(ctx context.Context, system SystemScope, limit, shard, shards int) (DueSchedules, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.TakeDueScheduleShard")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return DueSchedules{}, fmt.Errorf("take due schedules: %w", err)
+	}
+	if shards < 1 || shard < 0 || shard >= shards {
+		return DueSchedules{}, fmt.Errorf("take due schedules: shard %d of %d", shard, shards)
+	}
+
+	return q.takeSchedules(ctx, `
+		SELECT `+dueScheduleColumns+`
+		FROM schedules s
+		WHERE s.next_fire_at <= statement_timestamp()
+		  AND (hashtextextended(s.project_id::text, 0) & 2147483647) % $2::bigint = $3::bigint
+		ORDER BY s.next_fire_at, s.target_kind, s.target_id
+		LIMIT $1
+		FOR UPDATE OF s`, limit, shards, shard)
+}
+
 // TakeSchedules is TakeDueSchedules for the named schedules: those that are
 // still due.
 func (q *Queries) TakeSchedules(ctx context.Context, system SystemScope, keys []ScheduleKey) (DueSchedules, error) {

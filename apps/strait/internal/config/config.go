@@ -331,12 +331,16 @@ type Config struct {
 	MigrationLockTimeout   time.Duration `env:"MIGRATION_LOCK_TIMEOUT" default:"30s"`
 	MaxSnoozeCount         int           `env:"MAX_SNOOZE_COUNT" default:"50"`
 	DebouncePollerInterval time.Duration `env:"DEBOUNCE_POLLER_INTERVAL" default:"1s"`
-	BatchFlushInterval     time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
-	WebhookRequireTLS      bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`
-	EndpointRequireTLS     bool          `env:"ENDPOINT_REQUIRE_TLS" default:"false"`
-	AllowPrivateEndpoints  bool          `env:"ALLOW_PRIVATE_ENDPOINTS" default:"false"`
-	DefaultRegion          string        `env:"DEFAULT_REGION" default:"iad"`
-	ExternalAPIURL         string        `env:"EXTERNAL_API_URL"`
+	// CronFireWorkers is how many schedule fire transactions the schedule leader
+	// runs at once. Each owns the projects of one shard, and holds one
+	// background pool connection while it fires. Zero fires one at a time.
+	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"4"`
+	BatchFlushInterval    time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
+	WebhookRequireTLS     bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`
+	EndpointRequireTLS    bool          `env:"ENDPOINT_REQUIRE_TLS" default:"false"`
+	AllowPrivateEndpoints bool          `env:"ALLOW_PRIVATE_ENDPOINTS" default:"false"`
+	DefaultRegion         string        `env:"DEFAULT_REGION" default:"iad"`
+	ExternalAPIURL        string        `env:"EXTERNAL_API_URL"`
 
 	// ClickHouse (optional analytics)
 	ClickHouseEnabled       bool          `env:"CLICKHOUSE_ENABLED" default:"false"`
