@@ -61,7 +61,7 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 				continue
 			}
 			seenJobs[jobID] = struct{}{}
-			job, err := s.store.GetJob(ctx, jobID)
+			job, err := s.projectJob(ctx, jobID)
 			if err != nil {
 				return fmt.Errorf("step %s references unknown job %s", step.StepRef, jobID)
 			}
@@ -72,7 +72,7 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 		if step.SubWorkflowID == "" {
 			continue
 		}
-		wf, err := s.store.GetWorkflow(ctx, step.SubWorkflowID)
+		wf, err := s.tenantWorkflow(ctx, step.SubWorkflowID)
 		if err != nil {
 			return fmt.Errorf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID)
 		}

@@ -145,7 +145,7 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 		return nil, huma.Error404NotFound("webhook delivery not found")
 	}
 	if original.JobID != "" {
-		job, jobErr := s.store.GetJob(ctx, original.JobID)
+		job, jobErr := s.tenantJob(ctx, original.JobID)
 		if jobErr != nil {
 			return nil, huma.Error404NotFound("webhook delivery not found")
 		}

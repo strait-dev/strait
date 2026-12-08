@@ -35,7 +35,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if s.config != nil && s.config.MaxResultSize > 0 && int64(len(req.Result)) > s.config.MaxResultSize {
 		return nil, huma.Error413RequestEntityTooLarge(fmt.Sprintf("result size %d exceeds maximum %d bytes", len(req.Result), s.config.MaxResultSize))
 	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -43,7 +43,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		return nil, huma.Error500InternalServerError("failed to get run")
 	}
 	if len(req.Result) > 0 {
-		job, jobErr := s.store.GetJob(ctx, run.JobID)
+		job, jobErr := s.tenantJob(ctx, run.JobID)
 		if jobErr == nil && job != nil && len(job.ResultSchema) > 0 {
 			if schemaErr := validatePayloadAgainstSchema(req.Result, job.ResultSchema); schemaErr != nil {
 				return nil, &typedAPIError{
@@ -87,7 +87,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if err := s.tellParent(ctx, run); err != nil {
 		slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 	}
-	updatedRun, err := s.store.GetRun(ctx, runID)
+	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
 	}
@@ -109,7 +109,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -149,7 +149,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 	if err := s.tellParent(ctx, run); err != nil {
 		slog.Error("failed to report a finished child to its parent", "run_id", runID, "error", err)
 	}
-	updatedRun, err := s.store.GetRun(ctx, runID)
+	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
 	}
@@ -176,7 +176,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	parentRun, err := s.store.GetRun(ctx, parentRunID)
+	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("parent run not found")
@@ -312,7 +312,7 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	parentRun, err := s.store.GetRun(ctx, parentRunID)
+	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -322,7 +322,7 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if !canContinueSDKParentRun(parentRun.Status) {
 		return nil, huma.Error409Conflict("run must be running or waiting to continue")
 	}
-	job, err := s.store.GetJob(ctx, parentRun.JobID)
+	job, err := s.tenantJob(ctx, parentRun.JobID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get job")
 	}

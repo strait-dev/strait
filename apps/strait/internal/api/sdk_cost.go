@@ -82,7 +82,7 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 // ended, as a failure reported by the SDK does. The move is committed, so a failure here
 // is logged and not returned.
 func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage.CostReportResult) {
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		slog.Error("failed to read run stopped by a budget", "run_id", runID, "error", err)
 		return

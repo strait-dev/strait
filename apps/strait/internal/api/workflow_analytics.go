@@ -27,7 +27,7 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, err
 	}
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")

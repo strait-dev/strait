@@ -30,7 +30,7 @@ type GetJobHealthOutput struct {
 }
 
 func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInput) (*GetJobHealthOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")

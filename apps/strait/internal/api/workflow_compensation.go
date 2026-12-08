@@ -29,7 +29,7 @@ type CompensateWorkflowRunOutput struct {
 }
 
 func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *CompensateWorkflowRunInput) (*CompensateWorkflowRunOutput, error) {
-	wfRun, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
@@ -190,7 +190,7 @@ type GetCompensationPlanOutput struct {
 }
 
 func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompensationPlanInput) (*GetCompensationPlanOutput, error) {
-	wfRun, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}

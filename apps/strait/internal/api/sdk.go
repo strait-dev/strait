@@ -393,7 +393,7 @@ type SDKRunIDInput struct {
 type SDKGetPayloadOutput struct{ Body any }
 
 func (s *Server) handleSDKGetPayload(ctx context.Context, input *SDKRunIDInput) (*SDKGetPayloadOutput, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -556,7 +556,7 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 		}
 		return nil, huma.Error500InternalServerError("failed to update run annotations")
 	}
-	updatedRun, err := s.store.GetRun(ctx, runID)
+	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")

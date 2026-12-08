@@ -38,7 +38,7 @@ type ListWorkflowRunsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflowRunsInput) (*ListWorkflowRunsOutput, error) {
 	// Verify the parent workflow belongs to the caller's project.
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
@@ -139,7 +139,7 @@ type CancelWorkflowRunInput struct {
 type CancelWorkflowRunOutput struct{ Body *domain.WorkflowRun }
 
 func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkflowRunInput) (*CancelWorkflowRunOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -185,7 +185,7 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 		slog.Warn("failed to cancel event triggers for workflow (non-fatal)", "workflow_run_id", run.ID, "error", triggerErr)
 	}
 
-	updatedRun, err := s.store.GetWorkflowRun(ctx, run.ID)
+	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
 	}
@@ -203,7 +203,7 @@ type PauseWorkflowRunInput struct {
 type PauseWorkflowRunOutput struct{ Body *domain.WorkflowRun }
 
 func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflowRunInput) (*PauseWorkflowRunOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -235,7 +235,7 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 		slog.Warn("failed to mark job runs paused", "workflow_run_id", run.ID, "error", markErr)
 	}
 
-	updatedRun, err := s.store.GetWorkflowRun(ctx, run.ID)
+	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
 	}
@@ -256,7 +256,7 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -277,7 +277,7 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 		return nil, huma.Error409Conflict(err.Error())
 	}
 
-	updatedRun, err := s.store.GetWorkflowRun(ctx, run.ID)
+	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
 	}
@@ -294,7 +294,7 @@ type GetWorkflowRunLabelsInput struct {
 type GetWorkflowRunLabelsOutput struct{ Body any }
 
 func (s *Server) handleGetWorkflowRunLabels(ctx context.Context, input *GetWorkflowRunLabelsInput) (*GetWorkflowRunLabelsOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -320,7 +320,7 @@ type ListWorkflowStepRunsInput struct {
 type ListWorkflowStepRunsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWorkflowStepRunsInput) (*ListWorkflowStepRunsOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -347,7 +347,7 @@ func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWork
 }
 
 func (s *Server) loadScopedWorkflowRunForStepMutation(ctx context.Context, workflowRunID string) (*domain.WorkflowRun, error) {
-	run, err := s.store.GetWorkflowRun(ctx, workflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, workflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -489,7 +489,7 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 		return nil, huma.Error503ServiceUnavailable("workflow engine unavailable")
 	}
 
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -540,7 +540,7 @@ type GetWorkflowRunGraphInput struct {
 type GetWorkflowRunGraphOutput struct{ Body any }
 
 func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkflowRunGraphInput) (*GetWorkflowRunGraphOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
@@ -621,7 +621,7 @@ type GetWorkflowRunExplainInput struct {
 type GetWorkflowRunExplainOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleGetWorkflowRunExplain(ctx context.Context, input *GetWorkflowRunExplainInput) (*GetWorkflowRunExplainOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -656,7 +656,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
@@ -719,7 +719,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	if s.workflowCallback == nil {
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
@@ -796,7 +796,7 @@ type GetWorkflowRunTimelineInput struct {
 type GetWorkflowRunTimelineOutput struct{ Body domain.TimelineResponse }
 
 func (s *Server) handleGetWorkflowRunTimeline(ctx context.Context, input *GetWorkflowRunTimelineInput) (*GetWorkflowRunTimelineOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			return nil, huma.Error404NotFound("workflow run not found")
@@ -871,7 +871,7 @@ func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string,
 	}
 	kept := make([]string, 0, len(ids))
 	for _, id := range ids {
-		run, err := s.store.GetWorkflowRun(ctx, id)
+		run, err := s.tenantWorkflowRun(ctx, id)
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			continue
 		}
@@ -922,7 +922,7 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 	replayed := 0
 
 	for _, wrID := range req.WorkflowRunIDs {
-		run, err := s.store.GetWorkflowRun(ctx, wrID)
+		run, err := s.tenantWorkflowRun(ctx, wrID)
 		if err != nil {
 			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
 			continue

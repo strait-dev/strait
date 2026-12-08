@@ -48,7 +48,7 @@ type JobCanaryOutput struct {
 // jobForCanary loads a job the caller may reach and the store scope of its project.
 func (s *Server) jobForCanary(ctx context.Context, jobID string) (*domain.Job, jobCanaryStore, store.ProjectScope, error) {
 	var none store.ProjectScope
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.tenantJob(ctx, jobID)
 	if errors.Is(err, store.ErrJobNotFound) {
 		return nil, nil, none, huma.Error404NotFound("job not found")
 	}

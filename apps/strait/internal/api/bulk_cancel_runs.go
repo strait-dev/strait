@@ -166,7 +166,7 @@ func (s *Server) requireRunEnvironmentMatch(ctx context.Context, run *domain.Job
 	if environmentIDFromContext(ctx) == "" || run == nil {
 		return nil
 	}
-	job, err := s.store.GetJob(ctx, run.JobID)
+	job, err := s.tenantJob(ctx, run.JobID)
 	if err != nil {
 		return err
 	}

@@ -321,7 +321,7 @@ func (s *Server) finalizeUpdatedJobFields(job *domain.Job) error {
 }
 
 func (s *Server) loadMutableJob(ctx context.Context, jobID string) (*domain.Job, error) {
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.tenantJob(ctx, jobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")

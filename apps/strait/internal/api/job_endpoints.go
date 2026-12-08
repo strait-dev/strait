@@ -115,7 +115,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		}
 	}
 
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
@@ -176,7 +176,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		"rotated_signing_secret": input.Body.RotateSigningSecret,
 	})
 
-	updated, err := s.store.GetJob(ctx, input.JobID)
+	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated job")
 	}
@@ -219,7 +219,7 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 // handleVerifyJobEndpoint sends a signed HMAC test ping to the job's stored
 // endpoint URL and returns the outcome. Mirrors handleTestWebhook.
 func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEndpointInput) (*VerifyJobEndpointOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")

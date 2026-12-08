@@ -55,7 +55,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	if timeoutErr != nil {
 		return nil, huma.Error400BadRequest(timeoutErr.Error())
 	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get run")
 	}

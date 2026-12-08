@@ -32,7 +32,7 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -89,7 +89,7 @@ type SDKGetMemoryInput struct {
 type SDKGetMemoryOutput struct{ Body *domain.JobMemory }
 
 func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInput) (*SDKGetMemoryOutput, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -120,7 +120,7 @@ func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInpu
 type SDKListMemoryOutput struct{ Body any }
 
 func (s *Server) handleSDKListMemory(ctx context.Context, input *SDKRunIDInput) (*SDKListMemoryOutput, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -148,7 +148,7 @@ type SDKDeleteMemoryInput struct {
 }
 
 func (s *Server) handleSDKDeleteMemory(ctx context.Context, input *SDKDeleteMemoryInput) (*struct{}, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")

@@ -463,7 +463,7 @@ func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.Job
 		// the project matches. The debug bundle in particular embeds
 		// raw events/payloads/outputs, so this gate prevents staging
 		// keys from pulling production telemetry.
-		job, jobErr := s.store.GetJob(ctx, run.JobID)
+		job, jobErr := s.tenantJob(ctx, run.JobID)
 		if jobErr != nil || job == nil {
 			return nil, huma.Error404NotFound("run not found")
 		}
@@ -1028,7 +1028,7 @@ func resourceFromRequest(r *http.Request) (string, string) {
 func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID string) (map[string]string, bool) {
 	switch resourceType {
 	case "job":
-		job, err := s.store.GetJob(ctx, resourceID)
+		job, err := s.tenantJob(ctx, resourceID)
 		if err != nil {
 			return nil, false
 		}
@@ -1040,7 +1040,7 @@ func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID stri
 		}
 		return job.Tags, true
 	case "workflow":
-		wf, err := s.store.GetWorkflow(ctx, resourceID)
+		wf, err := s.tenantWorkflow(ctx, resourceID)
 		if err != nil {
 			return nil, false
 		}

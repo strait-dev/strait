@@ -221,7 +221,7 @@ func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.Webh
 		}
 		return nil // no job association to verify
 	}
-	job, err := s.store.GetJob(ctx, d.JobID)
+	job, err := s.tenantJob(ctx, d.JobID)
 	if err != nil {
 		return errProjectMismatch
 	}

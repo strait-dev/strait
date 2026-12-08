@@ -265,3 +265,42 @@ var spawnWaitReceivers sync.Map
 func (mock *APIStoreMock) GetRunEnvironmentID(context.Context, store.ProjectScope, string) (string, error) {
 	return "", nil
 }
+
+// The scoped reads by id answer as the store does: what the unscoped fake
+// returns, when it belongs to the scope.
+
+func (mock *APIStoreMock) GetRunScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.JobRun, error) {
+	run, err := mock.GetRun(ctx, id)
+	if err == nil && run != nil && run.ProjectID != scope.ProjectID() {
+		return nil, store.ErrRunNotFound
+	}
+	return run, err
+}
+
+func (mock *APIStoreMock) GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error) {
+	job, err := mock.GetJob(ctx, id)
+	if err != nil || job == nil {
+		return job, err
+	}
+	bound, environmentBound := scope.(store.Scope)
+	if job.ProjectID != scope.ProjectID() || (environmentBound && job.EnvironmentID != bound.EnvironmentID()) {
+		return nil, store.ErrJobNotFound
+	}
+	return job, nil
+}
+
+func (mock *APIStoreMock) GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error) {
+	workflow, err := mock.GetWorkflow(ctx, id)
+	if err == nil && workflow != nil && workflow.ProjectID != scope.ProjectID() {
+		return nil, store.ErrWorkflowNotFound
+	}
+	return workflow, err
+}
+
+func (mock *APIStoreMock) GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error) {
+	run, err := mock.GetWorkflowRun(ctx, id)
+	if err == nil && run != nil && run.ProjectID != scope.ProjectID() {
+		return nil, store.ErrWorkflowRunNotFound
+	}
+	return run, err
+}

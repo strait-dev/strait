@@ -51,5 +51,5 @@ func (s *Server) getRunCreationJob(ctx context.Context, jobID string) (*domain.J
 	if s.apiJobCache != nil {
 		return s.apiJobCache.Get(ctx, jobID)
 	}
-	return s.store.GetJob(ctx, jobID)
+	return s.tenantJob(ctx, jobID)
 }

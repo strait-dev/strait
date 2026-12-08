@@ -253,7 +253,7 @@ func (s *Server) setJobsEnabled(ctx context.Context, ids []string, enabled bool)
 		byProject[projectID] = ids
 	} else {
 		for _, id := range ids {
-			job, err := s.store.GetJob(ctx, id)
+			job, err := s.tenantJob(ctx, id)
 			if errors.Is(err, store.ErrJobNotFound) {
 				continue
 			}
@@ -285,7 +285,7 @@ func (s *Server) filterBatchJobIDsForCaller(ctx context.Context, ids []string) (
 	}
 	filtered := make([]string, 0, len(ids))
 	for _, id := range ids {
-		job, err := s.store.GetJob(ctx, id)
+		job, err := s.tenantJob(ctx, id)
 		if err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				continue

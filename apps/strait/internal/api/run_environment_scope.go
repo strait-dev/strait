@@ -17,7 +17,7 @@ func (s *Server) runMatchesEnvironment(ctx context.Context, run domain.JobRun, j
 		return allowed, nil
 	}
 
-	job, err := s.store.GetJob(ctx, run.JobID)
+	job, err := s.projectJob(ctx, run.JobID)
 	if err != nil {
 		return false, err
 	}

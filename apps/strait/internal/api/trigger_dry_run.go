@@ -59,7 +59,7 @@ func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req T
 		return nil, err
 	}
 
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.tenantJob(ctx, jobID)
 	if err != nil {
 		return nil, err
 	}
