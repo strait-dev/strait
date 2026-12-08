@@ -36,9 +36,21 @@ var authFallbackOp = map[string]metric.AddOption{
 	authFallbackCheck:  metric.WithAttributeSet(attribute.NewSet(attribute.String("operation", authFallbackCheck))),
 }
 
+// What a merge of the process-local lockouts into Redis came to.
+const (
+	authMergeSent   = "sent"
+	authMergeFailed = "failed"
+)
+
+var authMergeOutcome = map[string]metric.AddOption{
+	authMergeSent:   metric.WithAttributeSet(attribute.NewSet(attribute.String("outcome", authMergeSent))),
+	authMergeFailed: metric.WithAttributeSet(attribute.NewSet(attribute.String("outcome", authMergeFailed))),
+}
+
 var (
 	metricsOnce   sync.Once
 	authFallbacks metric.Int64Counter
+	authMerges    metric.Int64Counter
 	leaseCalls    metric.Int64Counter
 	leaseSlices   metric.Int64Histogram
 )
@@ -50,6 +62,10 @@ func initMetrics() {
 			metric.WithDescription("Calls to Redis for a slice of a rate limit window, or to confirm one"))
 		authFallbacks, _ = meter.Int64Counter("strait_auth_lockout_fallback_total",
 			metric.WithDescription("Lockout steps answered from process-local state because Redis could not be reached"))
+		authMerges, _ = meter.Int64Counter("strait_auth_lockout_merge_total",
+			metric.WithDescription("Merges of the process-local lockouts into Redis after an outage"))
+		authMerges, _ = meter.Int64Counter("strait_auth_lockout_merge_total",
+			metric.WithDescription("Merges of the process-local lockouts into Redis after an outage"))
 		leaseSlices, _ = meter.Int64Histogram("strait_ratelimit_lease_items",
 			metric.WithDescription("Requests granted by one slice"),
 			metric.WithExplicitBucketBoundaries(1, 2, 5, 10, 25, 50, 100, 250, 500, 1000))
@@ -67,4 +83,9 @@ func recordLease(ctx context.Context, outcome string, granted int) {
 func recordAuthLockoutFallback(ctx context.Context, operation string) {
 	initMetrics()
 	authFallbacks.Add(ctx, 1, authFallbackOp[operation])
+}
+
+func recordAuthLockoutMerge(ctx context.Context, outcome string) {
+	initMetrics()
+	authMerges.Add(ctx, 1, authMergeOutcome[outcome])
 }
