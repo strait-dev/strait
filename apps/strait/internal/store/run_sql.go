@@ -382,7 +382,7 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 	$22::uuid, $23::uuid, $24::uuid, $25::int, $26::text, $27::text, $28::uuid, $29::boolean,
 	$30::text, $31::timestamptz,
 	CASE WHEN $6::text = 'queued' THEN now() END,
-	$32::timestamptz, $33::timestamptz, $34::timestamptz, $35::timestamptz,
+	$32::timestamptz, $33::timestamptz, GREATEST($31::timestamptz, now()) + $34::interval, now() + $35::interval,
 	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($37::int, 0),
 		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0))`
 
@@ -568,8 +568,8 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			run.ScheduledAt,
 			run.StartedAt,
 			run.FinishedAt,
-			run.ExpiresAt,
-			run.NextRetryAt,
+			expiryDelay(run.ExpiresAt, run.ScheduledAt),
+			retryDelay(run.NextRetryAt),
 			run.HeartbeatAt,
 			run.RunTimeoutSecsOverride,
 			canaryBucket,

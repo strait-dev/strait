@@ -134,7 +134,7 @@ type runMoveRow struct {
 	failureReason *string
 	startedAt     *time.Time
 	finishedAt    *time.Time
-	nextRetryAt   *time.Time
+	nextRetryIn   *float64
 	trace         []byte
 }
 
@@ -199,7 +199,10 @@ func (row *runMoveRow) set(key string, value any) error {
 	case "finished_at":
 		row.finishedAt, err = runMoveTime(key, value)
 	case "next_retry_at":
-		row.nextRetryAt, err = runMoveTime(key, value)
+		var due *time.Time
+		if due, err = runMoveTime(key, value); due != nil {
+			row.nextRetryIn = new(dueIn(*due).Seconds())
+		}
 	case "execution_trace":
 		switch typed := value.(type) {
 		case nil:
@@ -247,7 +250,7 @@ const (
 	SELECT * FROM jsonb_to_recordset($1::jsonb) AS i(
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
-		started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz, execution_trace jsonb,
+		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, execution_trace jsonb,
 		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
 )`
 
@@ -273,7 +276,7 @@ const (
 	                  WHEN c.mask & 8 <> 0 THEN c.started_at ELSE r.started_at END,
 	finished_at = CASE WHEN c.to_final THEN COALESCE(c.finished_at, r.finished_at, now())
 	                   WHEN c.mask & 16 <> 0 THEN c.finished_at ELSE r.finished_at END,
-	next_retry_at = CASE WHEN c.mask & 32 <> 0 THEN c.next_retry_at
+	next_retry_at = CASE WHEN c.mask & 32 <> 0 THEN now() + make_interval(secs => c.next_retry_in)
 	                     WHEN c.to_final THEN NULL ELSE r.next_retry_at END,
 	execution_trace = CASE WHEN c.mask & 64 <> 0 THEN c.execution_trace ELSE r.execution_trace END,
 	ready_generation = r.ready_generation + c.releases::int,
@@ -393,7 +396,7 @@ type runMoveJSON struct {
 	FailureReason *string         `json:"failure_reason,omitempty"`
 	StartedAt     *time.Time      `json:"started_at,omitempty"`
 	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
-	NextRetryAt   *time.Time      `json:"next_retry_at,omitempty"`
+	NextRetryIn   *float64        `json:"next_retry_in,omitempty"`
 	Trace         json.RawMessage `json:"execution_trace,omitempty"`
 	ToFinal       bool            `json:"to_final"`
 	ToRunning     bool            `json:"to_running"`
@@ -413,7 +416,7 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 			Ord: int32(i), RunID: move.RunID, From: string(move.From), To: string(move.To), Claim: move.Claim,
 			Mask: row.mask, Attempt: row.attempt, Result: row.result, Error: row.errorText,
 			FailureReason: row.failureReason, StartedAt: row.startedAt, FinishedAt: row.finishedAt,
-			NextRetryAt: row.nextRetryAt, Trace: row.trace,
+			NextRetryIn: row.nextRetryIn, Trace: row.trace,
 			ToFinal: move.To.IsFinal(), ToRunning: move.To == domain.RunStateRunning,
 			ToQueued: move.To == domain.RunStateQueued, Releases: releasesRunClaim(move.To),
 			Circuit: move.ClosedCircuit,

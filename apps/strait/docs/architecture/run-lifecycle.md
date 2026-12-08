@@ -140,6 +140,11 @@ acts only on a beat older than the lease. Run state, the outbox, and the audit l
 synchronously. A slot has no lease: it is freed when its run leaves `running`, which for
 a lost holder is the reaper's move.
 
+Times that decide when a run is due, retried, or expired come from the database clock. A caller
+that computes `time.Now().Add(delay)` hands the store a time on its own clock, and the store
+writes `now() + delay` (`store/db_clock.go`), so a process whose clock is an hour slow retries and
+expires runs on the same schedule as one that is on time (DUR-095).
+
 The code behind an endpoint or a worker is a claim holder too. Its run token carries the attempt
 and the generation, the API refuses a token the run has moved past with `409`, and the statement
 that writes checks the generation again, so a reclaim between the two changes nothing. One case

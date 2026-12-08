@@ -4517,7 +4517,7 @@ func assertRunEqual(t *testing.T, want, got *domain.JobRun) {
 	t.Helper()
 	require.NotNil(t, got)
 
-	testutil.AssertEqual(t, got, want, testutil.IgnoreFields(domain.JobRun{}, "Payload", "Result"), testutil.EquateEmpty())
+	testutil.AssertEqual(t, got, want, testutil.IgnoreFields(domain.JobRun{}, "Payload", "Result", "NextRetryAt", "ExpiresAt"), testutil.EquateEmpty())
 
 	if len(got.Payload) != 0 || len(want.Payload) != 0 {
 		testutil.AssertJSONEqual(t, got.Payload, want.Payload)
@@ -4530,8 +4530,21 @@ func assertRunEqual(t *testing.T, want, got *domain.JobRun) {
 	assertTimePtrEqual(t, "started_at", want.StartedAt, got.StartedAt)
 	assertTimePtrEqual(t, "finished_at", want.FinishedAt, got.FinishedAt)
 	assertTimePtrEqual(t, "heartbeat_at", want.HeartbeatAt, got.HeartbeatAt)
-	assertTimePtrEqual(t, "next_retry_at", want.NextRetryAt, got.NextRetryAt)
-	assertTimePtrEqual(t, "expires_at", want.ExpiresAt, got.ExpiresAt)
+	// The store writes these as the database clock plus the delay the caller
+	// computed from its own clock, so the stored time is the caller's to within
+	// the time the call took.
+	assertTimePtrNear(t, "next_retry_at", want.NextRetryAt, got.NextRetryAt)
+	assertTimePtrNear(t, "expires_at", want.ExpiresAt, got.ExpiresAt)
+}
+
+func assertTimePtrNear(t *testing.T, field string, want, got *time.Time) {
+	t.Helper()
+
+	if want == nil || got == nil {
+		require.Equal(t, want == nil, got == nil, field)
+		return
+	}
+	assert.WithinDuration(t, *want, *got, 2*time.Second, field)
 }
 
 func assertTimePtrEqual(t *testing.T, field string, want, got *time.Time) {
