@@ -221,7 +221,8 @@ database health check runs on one further connection, outside the budget (`conne
 - Leader locks have a pool of their own because a pass keeps its lock session while it takes other
   connections. Out of one pool, loops can each hold the first and wait for the second forever
   ([specs/lock-sessions](../../specs/lock-sessions/README.md)). A pass must not take a second
-  leader lock.
+  leader lock: `store.EnterLeaderPass` refuses one asked for on the pass's context with
+  `ErrNestedLeaderLock`, and panics in a test binary.
 - Moving a read to the analytics pool (`store.ContextReadingFrom`) keeps its read scope, so row
   level security applies there as it does on the `api` pool.
 - Only the dispatch queue claims. The other queues of the process tell it about a new route
