@@ -169,6 +169,11 @@ func TestMoveRuns(t *testing.T) {
 		first.ClosedCircuit = "endpoint:moved"
 		second.Deliveries = []store.RunDelivery{jobDelivery(lost)}
 		second.ClosedCircuit = "endpoint:lost"
+		_, err := testDB.Pool.Exec(ctx, `
+			INSERT INTO endpoint_circuit_state (endpoint_url, state, consecutive_failures, opened_at, half_open_until)
+			SELECT url, 'open', 5, now(), now() + interval '1 minute'
+			FROM unnest(ARRAY['endpoint:moved', 'endpoint:lost']) AS url`)
+		require.NoError(t, err)
 
 		results, err := q.MoveRuns(ctx, []store.RunMove{first, second})
 		require.NoError(t, err)
@@ -192,10 +197,36 @@ func TestMoveRuns(t *testing.T) {
 		assert.Equal(t, domain.WebhookStatusPending, status)
 		assert.True(t, due)
 		assert.True(t, created, "the delivery and the outbox event carry one transaction time")
-		var circuits []string
-		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT array_agg(endpoint_url) FROM endpoint_circuit_state`).Scan(&circuits))
-		assert.Equal(t, []string{"endpoint:moved"}, circuits)
+		var closed []string
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT array_agg(endpoint_url) FROM endpoint_circuit_state
+			WHERE state = 'closed' AND consecutive_failures = 0 AND half_open_until IS NULL`).Scan(&closed))
+		assert.Equal(t, []string{"endpoint:moved"}, closed, "only the move that happened closes its circuit")
+	})
+
+	t.Run("PERF-12 a success writes no row for a circuit that is closed or missing", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-batch-closed-circuit")
+		run, claim := batchRun(t, ctx, q, project)
+		other, otherClaim := batchRun(t, ctx, q, project)
+		first, second := completion(run, claim), completion(other, otherClaim)
+		first.ClosedCircuit = "endpoint:closed"
+		second.ClosedCircuit = "endpoint:missing"
+		_, err := testDB.Pool.Exec(ctx, `
+			INSERT INTO endpoint_circuit_state (endpoint_url, updated_at) VALUES ('endpoint:closed', now() - interval '1 hour')`)
+		require.NoError(t, err)
+
+		results, err := q.MoveRuns(ctx, []store.RunMove{first, second})
+		require.NoError(t, err)
+		require.NoError(t, results[0])
+		require.NoError(t, results[1])
+
+		var urls []string
+		var updatedAgo time.Duration
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT array_agg(endpoint_url), max(now() - updated_at) FROM endpoint_circuit_state`).Scan(&urls, &updatedAgo))
+		assert.Equal(t, []string{"endpoint:closed"}, urls, "a missing circuit is not created")
+		assert.Greater(t, updatedAgo, 50*time.Minute, "a closed circuit is not rewritten")
 	})
 
 	t.Run("EVT-136 a completion reported again writes its delivery once", func(t *testing.T) {
