@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"strait/internal/dbscan"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Run writes. A change to a run's state is one statement that also writes the timeline row, the
@@ -462,51 +464,92 @@ const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at I
 type RunInsert struct {
 	SQL  string
 	Args []any
+
+	// body is the statement up to its final SELECT, which With rebuilds.
+	body   string
+	writes []RunWrite
 }
 
-// buildRunInsertSQL is the text of the statement that creates a run. It differs only by whether
-// the run carries an idempotency key and whether its parent spawned it.
-func buildRunInsertSQL(hasIdempotencyKey, spawnedChild bool) string {
-	where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
-	if hasIdempotencyKey {
-		where += runInsertIdempotencyGuard
-	}
-	if spawnedChild {
-		where += runInsertParentDeadlineGuard
-	}
-	return "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
-		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
-		runInsertEffects() +
-		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at," +
-		" m.queue_name, m.execution_mode, m.state FROM moved m"
+// RunWrite is a write that the statement creating a run makes exactly when it creates it, so
+// that it needs no round trip of its own and cannot be left without its run.
+type RunWrite interface {
+	// RunWrite returns common table expressions that read the new run from moved, and the
+	// name of the one that returns a row when the write was made. bind adds an argument and
+	// returns its placeholder.
+	RunWrite(bind func(any) string) (expressions, written string)
+	// Written receives how many rows that expression returned.
+	Written(rows int64)
 }
 
-// runInsertStatements holds the four texts of the run insert, each built on first use. The text
-// is several kilobytes, and building it for every trigger allocated about ten kilobytes and
-// hashed a new string in the statement cache each time.
-var runInsertStatements = [4]func() string{
-	func() string { return buildRunInsertSQL(false, false) },
-	func() string { return buildRunInsertSQL(true, false) },
-	func() string { return buildRunInsertSQL(false, true) },
-	func() string { return buildRunInsertSQL(true, true) },
+const runInsertResult = `m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at,` +
+	` m.queue_name, m.execution_mode, m.state`
+
+// With returns the insert with the writes added to its statement. A write that finds nothing
+// to do reports no rows and leaves the run to be created without it. all fails the statement
+// instead, with nothing written, which ErrRunWriteMissed reports: it is for a caller that
+// has no transaction to roll back.
+func (i RunInsert) With(all bool, writes ...RunWrite) RunInsert {
+	args := slices.Clone(i.Args)
+	bind := func(arg any) string {
+		args = append(args, arg)
+		return "$" + strconv.Itoa(len(args))
+	}
+	var query, result strings.Builder
+	query.Grow(len(i.body) + runWritesSize)
+	query.WriteString(i.body)
+	result.WriteString(runInsertResult)
+	for _, write := range writes {
+		expressions, written := write.RunWrite(bind)
+		query.WriteString(",\n")
+		query.WriteString(expressions)
+		count := "(SELECT count(*) FROM " + written + ")"
+		if all {
+			// Dividing by the count is an error when the write did not happen, and rolls
+			// the whole statement back.
+			count = "1 / " + count
+		}
+		result.WriteString(", " + count)
+	}
+	query.WriteString("\nSELECT ")
+	query.WriteString(result.String())
+	query.WriteString(" FROM moved m")
+	return RunInsert{SQL: query.String(), Args: args, body: i.body, writes: writes}
 }
 
-func init() {
-	for i, build := range runInsertStatements {
-		runInsertStatements[i] = sync.OnceValue(build)
-	}
-}
+// runWritesSize is room for the writes added to a run insert, so that its text is built
+// in one allocation.
+const runWritesSize = 3072
 
-func runInsertSQL(hasIdempotencyKey, spawnedChild bool) string {
-	index := 0
-	if hasIdempotencyKey {
-		index |= 1
+// runInsertStatement is the text of a run insert: body, which With extends, and the whole
+// statement without writes.
+type runInsertStatement struct{ body, sql string }
+
+// The guards a run needs select its statement, so each text is built once.
+const (
+	runInsertKeyed = 1 << iota
+	runInsertSpawned
+)
+
+var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned) + 1]runInsertStatement) {
+	for guards := range statements {
+		where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
+		if guards&runInsertKeyed != 0 {
+			where += runInsertIdempotencyGuard
+		}
+		if guards&runInsertSpawned != 0 {
+			where += runInsertParentDeadlineGuard
+		}
+		body := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " +
+			runInsertValues + "\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
+			runInsertEffects()
+		statements[guards] = runInsertStatement{body: body, sql: body + "\nSELECT " + runInsertResult + " FROM moved m"}
 	}
-	if spawnedChild {
-		index |= 2
-	}
-	return runInsertStatements[index]()
-}
+	return statements
+}()
+
+// ErrRunWriteMissed is a run insert that was rolled back because one of its writes found
+// nothing to do.
+var ErrRunWriteMissed = errors.New("run insert: a write made with it did not happen")
 
 // PrepareRunInsert fills the defaults of run (id, attempt, trigger, mode, queue and state) and
 // returns the statement that creates it. A run with no state is queued, or scheduled when its
@@ -554,10 +597,18 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 		canaryBucket = new(domain.CanaryBucket(cmp.Or(run.IdempotencyKey, run.ID)))
 	}
 
-	query := runInsertSQL(run.IdempotencyKey != "", isSpawnedChild(run))
+	guards := 0
+	if run.IdempotencyKey != "" {
+		guards |= runInsertKeyed
+	}
+	if isSpawnedChild(run) {
+		guards |= runInsertSpawned
+	}
+	statement := runInsertStatements[guards]
 
 	return RunInsert{
-		SQL: query,
+		SQL:  statement.sql,
+		body: statement.body,
 		Args: []any{
 			run.ID,
 			run.ProjectID,
@@ -606,9 +657,14 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 // the statement gave the run, and what it pinned, which are the job version, the attempt budget,
 // the run deadline, the queue and the execution mode.
 func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
+	return scanInsertedRun(row, run)
+}
+
+func scanInsertedRun(row pgx.Row, run *domain.JobRun, written ...any) error {
 	var queueName string
-	if err := row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
-		&queueName, &run.ExecutionMode, &run.Status); err != nil {
+	dest := append([]any{&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
+		&queueName, &run.ExecutionMode, &run.Status}, written...)
+	if err := row.Scan(dest...); err != nil {
 		return err
 	}
 	// A worker run's ready event is routed by the queue of the version it is
@@ -625,7 +681,22 @@ func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
 // ErrJobNotFound when the job is not in the run's project or the project is deleted, and
 // ErrJobVersionNotFound when the job lacks the run's version.
 func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInsert) error {
-	err := ScanInsertedRun(db.QueryRow(ctx, insert.SQL, insert.Args...), run)
+	rows := make([]int64, len(insert.writes))
+	dest := make([]any, len(insert.writes))
+	for i := range rows {
+		dest[i] = &rows[i]
+	}
+	err := scanInsertedRun(db.QueryRow(ctx, insert.SQL, insert.Args...), run, dest...)
+	if err == nil {
+		for i, write := range insert.writes {
+			write.Written(rows[i])
+		}
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if len(insert.writes) > 0 && errors.As(err, &pgErr) && pgErr.Code == "22012" {
+		return fmt.Errorf("%w: %w", ErrRunWriteMissed, err)
+	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}

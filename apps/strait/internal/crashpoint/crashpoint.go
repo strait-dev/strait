@@ -64,9 +64,10 @@ const (
 
 // Kill points on the trigger and requeue paths, outside the worker.
 const (
-	// QueueBeforeReadyEvent fires inside the enqueue transaction, after the
-	// run row is written and before its PgQue ready event is sent.
-	QueueBeforeReadyEvent Point = "queue.before_ready_event"
+	// QueueBeforeEnqueueCommit fires inside an enqueue transaction, after the
+	// run and its ready event are written and before the commit. An enqueue that
+	// is a single statement has no such moment and does not reach it.
+	QueueBeforeEnqueueCommit Point = "queue.before_enqueue_commit"
 	// APIAfterIdempotencyCommit fires after a request that holds a pending
 	// idempotency key succeeded inside a request transaction and that
 	// transaction committed: the work and the key's saved result are both
@@ -132,7 +133,7 @@ func Names() []Point {
 		WorkerAfterComplete,
 		WorkerBeforeRetrySchedule,
 		WorkerAfterRetrySchedule,
-		QueueBeforeReadyEvent,
+		QueueBeforeEnqueueCommit,
 		APIAfterIdempotencyCommit,
 		APIBeforeIdempotencyComplete,
 		QueueBeforeEnqueueExisting,

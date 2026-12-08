@@ -10,13 +10,17 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
+
+	"go.opentelemetry.io/otel"
 )
 
-// Enqueue stores the run and sends its ready event in one transaction. A caller
-// that already holds a transaction on ctx, as an API request does, gets the
-// run in that transaction: a second one would hold another connection of the
-// pool while the first waits for it, and a pool full of requests in that state
-// serves none of them.
+// Enqueue creates a run, counts it and, when it is due, sends its ready event, all together.
+// A trigger of an HTTP job with no idempotency key is one statement and one round trip. Any
+// other run, and one whose statement could not do everything, takes a transaction.
+//
+// A caller that already holds a transaction on ctx, as an API request does, gets the run in
+// that transaction: a second one would hold another connection of the pool while the first
+// waits for it, and a pool full of requests in that state serves none of them.
 func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	if tx, held := store.TxFromContext(ctx); held {
 		return q.enqueueOnHeldTx(ctx, tx, run)
@@ -42,6 +46,9 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 		if err := q.ensureRunRouteCached(ctx, run); err != nil {
 			return err
 		}
+	}
+	if done, err := q.enqueueInOneStatement(ctx, run, ready); done {
+		return err
 	}
 
 	// The backpressure lease is credited only once this transaction commits.
@@ -79,21 +86,114 @@ func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain
 	return err
 }
 
+// enqueueInOneStatement enqueues with a single statement that commits by itself. done is
+// false when it wrote nothing and the run needs a transaction: a key to claim, a route the
+// insert decides, an admission that reads the database, or a backpressure token to fetch.
+// A run not due by the process clock takes a transaction too: the database clock decides its
+// state, and a run it finds due needs the ready event that only a route set up first can send.
+func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobRun, ready bool) (done bool, err error) {
+	if run.IdempotencyKey != "" || !ready || run.ExecutionMode == domain.ExecutionModeWorker {
+		return false, nil
+	}
+	if !q.runWriter.backpressure.takeLocal(run.ProjectID) {
+		return false, nil
+	}
+	defer func() {
+		if !done {
+			q.runWriter.backpressure.giveLocal(run.ProjectID)
+		}
+	}()
+
+	count, ok, err := q.countRun(ctx, run)
+	if err != nil {
+		return true, err
+	}
+	if !ok {
+		return false, nil
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "queue.Enqueue")
+	defer span.End()
+
+	insert, err := prepareRunEnqueue(run)
+	if err != nil {
+		return true, err
+	}
+	var writes []store.RunWrite
+	if count != nil {
+		writes = append(writes, count.Write())
+	}
+	if ready {
+		writes = append(writes, q.newReadyEventWrite(run))
+	}
+	err = store.InsertRun(ctx, q.db, run, insert.With(true, writes...))
+	if errors.Is(err, store.ErrRunWriteMissed) {
+		// The lease was taken back, or the job's canary sent the run to a worker queue.
+		span.AddEvent("enqueue needs a transaction")
+		return false, nil
+	}
+	if err != nil {
+		return true, enqueueInsertError("enqueue run", err)
+	}
+	if count != nil {
+		count.Done(ctx)
+	}
+	return true, nil
+}
+
+// EnqueueInTx is Enqueue on the caller's transaction. An error leaves the transaction to be
+// rolled back.
 func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
-	normalizePgQueEnqueueStatus(run)
-	if err := q.runWriter.EnqueueInTx(ctx, tx, run); err != nil {
+	ready := normalizePgQueEnqueueStatus(run)
+	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueInTx")
+	defer span.End()
+
+	insert, err := prepareRunEnqueue(run)
+	if err != nil {
 		return err
 	}
-	if err := q.admitRuns(ctx, tx, []*domain.JobRun{run}); err != nil {
+	// The ready event of an HTTP run is sent by the insert. A worker run's route follows
+	// from the version the insert pins it to, so its event is sent afterwards.
+	var event *readyEventWrite
+	var writes []store.RunWrite
+	if ready && run.ExecutionMode != domain.ExecutionModeWorker {
+		// The route is set up on the caller's behalf: a caller that holds this transaction on
+		// the only free connection must get an UnpreparedRoutesError instead of waiting.
+		if err := q.ensureRouteForSend(ctx, tx, q.routeState(pgQueHTTPRouteKey), pgQueHTTPRouteKey); err != nil {
+			return err
+		}
+		event = q.newReadyEventWrite(run)
+		writes = append(writes, event)
+	}
+	count, counted, err := q.countRun(ctx, run)
+	if err != nil {
 		return err
+	}
+	if count != nil {
+		writes = append(writes, count.Write())
+	}
+	if len(writes) > 0 {
+		insert = insert.With(false, writes...)
+	}
+	if err := q.runWriter.insertInTx(ctx, tx, run, insert); err != nil {
+		return err
+	}
+	if count != nil {
+		counted = count.Done(ctx)
+	}
+	if !counted {
+		if err := q.admitRuns(ctx, tx, []*domain.JobRun{run}); err != nil {
+			return err
+		}
 	}
 	// The insert gave the run its state by the database clock; the guess made before it only
 	// chose whether to set up the route first.
-	if run.Status != domain.RunStateQueued {
-		return nil
+	if run.Status == domain.RunStateQueued && (event == nil || !event.sent) {
+		if err := q.sendFreshReadyEvent(ctx, tx, run); err != nil {
+			return err
+		}
 	}
-	crashpoint.Hit(crashpoint.QueueBeforeReadyEvent)
-	return q.sendFreshReadyEvent(ctx, tx, run)
+	crashpoint.Hit(crashpoint.QueueBeforeEnqueueCommit)
+	return nil
 }
 
 func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (int64, error) {

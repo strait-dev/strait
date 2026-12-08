@@ -294,6 +294,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
 		Lease:               cfg.StaleThreshold,
 		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
+		RunCounter:          queue.UsageRunCounter(usageRT.svc),
 	}, bp, func(queries *store.Queries) error {
 		if chClient != nil {
 			queries.SetClickHouseDB(chClient.DB())

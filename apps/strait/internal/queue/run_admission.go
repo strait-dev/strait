@@ -14,6 +14,21 @@ import (
 // A non-nil error aborts the enqueue and reaches the caller unchanged.
 type RunAdmission func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
 
+// RunCounter prepares the count of one new run for the statement that creates it, so that
+// admitting the run costs no round trip of its own. A nil count with ok means the run counts
+// nothing, and ok false means RunAdmission has to decide.
+type RunCounter func(ctx context.Context, run *domain.JobRun) (count *usage.Count, ok bool, err error)
+
+func (q *PgQueQueue) countRun(ctx context.Context, run *domain.JobRun) (*usage.Count, bool, error) {
+	if q.cfg.RunAdmission == nil {
+		return nil, true, nil
+	}
+	if q.cfg.RunCounter == nil {
+		return nil, false, nil
+	}
+	return q.cfg.RunCounter(ctx, run)
+}
+
 func (q *PgQueQueue) admitRuns(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
 	if q.cfg.RunAdmission == nil || len(runs) == 0 {
 		return nil
@@ -56,5 +71,15 @@ func UsageRunAdmission(svc *usage.Service) RunAdmission {
 			}
 		}
 		return nil
+	}
+}
+
+// UsageRunCounter is UsageRunAdmission for one run, in the statement that creates it.
+func UsageRunCounter(svc *usage.Service) RunCounter {
+	return func(ctx context.Context, run *domain.JobRun) (*usage.Count, bool, error) {
+		if run.Attempt > 1 {
+			return nil, true, nil
+		}
+		return svc.Prepare(ctx, run.ProjectID, usage.MeterRuns, 1)
 	}
 }

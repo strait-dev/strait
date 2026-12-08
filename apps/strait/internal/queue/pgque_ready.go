@@ -68,6 +68,46 @@ func (q *PgQueQueue) sendFreshReadyEvent(ctx context.Context, db store.DBTX, run
 	return nil
 }
 
+// readyEventWrite sends the ready event of a run in the statement that creates it, and marks
+// it sent. It is made only for a run created queued in HTTP mode: another mode has another
+// route, and the run keeps no event until one is sent to it.
+type readyEventWrite struct {
+	queueName string
+	payload   string
+	sent      bool
+}
+
+var _ store.RunWrite = (*readyEventWrite)(nil)
+
+// newReadyEventWrite needs the run's id, which preparing its insert sets.
+func (q *PgQueQueue) newReadyEventWrite(run *domain.JobRun) *readyEventWrite {
+	return &readyEventWrite{
+		queueName: q.routeState(pgQueHTTPRouteKey).queueName,
+		payload: marshalPgQueReadyEventText(pgQueReadyEvent{
+			RunID:      run.ID,
+			RouteKey:   pgQueHTTPRouteKey,
+			Generation: pgQueInitialReadyGeneration,
+			Priority:   run.Priority,
+		}),
+	}
+}
+
+// RunWrite implements store.RunWrite. The marker reads from the send, so the send runs.
+func (w *readyEventWrite) RunWrite(bind func(any) string) (expressions, written string) {
+	return `ready_sent AS (
+	SELECT m.id, pgque.send(` + bind(w.queueName) + `::text, ` + bind(pgQueReadyEventType) + `::text, ` + bind(w.payload) + `::text)
+	FROM moved m WHERE m.state = 'queued' AND m.execution_mode = 'http'
+),
+ready_marked AS (
+	INSERT INTO strait_pgque_ready_events (run_id, ready_generation)
+	SELECT s.id, ` + bind(pgQueInitialReadyGeneration) + `::bigint FROM ready_sent s
+	RETURNING 1
+)`, "ready_marked"
+}
+
+// Written implements store.RunWrite.
+func (w *readyEventWrite) Written(rows int64) { w.sent = rows > 0 }
+
 func (q *PgQueQueue) sendReadyEvents(ctx context.Context, db store.DBTX, runs []*domain.JobRun) error {
 	readyRuns, runIDs, err := q.readyRunsForEvents(ctx, db, runs)
 	if err != nil {

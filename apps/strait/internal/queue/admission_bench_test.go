@@ -78,7 +78,7 @@ func benchmarkTrigger(b *testing.B, limits string) {
 
 	q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
 		TickInterval: 10 * time.Millisecond, ConsumerName: "trigger-bench-" + newID(),
-		RunAdmission: queue.UsageRunAdmission(svc),
+		RunAdmission: queue.UsageRunAdmission(svc), RunCounter: queue.UsageRunCounter(svc),
 	})
 	enqueue := func(ctx context.Context) error {
 		return q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID, Priority: 1})

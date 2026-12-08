@@ -684,10 +684,10 @@ func TestJobCountersAfterKills(t *testing.T) {
 	})
 }
 
-// TestJobTriggerKilledBetweenRunAndReadyEvent kills the API inside the
-// trigger transaction, after the run row is written and before its PgQue ready
-// event, then retries the trigger with the same key.
-func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
+// TestJobTriggerKilledBeforeEnqueueCommit kills the API inside the trigger
+// transaction, after the run and its ready event are written and before the
+// commit, then retries the trigger with the same key.
+func TestJobTriggerKilledBeforeEnqueueCommit(t *testing.T) {
 	const keys = 5
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -696,7 +696,7 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "trigger-tx"})
 	require.NoError(t, err)
 	api := s.Process("api")
-	api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeReadyEvent))
+	api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeEnqueueCommit))
 
 	accepted := make(map[string]string)
 	rowsAfterKill := make([]int, 0, keys)
@@ -723,7 +723,7 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 		runID, err := s.TriggerRun(ctx, jobID, key)
 		require.NoError(t, err)
 		accepted[key] = runID
-		api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeReadyEvent))
+		api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeEnqueueCommit))
 	}
 	api.UnsetEnv(crashpoint.EnvVar)
 	require.NoError(t, api.Restart(ctx))
@@ -732,8 +732,8 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 	t.Logf("run rows after each kill: %v; orphan ready events after each kill: %v; kill point hits: %v; runs: %s",
 		rowsAfterKill, orphanEvents, api.CrashpointHits(), rep)
 
-	t.Run("DUR-013 a kill between the run row and its ready event leaves neither, and the retry makes one run", func(t *testing.T) {
-		assert.Equal(t, keys, api.CrashpointHits()[crashpoint.QueueBeforeReadyEvent], "kill point hits")
+	t.Run("DUR-013 a kill before the enqueue commits leaves neither the run nor its ready event, and the retry makes one run", func(t *testing.T) {
+		assert.Equal(t, keys, api.CrashpointHits()[crashpoint.QueueBeforeEnqueueCommit], "kill point hits")
 		assert.Equal(t, slices.Repeat([]int{0}, keys), rowsAfterKill, "run rows left by a killed trigger")
 		assert.Equal(t, slices.Repeat([]int{0}, keys), orphanEvents, "ready events with no run row")
 		assert.Equal(t, keys, rep.ByStatus[domain.RunStateCompleted], rep.String())

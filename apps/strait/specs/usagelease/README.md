@@ -25,9 +25,9 @@ everystate -workers auto -config specs/usagelease/UsageLeaseBroken.cfg specs/usa
 
 | Action | Code |
 |---|---|
-| `Take` | `usage.Service.Admit`: the node's allocator (`internal/usage/lease.go`) takes the amount from its slice under a mutex. |
-| `GoExact` | `usage.Service.Admit` when the node has no slice, or `RunLeases` is not running. |
-| `Write` | `store.Queries.SpendUsageLease`: `UPDATE usage_lease_stripes` for this connection's stripe, in the caller's transaction. No row means the lease was taken back: the node drops it and decides exactly. |
+| `Take` | `usage.Service.Admit` or `Prepare`: the node's allocator (`internal/usage/lease.go`) takes the amount from its slice under a mutex. |
+| `GoExact` | `usage.Service.Admit` when the node has no slice, or `RunLeases` is not running. `Prepare` leaves such a call to `Admit`. |
+| `Write` | `store.Queries.SpendUsageLease`, or the same update inside the run insert (`store.UsageRunWrite`): `UPDATE usage_lease_stripes` on one stripe, in the caller's transaction. No row means the lease was taken back: the node drops it and decides exactly. |
 | `ExactLock`, `ExactDecide` | `usage.Service.check`: `usage.Store.Lock`, then one statement reads usage and leased amounts (`store.Queries.UsageCommitted`). The lock is held until the caller's transaction ends. |
 | `ExactRevoke` | `store.Queries.RevokeUsageLeases`: delete the stripes, which waits for transactions writing them, add what they counted to `usage_daily`, delete the leases. |
 | `Commit`, `Rollback` | the caller's transaction (a trigger, in `internal/queue`). |

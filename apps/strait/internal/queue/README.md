@@ -10,7 +10,8 @@ The API, the worker, the scheduler, the workflow engine, and `cmd/strait` call i
 
 - Enqueue: `Enqueue`, `EnqueueInTx`, `EnqueueBatch`, `EnqueueBatchInTx`, `EnqueueExisting`.
   A queued run and its ready event commit together. `PgQueConfig.RunAdmission` counts and
-  limits new runs inside that transaction.
+  limits new runs inside that transaction, and `RunCounter` lets the insert of a single run
+  count it itself.
 - Enqueue many accepted runs: `EnqueueAcceptedBatchInTx` does what `EnqueueInTx` does for each
   run (key claim, backpressure, admission, ready event) in round trips that do not grow with
   the runs, and creates all of them or none. It uses no connection but the caller's: a route
@@ -36,7 +37,8 @@ the claim statement.
 ## Seams
 
 - **Database** (`store.DBTX`): the pool, and mocks in unit tests. Real.
-- **Run admission** (`RunAdmission`): `UsageRunAdmission`, and none. Real.
+- **Run admission** (`RunAdmission`, `RunCounter`): `UsageRunAdmission` with
+  `UsageRunCounter`, and none. Real.
 
 ## Edges
 
@@ -53,7 +55,8 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 ## How it works
 
 1. Enqueue inserts the run and sends one `run.ready` event naming the run and its ready
-   generation to the queue of its route (HTTP, or one per worker queue).
+   generation to the queue of its route (HTTP, or one per worker queue). For an HTTP run the
+   insert statement also sends the event, marks it and counts the run (`store.RunWrite`).
 2. A tick turns the events committed since the last tick into one batch.
 3. A consumer reads the whole batch and claims from it with one round trip: the claim moves a
    run to `running` only while it is queued at the generation its event names.
@@ -91,6 +94,9 @@ models it.
 
 | Operation | Database round trips |
 |---|---|
+| `Enqueue` of an HTTP run with no key | 1 |
+| `Enqueue` with an idempotency key | 4: begin, key, run, commit |
+| `EnqueueInTx` of an HTTP run | 1, plus 1 for a key |
 | Claim from one batch | 1 for the claim, plus reading and acknowledging the batch |
 | Return a batch that yields no claim | 1, however many events it holds |
 | Park what a claim left blocked | 1, only when there is something to park |
@@ -176,6 +182,14 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - `project_rate_limits` has no index on `updated_at`, and its pages are filled to 50 percent: a take
   rewrites the one row of a project, and an index on any column it sets would make every take write a
   new entry. `SampleAvailableTokens` sorts the rows (one per project) once per sample instead.
+- A single statement commits by itself, so it must not create a run that is left uncounted or
+  without its event: it divides by the number of rows each write returned, and the error rolls
+  it back (`store.ErrRunWriteMissed`). The enqueue then takes a transaction. This happens when
+  a usage lease was taken back or a canary sends an HTTP job's run to a worker queue.
+- The single statement needs a backpressure token the process already holds, so about one
+  enqueue in `LocalLeaseSize` takes a transaction to refill it. A run with a key, an exact
+  usage check, a worker run, or one not due by the process clock takes a transaction too: the
+  database clock decides its state, so the event is sent once that is known.
 - Several processes set up the same route at the first trigger. Every step of `ensureRoute`
   must succeed when another process got there first. A consumer name is unique across every
   queue, so registration locks the consumer name, not the queue name.
@@ -188,7 +202,7 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 Unit tests drive the dequeue through a mock `store.DBTX`; `-tags integration` runs against
 Postgres, and `internal/crash` kills real processes around claims. Benchmarks:
 `BenchmarkDecodePgQueReadyEvent` and `BenchmarkLimitBoundCycle` (`rt/op` is round trips,
-`returned/op` events handed back).
+`returned/op` events handed back), and `BenchmarkTriggerOneProject`.
 Scenario prefix: RUNS.
 
 ## Changing it

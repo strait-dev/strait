@@ -56,6 +56,9 @@ type PgQueConfig struct {
 	// ForgetWorkerRoutes, so the first run of a route does not wait for that
 	// queue's list of routes to expire.
 	OnNewRoute func(routeKey string)
+	// RunCounter, when set, counts a single new run in the statement that
+	// inserts it. It must count what RunAdmission counts; see RunCounter.
+	RunCounter RunCounter
 }
 
 func (c PgQueConfig) normalized() PgQueConfig {

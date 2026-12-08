@@ -18,7 +18,7 @@ import (
 // until it kills its process. QueueBeforeEnqueueExisting, the idempotency
 // points of the API and the event wait timeout belong to their own tests.
 var sweepPoints = []crashpoint.Point{
-	crashpoint.QueueBeforeReadyEvent,
+	crashpoint.QueueBeforeEnqueueCommit,
 	crashpoint.WorkerAfterClaim,
 	crashpoint.WorkerBeforeDispatch,
 	crashpoint.WorkerAfterDispatch,
@@ -87,7 +87,7 @@ func sweepKillPoints(ctx context.Context, t *testing.T, s *Stack) map[string]str
 			target, env := victim, map[string]string{crashpoint.EnvVar: string(point)}
 			drive := func() { trigger(1) }
 			switch point {
-			case crashpoint.QueueBeforeReadyEvent:
+			case crashpoint.QueueBeforeEnqueueCommit:
 				target = api
 			case crashpoint.WorkerBeforeRetrySchedule, crashpoint.WorkerAfterRetrySchedule:
 				drive = func() {

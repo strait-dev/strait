@@ -732,18 +732,25 @@ func (q *Queries) queryCronJobs(ctx context.Context, op, query string, args ...a
 	return jobs, nil
 }
 
-func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectQueuedRuns")
-	defer span.End()
-
-	query := `
+const (
+	countProjectQueuedRunsSQL = `
 		SELECT COUNT(*)
 		FROM runs jr
 		WHERE jr.project_id = $1
 		  AND jr.state IN ('queued', 'scheduled')`
+	countProjectActiveRunsSQL = `
+		SELECT COUNT(*)
+		FROM runs jr
+		WHERE jr.project_id = $1
+		  AND jr.state = 'running'`
+)
+
+func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectQueuedRuns")
+	defer span.End()
 
 	var count int
-	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, countProjectQueuedRunsSQL, projectID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count project queued runs: %w", err)
 	}
 
@@ -754,14 +761,8 @@ func (q *Queries) CountProjectActiveRuns(ctx context.Context, projectID string) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectActiveRuns")
 	defer span.End()
 
-	query := `
-		SELECT COUNT(*)
-		FROM runs jr
-		WHERE jr.project_id = $1
-		  AND jr.state = 'running'`
-
 	var count int
-	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, countProjectActiveRunsSQL, projectID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count project active runs: %w", err)
 	}
 

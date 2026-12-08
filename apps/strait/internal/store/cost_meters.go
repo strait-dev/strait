@@ -9,6 +9,64 @@ import (
 	"strait/internal/domain"
 )
 
+// addToUsageDay adds an inserted amount to the day's total, which saturates at the largest
+// int64 instead of failing the write or wrapping.
+const addToUsageDay = `
+	ON CONFLICT (project_id, day, meter)
+	DO UPDATE SET amount = CASE
+		WHEN usage_daily.amount > 9223372036854775807 - EXCLUDED.amount THEN 9223372036854775807
+		ELSE usage_daily.amount + EXCLUDED.amount
+	END, updated_at = NOW()`
+
+// UsageRunWrite counts a new run on a project's meter in the statement that creates it: on a
+// lease of the meter, or on the day's total.
+type UsageRunWrite struct {
+	projectID string
+	leaseID   string
+	meter     domain.UsageMeter
+	day       time.Time
+	amount    int64
+	made      bool
+}
+
+var _ RunWrite = (*UsageRunWrite)(nil)
+
+// NewDailyUsageRunWrite adds amount to the project's total for meter on the UTC day of at.
+func NewDailyUsageRunWrite(ctx context.Context, scope ProjectScope, meter domain.UsageMeter, at time.Time, amount int64) (*UsageRunWrite, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("add usage: %w", err)
+	}
+	return &UsageRunWrite{projectID: projectID, meter: meter, day: domain.UsageDay(at), amount: amount}, nil
+}
+
+// NewLeaseUsageRunWrite counts amount on the project's lease. It is not made when the lease
+// is gone.
+func NewLeaseUsageRunWrite(ctx context.Context, scope ProjectScope, leaseID string, amount int64) (*UsageRunWrite, error) {
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("spend usage lease: %w", err)
+	}
+	return &UsageRunWrite{projectID: projectID, leaseID: leaseID, amount: amount}, nil
+}
+
+// RunWrite implements RunWrite.
+func (w *UsageRunWrite) RunWrite(bind func(any) string) (expressions, written string) {
+	if w.leaseID != "" {
+		update := spendUsageLeaseSQL(bind(w.projectID), bind(w.leaseID), bind(w.amount), bind(usageLeaseStripes), ", moved")
+		return "usage_counted AS (" + update + "\n\tRETURNING 1\n)", "usage_counted"
+	}
+	return "usage_counted AS (\n\tINSERT INTO usage_daily (project_id, day, meter, amount)\n\tSELECT " +
+		bind(w.projectID) + "::uuid, " + bind(w.day) + "::date, " + bind(string(w.meter)) + "::text, " +
+		bind(w.amount) + "::bigint FROM moved" + addToUsageDay + "\n\tRETURNING 1\n)", "usage_counted"
+}
+
+// Written implements RunWrite.
+func (w *UsageRunWrite) Written(rows int64) { w.made = rows > 0 }
+
+// Made reports whether the run was counted.
+func (w *UsageRunWrite) Made() bool { return w.made }
+
 // AddUsageMeter adds amount to the project's total for meter on the UTC day of at, in the
 // caller's transaction. The total saturates at the largest int64 instead of failing the
 // write or wrapping.
@@ -19,12 +77,7 @@ func (q *Queries) AddUsageMeter(ctx context.Context, scope ProjectScope, meter d
 	}
 	_, err = q.db.Exec(ctx, `
 		INSERT INTO usage_daily (project_id, day, meter, amount)
-		VALUES ($1::uuid, $2, $3, $4)
-		ON CONFLICT (project_id, day, meter)
-		DO UPDATE SET amount = CASE
-			WHEN usage_daily.amount > 9223372036854775807 - EXCLUDED.amount THEN 9223372036854775807
-			ELSE usage_daily.amount + EXCLUDED.amount
-		END, updated_at = NOW()`,
+		VALUES ($1::uuid, $2, $3, $4)`+addToUsageDay,
 		projectID, domain.UsageDay(at), string(meter), amount)
 	if err != nil {
 		return fmt.Errorf("add usage: %w", err)

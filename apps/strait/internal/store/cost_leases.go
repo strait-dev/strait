@@ -34,6 +34,24 @@ const usageLeaseLockTimeout = "250ms"
 // ErrUsageLeaseBusy is a grant that gave up waiting for the meter's lock.
 var ErrUsageLeaseBusy = errors.New("usage lease: the meter's lock is busy")
 
+// spendUsageLeaseSQL counts on one stripe of a lease: the first no other transaction holds,
+// starting at this connection's own, or its own after a wait when all are held. A lease that
+// is gone matches nothing. The arguments are placeholders, and from adds relations that must
+// also have a row.
+func spendUsageLeaseSQL(projectID, leaseID, amount, stripes, from string) string {
+	own := "pg_backend_pid() % " + stripes + "::int"
+	return `
+	UPDATE usage_lease_stripes s SET consumed = s.consumed + ` + amount + `
+	FROM usage_leases l` + from + `
+	WHERE l.id = ` + leaseID + ` AND l.project_id = ` + projectID + ` AND s.lease_id = l.id
+		AND s.stripe = COALESCE((
+			SELECT f.stripe FROM usage_lease_stripes f
+			JOIN usage_leases fl ON fl.id = f.lease_id
+			WHERE f.lease_id = ` + leaseID + ` AND fl.project_id = ` + projectID + `
+			ORDER BY f.stripe < ` + own + `, f.stripe
+			LIMIT 1 FOR UPDATE OF f SKIP LOCKED), ` + own + `)`
+}
+
 // SpendUsageLease counts amount on the project's lease in the caller's transaction. It
 // reports false when the lease is gone, and the caller then decides against the limit.
 func (q *Queries) SpendUsageLease(ctx context.Context, scope ProjectScope, leaseID string, amount int64) (bool, error) {
@@ -41,28 +59,7 @@ func (q *Queries) SpendUsageLease(ctx context.Context, scope ProjectScope, lease
 	if err != nil {
 		return false, fmt.Errorf("spend usage lease: %w", err)
 	}
-	// The first stripe no other transaction holds, starting at this connection's own.
-	tag, err := q.db.Exec(ctx, `
-		UPDATE usage_lease_stripes SET consumed = consumed + $3
-		WHERE lease_id = $2 AND stripe = (
-			SELECT s.stripe FROM usage_lease_stripes s
-			JOIN usage_leases l ON l.id = s.lease_id
-			WHERE s.lease_id = $2 AND l.project_id = $1
-			ORDER BY s.stripe < pg_backend_pid() % $4::int, s.stripe
-			LIMIT 1 FOR UPDATE OF s SKIP LOCKED)`,
-		projectID, leaseID, amount, usageLeaseStripes)
-	if err != nil {
-		return false, fmt.Errorf("spend usage lease: %w", err)
-	}
-	if tag.RowsAffected() > 0 {
-		return true, nil
-	}
-	// Every stripe is held, or the lease is gone: wait for this connection's own.
-	tag, err = q.db.Exec(ctx, `
-		UPDATE usage_lease_stripes s SET consumed = s.consumed + $3
-		FROM usage_leases l
-		WHERE s.lease_id = $2 AND s.stripe = pg_backend_pid() % $4::int
-			AND l.id = s.lease_id AND l.project_id = $1`,
+	tag, err := q.db.Exec(ctx, spendUsageLeaseSQL("$1", "$2", "$3", "$4", ""),
 		projectID, leaseID, amount, usageLeaseStripes)
 	if err != nil {
 		return false, fmt.Errorf("spend usage lease: %w", err)

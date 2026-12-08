@@ -42,7 +42,7 @@ func TestRunsEngineKilledAtRandomPoints(t *testing.T) {
 	require.NoError(t, err)
 
 	points := map[string][]crashpoint.Point{
-		"engine-1": append([]crashpoint.Point{crashpoint.QueueBeforeReadyEvent}, scheduledWorkerPoints...),
+		"engine-1": append([]crashpoint.Point{crashpoint.QueueBeforeEnqueueCommit}, scheduledWorkerPoints...),
 		"engine-2": scheduledWorkerPoints,
 		"engine-3": scheduledWorkerPoints,
 	}
