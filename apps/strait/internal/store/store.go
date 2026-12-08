@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
 )
 
 var (
@@ -471,6 +472,9 @@ type Queries struct {
 	// lockSessions, when set, is where RunWithAdvisoryLock pins its session;
 	// nil pins one of db's own connections.
 	lockSessions connAcquirer
+	// lockLiveness bounds how long a silent lock session goes unnoticed; the
+	// zero value is DefaultLockSessionLiveness.
+	lockLiveness LockSessionLiveness
 }
 
 func New(db DBTX) *Queries {
@@ -711,6 +715,13 @@ func (q *Queries) ReleaseAdvisoryLock(ctx context.Context, lockID int64) error {
 // PostgreSQL connection for the full duration of fn. Use this for long-running
 // leader-election sections; TryAdvisoryLock/ReleaseAdvisoryLock can acquire and
 // release on different pooled connections when the underlying DBTX is a pool.
+//
+// The lock lasts as long as its session, and the session is idle while fn works on
+// other connections, so a network that dies silently would keep the lock from
+// everyone else. Two bounds close that (see LockSessionLiveness): the holder pings
+// its session and cancels fn's context when a ping fails, returning
+// ErrLockSessionLost; and the server ends a session that sent nothing for the
+// lease, which frees the lock.
 func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (acquired bool, err error) {
 	if q == nil {
 		return false, fmt.Errorf("run with advisory lock: queries is nil")
@@ -740,28 +751,37 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 	}
 	defer conn.Release()
 
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockID).Scan(&acquired); err != nil {
-		return false, fmt.Errorf("pg_try_advisory_lock: %w", err)
+	live := q.lockLiveness.orDefault()
+	acquired, err = takeSessionLock(ctx, conn, lockID, live)
+	if err != nil || !acquired {
+		return acquired, err
 	}
-	if !acquired {
-		return false, nil
+
+	fnCtx, cancel := context.WithCancelCause(pass)
+	defer cancel(nil)
+	stopWatching := make(chan struct{})
+	var watcher conc.WaitGroup
+	watcher.Go(func() {
+		if lost := watchLockSession(stopWatching, conn, live); lost != nil {
+			cancel(lost)
+		}
+	})
+	fnErr := fn(fnCtx)
+	close(stopWatching)
+	watcher.Wait()
+
+	if cause := context.Cause(fnCtx); errors.Is(cause, ErrLockSessionLost) {
+		// The session cannot be used to unlock. Closing it ends the lock on the
+		// server as soon as the server learns the session is gone.
+		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer closeCancel()
+		_ = conn.Conn().Close(closeCtx)
+		return true, errors.Join(fnErr, cause)
 	}
 
-	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-
-		var released bool
-		if releaseErr := conn.QueryRow(releaseCtx, "SELECT pg_advisory_unlock($1)", lockID).Scan(&released); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("pg_advisory_unlock: %w", releaseErr))
-			return
-		}
-		if !released {
-			err = errors.Join(err, fmt.Errorf("pg_advisory_unlock: lock %d was not held by pinned connection", lockID))
-		}
-	}()
-
-	return true, fn(pass)
+	releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer releaseCancel()
+	return true, errors.Join(fnErr, releaseSessionLock(releaseCtx, conn, lockID))
 }
 
 // SetLockSessionPool makes RunWithAdvisoryLock pin its session in pool instead

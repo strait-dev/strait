@@ -223,6 +223,13 @@ database health check runs on one further connection, outside the budget (`conne
   ([specs/lock-sessions](../../specs/lock-sessions/README.md)). A pass must not take a second
   leader lock: `store.EnterLeaderPass` refuses one asked for on the pass's context with
   `ErrNestedLeaderLock`, and panics in a test binary.
+- A lock session whose network dies silently does not hold its lock for ever. The holder pings the
+  session every 5 s and stops leading, with `ErrLockSessionLost`, when a ping fails or takes 5 s;
+  the session also has `idle_session_timeout` of 20 s, which the pings renew, so the server frees
+  the lock 15 to 20 s after the network died and a standby leads about a second later
+  (`store.LockSessionLiveness`, [specs/leader-failover](../../specs/leader-failover/README.md)).
+  The holder stops before the server frees the lock because the lease is longer than two ping
+  intervals and a ping timeout.
 - Moving a read to the analytics pool (`store.ContextReadingFrom`) keeps its read scope, so row
   level security applies there as it does on the `api` pool.
 - Only the dispatch queue claims. The other queues of the process tell it about a new route
