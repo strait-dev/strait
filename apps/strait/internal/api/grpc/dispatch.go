@@ -11,6 +11,7 @@ import (
 	"math"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
@@ -82,6 +83,9 @@ type resultChannelEntry struct {
 	workerID     string
 	assignmentID string
 	attempt      int
+	// durable is set when the result in ch was stored with its assignment by SendAfterHandoff, so
+	// the dispatcher has nothing left to record. It is a pointer because the entry is copied.
+	durable *atomic.Bool
 }
 
 var ErrResultChannelAlreadyRegistered = errors.New("result channel already registered")
@@ -133,6 +137,7 @@ func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignme
 		workerID:     workerID,
 		assignmentID: assignmentID,
 		attempt:      attempt,
+		durable:      &atomic.Bool{},
 	}
 	key := workerRegistryKey(projectID, workerID)
 	if r.byWorker[key] == nil {
@@ -261,12 +266,23 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 		return false, err
 	}
 
+	entry.durable.Store(true)
 	select {
 	case entry.ch <- result:
 		return true, nil
 	default:
+		entry.durable.Store(false)
 		return false, nil
 	}
+}
+
+// resultIsDurable reports whether the result waiting for the assignment was stored with it by
+// SendAfterHandoff. A result sent any other way still has to be marked by the dispatcher.
+func (r *ResultChannelRegistry) resultIsDurable(runID, assignmentID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.channels[runID]
+	return ok && entry.assignmentID == assignmentID && entry.durable.Load()
 }
 
 func (r *ResultChannelRegistry) lockForRun(runID string) *sync.Mutex {
@@ -450,12 +466,17 @@ func (d *WorkerDispatcher) WorkerDispatch(
 				trace.Result = "result_channel_closed"
 				return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
 			}
-			if marked, err := d.markWorkerTaskResultReceived(ctx, task.ID, run.ID); err != nil {
-				trace.Result = "task_result_mark_failed"
-				return nil, err
-			} else if !marked {
-				trace.Result = "task_assignment_closed"
-				return nil, fmt.Errorf("worker dispatch: task assignment closed before result for run %s", run.ID)
+			// A result the stream handler stored with its assignment is already marked: the
+			// handoff set result_received in the statement that checked the assignment, and
+			// nothing moves a task out of that state before the executor finalizes the run.
+			if !d.resultChannels.resultIsDurable(run.ID, task.ID) {
+				if marked, err := d.markWorkerTaskResultReceived(ctx, task.ID, run.ID); err != nil {
+					trace.Result = "task_result_mark_failed"
+					return nil, err
+				} else if !marked {
+					trace.Result = "task_assignment_closed"
+					return nil, fmt.Errorf("worker dispatch: task assignment closed before result for run %s", run.ID)
+				}
 			}
 			// Return as interface{} so callers in worker package don't need to
 			// import workerv1. The task ID stays attached so the executor marks
