@@ -86,6 +86,10 @@ type ConnectionRegistry struct {
 	// byQueue holds the workers that serve each queue of a project, so a
 	// dispatch looks only at them.
 	byQueue map[projectQueue]map[*ConnectedWorker]struct{}
+	// ready holds, for each queue of a project, the active workers that have a free slot,
+	// grouped by how many are free, so a dispatch takes the least loaded one without reading
+	// every stream of the project.
+	ready   map[projectQueue]*readyWorkers
 	byToken map[uint64]*ConnectedWorker // keyed by registration token
 	// projectStreams counts the registered streams of each project.
 	projectStreams       map[string]int
@@ -111,6 +115,7 @@ func NewConnectionRegistry() *ConnectionRegistry {
 		workers:              make(map[string]*ConnectedWorker),
 		byAPIKey:             make(map[string][]*ConnectedWorker),
 		byQueue:              make(map[projectQueue]map[*ConnectedWorker]struct{}),
+		ready:                make(map[projectQueue]*readyWorkers),
 		byToken:              make(map[uint64]*ConnectedWorker),
 		projectStreams:       make(map[string]int),
 		pendingByProject:     make(map[string]int),
@@ -238,11 +243,13 @@ func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
 		}
 		r.byQueue[pq][w] = struct{}{}
 	}
+	r.addReadyLocked(w)
 }
 
 // removeLocked takes a registration out of the registry and its indexes. Caller
 // holds r.mu.
 func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
+	r.removeReadyLocked(w)
 	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
 	delete(r.byToken, w.regToken)
 	if r.projectStreams[w.ProjectID]--; r.projectStreams[w.ProjectID] <= 0 {
@@ -414,7 +421,7 @@ func (r *ConnectionRegistry) MarkDraining(workerID string) {
 	defer r.mu.Unlock()
 	for _, w := range r.workers {
 		if w.WorkerID == workerID {
-			w.Status = "draining"
+			r.changeLocked(w, func() { w.Status = "draining" })
 		}
 	}
 }
@@ -474,31 +481,108 @@ func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environment
 	if best == nil {
 		return reservedStream{}, false
 	}
-	best.SlotsAvailable--
+	r.changeLocked(best, func() { best.SlotsAvailable-- })
 	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, true
 }
 
 // pickLocked returns the least-loaded active worker for the queue, or nil if
 // none qualify. Caller must hold r.mu (read or write).
 func (r *ConnectionRegistry) pickLocked(projectID, queue, environmentID string) *ConnectedWorker {
-	var best *ConnectedWorker
-	for w := range r.byQueue[projectQueue{projectID: projectID, queue: queue}] {
-		if !canReserveWorkerForQueue(w, projectID, queue, environmentID) {
-			continue
-		}
-		if best == nil || w.SlotsAvailable > best.SlotsAvailable {
-			best = w
-		}
+	index := r.ready[projectQueue{projectID: projectID, queue: queue}]
+	if index == nil {
+		return nil
 	}
-	return best
+	return index.leastLoaded(environmentID)
 }
 
-func canReserveWorkerForQueue(w *ConnectedWorker, projectID, queue, environmentID string) bool {
-	return w.ProjectID == projectID &&
-		w.Status == "active" &&
-		w.SlotsAvailable > 0 &&
-		(w.EnvironmentID == "" || w.EnvironmentID == environmentID) &&
-		workerHasQueue(w, queue)
+// readyWorkers is the workers of one project queue that are active and have a free slot.
+// byFree[n] holds those with n slots free, and top is the highest n that holds any, so a pick
+// starts at the least loaded workers instead of reading all of them. A worker's entry moves
+// whenever its slots or status change; the registry does that under its lock, with changeLocked.
+type readyWorkers struct {
+	byFree []map[*ConnectedWorker]struct{}
+	top    int
+}
+
+// readyFree is the bucket a worker belongs in, or 0 when it takes no dispatch.
+func readyFree(w *ConnectedWorker) int {
+	if w.Status != "active" || w.SlotsAvailable <= 0 {
+		return 0
+	}
+	return int(w.SlotsAvailable)
+}
+
+func (x *readyWorkers) add(w *ConnectedWorker) {
+	free := readyFree(w)
+	if free == 0 {
+		return
+	}
+	for len(x.byFree) <= free {
+		x.byFree = append(x.byFree, nil)
+	}
+	if x.byFree[free] == nil {
+		x.byFree[free] = make(map[*ConnectedWorker]struct{})
+	}
+	x.byFree[free][w] = struct{}{}
+	x.top = max(x.top, free)
+}
+
+func (x *readyWorkers) remove(w *ConnectedWorker) {
+	free := readyFree(w)
+	if free == 0 || free >= len(x.byFree) {
+		return
+	}
+	delete(x.byFree[free], w)
+	for x.top > 0 && len(x.byFree[x.top]) == 0 {
+		x.top--
+	}
+}
+
+func (x *readyWorkers) empty() bool { return x.top == 0 }
+
+// leastLoaded returns a worker with the most free slots that serves the environment, or nil.
+// Workers with equally many free slots come back in no fixed order, which spreads the load.
+func (x *readyWorkers) leastLoaded(environmentID string) *ConnectedWorker {
+	for free := x.top; free > 0; free-- {
+		for w := range x.byFree[free] {
+			if w.EnvironmentID == "" || w.EnvironmentID == environmentID {
+				return w
+			}
+		}
+	}
+	return nil
+}
+
+func (r *ConnectionRegistry) addReadyLocked(w *ConnectedWorker) {
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		if r.ready[pq] == nil {
+			r.ready[pq] = &readyWorkers{}
+		}
+		r.ready[pq].add(w)
+	}
+}
+
+func (r *ConnectionRegistry) removeReadyLocked(w *ConnectedWorker) {
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		index := r.ready[pq]
+		if index == nil {
+			continue
+		}
+		index.remove(w)
+		if index.empty() {
+			delete(r.ready, pq)
+		}
+	}
+}
+
+// changeLocked applies a change to the slots or status of a registered worker and keeps the
+// ready index in step with it. Caller holds r.mu for writing.
+func (r *ConnectionRegistry) changeLocked(w *ConnectedWorker, change func()) {
+	r.removeReadyLocked(w)
+	change()
+	r.addReadyLocked(w)
 }
 
 // IncrementProjectSlots increases a worker's available slots by one (called
@@ -509,7 +593,7 @@ func (r *ConnectionRegistry) IncrementProjectSlots(projectID, workerID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok && w.SlotsAvailable < w.SlotsTotal {
-		w.SlotsAvailable++
+		r.changeLocked(w, func() { w.SlotsAvailable++ })
 	}
 }
 
@@ -521,7 +605,7 @@ func (r *ConnectionRegistry) IncrementSlots(workerID string) {
 	defer r.mu.Unlock()
 	for _, w := range r.workers {
 		if w.WorkerID == workerID && w.SlotsAvailable < w.SlotsTotal {
-			w.SlotsAvailable++
+			r.changeLocked(w, func() { w.SlotsAvailable++ })
 			return
 		}
 	}
@@ -532,7 +616,7 @@ func (r *ConnectionRegistry) DecrementProjectSlots(projectID, workerID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok && w.SlotsAvailable > 0 {
-		w.SlotsAvailable--
+		r.changeLocked(w, func() { w.SlotsAvailable-- })
 	}
 }
 
@@ -543,7 +627,7 @@ func (r *ConnectionRegistry) DecrementSlots(workerID string) {
 	defer r.mu.Unlock()
 	for _, w := range r.workers {
 		if w.WorkerID == workerID && w.SlotsAvailable > 0 {
-			w.SlotsAvailable--
+			r.changeLocked(w, func() { w.SlotsAvailable-- })
 			return
 		}
 	}
@@ -627,9 +711,4 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 		Queues:         out,
 		SlotsAvailable: slotsAvailable,
 	}
-}
-
-// workerHasQueue returns true if the worker is registered for the given queue.
-func workerHasQueue(w *ConnectedWorker, queue string) bool {
-	return slices.Contains(w.Queues, queue)
 }
