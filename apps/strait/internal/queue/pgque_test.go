@@ -3838,7 +3838,7 @@ func TestPgQueClaimBatch(t *testing.T) {
 		require.Equal(t, 2, db.batches)
 	})
 
-	t.Run("RUNS-188 a failed park keeps the claim and returns the blocked runs", func(t *testing.T) {
+	t.Run("RUNS-185 a failed park keeps the claim and returns the blocked runs", func(t *testing.T) {
 		t.Parallel()
 
 		wantErr := errors.New("park failed")
