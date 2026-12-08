@@ -194,7 +194,7 @@ func (r *Relay) session(ctx context.Context) error {
 			r.maintain(ctx)
 			maintained = time.Now()
 		}
-		if err := r.drain(ctx, fence, listener.Keepalive); err != nil {
+		if err := r.drain(ctx, fence, listener.Keepalive, false); err != nil {
 			if errors.Is(err, errFenced) {
 				return err
 			}
@@ -214,7 +214,7 @@ func (r *Relay) Drain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.drain(ctx, fence, nil)
+	return r.drain(ctx, fence, nil, true)
 }
 
 func (r *Relay) takeFence(ctx context.Context) (int64, error) {
@@ -246,13 +246,19 @@ func holdFence(ctx context.Context, tx Store, fence int64) error {
 // drain runs passes for as long as they find events, since more may have
 // committed while one ran. between, when set, runs before each further pass, so
 // a long backlog does not leave the leader's session quiet.
-func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error) error {
+//
+// A pass that read fewer events than a batch, and set none aside, took everything
+// that was due. A leader's session stops there unless untilEmpty is set: whatever
+// committed after that read has sent a notification, which the session reads
+// before it waits, so the pass that would only confirm the end is not made.
+// Relay.Drain has no session to notify it and runs until a pass finds nothing.
+func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error, untilEmpty bool) error {
 	for ctx.Err() == nil {
-		more, err := r.pass(ctx, fence)
+		result, err := r.pass(ctx, fence)
 		if err != nil {
 			return err
 		}
-		if !more {
+		if result.scanned == 0 || (!untilEmpty && !result.more) {
 			return nil
 		}
 		if between != nil {
@@ -277,14 +283,24 @@ type failedDelivery struct {
 	cause error
 }
 
-// pass publishes one batch in one transaction and reports whether it found any
-// event. It publishes or defers at least the first one it reads, so a drain
+// passResult is what one pass found.
+type passResult struct {
+	// scanned is how many events the pass read.
+	scanned int
+	// more is true when events due now may be left: the pass read a whole batch,
+	// or set some aside for the next one.
+	more bool
+}
+
+// pass publishes one batch in one transaction and reports how many events it
+// found. It publishes or defers at least the first one it reads, so a drain
 // ends once nothing is due.
-func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
+func (r *Relay) pass(ctx context.Context, fence int64) (passResult, error) {
 	var (
-		scanned int
-		done    handled
-		forward []domain.AuditEvent
+		scanned  int
+		setAside int
+		done     handled
+		forward  []domain.AuditEvent
 	)
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
 		if err := tx.EnterPlatformScope(ctx); err != nil {
@@ -300,6 +316,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 		scanned = len(batch)
 
 		events, announced := r.admit(batch)
+		setAside = len(batch) - len(events)
 		if events, err = r.plan(ctx, tx, events); err != nil {
 			return err
 		}
@@ -328,7 +345,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 		return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
 	})
 	if err != nil {
-		return false, fmt.Errorf("publish outbox batch: %w", err)
+		return passResult{}, fmt.Errorf("publish outbox batch: %w", err)
 	}
 	if len(done.delivered) > 0 {
 		outboxMetrics().published.Add(ctx, int64(len(done.delivered)))
@@ -347,7 +364,7 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 			}
 		}
 	}
-	return scanned > 0, nil
+	return passResult{scanned: scanned, more: scanned >= r.cfg.BatchSize || setAside > 0}, nil
 }
 
 // write writes the rows of the events. They go in together, under one savepoint
