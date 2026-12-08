@@ -217,6 +217,7 @@ func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 		return &id
 	}
 	exitFunc = func(int) {}
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{
@@ -276,6 +277,7 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 		exitCode.Store(int32(code))
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGo(&wg, "crash-component", func() {
@@ -295,6 +297,7 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 		called.Store(true)
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGo(&wg, "nil-panic", func() {
@@ -308,4 +311,14 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 	// panic(nil) is still caught by recover() in Go 1.21+; in older Go it returns nil.
 	// Either way, exitFunc should be called because the deferred recover fires.
 	// Note: In Go 1.21+ panic(nil) wraps into a *runtime.PanicNilError.
+}
+
+// useOnePanicBudget makes the first panic of a component end the process, so a
+// test of the crash path does not wait out restart backoffs. Not for parallel
+// tests: the policy is package state.
+func useOnePanicBudget(t *testing.T) {
+	t.Helper()
+	orig := componentRestartPolicy
+	componentRestartPolicy.maxPanics = 1
+	t.Cleanup(func() { componentRestartPolicy = orig })
 }
