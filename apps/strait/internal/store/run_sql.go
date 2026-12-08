@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"strait/internal/dbscan"
@@ -362,6 +363,50 @@ type RunInsert struct {
 	Args []any
 }
 
+// buildRunInsertSQL is the text of the statement that creates a run. It differs only by whether
+// the run carries an idempotency key and whether its parent spawned it.
+func buildRunInsertSQL(hasIdempotencyKey, spawnedChild bool) string {
+	where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
+	if hasIdempotencyKey {
+		where += runInsertIdempotencyGuard
+	}
+	if spawnedChild {
+		where += runInsertParentDeadlineGuard
+	}
+	return "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
+		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
+		runInsertEffects() +
+		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at," +
+		" m.queue_name, m.execution_mode FROM moved m"
+}
+
+// runInsertStatements holds the four texts of the run insert, each built on first use. The text
+// is several kilobytes, and building it for every trigger allocated about ten kilobytes and
+// hashed a new string in the statement cache each time.
+var runInsertStatements = [4]func() string{
+	func() string { return buildRunInsertSQL(false, false) },
+	func() string { return buildRunInsertSQL(true, false) },
+	func() string { return buildRunInsertSQL(false, true) },
+	func() string { return buildRunInsertSQL(true, true) },
+}
+
+func init() {
+	for i, build := range runInsertStatements {
+		runInsertStatements[i] = sync.OnceValue(build)
+	}
+}
+
+func runInsertSQL(hasIdempotencyKey, spawnedChild bool) string {
+	index := 0
+	if hasIdempotencyKey {
+		index |= 1
+	}
+	if spawnedChild {
+		index |= 2
+	}
+	return runInsertStatements[index]()
+}
+
 // PrepareRunInsert fills the defaults of run (id, attempt, trigger, mode, queue and state) and
 // returns the statement that creates it. A run with no state is queued, or scheduled when its
 // scheduled time is ahead.
@@ -406,18 +451,7 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 		canaryBucket = new(domain.CanaryBucket(cmp.Or(run.IdempotencyKey, run.ID)))
 	}
 
-	where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
-	if run.IdempotencyKey != "" {
-		where += runInsertIdempotencyGuard
-	}
-	if isSpawnedChild(run) {
-		where += runInsertParentDeadlineGuard
-	}
-	query := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " + runInsertValues +
-		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
-		runInsertEffects() +
-		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at," +
-		" m.queue_name, m.execution_mode FROM moved m"
+	query := runInsertSQL(run.IdempotencyKey != "", isSpawnedChild(run))
 
 	return RunInsert{
 		SQL: query,
