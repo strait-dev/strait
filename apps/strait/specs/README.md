@@ -60,6 +60,7 @@ which function or statement each action stands for.
 | [leader-failover](leader-failover/README.md) | a singleton loop whose lock session dies silently: the holder stops within a bound and a standby takes over within another |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, and the window of the list |
 | [job-chain](job-chain/README.md) | a run that chains to another job: the pending-chain row written with the ending move, a crash before the start, the relay, and one start per key |
+| [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, shutdown and crashes |
 | [common](common/README.md) | not a model: the run state machine that every model of a run takes from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
 
