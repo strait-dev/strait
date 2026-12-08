@@ -142,6 +142,15 @@ type WorkflowCallback interface {
 	ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error
 }
 
+// workflowBatchCallback is a WorkflowCallback that takes the runs a pass ended in
+// one call, so that it can advance them in a fixed number of round trips. ctx
+// holds the claims the pass judged, so anything written to those runs stays
+// fenced on them. It handles every run it is given: a failure is reported, not
+// retried run by run.
+type workflowBatchCallback interface {
+	OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error
+}
+
 // CostGateDefaultActionStore is an optional interface for looking up cost gate default actions.
 type CostGateDefaultActionStore interface {
 	GetCostGateDefaultAction(ctx context.Context, stepRunID string) (string, error)
@@ -361,6 +370,24 @@ func (r *Reaper) notifyWorkflowCallback(ctx context.Context, run *domain.JobRun)
 
 	if err := r.workflowCallback.OnJobRunTerminal(ctx, run); err != nil {
 		r.logger.Error("workflow callback failed", "run_id", run.ID, "error", err)
+	}
+}
+
+// notifyEndedRuns tells the workflow engine about the runs a pass ended: together
+// when it takes them so, and one at a time otherwise.
+func (r *Reaper) notifyEndedRuns(ctx context.Context, runs []*domain.JobRun) {
+	if len(runs) == 0 {
+		return
+	}
+	batched, ok := r.workflowCallback.(workflowBatchCallback)
+	if !ok {
+		for _, run := range runs {
+			r.notifyWorkflowCallback(ctx, run)
+		}
+		return
+	}
+	if err := batched.OnJobRunsTerminal(ctx, runs); err != nil {
+		r.logger.Error("workflow callback failed", "runs", len(runs), "error", err)
 	}
 }
 
@@ -1088,11 +1115,10 @@ func (r *Reaper) reapStale(ctx context.Context) {
 		slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", move.To)
 	}
 
-	for _, run := range ended {
-		// Anything the callback writes to this run stays fenced on the claim
-		// that was judged stale.
-		r.notifyWorkflowCallback(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run)
-	}
+	// Anything the callback writes to these runs stays fenced on the claims that
+	// were judged stale.
+	claims := lo.SliceToMap(ended, func(run *domain.JobRun) (string, int64) { return run.ID, run.ClaimGeneration })
+	r.notifyEndedRuns(store.WithRunClaims(ctx, claims), ended)
 }
 
 // staleRunJobs loads the jobs of runs. A job that no longer exists has no
@@ -1217,6 +1243,7 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 			Fields: map[string]any{"finished_at": now, "error": "run expired"},
 		}
 	}))
+	var expired []*domain.JobRun
 	for i := range results {
 		run := &runs[i]
 		from := run.Status
@@ -1225,10 +1252,11 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 			continue
 		}
 		run.Status = domain.RunStateExpired
-		r.notifyWorkflowCallback(ctx, run)
+		expired = append(expired, run)
 
 		slog.Warn("run marked expired", "run_id", run.ID, "job_id", run.JobID, "from_status", from)
 	}
+	r.notifyEndedRuns(ctx, expired)
 }
 
 // reapOutboxRetention moves consumed enqueue outbox rows to history and drops
