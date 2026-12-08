@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -131,6 +132,48 @@ func purgeOwned(table string) purgeStep {
 	return purgeRows(table, `t.project_id = $1`)
 }
 
+// purgeOrdered is purgeOwned for a table that nodes lease rows of. A claim keeps
+// the lock of a row that changed under it until its statement ends, so a purge
+// that deletes in physical order can hold a higher row while it waits for a
+// lower one the claim holds, and the claim then waits for the purge. This reads
+// the rows without a lock, locks them in key order, and deletes the ones it
+// locked (specs/rowclaim). key names the primary key columns.
+func purgeOrdered(table string, key ...string) purgeStep {
+	return purgeExec(table, purgeOrderedQuery(table, key...))
+}
+
+func purgeOrderedQuery(table string, key ...string) string {
+	column := func(prefix string, sep string) string {
+		cols := make([]string, len(key))
+		for i, k := range key {
+			cols[i] = prefix + k
+		}
+		return strings.Join(cols, sep)
+	}
+	join := func(left, right string) string {
+		conds := make([]string, len(key))
+		for i, k := range key {
+			conds[i] = left + k + ` = ` + right + k
+		}
+		return strings.Join(conds, ` AND `)
+	}
+	return `
+		WITH picked AS MATERIALIZED (
+			SELECT ` + column("t.", ", ") + ` FROM ` + table + ` t WHERE t.project_id = $1 LIMIT $2
+		), locked AS MATERIALIZED (
+			SELECT ` + column("l.", ", ") + `
+			FROM (SELECT ` + column("", ", ") + ` FROM picked ORDER BY ` + column("", ", ") + `) p
+			CROSS JOIN LATERAL (
+				SELECT ` + column("t.", ", ") + ` FROM ` + table + ` t
+				WHERE ` + join("t.", "p.") + ` AND t.project_id = $1
+				FOR UPDATE OF t
+			) l
+		)
+		DELETE FROM ` + table + ` d
+		USING locked
+		WHERE ` + join("d.", "locked.")
+}
+
 // purgePartitioned is purgeOwned for a partitioned table, where a row's place
 // does not identify it. key is the table's primary key.
 func purgePartitioned(table, key string) purgeStep {
@@ -216,11 +259,11 @@ const (
 var purgeSteps = []purgeStep{
 	// Delivery configuration goes first, so nothing is sent for the deletes that
 	// follow.
-	purgeOwned("webhook_deliveries"),
+	purgeOrdered("webhook_deliveries", "id"),
 	purgeOwned("webhook_subscriptions"),
-	purgeOwned("notification_deliveries"),
+	purgeOrdered("notification_deliveries", "id"),
 	purgeOwned("notification_channels"),
-	purgeOwned("log_drain_cursors"),
+	purgeOrdered("log_drain_cursors", "project_id", "drain_id"),
 	purgeOwned("log_drains"),
 	// With its drains gone the relay appends nothing more.
 	purgeOwned("log_drain_feed"),
@@ -295,7 +338,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("usage_daily"),
 	purgeOwned("project_rate_limits"),
 	purgeOwned("idempotency_keys"),
-	purgeOwned("worker_tasks"),
+	purgeOrdered("worker_tasks", "id"),
 	purgeOwned("workers"),
 	purgeOwned("project_settings"),
 

@@ -15,8 +15,9 @@ A claim keeps the lock of a row that changed under it until its statement ends, 
 statement that writes several rows of a claimed table must lock them in key order too, or it can
 wait on a row a claim holds while the claim waits on one it holds. `claimedTableWriters` in
 `internal/store/writer_lock_order_test.go` lists every such writer and fails when a new one is
-added without saying how it orders its locks. A project purge deletes by physical row position
-and is not covered.
+added without saying how it orders its locks. The project purge builds its statements from a table
+name, so `TestProjectPurgeLocksClaimedTablesInKeyOrder` holds its steps for these tables to
+`purgeOrdered`, which locks in key order; the other tables it purges are not leased by claims.
 
 ## Promises
 
