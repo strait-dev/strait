@@ -18,6 +18,7 @@ import (
 	"strait/internal/access"
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -1172,6 +1173,12 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 
 		hooks := &txCompletionHooks{}
 		ctx = context.WithValue(store.ContextWithTx(ctx, tx), ctxTxCompletionHooksKey, hooks)
+		// An enqueue on this transaction keeps the bucket lease it takes, credited
+		// when the transaction commits.
+		ctx = queue.WithTxEnd(ctx, func(afterCommit, afterRollback func()) bool {
+			hooks.add(func(context.Context) { afterCommit() }, func(context.Context) { afterRollback() })
+			return true
+		})
 
 		// Track whether a panic occurred so we can rollback instead of
 		// committing. Without this, a recovered panic could leave the
@@ -1325,15 +1332,19 @@ func registerTxCompletionHooks(ctx context.Context, afterCommit, afterRollback f
 	if !ok || hooks == nil {
 		return false
 	}
-	hooks.mu.Lock()
-	defer hooks.mu.Unlock()
+	hooks.add(afterCommit, afterRollback)
+	return true
+}
+
+func (h *txCompletionHooks) add(afterCommit, afterRollback func(context.Context)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if afterCommit != nil {
-		hooks.afterCommit = append(hooks.afterCommit, afterCommit)
+		h.afterCommit = append(h.afterCommit, afterCommit)
 	}
 	if afterRollback != nil {
-		hooks.afterRollback = append(hooks.afterRollback, afterRollback)
+		h.afterRollback = append(h.afterRollback, afterRollback)
 	}
-	return true
 }
 
 func (h *txCompletionHooks) runCommit(ctx context.Context) {

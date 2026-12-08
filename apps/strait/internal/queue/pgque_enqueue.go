@@ -71,9 +71,12 @@ func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain
 	if err := q.ensureRunRoutesInTx(ctx, tx, []*domain.JobRun{run}); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
-		return q.EnqueueInTx(ctx, savepoint, run)
+	leaseCtx, stored := leasesOnHeldTx(ctx)
+	err := pgx.BeginFunc(leaseCtx, tx, func(savepoint pgx.Tx) error {
+		return q.EnqueueInTx(leaseCtx, savepoint, run)
 	})
+	stored(err == nil)
+	return err
 }
 
 func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
