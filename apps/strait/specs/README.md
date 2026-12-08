@@ -50,6 +50,8 @@ which function or statement each action stands for.
 | [route-setup](route-setup/README.md) | the first setup of a queue route against callers that hold a transaction and a small pool: no pool deadlock |
 | [admission](admission/README.md) | the last free place of a project run quota, wanted by schedule fires and API triggers: one lock order for both |
 | [leader-failover](leader-failover/README.md) | a singleton loop whose lock session dies silently: the holder stops within a bound and a standby takes over within another |
+| [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, and the window of the list |
+| [common](common/README.md) | not a model: the run state machine that every model of a run takes from `internal/domain` |
 
 ## Running
 
@@ -63,6 +65,19 @@ everystate -config specs/runs/RunsBrokenUnfenced.cfg specs/runs/Runs.tla      # 
 
 `everystate` prints the shortest list of steps that breaks a property.
 
+## One run state machine
+
+Every model that moves a run takes its move table from [common/RunFSM.tla](common/README.md) and
+checks each step of its run state with `RunMovesLegal`. Two Go tests keep the table and the models
+honest:
+
+- `go test ./internal/domain/ -run TestSpecs` derives the table from `internal/domain/run_state.go`
+  and fails when `RunFSM.tla` differs, when a spec writes a move table of its own, and when a spec
+  that names a run state does not check its steps against the table.
+- `go test ./internal/docscheck/ -run TestSpecREADMEs` fails when a Go file or Go name in a spec's
+  "What each action stands for" table no longer exists, so a refactor that renames or deletes the
+  function behind an action sends the author back to the model.
+
 ## Configurations
 
 | Name | Meaning | Expected |
@@ -71,6 +86,8 @@ everystate -config specs/runs/RunsBrokenUnfenced.cfg specs/runs/Runs.tla      # 
 | `<Name>Broken*.cfg` | a realistic mutation of the code, to show the check can fail | violation |
 | `<Name>Finding*.cfg` | the code as it is, with a promise it does not keep | violation |
 | `<Name>Fixed*.cfg` | the model with the suggested fixes switched on | passes |
+| `<Name>Live*.cfg` | the code with the loops, timers and wakes fair, checking that something good eventually happens | passes |
+| `<Name>BrokenLive*.cfg` | the same with a loop or a wake that is not fair | violation |
 
 `scripts/check-specs.sh` enforces the last column.
 
@@ -83,3 +100,39 @@ everystate -config specs/runs/RunsBrokenUnfenced.cfg specs/runs/Runs.tla      # 
    update the directory's README.
 4. A violation on a model that matches the code is a bug to report. Do not weaken the property or
    the model to get a pass.
+
+## What the models do not prove
+
+- A pass is the model at its bounds (one run, two or three executors, one fault), not the code.
+  Each directory's README lists what it leaves out.
+- Time is a counter or "fresh or old", never a clock, so no model compares two clocks. The code
+  compares against `now()` in the database; a node whose wall clock jumps changes nothing a model
+  reads, and a clock that jumps forward is the same as every timer firing in turn.
+- A crash is a step only where the code has more than one commit. A crash before a commit changes
+  nothing; a crash after it is the next step. Work that follows a commit in the same process and
+  that no loop repairs is where a crash matters: `depwait` is the one model of it.
+- Liveness is checked only where a README says so (`RunsLive.cfg`, `DepWait*.cfg`, the properties
+  named `...Eventually...` or `EveryRunEnds`), under the fairness the spec states.
+- The workflow run and step state machines, and the failure-reason rule of the run table, are not
+  linked to the Go code.
+
+## Audit of 2026-12-08
+
+Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
+
+| Model | Drift | Change |
+|---|---|---|
+| runs | no start in `waiting` (job dependencies), no snooze, no wake by wake time, no ending without attempts spent, no dead-letter cap, no bulk cancel, no retention | actions, `RunsFull.cfg`, `RunsLive.cfg`, three mutations |
+| retention | the dead-letter replay requeued the run in place; the code creates a new run without the key | `InPlaceReplay` mutation only; the main model has no replay of the first run |
+| claim, gatepark, moves, returnbatch, budgets, spawn-wait, child-resume | a private idea of which run moves are legal | `RunMovesLegal` from `RunFSM` |
+| depwait (new) | nothing modelled the release of runs held on dependencies | three findings, below |
+
+Findings in the code, each with a `Finding` configuration that fails today:
+
+1. `DepWaitFindingCrash.cfg`, `DepWaitFindingTriggerRace.cfg`, `DepWaitFindingListLimit.cfg`: a run
+   held on dependencies can wait for ever. The release is one post-commit call
+   (`tryReleaseDependencyRuns`, `internal/workflow/callback.go`) with a list of 1000, and no loop
+   repairs it. Not fixed here: the file belongs to the workflow step work.
+2. `child-resume`: a child that ends through the executor, the worker plane or the reaper does not
+   resume a parent that awaits it; only the SDK handlers call `tellParent`
+   (`internal/api/sdk_terminal.go`). Known; the worker work is to land it.
