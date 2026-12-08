@@ -333,8 +333,8 @@ func TestAwaitedSpawn(t *testing.T) {
 
 // rowsReadPerChildEndLimit is how many run and event wait rows the end of one
 // child may read: the child, read before and after the move, the move itself,
-// and the child's own wait.
-const rowsReadPerChildEndLimit = 10
+// and the child's own wait, which is read once to find the counter to lock first and once to close.
+const rowsReadPerChildEndLimit = 11
 
 // SDK-088: what the end of a child reads does not grow with the number of
 // children the parent waits for.

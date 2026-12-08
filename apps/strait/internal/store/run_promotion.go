@@ -14,7 +14,7 @@ import (
 
 // ActivateScheduledRuns queues at most limit scheduled runs whose time has come, oldest first.
 func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
-	query := moveRunsSQL(
+	query := quietMoveRunsSQL(
 		`SELECT id FROM runs WHERE state = 'scheduled' AND scheduled_at <= now()
 		 ORDER BY scheduled_at, id LIMIT $1 FOR UPDATE`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now()`,
@@ -30,7 +30,7 @@ func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.J
 // RequeuePausedRuns queues the paused job runs of a workflow run again. Their open attempt
 // continues, so a pause does not spend an attempt.
 func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*domain.JobRun, error) {
-	query := moveRunsSQL(
+	query := quietMoveRunsSQL(
 		workflowRunMembers+` AND r.state = 'paused' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(),
 		 started_at = NULL, finished_at = NULL, next_retry_at = NULL`,
@@ -46,7 +46,7 @@ func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*d
 // WakeSnoozedRuns queues at most limit snoozed runs whose wake time has come. A snoozed run is
 // a waiting run with a retry time; a run waiting for an event or a child has none.
 func WakeSnoozedRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
-	query := moveRunsSQL(
+	query := quietMoveRunsSQL(
 		`SELECT id FROM runs WHERE state = 'waiting' AND next_retry_at <= now()
 		 ORDER BY next_retry_at, id LIMIT $1 FOR UPDATE`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), next_retry_at = NULL`,

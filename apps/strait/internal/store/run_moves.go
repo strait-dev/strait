@@ -176,7 +176,8 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 // attempt or claim the caller saw.
 func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int, within *runTenant) (bool, error) {
 	var args sqlArgs
-	where := []string{"r.id = " + args.add(id), "r.state = " + args.add(from)}
+	idArg := args.add(id)
+	where := []string{"r.id = " + idArg, "r.state = " + args.add(from)}
 	if attempt != nil {
 		where = append(where, "r.attempt = "+args.add(*attempt))
 	}
@@ -192,6 +193,12 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		where = append(where, "r.started_at IS NULL")
 	}
 	var with []string
+	// A move that ends the run takes the counter of the parent that awaits it before the run's
+	// own row, as a spawn does and as a set move that holds the parent does.
+	if endsUnfinishedRun(to) {
+		with = append(with, runChildEndCounters("SELECT "+idArg+"::uuid AS id"))
+		where = append(where, runChildEndCounterGate)
+	}
 	// Locking the open attempt orders this move after a heartbeat in flight, which then no
 	// longer matches the one the caller saw. The run is locked first, as every move locks it.
 	if lastBeat, ok := runSilentSince(ctx, id); ok {
@@ -396,26 +403,44 @@ const pgLockNotAvailable = "55P03"
 // moveRunsSQL builds a statement that moves every run candidates selects. candidates locks the
 // runs in id order and attempt_locks then their open attempts in run id order, before anything
 // writes, so writers that hold several runs cannot deadlock (specs/lockorder). result selects from
-// moved. before holds the CTEs that candidates reads.
+// moved. before holds the CTEs that candidates reads. candidates ends in FOR UPDATE.
+//
+// A run it ends is locked with the parent that awaits it, counters first, before the statement
+// reads the runs it would lock (runChildEndLocks).
 //
 // candidates may select runs that are still queued, so a claim can commit while the statement waits
 // for a run's lock. The statement then moves the run the claim made running, and the slot and the
 // attempt the claim wrote are not in the snapshot it reads them from: runLateClaimEffect frees them.
 func moveRunsSQL(candidates, set, result string, before ...string) string {
-	return buildMoveRunsSQL(candidates, "TRUE", set, result, runLateClaimEffect, before...)
+	return buildMoveRunsSQL(true, candidates, "TRUE", set, result, runLateClaimEffect, before...)
+}
+
+// quietMoveRunsSQL is moveRunsSQL for a move between unfinished states, which ends no child and
+// has no parent to lock.
+func quietMoveRunsSQL(candidates, set, result string, before ...string) string {
+	return buildMoveRunsSQL(false, candidates, "TRUE", set, result, runLateClaimEffect, before...)
 }
 
 // fencedMoveRunsSQL is moveRunsSQL with a condition on candidates c that is judged once the
 // attempts are locked: attempt_locks holds the run id and the latest heartbeat of each. Its callers
 // move runs that are running, which no claim can take.
 func fencedMoveRunsSQL(candidates, fence, set, result string, before ...string) string {
-	return buildMoveRunsSQL(candidates, fence, set, result, "", before...)
+	return buildMoveRunsSQL(true, candidates, fence, set, result, "", before...)
 }
 
-func buildMoveRunsSQL(candidates, fence, set, result, late string, before ...string) string {
+// buildMoveRunsSQL builds the statement. A statement that endsChildren takes the locks of
+// runChildEndLocks before it reads its candidates.
+func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
 	var leading strings.Builder
 	for _, cte := range before {
 		leading.WriteString(cte + ",\n")
+	}
+	if endsChildren {
+		// The gate is the first condition of the candidates' own WHERE, which Postgres evaluates
+		// once, before it reads the rows it would lock, so the counters, the runs and their
+		// parents are held first.
+		leading.WriteString(runChildEndLocks("SELECT p.id FROM (\n\t"+runCandidatesUnlocked(candidates)+"\n\t) p", "FOR UPDATE") + ",\n")
+		candidates = runCandidatesGated(candidates)
 	}
 	// The count makes Postgres take every attempt lock before it writes the first run.
 	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\n" + runAttemptLocks +
@@ -715,7 +740,7 @@ func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRu
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByWorkflowRun")
 	defer span.End()
 
-	query := moveRunsSQL(
+	query := quietMoveRunsSQL(
 		workflowRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'paused', `+runReleaseClaimSet,
 		`SELECT count(*) FROM moved`,
