@@ -34,6 +34,7 @@ kill a process there.
 | `WorkerAfterCompletionBatch` | `worker.after_completion_batch` | that batch committed, no caller answered |
 | `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
 | `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; workflow callbacks not done |
+| `WorkflowAfterEventsReceived` | `workflow.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
 | `WorkflowBeforeStartReady` | `workflow.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
 | `TimersBeforeWaitedRunTimeout` | `timers.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
 | `TimersBeforeCommit` | `timers.before_commit` | in a timer batch's transaction: every timer applied, nothing committed |

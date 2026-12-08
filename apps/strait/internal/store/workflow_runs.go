@@ -396,6 +396,69 @@ func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, 
 	return nil
 }
 
+// WorkflowRunHeld is a workflow run the caller holds the lock of, with the status it read.
+type WorkflowRunHeld struct {
+	ID     string
+	Status domain.WorkflowRunStatus
+}
+
+// CompleteFinishedWorkflowRuns completes the workflow runs of the project that have nothing left to
+// do, in one statement however many there are, and returns their ids. A run is completed when it is
+// still in the status given, no step of it is open and none failed, and it is not the child of
+// another run, so the answer to "did this step end its workflow" needs no read of its own. A run
+// that is not in the result is left as it was: the caller decides it the way it would a single run,
+// with the failure policy of its steps and its parent.
+func (q *Queries) CompleteFinishedWorkflowRuns(ctx context.Context, scope ProjectScope, runs []WorkflowRunHeld, finishedAt time.Time) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteFinishedWorkflowRuns")
+	defer span.End()
+
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+	}
+	ids := make([]string, len(runs))
+	statuses := make([]string, len(runs))
+	for i, run := range runs {
+		if err := domain.ValidateWorkflowTransition(run.Status, domain.WfStatusCompleted); err != nil {
+			return nil, fmt.Errorf("invalid workflow status transition: %w", err)
+		}
+		ids[i], statuses[i] = run.ID, string(run.Status)
+	}
+	rows, err := q.db.Query(ctx, `
+		WITH held AS (
+			SELECT * FROM unnest($1::uuid[], $2::text[]) AS h(id, status)
+		)
+		UPDATE workflow_runs w
+		SET status = 'completed', finished_at = $3
+		FROM held h
+		WHERE w.id = h.id AND w.status = h.status
+		  AND w.project_id = $4 AND `+liveProject("$4")+`
+		  AND w.parent_workflow_run_id IS NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM workflow_step_runs s
+			WHERE s.workflow_run_id = w.id AND s.status NOT IN ('completed', 'skipped', 'canceled'))
+		RETURNING w.id`, ids, statuses, finishedAt, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+	}
+	defer rows.Close()
+	completed := make([]string, 0, len(runs))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan completed workflow run: %w", err)
+		}
+		completed = append(completed, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+	}
+	return completed, nil
+}
+
 // GetWorkflowRunsByParent returns all child workflow runs for a given parent workflow run.
 func (q *Queries) GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunsByParent")

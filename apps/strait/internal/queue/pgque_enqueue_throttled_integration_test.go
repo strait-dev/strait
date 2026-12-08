@@ -62,3 +62,60 @@ func TestEnqueueThrottledBatchInTxUsesOnlyItsTransaction(t *testing.T) {
 		})
 	}
 }
+
+// A batch takes its tokens from the project's bucket together: a bucket that holds fewer than the
+// batch needs refuses the whole batch and keeps its tokens, and one that holds enough gives exactly
+// the batch's size.
+func TestEnqueueThrottledBatchInTxTakesItsTokensTogether(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	projectID := testutil.ID("project-batch-tokens-" + newID())
+	job := mustCreateJob(t, ctx, mustStore(t), projectID)
+	bucket := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens: 1000, DefaultRefillPerSec: 0, LocalLeaseSize: 32,
+	}, true)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool, queue.WithBackpressureController(bucket)),
+		queue.PgQueConfig{ConsumerName: "batch-tokens"})
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
+		VALUES ($1, 5, 5, 0, now(), now())`, projectID)
+	require.NoError(t, err)
+
+	enqueue := func(n int) error {
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		runs := make([]*domain.JobRun, n)
+		for i := range runs {
+			runs[i] = &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID, ExecutionMode: domain.ExecutionModeHTTP}
+		}
+		if err := q.EnqueueThrottledBatchInTx(queue.DeferRouteSetup(ctx), tx, runs); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	state := func() (tokens, runs int) {
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID).Scan(&tokens))
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*)::int FROM runs WHERE project_id = $1`, projectID).Scan(&runs))
+		return tokens, runs
+	}
+
+	t.Run("DUR-321 a batch the bucket cannot hold is refused whole and takes no token", func(t *testing.T) {
+		require.ErrorIs(t, enqueue(6), queue.ErrEnqueueThrottled)
+
+		tokens, runs := state()
+		assert.Equal(t, 5, tokens)
+		assert.Zero(t, runs)
+	})
+
+	t.Run("DUR-321 a batch the bucket holds takes exactly its size", func(t *testing.T) {
+		require.NoError(t, enqueue(5))
+
+		tokens, runs := state()
+		assert.Zero(t, tokens)
+		assert.Equal(t, 5, runs)
+		require.ErrorIs(t, enqueue(2), queue.ErrEnqueueThrottled, "an empty bucket admits nothing")
+	})
+}

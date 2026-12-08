@@ -80,7 +80,7 @@ func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX
 	if err := q.CheckRunRoutes(ctx, tx, runs); err != nil {
 		return err
 	}
-	if err := q.consumeBatchBackpressure(ctx, tx, runs); err != nil {
+	if err := q.consumeBatchBackpressure(ctx, tx, runs, "enqueue accepted batch"); err != nil {
 		return err
 	}
 
@@ -112,7 +112,7 @@ func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX
 
 // consumeBatchBackpressure spends one token per run, one statement per project.
 // Projects are taken in order so that two batches cannot deadlock on them.
-func (q *PgQueQueue) consumeBatchBackpressure(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+func (q *PgQueQueue) consumeBatchBackpressure(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, op string) error {
 	if q.runWriter.backpressure == nil {
 		return nil
 	}
@@ -130,7 +130,7 @@ func (q *PgQueQueue) consumeBatchBackpressure(ctx context.Context, tx store.DBTX
 			if errors.Is(err, ErrEnqueueThrottled) {
 				return err
 			}
-			return fmt.Errorf("enqueue accepted batch: backpressure: %w", err)
+			return fmt.Errorf("%s: backpressure: %w", op, err)
 		}
 	}
 	return nil

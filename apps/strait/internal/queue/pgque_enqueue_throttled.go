@@ -23,16 +23,16 @@ func routeSetupDeferred(ctx context.Context) bool {
 }
 
 // EnqueueThrottledBatchInTx creates runs on the caller's transaction under the
-// same enqueue backpressure as EnqueueInTx, in one round trip for the inserts.
-// It reads and writes only through tx.
+// same enqueue backpressure as EnqueueInTx, in one round trip for the inserts
+// and one per project for the tokens. The tokens of the batch are taken from the
+// bucket together, so a batch the bucket cannot hold is refused whole and
+// admits none of its runs. It reads and writes only through tx.
 func (q *PgQueQueue) EnqueueThrottledBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
 	if len(runs) == 1 {
 		return q.EnqueueInTx(ctx, tx, runs[0])
 	}
-	for _, run := range runs {
-		if err := q.runWriter.consumeBackpressure(ctx, tx, run, "enqueue batch in tx"); err != nil {
-			return err
-		}
+	if err := q.consumeBatchBackpressure(ctx, tx, runs, "enqueue batch in tx"); err != nil {
+		return err
 	}
 	normalizePgQueEnqueueStatuses(runs)
 	_, err := q.enqueueBatchOnTx(ctx, tx, runs)

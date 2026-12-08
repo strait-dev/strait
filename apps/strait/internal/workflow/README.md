@@ -84,6 +84,16 @@ failed for its members: each records its end alone, as it would without a group,
 error. Callers wait for their group and do not honor their own cancellation while they do.
 `WithHandoffGroups` turns it on, and it needs a store with `LockWorkflowStepsByJobRunIDs`.
 
+A step ending is also what an event does to the wait of a step. `StepCallback.ReceiveEvents`
+(`callback_event_batch.go`) resumes the waits of many steps in transitions of at most 500: one
+statement locks the pipeline runs in id order, one marks the waits received and completes their
+steps (`store.ReceiveEventsAndCompleteSteps`), and the transition then counts those steps, starts
+what became ready in one enqueue and, for the runs that have nothing left, completes them with one
+statement per project (`completeFinishedRuns`). The round trips of a transition do not depend on the
+waits in it. A transition commits whole or not at all: a kill or a refused admission leaves its waits
+waiting, and a bucket that holds fewer tokens than the transition needs halves it until it fits, so
+a send admits what the bucket holds and no more.
+
 Timers (`timers.go`): one process holds the leader lock. It takes the due rows in batches, and the
 same transaction deletes them, applies their effects and advances the pipeline runs they settle.
 It then sleeps until the next due time, at most a second, or until the node that committed a
@@ -114,6 +124,9 @@ and snapshot id (`definition.go`).
   the project; every read after it goes through the `Scoped` method with that project, so a row of
   another project is "not found". `store/engine_read_scope_test.go` lists each unscoped read the
   engine, worker, scheduler and gRPC server still call, with a reason, and fails on a new one.
+- `ReceiveEvents` takes the waits it is given and skips a wait that has closed, whose step or
+  pipeline run has finished, or whose step waits for an approval: an event does not pass an
+  approval. Skipped waits are not in the result, and the others are received.
 - A step is started only from `pending` or `waiting` with no `started_at`. A start that finds the
   step started fails the whole transaction.
 - A statement that fails inside a transaction aborts it. Anything that may fail without failing the

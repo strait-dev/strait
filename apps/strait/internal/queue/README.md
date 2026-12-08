@@ -15,6 +15,9 @@ The API, the worker, the scheduler, the workflow engine, and `cmd/strait` call i
 - Enqueue on a transaction that must not wait for the pool: `EnqueueInTx` or
   `EnqueueThrottledBatchInTx` under `DeferRouteSetup`. A route this process has not set up is an
   `UnpreparedRoutesError`: roll back, `PrepareRoutes`, and run the transaction again.
+  `EnqueueThrottledBatchInTx` takes the tokens of a batch from each project's bucket in one
+  statement, so a batch the bucket cannot hold is refused whole with `ErrEnqueueThrottled` and
+  admits none of its runs. A caller that wants what the bucket does hold enqueues smaller batches.
 - Enqueue many accepted runs: `EnqueueAcceptedBatchInTx` does what `EnqueueInTx` does for each
   run (key claim, backpressure, admission, ready event) in round trips that do not grow with
   the runs, and creates all of them or none. It uses no connection but the caller's: a route

@@ -88,6 +88,10 @@ const (
 	// finished steps are counted and before the job runs of the dependents that
 	// became ready are created.
 	WorkflowBeforeStartReady Point = "workflow.before_start_ready"
+	// WorkflowAfterEventsReceived fires inside the transaction that resumes a batch of event
+	// waits, after the waits were marked received and their steps completed and before those
+	// steps are counted and advanced.
+	WorkflowAfterEventsReceived Point = "workflow.after_events_received"
 	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
 	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
@@ -148,6 +152,7 @@ func Names() []Point {
 		WorkerAfterCompletionBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
+		WorkflowAfterEventsReceived,
 		WorkflowBeforeStartReady,
 		TimersBeforeWaitedRunTimeout,
 		TimersBeforeCommit,

@@ -133,7 +133,9 @@ curl -X POST https://api.strait.dev/v1/events/prefix/batch-42:/send \
   -d '{"payload": {"approved": true}}'
 ```
 
-This resolves all waiting triggers with keys starting with `batch-42:`. A job run that is waiting is re-queued with the payload, and a workflow step is completed with it, as its trigger is resolved. A run or step that can no longer move keeps its trigger waiting and is left out of the `resolved` count.
+This resolves all waiting triggers with keys starting with `batch-42:`, up to 1,000 per request. A job run that is waiting is re-queued with the payload, and a workflow step is completed with it, as its trigger is resolved. A run or step that can no longer move keeps its trigger waiting and is left out of the `resolved` count.
+
+The workflow steps are resumed together, in groups of 500, so a request with hundreds of waits costs about as many database round trips as one with a few. Each group is resumed whole or not at all, and the runs it starts count against the project's enqueue rate like any other. When the project's bucket cannot hold a group, Strait resumes as many waits as it can. The ones it could not resume keep waiting and are left out of `resolved`; send the event again once the rate has recovered.
 
 An event does not pass an approval step: the trigger an approval step opens stays waiting until the step is approved through the approve endpoint.
 

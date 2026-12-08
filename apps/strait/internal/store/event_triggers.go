@@ -920,6 +920,132 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 	})
 }
 
+// EventStepWait is the event wait of a workflow step: the trigger that holds it and the step run it
+// holds.
+type EventStepWait struct {
+	TriggerID string
+	StepRunID string
+}
+
+// ReceiveEventsAndCompleteSteps is ReceiveEventAndCompleteStep for many waits at once, in two
+// statements however many there are: one locks the workflow runs of the steps in id order, the other
+// marks every wait that can still be received and completes the step it holds. The lock comes
+// first and the write is a statement of its own, so the write reads what the writers that held the
+// locks committed. Two sends over overlapping runs take the locks in the same order and cannot
+// deadlock.
+//
+// A wait that has closed, whose step or workflow run has finished, or whose step an approval has
+// not let through is left alone: it is not in the result, and the others are received. The result
+// lists the waits it received, in the order of waits. It runs on one transaction, so the caller
+// that also advances the steps commits or rolls back both.
+func (q *Queries) ReceiveEventsAndCompleteSteps(
+	ctx context.Context,
+	scope TenantScope,
+	waits []EventStepWait,
+	payload json.RawMessage,
+	receivedAt time.Time,
+	sentBy string,
+) ([]EventStepWait, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventsAndCompleteSteps")
+	defer span.End()
+
+	if len(waits) == 0 {
+		return nil, nil
+	}
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("receive events: %w", err)
+	}
+	if _, ok := q.db.(TxBeginner); !ok {
+		return nil, fmt.Errorf("receive events and complete steps requires transaction support: %w", ErrTransactionUnsupported)
+	}
+
+	triggerIDs := make([]string, len(waits))
+	stepRunIDs := make([]string, len(waits))
+	for i, wait := range waits {
+		triggerIDs[i], stepRunIDs[i] = wait.TriggerID, wait.StepRunID
+	}
+	finished := make([]string, 0, 6)
+	for _, status := range []domain.WorkflowRunStatus{
+		domain.WfStatusCompleted, domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
+		domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
+	} {
+		finished = append(finished, string(status))
+	}
+
+	var received []string
+	err = q.withTx(ctx, func(txQ *Queries) error {
+		if _, err := txQ.db.Exec(ctx, `
+			SELECT w.id FROM workflow_runs w
+			WHERE w.project_id = $1
+			  AND w.id IN (SELECT s.workflow_run_id FROM workflow_step_runs s WHERE s.id = ANY($2::uuid[]))
+			ORDER BY w.id
+			FOR NO KEY UPDATE OF w`, projectID, stepRunIDs); err != nil {
+			return fmt.Errorf("lock workflow runs: %w", err)
+		}
+
+		rows, err := txQ.db.Query(ctx, `
+			WITH wanted AS (
+				SELECT * FROM unnest($1::text[], $2::uuid[]) AS w(trigger_id, step_run_id)
+			), eligible AS (
+				SELECT w.trigger_id, w.step_run_id
+				FROM wanted w
+				JOIN workflow_step_runs s ON s.id = w.step_run_id
+				JOIN workflow_runs r ON r.id = s.workflow_run_id AND r.project_id = $3
+				WHERE NOT (r.status = ANY($4::text[]))
+				  AND s.status NOT IN ('completed', 'failed', 'skipped', 'canceled')
+				  AND NOT EXISTS (
+					SELECT 1 FROM workflow_step_approvals a
+					WHERE a.workflow_step_run_id = s.id AND a.status <> 'approved')
+			), received AS (
+				UPDATE event_triggers t
+				SET status = 'received', response_payload = $5, received_at = $6, error = NULL, sent_by = $7
+				FROM eligible e
+				WHERE t.id = e.trigger_id AND t.status = 'waiting'
+				  AND t.project_id = $3
+				  AND ($8::text = '' OR t.environment_id = NULLIF($8::text, '')::uuid)
+				  AND `+liveProject("$3")+`
+				RETURNING t.id, e.step_run_id
+			), completed AS (
+				UPDATE workflow_step_runs s
+				SET status = 'completed', output = $5, finished_at = $6
+				FROM received r
+				WHERE s.id = r.step_run_id
+				RETURNING s.id
+			)
+			SELECT id FROM received`,
+			triggerIDs, stepRunIDs, projectID, finished, dbscan.NilIfEmptyRawMessage(payload), receivedAt, sentBy, environmentID)
+		if err != nil {
+			return fmt.Errorf("receive waits and complete steps: %w", err)
+		}
+		defer rows.Close()
+		received = received[:0]
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scan received wait: %w", err)
+			}
+			received = append(received, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	byTrigger := make(map[string]struct{}, len(received))
+	for _, id := range received {
+		byTrigger[id] = struct{}{}
+	}
+	out := make([]EventStepWait, 0, len(received))
+	for _, wait := range waits {
+		if _, ok := byTrigger[wait.TriggerID]; ok {
+			out = append(out, wait)
+		}
+	}
+	return out, nil
+}
+
 // lockRun locks the row of a run for the rest of the transaction and returns its state. Every
 // writer that changes a run and one of its event waits takes this lock before it writes the wait,
 // so they cannot deadlock each other and each reads what the one before it committed. It reports

@@ -92,12 +92,70 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 	if err := s.engine.startJobSteps(ctx, jobs); err != nil {
 		return nil, fmt.Errorf("start ready steps: %w", err)
 	}
+	closing, err = s.completeFinishedRuns(ctx, closing)
+	if err != nil {
+		return nil, err
+	}
 	for _, wc := range closing {
 		if err := s.checkWorkflowCompletion(ctx, wc.run.ID, wc); err != nil {
 			return nil, err
 		}
 	}
 	return skipped, nil
+}
+
+// workflowRunCompleter is a store that completes the finished workflow runs of a project in one
+// statement.
+type workflowRunCompleter interface {
+	CompleteFinishedWorkflowRuns(ctx context.Context, scope storepkg.ProjectScope, runs []storepkg.WorkflowRunHeld, finishedAt time.Time) ([]string, error)
+}
+
+// completeFinishedRuns completes the runs that have nothing left to do, a project at a time, and
+// returns the others for checkWorkflowCompletion: a run whose steps failed, a child run and a run
+// that moved on its own are decided the way a single run is. Closing one run is no cheaper this way,
+// so a single run takes the ordinary path.
+func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCtx) ([]*wfCtx, error) {
+	completer, ok := s.store.(workflowRunCompleter)
+	if !ok || len(closing) < 2 {
+		return closing, nil
+	}
+	var projects []string
+	byProject := make(map[string][]*wfCtx, 1)
+	for _, wc := range closing {
+		if _, seen := byProject[wc.run.ProjectID]; !seen {
+			projects = append(projects, wc.run.ProjectID)
+		}
+		byProject[wc.run.ProjectID] = append(byProject[wc.run.ProjectID], wc)
+	}
+
+	now := time.Now()
+	var rest []*wfCtx
+	for _, projectID := range projects {
+		scope, err := projectScopeOf(projectID)
+		if err != nil {
+			return nil, err
+		}
+		group := byProject[projectID]
+		held := make([]storepkg.WorkflowRunHeld, len(group))
+		for i, wc := range group {
+			held[i] = storepkg.WorkflowRunHeld{ID: wc.run.ID, Status: wc.run.Status}
+		}
+		completed, err := completer.CompleteFinishedWorkflowRuns(ctx, scope, held, now)
+		if err != nil {
+			return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+		}
+		done := lo.Keyify(completed)
+		for _, wc := range group {
+			if _, ok := done[wc.run.ID]; !ok {
+				rest = append(rest, wc)
+				continue
+			}
+			wc.run.Status = domain.WfStatusCompleted
+			wc.run.FinishedAt = &now
+			s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, projectID, -1) })
+		}
+	}
+	return rest, nil
 }
 
 // applyFinished records the steps this transition counted and applies the

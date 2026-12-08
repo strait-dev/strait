@@ -547,42 +547,50 @@ func (s *StepCallback) advanceEndedSteps(ctx context.Context, stepRunIDs []strin
 		return nil
 	}
 	err := s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
-		steps, err := s.store.ListWorkflowStepRunsByIDs(ctx, stepRunIDs)
-		if err != nil {
-			return fmt.Errorf("get ended step runs: %w", err)
-		}
-		runIDs := lo.Uniq(lo.Map(steps, func(sr domain.WorkflowStepRun, _ int) string { return sr.WorkflowRunID }))
-		if len(runIDs) == 0 {
-			return nil
-		}
-		runs, err := s.store.LockWorkflowRuns(ctx, runIDs)
-		if err != nil {
-			return fmt.Errorf("lock workflow runs: %w", err)
-		}
-		contexts := make(map[string]*wfCtx, len(runs))
-		for i := range runs {
-			wc, err := s.wfCtxFor(ctx, &runs[i])
-			if err != nil {
-				return fmt.Errorf("load workflow context: %w", err)
-			}
-			contexts[runs[i].ID] = wc
-		}
-		finished := make([]finishedStep, 0, len(steps))
-		for i := range steps {
-			wc := contexts[steps[i].WorkflowRunID]
-			if wc == nil || !steps[i].Status.IsTerminal() {
-				continue
-			}
-			finished = append(finished, finishedStep{
-				wc: wc, step: steps[i], from: steps[i].Status, counted: s.endedStep(wc, steps[i], false),
-			})
-		}
-		return s.finishSteps(ctx, finished)
+		return s.advanceWrittenSteps(ctx, stepRunIDs, false)
 	})
 	if err != nil {
 		s.scheduleStepRetry(ctx, stepRunIDs, err)
 	}
 	return err
+}
+
+// advanceWrittenSteps advances the workflow runs of steps whose end is written, inside the
+// transition the caller holds. Reading and counting take a fixed number of statements however many
+// steps there are. writtenBefore says that the end was written by something that did not record
+// the step's duration.
+func (s *StepCallback) advanceWrittenSteps(ctx context.Context, stepRunIDs []string, writtenBefore bool) error {
+	steps, err := s.store.ListWorkflowStepRunsByIDs(ctx, stepRunIDs)
+	if err != nil {
+		return fmt.Errorf("get ended step runs: %w", err)
+	}
+	runIDs := lo.Uniq(lo.Map(steps, func(sr domain.WorkflowStepRun, _ int) string { return sr.WorkflowRunID }))
+	if len(runIDs) == 0 {
+		return nil
+	}
+	runs, err := s.store.LockWorkflowRuns(ctx, runIDs)
+	if err != nil {
+		return fmt.Errorf("lock workflow runs: %w", err)
+	}
+	contexts := make(map[string]*wfCtx, len(runs))
+	for i := range runs {
+		wc, err := s.wfCtxFor(ctx, &runs[i])
+		if err != nil {
+			return fmt.Errorf("load workflow context: %w", err)
+		}
+		contexts[runs[i].ID] = wc
+	}
+	finished := make([]finishedStep, 0, len(steps))
+	for i := range steps {
+		wc := contexts[steps[i].WorkflowRunID]
+		if wc == nil || !steps[i].Status.IsTerminal() {
+			continue
+		}
+		finished = append(finished, finishedStep{
+			wc: wc, step: steps[i], from: steps[i].Status, counted: s.endedStep(wc, steps[i], writtenBefore),
+		})
+	}
+	return s.finishSteps(ctx, finished)
 }
 
 func mapRunStatusToStepStatus(run *domain.JobRun) (domain.StepRunStatus, map[string]any) {

@@ -11,7 +11,9 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
+	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/workflow"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -703,10 +705,24 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
 }
 
+// eventBatchReceiver is a workflow callback that resumes many event waits of workflow steps in a
+// number of statements that does not grow with them.
+type eventBatchReceiver interface {
+	ReceiveEvents(
+		ctx context.Context,
+		scope store.TenantScope,
+		waits []store.EventStepWait,
+		payload json.RawMessage,
+		receivedAt time.Time,
+		sentBy string,
+	) ([]store.EventStepWait, error)
+}
+
 // receiveEventTriggers delivers payload to each wait and returns those it received, in order. The
-// wait of a job run or a workflow step is received in the transaction that moves what it holds, as a
-// single send does, so one that cannot move keeps its wait. Waits that hold nothing are marked
-// together.
+// wait of a workflow step is received together with the others of its kind, and its workflow moves
+// on in the same transactions, so a wait whose workflow cannot move keeps waiting. The wait of a job
+// run is received in the transaction that moves its run, as a single send does. Waits that hold
+// nothing are marked together.
 func (s *Server) receiveEventTriggers(
 	ctx context.Context,
 	scope store.TenantScope,
@@ -716,9 +732,40 @@ func (s *Server) receiveEventTriggers(
 	sentBy string,
 ) []domain.EventTrigger {
 	received := make(map[string]bool, len(triggers))
+	batched := make(map[string]bool)
+	var stepWaits []store.EventStepWait
+	if batcher, ok := s.workflowCallback.(eventBatchReceiver); ok {
+		for i := range triggers {
+			trigger := &triggers[i]
+			if trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != "" && trigger.WorkflowRunID != "" {
+				stepWaits = append(stepWaits, store.EventStepWait{TriggerID: trigger.ID, StepRunID: trigger.WorkflowStepRunID})
+			}
+		}
+		var done []store.EventStepWait
+		var err error
+		if len(stepWaits) > 0 {
+			done, err = batcher.ReceiveEvents(ctx, scope, stepWaits, payload, now, sentBy)
+		}
+		switch {
+		case errors.Is(err, workflow.ErrEventBatchUnsupported):
+			stepWaits = nil
+		case err != nil:
+			logBatchReceiveFailure(ctx, err, len(stepWaits)-len(done))
+		}
+		for _, wait := range done {
+			received[wait.TriggerID] = true
+		}
+		for _, wait := range stepWaits {
+			batched[wait.TriggerID] = true
+		}
+	}
+
 	var others []string
 	for i := range triggers {
 		trigger := &triggers[i]
+		if batched[trigger.ID] {
+			continue
+		}
 		var err error
 		switch {
 		case trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != "":
@@ -764,13 +811,27 @@ func (s *Server) receiveEventTriggers(
 		}
 		markEventTriggerReceived(trigger, payload, now)
 		trigger.SentBy = sentBy
-		if err := s.resumeEventSource(ctx, trigger); err != nil {
-			slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, "project_id", trigger.ProjectID, "event_key", trigger.EventKey, "error", err)
+		if !batched[trigger.ID] {
+			if err := s.resumeEventSource(ctx, trigger); err != nil {
+				slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, "project_id", trigger.ProjectID, "event_key", trigger.EventKey, "error", err)
+			}
 		}
 		s.publishTriggerStatusChange(ctx, trigger)
 		resolved = append(resolved, *trigger)
 	}
 	return resolved
+}
+
+// logBatchReceiveFailure says why a send resumed fewer workflow waits than it matched. The waits it
+// did not resume are still waiting, so the sender can send again. A project over its enqueue rate
+// is not an error of the server.
+func logBatchReceiveFailure(ctx context.Context, err error, unresumed int) {
+	if errors.Is(err, queue.ErrEnqueueThrottled) {
+		slog.WarnContext(ctx, "event send resumed part of its waits: project is over its enqueue rate",
+			"unresumed", unresumed, "error", err)
+		return
+	}
+	slog.ErrorContext(ctx, "failed to resume event waits by prefix", "unresumed", unresumed, "error", err)
 }
 
 type purgeEventTriggersRequest struct {
