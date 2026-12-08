@@ -53,8 +53,9 @@ const staleRunClaimMessage = "run token claim is stale: the run has moved on"
 // rather than fall back to attempt=0 and silently bypass the staleness check.
 var errRunTokenStateUnsupported = errors.New("store does not support run token state lookup")
 
-// activeRunMutationStore is the fenced half of the store, which production always has. The
-// assertion below keeps a signature change from dropping the handlers to the unfenced calls.
+// activeRunMutationStore is the fenced half of the store: every SDK call holds the project, the
+// attempt and the claim of the run its token names. APIStore embeds it, so an SDK handler has no
+// unfenced call to fall back to.
 type activeRunMutationStore interface {
 	EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error
 	InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error
@@ -116,16 +117,13 @@ func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
 }
 
 func (s *Server) ensureSDKRunActive(ctx context.Context, runID string) error {
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		if err := guardedStore.EnsureRunActiveForAttempt(ctx, runTokenScope(ctx), runID, runTokenAttemptFromContext(ctx)); err != nil {
-			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-				return sdkErr
-			}
-			return huma.Error500InternalServerError("failed to verify run status")
+	if err := s.store.EnsureRunActiveForAttempt(ctx, runTokenScope(ctx), runID, runTokenAttemptFromContext(ctx)); err != nil {
+		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+			return sdkErr
 		}
-		return nil
+		return huma.Error500InternalServerError("failed to verify run status")
 	}
-	return s.revalidateRun(ctx, runID)
+	return nil
 }
 
 func sdkVersionFromContext(ctx context.Context) string {
@@ -437,12 +435,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 		return nil, newValidationError(err)
 	}
 	event := sdkLogEvent(runID, req)
-	var err error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.InsertEvent(ctx, event)
-	}
+	err := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -477,12 +470,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 		return nil, huma.Error500InternalServerError("failed to marshal progress payload")
 	}
 	event := &domain.RunEvent{RunID: runID, Type: domain.EventProgress, Level: "info", Message: req.Message, Data: data}
-	var eventErr error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		eventErr = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
-	} else {
-		eventErr = s.store.InsertEvent(ctx, event)
-	}
+	eventErr := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if eventErr != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, eventErr); sdkErr != nil {
 			return nil, sdkErr
@@ -532,12 +520,7 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 			return nil, huma.Error400BadRequest("annotation value too long (max 1024 characters)")
 		}
 	}
-	var err error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunMetadataForActiveRun(ctx, runTokenScope(ctx), runID, req.Annotations, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpdateRunMetadata(ctx, runID, req.Annotations)
-	}
+	err := s.store.UpdateRunMetadataForActiveRun(ctx, runTokenScope(ctx), runID, req.Annotations, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -557,12 +540,7 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 type SDKHeartbeatOutput struct{ Body map[string]string }
 
 func (s *Server) handleSDKHeartbeat(ctx context.Context, input *SDKRunIDInput) (*SDKHeartbeatOutput, error) {
-	var err error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateHeartbeatForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpdateHeartbeat(ctx, input.RunID)
-	}
+	err := s.store.UpdateHeartbeatForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -594,15 +572,11 @@ func (s *Server) handleSDKCheckpoint(ctx context.Context, input *SDKCheckpointIn
 		source = "sdk"
 	}
 	checkpoint := &domain.RunCheckpoint{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, Source: source, State: req.State}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err := guardedStore.CreateRunCheckpointForActiveRun(ctx, runTokenScope(ctx), checkpoint, runTokenAttemptFromContext(ctx))
-		if err != nil {
-			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-				return nil, sdkErr
-			}
-			return nil, huma.Error500InternalServerError("failed to create checkpoint")
+	if err := s.store.CreateRunCheckpointForActiveRun(ctx, runTokenScope(ctx), checkpoint, runTokenAttemptFromContext(ctx)); err != nil {
+		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+			return nil, sdkErr
 		}
-		return &SDKCheckpointOutput{Body: checkpoint}, nil
+		return nil, huma.Error500InternalServerError("failed to create checkpoint")
 	}
-	return nil, huma.Error500InternalServerError("active run checkpoint guard unavailable")
+	return &SDKCheckpointOutput{Body: checkpoint}, nil
 }

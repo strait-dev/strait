@@ -308,3 +308,86 @@ func (mock *APIStoreMock) GetWorkflowVersionByVersionIDScoped(ctx context.Contex
 func (mock *APIStoreMock) ListActiveWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]store.ActiveVersion, error) {
 	return mock.ListActiveWorkflowVersions(ctx, workflowID)
 }
+
+// The fenced calls of the SDK on the mock. A test that does not care about the fence sets the
+// plain funcs; the fenced forms answer from them, so a handler is exercised through the one call
+// production makes. A test of the fence itself embeds the mock and overrides the fenced form.
+
+func (mock *APIStoreMock) ListRunStateScoped(ctx context.Context, _ store.ProjectScope, runID string) ([]domain.RunState, error) {
+	return mock.ListRunState(ctx, runID)
+}
+
+// EnsureRunActiveForAttempt answers from the run's token state: a run that is final, or that moved
+// on from the claim the token holds, is a conflict, which the handler turns into the answer the
+// token state gives.
+func (mock *APIStoreMock) EnsureRunActiveForAttempt(ctx context.Context, _ store.ProjectScope, runID string, attempt int) error {
+	current, err := mock.GetRunTokenState(ctx, runID)
+	if err != nil {
+		return err
+	}
+	claim, _ := ctx.Value(ctxRunClaimKey).(int64)
+	if current.State.IsFinal() || (claim > 0 && runClaimSuperseded(current, attempt, claim)) {
+		return store.ErrRunConflict
+	}
+	return nil
+}
+
+func (mock *APIStoreMock) InsertEventForActiveRun(ctx context.Context, _ store.ProjectScope, event *domain.RunEvent, _ int) error {
+	return mock.InsertEvent(ctx, event)
+}
+
+func (mock *APIStoreMock) UpdateRunMetadataForActiveRun(ctx context.Context, _ store.ProjectScope, runID string, annotations map[string]string, _ int) error {
+	return mock.UpdateRunMetadata(ctx, runID, annotations)
+}
+
+func (mock *APIStoreMock) UpdateHeartbeatForActiveRun(ctx context.Context, _ store.ProjectScope, runID string, _ int) error {
+	return mock.UpdateHeartbeat(ctx, runID)
+}
+
+func (mock *APIStoreMock) CreateRunCheckpointForActiveRun(ctx context.Context, _ store.ProjectScope, checkpoint *domain.RunCheckpoint, _ int) error {
+	return mock.CreateRunCheckpoint(ctx, checkpoint)
+}
+
+func (mock *APIStoreMock) UpsertRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, state *domain.RunState, _ int) error {
+	return mock.UpsertRunState(ctx, state)
+}
+
+func (mock *APIStoreMock) GetRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, runID, key string, _ int) (*domain.RunState, error) {
+	return mock.GetRunState(ctx, runID, key)
+}
+
+func (mock *APIStoreMock) ListRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, runID string, _ int) ([]domain.RunState, error) {
+	return mock.ListRunState(ctx, runID)
+}
+
+func (mock *APIStoreMock) DeleteRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, runID, key string, _ int) error {
+	return mock.DeleteRunState(ctx, runID, key)
+}
+
+func (mock *APIStoreMock) UpsertRunOutputForActiveRun(ctx context.Context, _ store.ProjectScope, output *domain.RunOutput, _ int) error {
+	return mock.UpsertRunOutput(ctx, output)
+}
+
+func (mock *APIStoreMock) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, _ store.ProjectScope, _ string, mem *domain.JobMemory, maxPerKey, maxPerJob, _ int) error {
+	return mock.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
+}
+
+func (mock *APIStoreMock) GetJobMemoryForActiveRun(ctx context.Context, _ store.ProjectScope, _, jobID, key string, _ int) (*domain.JobMemory, error) {
+	return mock.GetJobMemory(ctx, jobID, key)
+}
+
+func (mock *APIStoreMock) ListJobMemoryForActiveRun(ctx context.Context, _ store.ProjectScope, _, jobID string, _ int) ([]domain.JobMemory, error) {
+	return mock.ListJobMemory(ctx, jobID)
+}
+
+func (mock *APIStoreMock) DeleteJobMemoryForActiveRun(ctx context.Context, _ store.ProjectScope, _, jobID, key string, _ int) error {
+	return mock.DeleteJobMemory(ctx, jobID, key)
+}
+
+func (mock *APIStoreMock) CreateRunResourceSnapshotForActiveRun(ctx context.Context, _ store.ProjectScope, snapshot *domain.RunResourceSnapshot, _ int) error {
+	return mock.CreateRunResourceSnapshot(ctx, snapshot)
+}
+
+func (mock *APIStoreMock) UpdateRunStatusForActiveRunScoped(ctx context.Context, scope store.ProjectScope, runID string, from, to domain.RunStateName, fields map[string]any, _ int) error {
+	return mock.UpdateRunStatusScoped(ctx, scope, runID, from, to, fields)
+}

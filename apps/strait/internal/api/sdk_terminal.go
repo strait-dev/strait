@@ -62,11 +62,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if len(req.Result) > 0 {
 		fields["result"] = req.Result
 	}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpdateRunStatusScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields)
-	}
+	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		slog.Error("failed to complete run", "run_id", runID, "error", err)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
@@ -119,11 +115,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		"error":          req.Error,
 		"failure_reason": domain.FailureReasonJobError,
 	}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpdateRunStatusScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields)
-	}
+	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		slog.Error("failed to fail run", "run_id", runID, "error", err)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {

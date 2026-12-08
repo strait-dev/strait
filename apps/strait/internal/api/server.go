@@ -63,6 +63,7 @@ type ProjectContextSetter interface {
 
 //go:generate moq -stub -out mock_apistore_test.go -pkg api . APIStore
 type APIStore interface {
+	activeRunMutationStore
 	JobStore
 	RunStore
 	WorkflowStore
@@ -199,11 +200,9 @@ type RunLifecycleStore interface {
 	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
 	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
-	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
 	UnmaskDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
 	PurgeDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
-	UpdateHeartbeat(ctx context.Context, id string) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
 	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
@@ -217,9 +216,7 @@ type RunLifecycleStore interface {
 type RunEventStore interface {
 	CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error
 	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
-	UpsertRunOutput(ctx context.Context, output *domain.RunOutput) error
 	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error)
-	InsertEvent(ctx context.Context, event *domain.RunEvent) error
 	ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 }
@@ -281,15 +278,11 @@ type RunBatchStore interface {
 
 // RunStateStore handles SDK run state documents.
 type RunStateStore interface {
-	UpsertRunState(ctx context.Context, s *domain.RunState) error
-	GetRunState(ctx context.Context, runID, key string) (*domain.RunState, error)
-	ListRunState(ctx context.Context, runID string) ([]domain.RunState, error)
-	DeleteRunState(ctx context.Context, runID, key string) error
+	ListRunStateScoped(ctx context.Context, scope store.ProjectScope, runID string) ([]domain.RunState, error)
 }
 
 // RunResourceStore handles resource snapshots, iterations, and counters.
 type RunResourceStore interface {
-	CreateRunResourceSnapshot(ctx context.Context, snapshot *domain.RunResourceSnapshot) error
 	ListRunResourceSnapshots(ctx context.Context, runID string, from, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error)
 	CountRunIterations(ctx context.Context, runID string) (int, error)
 	CreateRunIteration(ctx context.Context, iter *domain.RunIteration) error
@@ -298,10 +291,6 @@ type RunResourceStore interface {
 // RunMemoryStore handles per-job memory records used by SDK workflows.
 type RunMemoryStore interface {
 	UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) error
-	UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobMemory, maxPerKey, maxPerJob int) error
-	GetJobMemory(ctx context.Context, jobID, key string) (*domain.JobMemory, error)
-	ListJobMemory(ctx context.Context, jobID string) ([]domain.JobMemory, error)
-	DeleteJobMemory(ctx context.Context, jobID, key string) error
 	SumJobMemorySizeBytes(ctx context.Context, jobID string) (int, error)
 }
 

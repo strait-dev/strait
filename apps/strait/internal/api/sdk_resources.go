@@ -43,12 +43,7 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 		message = fmt.Sprintf("memory pressure warning: %.1fMB (%.1f%%)", req.MemoryMB, req.MemoryPercent)
 	}
 	event := &domain.RunEvent{RunID: input.RunID, Type: domain.EventType("resource_sample"), Level: level, Message: message, Data: json.RawMessage(data)}
-	var err error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.InsertEvent(ctx, event)
-	}
+	err := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
