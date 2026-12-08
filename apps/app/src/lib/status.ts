@@ -26,16 +26,12 @@ export const WEBHOOK_STATUS_OPTIONS = ["Active", "Inactive"] as const;
 
 // DLQ error type options
 export const DLQ_ERROR_TYPES = [
-  "timeout",
+  "job_error",
+  "unreachable",
   "crash",
-  "oom",
-  "runtime",
-  "network",
-  "permission",
-  "dependency",
-  "configuration",
-  "rate_limit",
-  "internal",
+  "system_error",
+  "non_retryable",
+  "code_changed",
 ] as const;
 
 // Run status badge configuration (used by StatusBadge component)

@@ -258,7 +258,7 @@ function RunDetailPage() {
         <Alert className="mb-6" variant="destructive">
           <HugeiconsIcon icon={AlertCircleIcon} size={20} />
           <AlertTitle className="text-base">
-            {run.error_class ?? "Run failed"}
+            {run.failure_reason ?? "Run failed"}
           </AlertTitle>
           <AlertDescription className="mt-1 font-mono text-sm">
             {run.error}

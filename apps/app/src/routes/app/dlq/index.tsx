@@ -145,7 +145,7 @@ function DlqPage() {
           run.id,
           run.job_id,
           run.error,
-          run.error_class,
+          run.failure_reason,
           run.status,
           run.triggered_by,
         ]
@@ -158,7 +158,7 @@ function DlqPage() {
     }
     return runs.filter((run) =>
       selectedErrorTypes.some((errorType) =>
-        [run.error, run.error_class]
+        [run.error, run.failure_reason]
           .filter(Boolean)
           .some((value) => value?.toLowerCase().includes(errorType))
       )
