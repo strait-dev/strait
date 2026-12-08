@@ -43,7 +43,7 @@ func newSpawnFixture(t *testing.T, usageLimits string) *spawnFixture {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	q := store.NewWithContextRouting(db.Pool)
+	q := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	deps := ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
 		Store:  q,

@@ -25,12 +25,12 @@ func TestRunTokenStaysInItsEnvironment(t *testing.T) {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  st,
 		Queue:  newTriggerLimitPgQueQueue(t, db),
-		TxPool: db.Pool,
+		TxPool: appRoleScopedPool(t, db),
 	})
 	closeOnCleanup(t, srv)
 

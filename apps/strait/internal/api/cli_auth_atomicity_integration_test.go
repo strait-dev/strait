@@ -139,7 +139,7 @@ func TestCLIDeviceFlow(t *testing.T) {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	st.SetSecretEncryptionKey("test-device-flow-key")
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{
@@ -149,7 +149,7 @@ func TestCLIDeviceFlow(t *testing.T) {
 		},
 		Store:  st,
 		Queue:  newTriggerLimitPgQueQueue(t, db),
-		TxPool: db.Pool,
+		TxPool: appRoleScopedPool(t, db),
 	})
 	closeOnCleanup(t, srv)
 

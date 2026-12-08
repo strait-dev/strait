@@ -23,7 +23,7 @@ func TestIntegration_RunsRateLimitWindowSlides(t *testing.T) {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
 		Store:  st,

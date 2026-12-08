@@ -42,7 +42,7 @@ func TestSuspendedProjectIsRefusedByEveryNode(t *testing.T) {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	projectID := testutil.ID("suspended-everywhere")
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-suspended-everywhere", Name: "p"}))
 	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
@@ -57,7 +57,7 @@ func TestSuspendedProjectIsRefusedByEveryNode(t *testing.T) {
 			Config:        &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 			Store:         st,
 			Queue:         newTriggerLimitPgQueQueue(t, db),
-			TxPool:        db.Pool,
+			TxPool:        appRoleScopedPool(t, db),
 			CacheRegistry: registry,
 			CacheBus:      straitcache.NewBus(wire, straitcache.BusConfig{Origin: registry.Origin()}),
 		})

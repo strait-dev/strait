@@ -36,7 +36,7 @@ func TestIntegration_MemberLimit_SerializesAssignments(t *testing.T) {
 	svc, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: db.Pool, Limits: limits})
 	require.NoError(t, err)
 
-	q := store.NewWithContextRouting(db.Pool)
+	q := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	srv := NewServer(ServerDeps{
 		Config:        &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
 		Store:         q,

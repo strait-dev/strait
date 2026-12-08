@@ -14,7 +14,10 @@ import (
 
 func TestReindexIndexConcurrently(t *testing.T) {
 	ctx := context.Background()
-	q := mustStore(t)
+	// REINDEX CONCURRENTLY cannot run in a transaction block, and the application
+	// role's scoped pool wraps a statement in one. TestGrantedAppRole runs the
+	// same rebuild as the application role on the pool the binary uses.
+	q := superuserStore(t)
 	mustClean(t, ctx)
 	require.NoError(t, q.ReindexIndexConcurrently(ctx, "projects_pkey"))
 
