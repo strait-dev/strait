@@ -55,6 +55,24 @@ func (e *Executor) Run(ctx context.Context) {
 	}
 	inDegradedMode := false
 
+	// A wake means a commit left work, not that a poll can find it: the queue closes a batch of
+	// ready events only every tick, and every poll costs the database the same fixed statements
+	// whether it claims one run or a hundred. Polls caused by wakes are therefore kept at least
+	// wakePollGap apart, and the wakes between them become one poll at the end of the gap. The
+	// first wake after a quiet spell polls at once.
+	var lastPoll time.Time
+	var wakeDue <-chan time.Time
+	var wakeTimer *time.Timer
+	defer func() {
+		if wakeTimer != nil {
+			wakeTimer.Stop()
+		}
+	}()
+	poll := func(trigger string) {
+		lastPoll = time.Now()
+		e.doPoll(ctx, trigger)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -76,9 +94,19 @@ func (e *Executor) Run(ctx context.Context) {
 				}
 				e.logger.Info("executor restored normal poll interval after wake reconnect")
 			}
-			e.doPoll(ctx, executorPollTriggerExternal)
+			if wait := e.wakePollGap - time.Since(lastPoll); wait > 0 {
+				if wakeDue == nil {
+					wakeTimer = time.NewTimer(wait)
+					wakeDue = wakeTimer.C
+				}
+				continue
+			}
+			poll(executorPollTriggerExternal)
+		case <-wakeDue:
+			wakeDue = nil
+			poll(executorPollTriggerExternal)
 		case <-e.drain.wakeChan():
-			e.doPoll(ctx, executorPollTriggerDrain)
+			poll(executorPollTriggerDrain)
 		case <-degradedCh:
 			ticker.Reset(e.degradedPollInterval)
 			inDegradedMode = true
@@ -86,9 +114,9 @@ func (e *Executor) Run(ctx context.Context) {
 			e.logger.Warn("executor entering degraded mode: fast polling engaged",
 				"degraded_poll_interval", e.degradedPollInterval,
 			)
-			e.doPoll(ctx, executorPollTriggerDegraded)
+			poll(executorPollTriggerDegraded)
 		case <-ticker.C:
-			e.doPoll(ctx, executorPollTriggerTicker)
+			poll(executorPollTriggerTicker)
 		}
 	}
 }

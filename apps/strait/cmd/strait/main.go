@@ -290,6 +290,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 	paths, err := newDataPaths(pools, queue.PgQueConfig{
+		TickInterval:        cfg.QueuePgQueTickInterval,
 		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
 		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
 		Lease:               cfg.StaleThreshold,
