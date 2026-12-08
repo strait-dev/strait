@@ -1764,16 +1764,24 @@ func reconcileFailureReason(t *workerv1.InFlightTask) domain.FailureReason {
 	return domain.FailureReasonJobError
 }
 
-// reconcileMarkFailed ends a run with no attempt left as dead_letter.
+// reconcileMarkFailed ends a run with no attempt left as dead_letter. Under drop_oldest the move
+// trims the queue in its own transaction, so the cap is not asked first.
 func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask, run *domain.JobRun) {
 	reason := reconcileFailureReason(t)
 	fields := map[string]any{"finished_at": time.Now(), "failure_reason": reason}
-	target, runError := s.deadLetterCap.Target(ctx,
-		deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: t.RunId}, t.ErrorMessage)
-	if runError != "" {
-		fields["error"] = runError
+	target := domain.RunStateDeadLetter
+	trim := s.deadLetterCap.TrimOnEntry()
+	if trim == (domain.DLQLimits{}) {
+		var runError string
+		target, runError = s.deadLetterCap.Target(ctx,
+			deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: t.RunId}, t.ErrorMessage)
+		if runError != "" {
+			fields["error"] = runError
+		}
+	} else if t.ErrorMessage != "" {
+		fields["error"] = t.ErrorMessage
 	}
-	if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt)); err != nil {
+	if err := s.queries.UpdateRunStatusForActiveRunTrimmed(ctx, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt), trim); err != nil {
 		slog.Warn("grpc reconcile: mark failed",
 			"run_id", t.RunId,
 			"error", err,
