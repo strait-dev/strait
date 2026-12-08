@@ -16,7 +16,7 @@ CONSTANTS
   MaxSlice,        \* the most one refill grants
   MaxLeases,       \* lease rows ever created
   MaxCrashes,      \* node crashes
-  StripeMustExist, \* a spend whose lease row is gone takes the exact path
+  ShardMustExist, \* a spend whose lease row is gone takes the exact path
   WaitInflight,    \* taking a lease back waits for transactions writing it
   Revoke,          \* the exact path takes leases back before it refuses
   RefillLocks,     \* a refill takes the limit's advisory lock
@@ -24,7 +24,7 @@ CONSTANTS
 
 VARIABLES
   daily,        \* usage_daily
-  leases,       \* usage_leases and their stripes: live, granted, consumed
+  leases,       \* usage_leases and their shards: live, granted, consumed
   created,      \* lease rows created so far
   mem,          \* per node: the lease it spends from and what is left of it
   unflushed,    \* spends a node holds only in memory (the mutation)
@@ -108,7 +108,7 @@ Write(t) ==
          ELSE IF leases[i].live
                 THEN /\ tx' = [tx EXCEPT ![t].pc = "written"]
                      /\ UNCHANGED mem
-                ELSE IF StripeMustExist
+                ELSE IF ShardMustExist
                        THEN /\ tx' = [tx EXCEPT ![t].pc = "exact", ![t].id = 0]
                             /\ mem' = [mem EXCEPT ![n] =
                                          IF @.id = i THEN Empty ELSE @]

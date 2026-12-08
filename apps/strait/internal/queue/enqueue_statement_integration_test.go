@@ -66,7 +66,7 @@ func runUsage(t *testing.T, ctx context.Context, projectID string) int64 {
 	var n int64
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `
 		SELECT (SELECT COALESCE(SUM(amount), 0) FROM usage_daily WHERE project_id = $1 AND meter = 'runs')
-		     + (SELECT COALESCE(SUM(s.consumed), 0) FROM usage_lease_stripes s
+		     + (SELECT COALESCE(SUM(s.consumed), 0) FROM usage_lease_shards s
 		        JOIN usage_leases l ON l.id = s.lease_id WHERE l.project_id = $1 AND l.meter = 'runs')`, projectID).Scan(&n))
 	return n
 }
