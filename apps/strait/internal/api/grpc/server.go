@@ -53,6 +53,7 @@ type Server struct {
 	deadLetterCap   *deadletter.Cap
 	liveness        *workerLiveness
 	logs            *logPublisher
+	audit           *auditGroup
 	gs              *grpc.Server
 	version         string
 	// background replaces the database sync and sweep loops that Serve runs;
@@ -170,6 +171,8 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 	svc.liveness = s.liveness
 	s.logs = newLogPublisher(s.pub, logPublishQueue)
 	svc.logs = s.logs
+	s.audit = newAuditGroup(s.queries)
+	svc.audit = s.audit
 	gs, err := s.buildServer(svc)
 	if err != nil {
 		return nil, err
@@ -312,13 +315,14 @@ func (s *Server) Serve(ctx context.Context) error {
 	slog.Info("grpc server listening", "addr", addr)
 
 	// Streams stay open while the server stops gracefully, so the stream work
-	// (liveness flush and log publishing) runs on a context detached from ctx and
+	// (liveness flush, log publishing and the group commit of audit events) runs on a context detached from ctx and
 	// stops only after everything below has ended (it is deferred first, so it
 	// runs last); until then leases are renewed and log lines published.
 	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
 	var streamWG conc.WaitGroup
 	streamWG.Go(func() { s.liveness.run(streamCtx) })
 	streamWG.Go(func() { s.logs.run(streamCtx) })
+	streamWG.Go(func() { s.audit.run(streamCtx) })
 	defer func() {
 		stopStreamWork()
 		streamWG.Wait()
