@@ -203,6 +203,19 @@ func (q *Queries) GetAuditEvent(ctx context.Context, projectID, id string) (*dom
 	return &ev, nil
 }
 
+// GetAuditEventScoped returns one entry of the project's chain by id. An id from another project is
+// not found, with the error of an id that has no row.
+func (q *Queries) GetAuditEventScoped(ctx context.Context, scope ProjectScope, id string) (*domain.AuditEvent, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAuditEventScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get audit event: %w", err)
+	}
+	return q.GetAuditEvent(ctx, projectID, id)
+}
+
 // AuditStreamFilter selects the entries StreamAuditEvents reads.
 type AuditStreamFilter struct {
 	ActorID      string

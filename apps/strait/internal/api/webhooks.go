@@ -140,7 +140,11 @@ type ReplayWebhookDeliveryOutput struct {
 }
 
 func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayWebhookDeliveryInput) (*ReplayWebhookDeliveryOutput, error) {
-	original, err := s.store.GetWebhookDelivery(ctx, projectIDFromContext(ctx), input.ID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	original, err := s.store.GetWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {
 		return nil, huma.Error404NotFound("webhook delivery not found")
 	}

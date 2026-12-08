@@ -243,8 +243,8 @@ type WebhookDeliveryStore interface {
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error)
-	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
-	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
+	ListWebhookDeliveriesScoped(ctx context.Context, scope ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
+	GetWebhookDeliveryScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error)
 	RetryWebhookDelivery(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error)
 	ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain.WebhookDelivery, error)

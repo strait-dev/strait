@@ -1162,7 +1162,7 @@ func TestTenantIsolation_GetWebhookDelivery_CrossProject(t *testing.T) {
 	}{
 		{"own project delivery", "del-b", projectB, http.StatusOK},
 		{"cross project delivery", "del-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "del-a", "", http.StatusOK},
+		{"no project context (internal) is refused", "del-a", "", http.StatusBadRequest},
 		{"non-existent delivery", "del-nope", projectB, http.StatusNotFound},
 	}
 	for _, tt := range tests {
@@ -1205,7 +1205,7 @@ func TestTenantIsolation_RetryWebhookDelivery_CrossProject(t *testing.T) {
 	}{
 		{"own project delivery", "del-b", projectB, http.StatusOK},
 		{"cross project delivery", "del-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "del-a", "", http.StatusOK},
+		{"no project context (internal) is refused", "del-a", "", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2563,7 +2563,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 	require.Error(t, q.CreateWebhookDelivery(ctx,
 		dupID))
 
-	got, err := q.GetWebhookDelivery(ctx, job.ProjectID, delivery1.ID)
+	got, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), delivery1.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		delivery1.
@@ -2576,7 +2576,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 			Status !=
 			"pending")
 
-	_, err = q.GetWebhookDelivery(ctx, job.ProjectID, newID())
+	_, err = q.GetWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), newID())
 	require.Error(t, err)
 
 	deliveredAt := time.Now().UTC()
@@ -2592,7 +2592,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 		UpdatedAt.
 		IsZero())
 
-	got, err = q.GetWebhookDelivery(ctx, job.ProjectID, delivery1.ID)
+	got, err = q.GetWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), delivery1.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		"delivered" ||
@@ -2613,7 +2613,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 		missingDelivery,
 	))
 
-	all, err := q.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
+	all, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	require.False(t, all[0].
@@ -2623,14 +2623,14 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 			ID != delivery1.ID,
 	)
 
-	delivered, err := q.ListWebhookDeliveries(ctx, job.ProjectID, "delivered", 10, nil)
+	delivered, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "delivered", 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(delivered) !=
 		1 || delivered[0].
 		ID != delivery1.ID,
 	)
 
-	none, err := q.ListWebhookDeliveries(ctx, job.ProjectID, "pending", 0, nil)
+	none, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "pending", 0, nil)
 	require.NoError(t, err)
 	require.Len(t, none, 0)
 
@@ -9155,7 +9155,7 @@ func TestClaimDueWebhookDeliveries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{due.ID}, written)
 
-	got, err := q.GetWebhookDelivery(ctx, projectID, due.ID)
+	got, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), due.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
@@ -9220,22 +9220,22 @@ func TestDeleteOldWebhookDeliveries(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, deleted)
 
-	if _, err := q.GetWebhookDelivery(ctx, projectID, deliveredOld.ID); err == nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deliveredOld.ID); err == nil {
 		require.Fail(t,
 
 			"GetWebhookDelivery(deliveredOld) error = nil, want error")
 	}
-	if _, err := q.GetWebhookDelivery(ctx, projectID, deadOld.ID); err == nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deadOld.ID); err == nil {
 		require.Fail(t,
 
 			"GetWebhookDelivery(deadOld) error = nil, want error")
 	}
-	if _, err := q.GetWebhookDelivery(ctx, projectID, deliveredRecent.ID); err != nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deliveredRecent.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"GetWebhookDelivery(deliveredRecent) error = %v", err)
 	}
-	if _, err := q.GetWebhookDelivery(ctx, projectID, pendingOld.ID); err != nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), pendingOld.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"GetWebhookDelivery(pendingOld) error = %v", err)

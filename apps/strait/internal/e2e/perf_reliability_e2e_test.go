@@ -76,7 +76,7 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 		}
 	}
 
-	deliveries, err := testStore.ListWebhookDeliveries(context.Background(), projectID, domain.WebhookStatusDelivered, 10, nil)
+	deliveries, err := testStore.ListWebhookDeliveriesScoped(context.Background(), testutil.AccessProjectScope(projectID), domain.WebhookStatusDelivered, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries,
 

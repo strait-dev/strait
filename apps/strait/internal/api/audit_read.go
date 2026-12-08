@@ -32,8 +32,12 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 	if err := requireProjectWideAuditAccess(ctx); err != nil {
 		return nil, err
 	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 
-	ev, err := s.store.GetAuditEvent(ctx, projectID, input.ID)
+	ev, err := s.store.GetAuditEventScoped(ctx, scope, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrAuditEventNotFound) {
 			return nil, huma.Error404NotFound("audit event not found")
