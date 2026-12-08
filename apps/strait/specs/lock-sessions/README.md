@@ -11,16 +11,21 @@ waits for a background connection, and never the other way round, so no cycle ca
 the two sizes are. The main configuration checks that with a single background connection.
 `LockSessionsBroken.cfg` takes the lock sessions out of the background pool and deadlocks.
 
+A pass that asked for a second leader lock would hold one session while it waited for another.
+`LockSessionsBrokenNested.cfg` allows that and deadlocks with the separate pool in place, which
+is why `RunWithAdvisoryLock` refuses it.
+
 ## What each action stands for
 
 | Action | Code |
 |---|---|
 | `TakeSession` | `RunWithAdvisoryLock` acquires from the pool set by `Queries.SetLockSessionPool` |
 | `TakeWork` | a statement of the pass acquires from the background pool |
-| `Finish` | the pass returns; the statement's connection and the lock session are released |
+| `Finish` | the pass returns; the statement's connection and the lock sessions are released |
+| `AskSecond`, `TakeSecond` | `RunWithAdvisoryLock` called with a pass's context; `store.EnterLeaderPass` refuses it, so `Nesting` is `FALSE` in the code |
 
 ## Assumptions
 
-- No pass takes a second leader lock while it holds one. A nested lock would take a second lock
-  session and could deadlock a full lock pool.
+- A pass passes its context down. The guard sees a nested lock through the context only, so a
+  pass that starts work on a fresh context is not seen.
 - Nothing holds a background connection while it waits for a lock session.

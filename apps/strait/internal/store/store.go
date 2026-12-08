@@ -717,6 +717,12 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 	if fn == nil {
 		return false, fmt.Errorf("run with advisory lock: fn is nil")
 	}
+	// Before anything is acquired, so a refused pass waits for nothing.
+	pass, end, err := EnterLeaderPass(ctx, lockID)
+	if err != nil {
+		return false, err
+	}
+	defer end()
 
 	acquirer := q.lockSessions
 	if acquirer == nil {
@@ -754,7 +760,7 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 		}
 	}()
 
-	return true, fn(ctx)
+	return true, fn(pass)
 }
 
 // SetLockSessionPool makes RunWithAdvisoryLock pin its session in pool instead
