@@ -34,20 +34,8 @@ npx everystate -config specs/lockorder/LockOrderBrokenBeat.cfg specs/lockorder/L
 | `SilenceLocksRunFirst` | the reaper holds an attempt and waits for its run, which a completion holds | `LockOrderBrokenSilence.cfg` |
 | `BeatOrdered` | the heartbeat batch takes attempts in plan order | `LockOrderBrokenBeat.cfg` |
 
-`BeatOrdered` is a promise the heartbeat statement has to keep. It must lock its attempts
-`ORDER BY a.run_id` before it updates them:
-
-```sql
-WITH beating AS MATERIALIZED (
-	SELECT a.id FROM unnest($1::uuid[], $2::bigint[]) AS held(run_id, generation)
-	JOIN runs r ON r.id = held.run_id
-	JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
-	WHERE a.outcome IS NULL AND (held.generation = 0 OR a.claim_generation = held.generation)
-	ORDER BY a.run_id
-	FOR NO KEY UPDATE OF a
-)
-UPDATE run_attempts a SET heartbeat_at = now() FROM beating b WHERE a.id = b.id
-```
+The heartbeat statement (`runHeartbeatSQL`) keeps `BeatOrdered` by locking its attempts
+`ORDER BY a.run_id` in a materialized step and updating what that step returns.
 
 ## Left out
 

@@ -93,8 +93,9 @@ A statement fails as a whole, so when one does, its runs are written one at a ti
 
 A statement that holds several runs locks `runs` rows in id order, then their open
 `run_attempts` rows in run id order, and only then writes. A move fenced on a silent heartbeat
-takes its rows in the same order. Anything else that locks several of these rows follows it, or
-the two can deadlock (`specs/lockorder`).
+takes its rows in the same order, and the heartbeat batch locks its attempts in run id order
+before it updates them. Anything else that locks several of these rows follows the order, or the
+two can deadlock (`specs/lockorder`).
 
 A run starts only in a live project. The statement that creates a run, and the transaction that
 replays a dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project

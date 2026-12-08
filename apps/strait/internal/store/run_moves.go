@@ -699,13 +699,19 @@ SELECT count(*) FROM moved`
 
 // A heartbeat writes heartbeat_at and nothing else. The lease is measured from it and no index
 // covers it, so the update can be HOT and no other table is written. $2 holds, for each run of
-// $1, the claim the caller has on it, or 0.
+// $1, the claim the caller has on it, or 0. The attempts are locked in run id order, the order
+// every writer of several takes them in (specs/lockorder).
 const runHeartbeatSQL = `
-UPDATE run_attempts a SET heartbeat_at = now()
-FROM unnest($1::uuid[], $2::bigint[]) AS held(run_id, generation), runs r
-WHERE r.id = held.run_id AND a.run_id = r.id AND a.attempt_number = r.attempt
-  AND a.outcome IS NULL
-  AND (held.generation = 0 OR a.claim_generation = held.generation)`
+WITH beating AS MATERIALIZED (
+	SELECT a.id
+	FROM unnest($1::uuid[], $2::bigint[]) AS held(run_id, generation)
+	JOIN runs r ON r.id = held.run_id
+	JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+	WHERE a.outcome IS NULL AND (held.generation = 0 OR a.claim_generation = held.generation)
+	ORDER BY a.run_id
+	FOR NO KEY UPDATE OF a
+)
+UPDATE run_attempts a SET heartbeat_at = now() FROM beating b WHERE a.id = b.id`
 
 // beatRuns heartbeats the open attempts of ids and returns how many it found.
 func (q *Queries) beatRuns(ctx context.Context, ids []string, claims []int64) (int64, error) {
