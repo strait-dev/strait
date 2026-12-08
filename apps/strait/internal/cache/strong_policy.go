@@ -42,7 +42,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 	{
 		Namespace:     "permission",
 		CacheKey:      "project_id + user_id",
-		VersionSource: "cache_namespace_versions(permission, project_id/user_id)",
+		VersionSource: "max(project_member_roles.cache_version, project_roles.cache_version) for a fill; the time of the change for a revocation",
 		MutationPaths: []string{
 			"role create/update/delete",
 			"member assign/remove",

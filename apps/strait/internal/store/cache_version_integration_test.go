@@ -13,6 +13,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -228,6 +229,64 @@ func TestCacheNamespaceVersion_BumpEnsureAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, version)
 
+}
+
+// The permission cache keys an entry by project and user joined with a NUL
+// byte. Postgres refuses NUL in text, so the namespace table needs a stored
+// form of the key that it accepts and that two different keys never share.
+func TestCacheNamespaceVersion_KeyWithNULByte(t *testing.T) {
+	ctx := t.Context()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	t.Run("CACHE-NS-1 the permission key bumps and reads back", func(t *testing.T) {
+		key := "project-1\x00user-1"
+
+		version, err := q.EnsureCacheNamespaceVersion(ctx, "permission", key)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, version)
+
+		version, err = q.BumpCacheNamespaceVersion(ctx, "permission", key)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, version)
+
+		version, err = q.GetCacheNamespaceVersion(ctx, "permission", key)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, version)
+	})
+
+	t.Run("CACHE-NS-2 keys that differ only around the NUL byte stay apart", func(t *testing.T) {
+		keys := []string{"a\x00b", "a\\0b", "a:b", "a\x1fb", "a\\x00b", "a\x00\x00b"}
+		for i, key := range keys {
+			for n := 0; n <= i; n++ {
+				_, err := q.BumpCacheNamespaceVersion(ctx, "permission", key)
+				require.NoError(t, err)
+			}
+		}
+		for i, key := range keys {
+			version, err := q.GetCacheNamespaceVersion(ctx, "permission", key)
+			require.NoError(t, err)
+			assert.EqualValues(t, i+1, version, "key %q", key)
+		}
+	})
+
+	t.Run("CACHE-NS-3 a bump rolled back with its transaction leaves the version", func(t *testing.T) {
+		key := "project-2\x00user-2"
+		_, err := q.BumpCacheNamespaceVersion(ctx, "permission", key)
+		require.NoError(t, err)
+
+		errRollback := q.WithTxQueries(ctx, func(tx *store.Queries) error {
+			if _, err := tx.BumpCacheNamespaceVersion(ctx, "permission", key); err != nil {
+				return err
+			}
+			return fmt.Errorf("force rollback")
+		})
+		require.Error(t, errRollback)
+
+		version, err := q.GetCacheNamespaceVersion(ctx, "permission", key)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, version)
+	})
 }
 
 func TestCacheVersion_JobDependencyRoundTripAndBump(t *testing.T) {
