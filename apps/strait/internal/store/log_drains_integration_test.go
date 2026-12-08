@@ -33,7 +33,7 @@ func TestCreateLogDrain(t *testing.T) {
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drain))
 
-	got, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	got, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, drain.
 		ID,
@@ -87,7 +87,7 @@ func TestGetLogDrain_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	_, err := st.GetLogDrain(ctx, newID(), testutil.ID("project-nonexistent"))
+	_, err := st.GetLogDrainScoped(ctx, scopedProject(testutil.ID("project-nonexistent")), newID())
 	require.True(t, errors.Is(err, store.
 		ErrLogDrainNotFound,
 	))
@@ -117,7 +117,7 @@ func TestListLogDrains(t *testing.T) {
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, d2))
 
-	drains, err := st.ListLogDrains(ctx, projectID)
+	drains, err := st.ListLogDrainsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Len(t, drains,
 		2,
@@ -154,7 +154,7 @@ func TestListLogDrains_CrossProject(t *testing.T) {
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drainB))
 
-	drains, err := st.ListLogDrains(ctx, testutil.ID("project-a"))
+	drains, err := st.ListLogDrainsScoped(ctx, scopedProject(testutil.ID("project-a")))
 	require.NoError(t, err)
 	require.Len(t, drains,
 		1,
@@ -176,7 +176,7 @@ func TestUpdateLogDrain(t *testing.T) {
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drain))
 
-	original, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	original, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.NoError(t, err)
 
 	time.Sleep(time.Millisecond)
@@ -188,7 +188,7 @@ func TestUpdateLogDrain(t *testing.T) {
 		patch,
 	))
 
-	got, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	got, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, "updated-drain",
 
@@ -217,7 +217,7 @@ func TestDeleteLogDrain(t *testing.T) {
 		ProjectID,
 	))
 
-	_, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	_, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.True(t, errors.Is(err, store.
 		ErrLogDrainNotFound,
 	))

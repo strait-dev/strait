@@ -397,10 +397,10 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 25, &domain.PageCursor{CreatedAt: cursor})
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 25, &domain.PageCursor{CreatedAt: cursor})
 				},
 				wantSQL:  "WHERE project_id = $1",
-				wantArgs: []any{"project-1", cursor, 25},
+				wantArgs: []any{unitScopeProjectID, cursor, 25},
 			},
 			{
 				name: "org",
@@ -447,7 +447,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project query",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 10, nil)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				},
 				queryErr:   errors.New("query failed"),
 				wantSubstr: "list api keys",
@@ -455,7 +455,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project scan",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 10, nil)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				},
 				rows:       &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("scan failed") }}},
 				wantSubstr: "list api keys scan",
@@ -463,7 +463,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project rows",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 10, nil)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				},
 				rows:       &mockRows{err: errors.New("rows failed")},
 				wantSubstr: "rows failed",

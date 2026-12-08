@@ -22,7 +22,7 @@ func (s *stubNotificationStore) CreateNotificationChannel(_ context.Context, _ *
 func (s *stubNotificationStore) GetNotificationChannel(_ context.Context, _, _ string) (*domain.NotificationChannel, error) {
 	return nil, store.ErrNotificationChannelNotFound
 }
-func (s *stubNotificationStore) ListNotificationChannels(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
+func (s *stubNotificationStore) ListNotificationChannelsScoped(_ context.Context, _ store.ProjectScope) ([]domain.NotificationChannel, error) {
 	return nil, nil
 }
 func (s *stubNotificationStore) ListEnabledNotificationChannels(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
@@ -43,7 +43,7 @@ func (s *stubNotificationStore) ClaimPendingNotificationDeliveries(_ context.Con
 func (s *stubNotificationStore) UpdateClaimedNotificationDelivery(_ context.Context, _ *domain.NotificationDelivery) (bool, error) {
 	return false, nil
 }
-func (s *stubNotificationStore) ListNotificationDeliveries(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
+func (s *stubNotificationStore) ListNotificationDeliveriesScoped(_ context.Context, _ store.ProjectScope, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	return nil, nil
 }
 

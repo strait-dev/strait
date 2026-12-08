@@ -110,16 +110,21 @@ func (q *Queries) SetWorkerStatus(ctx context.Context, workerID, projectID strin
 	return nil
 }
 
-// GetWorker fetches a worker by ID scoped to a project.
-func (q *Queries) GetWorker(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorker")
+// GetWorkerScoped fetches a worker of the project by id. A worker of another project is not found.
+func (q *Queries) GetWorkerScoped(ctx context.Context, scope ProjectScope, workerID string) (*domain.Worker, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkerScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get worker: %w", err)
+	}
 
 	var w domain.Worker
 	var status string
-	err := q.db.QueryRow(ctx,
+	err = q.db.QueryRow(ctx,
 		`SELECT id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at
-		 FROM workers WHERE id = $1 AND project_id = $2`,
+		 FROM workers WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"),
 		workerID, projectID,
 	).Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &status, &w.LastSeenAt, &w.RegisteredAt)
 	if err != nil {
@@ -129,13 +134,18 @@ func (q *Queries) GetWorker(ctx context.Context, workerID, projectID string) (*d
 	return &w, nil
 }
 
-// ListWorkers returns workers for a project, optionally filtered by queue.
-func (q *Queries) ListWorkers(ctx context.Context, projectID, queueName string, limit, offset int) ([]domain.Worker, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkers")
+// ListWorkersScoped returns the workers of the project, optionally filtered by queue.
+func (q *Queries) ListWorkersScoped(ctx context.Context, scope ProjectScope, queueName string, limit, offset int) ([]domain.Worker, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkersScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workers: %w", err)
+	}
+
 	query := `SELECT id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at
-	          FROM workers WHERE project_id = $1`
+	          FROM workers WHERE project_id = $1 AND ` + liveProject("$1")
 	args := []any{projectID}
 	param := 2
 

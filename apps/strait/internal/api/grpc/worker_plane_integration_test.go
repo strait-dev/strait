@@ -499,7 +499,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 		assert.ElementsMatch(t, []string{"worker_id", "hostname", "queues"}, keys, "the connect event holds worker id, host, and queues only")
 
 		// The worker list the API serves carries no credential fields.
-		workers, err := q.ListWorkers(ctx, projectID, "", 50, 0)
+		workers, err := q.ListWorkersScoped(ctx, testutil.AccessProjectScope(projectID), "", 50, 0)
 		require.NoError(t, err)
 		require.NotEmpty(t, workers)
 		listJSON, err := json.Marshal(workers)

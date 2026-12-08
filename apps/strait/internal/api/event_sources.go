@@ -107,7 +107,11 @@ func (s *Server) handleListEventSources(ctx context.Context, _ *ListEventSources
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	sources, err := s.store.ListEventSources(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	sources, err := s.store.ListEventSourcesScoped(ctx, scope)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list event sources")
 	}
@@ -126,7 +130,11 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	src, err := s.store.GetEventSource(ctx, input.SourceID, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	src, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
@@ -239,7 +247,11 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if _, err := s.store.GetEventSource(ctx, input.SourceID, projectID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
@@ -314,15 +326,15 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	if _, err := s.store.GetEventSource(ctx, input.SourceID, projectID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
 		return nil, huma.Error500InternalServerError("failed to get event source")
-	}
-	scope, err := requestProjectScope(projectID)
-	if err != nil {
-		return nil, err
 	}
 	subs, err := s.store.ListEventSubscriptionsBySource(ctx, scope, input.SourceID)
 	if err != nil {
@@ -341,15 +353,15 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	if _, err := s.store.GetEventSource(ctx, input.SourceID, projectID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
 		return nil, huma.Error500InternalServerError("failed to get event source")
-	}
-	scope, err := requestProjectScope(projectID)
-	if err != nil {
-		return nil, err
 	}
 	sub, err := s.store.GetEventSubscription(ctx, scope, input.SubID)
 	if err != nil {
@@ -379,7 +391,11 @@ func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventR
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("event source not found")
 	}
-	source, err := s.store.GetEventSourceByName(ctx, req.ProjectID, req.Source)
+	scope, err := requestProjectScope(req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	source, err := s.store.GetEventSourceByNameScoped(ctx, scope, req.Source)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")

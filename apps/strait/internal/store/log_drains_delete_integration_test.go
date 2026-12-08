@@ -46,7 +46,7 @@ func TestDeleteLogDrain_RemovesRow(t *testing.T) {
 		ID, projectID,
 	))
 
-	if _, err := q.GetLogDrain(ctx, drain.ID, projectID); !errors.Is(err, store.ErrLogDrainNotFound) {
+	if _, err := q.GetLogDrainScoped(ctx, scopedProject(projectID), drain.ID); !errors.Is(err, store.ErrLogDrainNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetLogDrain after delete: err = %v, want ErrLogDrainNotFound", err)
@@ -84,7 +84,7 @@ func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
 	}
 
 	// A's drain must still be there.
-	got, err := q.GetLogDrain(ctx, drain.ID, projectA)
+	got, err := q.GetLogDrainScoped(ctx, scopedProject(projectA), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, drain.
 		ID,

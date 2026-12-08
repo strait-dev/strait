@@ -427,7 +427,7 @@ func TestIntegration_CleanupRegistration_StaleReconnectDoesNotRequeue(t *testing
 		task.
 			Status)
 
-	worker, err := q.GetWorker(ctx, workerID, projectID)
+	worker, err := q.GetWorkerScoped(ctx, testutil.AccessProjectScope(projectID), workerID)
 	require.NoError(t,
 
 		err)

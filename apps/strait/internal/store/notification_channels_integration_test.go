@@ -174,7 +174,7 @@ func TestListNotificationChannels(t *testing.T) {
 	}
 	require.NoError(t, q.CreateNotificationChannel(ctx, other))
 
-	channels, err := q.ListNotificationChannels(ctx, projectID)
+	channels, err := q.ListNotificationChannelsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Len(t, channels,
 
@@ -602,7 +602,7 @@ func TestListNotificationDeliveries(t *testing.T) {
 	}
 	require.NoError(t, q.CreateNotificationDelivery(ctx, otherD))
 
-	deliveries, err := q.ListNotificationDeliveries(ctx, projectID, 100, nil)
+	deliveries, err := q.ListNotificationDeliveriesScoped(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries,
 
@@ -623,12 +623,12 @@ func TestListNotificationDeliveries(t *testing.T) {
 	}
 
 	// Cursor pagination.
-	page1, err := q.ListNotificationDeliveries(ctx, projectID, 2, nil)
+	page1, err := q.ListNotificationDeliveriesScoped(ctx, scopedProject(projectID), 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListNotificationDeliveries(ctx, projectID, 2, &domain.PageCursor{CreatedAt: cursor})
+	page2, err := q.ListNotificationDeliveriesScoped(ctx, scopedProject(projectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 

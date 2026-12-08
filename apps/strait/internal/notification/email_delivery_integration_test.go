@@ -89,7 +89,7 @@ func TestEmailChannelDeliversNotificationAndAnomalyEmailEndToEnd(t *testing.T) {
 	assert.True(t, keys["notification:"+anomaly.ID+":"+domain.NotificationEventCostAnomaly])
 	assert.True(t, keys["notification:"+budget.ID+":"+domain.NotificationEventBudgetThreshold])
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 2)
 	for _, d := range deliveries {
@@ -110,7 +110,7 @@ func TestEmailChannelWithoutTransportEndsFailedWithReason(t *testing.T) {
 
 	runWorkerOnce(t, notification.NewWorkerWithEmail(st, &http.Client{}, nil, ""))
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, "failed", deliveries[0].Status)

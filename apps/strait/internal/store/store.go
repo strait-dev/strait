@@ -263,7 +263,7 @@ type WebhookSubscriptionStore interface {
 type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
-	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
+	ListAPIKeysByProjectScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 	RevokeAPIKey(ctx context.Context, scope ProjectScope, id string) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
 }
@@ -378,17 +378,17 @@ type DeploymentStore interface {
 
 type LogDrainStore interface {
 	CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error
-	GetLogDrain(ctx context.Context, drainID, projectID string) (*domain.LogDrain, error)
-	ListLogDrains(ctx context.Context, projectID string) ([]domain.LogDrain, error)
+	GetLogDrainScoped(ctx context.Context, scope ProjectScope, drainID string) (*domain.LogDrain, error)
+	ListLogDrainsScoped(ctx context.Context, scope ProjectScope) ([]domain.LogDrain, error)
 	UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error
 	DeleteLogDrain(ctx context.Context, drainID, projectID string) error
 }
 
 type EventSourceStore interface {
 	CreateEventSource(ctx context.Context, src *domain.EventSource) error
-	GetEventSource(ctx context.Context, sourceID, projectID string) (*domain.EventSource, error)
-	GetEventSourceByName(ctx context.Context, projectID, name string) (*domain.EventSource, error)
-	ListEventSources(ctx context.Context, projectID string) ([]domain.EventSource, error)
+	GetEventSourceScoped(ctx context.Context, scope ProjectScope, sourceID string) (*domain.EventSource, error)
+	GetEventSourceByNameScoped(ctx context.Context, scope ProjectScope, name string) (*domain.EventSource, error)
+	ListEventSourcesScoped(ctx context.Context, scope ProjectScope) ([]domain.EventSource, error)
 	UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error
 	DeleteEventSource(ctx context.Context, sourceID, projectID string) error
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
@@ -412,14 +412,14 @@ type JobMemoryStore interface {
 type NotificationStore interface {
 	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	GetNotificationChannel(ctx context.Context, id, projectID string) (*domain.NotificationChannel, error)
-	ListNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
+	ListNotificationChannelsScoped(ctx context.Context, scope ProjectScope) ([]domain.NotificationChannel, error)
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	DeleteNotificationChannel(ctx context.Context, id, projectID string) error
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	ClaimPendingNotificationDeliveries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.NotificationDelivery, error)
 	UpdateClaimedNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) (bool, error)
-	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveriesScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 type Store interface {

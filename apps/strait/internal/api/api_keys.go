@@ -252,7 +252,11 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		if projectID == "" {
 			return nil, huma.Error400BadRequest("project_id is required")
 		}
-		keys, err = s.store.ListAPIKeysByProject(ctx, projectID, limit+1, cursor)
+		scope, scopeErr := requestProjectScope(projectID)
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		keys, err = s.store.ListAPIKeysByProjectScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list api keys")

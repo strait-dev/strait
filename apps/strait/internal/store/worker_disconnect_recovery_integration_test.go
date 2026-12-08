@@ -412,7 +412,7 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 	require.NoError(t, err)
 	require.EqualValues(t, 0, evicted)
 
-	worker, err := q.GetWorker(ctx, workerID, projectID)
+	worker, err := q.GetWorkerScoped(ctx, scopedProject(projectID), workerID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WorkerStatusActive,
@@ -478,7 +478,7 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 	require.NoError(t, err)
 	require.EqualValues(t, 1, evicted)
 
-	workerA, err := q.GetWorker(ctx, workerID, projectA)
+	workerA, err := q.GetWorkerScoped(ctx, scopedProject(projectA), workerID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WorkerStatusActive,
@@ -486,7 +486,7 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 		workerA.Status,
 	)
 
-	workerB, err := q.GetWorker(ctx, workerID, projectB)
+	workerB, err := q.GetWorkerScoped(ctx, scopedProject(projectB), workerID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WorkerStatusOffline,

@@ -210,7 +210,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 				notificationChannelScanFn(t, q, now, "channel-1", "project-1", true),
 			}}, nil
 		case strings.Contains(sql, "WHERE project_id = $1") && strings.Contains(sql, "ORDER BY created_at DESC"):
-			require.Equal(t, []any{"project-1"}, args)
+			require.Equal(t, []any{unitScopeProjectID}, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				notificationChannelScanFn(t, q, now, "channel-1", "project-1", true),
 				notificationChannelScanFn(t, q, now.Add(time.Minute), "channel-2", "project-1", false),
@@ -237,7 +237,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"url":"https://example.com/hook"}`, string(got.Config))
 
-	all, err := q.ListNotificationChannels(context.Background(), "project-1")
+	all, err := q.ListNotificationChannelsScoped(context.Background(), scopedProject(unitScopeProjectID))
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	require.False(t, all[1].Enabled)
@@ -290,7 +290,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return nil, queryErr
 				}}
-				_, err := New(db).ListNotificationChannels(context.Background(), "project-1")
+				_, err := New(db).ListNotificationChannelsScoped(context.Background(), scopedProject(unitScopeProjectID))
 				require.ErrorIs(t, err, queryErr)
 				require.Contains(t, err.Error(), "list notification channels")
 			},
@@ -437,10 +437,10 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 
 	db.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 		require.Contains(t, sql, "created_at < $2")
-		require.Equal(t, []any{"project-1", now, 20}, args)
+		require.Equal(t, []any{unitScopeProjectID, now, 20}, args)
 		return &mockRows{scanFns: []func(dest ...any) error{notificationDeliveryScanFn(now, false)}}, nil
 	}
-	listed, err := q.ListNotificationDeliveries(context.Background(), "project-1", 20, &domain.PageCursor{CreatedAt: now})
+	listed, err := q.ListNotificationDeliveriesScoped(context.Background(), scopedProject(unitScopeProjectID), 20, &domain.PageCursor{CreatedAt: now})
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.Equal(t, "temporary failure", listed[0].LastError)

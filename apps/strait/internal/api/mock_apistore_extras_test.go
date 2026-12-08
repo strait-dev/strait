@@ -460,3 +460,43 @@ func (mock *APIStoreMock) ListDeadLetterRunsScoped(ctx context.Context, scope st
 func (mock *APIStoreMock) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	return mock.ListDeadLetterRunsFiltered(ctx, scope.ProjectID(), jobID, masked, limit, cursor)
 }
+
+func (mock *APIStoreMock) GetLogDrainScoped(ctx context.Context, scope store.ProjectScope, drainID string) (*domain.LogDrain, error) {
+	return mock.GetLogDrain(ctx, drainID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListLogDrainsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.LogDrain, error) {
+	return mock.ListLogDrains(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetEventSourceScoped(ctx context.Context, scope store.ProjectScope, sourceID string) (*domain.EventSource, error) {
+	return mock.GetEventSource(ctx, sourceID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetEventSourceByNameScoped(ctx context.Context, scope store.ProjectScope, name string) (*domain.EventSource, error) {
+	return mock.GetEventSourceByName(ctx, scope.ProjectID(), name)
+}
+
+func (mock *APIStoreMock) ListEventSourcesScoped(ctx context.Context, scope store.ProjectScope) ([]domain.EventSource, error) {
+	return mock.ListEventSources(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetWorkerScoped(ctx context.Context, scope store.ProjectScope, workerID string) (*domain.Worker, error) {
+	return mock.GetWorker(ctx, workerID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListWorkersScoped(ctx context.Context, scope store.ProjectScope, queueName string, limit, offset int) ([]domain.Worker, error) {
+	return mock.ListWorkers(ctx, scope.ProjectID(), queueName, limit, offset)
+}
+
+func (mock *APIStoreMock) ListAPIKeysByProjectScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
+	return mock.ListAPIKeysByProject(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) ListNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error) {
+	return mock.ListNotificationChannels(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListNotificationDeliveriesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
+	return mock.ListNotificationDeliveries(ctx, scope.ProjectID(), limit, cursor)
+}

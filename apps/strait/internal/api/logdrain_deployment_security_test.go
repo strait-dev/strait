@@ -359,7 +359,7 @@ func TestLogDrain_UpdateWithoutAuthType(t *testing.T) {
 	// Update auth_config without setting auth_type; should look up existing type.
 	body := `{"auth_config": {"X-Custom": "new-value"}}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/log-drains/drain-1", body))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/log-drains/drain-1", body, "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)

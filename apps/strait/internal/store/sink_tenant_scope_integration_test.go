@@ -49,22 +49,22 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 	require.NoError(t, st.CreateWebhookDelivery(ctx, deliveryB))
 
 	t.Run("EVT-249 drains of another project are not listed, read, changed, or removed", func(t *testing.T) {
-		list, err := st.ListLogDrains(ctx, projA)
+		list, err := st.ListLogDrainsScoped(ctx, scopedProject(projA))
 		require.NoError(t, err)
 		assert.Empty(t, list)
 
-		_, err = st.GetLogDrain(ctx, drainB.ID, projA)
+		_, err = st.GetLogDrainScoped(ctx, scopedProject(projA), drainB.ID)
 		assert.True(t, errors.Is(err, store.ErrLogDrainNotFound))
 		assert.True(t, errors.Is(st.UpdateLogDrain(ctx, drainB.ID, projA, map[string]any{"name": "hijacked"}), store.ErrLogDrainNotFound))
 		assert.True(t, errors.Is(st.DeleteLogDrain(ctx, drainB.ID, projA), store.ErrLogDrainNotFound))
 
-		got, err := st.GetLogDrain(ctx, drainB.ID, projB)
+		got, err := st.GetLogDrainScoped(ctx, scopedProject(projB), drainB.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "drain-b", got.Name, "the owner's drain is untouched")
 	})
 
 	t.Run("EVT-249 channels of another project are not listed, read, changed, or removed", func(t *testing.T) {
-		list, err := st.ListNotificationChannels(ctx, projA)
+		list, err := st.ListNotificationChannelsScoped(ctx, scopedProject(projA))
 		require.NoError(t, err)
 		assert.Empty(t, list)
 		enabled, err := st.ListEnabledNotificationChannels(ctx, projA)
@@ -112,12 +112,12 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 		}
 		require.NoError(t, st.CreateLogDrain(ctx, drainA))
 
-		listA, err := st.ListLogDrains(ctx, projA)
+		listA, err := st.ListLogDrainsScoped(ctx, scopedProject(projA))
 		require.NoError(t, err)
 		require.Len(t, listA, 1)
 		assert.Equal(t, drainA.ID, listA[0].ID)
 
-		listB, err := st.ListLogDrains(ctx, projB)
+		listB, err := st.ListLogDrainsScoped(ctx, scopedProject(projB))
 		require.NoError(t, err)
 		require.Len(t, listB, 1)
 		assert.Equal(t, drainB.ID, listB[0].ID, "creating in one project adds no row to the other")

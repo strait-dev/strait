@@ -39,7 +39,12 @@ func (s *Server) handleListWorkers(ctx context.Context, input *ListWorkersInput)
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	workers, err := s.store.ListWorkers(ctx, projectID, "", limit+1, offset)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	workers, err := s.store.ListWorkersScoped(ctx, scope, "", limit+1, offset)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workers")
 	}
@@ -125,7 +130,11 @@ func retryAfterSeconds(d time.Duration) string {
 }
 
 func (s *Server) getProjectWorker(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
-	worker, err := s.store.GetWorker(ctx, workerID, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	worker, err := s.store.GetWorkerScoped(ctx, scope, workerID)
 	if err != nil {
 		// Return 404 regardless of the error to avoid existence leak across projects.
 		return nil, huma.Error404NotFound("worker not found")

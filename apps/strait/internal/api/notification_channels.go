@@ -171,7 +171,11 @@ func (s *Server) handleListNotificationChannels(ctx context.Context, _ *ListNoti
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	channels, err := s.store.ListNotificationChannels(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	channels, err := s.store.ListNotificationChannelsScoped(ctx, scope)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list notification channels")
 	}
@@ -312,7 +316,11 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 			cursor = &parsed
 		}
 	}
-	deliveries, err := s.store.ListNotificationDeliveries(ctx, projectID, limit, cursor)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	deliveries, err := s.store.ListNotificationDeliveriesScoped(ctx, scope, limit, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list notification deliveries")
 	}
