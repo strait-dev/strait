@@ -254,7 +254,7 @@ func (q *Queries) FlushUsageLeases(ctx context.Context, system SystemScope, leas
 		WITH held AS (
 			SELECT id, project_id, day, meter FROM usage_leases
 			WHERE id = ANY($1::uuid[])
-			ORDER BY id FOR NO KEY UPDATE SKIP LOCKED
+			ORDER BY id FOR NO KEY UPDATE
 		), taken AS (
 			SELECT s.lease_id, s.stripe, s.consumed FROM usage_lease_stripes s
 			JOIN held h ON h.id = s.lease_id
@@ -320,7 +320,7 @@ var (
 	returnUsageLeases = fmt.Sprintf(takeBackUsageLeases,
 		`WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`)
 	reapUsageLeases = fmt.Sprintf(takeBackUsageLeases,
-		`WHERE expires_at < now() ORDER BY id FOR NO KEY UPDATE SKIP LOCKED LIMIT $1`)
+		`WHERE expires_at < now() ORDER BY id FOR NO KEY UPDATE LIMIT $1`)
 )
 
 // RevokeUsageLeases takes back every lease of the project's meter with a day in
