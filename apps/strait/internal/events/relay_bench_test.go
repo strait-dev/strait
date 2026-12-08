@@ -98,7 +98,7 @@ func BenchmarkRelayPass(b *testing.B) {
 	}
 }
 
-func benchQueries(b *testing.B, queries *store.Queries) *store.Queries {
+func benchQueries(b testing.TB, queries *store.Queries) *store.Queries {
 	b.Helper()
 	queries.SetSecretEncryptionKey("outbox-test-encryption-key-00000")
 	key, err := store.DeriveAuditSigningKey("outbox-test-secret")

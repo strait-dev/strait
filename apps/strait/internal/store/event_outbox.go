@@ -48,6 +48,9 @@ type OutboxOutcome struct {
 	Error         string
 	NextAttemptAt *time.Time
 	Failed        bool
+	// ExportDone marks a published event exported in the same write: the analytics
+	// export has nothing to write for it.
+	ExportDone bool
 }
 
 // OutboxBacklog describes what the relay has not delivered.
@@ -279,6 +282,7 @@ func (q *Queries) MarkOutboxEvents(ctx context.Context, system SystemScope, outc
 		errs     = make([]*string, len(outcomes))
 		next     = make([]*time.Time, len(outcomes))
 		failed   = make([]bool, len(outcomes))
+		exported = make([]bool, len(outcomes))
 	)
 	for i, o := range outcomes {
 		ids[i] = o.ID
@@ -286,20 +290,21 @@ func (q *Queries) MarkOutboxEvents(ctx context.Context, system SystemScope, outc
 		errs[i] = outboxNullable(o.Error)
 		next[i] = o.NextAttemptAt
 		failed[i] = o.Failed
+		exported[i] = o.ExportDone
 	}
 
 	const query = `
 		UPDATE event_outbox o
 		SET published_at = CASE WHEN m.error IS NULL THEN now() END,
-		    exported_at = CASE WHEN m.error IS NULL AND $6 THEN now() END,
+		    exported_at = CASE WHEN m.error IS NULL AND ($6 OR m.export_done) THEN now() END,
 		    attempts = m.attempts,
 		    last_error = COALESCE(m.error, o.last_error),
 		    next_attempt_at = m.next_attempt_at,
 		    failed_at = CASE WHEN m.failed THEN now() END
-		FROM unnest($1::uuid[], $2::int[], $3::text[], $4::timestamptz[], $5::bool[])
-		     AS m(id, attempts, error, next_attempt_at, failed)
+		FROM unnest($1::uuid[], $2::int[], $3::text[], $4::timestamptz[], $5::bool[], $7::bool[])
+		     AS m(id, attempts, error, next_attempt_at, failed, export_done)
 		WHERE o.id = m.id`
-	if _, err := q.db.Exec(ctx, query, ids, attempts, errs, next, failed, exportDone); err != nil {
+	if _, err := q.db.Exec(ctx, query, ids, attempts, errs, next, failed, exportDone, exported); err != nil {
 		return fmt.Errorf("mark outbox events: %w", err)
 	}
 	return nil

@@ -55,7 +55,7 @@ comment of `events.Publish` states the requirement. Only the crash test harness 
 | File | Model | Checks | Result today |
 |---|---|---|---|
 | `Outbox.cfg` | the code | `TypeOK`, `NothingFromUncommitted`, `RowsExactlyOnce`, `RowsInOrder`, `FailureIsolated`, `FencedPassWritesNothing`, `FencedRelayWritesNothing`, `SuccessorKeepsFence`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 260,341 distinct states |
-| `OutboxAnalytics.cfg` | the code with the export loop | the same, `EveryEventDelivered` including analytics | holds, 33,724 states |
+| `OutboxAnalytics.cfg` | the code with the export loop, one event with an analytics row and one without | the same, `ExportedHasRow`, `EveryEventDelivered` including analytics | holds, 19,210 states |
 | `OutboxRealtime.cfg` | the code, no sink or Redis failure | the same safety, `FirstSentInOrder`, `EveryEventSent` | holds, 54,517 states |
 | `OutboxClient.cfg` | the code, one failed Redis publish | `ClientNeverGoesBack` | holds, 7,152 states |
 | `OutboxBulk.cfg` | the code with two aggregates in a batch and a failed write | the delivery row promises, `FailureIsolated`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 25,928 states |
@@ -78,6 +78,8 @@ The mutations, each removing one guard of the code:
   late is never delivered.
 - `OutboxBrokenBulkIsolation.cfg`: no fallback after the write of a batch fails. Every event of the
   batch counts an attempt and waits.
+- `OutboxBrokenExportAtPublish.cfg`: the publishing pass marks every event exported, one that has
+  an analytics row too. Its row is never written.
 - `OutboxBrokenBulkOrder.cfg`: a fallback that writes the events behind the one that failed. The
   failed one is later written after a newer one of its aggregate.
 
@@ -121,7 +123,7 @@ Line numbers are at the commit above.
 | `Bulk` | `write`: `writeRows` for every event under one savepoint, `internal/events/relay.go:318` |
 | `Fallback` | `writeApart` per event and the `blocked` aggregates, `internal/events/relay.go:314` to `360` |
 | `Broadcast` | `r.broadcast`, `internal/events/relay.go:293`; `internal/events/sinks.go:423` |
-| `Commit` | `MarkOutboxEvents`, `internal/events/relay.go:294`; `internal/store/event_outbox.go:262` |
+| `Commit` | `MarkOutboxEvents`, `internal/events/relay.go:294`; `internal/store/event_outbox.go:262`. With analytics, an event the export would only mark (`exportsNothing`, `internal/events/export.go`) is marked exported in the same write; `NoRow` is those events |
 | `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go:417` |
 | `ExportRead` | `export`, `internal/events/export.go:24`; the reading transaction of `exportPass`, `export.go:70` and `82` |
 | `ExportMark` | `insertAnalytics`, `internal/events/export.go:146`; the marking transaction, `export.go:119` to `135` |
