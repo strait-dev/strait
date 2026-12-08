@@ -15,6 +15,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
@@ -333,5 +334,153 @@ func TestJobCompletionTriggerDepth(t *testing.T) {
 
 		require.Eventually(t, func() bool { return workflowRuns() == 2 }, 30*time.Second, 50*time.Millisecond)
 		assert.Never(t, func() bool { return workflowRuns() > 2 }, time.Second, 50*time.Millisecond)
+	})
+}
+
+// runningRun stores a run that is executing, with no executor behind it.
+func (e chainingEnv) runningRun(t *testing.T, job *domain.Job) *domain.JobRun {
+	t.Helper()
+	run := testutil.BuildRun(job, nil)
+	run.Status = domain.RunStateRunning
+	require.NoError(t, e.queries.CreateRun(context.Background(), run))
+	return run
+}
+
+// end moves a running run to the state the way a worker does, in one statement that also records
+// the chain the run owes, and stops there: the process that moved it died before it chained.
+func (e chainingEnv) end(t *testing.T, run *domain.JobRun, to domain.RunStateName) {
+	t.Helper()
+	fields := map[string]any{"finished_at": time.Now()}
+	if to == domain.RunStateCompleted {
+		fields["result"] = []byte(`{"order":"42"}`)
+	} else {
+		fields["error"] = "boom"
+		fields["failure_reason"] = domain.FailureReasonJobError
+	}
+	require.NoError(t, e.queries.UpdateRunStatus(context.Background(), run.ID, domain.RunStateRunning, to, fields))
+}
+
+// relay builds the relay the scheduler runs.
+func (e chainingEnv) relay() *scheduler.ChainRelay {
+	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.workflowEngine, e.deps.stepCallback)
+	return scheduler.NewChainRelay(e.queries, callback, scheduler.ChainRelayConfig{Locker: e.queries})
+}
+
+func (e chainingEnv) makeDue(t *testing.T, runID string) {
+	t.Helper()
+	_, err := chainingDB.Pool.Exec(context.Background(),
+		`UPDATE run_chains SET next_attempt_at = now() - interval '1 second' WHERE run_id = $1`, runID)
+	require.NoError(t, err)
+}
+
+func (e chainingEnv) records(t *testing.T, runID string) int {
+	t.Helper()
+	return e.count(t, `SELECT count(*) FROM run_chains WHERE run_id = $1`, runID)
+}
+
+// TestJobChainRelay holds RUNS-236 across a death between the commit that ends a run and the start
+// of what it chains to: the move recorded the chain, and the relay starts it once.
+func TestJobChainRelay(t *testing.T) {
+	env := newChainingEnv(t)
+	ctx := context.Background()
+	next := env.job(t, "next", "/ok", nil)
+
+	t.Run("RUNS-236 the relay starts the chain of a run whose process died after the commit", func(t *testing.T) {
+		source := env.job(t, "died-after-commit", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
+		run := env.runningRun(t, source)
+		env.end(t, run, domain.RunStateCompleted)
+		require.Equal(t, 1, env.records(t, run.ID), "the move recorded the chain")
+		require.Empty(t, env.chainedRuns(t, run.ID))
+
+		require.NoError(t, env.relay().RunOnce(ctx))
+		assert.Empty(t, env.chainedRuns(t, run.ID), "the process that ended the run has its grace period to start the chain")
+
+		env.makeDue(t, run.ID)
+		require.NoError(t, env.relay().RunOnce(ctx))
+		require.NoError(t, env.relay().RunOnce(ctx))
+
+		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
+		assert.Zero(t, env.records(t, run.ID))
+		var payload string
+		require.NoError(t, chainingDB.Pool.QueryRow(ctx,
+			`SELECT payload::text FROM runs WHERE parent_run_id = $1`, run.ID).Scan(&payload))
+		assert.JSONEq(t, `{"order":"42"}`, payload, "the chained run gets the result the run stored")
+	})
+
+	t.Run("RUNS-236 a chain the process had started before it died is not started again", func(t *testing.T) {
+		source := env.job(t, "died-before-delete", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
+		run := env.runningRun(t, source)
+		env.end(t, run, domain.RunStateCompleted)
+		stored, err := env.queries.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		env.report(t, stored)
+		require.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
+
+		// The start deleted the record. A process that died between the start and the delete leaves it.
+		_, err = chainingDB.Pool.Exec(ctx, `INSERT INTO run_chains (run_id, project_id, next_attempt_at) VALUES ($1, $2, now() - interval '1 second')`,
+			run.ID, run.ProjectID)
+		require.NoError(t, err)
+		require.NoError(t, env.relay().RunOnce(ctx))
+
+		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID), "the key of the end holds")
+		assert.Zero(t, env.records(t, run.ID))
+	})
+
+	t.Run("RUNS-237 the relay starts the failure chain of a run that ended in failure", func(t *testing.T) {
+		source := env.job(t, "failed-then-died", "/ok", func(j *domain.Job) { j.OnFailureTriggerJob = next.Slug })
+		run := env.runningRun(t, source)
+		env.end(t, run, domain.RunStateFailed)
+		env.makeDue(t, run.ID)
+
+		require.NoError(t, env.relay().RunOnce(ctx))
+
+		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
+		var triggeredBy string
+		require.NoError(t, chainingDB.Pool.QueryRow(ctx,
+			`SELECT triggered_by FROM runs WHERE parent_run_id = $1`, run.ID).Scan(&triggeredBy))
+		assert.Equal(t, domain.TriggerJobFailure, triggeredBy)
+		assert.Zero(t, env.records(t, run.ID))
+	})
+
+	t.Run("RUNS-236 the relay starts a chained workflow once", func(t *testing.T) {
+		target := env.job(t, "wf-target", "/ok", nil)
+		wf := env.workflow(t, "after-relay", target)
+		source := env.job(t, "workflow-source", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = wf.Slug })
+		run := env.runningRun(t, source)
+		env.end(t, run, domain.RunStateCompleted)
+		env.makeDue(t, run.ID)
+
+		require.NoError(t, env.relay().RunOnce(ctx))
+		stored, err := env.queries.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		env.report(t, stored)
+
+		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
+		assert.Zero(t, env.records(t, run.ID))
+	})
+
+	t.Run("RUNS-236 a chain a limit refuses is dropped and not retried", func(t *testing.T) {
+		limited := env.job(t, "relay-limited", "/ok", func(j *domain.Job) {
+			j.RateLimitMax, j.RateLimitWindowSecs = 1, 3600
+		})
+		source := env.job(t, "to-relay-limited", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = limited.Slug })
+		first, second := env.runningRun(t, source), env.runningRun(t, source)
+		env.end(t, first, domain.RunStateCompleted)
+		env.end(t, second, domain.RunStateCompleted)
+		env.makeDue(t, first.ID)
+		env.makeDue(t, second.ID)
+
+		require.NoError(t, env.relay().RunOnce(ctx))
+
+		assert.Equal(t, 1, len(env.chainedRuns(t, first.ID))+len(env.chainedRuns(t, second.ID)))
+		assert.Zero(t, env.records(t, first.ID)+env.records(t, second.ID), "a refusal for good ends the chain")
+	})
+
+	t.Run("RUNS-236 an executor that ends a run chains it and leaves no record", func(t *testing.T) {
+		source := env.job(t, "executor-source", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
+		run := env.waitFinished(t, env.trigger(t, source).ID)
+		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
+		require.Eventually(t, func() bool { return len(env.chainedRuns(t, run.ID)) == 1 && env.records(t, run.ID) == 0 },
+			10*time.Second, 50*time.Millisecond, "the executor chains the run and deletes its record")
 	})
 }
