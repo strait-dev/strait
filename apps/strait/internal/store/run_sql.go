@@ -158,15 +158,29 @@ run_attempt_open AS (
 // that is queued again has stopped waiting for the children it spawned. It reads moved, not
 // changed: end_awaited_child closes the waits of a parent it queues, and a statement cannot update
 // a row that a function it called has already updated.
+//
+// Which moves can close a wait is decided before event_triggers is read, from the move alone: a
+// run that holds thousands of waits must not make every move of it, or a plan that guessed too
+// many waits per run, read them. A run that is queued again has waits for children to close only
+// while its counter says it is waiting for some.
+//
+// The run id is joined as BETWEEN m.id AND m.id, which means the same as equality but cannot be a
+// hash join, and is estimated from the histogram. As an equality it is estimated from how many
+// waits the average run holds, which a run holding most of the table makes huge: the planner then
+// read the whole table to close the wait of one run.
 const runWaitCloseEffect = `
 run_wait_close AS (
 	UPDATE event_triggers t
 	SET status = 'canceled',
 	    error = CASE WHEN m.state = 'queued' THEN 'job run resumed' ELSE 'job run ' || m.state END
-	FROM moved m
-	WHERE t.job_run_id = m.id AND t.status = 'waiting'
-	  AND (m.state IN ('completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter')
-	       OR (m.state = 'queued' AND starts_with(t.event_key, '` + domain.SpawnAwaitEventKeyPrefix + `')))
+	FROM (
+		SELECT e.id, e.state FROM moved e
+		WHERE e.state NOT IN ` + runUnfinishedStates + `
+		   OR (e.state = 'queued' AND EXISTS (
+				SELECT 1 FROM run_child_waits c WHERE c.run_id = e.id AND c.remaining_children > 0))
+	) m
+	WHERE t.job_run_id BETWEEN m.id AND m.id AND t.status = 'waiting'
+	  AND (m.state <> 'queued' OR starts_with(t.event_key, '` + domain.SpawnAwaitEventKeyPrefix + `'))
 )`
 
 // The end of a child closes the wait its parent opened for it, and the end that closes the last

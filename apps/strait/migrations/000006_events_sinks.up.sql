@@ -203,6 +203,10 @@ CREATE INDEX idx_event_triggers_event_key_prefix ON event_triggers USING btree (
 
 CREATE INDEX idx_event_triggers_job_run ON event_triggers USING btree (job_run_id) WHERE (job_run_id IS NOT NULL);
 
+-- The waits a run still holds open. A run that fans out or loops ends up with most of the waits
+-- of the table, nearly all of them ended; the move of that run reads the open ones only.
+CREATE INDEX idx_event_triggers_job_run_waiting ON event_triggers USING btree (job_run_id) WHERE (job_run_id IS NOT NULL AND status = 'waiting'::text);
+
 CREATE INDEX idx_event_triggers_project ON event_triggers USING btree (project_id, status);
 
 CREATE INDEX idx_event_triggers_project_env_status ON event_triggers USING btree (project_id, environment_id, status);

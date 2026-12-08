@@ -107,6 +107,14 @@ then the wait; a spawn takes the first two in the same order, and a move of the 
 two. A spawn or continuation reads the number started from the row it locks and holds it to
 `max_child_runs`.
 
+Closing the waits of a run reads only the open waits of the run that moved, through the partial
+index `idx_event_triggers_job_run_waiting`, and only when the move reaches a final state or queues
+a run whose counter says it still awaits children. Any other move of a run that holds tens of
+thousands of waits costs the same as a move of any other run; the statement is written so the
+planner never estimates the waits from the table's skewed per-run row counts. `end_awaited_child` is declared `ROWS 1`: its
+default estimate of 1,000 rows made the planner build every move for a thousand queued parents,
+which cost a move that ends no awaited child about 70 percent more.
+
 Moves and logged events count against that cap through the same `run_timeline_counts` row, so it
 holds between them. Logging an event locks the run to check the attempt and the claim, and does
 not write it.
