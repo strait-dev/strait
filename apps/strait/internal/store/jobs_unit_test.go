@@ -271,11 +271,23 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		require.Equal(t, 1, args[50])
 		require.Equal(t, "version-2", job.VersionID)
 
-		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
-			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+		// The update matches no row but the job is in scope: another writer got there first.
+		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error {
+				if strings.Contains(sql, "UPDATE jobs AS j") {
+					return pgx.ErrNoRows
+				}
+				return nil
+			}}
 		}
 		err := New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
 		require.ErrorIs(t, err, ErrJobVersionConflict)
+
+		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+		}
+		err = New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
+		require.ErrorIs(t, err, ErrJobNotFound)
 
 		updateErr := errors.New("update failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {

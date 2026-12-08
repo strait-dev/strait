@@ -348,7 +348,8 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 		return fmt.Errorf("update job: %w", err)
 	}
 	if environmentID != "" && job.EnvironmentID != environmentID {
-		return fmt.Errorf("update job environment_id: %w", ErrScopeMismatch)
+		return q.refusedJobUpdate(ctx, projectID, environmentID, job.ID,
+			fmt.Errorf("update job environment_id: %w", ErrScopeMismatch))
 	}
 
 	newVersionID := uuid.Must(uuid.NewV7()).String()
@@ -505,12 +506,28 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 	).Scan(&job.UpdatedAt, &job.Version, &job.VersionID, &job.CacheVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrJobVersionConflict
+			return q.refusedJobUpdate(ctx, projectID, environmentID, job.ID, ErrJobVersionConflict)
 		}
 		return fmt.Errorf("update job: %w", err)
 	}
 
 	return nil
+}
+
+// refusedJobUpdate answers ErrJobNotFound for a job outside the scope and
+// inScope for one in it. It runs only after an update was refused.
+func (q *Queries) refusedJobUpdate(ctx context.Context, projectID, environmentID, id string, inScope error) error {
+	var found int
+	err := q.db.QueryRow(ctx, `SELECT 1 FROM jobs WHERE id = $1 AND project_id = $2
+		AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+		AND `+liveProject("$2"), id, projectID, environmentID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrJobNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("update job: %w", err)
+	}
+	return inScope
 }
 
 // UpdateJobWithCronScheduleLimit serializes org-wide cron schedule quota

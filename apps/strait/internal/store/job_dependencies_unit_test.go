@@ -227,12 +227,25 @@ func TestGetAndDeleteJobDependencyUnit(t *testing.T) {
 				require.Contains(t, sql, "DELETE FROM job_dependencies")
 				require.Contains(t, sql, "UPDATE jobs")
 				args = append([]any(nil), gotArgs...)
-				return pgconn.CommandTag{}, nil
+				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
 
 		require.NoError(t, New(db).DeleteJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1"))
 		require.Equal(t, []any{"dep-1", unitScopeProjectID, ""}, args)
+	})
+
+	t.Run("DB-009 a delete that removes nothing answers not found", func(t *testing.T) {
+		t.Parallel()
+
+		db := &mockDBTX{
+			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+				return pgconn.NewCommandTag("UPDATE 0"), nil
+			},
+		}
+
+		err := New(db).DeleteJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1")
+		require.ErrorIs(t, err, ErrJobDependencyNotFound)
 	})
 }
 

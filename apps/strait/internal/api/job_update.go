@@ -410,6 +410,9 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 		if errors.Is(err, store.ErrJobVersionConflict) {
 			return huma.Error409Conflict("job was modified concurrently -- retry with latest version")
 		}
+		if errors.Is(err, store.ErrJobNotFound) {
+			return huma.Error404NotFound("job not found")
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return err

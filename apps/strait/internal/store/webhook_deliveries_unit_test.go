@@ -282,11 +282,22 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "delivery-1", got.ID)
 
+		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error {
+				if strings.Contains(sql, "UPDATE webhook_deliveries") {
+					return pgx.ErrNoRows
+				}
+				return nil
+			}}
+		}
+		_, err = New(db).RetryWebhookDelivery(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
+		require.ErrorIs(t, err, ErrWebhookDeliveryNotRetriable)
+
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
 		_, err = New(db).RetryWebhookDelivery(context.Background(), scopedProject(unitScopeProjectID), "missing")
-		require.ErrorContains(t, err, "webhook delivery not retriable")
+		require.ErrorIs(t, err, ErrWebhookDeliveryNotFound)
 		_, err = New(db).ReplayWebhookDelivery(context.Background(), "project-1", "missing")
 		require.ErrorContains(t, err, "webhook delivery not found")
 	})

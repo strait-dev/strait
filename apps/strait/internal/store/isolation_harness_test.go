@@ -761,7 +761,7 @@ func isolationJob(t *testing.T, ctx context.Context, q *store.Queries, owner sto
 		update: func(ctx context.Context, scope store.ProjectScope) error {
 			stolen := *job
 			stolen.Name = "taken"
-			return isolationRefused(q.UpdateJob(ctx, scope, &stolen), store.ErrJobVersionConflict)
+			return isolationRefused(q.UpdateJob(ctx, scope, &stolen), store.ErrJobNotFound)
 		},
 		remove: func(ctx context.Context, scope store.ProjectScope) error {
 			return isolationRefused(q.DeleteJob(ctx, scope, job.ID), store.ErrJobNotFound)

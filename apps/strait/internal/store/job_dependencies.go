@@ -147,8 +147,12 @@ func (q *Queries) DeleteJobDependency(ctx context.Context, scope TenantScope, id
 		SET cache_version = cache_version + 1
 		FROM deleted
 		WHERE jobs.id = deleted.job_id`
-	if _, err := q.db.Exec(ctx, query, id, projectID, environmentID); err != nil {
+	tag, err := q.db.Exec(ctx, query, id, projectID, environmentID)
+	if err != nil {
 		return fmt.Errorf("delete job dependency: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrJobDependencyNotFound
 	}
 
 	return nil
