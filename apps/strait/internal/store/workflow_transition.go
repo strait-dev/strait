@@ -355,6 +355,34 @@ func (q *Queries) StartStepRuns(ctx context.Context, stepRunIDs, jobRunIDs []str
 	return nil
 }
 
+// StepStartWrite marks the step a job run executes as running in the statement
+// that creates the run, so a single start costs one round trip and the step never
+// reads running without its run. Started reports whether the step was marked: it
+// is false when the step had started or ended already, and the caller then rolls
+// the transaction back, as StartStepRuns does.
+type StepStartWrite struct {
+	StepRunID string
+	StartedAt time.Time
+
+	started bool
+}
+
+// RunWrite implements RunWrite.
+func (w *StepStartWrite) RunWrite(bind func(any) string) (expressions, written string) {
+	return `step_started AS (
+	UPDATE workflow_step_runs s SET status = 'running', started_at = ` + bind(w.StartedAt) + `::timestamptz, job_run_id = m.id
+	FROM moved m
+	WHERE s.id = ` + bind(w.StepRunID) + `::uuid AND s.status IN ('pending', 'waiting') AND s.started_at IS NULL
+	RETURNING 1
+)`, "step_started"
+}
+
+// Written implements RunWrite.
+func (w *StepStartWrite) Written(rows int64) { w.started = rows == 1 }
+
+// Started reports whether the statement marked the step running.
+func (w *StepStartWrite) Started() bool { return w.started }
+
 // ListUncountedStepRuns returns the final steps of a run that have not been
 // counted toward their dependents.
 func (q *Queries) ListUncountedStepRuns(ctx context.Context, workflowRunID string) ([]domain.WorkflowStepRun, error) {

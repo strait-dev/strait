@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -154,7 +155,7 @@ func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	// The ready event of an HTTP run is sent by the insert. A worker run's route follows
 	// from the version the insert pins it to, so its event is sent afterwards.
 	var event *readyEventWrite
-	var writes []store.RunWrite
+	writes := slices.Clone(extraRunWrites(ctx))
 	if ready && run.ExecutionMode != domain.ExecutionModeWorker {
 		// The route is set up on the caller's behalf: a caller that holds this transaction on
 		// the only free connection must get an UnpreparedRoutesError instead of waiting.
