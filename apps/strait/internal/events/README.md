@@ -218,7 +218,10 @@ entries in the `seq` ranges that `record.appended` events name.
 - Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
   reads current state when it reconnects, and cached values expire. The one exception is the
   barrier of a cache event for a permission or an API key (`Config.Barrier`): its write is part of
-  the delivery, because the entry it replaces is access that was taken away.
+  the delivery, because the entry it replaces is access that was taken away. The pass holds its
+  transaction open while it writes barriers, so one failure ends the pass's barrier writes and
+  so does `Config.BarrierPassBudget` (twice the 2s write timeout by default): the events behind a
+  slow Redis wait for the next pass instead of holding the transaction for the sum of its answers.
 - Sinks take the project from the event row, never from its payload. A run id does come out of
   the payload, so what is read about a run is used only when the run is in the event's project,
   and an id that is not a UUID is not looked up.

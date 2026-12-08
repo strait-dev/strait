@@ -63,10 +63,13 @@ type Config struct {
 	// Barrier writes the barriers of the cache events whose staleness is a risk
 	// to access: a removed permission, a revoked key. A nil Barrier leaves them to
 	// the best-effort Cache message.
-	Barrier   BarrierWriter
-	SLO       SLOWaker
-	Analytics Analytics
-	Drain     LogDrain
+	Barrier BarrierWriter
+	// BarrierPassBudget bounds the time one pass spends writing barriers while
+	// it holds its transaction. Zero means twice barrierTimeout.
+	BarrierPassBudget time.Duration
+	SLO               SLOWaker
+	Analytics         Analytics
+	Drain             LogDrain
 
 	// WebhookMaxAttempts is the attempt limit written on webhook deliveries.
 	WebhookMaxAttempts int
@@ -362,14 +365,17 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (hand
 
 	done := handled{delivered: make([]*batchEvent, 0, len(events))}
 	blocked := make(map[aggregateKey]bool)
-	barrierDown := false
+	barriers := barrierPass{budget: r.cfg.BarrierPassBudget}
+	if barriers.budget <= 0 {
+		barriers.budget = 2 * barrierTimeout
+	}
 	for _, e := range events {
 		if blocked[e.aggregate()] {
 			continue
 		}
 		err := e.err
 		if err == nil {
-			err = r.writeBarrier(ctx, e.event, &barrierDown)
+			err = r.writeBarrier(ctx, e.event, &barriers)
 		}
 		switch {
 		case apart && err == nil && e.writes():
@@ -393,10 +399,22 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (hand
 	return done, nil
 }
 
+// barrierPass is what one pass has used of its barrier writes.
+type barrierPass struct {
+	// down is set once a write failed, or the budget ran out.
+	down bool
+	// budget is how long the pass may spend writing barriers in all, and spent
+	// how long it has.
+	budget, spent time.Duration
+}
+
 // writeBarrier puts the barrier of a cache event into the shared cache. Once one
 // write in a pass has failed, the rest of the pass does not try: Redis is down
 // for all of them, and each try would hold the pass's transaction for a timeout.
-func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, down *bool) error {
+// A Redis that answers slowly is held to the same bound: when the writes of the
+// pass have used up the pass's budget, the rest wait for the next pass, so the
+// transaction is not held for the sum of the slow answers.
+func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, pass *barrierPass) error {
 	if r.cfg.Barrier == nil {
 		return nil
 	}
@@ -404,16 +422,20 @@ func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, down 
 	if !ok {
 		return nil
 	}
-	if *down {
+	if pass.down || pass.spent >= pass.budget {
+		pass.down = true
 		return &sinkError{sink: sinkBarrier, err: errBarrierSkipped}
 	}
-	ctx, cancel := context.WithTimeout(ctx, barrierTimeout)
+	ctx, cancel := context.WithTimeout(ctx, min(barrierTimeout, pass.budget-pass.spent))
 	defer cancel()
 	if aggregate, _ := strings.CutPrefix(event.Topic, cacheTopicPrefix); cacheKeys[aggregate].clocked {
 		version = max(version, time.Now().UnixNano())
 	}
-	if err := r.cfg.Barrier.WriteBarrier(ctx, namespace, key, version); err != nil {
-		*down = true
+	started := time.Now()
+	err := r.cfg.Barrier.WriteBarrier(ctx, namespace, key, version)
+	pass.spent += time.Since(started)
+	if err != nil {
+		pass.down = true
 		return &sinkError{sink: sinkBarrier, err: err}
 	}
 	return nil
