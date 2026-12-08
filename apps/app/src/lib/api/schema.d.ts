@@ -7393,6 +7393,20 @@ export type components = {
       /** @description run, day, or month */
       period: string;
     };
+    QueueStats: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/QueueStats.json
+       */
+      readonly $schema?: string;
+      /** Format: int64 */
+      queued: number;
+      /** Format: int64 */
+      running: number;
+      /** Format: int64 */
+      scheduled: number;
+    };
     ReplayDeadletterResponse: {
       /**
        * Format: uri
@@ -26413,7 +26427,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": unknown;
+          "application/json": components["schemas"]["QueueStats"];
         };
       };
       /** @description Unauthorized */

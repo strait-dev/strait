@@ -374,3 +374,45 @@ func TestOpenAPISchema_ErrorEnvelope(t *testing.T) {
 	}
 	require.True(t, found)
 }
+
+// The dashboard types its queue counts from the generated document, so the
+// stats response has to name them there.
+func TestOpenAPISchema_NamesTheQueueStats(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"responses"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
+
+	t.Run("REST-148 the stats response is a named schema", func(t *testing.T) {
+		ref := spec.Paths["/v1/stats"]["get"].Responses["200"].Content["application/json"].Schema.Ref
+		require.NotEmpty(t, ref, "the stats response has no schema")
+		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+		properties := make([]string, 0, len(schema.Properties))
+		for name := range schema.Properties {
+			if name != "$schema" {
+				properties = append(properties, name)
+			}
+		}
+		assert.ElementsMatch(t, []string{"queued", "running", "scheduled"}, properties)
+	})
+}
