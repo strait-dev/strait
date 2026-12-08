@@ -11,7 +11,7 @@
 (* Every action below is one database statement (or one transaction) in    *)
 (* the code. README.md names the statement behind each one.                *)
 (***************************************************************************)
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, RunFSM
 
 CONSTANTS
   Runs,               \* runs of one job
@@ -297,6 +297,9 @@ Fairness ==
   /\ \A x \in Runs : WF_vars(Tick(x)) /\ WF_vars(ReleaseRetry(x))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+RunMovesLegal == [][\A x \in Runs : RunStep(state[x], state'[x])]_vars
 
 TypeOK ==
   /\ state \in [Runs -> {"queued", "running"} \cup Final]

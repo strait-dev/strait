@@ -5,7 +5,7 @@
    claim holders that crash between the two, the expiry of reservations that no
    longer count, the seeding of the counter row from the ledger, held runs and
    the two ways they are released. See README.md. *)
-EXTENDS Naturals, FiniteSets, TLC
+EXTENDS Naturals, FiniteSets, TLC, RunFSM
 
 CONSTANTS
   Runs,             \* runs charged against the budget
@@ -417,6 +417,10 @@ Spec == Init /\ [][Next]_vars
 Symmetry == Permutations(Runs) \cup Permutations(Sweepers)
 
 -----------------------------------------------------------------------------
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+Real(s) == CASE s = "done" -> {"completed", "failed", "dead_letter", "timed_out"} [] OTHER -> {s}
+RunMovesLegal == [][\A r \in Runs : LiftedStep(Real(state[r]), Real(state'[r]))]_vars
 
 TypeOK ==
   /\ state \in [Runs -> {"queued", "running", "paused", "done", "canceled"}]

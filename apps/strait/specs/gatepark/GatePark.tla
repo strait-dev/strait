@@ -5,7 +5,7 @@
 (* reconciler releases one run when a probe is due; once a probe succeeds it  *)
 (* releases the rest.                                                         *)
 
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, RunFSM
 
 CONSTANTS
   Runs,
@@ -31,6 +31,10 @@ VARIABLES
 
 vars == <<state, parked, ready, attempts, up, closed, due, probing, probes,
           refusals, outages, crashes>>
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+Real(s) == CASE s = "dead" -> {"dead_letter", "failed"} [] OTHER -> {s}
+RunMovesLegal == [][\A r \in Runs : LiftedStep(Real(state[r]), Real(state'[r]))]_vars
 
 TypeOK ==
   /\ state \in [Runs -> {"queued", "running", "completed", "dead"}]

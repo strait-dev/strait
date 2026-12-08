@@ -1,0 +1,205 @@
+package domain
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// specsDir is apps/strait/specs, seen from this package.
+const specsDir = "../../specs"
+
+// runFSMModule is the one TLA+ module that holds the run move table.
+const runFSMModule = "common/RunFSM.tla"
+
+// specsWithOwnRunStates lists the specs whose quoted "queued" or "running" is not
+// the state of a run row, with the reason. Every other spec that names a run state
+// has to take the move table from RunFSM and check its steps against it.
+var specsWithOwnRunStates = map[string]string{
+	"drain":           "an executor's local view of a ready event, not runs.state",
+	"request-keys":    "the steps of a request that holds an Idempotency-Key, not runs.state",
+	"sharedconsumer":  "the receive of one queue consumer, which waits or fails, not runs.state",
+	"logdrain":        "a feed row of the log drain relay that fails or is sent, not runs.state",
+	"redelivery":      "the outcome of an event delivery, which fails or succeeds, not runs.state",
+	"webhooks":        "the claim of one webhook delivery, which fails or completes, not runs.state",
+	"wake":            "a node that waits for a notification, not runs.state",
+	"workflow-canary": "the status of a workflow canary, which completes, not runs.state",
+}
+
+var (
+	tlaMovePair   = regexp.MustCompile(`<<\s*"([a-z_]+)"\s*,\s*"([a-z_]+)"\s*>>`)
+	tlaStateWord  = regexp.MustCompile(`"(scheduled|queued|running|waiting|paused|completed|failed|timed_out|expired|canceled|dead_letter)"`)
+	tlaExtends    = regexp.MustCompile(`(?m)^EXTENDS\s+([^\n]+)`)
+	tlaStringWord = regexp.MustCompile(`"([a-z_]+)"`)
+)
+
+// tlaBlock returns the text of a definition from its name to the next blank line or
+// the next definition at column 0, so a table is read without the prose around it.
+func tlaBlock(t *testing.T, src, name string) string {
+	t.Helper()
+	start := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + `\s*==`).FindStringIndex(src)
+	require.NotNil(t, start, "%s is not defined", name)
+	rest := src[start[0]:]
+	end := regexp.MustCompile(`(?m)^\S`).FindAllStringIndex(rest, -1)
+	if len(end) > 1 {
+		return rest[:end[1][0]]
+	}
+	return rest
+}
+
+func readSpec(t *testing.T, rel string) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(specsDir, rel))
+	require.NoError(t, err, rel)
+	return string(body)
+}
+
+// TestSpecsRunFSMMatchesDomain is the link that keeps every model honest about which
+// run moves are legal: RunFSM.tla is compared with the table the code enforces.
+func TestSpecsRunFSMMatchesDomain(t *testing.T) {
+	t.Parallel()
+	src := readSpec(t, runFSMModule)
+
+	t.Run("RUNFSM-001 the states of the module are the states of the code", func(t *testing.T) {
+		t.Parallel()
+		words := tlaStringWord.FindAllStringSubmatch(tlaBlock(t, src, "RunStates"), -1)
+		modelStates := make([]string, 0, len(words))
+		for _, m := range words {
+			modelStates = append(modelStates, m[1])
+		}
+		codeStates := make([]string, 0, len(RunStates()))
+		for _, s := range RunStates() {
+			codeStates = append(codeStates, string(s))
+		}
+		sort.Strings(modelStates)
+		sort.Strings(codeStates)
+		assert.Equal(t, codeStates, modelStates)
+	})
+
+	t.Run("RUNFSM-002 the moves of the module are the moves of the code", func(t *testing.T) {
+		t.Parallel()
+		model := map[runStateMove]bool{}
+		for _, m := range tlaMovePair.FindAllStringSubmatch(tlaBlock(t, src, "RunMoves"), -1) {
+			move := runStateMove{from: RunStateName(m[1]), to: RunStateName(m[2])}
+			assert.False(t, model[move], "RunFSM lists %s -> %s twice", move.from, move.to)
+			model[move] = true
+		}
+
+		code := map[runStateMove]bool{}
+		for _, from := range RunStates() {
+			for _, to := range NextRunStates(from) {
+				code[runStateMove{from: from, to: to}] = true
+			}
+		}
+		for move := range code {
+			assert.True(t, model[move], "the code allows %s -> %s and RunFSM.tla does not", move.from, move.to)
+		}
+		for move := range model {
+			assert.True(t, code[move], "RunFSM.tla allows %s -> %s and the code does not", move.from, move.to)
+		}
+		assert.Len(t, model, len(code))
+	})
+
+	t.Run("RUNFSM-003 the final states are the states with no move out", func(t *testing.T) {
+		t.Parallel()
+		// RunFSM derives FinalRunStates from RunMoves, so the check above covers it. This
+		// pins the count the specs rely on: six states end a run and five do not.
+		assert.Len(t, FinalRunStates(), 6)
+		assert.Len(t, RunStates(), 11)
+	})
+}
+
+// TestSpecsUseOneRunFSM keeps a spec from carrying a move table of its own, and makes
+// every spec that moves a run say so in a property its main configuration checks.
+func TestSpecsUseOneRunFSM(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir(specsDir)
+	require.NoError(t, err)
+
+	var specs []string
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != "common" {
+			specs = append(specs, entry.Name())
+		}
+	}
+	require.NotEmpty(t, specs)
+
+	for _, dir := range specs {
+		t.Run("RUNFSM-010 "+dir, func(t *testing.T) {
+			t.Parallel()
+			tlas, err := filepath.Glob(filepath.Join(specsDir, dir, "*.tla"))
+			require.NoError(t, err)
+
+			var real string
+			for _, path := range tlas {
+				info, lerr := os.Lstat(path)
+				require.NoError(t, lerr)
+				if info.Mode()&os.ModeSymlink == 0 {
+					require.Empty(t, real, "%s holds more than one spec of its own", dir)
+					real = path
+					continue
+				}
+				// A symlink is only ever the shared module.
+				target, rerr := os.Readlink(path)
+				require.NoError(t, rerr)
+				assert.Equal(t, filepath.Join("..", runFSMModule), target, "%s links a module other than RunFSM", path)
+			}
+			require.NotEmpty(t, real, "%s has no spec", dir)
+
+			body, err := os.ReadFile(real)
+			require.NoError(t, err)
+			src := string(body)
+
+			// No table of moves between run states outside RunFSM.
+			for _, m := range tlaMovePair.FindAllStringSubmatch(src, -1) {
+				from, to := RunStateName(m[1]), RunStateName(m[2])
+				assert.False(t, from.Valid() && to.Valid(),
+					"%s writes the move %s -> %s itself; EXTEND RunFSM and use RunStep or LiftedStep", dir, from, to)
+			}
+
+			extends := false
+			for _, m := range tlaExtends.FindAllStringSubmatch(src, -1) {
+				for _, name := range strings.Split(m[1], ",") {
+					if strings.TrimSpace(name) == "RunFSM" {
+						extends = true
+					}
+				}
+			}
+
+			if reason, own := specsWithOwnRunStates[dir]; own {
+				assert.NotEmpty(t, reason)
+				assert.False(t, extends, "%s is listed as having states of its own and also extends RunFSM", dir)
+				return
+			}
+			if !extends {
+				assert.Empty(t, tlaStateWord.FindString(src),
+					"%s names a run state and does not extend RunFSM; extend it, or list the spec in specsWithOwnRunStates with the reason", dir)
+				return
+			}
+
+			assert.True(t, strings.Contains(src, "RunStep(") || strings.Contains(src, "LiftedStep("),
+				"%s extends RunFSM and checks no step against it", dir)
+			assert.Regexp(t, `(?m)^RunMovesLegal\s*==`, src, "%s must define RunMovesLegal", dir)
+
+			name := strings.TrimSuffix(filepath.Base(real), ".tla")
+			cfg, err := os.ReadFile(filepath.Join(specsDir, dir, name+".cfg"))
+			require.NoError(t, err)
+			assert.Regexp(t, `(?m)^\s*(PROPERTY|PROPERTIES)\b[^\n]*\bRunMovesLegal\b|(?m)^\s+[^\n]*\bRunMovesLegal\b`, string(cfg),
+				"%s.cfg must check RunMovesLegal", name)
+		})
+	}
+
+	t.Run("RUNFSM-011 the exemption list names specs that exist", func(t *testing.T) {
+		t.Parallel()
+		for dir := range specsWithOwnRunStates {
+			assert.True(t, slices.Contains(specs, dir), "%s is listed but is not a spec", dir)
+		}
+	})
+}

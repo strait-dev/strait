@@ -60,3 +60,7 @@ stand for. The reaper's silence fence (the heartbeat it saw) is modelled by
 [claim](../claim/README.md). Batch size and the window length are not modelled: `Take` may take
 any non-empty set of pending completions. Subscription deliveries behave as the job delivery
 does.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `st` takes `running` and `queued` as they are and `done` for `completed`, `failed` or `dead_letter`.

@@ -9,21 +9,23 @@
 (* 0 once the generation has moved on without a claim. kept holds earlier  *)
 (* claims that still match the generation, which only a mutation produces. *)
 (***************************************************************************)
-EXTENDS Integers, FiniteSets
+EXTENDS Integers, FiniteSets, RunFSM
 
 CONSTANTS
     MaxAttempts,    \* jobs.max_attempts
     MaxClaims,      \* claims ever made; claim i is held by executor i
     MaxFaults,      \* executors that go silent or die
     MaxReplays,     \* replays of a finished run
+    MaxSnoozes,     \* snoozes of one run (executor_snooze.go)
     Mode,           \* "http" or "worker" (jobs.execution_mode)
     Starts,         \* states a run is created in
-    Features,       \* subset of {"cancel", "sdk", "ttl", "pause", "wait", "deadline"}
+    Features,       \* subset of {"cancel", "sdk", "ttl", "pause", "wait", "deadline",
+                    \*            "snooze", "dep", "nonretry", "cap", "bulk", "purge"}
     Guards,         \* the code has all of AllGuards; a Broken config drops one
     Observe         \* TRUE records the history that some properties read
 
 AllGuards == {"state", "claim", "silence", "attemptHeartbeat", "reapOrphan",
-              "release", "sdkClaim", "newRun"}
+              "release", "sdkClaim", "newRun", "waitKind", "purgeFinal"}
 
 VARIABLES
     st,         \* runs.state
@@ -32,6 +34,8 @@ VARIABLES
     owner,      \* holder of the claim of the current runs.ready_generation, or 0
     kept,       \* earlier holders whose generation was never raised
     retry,      \* runs.next_retry_at: "none", "waiting" or "due"
+    wk,         \* what a waiting run waits for: "none", "event", "dep" or "timer"
+    gone,       \* the run row was deleted by retention
     hb,         \* run_attempts.heartbeat_at of the open attempt: "fresh" or "old"
     ttl,        \* runs.expires_at has passed
     ex,         \* executors
@@ -39,29 +43,25 @@ VARIABLES
     reaper,     \* Reaper.reapStale between its read and its writes
     expirer,    \* Reaper.reapExpired between its read and its write
     canceler,   \* handleCancelRun between its read and its write
-    claims, faults, replays, pauses,
+    claims, faults, replays, pauses, snoozes,
     finalWrites, acks, staleWrite, lostAttempt, reapedHealthy,
-    reapedHeard                 \* history, read only by properties
+    reapedHeard, wrongWake      \* history, read only by properties
 
-sched == <<claims, faults, replays, pauses>>
+sched == <<claims, faults, replays, pauses, snoozes>>
 history == <<finalWrites, acks, staleWrite, lostAttempt, reapedHealthy,
-             reapedHeard>>
-run == <<st, att, reason, owner, kept, retry>>
+             reapedHeard, wrongWake>>
+run == <<st, att, reason, owner, kept, retry, wk, gone>>
 vars == <<run, hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 
 Executors == 1..MaxClaims
-Open == {"scheduled", "queued", "running", "waiting", "paused"}
-Final == {"completed", "failed", "timed_out", "expired", "canceled", "dead_letter"}
-Reasons == {"none", "job_error", "crash"}
+Open == OpenRunStates
+Final == FinalRunStates
+Reasons == {"none", "job_error", "crash", "non_retryable", "system_error"}
 
-\* internal/domain/run_state.go, runMoves: the 22 moves.
-Moves ==
-    {<<"scheduled", t>> : t \in {"queued", "canceled", "expired"}} \cup
-    {<<"queued", t>> : t \in {"running", "canceled", "expired", "timed_out"}} \cup
-    {<<"running", t>> : t \in {"waiting", "paused", "completed", "failed",
-                               "timed_out", "canceled", "dead_letter", "queued"}} \cup
-    {<<"waiting", t>> : t \in {"running", "queued", "timed_out", "canceled"}} \cup
-    {<<"paused", t>> : t \in {"queued", "canceled", "timed_out"}}
+\* The states a run ends in when its attempts are spent or a retry cannot help:
+\* dead_letter, or failed when the dead-letter queue is full (deadletter.Cap.Target,
+\* reaper.go AdmitDeadLetters).
+Ends == IF "cap" \in Features THEN {"dead_letter", "failed"} ELSE {"dead_letter"}
 
 NoTask == [ex |-> 0, att |-> 0]
 Idle   == [pc |-> "idle", att |-> 0, ex |-> 0, heard |-> FALSE]
@@ -74,7 +74,7 @@ Ended == st \in Final
 \* The WHERE clauses of internal/store/run_moves.go, moveRun.
 
 \* r.state = from
-From(from) == "state" \in Guards => st = from
+From(from) == ~gone /\ ("state" \in Guards => st = from)
 
 \* The writer's claim has the current generation.
 Current(e) == owner = e \/ e \in kept
@@ -96,28 +96,29 @@ CountFinal ==
 
 \* A move into a final state. The generation stays.
 WriteFinal(to, why) ==
-    /\ st' = to /\ reason' = why /\ retry' = "none"
+    /\ st' = to /\ reason' = why /\ retry' = "none" /\ wk' = "none"
     /\ CountFinal
-    /\ UNCHANGED <<att, owner, kept>>
+    /\ UNCHANGED <<att, owner, kept, gone>>
 
 \* A move into queued: the generation rises, so nobody owns the run.
 WriteQueued(a, timer) ==
     /\ st' = "queued" /\ att' = a /\ reason' = "none" /\ owner' = 0 /\ kept' = {}
-    /\ retry' = timer
+    /\ retry' = timer /\ wk' = "none" /\ UNCHANGED gone
 
-KeepRun == UNCHANGED <<run, finalWrites>>
+KeepRun == UNCHANGED <<run, finalWrites, wrongWake>>
 
 -----------------------------------------------------------------------------
 Init ==
     /\ st \in Starts
     /\ att = 1 /\ reason = "none" /\ owner = 0 /\ kept = {} /\ retry = "none"
+    /\ wk = (IF st = "waiting" THEN "dep" ELSE "none") /\ gone = FALSE
     /\ hb = "old" /\ ttl = FALSE
     /\ ex = [e \in Executors |-> Free]
     /\ task = NoTask
     /\ reaper = Idle /\ expirer = "idle" /\ canceler = "idle"
-    /\ claims = 0 /\ faults = 0 /\ replays = 0 /\ pauses = 0
+    /\ claims = 0 /\ faults = 0 /\ replays = 0 /\ pauses = 0 /\ snoozes = 0
     /\ finalWrites = 0 /\ acks = 0 /\ staleWrite = FALSE /\ lostAttempt = FALSE
-    /\ reapedHealthy = FALSE /\ reapedHeard = FALSE
+    /\ reapedHealthy = FALSE /\ reapedHeard = FALSE /\ wrongWake = FALSE
 
 (***************************************************************************)
 (* Queue side                                                              *)
@@ -132,29 +133,29 @@ PromoteDue ==
 RetryComesDue ==
     /\ retry = "waiting"
     /\ retry' = "due"
-    /\ UNCHANGED <<st, att, reason, owner, kept, hb, ttl, ex, task, reaper,
-                   expirer, canceler, sched, history>>
+    /\ UNCHANGED <<st, att, reason, owner, kept, wk, gone, hb, ttl, ex, task,
+                   reaper, expirer, canceler, sched, history>>
 
 \* ReleaseDueRetries: clears the timer and sends the ready event.
 PromoteRetry ==
     /\ st = "queued" /\ retry = "due"
     /\ retry' = "none"
-    /\ UNCHANGED <<st, att, reason, owner, kept, hb, ttl, ex, task, reaper,
-                   expirer, canceler, sched, history>>
+    /\ UNCHANGED <<st, att, reason, owner, kept, wk, gone, hb, ttl, ex, task,
+                   reaper, expirer, canceler, sched, history>>
 
 \* pgQueClaimSQL: queued -> running, opening the attempt with its own heartbeat.
 Claim ==
     /\ claims < MaxClaims /\ st = "queued" /\ retry # "waiting"
     /\ LET e == claims + 1 IN
-         /\ st' = "running" /\ owner' = e /\ retry' = "none"
+         /\ st' = "running" /\ owner' = e /\ retry' = "none" /\ wk' = "none"
          /\ ex' = [ex EXCEPT ![e] =
                      [pc |-> IF Mode = "http" THEN "calling" ELSE "claimed",
                       att |-> att, health |-> "ok", faulted |-> FALSE]]
          /\ claims' = e
     /\ hb' = IF "attemptHeartbeat" \in Guards \/ claims = 0 THEN "fresh" ELSE hb
-    /\ UNCHANGED <<att, reason, kept, ttl, task, reaper, expirer, canceler,
-                   faults, replays, pauses, finalWrites, acks, staleWrite,
-                   lostAttempt, reapedHealthy, reapedHeard>>
+    /\ UNCHANGED <<att, reason, kept, gone, ttl, task, reaper, expirer, canceler,
+                   faults, replays, pauses, snoozes, finalWrites, acks, staleWrite,
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
 (***************************************************************************)
 (* Executors, heartbeats and faults                                        *)
@@ -192,7 +193,7 @@ Silence(e) ==
     /\ ex' = [ex EXCEPT ![e].health = "silent", ![e].faulted = TRUE]
     /\ faults' = faults + 1
     /\ UNCHANGED <<run, hb, ttl, task, reaper, expirer, canceler, claims,
-                   replays, pauses, history>>
+                   replays, pauses, snoozes, history>>
 
 Recover(e) ==
     /\ ex[e].health = "silent"
@@ -205,7 +206,7 @@ Die(e) ==
     /\ ex' = [ex EXCEPT ![e].health = "dead", ![e].faulted = TRUE]
     /\ faults' = faults + 1
     /\ UNCHANGED <<run, hb, ttl, task, reaper, expirer, canceler, claims,
-                   replays, pauses, history>>
+                   replays, pauses, snoozes, history>>
 
 CloseTask(e) == task' = IF task.ex = e THEN NoTask ELSE task
 
@@ -213,24 +214,53 @@ CloseTask(e) == task' = IF task.ex = e THEN NoTask ELSE task
 \* answers nil, so the caller enqueues webhooks and triggers.
 ExecutorFinal(e, to, why) ==
     LET applied == ExecutorWhere(e)
-        ok == applied \/ (st = to /\ Holds(e))
+        ok == applied \/ (~gone /\ st = to /\ Holds(e))
     IN /\ IF applied THEN WriteFinal(to, why) ELSE KeepRun
        /\ acks' = IF Observe /\ ok /\ acks < 2 THEN acks + 1 ELSE acks
        /\ staleWrite' = (staleWrite \/ (Observe /\ applied /\ owner # e))
        /\ ex' = [ex EXCEPT ![e] = Done]
        /\ CloseTask(e)
        /\ UNCHANGED <<hb, ttl, reaper, expirer, canceler, sched, lostAttempt,
-                      reapedHealthy, reapedHeard>>
+                      reapedHealthy, reapedHeard, wrongWake>>
 
 \* handleSuccessWithStats -> completeRunWithWebhook.
 Succeed(e) ==
     /\ ex[e].pc = "calling" /\ ex[e].health = "ok"
     /\ ExecutorFinal(e, "completed", "none")
 
-\* handleFailure / handleTimeout with no attempt left.
+\* handleFailure / handleTimeout with no attempt left: deadLetterTarget gives
+\* dead_letter, or failed when the dead-letter queue turns the run away.
 FailLast(e) ==
     /\ ex[e].pc = "calling" /\ ex[e].health = "ok" /\ ex[e].att >= MaxAttempts
-    /\ ExecutorFinal(e, "dead_letter", "job_error")
+    /\ \E to \in Ends : ExecutorFinal(e, to, "job_error")
+
+\* refuseRun, handleSystemFailure and a failure the retry policy never retries
+\* (poison pill, non-retryable error, snooze budget spent): the run ends with
+\* attempts left, so dead_letter does not mean the attempts are spent.
+FailNow(e) ==
+    /\ "nonretry" \in Features
+    /\ ex[e].pc = "calling" /\ ex[e].health = "ok"
+    /\ \E to \in Ends, why \in {"non_retryable", "system_error"} :
+         ExecutorFinal(e, to, why)
+
+\* snoozeRun / waitRun -> moveToWaiting -> SnoozeRunWithLock: running -> waiting
+\* on the same attempt with a wake time. Like every executor write it passes the
+\* claim in ctx; the move releases the claim.
+Snooze(e) ==
+    /\ "snooze" \in Features /\ snoozes < MaxSnoozes
+    /\ ex[e].pc = "calling" /\ ex[e].health = "ok"
+    /\ IF ExecutorWhere(e)
+       THEN /\ st' = "waiting" /\ owner' = 0 /\ kept' = {}
+            /\ retry' = "waiting" /\ wk' = "timer"
+            /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
+            /\ snoozes' = snoozes + 1
+            /\ UNCHANGED <<att, reason, gone, finalWrites, lostAttempt, wrongWake>>
+       ELSE /\ KeepRun
+            /\ UNCHANGED <<snoozes, staleWrite, lostAttempt, wrongWake>>
+    /\ ex' = [ex EXCEPT ![e] = Done]
+    /\ CloseTask(e)
+    /\ UNCHANGED <<hb, ttl, reaper, expirer, canceler, claims, faults, replays,
+                   pauses, acks, reapedHealthy, reapedHeard, wrongWake>>
 
 \* requeueRunForRetry: one UpdateRunStatus(running, queued) that also sets
 \* next_retry_at.
@@ -242,13 +272,13 @@ FailRetry(e) ==
             /\ lostAttempt' = (lostAttempt \/
                   (Observe /\ st = "running" /\ ex[e].att + 1 <= att))
             /\ UNCHANGED finalWrites
-       ELSE KeepRun /\ UNCHANGED <<staleWrite, lostAttempt>>
+       ELSE KeepRun /\ UNCHANGED <<staleWrite, lostAttempt, wrongWake>>
     /\ ex' = [ex EXCEPT ![e] = Done]
     /\ CloseTask(e)
     /\ UNCHANGED <<hb, ttl, reaper, expirer, canceler, sched, acks,
-                   reapedHealthy, reapedHeard>>
+                   reapedHealthy, reapedHeard, wrongWake>>
 
-ExecutorStep(e) == Succeed(e) \/ FailLast(e) \/ FailRetry(e)
+ExecutorStep(e) == Succeed(e) \/ FailLast(e) \/ FailRetry(e) \/ FailNow(e) \/ Snooze(e)
 
 (***************************************************************************)
 (* SDK calls, from customer code. UpdateRunStatusForActiveRun and moveRun  *)
@@ -266,7 +296,7 @@ SdkFinal(e, to, why) ==
     /\ WriteFinal(to, why)
     /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
-                   lostAttempt, reapedHealthy, reapedHeard>>
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
 SdkComplete(e) == SdkFinal(e, "completed", "none")
 SdkFail(e) == SdkFinal(e, "failed", "job_error")
@@ -277,17 +307,42 @@ SdkWait(e) ==
     /\ "wait" \in Features /\ pauses = 0
     /\ ex[e].pc = "calling"
     /\ SdkWhere(e)
-    /\ st' = "waiting" /\ owner' = 0 /\ kept' = {} /\ pauses' = 1
+    /\ st' = "waiting" /\ owner' = 0 /\ kept' = {} /\ pauses' = 1 /\ wk' = "event"
     /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
-    /\ UNCHANGED <<att, reason, retry, hb, ttl, ex, task, reaper, expirer,
-                   canceler, claims, faults, replays, finalWrites, acks,
-                   lostAttempt, reapedHealthy, reapedHeard>>
+    /\ UNCHANGED <<att, reason, retry, gone, hb, ttl, ex, task, reaper, expirer,
+                   canceler, claims, faults, replays, snoozes, finalWrites, acks,
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
 \* The event arrives: waiting -> queued, a new generation and the same attempt.
+\* A run waits for an event only if it opened an event wait: a snoozed run has a
+\* timer and a run held on job dependencies has neither (store.WakeSnoozedRuns,
+\* ListWaitingRunsByJobIDs).
 Wake ==
-    /\ st = "waiting"
+    /\ st = "waiting" /\ ("waitKind" \in Guards => wk = "event")
     /\ WriteQueued(att, "none")
-    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
+    /\ wrongWake' = (wrongWake \/ (Observe /\ wk # "event"))
+    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, finalWrites,
+                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+
+\* WakeSnoozedRuns: a waiting run whose wake time has come is queued, with a new
+\* generation. The wake time is the only thing it looks at.
+WakeSnoozed ==
+    /\ st = "waiting" /\ retry = "due"
+    /\ WriteQueued(att, "none")
+    /\ wrongWake' = (wrongWake \/ (Observe /\ wk # "timer"))
+    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, finalWrites,
+                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+
+\* tryReleaseDependencyRuns -> UpdateRunStatus(waiting, queued) for a run that
+\* never started and has no wake time, once its job dependencies are met. The
+\* dependency check is folded into this step: specs/depwait models it.
+DepRelease ==
+    /\ "dep" \in Features
+    /\ st = "waiting" /\ ("waitKind" \in Guards => wk = "dep")
+    /\ WriteQueued(att, "none")
+    /\ wrongWake' = (wrongWake \/ (Observe /\ wk # "dep"))
+    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, finalWrites,
+                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
 
 (***************************************************************************)
 (* Reaper: lost heartbeats                                                 *)
@@ -304,7 +359,7 @@ ReaperList ==
     /\ reapedHealthy' = (reapedHealthy \/
           (Observe /\ owner # 0 /\ Registered(owner) /\ ~ex[owner].faulted))
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched,
-                   finalWrites, acks, staleWrite, lostAttempt, reapedHeard>>
+                   finalWrites, acks, staleWrite, lostAttempt, reapedHeard, wrongWake>>
 
 \* reapStale: attempts left? A read of the jobs, no write.
 ReaperDecide ==
@@ -324,22 +379,23 @@ ReaperRequeue ==
             /\ lostAttempt' = (lostAttempt \/
                   (Observe /\ st = "running" /\ reaper.att + 1 <= att))
             /\ UNCHANGED finalWrites
-       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, lostAttempt>>
+       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, lostAttempt, wrongWake>>
     /\ reaper' = Idle
     /\ UNCHANGED <<hb, ttl, ex, task, expirer, canceler, sched, acks,
-                   reapedHealthy>>
+                   reapedHealthy, wrongWake>>
 
 \* crashStaleMoves: its row of MoveRuns, to dead_letter with reason crash.
 ReaperCrash ==
     /\ reaper.pc = "crash"
     /\ IF ReaperWhere
-       THEN /\ WriteFinal("dead_letter", "crash")
+       THEN \E to \in Ends :
+            /\ WriteFinal(to, "crash")
             /\ staleWrite' = (staleWrite \/ (Observe /\ owner # reaper.ex))
             /\ reapedHeard' = (reapedHeard \/ (Observe /\ reaper.heard))
-       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard>>
+       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, wrongWake>>
     /\ reaper' = Idle
     /\ UNCHANGED <<hb, ttl, ex, task, expirer, canceler, sched, acks,
-                   lostAttempt, reapedHealthy>>
+                   lostAttempt, reapedHealthy, wrongWake>>
 
 \* requeueLostWorkerRunsSQL: gives up the open task of a lost worker. With
 \* attempts left the run is queued; on the last attempt it keeps running with no
@@ -371,7 +427,7 @@ ExpireWrite ==
     /\ IF From(expirer) THEN WriteFinal("expired", "none") ELSE KeepRun
     /\ expirer' = "idle"
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, canceler, sched, acks, staleWrite,
-                   lostAttempt, reapedHealthy, reapedHeard>>
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
 \* reapRunDeadlines: the run timeout ends the run from any state it has not
 \* ended in, whoever holds it.
@@ -379,7 +435,7 @@ DeadlinePasses ==
     /\ "deadline" \in Features /\ st \in {"queued", "running", "waiting", "paused"}
     /\ WriteFinal("timed_out", "none")
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
-                   staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+                   staleWrite, lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
 \* handleCancelRun: GetRun, then UpdateRunStatus(read state, canceled).
 CancelRead ==
@@ -392,20 +448,38 @@ CancelWrite ==
     /\ IF From(canceler) THEN WriteFinal("canceled", "none") ELSE KeepRun
     /\ canceler' = "done"
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, sched, acks, staleWrite,
-                   lostAttempt, reapedHealthy, reapedHeard>>
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
 \* A replay (POST /v1/runs/{runID}/replay, ReplayDeadLetter) creates a new run,
 \* which starts like any other, and does not write the original. The mutation
 \* requeues a dead letter in place instead.
 Replay ==
-    /\ replays < MaxReplays /\ Ended
+    /\ replays < MaxReplays /\ Ended /\ ~gone
     /\ replays' = replays + 1
     /\ IF "newRun" \in Guards
-          THEN KeepRun /\ UNCHANGED <<finalWrites, acks>>
+          THEN KeepRun /\ UNCHANGED <<finalWrites, acks, wrongWake>>
           ELSE /\ st = "dead_letter" /\ WriteQueued(1, "none")
                /\ finalWrites' = 0 /\ acks' = 0
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, claims, faults,
-                   pauses, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+                   pauses, snoozes, staleWrite, lostAttempt, reapedHealthy,
+                   reapedHeard, wrongWake>>
+
+\* BulkCancelRuns: one statement moves every run of its batch that is not final
+\* to canceled, from whatever state it reads under its own row lock, and holds
+\* no claim.
+BulkCancel ==
+    /\ "bulk" \in Features /\ ~Ended
+    /\ WriteFinal("canceled", "none")
+    /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
+                   staleWrite, lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
+
+\* DeleteRetainedRuns: a run that finished before its cutoff is deleted with its
+\* rows. Every later write to it finds no row.
+Purge ==
+    /\ "purge" \in Features /\ ("purgeFinal" \in Guards => Ended) /\ ~gone
+    /\ gone' = TRUE
+    /\ UNCHANGED <<st, att, reason, owner, kept, retry, wk, hb, ttl, ex, task,
+                   reaper, expirer, canceler, sched, history>>
 
 (***************************************************************************)
 (* Pause and resume                                                        *)
@@ -417,8 +491,8 @@ Pause ==
     /\ st' = "paused" /\ pauses' = 1
     /\ IF "release" \in Guards THEN owner' = 0 /\ kept' = {}
                                ELSE UNCHANGED <<owner, kept>>
-    /\ UNCHANGED <<att, reason, retry, hb, ttl, ex, task, reaper, expirer,
-                   canceler, claims, faults, replays, history>>
+    /\ UNCHANGED <<att, reason, retry, wk, gone, hb, ttl, ex, task, reaper, expirer,
+                   canceler, claims, faults, replays, snoozes, history>>
 
 \* handleResumeRun and RequeuePausedRuns: paused -> queued, a new generation and
 \* the same attempt. Without "release" neither move raises the generation, so
@@ -426,13 +500,15 @@ Pause ==
 Resume ==
     /\ "pause" \in Features /\ st = "paused"
     /\ st' = "queued" /\ reason' = "none" /\ owner' = 0 /\ retry' = "none"
+    /\ wk' = "none"
     /\ kept' = IF "release" \in Guards \/ owner = 0 THEN {} ELSE kept \cup {owner}
-    /\ UNCHANGED <<att, hb, ttl, ex, task, reaper, expirer, canceler, sched,
+    /\ UNCHANGED <<att, gone, hb, ttl, ex, task, reaper, expirer, canceler, sched,
                    history>>
 
 -----------------------------------------------------------------------------
 Next ==
-    \/ PromoteDue \/ RetryComesDue \/ PromoteRetry \/ Claim
+    \/ PromoteDue \/ RetryComesDue \/ PromoteRetry \/ Claim \/ WakeSnoozed \/ DepRelease
+    \/ BulkCancel \/ Purge
     \/ Age \/ ReaperList \/ ReaperDecide \/ ReaperRequeue \/ ReaperCrash
     \/ SweepRecover
     \/ TtlPasses \/ ExpireList \/ ExpireWrite \/ CancelRead \/ CancelWrite
@@ -447,7 +523,17 @@ Fairness ==
     /\ WF_vars(ReaperRequeue) /\ WF_vars(ReaperCrash) /\ WF_vars(SweepRecover)
     /\ \A e \in Executors : WF_vars(ExecutorStep(e)) /\ WF_vars(AssignTask(e))
 
+\* The loops that carry a run along and the people and events it waits for: the
+\* promoter, the timers, the wake of a wait, an operator's resume.
+Progress ==
+    /\ WF_vars(PromoteDue) /\ WF_vars(RetryComesDue) /\ WF_vars(PromoteRetry)
+    /\ WF_vars(WakeSnoozed) /\ WF_vars(DepRelease) /\ WF_vars(Wake)
+    /\ WF_vars(Resume) /\ WF_vars(Claim)
+
 Spec == Init /\ [][Next]_vars /\ Fairness
+
+\* Spec with the loops that move a run forward, for the liveness properties.
+LiveSpec == Spec /\ Progress
 
 -----------------------------------------------------------------------------
 \* Properties
@@ -459,6 +545,8 @@ TypeOK ==
     /\ owner \in 0..MaxClaims
     /\ kept \subseteq Executors
     /\ retry \in {"none", "waiting", "due"}
+    /\ wk \in {"none", "event", "dep", "timer"}
+    /\ gone \in BOOLEAN
     /\ hb \in {"fresh", "old"}
     /\ \A e \in Executors :
          /\ ex[e].pc \in {"free", "claimed", "calling", "done"}
@@ -473,7 +561,20 @@ OneFinalWrite == finalWrites <= 1
 
 FinalNeverLeft == [][Ended => st' = st]_vars
 
-OnlyAllowedMoves == [][st' = st \/ <<st, st'>> \in Moves]_vars
+\* Every step of runs.state is an edge of internal/domain runMoves, taken from RunFSM.
+RunMovesLegal == [][RunStep(st, st')]_vars
+OnlyAllowedMoves == RunMovesLegal
+
+\* A wait is ended only by what it waits for, and only a waiting run has a wait.
+WaitKindMatchesState ==
+    /\ (st = "waiting") <=> (wk # "none")
+    /\ wk = "timer" => retry # "none"
+    /\ wk \in {"event", "dep"} => retry = "none"
+WakeOnlyItsWait == Observe /\ ~wrongWake
+
+\* A deleted run was final and stays so.
+GoneWasFinal == Observe /\ (gone => Ended)
+GoneStays == [][gone => gone']_vars
 
 \* A dead executor's claim does not stay: the run is requeued or ends. A run an
 \* operator holds paused is allowed to stay held.
@@ -488,8 +589,17 @@ OneFinalAck == Observe /\ acks <= 1
 OnlyClaimHolderWrites == Observe /\ ~staleWrite
 RetryAdvancesAttempt == Observe /\ ~lostAttempt
 AttemptNeverGoesBack == [][att' >= att]_vars
-\* The model has only retryable failures, so dead_letter means attempts spent.
-DeadLetterOnlyWhenSpent == st = "dead_letter" => att >= MaxAttempts
+\* A retryable failure, or a lost heartbeat, dead-letters only when the attempts are
+\* spent. A failure no retry can help ends the run at once, with its own reason.
+DeadLetterOnlyWhenSpent ==
+    (st = "dead_letter" /\ reason \in {"job_error", "crash"}) => att >= MaxAttempts
+
+\* A run that is not held by an operator or by something it waits for ends.
+Terminates == <>Ended
+\* A timer that is set fires.
+TimersFire == (retry # "none") ~> (retry = "none")
+\* A queued run is claimed, or ends, or is moved on.
+QueuedMovesOn == (st = "queued") ~> (st # "queued")
 ReaperSparesHealthyExecutor == Observe /\ ~reapedHealthy
 ReaperSparesHeardExecutor == Observe /\ ~reapedHeard
 

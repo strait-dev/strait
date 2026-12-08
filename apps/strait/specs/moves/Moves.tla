@@ -7,7 +7,7 @@
 (* own transaction), or a change to the coalescer under its mutex.         *)
 (* README.md names the code behind each one.                               *)
 (***************************************************************************)
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, RunFSM
 
 CONSTANTS
   Runs,              \* the job runs
@@ -261,6 +261,10 @@ Fairness ==
   /\ \A c \in Completions : WF_vars(AnswerMoved(c)) /\ WF_vars(Explain(c))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+Real(s) == CASE s = "done" -> {"completed", "failed", "dead_letter"} [] OTHER -> {s}
+RunMovesLegal == [][\A r \in Runs : LiftedStep(Real(st[r]), Real(st'[r]))]_vars
 
 TypeOK ==
   /\ st \in [Runs -> {"running", "queued", "done"}]

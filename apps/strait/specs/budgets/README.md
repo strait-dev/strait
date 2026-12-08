@@ -82,3 +82,7 @@ reseed.
   the same `SettleCost`.
 - A run's price is fixed. Reserving less than a run later costs would raise the bound by the
   difference.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `state` takes `queued`, `running`, `paused` and `canceled` as they are and `done` for `completed`, `failed`, `dead_letter` or `timed_out`.

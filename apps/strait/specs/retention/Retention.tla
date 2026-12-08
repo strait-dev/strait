@@ -1,11 +1,13 @@
 ----------------------------- MODULE Retention -----------------------------
 \* One idempotency key and the run it started, with run retention, triggers that
-\* send the key again, a dead-letter replay in place, and the sweep of
-\* the run's ready-event rows.
+\* send the key again, and the sweep of the run's ready-event rows. A dead-letter
+\* replay creates a new run without the key (api.newReplayRun) and leaves the
+\* first run final, so it does not appear here; InPlaceReplay switches on the
+\* in-place requeue an earlier version of the code did, as a mutation.
 \*
 \* Time is a counter. A key is good for KeyWindow ticks after its run finishes.
 
-EXTENDS Naturals
+EXTENDS Naturals, RunFSM
 
 CONSTANTS
   Retention,     \* the project's run retention, in ticks
@@ -13,7 +15,8 @@ CONSTANTS
   EngineWindow,  \* ticks ready-event rows are kept after the run ends
   MaxTime,
   Floor,         \* TRUE: a run is never deleted inside its key window
-  Recheck        \* TRUE: the delete rechecks the row it locked
+  Recheck,       \* TRUE: the delete rechecks the row it locked
+  InPlaceReplay  \* TRUE: a replay requeues the dead letter in place (not the code)
 
 VARIABLES
   now,
@@ -51,9 +54,11 @@ Finish ==
   /\ keyEnds' = now + KeyWindow
   /\ UNCHANGED <<now, emitted, picked, starts, doubled, killedLive>>
 
-\* Replay of a dead letter in place: the same row is queued again, and the
-\* requeue emits a ready event for its new generation.
+\* Mutation: replay of a dead letter in place. The same row is queued again, which
+\* is not an edge of the run move table, and the requeue emits a ready event for its
+\* new generation.
 Replay ==
+  /\ InPlaceReplay
   /\ run = "final"
   /\ run' = "queued"
   /\ emitted' = TRUE
@@ -104,10 +109,17 @@ Next == Tick \/ Finish \/ Replay \/ Pick \/ Delete \/ Trigger \/ SweepEngine
 
 Spec == Init /\ [][Next]_vars
 
+\* What each of this model's names stands for among the run states.
+Lift(r) == IF r = "queued" THEN {"queued"} ELSE IF r = "final" THEN FinalRunStates ELSE {}
+
 TypeOK ==
   /\ now \in 0..MaxTime
   /\ run \in {"queued", "final", "gone"}
   /\ starts \in 1..2
+
+\* The first run only takes edges of the run move table, and is deleted only once final.
+RunMovesLegal ==
+  [][run' = run \/ LiftedStep(Lift(run), Lift(run')) \/ (run = "final" /\ run' = "gone")]_vars
 
 \* A key inside its window never starts a second run.
 OneRunPerKeyWindow == ~doubled

@@ -53,3 +53,7 @@ configurations have no children, two repair passes and two starts. The child's e
 transaction that follows it are separate steps, and a crash between them is not repaired by this
 path. Wait expiry is in [spawn-wait](../spawn-wait/README.md), and the order of the row locks in
 [wait-lock-order](../wait-lock-order/README.md).
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `parent` takes the real states `waiting`, `queued` and `running`.

@@ -2,7 +2,7 @@
 (* A parent that waits on children it spawned, and possibly on an external event:
    which finished child may queue it again, and when. Also the reaper's repair of a
    received event that never queued the parent. *)
-EXTENDS Naturals
+EXTENDS Naturals, RunFSM
 
 CONSTANTS
     Children,     \* every child of the parent that finishes
@@ -178,6 +178,9 @@ Next ==
     \/ \E c \in Children : Finish(c) \/ Begin(c) \/ Check(c) \/ Commit(c)
 
 Spec == Init /\ [][Next]_vars
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+RunMovesLegal == [][RunStep(parent, parent')]_vars
 
 TypeOK ==
     /\ parent \in {"waiting", "queued", "running"}

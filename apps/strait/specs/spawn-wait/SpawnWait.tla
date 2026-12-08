@@ -2,7 +2,7 @@
 (* Runs that wait on a child they spawned: the spawn that takes a place under the
    project's event trigger limit, the resume when the children finish, and the
    reaper that times out a wait whose event never came. *)
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, RunFSM
 
 CONSTANTS
     Parents,        \* the runs of one project that spawn and await a child
@@ -138,6 +138,9 @@ Next ==
         \/ List(p) \/ Mark(p) \/ TimeOut(p) \/ Crash(p)
 
 Spec == Init /\ [][Next]_vars
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+RunMovesLegal == [][\A p \in Parents : RunStep(run[p], run'[p])]_vars
 
 TypeOK ==
     /\ run \in [Parents -> {"running", "waiting", "queued", "timed_out"}]

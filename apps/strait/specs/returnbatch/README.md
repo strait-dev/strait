@@ -66,3 +66,7 @@ again. The order runs are released in, which the integration tests cover.
 A release does not see a claim that has not committed, so it can release a run into a slot that
 claim is taking. The released run is parked again. The model's claim is one step, so it does not
 show this.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `status` takes `queued`, `running` and `canceled` as they are and `done` for `completed`, `failed` or `dead_letter`.

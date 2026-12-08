@@ -73,3 +73,7 @@ limit (333,774 distinct states).
 - Per-key concurrency limits count the same slot rows with one more column.
 - The reaper's age threshold and the attempt's `lease_duration` are one `Lease`: both come from
   `STALE_THRESHOLD`.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). The model's `state` takes the real run states. `PauseResume` is running to paused to queued taken as one step (running to queued is an edge on its own).

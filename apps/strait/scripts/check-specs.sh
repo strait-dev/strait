@@ -57,13 +57,28 @@ check() {
 
 for dir in */; do
   dir="${dir%/}"
-  specs=("$dir"/*.tla)
+  # common/ holds modules that specs EXTEND through a symlink in their own directory.
+  if [[ $dir == common ]]; then
+    continue
+  fi
+  specs=()
+  for candidate in "$dir"/*.tla; do
+    if [[ ! -L $candidate ]]; then
+      specs+=("$candidate")
+    fi
+  done
   if [[ ${#specs[@]} != 1 || ! -f ${specs[0]} ]]; then
     echo "FAIL  $dir: expected exactly one .tla file" >&2
     failures=$((failures + 1))
     continue
   fi
   spec="${specs[0]}"
+  for link in "$dir"/*.tla; do
+    if [[ -L $link && ! -f $link ]]; then
+      echo "FAIL  $link is a dangling link" >&2
+      failures=$((failures + 1))
+    fi
+  done
   name="$(basename "$spec" .tla)"
   for required in "$dir/$name.cfg" "$dir/${name}Broken.cfg"; do
     if [[ ! -f $required ]]; then

@@ -51,3 +51,7 @@ Job concurrency limits: an opened gate hands its runs to the limit parking, whic
 arithmetic: one failure closes the model's gate. A worker dying after its call. Start deadlines, so
 a run held behind a gate does not expire here. Runs that stop calling the endpoint they were gated
 on, which the release opens after five cooldowns of silence.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `state` takes the real names except `dead`, which stands for `dead_letter` or `failed` (the dead-letter queue turning a run away).

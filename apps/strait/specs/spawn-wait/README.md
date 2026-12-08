@@ -50,3 +50,7 @@ The broken configurations remove one guard each:
 Two runs, one wait each, a limit of one. Pause is not modelled: the reaper also times out a paused
 run, which keeps what it did before. Waits of workflow steps are not modelled: the limit neither
 counts nor refuses them.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `run` takes the real states of the parent: `running`, `waiting`, `queued` and `timed_out`.

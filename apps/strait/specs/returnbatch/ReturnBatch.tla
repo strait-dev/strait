@@ -6,7 +6,7 @@
 (* parked runs by sending their events again, in the transaction that made the *)
 (* room.                                                                       *)
 
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, RunFSM
 
 CONSTANTS
   Runs,
@@ -42,6 +42,10 @@ VARIABLES
 
 vars == <<status, park, queued, batch, retry, tries, phase, deciding, limit, paused,
           raises, pauses, cancels, faults, failed, dropped>>
+
+\* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
+Real(s) == CASE s = "done" -> {"completed", "failed", "dead_letter"} [] OTHER -> {s}
+RunMovesLegal == [][\A r \in Runs : LiftedStep(Real(status[r]), Real(status'[r]))]_vars
 
 TypeOK ==
   /\ status \in [Runs -> {"queued", "running", "done", "canceled"}]
