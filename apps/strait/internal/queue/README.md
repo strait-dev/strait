@@ -66,8 +66,11 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 2. A tick turns the events committed since the last tick into one batch. Every claim pays the
    same fixed statements for one run as for a hundred, so the executor polls on a wake at most
    once per `QUEUE_WAKE_POLL_GAP` (40 ms; the first wake after a quiet spell polls at once), and
-   the wakes between polls become one poll. The gap doubles up to `QUEUE_WAKE_POLL_GAP_MAX`
-   while polls claim many runs and halves back as they claim few.
+   the wakes between polls become one poll. The gap can double up to `QUEUE_WAKE_POLL_GAP_MAX`
+   while polls claim many runs and halve back as they claim few. The ceiling defaults to the gap
+   itself: a poll claims at most the pool's free slots, so a gap wider than slots over the arrival
+   rate caps claims below the arrival rate and the backlog feeds itself (measured at 300 per
+   second with 25 slots: start p99 of 37 s with a 250 ms ceiling, 1.5 to 3 s without).
 3. A consumer reads the whole batch and claims from it with one round trip: the claim moves a
    run to `running` only while it is queued at the generation its event names. It also says
    whether any cost budget covers the run's project or organization (`JobRun.NoCostBudget`),

@@ -145,7 +145,7 @@ type Config struct {
 	// that arrives among others waits for its poll; the gap doubles up to QueueWakePollGapMax
 	// while polls claim many runs.
 	QueueWakePollGap              time.Duration `env:"QUEUE_WAKE_POLL_GAP" default:"40ms"`
-	QueueWakePollGapMax           time.Duration `env:"QUEUE_WAKE_POLL_GAP_MAX" default:"250ms"`
+	QueueWakePollGapMax           time.Duration `env:"QUEUE_WAKE_POLL_GAP_MAX" default:"40ms"`
 	QueuePgQueMaintenanceInterval time.Duration `env:"QUEUE_PGQUE_MAINTENANCE_INTERVAL" default:"30s"`
 	QueuePgQueRotationPeriod      time.Duration `env:"QUEUE_PGQUE_ROTATION_PERIOD" default:"5m"`
 

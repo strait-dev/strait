@@ -155,7 +155,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 |---|---|---|
 | `QUEUE_PGQUE_TICK_INTERVAL` | `50ms` | How often the ready-event log closes a batch. |
 | `QUEUE_WAKE_POLL_GAP` | `40ms` | The least time between two claim polls that a wake causes. A claim costs the database the same fixed statements for one run as for many, so wakes inside the gap become one poll; a run that arrives among others waits up to this long for its poll, and the first wake after a quiet spell polls at once. |
-| `QUEUE_WAKE_POLL_GAP_MAX` | `250ms` | How wide the gap grows while polls claim many runs, so a backlog is claimed in fewer, larger polls. It halves back to `QUEUE_WAKE_POLL_GAP` as polls claim few. |
+| `QUEUE_WAKE_POLL_GAP_MAX` | `40ms` | How wide the gap may grow while polls claim many runs. At the default it equals `QUEUE_WAKE_POLL_GAP`, so the gap does not grow: a wider gap claims a backlog in fewer, larger polls, but a poll can claim no more runs than the pool has free slots, so a gap wider than slots divided by the arrival rate lets the backlog grow without bound. It halves back to `QUEUE_WAKE_POLL_GAP` as polls claim few. |
 | `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | `30s` | PgQue maintenance interval. Strait runs PgQue maintenance from its ticker so ready-event tables rotate without operator-managed cron. |
 | `QUEUE_PGQUE_ROTATION_PERIOD` | `5m` | PgQue event-table rotation period for Strait queue routes. Shorter periods reclaim acknowledged ready-event rows sooner. |
 

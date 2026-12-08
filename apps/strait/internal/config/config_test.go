@@ -100,7 +100,7 @@ func TestLoad_Defaults(t *testing.T) {
 		{"WorkerCompletionWindow", cfg.WorkerCompletionWindow, 5 * time.Millisecond},
 		{"QueuePgQueTickInterval", cfg.QueuePgQueTickInterval, 50 * time.Millisecond},
 		{"QueueWakePollGap", cfg.QueueWakePollGap, 40 * time.Millisecond},
-		{"QueueWakePollGapMax", cfg.QueueWakePollGapMax, 250 * time.Millisecond},
+		{"QueueWakePollGapMax", cfg.QueueWakePollGapMax, 40 * time.Millisecond},
 		{"PermissionCacheTTL", cfg.PermissionCacheTTL, 5 * time.Minute},
 		{"LogDrainWorkerInterval", cfg.LogDrainWorkerInterval, time.Second},
 		{"JobCacheTTL", cfg.JobCacheTTL, 5 * time.Minute},
