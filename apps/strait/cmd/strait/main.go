@@ -352,7 +352,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 		callback := workflow.NewStepCallback(path.queries, engine, slog.Default()).
 			WithMetrics(metrics).
 			WithDefinitionCache(definitions).
-			WithWaitFilter(eventfilter.Eval)
+			WithWaitFilter(eventfilter.Eval).
+			WithHandoffGroups()
 		return workflowRuntime{engine: engine, callback: callback}
 	}
 	apiWorkflows := newWorkflows(paths.api)
