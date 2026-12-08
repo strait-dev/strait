@@ -297,6 +297,18 @@ Five places hold load tests, each with its own harness:
   report flags every figure where a binary is more than 10% worse than the baseline, the binary
   labeled `master` or else the first label in alphabetical order. The
   recorded results are in [the system benchmark ledger](../test/loadtest/sysbench/ledger/README.md).
+
+  `sysbench -capacity` is the capacity matrix: twelve areas (HTTP runs, gRPC workers, workflow
+  chains, fan-out and DAGs, schedules, event waits, job chaining, webhook deliveries, API reads,
+  SSE streams, and multi-tenant limits), each driven as a step load on one server until a step
+  breaks the objective, on every binary and a fresh database per cell. The objective is p99
+  trigger to start under one second, no errors, shed under 1%, and every accepted unit finished.
+  The last step that held is the maximum sustainable load; the first step is the common load at
+  which latency and the database cost per unit are read. A cell whose endpoint circuit tripped
+  is invalid. `test/loadtest/sysbench/capacity.sh` builds three refs, runs the matrix (about
+  three hours on 4 vCPU and 8 GB) and writes [capacity.md](perf/capacity.md) and
+  `perf/capacity.json`; `-areas` and `-configs` pick part of it, and `-capacity-report` renders
+  the report again from the recorded cells.
 - `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
   area against an in-process server on the integration containers.
 - `internal/loadtest` (`-tags loadtest`): ramps, ceilings, chaos, and endurance against a

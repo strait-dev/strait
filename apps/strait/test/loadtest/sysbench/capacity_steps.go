@@ -312,7 +312,7 @@ func (c *cell) setupWorkflow(ctx context.Context, name string, build shape, para
 func workflowArea(name, title, unit string, kind loadKind, loads []float64, build shape, parallel int) area {
 	return area{
 		Name: name, Title: title, Unit: unit, Kind: kind, Steps: loads, KeepBodies: true,
-		Tuned: kind == kindRate, Warmup: kind == kindRate,
+		Warmup: kind == kindRate,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, wf, steps, err := c.setupWorkflow(ctx, name, build, parallel)
 			if err != nil {

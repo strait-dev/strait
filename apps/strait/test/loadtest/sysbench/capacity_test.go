@@ -1,0 +1,593 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func lat(p50, p99 float64) latency {
+	return latency{N: 100, P50: p50, P95: p99, P99: p99, Max: p99}
+}
+
+func TestStepOutJudge(t *testing.T) {
+	rate := area{Kind: kindRate}
+	burst := area{Kind: kindBurst, Budget: 20 * time.Second}
+	tests := []struct {
+		name    string
+		area    area
+		step    stepOut
+		held    bool
+		reasons []string
+	}{
+		{name: "a clean rate step holds", area: rate, held: true,
+			step: stepOut{Latencies: map[string]latency{"start": lat(20, 400)}}},
+		{name: "start p99 over a second breaks a rate step", area: rate,
+			step:    stepOut{Latencies: map[string]latency{"start": lat(200, 1500)}},
+			reasons: []string{"start p99 1500 ms"}},
+		{name: "handoff p99 over a second breaks a rate step", area: rate,
+			step:    stepOut{Latencies: map[string]latency{"start": lat(20, 100), "handoff": lat(300, 2000)}},
+			reasons: []string{"handoff p99 2000 ms"}},
+		{name: "delivery p99 over a second breaks a rate step", area: rate,
+			step:    stepOut{Latencies: map[string]latency{"start": lat(20, 100), "delivery": lat(300, 1200)}},
+			reasons: []string{"delivery p99 1200 ms"}},
+		{name: "read p99 over a second breaks a rate step", area: rate,
+			step:    stepOut{Latencies: map[string]latency{"read": lat(20, 1100)}},
+			reasons: []string{"read p99 1100 ms"}},
+		{name: "any error breaks the step", area: rate,
+			step:    stepOut{ErrorRate: 0.0005},
+			reasons: []string{"errors 0.05%"}},
+		{name: "shed over one percent breaks the step", area: rate,
+			step:    stepOut{ShedRate: 0.02},
+			reasons: []string{"shed 2.0%"}},
+		{name: "shed at one percent holds", area: rate, held: true,
+			step: stepOut{ShedRate: 0.01}},
+		{name: "an accepted unit that never finished breaks the step", area: rate,
+			step:    stepOut{Units: 100, Unfinished: 3},
+			reasons: []string{"3 of 100 units unfinished"}},
+		{name: "a burst inside its budget holds even with a long start", area: burst, held: true,
+			step: stepOut{DrainSecs: 19, Latencies: map[string]latency{"start": lat(8000, 15000)}}},
+		{name: "a burst over its budget breaks", area: burst,
+			step:    stepOut{DrainSecs: 21},
+			reasons: []string{"took 21 s of a 20 s budget"}},
+		{name: "a burst uses the default budget when the area names none", area: area{Kind: kindBurst},
+			step:    stepOut{DrainSecs: 31},
+			reasons: []string{"took 31 s of a 30 s budget"}},
+		{name: "a stream event p99 over a second breaks a burst", area: burst,
+			step:    stepOut{Latencies: map[string]latency{"stream": lat(100, 1300)}},
+			reasons: []string{"stream p99 1300 ms"}},
+		{name: "every missed objective is named", area: rate,
+			step:    stepOut{ErrorRate: 0.1, ShedRate: 0.5, Latencies: map[string]latency{"start": lat(1, 5000)}},
+			reasons: []string{"errors 10.00%", "shed 50.0%", "start p99 5000 ms"}},
+	}
+	for _, tt := range tests {
+		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			step := tt.step
+			step.judge(tt.area)
+			assert.Equal(t, tt.held, step.Held)
+			for _, reason := range tt.reasons {
+				assert.Contains(t, step.Why, reason)
+			}
+			if tt.held {
+				assert.Empty(t, step.Why)
+			}
+		})
+	}
+}
+
+func TestStepOutApplyCodes(t *testing.T) {
+	t.Run("LOAD-033 shed and errors are separate shares of the offers", func(t *testing.T) {
+		var s stepOut
+		s.applyCodes(map[string]int{"201": 90, "429": 6, "500": 3, "0": 1}, 100)
+
+		assert.InDelta(t, 0.06, s.ShedRate, 1e-9)
+		assert.InDelta(t, 0.04, s.ErrorRate, 1e-9)
+		assert.Equal(t, 100, s.Offered)
+	})
+}
+
+func TestCellResultFinish(t *testing.T) {
+	t.Run("LOAD-033 the maximum is the last step that held and the common load is the first", func(t *testing.T) {
+		cr := &cellResult{Steps: []stepOut{
+			{Load: 100, Held: true, UnitsPerSec: 98},
+			{Load: 200, Held: true, UnitsPerSec: 195},
+			{Load: 400, Held: false, UnitsPerSec: 300},
+		}}
+
+		cr.finish()
+
+		assert.InDelta(t, 200, cr.MaxLoad, 0)
+		assert.InDelta(t, 195, cr.MaxUnitsPerSec, 0)
+		require.NotNil(t, cr.Common)
+		assert.InDelta(t, 100, cr.Common.Load, 0)
+	})
+
+	t.Run("LOAD-033 a cell whose first step broke has no maximum", func(t *testing.T) {
+		cr := &cellResult{Steps: []stepOut{{Load: 100, Held: false}}}
+
+		cr.finish()
+
+		assert.Zero(t, cr.MaxLoad)
+		require.NotNil(t, cr.Common)
+	})
+}
+
+func cellOf(area, binary string, max float64, startP99 float64) *cellResult {
+	cr := &cellResult{Area: area, Title: area, Binary: binary, Config: "default", MaxLoad: max}
+	cr.Common = &stepOut{Load: 10, Held: true, Latencies: map[string]latency{"start": lat(startP99/2, startP99)}}
+	cr.Steps = []stepOut{*cr.Common}
+	return cr
+}
+
+func TestCompare(t *testing.T) {
+	tests := []struct {
+		name    string
+		c       *cellResult
+		other   *cellResult
+		verdict string
+	}{
+		{name: "more load is better", c: cellOf("a", "v2-head", 300, 50), other: cellOf("a", "master", 200, 50), verdict: "better"},
+		{name: "less load is worse", c: cellOf("a", "v2-head", 150, 50), other: cellOf("a", "master", 200, 50), verdict: "worse"},
+		{name: "within ten percent is the same", c: cellOf("a", "v2-head", 210, 50), other: cellOf("a", "master", 200, 50), verdict: "same"},
+		{name: "the same load with a lower p99 is better", c: cellOf("a", "v2-head", 200, 100), other: cellOf("a", "master", 200, 400), verdict: "better"},
+		{name: "the same load with a higher p99 is worse", c: cellOf("a", "v2-head", 200, 400), other: cellOf("a", "master", 200, 100), verdict: "worse"},
+		{name: "a p99 gap under five milliseconds is the same", c: cellOf("a", "v2-head", 200, 1), other: cellOf("a", "master", 200, 4), verdict: "same"},
+		{name: "a baseline that held nothing is beaten by anything", c: cellOf("a", "v2-head", 50, 50), other: cellOf("a", "master", 0, 50), verdict: "better"},
+		{name: "two cells that held nothing are the same", c: cellOf("a", "v2-head", 0, 50), other: cellOf("a", "master", 0, 50), verdict: "same"},
+		{name: "a missing cell cannot be compared", c: cellOf("a", "v2-head", 100, 50), other: nil, verdict: "n/a"},
+		{name: "an invalid cell cannot be compared", c: cellOf("a", "v2-head", 100, 50), other: func() *cellResult {
+			cr := cellOf("a", "master", 100, 50)
+			cr.Invalid = "2 endpoint circuits were open after step 300"
+			return cr
+		}(), verdict: "n/a"},
+		{name: "a skipped cell cannot be compared", c: func() *cellResult {
+			cr := cellOf("a", "v2-head", 100, 50)
+			cr.Skipped = "not supported"
+			return cr
+		}(), other: cellOf("a", "master", 100, 50), verdict: "n/a"},
+		{name: "a failed cell with no steps cannot be compared", c: cellOf("a", "v2-head", 100, 50), other: &cellResult{Failed: "setup: boom"}, verdict: "n/a"},
+	}
+	for _, tt := range tests {
+		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			got := compare(tt.c, tt.other)
+
+			assert.Equal(t, tt.verdict, got.Verdict, got.Why)
+		})
+	}
+
+	t.Run("LOAD-033 holding a step against a column that held none says so without a ratio", func(t *testing.T) {
+		got := compare(cellOf("a", "v2-head", 50, 50), cellOf("a", "master", 0, 50))
+
+		assert.Equal(t, "better", got.Verdict)
+		assert.Zero(t, got.MaxLoadRatio)
+		assert.Contains(t, got.Why, "held no step")
+	})
+
+	t.Run("LOAD-033 holding no step against a column that held one is worse", func(t *testing.T) {
+		got := compare(cellOf("a", "v2-head", 0, 50), cellOf("a", "master", 50, 50))
+
+		assert.Equal(t, "worse", got.Verdict)
+		assert.Contains(t, got.Why, "holds no step")
+	})
+
+	t.Run("LOAD-033 the tie break reads the latency the area is about", func(t *testing.T) {
+		mk := func(binary string, p99 float64) *cellResult {
+			cr := cellOf("10-api-reads", binary, 800, 5)
+			cr.Common.Latencies["read"] = lat(p99/2, p99)
+			return cr
+		}
+
+		got := compare(mk("v2-head", 20), mk("master", 200))
+
+		assert.Equal(t, "better", got.Verdict)
+		assert.Contains(t, got.Why, "read p99")
+	})
+}
+
+func TestPrimaryLatency(t *testing.T) {
+	for area, want := range map[string]string{
+		"01-http-runs": "start", "07-event-waits": "resume", "10-api-reads": "read",
+		"11-sse-10000": "stream", "09-webhooks": "start", "08-job-chaining": "start",
+	} {
+		t.Run("LOAD-033 "+area, func(t *testing.T) {
+			assert.Equal(t, want, primaryLatency(area))
+		})
+	}
+}
+
+func TestWorkflowTimings(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
+	steps := diamondShape("job")
+	run := workflowRun{Name: "w1", SentAt: t0}
+
+	t.Run("LOAD-033 roots wait to start and the rest wait behind their dependencies", func(t *testing.T) {
+		calls := map[stepKey]call{
+			{Run: "w1", Step: "a"}: {Arrived: at(10), Answered: at(20)},
+			{Run: "w1", Step: "b"}: {Arrived: at(30), Answered: at(60)},
+			{Run: "w1", Step: "c"}: {Arrived: at(25), Answered: at(40)},
+			{Run: "w1", Step: "d"}: {Arrived: at(90), Answered: at(100)},
+		}
+
+		start, handoff, total, missing := workflowTimings(calls, []workflowRun{run}, steps)
+
+		assert.Equal(t, []time.Duration{10 * time.Millisecond}, start)
+		assert.ElementsMatch(t, []time.Duration{10 * time.Millisecond, 5 * time.Millisecond, 30 * time.Millisecond}, handoff)
+		assert.Equal(t, []time.Duration{100 * time.Millisecond}, total)
+		assert.Zero(t, missing)
+	})
+
+	t.Run("LOAD-033 a run with a step that never called has no total", func(t *testing.T) {
+		calls := map[stepKey]call{
+			{Run: "w1", Step: "a"}: {Arrived: at(10), Answered: at(20)},
+			{Run: "w1", Step: "b"}: {Arrived: at(30), Answered: at(60)},
+		}
+
+		start, _, total, missing := workflowTimings(calls, []workflowRun{run}, steps)
+
+		assert.Len(t, start, 1)
+		assert.Empty(t, total)
+		assert.Equal(t, 2, missing)
+	})
+}
+
+func TestWorkflowShapes(t *testing.T) {
+	refs := func(steps []workflowStep) []string {
+		out := make([]string, len(steps))
+		for i, s := range steps {
+			out[i] = s.Ref
+		}
+		return out
+	}
+	known := func(t *testing.T, steps []workflowStep) {
+		t.Helper()
+		seen := map[string]bool{}
+		for _, s := range steps {
+			for _, d := range s.DependsOn {
+				assert.True(t, seen[d], "%s depends on %s, which is not defined before it", s.Ref, d)
+			}
+			seen[s.Ref] = true
+		}
+		assert.Len(t, seen, len(steps), "refs are unique")
+	}
+
+	t.Run("LOAD-033 a chain of 50 depends step on step", func(t *testing.T) {
+		steps := chainShape(50)("job")
+
+		require.Len(t, steps, 50)
+		known(t, steps)
+		assert.Empty(t, steps[0].DependsOn)
+		assert.Equal(t, []string{steps[48].Ref}, steps[49].DependsOn)
+	})
+
+	t.Run("LOAD-033 a fan-out of 998 children has a root and a join", func(t *testing.T) {
+		steps := fanShape(998)("job")
+
+		require.Len(t, steps, 1000)
+		known(t, steps)
+		assert.Len(t, steps[len(steps)-1].DependsOn, 998)
+	})
+
+	t.Run("LOAD-033 the diamond and the 5 level DAG have fan-in at the join", func(t *testing.T) {
+		diamond := diamondShape("job")
+		five := fiveLevelShape("job")
+
+		known(t, diamond)
+		known(t, five)
+		assert.Equal(t, []string{"a", "b", "c", "d"}, refs(diamond))
+		assert.ElementsMatch(t, []string{"b", "c"}, diamond[3].DependsOn)
+		assert.Len(t, five, 11)
+		assert.Equal(t, []string{"d1", "d2"}, five[len(five)-1].DependsOn)
+	})
+}
+
+func TestPace(t *testing.T) {
+	t.Run("LOAD-033 pace calls the function at the rate for the hold", func(t *testing.T) {
+		var calls atomic.Int64
+
+		n, first, last := pace(t.Context(), 100, 300*time.Millisecond, func(int) { calls.Add(1) })
+
+		assert.Equal(t, int(calls.Load()), n)
+		assert.InDelta(t, 30, n, 3)
+		assert.False(t, last.Before(first))
+		assert.Less(t, last.Sub(first), 400*time.Millisecond)
+	})
+
+	t.Run("LOAD-033 a load under one a second spaces the calls out", func(t *testing.T) {
+		n, _, _ := pace(t.Context(), 4, 900*time.Millisecond, func(int) {})
+
+		assert.Equal(t, 4, n)
+	})
+
+	t.Run("LOAD-033 a cancelled context stops the offers", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		n, _, _ := pace(ctx, 1000, time.Second, func(int) {})
+
+		assert.Zero(t, n)
+	})
+}
+
+func TestAreas(t *testing.T) {
+	areas := allAreas()
+
+	t.Run("LOAD-033 every area of the brief has a row", func(t *testing.T) {
+		var names []string
+		for _, a := range areas {
+			names = append(names, a.Name)
+		}
+		for _, prefix := range []string{"01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-", "09-", "10-", "11-", "12-"} {
+			assert.True(t, slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, prefix) }), "no area %s", prefix)
+		}
+	})
+
+	t.Run("LOAD-033 names are unique and the steps ascend", func(t *testing.T) {
+		seen := map[string]bool{}
+		for _, a := range areas {
+			assert.False(t, seen[a.Name], "duplicate area %s", a.Name)
+			seen[a.Name] = true
+			assert.True(t, slices.IsSorted(a.Steps), "%s steps must ascend", a.Name)
+			if a.Needs == nil {
+				assert.NotNil(t, a.Setup, "%s has no setup", a.Name)
+				assert.NotEmpty(t, a.Steps, "%s has no steps", a.Name)
+			}
+		}
+	})
+
+	t.Run("LOAD-033 an unknown area is refused", func(t *testing.T) {
+		_, err := selectAreas("01-http-runs,99-nope")
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "99-nope")
+	})
+
+	t.Run("LOAD-033 areas are picked in the order named", func(t *testing.T) {
+		got, err := selectAreas("12-tenants, 01-http-runs")
+
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, "12-tenants", got[0].Name)
+	})
+
+	t.Run("LOAD-033 log drains are skipped with a reason", func(t *testing.T) {
+		got, err := selectAreas("09-log-drains")
+
+		require.NoError(t, err)
+		assert.NotEmpty(t, got[0].Needs("master"))
+	})
+}
+
+func TestSink(t *testing.T) {
+	t.Run("LOAD-033 the sink keeps the first delivery of each run", func(t *testing.T) {
+		receiver, err := startSink()
+		require.NoError(t, err)
+		t.Cleanup(func() { receiver.close(context.Background()) })
+		post := func(body string) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, receiver.URL, strings.NewReader(body))
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+		}
+
+		post(`{"type":"run.completed","data":{"run_id":"r1"}}`)
+		first, ok := receiver.arrival("r1")
+		require.True(t, ok)
+		post(`{"type":"run.completed","data":{"run_id": "r1"}}`)
+		post(`{"run_id":"r2"}`)
+		post(`no id here`)
+
+		again, _ := receiver.arrival("r1")
+		assert.Equal(t, first, again)
+		assert.Equal(t, 2, receiver.count([]string{"r1", "r2", "r3"}))
+		_, ok = receiver.arrival("r3")
+		assert.False(t, ok)
+	})
+}
+
+func TestRouteName(t *testing.T) {
+	for url, want := range map[string]string{
+		"http://x/v1/runs?limit=50":              "runs_list",
+		"http://x/v1/runs/0198-abc":              "run_detail",
+		"http://x/v1/stats":                      "stats",
+		"http://x/v1/analytics/performance":      "dashboard",
+		"http://x/v1/analytics/performance?a=b":  "dashboard",
+		"http://x/v1/runs/0198-abc/not-a-stream": "run_detail",
+	} {
+		t.Run("LOAD-033 "+url, func(t *testing.T) {
+			assert.Equal(t, want, routeName(url))
+		})
+	}
+}
+
+func TestReadStream(t *testing.T) {
+	serve := func(t *testing.T, handler http.HandlerFunc) (string, *http.Client) {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		return srv.URL, srv.Client()
+	}
+	sem := make(chan struct{}, 4)
+
+	t.Run("LOAD-033 a stream ends at the event that says the run completed", func(t *testing.T) {
+		url, client := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: status\ndata: {\"status\":\"running\"}\n\n")
+			w.(http.Flusher).Flush()
+			_, _ = fmt.Fprint(w, "event: status\ndata: {\"status\":\"completed\"}\n\n")
+		})
+
+		got := readStream(t.Context(), client, url, "p", sem)
+
+		assert.Equal(t, http.StatusOK, got.status)
+		assert.False(t, got.opened.IsZero())
+		assert.False(t, got.terminal.IsZero())
+		assert.False(t, got.terminal.Before(got.opened))
+	})
+
+	t.Run("LOAD-033 a stream the server closes early has no terminal event", func(t *testing.T) {
+		url, client := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprint(w, "data: {\"status\":\"running\"}\n\n")
+		})
+
+		got := readStream(t.Context(), client, url, "p", sem)
+
+		assert.Equal(t, http.StatusOK, got.status)
+		assert.True(t, got.terminal.IsZero())
+	})
+
+	t.Run("LOAD-033 a refused open keeps the status and the start of the body", func(t *testing.T) {
+		url, client := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "database admission control throttled", http.StatusTooManyRequests)
+		})
+
+		got := readStream(t.Context(), client, url, "p", sem)
+
+		assert.Equal(t, http.StatusTooManyRequests, got.status)
+		assert.Contains(t, got.refusal, "admission control")
+		assert.True(t, got.terminal.IsZero())
+	})
+}
+
+func capacityCells() []*cellResult {
+	mk := func(area, binary, config string, max float64, p99 float64, note string) *cellResult {
+		cr := cellOf(area, binary, max, p99)
+		cr.Config = config
+		cr.Unit = "triggers/s"
+		cr.Kind = "rate"
+		cr.VCPU = 4
+		cr.MaxUnitsPerSec = max * 0.97
+		cr.Common.Cost = cost{Units: 100, Statements: 40, Commits: 6, WALBytes: 9000, PostgresCPUMs: 3.5}
+		cr.Common.Values = map[string]float64{"never_started": 0}
+		cr.Steps = []stepOut{*cr.Common, {Load: max * 2, Held: false, Why: note}}
+		return cr
+	}
+	return []*cellResult{
+		mk("01-http-runs", "master", "default", 200, 80, "start p99 5384 ms"),
+		mk("01-http-runs", "v2-before", "default", 300, 60, "shed 12.0%"),
+		mk("01-http-runs", "v2-head", "default", 500, 40, "start p99 1800 ms"),
+		mk("01-http-runs", "v2-head", "pool200", 800, 30, "shed 3.0%"),
+		{Area: "09-log-drains", Title: "Log drain deliveries", Binary: "master", Config: "default", Skipped: "no receiver"},
+		{Area: "09-log-drains", Title: "Log drain deliveries", Binary: "v2-head", Config: "default", Skipped: "no receiver"},
+	}
+}
+
+func TestBuildCapacity(t *testing.T) {
+	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-head": "008e50888"}, 8)
+
+	t.Run("LOAD-033 the cells of an area are placed under A, B and C", func(t *testing.T) {
+		require.Len(t, rep.Areas, 2)
+		httpArea := rep.Areas[0]
+		assert.Equal(t, "01-http-runs", httpArea.Area)
+		cfg := httpArea.Configs["default"]
+		require.NotNil(t, cfg)
+		assert.Contains(t, cfg.Cells, "A")
+		assert.Contains(t, cfg.Cells, "B")
+		assert.Contains(t, cfg.Cells, "C")
+		assert.Contains(t, httpArea.Configs, "pool200")
+	})
+
+	t.Run("LOAD-033 C is judged against A and against B", func(t *testing.T) {
+		cfg := rep.Areas[0].Configs["default"]
+
+		assert.Equal(t, "better", cfg.VsA.Verdict)
+		assert.Equal(t, "better", cfg.VsB.Verdict)
+		assert.InDelta(t, 2.5, cfg.VsA.MaxLoadRatio, 1e-9)
+		assert.InDelta(t, 500.0/300.0, cfg.VsB.MaxLoadRatio, 1e-9)
+	})
+
+	t.Run("LOAD-033 an area with only skipped cells is not compared", func(t *testing.T) {
+		cfg := rep.Areas[1].Configs["default"]
+
+		assert.Equal(t, "n/a", cfg.VsA.Verdict)
+		assert.Contains(t, cfg.VsA.Why, "no receiver")
+	})
+
+	t.Run("LOAD-033 the box and the binaries are named", func(t *testing.T) {
+		assert.Equal(t, 4, rep.Box["vcpu"])
+		assert.Equal(t, 8, rep.Box["memory_gb"])
+		assert.Equal(t, "master ac094a3c8", rep.Binaries["A"])
+		assert.Equal(t, "v2-before", rep.Binaries["B"])
+	})
+}
+
+func TestRenderCapacityMarkdown(t *testing.T) {
+	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-head": "008e50888"}, 8)
+	var out bytes.Buffer
+
+	require.NoError(t, renderCapacityMarkdown(rep, &out))
+	md := out.String()
+
+	t.Run("LOAD-033 the report states the box so the figures read as relative", func(t *testing.T) {
+		assert.Contains(t, md, "4 vCPU and 8 GB")
+		assert.Contains(t, md, "relative")
+	})
+
+	t.Run("LOAD-033 each area has a table with the three binaries side by side", func(t *testing.T) {
+		assert.Contains(t, md, "## 01-http-runs")
+		assert.Contains(t, md, "| Figure | A | B | C | C vs A | C vs B |")
+		assert.Contains(t, md, "| Max sustainable load | 200 | 300 | 500 | +150% | +67% |")
+		assert.Contains(t, md, "Tuned: DB_MAX_CONNS=200")
+		assert.Contains(t, md, "| Verdict |")
+	})
+
+	t.Run("LOAD-033 the summary lists every area and a skipped area says why", func(t *testing.T) {
+		assert.Contains(t, md, "## Summary")
+		assert.Contains(t, md, "Log drain deliveries")
+		assert.Contains(t, md, "not available: no receiver")
+	})
+
+	t.Run("LOAD-033 the step that broke each binary is named", func(t *testing.T) {
+		assert.Contains(t, md, "400: start p99 5384 ms")
+	})
+
+	t.Run("LOAD-033 extra figures of the cells get their own rows", func(t *testing.T) {
+		assert.Contains(t, md, "never_started (extra)")
+	})
+}
+
+func TestWriteCapacityNotes(t *testing.T) {
+	t.Run("LOAD-033 the hand written notes follow the generated report", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "capacity-notes.md"), []byte("## Next improvements\n\n1. Fix the thing.\n"), 0o600))
+		rep := buildCapacity(capacityCells(), nil, 8)
+
+		require.NoError(t, writeCapacity(rep, filepath.Join(dir, "capacity.json"), filepath.Join(dir, "capacity.md")))
+
+		md, err := os.ReadFile(filepath.Join(dir, "capacity.md"))
+		require.NoError(t, err)
+		assert.Contains(t, string(md), "## Next improvements")
+		assert.Less(t, strings.Index(string(md), "## Summary"), strings.Index(string(md), "## Next improvements"))
+		js, err := os.ReadFile(filepath.Join(dir, "capacity.json"))
+		require.NoError(t, err)
+		assert.Contains(t, string(js), `"max_load": 500`)
+	})
+
+	t.Run("LOAD-033 a report without notes is still written", func(t *testing.T) {
+		dir := t.TempDir()
+		rep := buildCapacity(capacityCells(), nil, 8)
+
+		require.NoError(t, writeCapacity(rep, filepath.Join(dir, "capacity.json"), filepath.Join(dir, "capacity.md")))
+
+		assert.FileExists(t, filepath.Join(dir, "capacity.md"))
+	})
+}
+
+func TestFnum(t *testing.T) {
+	for v, want := range map[float64]string{0: "0", 0.456: "0.46", 12.34: "12.3", 123.4: "123", 12345.6: "12346", 50: "50", 1: "1"} {
+		assert.Equal(t, want, fnum(v))
+	}
+}

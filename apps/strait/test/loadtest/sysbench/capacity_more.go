@@ -69,12 +69,16 @@ func (c *cell) runsTable(ctx context.Context) (string, error) {
 	return table, err
 }
 
+// parkers is how many workflow triggers an event batch keeps in flight while it
+// parks its runs.
+const parkers = 16
+
 // eventWaitsArea is area 7: N workflow runs wait on one event, one send
 // resumes all of them. A step is one batch of N waiting runs.
 func eventWaitsArea() area {
 	return area{
 		Name: "07-event-waits", Title: "Event send that resumes N waiting runs", Unit: "waiting runs resumed by one event",
-		Kind: kindBurst, Steps: []float64{100, 500, 1000, 2000}, KeepBodies: true, Budget: 30 * time.Second,
+		Kind: kindBurst, Steps: []float64{100, 300, 1000, 2000}, KeepBodies: true, Budget: 30 * time.Second,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -100,7 +104,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 	e := c.e
 	key := fmt.Sprintf("cap-ev-%02d", round)
 	steps := []workflowStep{
-		{Ref: "wait", StepType: "wait_for_event", EventKey: key, EventTimeoutSecs: 900},
+		{Ref: "wait", StepType: "wait_for_event", EventKey: key + "-{{run}}", EventTimeoutSecs: 900},
 		{Ref: "after", JobID: jobID, DependsOn: []string{"wait"}, Payload: map[string]any{"step": "after"}},
 	}
 	workflowID, err := e.client.createWorkflow(ctx, project, key, 0, steps)
@@ -114,16 +118,26 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 	var mu sync.Mutex
 	var runs []workflowRun
 	codes := map[string]int{}
-	p := pool.New().WithMaxGoroutines(maxInflightOffers)
+	var firstRefusal string
+	// Parking the runs is setup, not the measured load: it is spread over a few
+	// callers and a refused trigger waits and goes again, so admission control
+	// shedding a 100-wide burst does not shrink the batch.
+	p := pool.New().WithMaxGoroutines(parkers)
 	for i := range n {
 		p.Go(func() {
 			name := fmt.Sprintf("w%02d-%06d", round, i)
 			sent := time.Now()
-			_, err := e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
+			err := retryRefused(ctx, func() error {
+				_, err := e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
+				return err
+			})
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				codes[codeOf(err)]++
+				if firstRefusal == "" {
+					firstRefusal = err.Error()
+				}
 				return
 			}
 			codes["201"]++
@@ -131,6 +145,9 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 		})
 	}
 	p.Wait()
+	if firstRefusal != "" {
+		s.notef("first refusal: %s", firstRefusal)
+	}
 	s.applyCodes(codes, n)
 	s.Accepted = len(runs)
 
@@ -191,7 +208,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 func jobChainArea() area {
 	return area{
 		Name: "08-job-chaining", Title: "Job chaining: a completed job triggers the next", Unit: "chains/s", Kind: kindRate,
-		Steps: []float64{25, 50, 100, 200, 400}, Tuned: true, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400}, Tuned: true, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -344,7 +361,7 @@ func (s *sink) count(ids []string) int {
 func webhooksArea() area {
 	return area{
 		Name: "09-webhooks", Title: "Webhook deliveries: run completed to first attempt", Unit: "triggers/s", Kind: kindRate,
-		Steps: []float64{25, 50, 100, 200, 400}, Tuned: true, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -359,7 +376,7 @@ func webhooksArea() area {
 				return nil, err
 			}
 			c.cleanup = append(c.cleanup, func() { receiver.close(context.Background()) })
-			if _, err := c.e.client.do(ctx, http.MethodPost, "/v1/webhooks/subscriptions", project, map[string]any{
+			if _, err := c.e.client.doSetup(ctx, http.MethodPost, "/v1/webhooks/subscriptions", project, map[string]any{
 				"project_id": project, "webhook_url": receiver.URL, "event_types": []string{"run.completed"},
 			}, nil); err != nil {
 				return nil, fmt.Errorf("create the webhook subscription: %w", err)
@@ -451,7 +468,7 @@ var readRoutes = []struct{ name, path string }{
 func apiReadsArea() area {
 	return area{
 		Name: "10-api-reads", Title: "API reads under load: run list, run detail, dashboard", Unit: "reads/s", Kind: kindRate,
-		Steps: []float64{100, 200, 400, 800, 1600}, Tuned: true, Warmup: true,
+		Steps: []float64{100, 200, 400, 800, 1600}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -462,7 +479,14 @@ func apiReadsArea() area {
 				return nil, err
 			}
 			c.e.client.spreadAddresses(false)
-			seed := c.e.attack([]target{{Project: project, JobID: jobID}}, 200, 15*time.Second, "seed")
+			var seed attackOut
+			for range 3 {
+				seed = c.e.attack([]target{{Project: project, JobID: jobID}}, 200, 15*time.Second, "seed")
+				if len(seed.Samples) >= 100 {
+					break
+				}
+				time.Sleep(5 * time.Second)
+			}
 			if len(seed.Samples) < 100 {
 				return nil, fmt.Errorf("seed the project: only %d runs accepted", len(seed.Samples))
 			}
@@ -573,23 +597,34 @@ type streamResult struct {
 	opened   time.Time
 	terminal time.Time
 	err      error
+	// refusal is the start of the body of a refused open.
+	refusal string
 }
 
 const (
-	// triggerPerSec is how fast an SSE batch of runs is triggered.
-	triggerPerSec = 500
 	// dialsAtOnce bounds how many streams are being opened at one moment, so the
 	// listen queue is not what a step measures.
 	dialsAtOnce = 256
+	// streamRuns is how many runs the streams of a step watch; each carries
+	// streams/streamRuns of them, like a run many people have open.
+	streamRuns = 10
+	// openAttempts is how many times a refused open is tried again. An open reads
+	// the run from the database, so a pool that is busy answers 429 and asks the
+	// client to come back.
+	openAttempts = 30
 )
 
+// streamBatch opens n streams over a few runs that are held by a slow endpoint,
+// then lets the runs end and measures how long after a run ended each of its
+// streams got the event. Holding the streams on a few runs keeps the executor
+// out of the figure: it is the cost of the open connections and their fan-out.
 func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut, error) {
 	var s stepOut
 	e := c.e
-	openFor := time.Duration(n/triggerPerSec)*time.Second + 15*time.Second
+	hold := 40*time.Second + time.Duration(n/500)*time.Second
 	jobID, err := e.client.createJob(ctx, jobSpec{
-		Project: project, Name: fmt.Sprintf("cap-sse-%d", n), TimeoutSecs: 300,
-		EndpointURL: e.endpoint.url(openFor+time.Duration(n/triggerPerSec)*time.Second, "sse"),
+		Project: project, Name: fmt.Sprintf("cap-sse-%d", n), TimeoutSecs: 600,
+		EndpointURL: e.endpoint.url(hold, "sse"),
 	})
 	if err != nil {
 		return s, err
@@ -603,29 +638,50 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	if err != nil {
 		return s, err
 	}
-	out := e.attack([]target{{Project: project, JobID: jobID}}, triggerPerSec, time.Duration(n/triggerPerSec)*time.Second, "sse")
-	s.applyCodes(out.Codes, out.Requests)
-	s.Accepted = len(out.Samples)
-	s.Units = s.Accepted
+	var runs []string
+	for range streamRuns {
+		var id string
+		err := retryRefused(ctx, func() error {
+			var terr error
+			id, _, terr = e.client.triggerJob(ctx, project, jobID)
+			return terr
+		})
+		if err != nil {
+			return s, fmt.Errorf("trigger a watched run: %w", err)
+		}
+		runs = append(runs, id)
+	}
+	s.Accepted = len(runs)
 
 	httpClient := &http.Client{Transport: &http.Transport{MaxIdleConns: 0, MaxConnsPerHost: 0, DisableCompression: true}}
 	defer httpClient.CloseIdleConnections()
-	results := make([]streamResult, len(out.Samples))
+	results := make([]streamResult, n)
+	var retries atomic.Int64
 	sem := make(chan struct{}, dialsAtOnce)
-	streamCtx, cancel := context.WithTimeout(ctx, openFor+90*time.Second)
+	streamCtx, cancel := context.WithTimeout(ctx, hold+90*time.Second)
 	defer cancel()
 	opening := time.Now()
 	// One goroutine per stream is the shape of the load: each is a client
 	// holding a connection open.
-	p := pool.New().WithMaxGoroutines(len(out.Samples))
-	for i, sm := range out.Samples {
+	p := pool.New().WithMaxGoroutines(n)
+	for i := range n {
 		p.Go(func() {
-			results[i] = readStream(streamCtx, httpClient, e.server.URL+"/v1/runs/"+sm.RunID+"/stream", project, sem)
+			url := e.server.URL + "/v1/runs/" + runs[i%len(runs)] + "/stream"
+			for range openAttempts {
+				results[i] = readStream(streamCtx, httpClient, url, project, sem)
+				if results[i].status != http.StatusTooManyRequests || streamCtx.Err() != nil {
+					return
+				}
+				retries.Add(1)
+				select {
+				case <-time.After(time.Second):
+				case <-streamCtx.Done():
+					return
+				}
+			}
 		})
 	}
-	// The streams end on their own when their run ends; wait for the runs, then
-	// for the streams.
-	final, err := e.waitFinished(ctx, base.Finished+s.Units, openFor+60*time.Second)
+	final, err := e.waitFinished(ctx, base.Finished+len(runs), hold+60*time.Second)
 	if err != nil {
 		cancel()
 		p.Wait()
@@ -636,7 +692,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	go func() { p.Wait(); close(drained) }()
 	select {
 	case <-drained:
-	case <-time.After(30 * time.Second):
+	case <-time.After(60 * time.Second):
 		cancel()
 		<-drained
 	}
@@ -644,6 +700,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	var lat []time.Duration
 	var openedLast, lastEvent time.Time
 	codes := map[string]int{}
+	var refusal string
 	opened, early, terminal := 0, 0, 0
 	for i, r := range results {
 		if r.status == 0 {
@@ -652,13 +709,16 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 		}
 		codes[fmt.Sprintf("%d", r.status)]++
 		if r.status != http.StatusOK {
+			if refusal == "" {
+				refusal = r.refusal
+			}
 			continue
 		}
 		opened++
 		if r.opened.After(openedLast) {
 			openedLast = r.opened
 		}
-		call, ok := e.endpoint.arrival(out.Samples[i].RunID)
+		call, ok := e.endpoint.arrival(runs[i%len(runs)])
 		if !r.terminal.IsZero() {
 			terminal++
 			if r.terminal.After(lastEvent) {
@@ -673,18 +733,22 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 		}
 	}
 	s.applyCodes(codes, len(results))
-	s.Codes = codes
+	if refusal != "" {
+		s.notef("first refused open: %s", refusal)
+	}
 	s.lat("stream", lat)
 	s.val("streams_opened", float64(opened))
 	s.val("streams_open_before_run_ended", float64(early))
 	s.val("streams_with_terminal_event", float64(terminal))
+	s.val("open_retries", float64(retries.Load()))
 	s.val("open_secs", openedLast.Sub(opening).Seconds())
 	s.val("server_rss_mb", float64(e.server.rssKB())/1024)
-	s.Completed = final.Completed - base.Completed
-	s.Unfinished = max(s.Units-terminal, 0) + max(s.Units-s.Completed, 0)
+	s.Units = n
+	s.Completed = terminal
+	s.Unfinished = max(n-terminal, 0) + max(len(runs)-(final.Completed-base.Completed), 0)
 	if !lastEvent.IsZero() {
 		s.DrainSecs = max(lastEvent.Sub(finishedAt).Seconds(), 0)
-		s.UnitsPerSec = rate(terminal, lastEvent.Sub(out.Started))
+		s.UnitsPerSec = rate(terminal, lastEvent.Sub(opening))
 	}
 	s.Cost = end(s.Units)
 	return s, nil
@@ -713,6 +777,8 @@ func readStream(ctx context.Context, client *http.Client, url, project string, s
 	r.status = resp.StatusCode
 	r.opened = time.Now()
 	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		r.refusal = fmt.Sprintf("%d %s", resp.StatusCode, body)
 		return r
 	}
 	sc := bufio.NewScanner(resp.Body)

@@ -112,6 +112,18 @@ func (c *client) do(ctx context.Context, method, path, project string, body, out
 	return resp.StatusCode, nil
 }
 
+// doSetup is do for a call that builds the scene, not one a step measures: a
+// server that answers 429 while it settles is waited out.
+func (c *client) doSetup(ctx context.Context, method, path, project string, body, out any) (int, error) {
+	var status int
+	err := retryRefused(ctx, func() error {
+		var err error
+		status, err = c.do(ctx, method, path, project, body, out)
+		return err
+	})
+	return status, err
+}
+
 func truncate(raw []byte, n int) string {
 	if len(raw) <= n {
 		return string(raw)
@@ -191,7 +203,7 @@ func retryRefused(ctx context.Context, fn func() error) error {
 }
 
 // setupAttempts is how many times a refused setup call is tried.
-const setupAttempts = 10
+const setupAttempts = 30
 
 func (c *client) createJob(ctx context.Context, spec jobSpec) (string, error) {
 	var job idResponse
@@ -240,7 +252,7 @@ func (c *client) createWorkflow(ctx context.Context, project, name string, paral
 		body["max_parallel_steps"] = parallel
 	}
 	var wf idResponse
-	if _, err := c.do(ctx, http.MethodPost, "/v1/workflows", project, body, &wf); err != nil {
+	if _, err := c.doSetup(ctx, http.MethodPost, "/v1/workflows", project, body, &wf); err != nil {
 		return "", err
 	}
 	if wf.ID == "" {
@@ -263,7 +275,7 @@ func (c *client) createAPIKey(ctx context.Context, project, name string) (string
 	var key struct {
 		Key string `json:"key"`
 	}
-	if _, err := c.do(ctx, http.MethodPost, "/v1/api-keys/", project, map[string]any{
+	if _, err := c.doSetup(ctx, http.MethodPost, "/v1/api-keys/", project, map[string]any{
 		"project_id": project, "name": name, "scopes": []string{"*"}, "expires_in_days": 1,
 	}, &key); err != nil {
 		return "", err

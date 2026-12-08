@@ -68,7 +68,7 @@ func docker(ctx context.Context, args ...string) (string, error) {
 
 // startInfra (re)creates both containers and waits until they answer.
 func startInfra(ctx context.Context) (*infra, error) {
-	_, _ = docker(ctx, "rm", "-f", postgresName, redisName)
+	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
 	if _, err := docker(ctx, "run", "-d", "--name", postgresName,
 		"-p", fmt.Sprintf("127.0.0.1:%d:5432", postgresPort),
 		"-e", "POSTGRES_USER=bench", "-e", "POSTGRES_PASSWORD=bench", "-e", "POSTGRES_DB=postgres",
@@ -106,7 +106,7 @@ func startInfra(ctx context.Context) (*infra, error) {
 
 func (i *infra) close(ctx context.Context) {
 	_ = i.admin.Close(ctx)
-	_, _ = docker(ctx, "rm", "-f", postgresName, redisName)
+	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
 }
 
 // freshDatabase creates an empty database, wipes Redis, and resets the

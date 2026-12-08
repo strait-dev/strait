@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -158,11 +159,16 @@ func compare(c, other *cellResult) *comparison {
 	case other.MaxLoad == 0 && c.MaxLoad == 0:
 		cmp.MaxLoadRatio = 1
 	case other.MaxLoad == 0:
-		cmp.MaxLoadRatio = 99
+		// A ratio over nothing has no value; the verdict text says it.
+		cmp.MaxLoadRatio = 0
 	default:
 		cmp.MaxLoadRatio = c.MaxLoad / other.MaxLoad
 	}
 	switch {
+	case other.MaxLoad == 0 && c.MaxLoad > 0:
+		cmp.Verdict, cmp.Why = "better", fmt.Sprintf("holds %s where the other column held no step", fnum(c.MaxLoad))
+	case c.MaxLoad == 0 && other.MaxLoad > 0:
+		cmp.Verdict, cmp.Why = "worse", fmt.Sprintf("holds no step where the other column holds %s", fnum(other.MaxLoad))
 	case cmp.MaxLoadRatio > 1+verdictTolerance:
 		cmp.Verdict, cmp.Why = "better", fmt.Sprintf("holds %.2gx the load", cmp.MaxLoadRatio)
 	case cmp.MaxLoadRatio < 1-verdictTolerance:
@@ -170,12 +176,13 @@ func compare(c, other *cellResult) *comparison {
 	default:
 		cmp.Verdict, cmp.Why = "same", "same maximum load"
 		if c.Common != nil && other.Common != nil {
-			cp, op := c.Common.Latencies["start"].P99, other.Common.Latencies["start"].P99
+			key := primaryLatency(c.Area)
+			cp, op := c.Common.Latencies[key].P99, other.Common.Latencies[key].P99
 			switch {
 			case cp > 0 && op > 0 && cp < op*(1-verdictTolerance) && op-cp > 5:
-				cmp.Verdict, cmp.Why = "better", fmt.Sprintf("same maximum load, start p99 %.0f ms against %.0f ms", cp, op)
+				cmp.Verdict, cmp.Why = "better", fmt.Sprintf("same maximum load, %s p99 %.0f ms against %.0f ms", key, cp, op)
 			case cp > 0 && op > 0 && cp > op*(1+verdictTolerance) && cp-op > 5:
-				cmp.Verdict, cmp.Why = "worse", fmt.Sprintf("same maximum load, start p99 %.0f ms against %.0f ms", cp, op)
+				cmp.Verdict, cmp.Why = "worse", fmt.Sprintf("same maximum load, %s p99 %.0f ms against %.0f ms", key, cp, op)
 			}
 		}
 	}
@@ -198,13 +205,28 @@ func writeCapacity(rep *capacityReport, jsonPath, mdPath string) error {
 		return fmt.Errorf("create %s: %w", mdPath, err)
 	}
 	defer f.Close()
-	return renderCapacityMarkdown(rep, f)
+	if err := renderCapacityMarkdown(rep, f); err != nil {
+		return err
+	}
+	// The notes are written by hand after a run: the decisions, the gaps and the
+	// ranked next improvements. They stay next to the report and follow it.
+	notes, err := os.ReadFile(filepath.Join(filepath.Dir(mdPath), "capacity-notes.md"))
+	switch {
+	case err == nil:
+		_, err = f.Write(append([]byte("\n"), notes...))
+		return err
+	case os.IsNotExist(err):
+		return nil
+	}
+	return fmt.Errorf("read capacity notes: %w", err)
 }
 
 func fnum(v float64) string {
 	switch {
 	case v == 0:
 		return "0"
+	case v == math.Trunc(v) && v < 1e9:
+		return fmt.Sprintf("%.0f", v)
 	case v >= 1000:
 		return fmt.Sprintf("%.0f", v)
 	case v >= 100:
@@ -249,42 +271,127 @@ type figure struct {
 
 func commonStep(c *cellResult) *stepOut { return c.Common }
 
-var figures = []figure{
-	{"Max sustainable load", func(c *cellResult) (float64, bool) { return c.MaxLoad, true }},
-	{"Runs/s completed at that load", func(c *cellResult) (float64, bool) { return c.MaxUnitsPerSec, true }},
-	{"Start p50 at common load (ms)", func(c *cellResult) (float64, bool) {
-		s := commonStep(c)
-		return pick(s, func(s *stepOut) float64 { return s.Latencies["start"].P50 })
-	}},
-	{"Start p99 at common load (ms)", func(c *cellResult) (float64, bool) {
-		s := commonStep(c)
-		return pick(s, func(s *stepOut) float64 { return s.Latencies["start"].P99 })
-	}},
-	{"Handoff p99 at common load (ms)", func(c *cellResult) (float64, bool) {
-		s := commonStep(c)
-		if s == nil || s.Latencies["handoff"].N == 0 {
-			return 0, false
+// primaryLatency names the latency an area's objective and verdict read: the
+// wait from trigger to start for most areas, and what the area is about for
+// the others.
+func primaryLatency(area string) string {
+	switch {
+	case strings.HasPrefix(area, "07-"):
+		return "resume"
+	case strings.HasPrefix(area, "10-"):
+		return "read"
+	case strings.HasPrefix(area, "11-"):
+		return "stream"
+	}
+	return "start"
+}
+
+var latencyLabels = map[string]string{
+	"start":    "Start (trigger to the customer endpoint)",
+	"resume":   "Resume (event send to next step start)",
+	"read":     "Read (all routes)",
+	"stream":   "Stream event (run ended to event received)",
+	"handoff":  "Handoff (step or chained run behind its predecessor)",
+	"delivery": "Delivery (customer answered to first webhook attempt)",
+}
+
+func latencyFigures(key string, quantiles ...string) []figure {
+	var out []figure
+	for _, q := range quantiles {
+		out = append(out, figure{Name: fmt.Sprintf("%s %s at common load (ms)", latencyLabels[key], q), Read: func(c *cellResult) (float64, bool) {
+			s := commonStep(c)
+			if s == nil || s.Latencies[key].N == 0 {
+				return 0, false
+			}
+			l := s.Latencies[key]
+			if q == "p50" {
+				return l.P50, true
+			}
+			return l.P99, true
+		}})
+	}
+	return out
+}
+
+// figuresFor is the rows of an area's table.
+func figuresFor(area string) []figure {
+	fs := []figure{
+		{"Max sustainable load", func(c *cellResult) (float64, bool) { return c.MaxLoad, true }},
+		{"Units per second completed at that load", func(c *cellResult) (float64, bool) { return c.MaxUnitsPerSec, true }},
+	}
+	fs = append(fs, latencyFigures(primaryLatency(area), "p50", "p99")...)
+	if primaryLatency(area) != "start" {
+		fs = append(fs, latencyFigures("start", "p99")...)
+	}
+	fs = append(fs, latencyFigures("handoff", "p99")...)
+	fs = append(fs, latencyFigures("delivery", "p99")...)
+	return append(fs,
+		figure{"Statements per unit", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.Statements })
+		}},
+		figure{"Commits per unit", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.Commits })
+		}},
+		figure{"WAL bytes per unit", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.WALBytes })
+		}},
+		figure{"Postgres CPU ms per unit", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.PostgresCPUMs })
+		}},
+		figure{"Server CPU ms per unit", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.ServerCPUMs })
+		}},
+		figure{"Error rate at common load (%)", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.ErrorRate * 100 })
+		}},
+		figure{"Shed rate at common load (%)", func(c *cellResult) (float64, bool) {
+			return pick(commonStep(c), func(s *stepOut) float64 { return s.ShedRate * 100 })
+		}},
+		figure{"Endpoint circuits open (a cell with any is invalid)", func(c *cellResult) (float64, bool) {
+			n := 0
+			for _, s := range c.Steps {
+				n = max(n, s.OpenCircuits)
+			}
+			return float64(n), true
+		}},
+	)
+}
+
+// valueFigures is one row for each extra figure the cells of an area carry at
+// the common load, such as how long the worker streams took to connect.
+func valueFigures(cfg *configReport) []figure {
+	seen := map[string]bool{}
+	for _, c := range cfg.Cells {
+		if c == nil || c.Common == nil {
+			continue
 		}
-		return s.Latencies["handoff"].P99, true
-	}},
-	{"Statements per run", func(c *cellResult) (float64, bool) {
-		return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.Statements })
-	}},
-	{"Commits per run", func(c *cellResult) (float64, bool) {
-		return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.Commits })
-	}},
-	{"WAL bytes per run", func(c *cellResult) (float64, bool) {
-		return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.WALBytes })
-	}},
-	{"Postgres CPU ms per run", func(c *cellResult) (float64, bool) {
-		return pick(commonStep(c), func(s *stepOut) float64 { return s.Cost.PostgresCPUMs })
-	}},
-	{"Error rate at common load (%)", func(c *cellResult) (float64, bool) {
-		return pick(commonStep(c), func(s *stepOut) float64 { return s.ErrorRate * 100 })
-	}},
-	{"Shed rate at common load (%)", func(c *cellResult) (float64, bool) {
-		return pick(commonStep(c), func(s *stepOut) float64 { return s.ShedRate * 100 })
-	}},
+		for k := range c.Common.Values {
+			seen[k] = true
+		}
+		for k := range c.Values {
+			seen["cell:"+k] = true
+		}
+	}
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]figure, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, figure{Name: strings.TrimPrefix(k, "cell:") + " (extra)", Read: func(c *cellResult) (float64, bool) {
+			if name, ok := strings.CutPrefix(k, "cell:"); ok {
+				v, found := c.Values[name]
+				return v, found
+			}
+			if c.Common == nil {
+				return 0, false
+			}
+			v, found := c.Common.Values[k]
+			return v, found
+		}})
+	}
+	return out
 }
 
 func pick(s *stepOut, read func(*stepOut) float64) (float64, bool) {
@@ -331,7 +438,7 @@ func renderCapacityMarkdown(rep *capacityReport, w io.Writer) error {
 	b.WriteString("\n")
 
 	for _, ar := range rep.Areas {
-		fmt.Fprintf(&b, "## %s\n\nUnit: %s per second unless the unit says otherwise. Kind: %s.\n\n", ar.Title, ar.Unit, ar.Kind)
+		fmt.Fprintf(&b, "## %s\n\nLoad unit: %s. Kind: %s.\n\n", ar.Title, ar.Unit, ar.Kind)
 		for _, name := range []string{"default", "pool200"} {
 			cfg := ar.Configs[name]
 			if cfg == nil {
@@ -342,7 +449,7 @@ func renderCapacityMarkdown(rep *capacityReport, w io.Writer) error {
 				label = "Tuned: DB_MAX_CONNS=200"
 			}
 			fmt.Fprintf(&b, "### %s\n\n| Figure | A | B | C | C vs A | C vs B |\n|---|---:|---:|---:|---:|---:|\n", label)
-			for _, f := range figures {
+			for _, f := range append(figuresFor(ar.Area), valueFigures(cfg)...) {
 				fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", f.Name,
 					cellFigure(cfg.Cells["A"], f.Read), cellFigure(cfg.Cells["B"], f.Read), cellFigure(cfg.Cells["C"], f.Read),
 					change(cfg.Cells["C"], cfg.Cells["A"], f.Read), change(cfg.Cells["C"], cfg.Cells["B"], f.Read))

@@ -29,7 +29,7 @@ const (
 	// does not name its own.
 	defaultBurstBudget = 30 * time.Second
 	// stepHold is how long a rate step offers its load.
-	stepHold = 20 * time.Second
+	stepHold = 12 * time.Second
 	// stepDrain bounds the wait for a step's runs to start and finish.
 	stepDrain = 25 * time.Second
 	// cellTimeout bounds one cell.
@@ -146,8 +146,8 @@ func (s *stepOut) applyCodes(codes map[string]int, requests int) {
 	s.Codes = codes
 	s.Offered = requests
 	ok := codes["200"] + codes["201"] + codes["202"] + codes["204"]
-	s.ShedRate = ratio(codes["429"], requests) / 100
-	s.ErrorRate = ratio(requests-ok-codes["429"], requests) / 100
+	s.ShedRate = ratio(codes["429"], requests)
+	s.ErrorRate = ratio(requests-ok-codes["429"], requests)
 }
 
 // judge decides whether the step held the objective of its area.
@@ -314,6 +314,9 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 		return cr
 	}
 	e.server = srv
+	// A fresh server finishes its start-up work, migrations and the first relay
+	// passes, in the first seconds; setup calls made in them are throttled.
+	time.Sleep(3 * time.Second)
 	e.client = newClient(srv.URL, 512)
 	c := &cell{e: e, bin: bin, config: config, grpcAddr: grpcAddr, values: map[string]float64{}}
 	c.circuits = c.openCircuits

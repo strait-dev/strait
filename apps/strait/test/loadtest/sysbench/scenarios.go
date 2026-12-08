@@ -243,7 +243,7 @@ func (e *env) batchJobs(ctx context.Context, project string, specs []jobSpec) ([
 					Message string `json:"message"`
 				} `json:"errors"`
 			}
-			_, err := e.client.do(ctx, http.MethodPost, "/v1/jobs/batch", project, map[string]any{"jobs": jobs}, &out)
+			_, err := e.client.doSetup(ctx, http.MethodPost, "/v1/jobs/batch", project, map[string]any{"jobs": jobs}, &out)
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil && len(out.Created) != end-start {
