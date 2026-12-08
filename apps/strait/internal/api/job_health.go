@@ -60,7 +60,11 @@ func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInpu
 		return nil, huma.Error400BadRequest("invalid window: must be 1h, 1d, 7d, or 30d")
 	}
 
-	stats, err := s.store.GetJobHealthStats(ctx, input.JobID, since)
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	stats, err := s.store.GetJobHealthStatsScoped(ctx, scope, input.JobID, since)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to compute health stats")
 	}

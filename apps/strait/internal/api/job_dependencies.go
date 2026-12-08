@@ -21,10 +21,6 @@ type CreateJobDependencyInput struct {
 }
 type CreateJobDependencyOutput struct{ Body *domain.JobDependency }
 
-type jobDependencyListVersionGetter interface {
-	GetJobDependencyListVersion(context.Context, string) (int64, error)
-}
-
 func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJobDependencyInput) (*CreateJobDependencyOutput, error) {
 	jobID := input.JobID
 	job, err := s.tenantJob(ctx, jobID)
@@ -71,7 +67,11 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 	if err := s.store.CreateJobDependency(ctx, dep); err != nil {
 		return nil, huma.Error500InternalServerError("failed to create job dependency")
 	}
-	s.refreshJobDependencyCacheAfterMutation(ctx, jobID)
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	s.refreshJobDependencyCacheAfterMutation(ctx, scope, jobID)
 	s.emitAuditEvent(ctx, domain.AuditActionJobDependencyCreated, "job_dependency", dep.ID, map[string]any{
 		"job_id":            jobID,
 		"depends_on_job_id": req.DependsOnJobID,
@@ -105,11 +105,15 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
 	}
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	var deps []domain.JobDependency
 	if cursor == nil {
-		deps, err = s.listCachedJobDependencies(ctx, input.JobID, limit+1)
+		deps, err = s.listCachedJobDependencies(ctx, scope, input.JobID, limit+1)
 	} else {
-		deps, err = s.store.ListJobDependencies(ctx, input.JobID, limit+1, cursor)
+		deps, err = s.store.ListJobDependenciesScoped(ctx, scope, input.JobID, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job dependencies")
@@ -117,19 +121,24 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	return &ListJobDependenciesOutput{Body: paginatedResult(deps, limit, func(d domain.JobDependency) string { return rowCursor(d.CreatedAt, d.ID) })}, nil
 }
 
-func (s *Server) listCachedJobDependencies(ctx context.Context, jobID string, limit int) ([]domain.JobDependency, error) {
-	key := jobDepsCacheKey{JobID: jobID, Limit: limit}
-	loader := func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
-		deps, err := s.store.ListJobDependencies(loadCtx, loadKey.JobID, loadKey.Limit, nil)
+// jobDependencyLoader loads the dependencies of a job of the scope's project for the cache.
+func (s *Server) jobDependencyLoader(scope store.ProjectScope) func(context.Context, jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
+	return func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
+		deps, err := s.store.ListJobDependenciesScoped(loadCtx, scope, loadKey.JobID, loadKey.Limit, nil)
 		if err != nil {
 			return straitcache.Versioned[[]domain.JobDependency]{}, err
 		}
-		version, err := s.jobDependencyListVersion(loadCtx, loadKey.JobID, deps)
+		version, err := s.jobDependencyListVersion(loadCtx, scope, loadKey.JobID, deps)
 		if err != nil {
 			return straitcache.Versioned[[]domain.JobDependency]{}, err
 		}
 		return straitcache.Versioned[[]domain.JobDependency]{Value: deps, Version: version}, nil
 	}
+}
+
+func (s *Server) listCachedJobDependencies(ctx context.Context, scope store.ProjectScope, jobID string, limit int) ([]domain.JobDependency, error) {
+	key := jobDepsCacheKey{JobID: jobID, Limit: limit}
+	loader := s.jobDependencyLoader(scope)
 	if s.jobDependencyCache == nil || !jobDependencyCacheableLimit(limit) {
 		loaded, err := loader(ctx, key)
 		return loaded.Value, err
@@ -137,32 +146,19 @@ func (s *Server) listCachedJobDependencies(ctx context.Context, jobID string, li
 	return s.jobDependencyCache.List(ctx, key, loader)
 }
 
-func (s *Server) refreshJobDependencyCacheAfterMutation(ctx context.Context, jobID string) {
+func (s *Server) refreshJobDependencyCacheAfterMutation(ctx context.Context, scope store.ProjectScope, jobID string) {
 	if s.jobDependencyCache == nil {
 		return
 	}
-	s.jobDependencyCache.RefreshJob(ctx, jobID, func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
-		deps, err := s.store.ListJobDependencies(loadCtx, loadKey.JobID, loadKey.Limit, nil)
-		if err != nil {
-			return straitcache.Versioned[[]domain.JobDependency]{}, err
-		}
-		version, err := s.jobDependencyListVersion(loadCtx, loadKey.JobID, deps)
-		if err != nil {
-			return straitcache.Versioned[[]domain.JobDependency]{}, err
-		}
-		return straitcache.Versioned[[]domain.JobDependency]{Value: deps, Version: version}, nil
-	})
+	s.jobDependencyCache.RefreshJob(ctx, jobID, s.jobDependencyLoader(scope))
 }
 
-func (s *Server) jobDependencyListVersion(ctx context.Context, jobID string, deps []domain.JobDependency) (int64, error) {
+func (s *Server) jobDependencyListVersion(ctx context.Context, scope store.ProjectScope, jobID string, deps []domain.JobDependency) (int64, error) {
 	version := jobDependenciesCacheVersion(deps)
 	if version > 0 {
 		return version, nil
 	}
-	if getter, ok := s.store.(jobDependencyListVersionGetter); ok {
-		return getter.GetJobDependencyListVersion(ctx, jobID)
-	}
-	return 0, nil
+	return s.store.GetJobDependencyListVersionScoped(ctx, scope, jobID)
 }
 
 type DeleteJobDependencyInput struct {
@@ -204,7 +200,11 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 		}
 		return nil, huma.Error500InternalServerError("failed to delete job dependency")
 	}
-	s.refreshJobDependencyCacheAfterMutation(ctx, input.JobID)
+	cacheScope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	s.refreshJobDependencyCacheAfterMutation(ctx, cacheScope, input.JobID)
 	s.emitAuditEvent(ctx, domain.AuditActionJobDependencyDeleted, "job_dependency", input.DepID, map[string]any{
 		"job_id":            input.JobID,
 		"depends_on_job_id": dep.DependsOnJobID,

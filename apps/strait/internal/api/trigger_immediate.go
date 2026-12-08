@@ -197,7 +197,12 @@ func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.J
 		s.recordTriggerDependencyGate(ctx, "uncached")
 		return s.store.AreJobDependenciesSatisfied(ctx, run)
 	}
-	deps, err := s.listCachedJobDependencies(ctx, run.JobID, 1000)
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		s.recordTriggerDependencyGate(ctx, "list_error")
+		return false, fmt.Errorf("scope job dependencies: %w", err)
+	}
+	deps, err := s.listCachedJobDependencies(ctx, scope, run.JobID, 1000)
 	if err != nil {
 		s.recordTriggerDependencyGate(ctx, "list_error")
 		return false, fmt.Errorf("list job dependencies: %w", err)

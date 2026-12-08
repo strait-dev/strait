@@ -26,24 +26,53 @@ func (q *Queries) GetJobHealthStats(ctx context.Context, jobID string, since tim
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobHealthStats")
 	defer span.End()
 
+	return q.getJobHealthStats(ctx, jobID, since, "")
+}
+
+// GetJobHealthStatsScoped is GetJobHealthStats for a job of the project. A job of another project
+// has a zero total, as a job with no finished run does.
+func (q *Queries) GetJobHealthStatsScoped(ctx context.Context, scope ProjectScope, jobID string, since time.Time) (*JobHealthStats, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobHealthStatsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job health stats: %w", err)
+	}
+	return q.getJobHealthStats(ctx, jobID, since, projectID)
+}
+
+// getJobHealthStats reads the rollup of a job. A projectID holds the job to that project; without
+// one the project is the job's own.
+func (q *Queries) getJobHealthStats(ctx context.Context, jobID string, since time.Time, projectID string) (*JobHealthStats, error) {
 	hourFrom, fineFrom := jobStatsEdges(since, time.Now())
+	projectOfJob := "(SELECT project_id FROM jobs WHERE id = $1)"
+	args := []any{
+		jobID, hourFrom, fineFrom,
+		int32(jobStatsHourSpan / time.Second), int32(jobStatsFineSpan / time.Second),
+	}
+	live := ""
+	if projectID != "" {
+		projectOfJob = "$6::uuid"
+		live = " AND " + liveProject("$6")
+		args = append(args, projectID)
+	}
 	rows, err := q.db.Query(ctx, `
 		SELECT 1::bigint, s.outcome, s.latency_bin, SUM(s.runs)::bigint, SUM(s.duration_secs_sum),
 			MIN(s.duration_secs_min), MAX(s.duration_secs_max)
 		FROM (
 			SELECT outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max
 			FROM job_run_stats
-			WHERE project_id = (SELECT project_id FROM jobs WHERE id = $1) AND job_id = $1
-				AND span_secs = $4 AND bucket >= $2
+			WHERE project_id = `+projectOfJob+` AND job_id = $1
+				AND span_secs = $4 AND bucket >= $2`+live+`
 			UNION ALL
 			SELECT outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max
 			FROM job_run_stats
-			WHERE project_id = (SELECT project_id FROM jobs WHERE id = $1) AND job_id = $1
-				AND span_secs = $5 AND bucket >= $3 AND bucket < $2
+			WHERE project_id = `+projectOfJob+` AND job_id = $1
+				AND span_secs = $5 AND bucket >= $3 AND bucket < $2`+live+`
 		) s
 		GROUP BY s.outcome, s.latency_bin`,
-		jobID, hourFrom, fineFrom,
-		int32(jobStatsHourSpan/time.Second), int32(jobStatsFineSpan/time.Second),
+		args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get job health stats: %w", err)

@@ -252,7 +252,7 @@ run, job, workflow, workflow run or webhook subscription by id inside that proje
 bound to one environment reads runs and jobs of that environment; an internal-secret request that
 named no project reads by id, and writes under the project of the row it has checked. The reads
 under a workflow or a workflow run (its steps, the steps of a version, its versions, the active
-versions and the step runs of a run) take the project of the parent row the handler has checked. Webhook deliveries and the audit entry read by id take the caller's project, and a request with no project is refused with `400` instead of reading by id. The
+versions and the step runs of a run) take the project of the parent row the handler has checked. A job's health, its dependencies and the cached dependency list read inside the job's project. Webhook deliveries and the audit entry read by id take the caller's project, and a request with no project is refused with `400` instead of reading by id. The
 scheduler, the executor and the workflow engine reach those tables by id. The other tables take
 plain ids and rely on their `project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads
 the catalog, drives each scoped table from a second project, and names every table that is not

@@ -57,6 +57,23 @@ func (q *Queries) ListJobDependencies(ctx context.Context, jobID string, limit i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobDependencies")
 	defer span.End()
 
+	return q.listJobDependencies(ctx, jobID, limit, cursor, "")
+}
+
+// ListJobDependenciesScoped is ListJobDependencies for a job of the project.
+func (q *Queries) ListJobDependenciesScoped(ctx context.Context, scope ProjectScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobDependenciesScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list job dependencies: %w", err)
+	}
+	return q.listJobDependencies(ctx, jobID, limit, cursor, projectID)
+}
+
+// listJobDependencies lists the dependencies of a job. A projectID holds the job to that project.
+func (q *Queries) listJobDependencies(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor, projectID string) ([]domain.JobDependency, error) {
 	query := `
 		SELECT jd.id, jd.job_id, jd.depends_on_job_id, jd.condition, jd.created_at, GREATEST(jd.cache_version, j.cache_version)
 		FROM job_dependencies jd
@@ -64,6 +81,11 @@ func (q *Queries) ListJobDependencies(ctx context.Context, jobID string, limit i
 		WHERE jd.job_id = $1`
 
 	args := sqlArgs{jobID}
+
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND j.project_id = " + project + " AND " + liveProject(project)
+	}
 
 	query += keysetAfter(&args, cursor, "jd.created_at", "jd.id", newestFirst)
 	query += keysetOrder("jd.created_at", "jd.id", newestFirst) + " LIMIT " + args.add(limit)
@@ -148,6 +170,27 @@ func (q *Queries) DeleteJobDependency(ctx context.Context, scope TenantScope, id
 	}
 
 	return nil
+}
+
+// GetJobDependencyListVersionScoped is GetJobDependencyListVersion for a job of the project. A job
+// of another project is not found.
+func (q *Queries) GetJobDependencyListVersionScoped(ctx context.Context, scope ProjectScope, jobID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobDependencyListVersionScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("get job dependency list version: %w", err)
+	}
+	var version int64
+	err = q.db.QueryRow(ctx, `SELECT cache_version FROM jobs WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), jobID, projectID).Scan(&version)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrJobNotFound
+		}
+		return 0, fmt.Errorf("get job dependency list version: %w", err)
+	}
+	return version, nil
 }
 
 func (q *Queries) GetJobDependencyListVersion(ctx context.Context, jobID string) (int64, error) {

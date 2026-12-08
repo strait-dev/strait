@@ -1039,7 +1039,7 @@ func TestHandleGetRunDependencyStatus_Success(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, JobID: "job-1", Status: domain.RunStateWaiting}, nil
+			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateWaiting}, nil
 		},
 		ListJobDependenciesFunc: func(_ context.Context, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Equal(t, "job-1", jobID)

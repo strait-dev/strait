@@ -115,7 +115,7 @@ type JobStore interface {
 	ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
 	GetJobVersionByVersionID(ctx context.Context, scope store.TenantScope, jobID, versionID string) (*domain.JobVersion, error)
-	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
+	GetJobHealthStatsScoped(ctx context.Context, scope store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error)
 	CreateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
 	GetJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error)
 	ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error)
@@ -142,7 +142,8 @@ type JobStore interface {
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	CreateJobDependency(ctx context.Context, dep *domain.JobDependency) error
 	GetJobDependency(ctx context.Context, scope store.TenantScope, id string) (*domain.JobDependency, error)
-	ListJobDependencies(ctx context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error)
+	ListJobDependenciesScoped(ctx context.Context, scope store.ProjectScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error)
+	GetJobDependencyListVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string) (int64, error)
 	DeleteJobDependency(ctx context.Context, scope store.TenantScope, id string) error
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
