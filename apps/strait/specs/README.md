@@ -41,6 +41,8 @@ which function or statement each action stands for.
 | [workflow-canary](workflow-canary/README.md) | a workflow canary moved by operators and by the health evaluator of several replicas |
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |
 | [wait-lock-order](wait-lock-order/README.md) | the row locks of a run and its event wait across a send, a finished child and a timeout |
+| [step-wait-send](step-wait-send/README.md) | an event sent to a workflow step: the wait and its step, a crash and a cancel |
+| [dependency-release](dependency-release/README.md) | which waiting run a finished job dependency may queue |
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
