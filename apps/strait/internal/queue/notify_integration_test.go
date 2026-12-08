@@ -294,9 +294,11 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Wakes are sent after the commit, by the pool that made it.
+	// Wakes are sent after the commit, by the pool that made it and not before
+	// the write returns. Only the write under test goes through the pool that
+	// sends them: the enqueue's wake could otherwise arrive after LISTEN.
 	pool := testutil.WakingPool(t, testDB.ConnStr)
-	q := queueOn(t, pool)
+	q := mustQueue(t)
 	st := mustStore(t)
 	mustClean(t, ctx)
 	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-nonqueued"))
