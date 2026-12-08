@@ -403,8 +403,9 @@ func (q *Queries) SweepLogDrainFeed(
 	if _, err := q.db.Exec(ctx, repairQuery, limit); err != nil {
 		return sweep, fmt.Errorf("repair log drain cursors: %w", err)
 	}
-	// The update writes only while the marks are the ones the statement read: a
-	// run fed in between keeps its drain listed.
+	// The cursors are locked in key order, as a claim locks them. The update
+	// writes only while the marks are the ones the statement read: a run fed in
+	// between keeps its drain listed.
 	const settleQuery = `
 		WITH idle AS (
 			SELECT c.project_id, c.drain_id, c.fed_seq, c.last_seq
@@ -416,12 +417,20 @@ func (q *Queries) SweepLogDrainFeed(
 				SELECT 1 FROM log_drain_feed f
 				WHERE f.project_id = c.project_id AND f.seq > c.last_seq AND f.created_at >= d.created_at)
 			LIMIT $1
+		), locked AS MATERIALIZED (
+			SELECT i.project_id, i.drain_id, i.fed_seq, i.last_seq
+			FROM (SELECT * FROM idle ORDER BY project_id, drain_id) i
+			CROSS JOIN LATERAL (
+				SELECT c.project_id FROM log_drain_cursors c
+				WHERE c.project_id = i.project_id AND c.drain_id = i.drain_id
+				FOR UPDATE OF c
+			) l
 		), settled AS (
 			UPDATE log_drain_cursors c
 			SET fed_seq = c.last_seq
-			FROM idle
-			WHERE c.project_id = idle.project_id AND c.drain_id = idle.drain_id
-			  AND c.fed_seq = idle.fed_seq AND c.last_seq = idle.last_seq
+			FROM locked
+			WHERE c.project_id = locked.project_id AND c.drain_id = locked.drain_id
+			  AND c.fed_seq = locked.fed_seq AND c.last_seq = locked.last_seq
 			RETURNING 1
 		)
 		SELECT (SELECT count(*) FROM log_drain_cursors WHERE fed_seq > last_seq) - (SELECT count(*) FROM settled)`

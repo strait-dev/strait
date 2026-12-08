@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,5 +155,67 @@ func TestClaimDueWebhookDeliveries_CompetingNodes(t *testing.T) {
 		wg.Wait()
 
 		assert.Empty(t, claimed, "a row the first node delivered was claimed again")
+	})
+}
+
+func TestWebhookDeliveryWriters_NeverWaitOnEachOther(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("EVT-132 claims, outcomes, stuck resets and cleanup running at once raise no deadlock and lose no delivery", func(t *testing.T) {
+		f := newClaimFixture(t)
+		var all []string
+		for i := range 6 {
+			all = append(all, f.due(fmt.Sprintf("https://w%d.example.com/hook", i), 40)...)
+		}
+
+		var (
+			nodes, upkeep conc.WaitGroup
+			settled       sends
+			stop          atomic.Bool
+		)
+		node := func() {
+			idle := 0
+			for idle < 4 {
+				got, err := f.q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 12, PerHost: 6})
+				if !assert.NoError(t, err) {
+					return
+				}
+				if len(got) == 0 {
+					idle++
+					continue
+				}
+				idle = 0
+				now := time.Now().UTC()
+				batch := lo.Map(got, func(d domain.WebhookDelivery, _ int) *domain.WebhookDelivery {
+					d.Status, d.Attempts, d.DeliveredAt = domain.WebhookStatusDelivered, d.Attempts+1, &now
+					return &d
+				})
+				written, err := f.q.UpdateClaimedWebhookDeliveries(ctx, batch)
+				assert.NoError(t, err)
+				settled.add(written...)
+			}
+		}
+		for range 4 {
+			nodes.Go(node)
+		}
+		upkeep.Go(func() {
+			for !stop.Load() {
+				_, err := f.q.ResetStuckWebhookDeliveries(ctx)
+				assert.NoError(t, err)
+			}
+		})
+		upkeep.Go(func() {
+			for !stop.Load() {
+				_, err := f.q.DeleteOldWebhookDeliveries(ctx, time.Now().UTC().Add(time.Hour), 25)
+				assert.NoError(t, err)
+			}
+		})
+		nodes.Wait()
+		stop.Store(true)
+		upkeep.Wait()
+
+		for _, id := range all {
+			assert.Equal(t, 1, settled.n[id], "a delivery was sent %d times: %s", settled.n[id], id)
+		}
 	})
 }

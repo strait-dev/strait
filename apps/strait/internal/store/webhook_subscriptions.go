@@ -240,10 +240,26 @@ func (q *Queries) DeleteWebhookSubscription(ctx context.Context, scope ProjectSc
 }
 
 func (q *Queries) deleteWebhookSubscriptionLocked(ctx context.Context, projectID, id string) error {
+	// The deliveries are locked in id order before they are detached, as a claim
+	// locks them, so a claim holding some of them cannot wait on this statement
+	// while it waits on the claim (specs/rowclaim).
 	if _, err := q.db.Exec(ctx, `
+		WITH attached AS MATERIALIZED (
+			SELECT id FROM webhook_deliveries
+			WHERE subscription_id = $1
+			  AND EXISTS (SELECT 1 FROM webhook_subscriptions s WHERE s.id = $1 AND s.project_id = $2)
+		), locked AS MATERIALIZED (
+			SELECT l.id
+			FROM (SELECT id FROM attached ORDER BY id) a
+			CROSS JOIN LATERAL (
+				SELECT wd.id FROM webhook_deliveries wd
+				WHERE wd.id = a.id AND wd.subscription_id = $1
+				FOR UPDATE OF wd
+			) l
+		)
 		UPDATE webhook_deliveries SET subscription_id = NULL
-		WHERE subscription_id = $1
-		  AND EXISTS (SELECT 1 FROM webhook_subscriptions s WHERE s.id = $1 AND s.project_id = $2)`, id, projectID); err != nil {
+		FROM locked
+		WHERE webhook_deliveries.id = locked.id`, id, projectID); err != nil {
 		return fmt.Errorf("detach webhook deliveries from subscription: %w", err)
 	}
 

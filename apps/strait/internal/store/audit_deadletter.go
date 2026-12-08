@@ -564,12 +564,28 @@ func (q *Queries) DeleteAuditDeadletterOlderThan(ctx context.Context, cutoff tim
 	defer span.End()
 
 	const batchLimit = 1000
+	// The rows are locked in id order before they are deleted, as the reaper that
+	// audits its drops locks them, so two sweeps cannot wait on each other
+	// (specs/rowclaim).
 	rows, err := q.db.Query(ctx, `
-		WITH to_delete AS (
-			SELECT id FROM audit_events_deadletter
-			WHERE created_at >= TIMESTAMPTZ '2000-01-01'
-			  AND created_at < $1
-			LIMIT $2
+		WITH to_delete AS MATERIALIZED (
+			SELECT l.id
+			FROM (
+				SELECT id FROM (
+					SELECT id FROM audit_events_deadletter
+					WHERE created_at >= TIMESTAMPTZ '2000-01-01'
+					  AND created_at < $1
+					LIMIT $2
+				) picked
+				ORDER BY id
+			) p
+			CROSS JOIN LATERAL (
+				SELECT d.id FROM audit_events_deadletter d
+				WHERE d.id = p.id
+				  AND d.created_at >= TIMESTAMPTZ '2000-01-01'
+				  AND d.created_at < $1
+				FOR UPDATE OF d
+			) l
 		),
 		deleted AS (
 			DELETE FROM audit_events_deadletter

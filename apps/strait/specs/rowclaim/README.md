@@ -7,7 +7,16 @@ of a few milliseconds, never for a node's whole pass.
 
 It is the claim of `ClaimDueWebhookDeliveries` (which hosts it picks is
 [webhookclaim](../webhookclaim/README.md)), `ClaimPendingNotificationDeliveries`,
-`DeleteAuditDeadletterOlderThanWithAudit`, and `ClaimLogDrains`.
+`DeleteAuditDeadletterOlderThanWithAudit`, `ClaimLogDrains`, and `ClaimRecoverableWorkerTaskResults`.
+The last one has no lease clock: its claim is the move from `result_received` to `finalizing`, and
+the finalizer's `ResetWorkerTaskFinalizingToResultReceived` stands for `Expire`.
+
+A claim keeps the lock of a row that changed under it until its statement ends, so every other
+statement that writes several rows of a claimed table must lock them in key order too, or it can
+wait on a row a claim holds while the claim waits on one it holds. `claimedTableWriters` in
+`internal/store/writer_lock_order_test.go` lists every such writer and fails when a new one is
+added without saying how it orders its locks. A project purge deletes by physical row position
+and is not covered.
 
 ## Promises
 

@@ -546,14 +546,27 @@ func (q *Queries) DeleteOldWebhookDeliveries(ctx context.Context, before time.Ti
 		limit = 1000
 	}
 
+	// The oldest finished rows are read without a lock and locked in id order, the
+	// order a claim takes its rows in, so this delete and a claim that holds some of
+	// the same rows cannot wait on each other (specs/rowclaim).
 	query := `
-		DELETE FROM webhook_deliveries
-		WHERE id IN (
+		WITH picked AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries
 			WHERE status IN ('delivered', 'dead') AND created_at < $1
 			ORDER BY created_at ASC
 			LIMIT $2
-		)`
+		), locked AS MATERIALIZED (
+			SELECT l.id
+			FROM (SELECT id FROM picked ORDER BY id) p
+			CROSS JOIN LATERAL (
+				SELECT wd.id FROM webhook_deliveries wd
+				WHERE wd.id = p.id AND wd.status || '' IN ('delivered', 'dead') AND wd.created_at < $1
+				FOR UPDATE OF wd
+			) l
+		)
+		DELETE FROM webhook_deliveries
+		USING locked
+		WHERE webhook_deliveries.id = locked.id`
 
 	tag, err := q.db.Exec(ctx, query, before, limit)
 	if err != nil {
@@ -763,9 +776,25 @@ func (q *Queries) ResetStuckWebhookDeliveries(ctx context.Context) (int64, error
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResetStuckWebhookDeliveries")
 	defer span.End()
 
+	// The stuck rows are locked in id order before they are touched, as a claim
+	// locks them, so a claim holding some of them cannot wait on this statement
+	// while it waits on the claim (specs/rowclaim).
 	query := `
+		WITH stuck AS MATERIALIZED (
+			SELECT id FROM webhook_deliveries
+			WHERE status = 'pending' AND next_retry_at < NOW() - interval '5 minutes'
+		), locked AS MATERIALIZED (
+			SELECT l.id
+			FROM (SELECT id FROM stuck ORDER BY id) s
+			CROSS JOIN LATERAL (
+				SELECT wd.id FROM webhook_deliveries wd
+				WHERE wd.id = s.id AND wd.status || '' = 'pending' AND wd.next_retry_at < NOW() - interval '5 minutes'
+				FOR UPDATE OF wd
+			) l
+		)
 		UPDATE webhook_deliveries SET next_retry_at = NOW()
-		WHERE status = 'pending' AND next_retry_at < NOW() - interval '5 minutes'`
+		FROM locked
+		WHERE webhook_deliveries.id = locked.id`
 
 	tag, err := q.db.Exec(ctx, query)
 	if err != nil {
