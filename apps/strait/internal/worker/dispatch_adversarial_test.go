@@ -73,7 +73,7 @@ func TestDispatch_ConnectionRefused_Fails(t *testing.T) {
 		return testJob(refusedURL, 1, 2), nil
 	}
 
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := resolveExecutorHTTPClient(ExecutorConfig{ExecutorHTTPTimeout: 2 * time.Second, AllowPrivateEndpoints: true})
 	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, client)
 	run := testRun(1)
 
