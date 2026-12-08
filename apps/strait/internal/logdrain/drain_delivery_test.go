@@ -388,3 +388,34 @@ func TestEVT243_TimeoutIsRetriedWithBackoff(t *testing.T) {
 		assert.Equal(t, 3, slept, "every retry in the list is used, and no more")
 	})
 }
+
+// The body is the documented list of event objects, in docs "Log Event Format":
+// these field names are the contract of every drain endpoint.
+func TestEVT190_BodyFieldsAreTheDocumentedOnes(t *testing.T) {
+	t.Parallel()
+
+	var raw []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	drain := &domain.LogDrain{ID: "drain-1", EndpointURL: srv.URL}
+	at := time.Date(2026, 3, 15, 10, 5, 23, 456_000_000, time.UTC)
+
+	require.NoError(t, NewService().DrainRunEvents(context.Background(), drain, []domain.RunEvent{
+		{ID: "evt-1", RunID: "run-1", Type: domain.EventLog, Level: "error", Message: "boom",
+			Data: json.RawMessage(`{"attempt":2}`), CreatedAt: at},
+		{ID: "evt-2", RunID: "run-1", Type: domain.EventLog, Message: "quiet", CreatedAt: at},
+	}))
+
+	var body []map[string]any
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Len(t, body, 2)
+	assert.Equal(t, map[string]any{
+		"id": "evt-1", "run_id": "run-1", "type": "log", "level": "error", "message": "boom",
+		"data": map[string]any{"attempt": float64(2)}, "created_at": "2026-03-15T10:05:23.456Z",
+	}, body[0])
+	assert.NotContains(t, body[1], "level", "an event with no level leaves the field out")
+	assert.NotContains(t, body[1], "data", "an event with no data leaves the field out")
+}

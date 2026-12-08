@@ -102,21 +102,31 @@ A filter saved before names were checked keeps any name Strait does not know. Up
 
 ## Log Event Format
 
-The request body is a JSON array of events. One request can carry the events of several finished runs. Each event is a JSON object:
+The request body is a JSON array of events. One request can carry the events of several finished runs: the runs come in the order they finished, and the events of each run come oldest first. Each event is a JSON object:
 
 ```json
 {
-  "timestamp": "2026-03-15T10:05:23.456Z",
+  "id": "019b2f70-1c2d-7e3f-8a40-5b6c7d8e9f01",
+  "run_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "type": "log",
   "level": "error",
   "message": "HTTP POST to endpoint failed: connection refused",
-  "run_id": "run_abc123",
-  "job_id": "job_xyz",
-  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  "attempt": 2
+  "data": { "attempt": 2 },
+  "created_at": "2026-03-15T10:05:23.456Z"
 }
 ```
 
-Fields: timestamp (ISO 8601), level (debug/info/warn/error), message, run_id, job_id, project_id, attempt number.
+| Field | Meaning |
+| :--- | :--- |
+| `id` | Unique id of the event. It is the same each time the event is sent again. |
+| `run_id` | The run the event belongs to. |
+| `type` | `log`, `state_changed`, `error`, or `progress`. |
+| `level` | `debug`, `info`, `warn`, or `error`. Left out when the event has none, which counts as `info`. |
+| `message` | The text of the event. |
+| `data` | Extra JSON the event carries. Left out when the event has none. |
+| `created_at` | When the event was written, in ISO 8601 with time zone. |
+
+The event carries no project, job, or attempt field. Look the run up by `run_id`, or read the attempt from `data` on a `state_changed` entry.
 
 ### State moves
 
