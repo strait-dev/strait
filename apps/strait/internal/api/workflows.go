@@ -117,6 +117,10 @@ type CreateWorkflowOutput struct {
 	Body workflowResponse
 }
 
+func workflowSlugConflict(slug string) error {
+	return huma.Error409Conflict(fmt.Sprintf("workflow with slug %q already exists", slug))
+}
+
 func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflowInput) (*CreateWorkflowOutput, error) {
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
@@ -205,6 +209,9 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, store.ErrWorkflowSlugConflict) {
+			return nil, workflowSlugConflict(wf.Slug)
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err
@@ -526,6 +533,9 @@ func (s *Server) persistWorkflowUpdate(ctx context.Context, state *updateWorkflo
 	}); err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return huma.Error404NotFound("workflow not found")
+		}
+		if errors.Is(err, store.ErrWorkflowSlugConflict) {
+			return workflowSlugConflict(wf.Slug)
 		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
@@ -1134,6 +1144,9 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, store.ErrWorkflowSlugConflict) {
+			return nil, workflowSlugConflict(newSlug)
+		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
 			return nil, err

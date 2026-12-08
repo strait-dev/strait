@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -70,10 +71,20 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		dbscan.NilIfEmptyString(w.UpdatedBy),
 	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
 	if err != nil {
-		return fmt.Errorf("create workflow: %w", err)
+		return fmt.Errorf("create workflow: %w", workflowSlugError(err, w.Slug))
 	}
 
 	return nil
+}
+
+// workflowSlugError names a write that claims a slug another workflow of the
+// project holds.
+func workflowSlugError(err error, slug string) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "workflows_project_id_slug_key" {
+		return fmt.Errorf("workflow with slug %q: %w", slug, ErrWorkflowSlugConflict)
+	}
+	return err
 }
 
 func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID string) error {
@@ -266,7 +277,7 @@ func (q *Queries) updateWorkflowLocked(ctx context.Context, w *domain.Workflow) 
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrWorkflowNotFound
 		}
-		return fmt.Errorf("update workflow: %w", err)
+		return fmt.Errorf("update workflow: %w", workflowSlugError(err, w.Slug))
 	}
 
 	return nil
