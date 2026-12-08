@@ -40,7 +40,7 @@ const (
 type DependencyReleaseStore interface {
 	ListHeldRuns(ctx context.Context, system store.SystemScope, after *store.HeldRunCursor, limit int) ([]domain.JobRun, error)
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
-	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
+	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 }
 
 var _ DependencyReleaseStore = (*store.Queries)(nil)
@@ -182,35 +182,33 @@ func (d *DependencyRelease) pass(ctx context.Context) (int, error) {
 // is a failure of the batch.
 func (d *DependencyRelease) release(ctx context.Context, page []domain.JobRun) (int, []error, error) {
 	var (
-		moves []store.RunMove
-		errs  []error
+		released int
+		errs     []error
 	)
 	for i := range page {
+		if err := ctx.Err(); err != nil {
+			return released, errs, err
+		}
 		run := &page[i]
 		satisfied, err := d.store.AreJobDependenciesSatisfied(ctx, run)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("dependencies of run %s: %w", run.ID, err))
 			continue
 		}
-		if satisfied {
-			moves = append(moves, store.RunMove{RunID: run.ID, From: domain.RunStateWaiting, To: domain.RunStateQueued})
+		if !satisfied {
+			continue
 		}
-	}
-	if len(moves) == 0 {
-		return 0, errs, nil
-	}
-	results, err := d.store.MoveRuns(ctx, moves)
-	if err != nil {
-		return 0, errs, fmt.Errorf("queue held runs: %w", err)
-	}
-	released := 0
-	for i, result := range results {
+		// The move holds only while the run has never started: a run that was queued, started and
+		// opened a wait since the page was read is waiting again, and is not this sweep's to queue.
+		err = d.store.UpdateRunStatus(store.WithRunNeverStarted(ctx, run.ID), run.ID,
+			domain.RunStateWaiting, domain.RunStateQueued, nil)
 		switch {
-		case result == nil:
+		case err == nil:
 			released++
-		case errors.Is(result, store.ErrRunConflict):
+		case errors.Is(err, store.ErrRunConflict):
 		default:
-			errs = append(errs, fmt.Errorf("queue run %s: %w", moves[i].RunID, result))
+			// The page is read again from the start of the pass that follows.
+			return released, errs, fmt.Errorf("queue run %s: %w", run.ID, err)
 		}
 	}
 	return released, errs, nil
