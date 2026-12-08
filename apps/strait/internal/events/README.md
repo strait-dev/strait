@@ -74,7 +74,9 @@ Imported by `cmd/strait`.
 
 ## Data
 
-Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id), `event_outbox_relay`
+Owns `event_outbox` (partitioned by day on the time inside the UUIDv7 id, pages filled to 50
+percent so the two marks of a row are written on its page; a mark can never be a HOT update, since
+publication and export state are in index predicates), `event_outbox_relay`
 (the fence), and `event_export_dead` (events whose analytics row ClickHouse refused).
 
 Reads runs, their timelines (`run_events`) and costs (`billing_cost_events`), the errors of workflow

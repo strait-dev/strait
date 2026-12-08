@@ -25,9 +25,12 @@ CREATE TABLE event_outbox (
 )
 PARTITION BY RANGE (id);
 
+-- Every row is written once and updated up to twice (published, exported), and no update can be
+-- HOT because the pending and unexported indexes test those columns. Fill factor 50 leaves room
+-- for both new versions on the row's page, where a write logs only what changed.
 -- Rows land here only when no day partition covers their id.
 CREATE TABLE event_outbox_default PARTITION OF event_outbox DEFAULT
-WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
+WITH (fillfactor=50, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
 
 -- The first days. The relay creates later ones ahead of time.
 DO $$
@@ -44,7 +47,7 @@ BEGIN
         lower_ms := (extract(epoch FROM day::timestamp AT TIME ZONE 'UTC') * 1000)::bigint;
         EXECUTE format(
             'CREATE TABLE %I PARTITION OF event_outbox FOR VALUES FROM (%L) TO (%L) '
-            'WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)',
+            'WITH (fillfactor=50, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)',
             'event_outbox_p' || to_char(day, 'YYYYMMDD'),
             (lpad(to_hex(lower_ms), 12, '0') || repeat('0', 20))::uuid,
             (lpad(to_hex(lower_ms + 86400000), 12, '0') || repeat('0', 20))::uuid
@@ -646,7 +649,7 @@ CREATE FUNCTION event_outbox_add_partition(p_day date, p_from uuid, p_to uuid) R
 BEGIN
     EXECUTE format(
         'CREATE TABLE IF NOT EXISTS public.%I PARTITION OF public.event_outbox FOR VALUES FROM (%L) TO (%L) '
-        'WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)',
+        'WITH (fillfactor=50, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02)',
         'event_outbox_p' || to_char(p_day, 'YYYYMMDD'), p_from, p_to);
 END;
 $$;
