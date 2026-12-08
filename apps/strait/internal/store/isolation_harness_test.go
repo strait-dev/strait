@@ -152,6 +152,7 @@ var isolationNoPolicy = map[string]string{
 	"cost_holds":          "usage",
 	"cost_reservations":   "usage",
 	"usage_daily":         "usage",
+	"usage_leases":        "usage",
 
 	"oidc_claim_mappings":  "read to authorize a caller",
 	"project_member_roles": "read to authorize a caller",
