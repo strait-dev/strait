@@ -280,6 +280,25 @@ database health check runs on one further connection, outside the budget (`conne
 - New code takes the store of the path it runs on. A request handler that must not wait behind
   other requests is not a reason to use the `dispatch` or `background` pool.
 
+### Load shedding on the `api` pool
+
+`dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of the
+`api` pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
+`DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else. A request over its share waits in line
+for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. The queue is the
+way overload is absorbed: the pool never holds more than the shares allow, so the database sees the
+same number of concurrent statements as before and a request pays a short wait instead of an error.
+
+- A slot is held from admission to the first byte of the response, so a stream does not keep one.
+  A write buffers its response until after commit, so its slot covers the transaction.
+- A request is shed without waiting when the line is already too long to drain within the wait
+  (queue length times the moving average of the hold time, over the slots) or when the pool's
+  acquire wait is over `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD`.
+- `Retry-After` is that drain estimate in whole seconds, from 1 to 30.
+- `strait_db_backpressure_shed_total` is labeled by `reason` (`occupancy`, `queue_depth`,
+  `acquire_wait`) and `class`. `strait_db_admission_wait_seconds` and
+  `strait_db_admission_queue_items` show the wait and the line.
+
 ## The event outbox
 
 `event_outbox` holds changes that other parts of Strait react to. A row is written in the

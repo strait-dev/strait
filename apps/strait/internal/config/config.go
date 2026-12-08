@@ -131,6 +131,12 @@ type Config struct {
 	DBBackpressureSampleInterval       time.Duration `env:"DB_BACKPRESSURE_SAMPLE_INTERVAL" default:"100ms"`
 	DBBackpressureAcquireWaitThreshold time.Duration `env:"DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD" default:"50ms"`
 	DBBackpressureOccupancyThreshold   float64       `env:"DB_BACKPRESSURE_OCCUPANCY_THRESHOLD" default:"0.90"`
+	// DBBackpressureReadOccupancyThreshold is the share of the pool that reads
+	// may occupy. DBBackpressureOccupancyThreshold is the share for writes.
+	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85"`
+	// DBBackpressureMaxWait is how long a request waits for a slot before it is
+	// shed. Zero sheds a request that finds the pool full without waiting.
+	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms"`
 
 	QueuePgQueMaintenanceInterval time.Duration `env:"QUEUE_PGQUE_MAINTENANCE_INTERVAL" default:"30s"`
 	QueuePgQueRotationPeriod      time.Duration `env:"QUEUE_PGQUE_ROTATION_PERIOD" default:"5m"`

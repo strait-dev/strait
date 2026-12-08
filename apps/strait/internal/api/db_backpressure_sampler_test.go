@@ -221,30 +221,38 @@ func waitForEmptyAcquireCountReads(t *testing.T, ch <-chan struct{}, want int) {
 	}
 }
 
-func TestShouldApplyDBBackpressure_NoPoolStatterAdmits(t *testing.T) {
-	srv := &Server{}
-
-	require.False(t, srv.shouldApplyDBBackpressure())
+// serveThroughGate sends one request through the admission middleware and
+// reports whether the handler behind it ran.
+func serveThroughGate(srv *Server, method string) (ran bool, status int) {
+	handler := srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ran = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(method, "/v1/jobs", nil))
+	return ran, w.Code
 }
 
-// Verifies that shouldApplyDBBackpressure reaches the same verdict regardless
-// of how many concurrent callers fire — the bug N7 fixes is that the previous
-// implementation admitted under load whenever any other caller had just
-// updated the baseline within the same instant.
-func TestShouldApplyDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
+func TestDBBackpressure_NoPoolStatterAdmits(t *testing.T) {
+	ran, status := serveThroughGate(&Server{}, http.MethodPost)
+
+	require.True(t, ran)
+	require.Equal(t, http.StatusNoContent, status)
+}
+
+// Every concurrent request gets the same verdict from the sampler, whatever the
+// number of callers: the earlier implementation admitted under load whenever
+// another caller had just updated the baseline within the same instant.
+func TestDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(0, 100) // occupancy clear, so the verdict is driven purely by the sampler
-	srv := &Server{poolStatter: ps}
+	srv := newGateServer(t, ps, config.Config{DBBackpressureMaxWait: time.Second})
 	srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 
 	// Seed shedding=true via one synchronous sample tick.
-	srv.poolBackpressure.lastCount = 0
-	srv.poolBackpressure.lastWait = 0
 	ps.set(10, 1*time.Second) // avg 100ms wait
 	srv.poolBackpressure.sampleOnce()
-	require.True(t, srv.poolBackpressure.
-		Shedding(),
-	)
+	require.True(t, srv.poolBackpressure.Shedding())
 
 	const fanout = 200
 	var admitted atomic.Int32
@@ -253,40 +261,41 @@ func TestShouldApplyDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *te
 	for range fanout {
 		go func() {
 			defer wg.Done()
-			if !srv.shouldApplyDBBackpressure() {
+			if ran, _ := serveThroughGate(srv, http.MethodPost); ran {
 				admitted.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
-	require.EqualValues(t, 0, admitted.
-		Load())
+	require.EqualValues(t, 0, admitted.Load())
 }
 
-// Occupancy >90% should shed regardless of sampler verdict — the snapshot
-// signal is an independent safety net.
-func TestShouldApplyDBBackpressure_HighOccupancyShortCircuits(t *testing.T) {
+// Occupancy over the class limit sheds regardless of the sampler verdict: the
+// snapshot signal is an independent safety net.
+func TestDBBackpressure_HighOccupancyShedsWithoutWait(t *testing.T) {
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(91, 100)
-	srv := &Server{poolStatter: ps}
+	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.9, DBBackpressureReadOccupancyThreshold: 0.9})
 	srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
-	require.True(t, srv.shouldApplyDBBackpressure())
 
-	// Sampler is in admit state (no data) but occupancy alone should shed.
+	ran, status := serveThroughGate(srv, http.MethodPost)
+
+	require.False(t, ran)
+	require.Equal(t, http.StatusTooManyRequests, status)
 }
 
-func TestShouldApplyDBBackpressure_UsesConfiguredOccupancyThreshold(t *testing.T) {
+func TestDBBackpressure_UsesConfiguredOccupancyThreshold(t *testing.T) {
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(95, 100)
-	srv := &Server{
-		config:      &config.Config{DBBackpressureOccupancyThreshold: 0.98},
-		poolStatter: ps,
-	}
+	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.98})
 
-	require.False(t, srv.shouldApplyDBBackpressure())
+	ran, _ := serveThroughGate(srv, http.MethodPost)
+	require.True(t, ran)
 
 	ps.setOccupancy(99, 100)
-	require.True(t, srv.shouldApplyDBBackpressure())
+	ran, status := serveThroughGate(srv, http.MethodPost)
+	require.False(t, ran)
+	require.Equal(t, http.StatusTooManyRequests, status)
 }
 
 func TestDBBackpressureMetric_RecordsOccupancyReason(t *testing.T) {

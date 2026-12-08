@@ -680,6 +680,7 @@ type Server struct {
 	analyticsDB                store.DBTX
 	ignoredReadFailures        metric.Int64Counter
 	poolBackpressure           *poolBackpressureSampler
+	dbAdmission                *dbAdmissionGate
 	permCache                  *permissionCache
 	quotaCache                 *quotaCache
 	apiKeyCache                *apiKeyCache
@@ -1010,6 +1011,7 @@ func NewServer(deps ServerDeps) *Server {
 			deps.Config.DBBackpressureAcquireWaitThreshold,
 		)
 		srv.poolBackpressure.Start()
+		srv.dbAdmission = newDBAdmissionGate(srv.dbAdmissionConfig())
 	}
 
 	if deps.HealthRegistry != nil {
@@ -1027,42 +1029,89 @@ func NewServer(deps ServerDeps) *Server {
 
 func (s *Server) dbBackpressure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isOperationalHealthPath(r.URL.Path) {
+		if isOperationalHealthPath(r.URL.Path) || s.dbAdmission == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if shouldShed, reason := s.dbBackpressureDecision(); shouldShed {
-			if s.metrics != nil && s.metrics.DBBackpressureShed != nil {
-				s.metrics.DBBackpressureShed.Add(r.Context(), 1, metric.WithAttributes(attribute.String("reason", string(reason))))
-			}
-			w.Header().Set("Retry-After", "1")
-			respondError(w, r, http.StatusTooManyRequests, APIError{
-				Code:    ErrorCodeRateLimited,
-				Message: "database admission control throttled",
-				Details: []string{
-					"retry_after_seconds=1",
-				},
+		class := dbAdmissionClassOf(r)
+		if s.poolBackpressure != nil && s.poolBackpressure.Shedding() {
+			// The pool is already slow to hand out connections, so waiting in
+			// line would only add to it.
+			s.shedForDatabase(w, r, class, dbAdmissionVerdict{
+				Reason:            dbBackpressureReasonAcquireWait,
+				RetryAfterSeconds: s.dbAdmission.retryAfter(class),
 			})
 			return
 		}
-		next.ServeHTTP(w, r)
+		ticket, verdict := s.dbAdmission.acquire(r.Context(), class)
+		s.recordDBAdmission(r.Context(), class, verdict)
+		if !verdict.Admitted {
+			if verdict.Reason == dbBackpressureReasonCanceled {
+				return
+			}
+			s.shedForDatabase(w, r, class, verdict)
+			return
+		}
+		defer ticket.Release()
+		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
 	})
 }
 
-// shouldApplyDBBackpressure decides whether to 429 an incoming request because
-// the connection pool can't currently serve it. Two independent signals:
-//
-//  1. Snapshot pool occupancy: if >90% of max connections are checked out
-//     right now, shed. This is a per-request read (cheap, deterministic).
-//  2. Acquire-wait pressure: published by poolBackpressureSampler from a
-//     background goroutine. Decoupled from the request path so concurrent
-//     callers all observe the same verdict — the earlier delta-since-last-call
-//     calculation done in-band was racy under load (all but one concurrent
-//     request would see a near-zero delta against the just-updated baseline
-//     and admit).
-func (s *Server) shouldApplyDBBackpressure() bool {
-	shouldShed, _ := s.dbBackpressureDecision()
-	return shouldShed
+func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, class dbAdmissionClass, verdict dbAdmissionVerdict) {
+	if s.metrics != nil && s.metrics.DBBackpressureShed != nil {
+		s.metrics.DBBackpressureShed.Add(r.Context(), 1, metric.WithAttributes(
+			attribute.String("reason", string(verdict.Reason)),
+			attribute.String("class", class.String()),
+		))
+	}
+	retryAfter := max(verdict.RetryAfterSeconds, 1)
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	respondError(w, r, http.StatusTooManyRequests, APIError{
+		Code:    ErrorCodeRateLimited,
+		Message: "database admission control throttled",
+		Details: []string{
+			"retry_after_seconds=" + strconv.Itoa(retryAfter),
+		},
+	})
+}
+
+func (s *Server) recordDBAdmission(ctx context.Context, class dbAdmissionClass, verdict dbAdmissionVerdict) {
+	if s.metrics == nil || verdict.Reason == dbBackpressureReasonCanceled {
+		return
+	}
+	classAttr := attribute.String("class", class.String())
+	if verdict.Waited > 0 && s.metrics.DBAdmissionWait != nil {
+		outcome := "shed"
+		if verdict.Admitted {
+			outcome = "admitted"
+		}
+		s.metrics.DBAdmissionWait.Record(ctx, verdict.Waited.Seconds(),
+			metric.WithAttributes(classAttr, attribute.String("outcome", outcome)))
+	}
+	if verdict.Waited > 0 && s.metrics.DBAdmissionQueueDepth != nil {
+		s.metrics.DBAdmissionQueueDepth.Record(ctx, int64(verdict.QueueDepth), metric.WithAttributes(classAttr))
+	}
+}
+
+func (s *Server) dbAdmissionConfig() dbAdmissionConfig {
+	cfg := dbAdmissionConfig{
+		Stats:          func() PoolBackpressureStats { return poolBackpressureStats(s.poolStatter) },
+		ReadThreshold:  0.85,
+		WriteThreshold: 0.9,
+	}
+	if s.config != nil {
+		cfg.ReadThreshold = validOccupancy(s.config.DBBackpressureReadOccupancyThreshold, cfg.ReadThreshold)
+		cfg.WriteThreshold = validOccupancy(s.config.DBBackpressureOccupancyThreshold, cfg.WriteThreshold)
+		cfg.MaxWait = s.config.DBBackpressureMaxWait
+	}
+	return cfg
+}
+
+func validOccupancy(value, fallback float64) float64 {
+	if value <= 0 || value > 1 {
+		return fallback
+	}
+	return value
 }
 
 type dbBackpressureReason string
@@ -1072,24 +1121,6 @@ const (
 	dbBackpressureReasonOccupancy   dbBackpressureReason = "occupancy"
 	dbBackpressureReasonAcquireWait dbBackpressureReason = "acquire_wait"
 )
-
-func (s *Server) dbBackpressureDecision() (bool, dbBackpressureReason) {
-	stats := poolBackpressureStats(s.poolStatter)
-	occupancyThreshold := 0.9
-	if s.config != nil {
-		occupancyThreshold = s.config.DBBackpressureOccupancyThreshold
-	}
-	if occupancyThreshold <= 0 || occupancyThreshold > 1 {
-		occupancyThreshold = 0.9
-	}
-	if stats.MaxConns > 0 && stats.AcquiredConns > int32(float64(stats.MaxConns)*occupancyThreshold) {
-		return true, dbBackpressureReasonOccupancy
-	}
-	if s.poolBackpressure != nil && s.poolBackpressure.Shedding() {
-		return true, dbBackpressureReasonAcquireWait
-	}
-	return false, dbBackpressureReasonNone
-}
 
 func poolBackpressureStats(ps PoolStatter) PoolBackpressureStats {
 	if ps == nil {

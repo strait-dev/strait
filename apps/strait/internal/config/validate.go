@@ -126,6 +126,12 @@ func (c Config) Validate() error {
 	if c.DBBackpressureAcquireWaitThreshold < 0 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD must be >= 0, got %v", c.DBBackpressureAcquireWaitThreshold))
 	}
+	if c.DBBackpressureReadOccupancyThreshold <= 0 || c.DBBackpressureReadOccupancyThreshold > 1 {
+		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD must be > 0 and <= 1, got %v", c.DBBackpressureReadOccupancyThreshold))
+	}
+	if c.DBBackpressureMaxWait < 0 || c.DBBackpressureMaxWait > 2*time.Second {
+		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_MAX_WAIT must be between 0 and 2s, got %v", c.DBBackpressureMaxWait))
+	}
 	if c.DBBackpressureOccupancyThreshold <= 0 || c.DBBackpressureOccupancyThreshold > 1 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_OCCUPANCY_THRESHOLD must be > 0 and <= 1, got %v", c.DBBackpressureOccupancyThreshold))
 	}
