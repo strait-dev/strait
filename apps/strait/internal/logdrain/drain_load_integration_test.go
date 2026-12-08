@@ -212,18 +212,28 @@ func BenchmarkLogDrain(b *testing.B) {
 	}
 }
 
-const (
-	trickleRuns  = 1000
-	trickleEvery = 10 * time.Millisecond
+// trickleShape is how runs reach the feed: runs of them across drains, from
+// producers that each commit one every `every`.
+type trickleShape struct {
+	drains, runs, producers int
+	every                   time.Duration
+}
+
+var (
+	// steadyTrickle is 100 runs a second across 20 drains.
+	steadyTrickle = trickleShape{drains: loadDrains, runs: 1000, producers: 1, every: 10 * time.Millisecond}
+	// highTrickle is 1,000 runs a second for 5 seconds across 100 drains, from 8
+	// producers, as the finished runs of a busy node would come.
+	highTrickle = trickleShape{drains: 100, runs: 5000, producers: 8, every: 8 * time.Millisecond}
 )
 
 // seedTrickle creates the drains and their finished runs, fed to none of them
 // yet.
-func seedTrickle(b *testing.B, ctx context.Context, q *store.Queries, url string) []store.OutboxLogDrainRun {
+func seedTrickle(b *testing.B, ctx context.Context, q *store.Queries, url string, shape trickleShape) []store.OutboxLogDrainRun {
 	b.Helper()
 	require.NoError(b, testDB.CleanTables(ctx))
 	var jobs []*domain.Job
-	for range loadDrains {
+	for range shape.drains {
 		projectID := testutil.ID("load-" + newID())
 		require.NoError(b, q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-" + projectID, Name: "load"}))
 		jobs = append(jobs, testutil.MustCreateJob(b, ctx, q, &testutil.JobOpts{ProjectID: &projectID}))
@@ -232,7 +242,7 @@ func seedTrickle(b *testing.B, ctx context.Context, q *store.Queries, url string
 			EndpointURL: url, AuthType: "none", Enabled: true,
 		}))
 	}
-	feed := make([]store.OutboxLogDrainRun, trickleRuns)
+	feed := make([]store.OutboxLogDrainRun, shape.runs)
 	for i := range feed {
 		job := jobs[i%len(jobs)]
 		feed[i] = store.OutboxLogDrainRun{ProjectID: job.ProjectID, RunID: newID()}
@@ -255,73 +265,86 @@ func BenchmarkLogDrainTrickle(b *testing.B) {
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	b.Cleanup(func() { slog.SetDefault(previous) })
 
-	b.Run("EVT-195/trickle", func(b *testing.B) {
-		ctx := context.Background()
-		system := store.NewSystemScope("log-drain-load")
-		for b.Loop() {
-			b.StopTimer()
-			sink := &loadSink{first: map[string]time.Time{}}
-			feed := seedTrickle(b, ctx, store.New(testDB.Pool), sink.server(b, loadLatency).URL)
-			// The feed is written as the server writes, so its commits wake.
-			feeder := store.New(testutil.WakingPool(b, testDB.ConnStr))
+	b.Run("EVT-195/trickle", func(b *testing.B) { benchTrickle(b, steadyTrickle) })
+	b.Run("EVT-195/rate_1000_per_s", func(b *testing.B) { benchTrickle(b, highTrickle) })
+}
 
-			trips := &dbTrips{}
-			config := testDB.Pool.Config()
-			config.ConnConfig.Tracer = trips
-			pool, err := pgxpool.NewWithConfig(ctx, config)
-			require.NoError(b, err)
-			worker := logdrain.NewWorker(store.New(pool), logdrain.NewService(), loadInterval)
-			runCtx, cancel := context.WithCancel(ctx)
-			var running conc.WaitGroup
-			running.Go(func() { worker.Run(runCtx) })
-			// As cmd/strait wires it: a notification wakes the worker.
-			listener, err := pgx.Connect(ctx, testDB.ConnStr)
-			require.NoError(b, err)
-			_, err = listener.Exec(ctx, "LISTEN "+wake.LogDrainQueue)
-			require.NoError(b, err)
-			running.Go(func() {
-				for {
-					if _, err := listener.WaitForNotification(runCtx); err != nil {
-						return
-					}
-					worker.Wake()
+func benchTrickle(b *testing.B, shape trickleShape) {
+	ctx := context.Background()
+	system := store.NewSystemScope("log-drain-load")
+	for b.Loop() {
+		b.StopTimer()
+		sink := &loadSink{first: map[string]time.Time{}}
+		feed := seedTrickle(b, ctx, store.New(testDB.Pool), sink.server(b, loadLatency).URL, shape)
+		// The feed is written as the server writes, so its commits wake.
+		feeder := store.New(testutil.WakingPool(b, testDB.ConnStr))
+
+		trips := &dbTrips{}
+		config := testDB.Pool.Config()
+		config.ConnConfig.Tracer = trips
+		pool, err := pgxpool.NewWithConfig(ctx, config)
+		require.NoError(b, err)
+		worker := logdrain.NewWorker(store.New(pool), logdrain.NewService(), loadInterval)
+		runCtx, cancel := context.WithCancel(ctx)
+		var running conc.WaitGroup
+		running.Go(func() { worker.Run(runCtx) })
+		// As cmd/strait wires it: a notification wakes the worker.
+		listener, err := pgx.Connect(ctx, testDB.ConnStr)
+		require.NoError(b, err)
+		_, err = listener.Exec(ctx, "LISTEN "+wake.LogDrainQueue)
+		require.NoError(b, err)
+		running.Go(func() {
+			for {
+				if _, err := listener.WaitForNotification(runCtx); err != nil {
+					return
+				}
+				worker.Wake()
+			}
+		})
+
+		fedAt := make(map[string]time.Time, len(feed))
+		var fedMu sync.Mutex
+		var producers conc.WaitGroup
+		b.StartTimer()
+		for p := range shape.producers {
+			producers.Go(func() {
+				ticker := time.NewTicker(shape.every)
+				defer ticker.Stop()
+				for i := p; i < len(feed); i += shape.producers {
+					<-ticker.C
+					err := feeder.CreateOutboxLogDrainRuns(ctx, system, []store.OutboxLogDrainRun{feed[i]})
+					fedMu.Lock()
+					fedAt[feed[i].RunID] = time.Now()
+					fedMu.Unlock()
+					require.NoError(b, err)
 				}
 			})
-
-			fedAt := make(map[string]time.Time, len(feed))
-			ticker := time.NewTicker(trickleEvery)
-			b.StartTimer()
-			for _, run := range feed {
-				<-ticker.C
-				require.NoError(b, feeder.CreateOutboxLogDrainRuns(ctx, system, []store.OutboxLogDrainRun{run}))
-				fedAt[run.RunID] = time.Now()
-			}
-			ticker.Stop()
-			deadline := time.Now().Add(loadWindow)
-			for len(sink.arrivals(time.Now())) < len(feed) && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			b.StopTimer()
-			cancel()
-			running.Wait()
-			statements := trips.n.Load()
-			pool.Close()
-			require.NoError(b, listener.Close(ctx))
-
-			sink.mu.Lock()
-			waits := make([]time.Duration, 0, len(sink.first))
-			for id, at := range sink.first {
-				waits = append(waits, at.Sub(fedAt[id]))
-			}
-			requests := sink.requests
-			sink.mu.Unlock()
-			slices.Sort(waits)
-			require.Len(b, waits, len(feed))
-			b.ReportMetric(float64(waits[len(waits)/2].Milliseconds()), "p50-ms")
-			b.ReportMetric(float64(waits[len(waits)*99/100].Milliseconds()), "p99-ms")
-			b.ReportMetric(float64(requests)/float64(len(waits)), "requests/run")
-			b.ReportMetric(float64(statements)/float64(len(waits)), "pg-rt/run")
-			b.StartTimer()
 		}
-	})
+		producers.Wait()
+		deadline := time.Now().Add(loadWindow)
+		for len(sink.arrivals(time.Now())) < len(feed) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		b.StopTimer()
+		cancel()
+		running.Wait()
+		statements := trips.n.Load()
+		pool.Close()
+		require.NoError(b, listener.Close(ctx))
+
+		sink.mu.Lock()
+		waits := make([]time.Duration, 0, len(sink.first))
+		for id, at := range sink.first {
+			waits = append(waits, at.Sub(fedAt[id]))
+		}
+		requests := sink.requests
+		sink.mu.Unlock()
+		slices.Sort(waits)
+		require.Len(b, waits, len(feed))
+		b.ReportMetric(float64(waits[len(waits)/2].Milliseconds()), "p50-ms")
+		b.ReportMetric(float64(waits[len(waits)*99/100].Milliseconds()), "p99-ms")
+		b.ReportMetric(float64(requests)/float64(len(waits)), "requests/run")
+		b.ReportMetric(float64(statements)/float64(len(waits)), "pg-rt/run")
+		b.StartTimer()
+	}
 }

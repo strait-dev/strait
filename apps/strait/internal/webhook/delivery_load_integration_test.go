@@ -35,9 +35,24 @@ const (
 	loadFastLatency   = 10 * time.Millisecond
 	loadBacklogFast   = 1980
 	loadBacklogSlow   = 100
-	loadArrivals      = 200
-	loadArrivalEvery  = 50 * time.Millisecond
 	loadWindow        = 30 * time.Second
+)
+
+// arrivalShape is how new deliveries arrive while the worker runs: count of them
+// in all, from producers that each create one every `every`, and with slowEvery
+// above zero, one extra delivery for the slow endpoint after that many.
+type arrivalShape struct {
+	count, producers int
+	every            time.Duration
+	slowEvery        int
+}
+
+var (
+	// steadyArrivals is 20 a second from one producer.
+	steadyArrivals = arrivalShape{count: 200, producers: 1, every: 50 * time.Millisecond, slowEvery: 20}
+	// highArrivals is 1,000 a second for 5 seconds, from 8 producers, as the
+	// events of a busy project would come.
+	highArrivals = arrivalShape{count: 5000, producers: 8, every: 8 * time.Millisecond}
 )
 
 // redisTrips counts what a client sends to Redis: one per command or pipeline.
@@ -170,7 +185,7 @@ func BenchmarkWebhookDelivery(b *testing.B) {
 		b.Run("EVT-135/"+scenario.name, func(b *testing.B) {
 			var rate, p50, p99, worst, dbTrips, kvTrips float64
 			for b.Loop() {
-				r := runDeliveryLoad(b, scenario.backlog, scenario.slowDown)
+				r := runDeliveryLoad(b, scenario.backlog, scenario.slowDown, steadyArrivals)
 				rate += r.rate
 				p50 += float64(r.p50.Milliseconds())
 				p99 += float64(r.p99.Milliseconds())
@@ -191,6 +206,28 @@ func BenchmarkWebhookDelivery(b *testing.B) {
 	}
 }
 
+// BenchmarkWebhookDeliveryRate sends 1,000 deliveries a second to 100 healthy
+// endpoints and reports the time from a delivery's creation to its first attempt.
+func BenchmarkWebhookDeliveryRate(b *testing.B) {
+	b.Run("EVT-135/rate_1000_per_s", func(b *testing.B) {
+		var p50, p99, worst, dbTrips, kvTrips float64
+		for b.Loop() {
+			r := runDeliveryLoad(b, 0, false, highArrivals)
+			p50 += float64(r.p50.Milliseconds())
+			p99 += float64(r.p99.Milliseconds())
+			worst += float64(r.worst.Milliseconds())
+			dbTrips += r.dbTripsPerDelivery
+			kvTrips += r.redisTripsPerDelivery
+		}
+		n := float64(b.N)
+		b.ReportMetric(p50/n, "ttfa-p50-ms")
+		b.ReportMetric(p99/n, "ttfa-p99-ms")
+		b.ReportMetric(worst/n, "ttfa-max-ms")
+		b.ReportMetric(dbTrips/n, "pg-rt/delivery")
+		b.ReportMetric(kvTrips/n, "redis-rt/delivery")
+	})
+}
+
 type loadResult struct {
 	rate                  float64
 	p50, p99, worst       time.Duration
@@ -198,7 +235,7 @@ type loadResult struct {
 	redisTripsPerDelivery float64
 }
 
-func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool) loadResult {
+func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrivalShape) loadResult {
 	b.Helper()
 	ctx := context.Background()
 	require.NoError(b, testDB.CleanTables(ctx))
@@ -268,20 +305,29 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool) loadResult {
 		result.rate = float64(drained) / time.Since(started).Seconds()
 	}
 
-	created := make(map[string]time.Time, loadArrivals)
-	ids := make([]string, 0, loadArrivals)
-	ticker := time.NewTicker(loadArrivalEvery)
-	defer ticker.Stop()
-	for i := range loadArrivals {
-		<-ticker.C
-		if i%20 == 0 {
-			loadDelivery(b, ctx, arriving, endpoints.slow)
-		}
-		at := time.Now()
-		id := loadDelivery(b, ctx, arriving, endpoints.fast[i%loadFastEndpoints])
-		created[id] = at
-		ids = append(ids, id)
+	created := make(map[string]time.Time, shape.count)
+	ids := make([]string, 0, shape.count)
+	var feeding sync.Mutex
+	var producers conc.WaitGroup
+	for p := range shape.producers {
+		producers.Go(func() {
+			ticker := time.NewTicker(shape.every)
+			defer ticker.Stop()
+			for i := p; i < shape.count; i += shape.producers {
+				<-ticker.C
+				if shape.slowEvery > 0 && i%shape.slowEvery == 0 {
+					loadDelivery(b, ctx, arriving, endpoints.slow)
+				}
+				at := time.Now()
+				id := loadDelivery(b, ctx, arriving, endpoints.fast[i%loadFastEndpoints])
+				feeding.Lock()
+				created[id] = at
+				ids = append(ids, id)
+				feeding.Unlock()
+			}
+		})
 	}
+	producers.Wait()
 	deadline := time.Now().Add(loadWindow)
 	for time.Now().Before(deadline) && seen.count(ids) < len(ids) {
 		time.Sleep(10 * time.Millisecond)
