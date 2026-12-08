@@ -51,9 +51,9 @@ func TestEnqueueThrottledBatchInTxUsesOnlyItsTransaction(t *testing.T) {
 			}
 
 			err = enqueue()
-			var cold *queue.ColdRouteError
+			var cold *queue.UnpreparedRoutesError
 			require.ErrorAs(t, err, &cold)
-			require.NoError(t, q.PrepareRoute(ctx, cold.RouteKey))
+			require.NoError(t, q.PrepareRoutes(ctx, cold.RouteKeys))
 			require.NoError(t, enqueue())
 
 			var runs int

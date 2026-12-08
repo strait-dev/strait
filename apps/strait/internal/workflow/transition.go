@@ -25,9 +25,9 @@ type transactor interface {
 	RunInTx(ctx context.Context, fn func(ctx context.Context, q *storepkg.Queries) error) error
 }
 
-// routePreparer is a queue that creates a route with no transaction held.
+// routePreparer is a queue that sets routes up with no transaction held.
 type routePreparer interface {
-	PrepareRoute(ctx context.Context, routeKey string) error
+	PrepareRoutes(ctx context.Context, routeKeys []string) error
 }
 
 // runTransaction runs a transaction that may enqueue job runs. An enqueue in it
@@ -42,12 +42,12 @@ func runTransaction(
 ) error {
 	for {
 		err := db.RunInTx(ctx, fn)
-		var cold *queue.ColdRouteError
+		var unprepared *queue.UnpreparedRoutesError
 		preparer, ok := runs.(routePreparer)
-		if !ok || !errors.As(err, &cold) {
+		if !ok || !errors.As(err, &unprepared) {
 			return err
 		}
-		if err := preparer.PrepareRoute(ctx, cold.RouteKey); err != nil {
+		if err := preparer.PrepareRoutes(ctx, unprepared.RouteKeys); err != nil {
 			return fmt.Errorf("prepare queue route: %w", err)
 		}
 	}
@@ -112,7 +112,7 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 	}
 	var pending *effects
 	err := runTransaction(ctx, db, e.queue, func(txCtx context.Context, q *storepkg.Queries) error {
-		// This runs again after a serialization failure or a cold route.
+		// This runs again after a serialization failure or an unprepared route.
 		pending = &effects{}
 		bound, err := e.bind(txCtx, q, pending)
 		if err != nil {
