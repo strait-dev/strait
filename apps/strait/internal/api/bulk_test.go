@@ -432,9 +432,9 @@ func TestHandleBulkTrigger_SingleItem(t *testing.T) {
 func TestHandleBulkCancel_Success(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.RunStateRunning},
-		"run-2": {ID: "run-2", Status: domain.RunStateRunning},
-		"run-3": {ID: "run-3", Status: domain.RunStateRunning},
+		"run-1": {ProjectID: "proj-1", ID: "run-1", Status: domain.RunStateRunning},
+		"run-2": {ProjectID: "proj-1", ID: "run-2", Status: domain.RunStateRunning},
+		"run-3": {ProjectID: "proj-1", ID: "run-3", Status: domain.RunStateRunning},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -446,7 +446,7 @@ func TestHandleBulkCancel_Success(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				results = append(results, store.BulkCancelResult{ID: id, Canceled: true})
@@ -479,8 +479,8 @@ func TestHandleBulkCancel_Success(t *testing.T) {
 func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.RunStateRunning},
-		"run-3": {ID: "run-3", Status: domain.RunStateCompleted},
+		"run-1": {ProjectID: "proj-1", ID: "run-1", Status: domain.RunStateRunning},
+		"run-3": {ProjectID: "proj-1", ID: "run-3", Status: domain.RunStateCompleted},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -492,7 +492,7 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				results = append(results, store.BulkCancelResult{ID: id, Canceled: true})
@@ -614,7 +614,7 @@ func TestHandleBulkCancel_AllTerminal(t *testing.T) {
 func TestHandleBulkCancel_WithChildren(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-parent": {ID: "run-parent", Status: domain.RunStateRunning},
+		"run-parent": {ID: "run-parent", ProjectID: "proj-1", Status: domain.RunStateRunning},
 	}
 	var childCancelCalled bool
 	ms := &APIStoreMock{
@@ -627,7 +627,7 @@ func TestHandleBulkCancel_WithChildren(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				results = append(results, store.BulkCancelResult{ID: id, Canceled: true})

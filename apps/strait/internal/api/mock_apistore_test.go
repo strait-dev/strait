@@ -60,8 +60,8 @@ var _ APIStore = &APIStoreMock{}
 //			BulkCancelByFilterFunc: func(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
 //				panic("mock out the BulkCancelByFilter method")
 //			},
-//			BulkCancelRunsFunc: func(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
-//				panic("mock out the BulkCancelRuns method")
+//			BulkCancelRunsScopedFunc: func(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
+//				panic("mock out the BulkCancelRunsScoped method")
 //			},
 //			BulkCancelWorkflowRunsFunc: func(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error) {
 //				panic("mock out the BulkCancelWorkflowRuns method")
@@ -974,7 +974,7 @@ type APIStoreMock struct {
 	BulkCancelByFilterFunc func(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 
 	// BulkCancelRunsFunc mocks the BulkCancelRuns method.
-	BulkCancelRunsFunc func(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
+	BulkCancelRunsScopedFunc func(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 
 	// BulkCancelWorkflowRunsFunc mocks the BulkCancelWorkflowRuns method.
 	BulkCancelWorkflowRunsFunc func(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error)
@@ -1843,8 +1843,20 @@ type APIStoreMock struct {
 	// VerifyAuditChainIncrementalFunc mocks the VerifyAuditChainIncremental method.
 	VerifyAuditChainIncrementalFunc func(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
 
+	// GetRunsByIDsScopedFunc mocks the GetRunsByIDsScoped method.
+	GetRunsByIDsScopedFunc func(ctx context.Context, scope store.TenantScope, ids []string) (map[string]*domain.JobRun, error)
+
 	// calls tracks calls to the methods.
 	calls struct {
+		// GetRunsByIDsScoped holds details about calls to the GetRunsByIDsScoped method.
+		GetRunsByIDsScoped []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// Ids is the ids argument value.
+			Ids []string
+		}
 		// AddOrgMember holds details about calls to the AddOrgMember method.
 		AddOrgMember []struct {
 			// Ctx is the ctx argument value.
@@ -1967,10 +1979,12 @@ type APIStoreMock struct {
 			// Reason is the reason argument value.
 			Reason string
 		}
-		// BulkCancelRuns holds details about calls to the BulkCancelRuns method.
-		BulkCancelRuns []struct {
+		// BulkCancelRunsScoped holds details about calls to the BulkCancelRunsScoped method.
+		BulkCancelRunsScoped []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// Ids is the ids argument value.
 			Ids []string
 			// FinishedAt is the finishedAt argument value.
@@ -4722,7 +4736,7 @@ type APIStoreMock struct {
 	lockBatchReceiveEventTriggers                   sync.RWMutex
 	lockBatchUpdateJobsEnabled                      sync.RWMutex
 	lockBulkCancelByFilter                          sync.RWMutex
-	lockBulkCancelRuns                              sync.RWMutex
+	lockBulkCancelRunsScoped                        sync.RWMutex
 	lockBulkCancelWorkflowRuns                      sync.RWMutex
 	lockBulkReplayDeadLetterRuns                    sync.RWMutex
 	lockCancelChildRunsByParentIDs                  sync.RWMutex
@@ -5012,6 +5026,7 @@ type APIStoreMock struct {
 	lockUserHasProjectAccess                        sync.RWMutex
 	lockVerifyAuditChain                            sync.RWMutex
 	lockVerifyAuditChainIncremental                 sync.RWMutex
+	lockGetRunsByIDsScoped                          sync.RWMutex
 }
 
 // AddOrgMember calls AddOrgMemberFunc.
@@ -5564,51 +5579,55 @@ func (mock *APIStoreMock) BulkCancelByFilterCalls() []struct {
 	return calls
 }
 
-// BulkCancelRuns calls BulkCancelRunsFunc.
-func (mock *APIStoreMock) BulkCancelRuns(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
+// BulkCancelRunsScoped calls BulkCancelRunsScopedFunc.
+func (mock *APIStoreMock) BulkCancelRunsScoped(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
 	callInfo := struct {
 		Ctx        context.Context
+		Scope      store.TenantScope
 		Ids        []string
 		FinishedAt time.Time
 		Reason     string
 	}{
 		Ctx:        ctx,
+		Scope:      scope,
 		Ids:        ids,
 		FinishedAt: finishedAt,
 		Reason:     reason,
 	}
-	mock.lockBulkCancelRuns.Lock()
-	mock.calls.BulkCancelRuns = append(mock.calls.BulkCancelRuns, callInfo)
-	mock.lockBulkCancelRuns.Unlock()
-	if mock.BulkCancelRunsFunc == nil {
+	mock.lockBulkCancelRunsScoped.Lock()
+	mock.calls.BulkCancelRunsScoped = append(mock.calls.BulkCancelRunsScoped, callInfo)
+	mock.lockBulkCancelRunsScoped.Unlock()
+	if mock.BulkCancelRunsScopedFunc == nil {
 		var (
 			bulkCancelResultsOut []store.BulkCancelResult
 			errOut               error
 		)
 		return bulkCancelResultsOut, errOut
 	}
-	return mock.BulkCancelRunsFunc(ctx, ids, finishedAt, reason)
+	return mock.BulkCancelRunsScopedFunc(ctx, scope, ids, finishedAt, reason)
 }
 
-// BulkCancelRunsCalls gets all the calls that were made to BulkCancelRuns.
+// BulkCancelRunsScopedCalls gets all the calls that were made to BulkCancelRunsScoped.
 // Check the length with:
 //
-//	len(mockedAPIStore.BulkCancelRunsCalls())
-func (mock *APIStoreMock) BulkCancelRunsCalls() []struct {
+//	len(mockedAPIStore.BulkCancelRunsScopedCalls())
+func (mock *APIStoreMock) BulkCancelRunsScopedCalls() []struct {
 	Ctx        context.Context
+	Scope      store.TenantScope
 	Ids        []string
 	FinishedAt time.Time
 	Reason     string
 } {
 	var calls []struct {
 		Ctx        context.Context
+		Scope      store.TenantScope
 		Ids        []string
 		FinishedAt time.Time
 		Reason     string
 	}
-	mock.lockBulkCancelRuns.RLock()
-	calls = mock.calls.BulkCancelRuns
-	mock.lockBulkCancelRuns.RUnlock()
+	mock.lockBulkCancelRunsScoped.RLock()
+	calls = mock.calls.BulkCancelRunsScoped
+	mock.lockBulkCancelRunsScoped.RUnlock()
 	return calls
 }
 
@@ -18487,5 +18506,49 @@ func (mock *APIStoreMock) VerifyAuditChainIncrementalCalls() []struct {
 	mock.lockVerifyAuditChainIncremental.RLock()
 	calls = mock.calls.VerifyAuditChainIncremental
 	mock.lockVerifyAuditChainIncremental.RUnlock()
+	return calls
+}
+
+// GetRunsByIDsScoped calls GetRunsByIDsScopedFunc.
+func (mock *APIStoreMock) GetRunsByIDsScoped(ctx context.Context, scope store.TenantScope, ids []string) (map[string]*domain.JobRun, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		Ids   []string
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Ids:   ids,
+	}
+	mock.lockGetRunsByIDsScoped.Lock()
+	mock.calls.GetRunsByIDsScoped = append(mock.calls.GetRunsByIDsScoped, callInfo)
+	mock.lockGetRunsByIDsScoped.Unlock()
+	if mock.GetRunsByIDsScopedFunc == nil {
+		var (
+			stringToJobRunOut map[string]*domain.JobRun
+			errOut            error
+		)
+		return stringToJobRunOut, errOut
+	}
+	return mock.GetRunsByIDsScopedFunc(ctx, scope, ids)
+}
+
+// GetRunsByIDsScopedCalls gets all the calls that were made to GetRunsByIDsScoped.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetRunsByIDsScopedCalls())
+func (mock *APIStoreMock) GetRunsByIDsScopedCalls() []struct {
+	Ctx   context.Context
+	Scope store.TenantScope
+	Ids   []string
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.TenantScope
+		Ids   []string
+	}
+	mock.lockGetRunsByIDsScoped.RLock()
+	calls = mock.calls.GetRunsByIDsScoped
+	mock.lockGetRunsByIDsScoped.RUnlock()
 	return calls
 }

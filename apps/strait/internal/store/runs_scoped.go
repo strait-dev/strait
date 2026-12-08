@@ -93,6 +93,34 @@ func (q *Queries) GetRunScoped(ctx context.Context, scope TenantScope, id string
 	return q.GetRun(ctx, id)
 }
 
+// GetRunsByIDsScoped returns the runs of the scope among ids, keyed by id. An id outside the scope
+// is absent, like one with no run.
+func (q *Queries) GetRunsByIDsScoped(ctx context.Context, scope TenantScope, ids []string) (map[string]*domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunsByIDsScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get runs by ids: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	runs, err := q.queryRuns(ctx, "get runs by ids", `
+		SELECT `+runSelectColumns()+` FROM runs r
+		WHERE r.id = ANY($1::uuid[]) AND r.project_id = $2
+		  AND ($3::text = '' OR r.environment_id = NULLIF($3::text, '')::uuid)
+		  AND `+liveProject("$2"), ids, projectID, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]*domain.JobRun, len(runs))
+	for i := range runs {
+		found[runs[i].ID] = &runs[i]
+	}
+	return found, nil
+}
+
 // ListRunsScoped lists the runs of the scope, newest first.
 func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsScoped")

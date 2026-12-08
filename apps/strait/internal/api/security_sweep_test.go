@@ -195,7 +195,13 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 		owner = s.ownerOf(id)
 	}
 	out := make([]reflect.Value, ft.NumOut())
-	scopedMiss := namesCaller && !namesOwner && owner != secSweepCaller
+	// A scoped statement over the caller's ids only matches them all, and a read
+	// keyed by id leaves out the rest instead of failing.
+	allCallers := s.ownerOf != nil && len(idList) > 0 && !slices.ContainsFunc(idList, func(rowID string) bool {
+		return s.ownerOf(rowID) != secSweepCaller
+	})
+	keyedByID := ft.NumOut() > 0 && ft.Out(0).Kind() == reflect.Map
+	scopedMiss := namesCaller && !namesOwner && owner != secSweepCaller && !allCallers && !keyedByID
 	for i := range ft.NumOut() {
 		rt := ft.Out(i)
 		out[i] = reflect.Zero(rt)

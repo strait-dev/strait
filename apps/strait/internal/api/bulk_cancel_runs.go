@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
@@ -50,7 +53,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 
 	// Fetch once, then partition locally so the response preserves the
 	// caller's requested run IDs and reports per-run failures.
-	runsMap, err := s.store.GetRunsByIDs(ctx, req.RunIDs)
+	runsMap, err := s.readBulkRuns(ctx, req.RunIDs)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch runs")
 	}
@@ -60,7 +63,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 
 	if len(selection.cancelableIDs) > 0 {
 		now := time.Now()
-		cancelResults, cancelErr := s.store.BulkCancelRuns(ctx, selection.cancelableIDs, now, "canceled by user (bulk)")
+		cancelResults, cancelErr := s.cancelSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 		if cancelErr != nil {
 			return nil, huma.Error500InternalServerError("failed to cancel runs")
 		}
@@ -91,6 +94,37 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			Failed:   selection.failed,
 		},
 	}, nil
+}
+
+// readBulkRuns returns the named runs the caller may see. A call with no project context is an
+// internal one, which reads them wherever they are and writes each project under its own scope.
+func (s *Server) readBulkRuns(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
+	if projectIDFromContext(ctx) == "" {
+		return s.store.GetRunsByIDs(ctx, ids)
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetRunsByIDsScoped(ctx, scope, ids)
+}
+
+// cancelSelectedRuns cancels the selected runs one project at a time, each under that project's scope.
+func (s *Server) cancelSelectedRuns(ctx context.Context, ids []string, runsMap map[string]*domain.JobRun, finishedAt time.Time) ([]store.BulkCancelResult, error) {
+	byProject := lo.GroupBy(ids, func(id string) string { return runsMap[id].ProjectID })
+	results := make([]store.BulkCancelResult, 0, len(ids))
+	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
+		scope, err := requestScopeIn(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		canceled, err := s.store.BulkCancelRunsScoped(ctx, scope, byProject[projectID], finishedAt, "canceled by user (bulk)")
+		if err != nil {
+			return nil, fmt.Errorf("cancel runs: %w", err)
+		}
+		results = append(results, canceled...)
+	}
+	return results, nil
 }
 
 type bulkCancelSelection struct {
@@ -175,7 +209,7 @@ func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCan
 	if len(missed) == 0 {
 		return
 	}
-	current, err := s.store.GetRunsByIDs(ctx, missed)
+	current, err := s.readBulkRuns(ctx, missed)
 	if err != nil {
 		slog.Warn("bulk cancel: could not read the runs that were not canceled", "error", err)
 	}
