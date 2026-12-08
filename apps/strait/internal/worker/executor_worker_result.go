@@ -92,7 +92,6 @@ func (e *Executor) applyWorkerRunResult(
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, errors.New(errorMessage), nil)
 	}
 
-	e.recordWorkerModeCost(ctx, run, job)
 	return domain.WorkerTaskStatusCompleted, e.handleSuccess(ctx, run, job, result.output)
 }
 

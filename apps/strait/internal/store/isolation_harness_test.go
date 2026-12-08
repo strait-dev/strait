@@ -129,6 +129,7 @@ var isolationUnscoped = map[string]string{
 	// archiver, which works across projects. No query lists them for a caller.
 	"run_attempts":           "run moves",
 	"run_slots":              "run moves",
+	"run_cost_owed":          "run moves and the cost sweep",
 	"run_parked":             "claims and releases",
 	"run_chains":             "chain relay",
 	"enqueue_outbox_history": "outbox archiver",

@@ -276,6 +276,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("workflow_dead_letters"),
 	purgeOwned("cost_holds"),
 	purgeOwned("cost_reservations"),
+	purgeOwned("run_cost_owed"),
 	purgeRuns,
 
 	purgeRows("workflow_step_decisions", purgeOfWorkflowRun),

@@ -215,6 +215,12 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 			ON CONFLICT (idempotency_key) DO NOTHING`,
 			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
 			charge.AmountMicroUSD, charge.At, charge.RunID)
+		// The run's debt of this cost goes with its ledger row, whether this call wrote the
+		// row or found it written, so no sweep records it again.
+		settlesDebt := charge.RunID != "" && charge.Key == RunCostKey(charge.RunID)
+		if settlesDebt {
+			batch.Queue(`DELETE FROM run_cost_owed WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
+		}
 		var tag pgconn.CommandTag
 		if err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
 			if err := drain(results, locks); err != nil {
@@ -222,6 +228,10 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 			}
 			var err error
 			tag, err = results.Exec()
+			if err != nil || !settlesDebt {
+				return err
+			}
+			_, err = results.Exec()
 			return err
 		}); err != nil {
 			return err
@@ -338,4 +348,45 @@ func (q *Queries) AnnounceCostBreach(ctx context.Context, scope ProjectScope, br
 		return false, fmt.Errorf("announce cost breach: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// RunCostKey is the idempotency key of the cost a run records when it finishes, the ledger key
+// that settles its debt in run_cost_owed.
+func RunCostKey(runID string) string {
+	return "strait:cost_recorded:" + runID
+}
+
+// OwedRunCost is a finished run whose cost has not been recorded.
+type OwedRunCost struct {
+	ProjectID  string
+	RunID      string
+	WorkerMode bool
+}
+
+// ListOwedRunCosts returns up to limit debts older than grace, oldest first. A debt younger than
+// grace belongs to a process that is still writing it.
+func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grace time.Duration, limit int) ([]OwedRunCost, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOwedRunCosts")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list owed run costs: %w", err)
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT project_id::text, run_id::text, worker_mode FROM run_cost_owed
+		WHERE owed_at < now() - $1::interval
+		ORDER BY owed_at, run_id
+		LIMIT $2`, grace, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list owed run costs: %w", err)
+	}
+	owed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OwedRunCost, error) {
+		var o OwedRunCost
+		err := row.Scan(&o.ProjectID, &o.RunID, &o.WorkerMode)
+		return o, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list owed run costs: %w", err)
+	}
+	return owed, nil
 }

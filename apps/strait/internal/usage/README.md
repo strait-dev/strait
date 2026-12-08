@@ -108,7 +108,12 @@ Existing connections are never evicted.
   `usage_daily` (token cost goes to `token_cost`). The run count is not written here: runs are
   metered once, when the run is created. The write is retried with backoff and deduplicated by
   run ID in Redis and in the durable `billing_cost_events` table, so a retry never double
-  counts.
+  counts. The statement that moves a run to a final state also writes its debt in
+  `run_cost_owed` (`store.RunMove.CostOwed`), and the write that records the cost deletes it in
+  the same transaction. `SweepOwed` records the cost of a debt older than 30 seconds, which only
+  a process killed after the move and before the write leaves; it skips the Redis claim, whose
+  holder may be the dead process, and relies on the ledger key. `cmd/strait` runs it every 30
+  seconds on nodes that execute runs. The model is in `specs/runcost`.
 
 **Limits config** (`limits.go`, with the types in `domain/usage_limits.go`): `ParseLimits(json)`. Keys: `<meter>_per_day` and
 `<meter>_per_month` for each meter, the counted resources (`jobs`, `environments`, `members`,

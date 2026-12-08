@@ -60,8 +60,10 @@ reservations that no longer count, checks again, and decides:
 | a `block` budget is breached | none yet | ends it in `dead_letter` with `failure_reason` `non_retryable` (`worker.ErrRunRefused`) |
 | budgets cannot be read or written | none | does not call it: queues it again for 5 s later, doubling up to 5 min while the check keeps failing, spending no attempt, unless every budget only warns (then it calls the endpoint) |
 
-**Cost is recorded.** After a completed run the executor's `RunCostRecorder` seam writes the flat
-cost (`usage.RunCostRecorder`). One transaction adds the ledger row in `billing_cost_events`, adds
+**Cost is recorded.** When a run reaches a final state, the statement that moves it also writes a
+debt row in `run_cost_owed`. The executor's `RunCostRecorder` seam then writes the flat cost
+(`usage.RunCostRecorder`), and a sweep on every node that executes runs writes it for a debt that
+a killed process left, so a kill between the result and the cost loses nothing. One transaction adds the ledger row in `billing_cost_events`, adds
 to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and announces each
 budget that the cost used up. Triggers add each ledger row and reservation to the counters in the
 same transaction; a counter is filled from the ledger, by the time of each row, when its day or

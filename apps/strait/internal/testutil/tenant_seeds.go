@@ -29,6 +29,7 @@ var TenantSeeds = []TenantSeed{
 	{"runs", `INSERT INTO runs (id, definition_id, project_id) VALUES ('{run}', '{job}', '{p}')`},
 	{"run_attempts", `INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation) VALUES ('{run}', '{p}', 1, 1)`},
 	{"run_slots", `INSERT INTO run_slots (run_id, project_id, definition_id, queue_name) VALUES ('{run}', '{p}', '{job}', 'default')`},
+	{"run_cost_owed", `INSERT INTO run_cost_owed (run_id, project_id, worker_mode) VALUES ('{run}', '{p}', false)`},
 	{"run_parked", `INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation, priority, run_created_at, queue_name, payload, released_at) VALUES ('{run}', '{p}', '{job}', '', 1, 0, now(), 'q', '{}', now())`},
 	{"run_chains", `INSERT INTO run_chains (run_id, project_id) VALUES ('{run}', '{p}')`},
 	{"job_run_stats", `INSERT INTO job_run_stats (project_id, job_id, span_secs, bucket, outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max) VALUES ('{p}', '{job}', 3600, now(), 'completed', 0, 1, 1, 1, 1)`},

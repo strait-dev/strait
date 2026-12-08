@@ -7,8 +7,12 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -81,13 +85,13 @@ func NewRunCostRecorder(store CostStore, rdb redis.Cmdable, logger *slog.Logger)
 // RecordHTTPRunCost writes a flat 20 micro-USD cost row for a billable HTTP run.
 // projectID and runID are required; orgID is empty for a project with no organization.
 func (r *RunCostRecorder) RecordHTTPRunCost(ctx context.Context, orgID, projectID, runID string) error {
-	return r.record(ctx, orgID, projectID, runID, HTTPCostPerRunMicrousd, "http")
+	return r.record(ctx, orgID, projectID, runID, HTTPCostPerRunMicrousd, "http", true)
 }
 
 // RecordWorkerRunCost writes a flat 20 micro-USD cost row for a billable Worker run.
 // projectID and runID are required; orgID is empty for a project with no organization.
 func (r *RunCostRecorder) RecordWorkerRunCost(ctx context.Context, orgID, projectID, runID string) error {
-	return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker")
+	return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker", true)
 }
 
 // RecordRunCost resolves the project's organization and records the flat cost
@@ -95,6 +99,10 @@ func (r *RunCostRecorder) RecordWorkerRunCost(ctx context.Context, orgID, projec
 // rate applies. Every project records it, so that its budgets fill, with or
 // without an organization.
 func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID string, workerMode bool) error {
+	return r.recordRunCost(ctx, projectID, runID, workerMode, true)
+}
+
+func (r *RunCostRecorder) recordRunCost(ctx context.Context, projectID, runID string, workerMode, viaRedis bool) error {
 	if r == nil || projectID == "" {
 		return nil
 	}
@@ -103,12 +111,73 @@ func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID st
 		return fmt.Errorf("resolving org for run cost (project=%s run=%s): %w", projectID, runID, err)
 	}
 	if workerMode {
-		return r.RecordWorkerRunCost(ctx, orgID, projectID, runID)
+		return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker", viaRedis)
 	}
-	return r.RecordHTTPRunCost(ctx, orgID, projectID, runID)
+	return r.record(ctx, orgID, projectID, runID, HTTPCostPerRunMicrousd, "http", viaRedis)
 }
 
-func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID string, costMicroUSD int64, executionMode string) error {
+// owedCostStore lists the finished runs whose cost no process has recorded.
+type owedCostStore interface {
+	ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, limit int) ([]store.OwedRunCost, error)
+}
+
+const (
+	// owedCostGrace is how long a debt belongs to the process that is writing it: longer than
+	// its retries, which take about a second.
+	owedCostGrace = 30 * time.Second
+	owedCostBatch = 200
+)
+
+// SweepOwed records the cost of the runs that finished and were not charged, because the
+// process that moved them was killed before it wrote the cost. It returns how many it recorded.
+// Any number of nodes may run it: the ledger refuses a second row of a run, and the write that
+// records the cost clears the debt.
+//
+// The Redis claim of the run is not asked: the process that took it may be the dead one, and
+// the ledger key is what keeps the cost from being written twice.
+func (r *RunCostRecorder) SweepOwed(ctx context.Context) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "usage.SweepOwedRunCosts")
+	defer span.End()
+	if r == nil {
+		return 0, nil
+	}
+	owed, ok := r.store.(owedCostStore)
+	if !ok {
+		return 0, nil
+	}
+	system := store.NewSystemScope("run-cost-sweep")
+	swept := 0
+	for ctx.Err() == nil {
+		debts, err := owed.ListOwedRunCosts(ctx, system, owedCostGrace, owedCostBatch)
+		if err != nil {
+			span.RecordError(err)
+			return swept, fmt.Errorf("sweeping owed run costs: %w", err)
+		}
+		var errs []error
+		recorded := 0
+		for _, debt := range debts {
+			if err := r.recordRunCost(ctx, debt.ProjectID, debt.RunID, debt.WorkerMode, false); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			recorded++
+		}
+		swept += recorded
+		if err := errors.Join(errs...); err != nil {
+			span.RecordError(err)
+			return swept, fmt.Errorf("sweeping owed run costs: %w", err)
+		}
+		if len(debts) < owedCostBatch {
+			break
+		}
+	}
+	span.SetAttributes(attribute.Int("recorded", swept))
+	return swept, nil
+}
+
+// record writes one run's cost. viaRedis asks the Redis claim first, which spares the database
+// a repeat; the ledger key is what makes the write once-only either way.
+func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID string, costMicroUSD int64, executionMode string, viaRedis bool) error {
 	if projectID == "" {
 		return nil
 	}
@@ -120,8 +189,8 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 	if runID == "" {
 		return ErrRunIDRequired
 	}
-	if r.rdb != nil {
-		idempotencyKey = "strait:cost_recorded:" + runID
+	if r.rdb != nil && viaRedis {
+		idempotencyKey = store.RunCostKey(runID)
 		set, err := r.rdb.SetNX(ctx, idempotencyKey, "1", costRecordedTTL).Result()
 		if err != nil {
 			r.logger.Warn("usage cost recorder: redis idempotency unavailable; falling back to durable DB idempotency",
@@ -134,7 +203,7 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 		}
 		idempotencyClaimed = err == nil
 	} else {
-		idempotencyKey = "strait:cost_recorded:" + runID
+		idempotencyKey = store.RunCostKey(runID)
 	}
 
 	now := time.Now().UTC()

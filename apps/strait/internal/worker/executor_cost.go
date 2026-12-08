@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // RunCostRecorder records the flat cost of a run that reached a terminal
@@ -13,29 +14,20 @@ type RunCostRecorder interface {
 	RecordRunCost(ctx context.Context, projectID, runID string, workerMode bool) error
 }
 
-func usesHTTPExecutionMode(mode domain.ExecutionMode) bool {
-	switch mode {
-	case "", domain.ExecutionModeHTTP:
-		return true
-	default:
-		return false
+// costOwedBy returns the debt a run's final move writes with it: the run owes its cost from the
+// moment the move commits, so a process killed before it records the cost leaves the debt for
+// the sweep (usage.RunCostRecorder.SweepOwed). It is nil when no recorder is set.
+func (e *Executor) costOwedBy(job *domain.Job) *store.RunCostOwed {
+	if e.runCostRecorder == nil || job == nil {
+		return nil
 	}
+	return &store.RunCostOwed{WorkerMode: job.ExecutionMode == domain.ExecutionModeWorker}
 }
 
-func (e *Executor) recordHTTPRunCost(ctx context.Context, job *domain.Job, run *domain.JobRun) {
-	if !usesHTTPExecutionMode(job.ExecutionMode) {
-		return
-	}
-	e.recordTerminalRunCost(ctx, job, run)
-}
-
-func (e *Executor) recordWorkerModeCost(ctx context.Context, run *domain.JobRun, job *domain.Job) {
-	e.recordTerminalRunCost(ctx, job, run)
-}
-
-// recordTerminalRunCost records the run's cost off the completion path. The
-// record is tracked by costRecordWG so graceful shutdown waits for it; the
-// recorder is idempotent per run, so a retry of the same run records once.
+// recordTerminalRunCost records the cost of a run whose final move committed, off the
+// completion path. The record is tracked by costRecordWG so graceful shutdown waits for it; the
+// recorder is idempotent per run, so a retry of the same run records once, and the write that
+// records it clears the debt the move left.
 func (e *Executor) recordTerminalRunCost(ctx context.Context, job *domain.Job, run *domain.JobRun) {
 	if e.runCostRecorder == nil || job == nil || run == nil {
 		return
