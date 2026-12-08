@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"time"
 
 	"strait/internal/access"
@@ -714,21 +713,10 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		return nil, huma.Error400BadRequest("step run must be terminal to retry")
 	}
 
-	// If the workflow run is terminal, transition it back to running so
-	// ResumeWorkflowRun can proceed. If it is paused, ResumeWorkflowRun
-	// handles the transition internally.
-	if run.Status.IsTerminal() {
-		if err := s.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, run.Status, domain.WfStatusRunning, nil); err != nil {
-			return nil, huma.Error409Conflict("failed to reopen workflow run for retry")
-		}
+	if _, err := s.workflowCallback.ReopenSteps(ctx, run.ID, []string{input.StepRef}); err != nil {
+		return nil, reopenError(err)
 	}
-
-	if err := s.store.UpdateStepRunStatusScoped(ctx, scope, stepRun.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
-		return nil, huma.Error409Conflict("failed to reset step run")
-	}
-
-	// Only call ResumeWorkflowRun if the run was paused (it handles pause->running).
-	// If we already set it to running above, just schedule directly.
+	// ReopenSteps leaves a paused run paused: resuming it starts the step.
 	if run.Status == domain.WfStatusPaused {
 		if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
 			return nil, huma.Error409Conflict(err.Error())
@@ -799,27 +787,19 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 			queue = append(queue, ch)
 		}
 	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, 10000, nil)
+	refs := make([]string, 0, len(toReset))
+	for ref := range toReset {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	reset, err := s.workflowCallback.ReopenSteps(ctx, input.WorkflowRunID, refs)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow step runs")
+		return nil, reopenError(err)
 	}
-	var resetErrs []string
-	reset := 0
-	for _, sr := range stepRuns {
-		if _, ok := toReset[sr.StepRef]; !ok {
-			continue
+	if run.Status == domain.WfStatusPaused {
+		if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
+			return nil, huma.Error409Conflict(err.Error())
 		}
-		if err := s.store.UpdateStepRunStatusScoped(ctx, scope, sr.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
-			resetErrs = append(resetErrs, fmt.Sprintf("%s: %v", sr.StepRef, err))
-			continue
-		}
-		reset++
-	}
-	if len(resetErrs) > 0 {
-		return nil, huma.Error409Conflict(fmt.Sprintf("failed to reset %d step(s): %s", len(resetErrs), strings.Join(resetErrs, "; ")))
-	}
-	if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-		return nil, huma.Error409Conflict(err.Error())
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunSubtreeReplayed, "workflow_run", input.WorkflowRunID, map[string]any{
@@ -828,6 +808,15 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	})
 
 	return &ReplayWorkflowSubtreeOutput{Body: map[string]any{"reset_steps": reset}}, nil
+}
+
+// reopenError is the answer to a retry or replay the engine did not reopen: a state it does not
+// reopen is the caller's to change, anything else is ours.
+func reopenError(err error) error {
+	if errors.Is(err, domain.ErrReopenRefused) {
+		return huma.Error409Conflict(err.Error())
+	}
+	return huma.Error500InternalServerError("failed to reopen workflow steps")
 }
 
 type GetWorkflowRunTimelineInput struct {

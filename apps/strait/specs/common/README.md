@@ -43,7 +43,7 @@ run, a workflow run, a step run or a journal step.
 | Module | Holds | Go code |
 |---|---|---|
 | `WorkflowFSM.tla` | `WfStates`, `WfMoves`, `TerminalWfStates`, `WfStep(s, t)` | `validWorkflowTransitions`, `ValidateWorkflowTransition`, `WorkflowRunStatus.IsTerminal` in `internal/domain/workflow_fsm.go` |
-| `StepRunFSM.tla` | `SRStates`, `SRMoves`, `FinalSRStates`, `SRStep(s, t)` | `validStepTransitions`, `ValidateStepTransition` in the same file |
+| `StepRunFSM.tla` | `SRStates`, `SRMoves`, `SRReopens`, `FinalSRStates`, `SRStep(s, t)`, `SRReopen(s, t)` | `validStepTransitions`, `ValidateStepTransition`, `validStepReopens`, `ValidateStepReopen` in the same file |
 | `StepFSM.tla` | `StepStates`, `StepMoves`, `JournalStep(s, t)` | `stepMoves` in `internal/domain/step_state.go` |
 
 A spec links the module it uses, defines `WfMovesLegal`, `StepMovesLegal` or `JournalMovesLegal`

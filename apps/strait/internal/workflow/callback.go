@@ -76,6 +76,8 @@ type CallbackStore interface {
 	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
 	GetWorkflowSnapshot(ctx context.Context, projectID, id string) (*domain.WorkflowSnapshot, error)
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
+	ListStepRunsWithCounts(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error)
+	ReopenStepRuns(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, reopen []storepkg.StepReopen, uncount map[string]int) (int64, error)
 }
 
 type compensationCallbackStore interface {

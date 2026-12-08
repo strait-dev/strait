@@ -14,9 +14,11 @@ import (
 
 // failWorkflowAndCancel marks the workflow as failed, cancels remaining steps, and propagates to parent.
 func (s *StepCallback) failWorkflowAndCancel(ctx context.Context, wfRun *domain.WorkflowRun, stepRun *domain.WorkflowStepRun) error {
-	if wfRun.Status == domain.WfStatusRunning {
+	// A paused run fails with the step: its open steps are canceled below, so it would have
+	// nothing to resume.
+	if wfRun.Status == domain.WfStatusRunning || wfRun.Status == domain.WfStatusPaused {
 		now := time.Now()
-		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{"error": stepRun.Error, "finished_at": now}); err != nil {
+		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"error": stepRun.Error, "finished_at": now}); err != nil {
 			return fmt.Errorf("mark workflow failed: %w", err)
 		}
 		recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1)

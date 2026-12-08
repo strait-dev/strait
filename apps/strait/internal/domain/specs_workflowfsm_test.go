@@ -111,6 +111,17 @@ func TestSpecsWorkflowFSMsMatchDomain(t *testing.T) {
 			}
 		}
 
+		reopens := map[[2]string]bool{}
+		for from := range validStepReopens {
+			reopens[[2]string{string(from), string(StepPending)}] = true
+		}
+		comparePairs(t, "StepRunFSM.tla", tlaPairs(t, src, "SRReopens"), reopens)
+		for _, from := range states {
+			_, listed := validStepReopens[from]
+			assert.Equal(t, listed, ValidateStepReopen(from) == nil,
+				"ValidateStepReopen(%s) disagrees with validStepReopens", from)
+		}
+
 		// FinalSRStates is derived from SRMoves; the code's own end test must agree.
 		for _, s := range states {
 			assert.Equal(t, len(validStepTransitions[s]) == 0, s.IsTerminal(),

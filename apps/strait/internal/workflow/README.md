@@ -11,8 +11,11 @@ scheduler, and the API.
   `RetryWorkflowRun`).
 - `StepCallback` advances them. `OnJobRunTerminal`, `OnEventReceived`, `OnStepCompleted` and
   `OnStepFailed` report that something ended; `ApproveStep`, `SkipStep`, `ForceCompleteStep` and
-  `ResumeWorkflowRun` are a person's decisions; `ReconcileWorkflowRun` repairs a run that stopped
-  moving.
+  `ResumeWorkflowRun` are a person's decisions; `ReopenSteps` is the retry and replay routes: it
+  takes a failed or timed out run back to running and the named job steps back to pending, and
+  refuses (`domain.ErrReopenRefused`) a run that completed, was canceled or compensated, a wait
+  step, a running step, a step with an unfinished dependency and a step whose dependents already
+  ran. `ReconcileWorkflowRun` repairs a run that stopped moving.
 - `TimerDriver.Run` fires the `timers` table until its context ends. It also retries step
   transitions that failed.
 - `StepCallback.ListenForJobDependencies` keeps the job dependents cache current. Without it, and

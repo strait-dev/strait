@@ -28,9 +28,20 @@ SRMoves == {
     <<"waiting", "skipped">>,
     <<"waiting", "canceled">>,
     <<"waiting", "completed">>,
+    <<"waiting", "failed">>,
     <<"running", "completed">>,
     <<"running", "failed">>,
     <<"running", "canceled">>
+}
+
+\* internal/domain/workflow_fsm.go, validStepReopens: the retry and replay routes take a step
+\* that ended back to pending. These are not moves of the table above, so an ended step stays
+\* final for every write of the engine.
+SRReopens == {
+    <<"completed", "pending">>,
+    <<"failed", "pending">>,
+    <<"skipped", "pending">>,
+    <<"canceled", "pending">>
 }
 
 FinalSRStates == {s \in SRStates : \A t \in SRStates : <<s, t>> \notin SRMoves}
@@ -40,5 +51,8 @@ IsSRState(s) == s \in SRStates
 
 \* The step of one step run's state: it stays or takes an edge of the table.
 SRStep(s, t) == s = t \/ <<s, t>> \in SRMoves
+
+\* The step of one step run's state that is an operator reopening it.
+SRReopen(s, t) == <<s, t>> \in SRReopens
 
 =============================================================================
