@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -270,5 +271,84 @@ func TestCheckSucceed_GuardWithoutCheck(t *testing.T) {
 		limiter.SucceedScoped(context.Background(), "203.0.113.18", AuthScopeAPIKey, check)
 
 		assert.False(t, check.Blocked)
+	})
+}
+
+// The lockout read can ride in a pipeline the caller sends with other reads, so
+// a request that needs the lockout and its credential pays one round trip.
+func TestAuthLimiter_QueueCheck(t *testing.T) {
+	t.Run("AUTHHINT-1 a queued check shares its round trip with another read", func(t *testing.T) {
+		limiter, mr, hook := countedLimiter(t)
+		require.NoError(t, mr.Set("other", "value"))
+		hook.reset()
+
+		pipe, pctx := limiter.Pipeline(context.Background())
+		require.NotNil(t, pipe)
+		queued := limiter.QueueCheck(pctx, pipe, "198.51.100.7", AuthScopeAPIKey)
+		other := pipe.Get(pctx, "other")
+		_, err := pipe.Exec(pctx)
+		require.ErrorIs(t, err, redis.Nil, "the counter of a clean address is missing, which is not a fault")
+
+		check := queued.Resolve(pctx, err)
+		assert.False(t, check.Blocked)
+		assert.False(t, check.failures, "no counter is on record")
+		assert.Equal(t, "value", other.Val())
+		assert.EqualValues(t, 1, hook.trips.Load(), "the lockout and the other read are one round trip")
+	})
+
+	t.Run("AUTHHINT-2 a queued check answers as CheckScoped does", func(t *testing.T) {
+		limiter, _, _ := countedLimiter(t)
+		ctx := context.Background()
+		for range 3 {
+			limiter.RecordFailureScoped(ctx, "198.51.100.8", AuthScopeAPIKey)
+		}
+		for range 30 {
+			limiter.RecordFailureScoped(ctx, "198.51.100.9", AuthScopeAPIKey)
+		}
+
+		for _, ip := range []string{"198.51.100.8", "198.51.100.9", "198.51.100.10"} {
+			pipe, pctx := limiter.Pipeline(ctx)
+			queued := limiter.QueueCheck(pctx, pipe, ip, AuthScopeAPIKey)
+			_, err := pipe.Exec(pctx)
+			require.True(t, err == nil || errors.Is(err, redis.Nil), "%s: %v", ip, err)
+			got := queued.Resolve(pctx, err)
+			want := limiter.CheckScoped(ctx, ip, AuthScopeAPIKey)
+			assert.Equal(t, want.Blocked, got.Blocked, ip)
+			assert.Equal(t, want.failures, got.failures, ip)
+			assert.InDelta(t, want.RetryAfter.Seconds(), got.RetryAfter.Seconds(), 1, ip)
+		}
+	})
+
+	t.Run("AUTHHINT-3 a pipeline Redis could not answer is not taken for a clean address", func(t *testing.T) {
+		limiter, _, _ := countedLimiter(t)
+		ctx := context.Background()
+		pipe, pctx := limiter.Pipeline(ctx)
+		queued := limiter.QueueCheck(pctx, pipe, "198.51.100.11", AuthScopeAPIKey)
+		got := queued.Resolve(pctx, errors.New("redis unavailable"))
+		assert.True(t, got.failures, "a counter may be on record, so a success clears it")
+		assert.False(t, got.Blocked)
+	})
+
+	t.Run("AUTHHINT-4 a lockout counted here still refuses when the pipeline failed", func(t *testing.T) {
+		limiter := deadRedisLimiter(t)
+		ctx := context.Background()
+		for range 10 {
+			limiter.RecordFailureScoped(ctx, "198.51.100.12", AuthScopeAPIKey)
+		}
+		pipe, pctx := limiter.Pipeline(ctx)
+		queued := limiter.QueueCheck(pctx, pipe, "198.51.100.12", AuthScopeAPIKey)
+		_, err := pipe.Exec(pctx)
+		require.Error(t, err)
+		got := queued.Resolve(pctx, err)
+		assert.True(t, got.Blocked)
+		assert.Positive(t, got.RetryAfter)
+	})
+
+	t.Run("AUTHHINT-5 a limiter that is off queues nothing and lets the address through", func(t *testing.T) {
+		off := NewAuthLimiter(nil, false)
+		pipe, _ := off.Pipeline(context.Background())
+		assert.Nil(t, pipe)
+		queued := off.QueueCheck(context.Background(), nil, "198.51.100.13", AuthScopeAPIKey)
+		assert.Equal(t, AuthCheck{}, queued.Resolve(context.Background(), nil))
 	})
 }
