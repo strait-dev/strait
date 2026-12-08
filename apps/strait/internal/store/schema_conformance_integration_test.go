@@ -52,7 +52,7 @@ var schemaNaturalKeys = map[string]string{
 	"strait_pgque_ready_events": "run_id,ready_generation",
 	"strait_pgque_routes":       "route_key",
 	"timers":                    "kind,subject_id",
-	"usage_daily":               "project_id,day,meter",
+	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
 	"workflow_run_labels":       "workflow_run_id,label_key",
 }

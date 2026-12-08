@@ -72,7 +72,13 @@ func (s *CostPGStore) ListOwedRunCosts(ctx context.Context, system store.SystemS
 
 // RecordCostEvent records a run's cost once for idempotencyKey, with its meter, its
 // reservation settled, and the budgets it used up announced.
+//
+// The transaction names the run's project when it begins, which costs no statement of its
+// own, so none of its writes has to name the project again. A caller that holds a wider scope
+// is narrowed to the run's project here: every statement of the cost is about that project,
+// and an organization's totals are read through the organization scope the store opens for it.
 func (s *CostPGStore) RecordCostEvent(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error) {
+	ctx = store.ProjectScopedContext(ctx, rec.ProjectID)
 	budgets := NewBudgets(NewPGBudgetStore(store.New(s.pool)), nil)
 	recorded, err := budgets.recordRunPrice(ctx, rec.ProjectID, domain.CostCharge{
 		Key: idempotencyKey, OrganizationID: rec.OrgID, RunID: rec.RunID, ExecutionMode: executionMode,
