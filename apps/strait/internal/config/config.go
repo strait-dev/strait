@@ -139,6 +139,10 @@ type Config struct {
 	// shed. Zero sheds a request that finds the pool full without waiting.
 	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms"`
 
+	// QueuePgQueTickInterval is how often the ready-event log closes a batch. Every claim reads
+	// whole batches, so a longer interval spreads the fixed statements of a claim over more runs
+	// and adds up to that long to the start of a run that arrives alone.
+	QueuePgQueTickInterval        time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"250ms"`
 	QueuePgQueMaintenanceInterval time.Duration `env:"QUEUE_PGQUE_MAINTENANCE_INTERVAL" default:"30s"`
 	QueuePgQueRotationPeriod      time.Duration `env:"QUEUE_PGQUE_ROTATION_PERIOD" default:"5m"`
 
@@ -189,7 +193,7 @@ type Config struct {
 	// WorkerCompletionWindow is how long a run completion waits for others
 	// before they are written as one batch. It applies only while another batch
 	// is being written; zero writes each completion alone.
-	WorkerCompletionWindow time.Duration `env:"WORKER_COMPLETION_WINDOW" default:"1ms"`
+	WorkerCompletionWindow time.Duration `env:"WORKER_COMPLETION_WINDOW" default:"5ms"`
 
 	// WorkerEventChannelSize configures the buffered capacity of the executor's
 	// internal run-lifecycle event channel. Increasing this value trades memory

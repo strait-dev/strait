@@ -242,6 +242,74 @@ func TestExecutor_Run_PollsOnWakeSignal(t *testing.T) {
 	}
 }
 
+// PERF-12: wakes that arrive within the gap of a poll become one poll at the end of the gap, and
+// the first wake after a quiet spell polls at once.
+func TestExecutor_Run_WakesWithinTheGapMakeOnePoll(t *testing.T) {
+	var concWG conc.WaitGroup
+	defer concWG.Wait()
+	t.Parallel()
+
+	const gap = 300 * time.Millisecond
+	wake := make(chan struct{}, 16)
+	var mu sync.Mutex
+	var polledAt []time.Time
+
+	q := &mockExecQueue{
+		dequeueNFn: func(_ context.Context, _ int) ([]domain.JobRun, error) {
+			mu.Lock()
+			polledAt = append(polledAt, time.Now())
+			mu.Unlock()
+			return nil, nil
+		},
+	}
+	pool := NewPool(1)
+	defer func() { _ = pool.Shutdown(context.Background()) }()
+
+	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
+		Pool:              pool,
+		Queue:             q,
+		Wake:              wake,
+		WakePollGap:       gap,
+		Store:             &mockExecutorStore{},
+		PollInterval:      time.Hour,
+		HeartbeatInterval: time.Hour,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	concWG.Go(func() {
+		exec.Run(ctx)
+		close(done)
+	})
+
+	polls := func() []time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(polledAt)
+	}
+
+	start := time.Now()
+	for range 6 {
+		wake <- struct{}{}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.Eventually(t, func() bool { return len(polls()) >= 2 }, 2*time.Second, 5*time.Millisecond)
+	time.Sleep(gap / 2)
+
+	got := polls()
+	require.Len(t, got, 2, "six wakes inside one gap are one poll at once and one at the end of the gap")
+	assert.Less(t, got[0].Sub(start), gap/2, "the first wake polls at once")
+	assert.GreaterOrEqual(t, got[1].Sub(got[0]), gap-20*time.Millisecond, "the held wakes poll when the gap has passed")
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		require.Fail(t, "executor did not stop after context cancel")
+	}
+}
+
 func TestExecutor_Run_DegradedModeShortensPollInterval(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()

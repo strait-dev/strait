@@ -28,6 +28,7 @@ type Executor struct {
 	completions                  *completionCoalescer // nil without a database pool
 	httpClient                   *http.Client
 	pollInterval                 time.Duration
+	wakePollGap                  time.Duration
 	heartbeat                    *HeartbeatSender
 	metrics                      *telemetry.Metrics
 	workflowCallback             WorkflowCallback

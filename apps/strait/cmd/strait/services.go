@@ -1354,6 +1354,7 @@ func buildExecutorConfig(
 		TxPool:                  deps.dispatch.db,
 		CompletionWindow:        cfg.WorkerCompletionWindow,
 		PollInterval:            cfg.PollerInterval,
+		WakePollGap:             cfg.QueuePgQueTickInterval,
 		HeartbeatInterval:       cfg.HeartbeatInterval,
 		Metrics:                 deps.metrics,
 		WorkflowCallback:        deps.dispatch.stepCallback,

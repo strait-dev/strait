@@ -18,14 +18,17 @@ import (
 
 // ExecutorConfig holds configuration for the Executor.
 type ExecutorConfig struct {
-	Pool                       *Pool
-	Queue                      queue.Queue
-	Wake                       <-chan struct{}
-	ConcurrencyLimit           ConcurrencyLimitProvider
-	Store                      ExecutorStore
-	TxPool                     store.TxBeginner
-	HTTPClient                 *http.Client
-	PollInterval               time.Duration
+	Pool             *Pool
+	Queue            queue.Queue
+	Wake             <-chan struct{}
+	ConcurrencyLimit ConcurrencyLimitProvider
+	Store            ExecutorStore
+	TxPool           store.TxBeginner
+	HTTPClient       *http.Client
+	PollInterval     time.Duration
+	// WakePollGap is the least time between two polls that wakes caused. Zero polls on every
+	// wake.
+	WakePollGap                time.Duration
 	HeartbeatInterval          time.Duration
 	Metrics                    *telemetry.Metrics
 	WorkflowCallback           WorkflowCallback
@@ -172,6 +175,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		store:                    cfg.Store,
 		httpClient:               httpClient,
 		pollInterval:             cfg.PollInterval,
+		wakePollGap:              cfg.WakePollGap,
 		heartbeat:                NewHeartbeatSender(cfg.Store, cfg.HeartbeatInterval),
 		metrics:                  cfg.Metrics,
 		workflowCallback:         cfg.WorkflowCallback,

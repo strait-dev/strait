@@ -75,7 +75,7 @@ export STRAIT_ENV="production"
 | `WORKER_CONCURRENCY` | `25` | Max jobs a worker can execute at the same time. |
 | `WORKER_QUEUE_SIZE` | `0` | Local queue size per worker. `0` means unbounded. |
 | `WORKER_DRAIN_TIMEOUT` | `30s` | Grace period for active work during worker shutdown. |
-| `WORKER_COMPLETION_WINDOW` | `1ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
+| `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
 | `WORKER_EVENT_CHANNEL_SIZE` | `1024` | Buffered capacity for internal run-lifecycle events. Raise only after measuring subscriber lag. |
 | `WORKER_PARTITIONS` | - | Optional comma-separated partitions this worker should claim. |
 | `WORKER_PARTITION_WEIGHTS` | - | Optional partition weight map for multi-node dequeue distribution. |
@@ -153,6 +153,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
+| `QUEUE_PGQUE_TICK_INTERVAL` | `250ms` | How often the ready-event log closes a batch. A claim reads whole batches, so a longer interval spreads its fixed database statements over more runs and delays the start of a run that arrives alone by up to that long. |
 | `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | `30s` | PgQue maintenance interval. Strait runs PgQue maintenance from its ticker so ready-event tables rotate without operator-managed cron. |
 | `QUEUE_PGQUE_ROTATION_PERIOD` | `5m` | PgQue event-table rotation period for Strait queue routes. Shorter periods reclaim acknowledged ready-event rows sooner. |
 
