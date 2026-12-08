@@ -160,3 +160,14 @@ func TestAuthFallback_ExpiryAndBound(t *testing.T) {
 		assert.LessOrEqual(t, size, maxAuthFallbackEntries)
 	})
 }
+
+// BenchmarkAuthFallbackClearEmpty is the cost ResetScoped adds to every
+// authenticated request while no lockout is held locally.
+func BenchmarkAuthFallbackClearEmpty(b *testing.B) {
+	f := newAuthFallback()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			f.clear("auth:fail:api_key:203.0.113.1")
+		}
+	})
+}
