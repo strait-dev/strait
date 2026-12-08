@@ -698,9 +698,7 @@
                     "peak_connections": 0
                   },
                   "open_circuits": 0,
-                  "notes": [
-                    "step failed: count runs: unexpected EOF"
-                  ]
+                  "notes": ["step failed: count runs: unexpected EOF"]
                 }
               ],
               "max_load": 100,
