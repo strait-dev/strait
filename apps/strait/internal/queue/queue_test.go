@@ -554,7 +554,7 @@ func TestEnqueue_MetadataJSON_Empty(t *testing.T) {
 		"{}", string(metaArg))
 }
 
-func TestEnqueue_DefaultExecutionMode_HTTP(t *testing.T) {
+func TestEnqueue_DefaultExecutionMode_TakenFromJob(t *testing.T) {
 	t.Parallel()
 	var capturedArgs []any
 	db := &mockDBTX{
@@ -579,14 +579,9 @@ func TestEnqueue_DefaultExecutionMode_HTTP(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	execMode, ok := capturedArgs[runExecutionModeArg].(string)
-	require.True(t,
-		ok)
-	assert.Equal(t,
-		string(domain.
-			ExecutionModeHTTP,
-		), execMode,
-	)
+	// A run that names no execution mode takes its job's in the statement, which is http for a
+	// job that never set one.
+	assert.Nil(t, capturedArgs[runExecutionModeArg])
 }
 
 func TestEnqueue_ExplicitExecutionMode_Preserved(t *testing.T) {

@@ -242,6 +242,15 @@ func TestWorkflowStepDurability(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 			map[string]any{"finished_at": time.Now().Add(-5 * time.Minute)}))
 
+		// The statement that ended the run gave the step its timer, which owns the step.
+		owned, err := q.ListOrphanedStepRuns(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, owned, "a step with a step_advance timer is left to the timer")
+
+		// A step whose run ended outside that statement has no timer.
+		_, err = testDB.Pool.Exec(ctx, `DELETE FROM timers WHERE kind = 'step_advance' AND subject_id = $1`, stepRun.ID)
+		require.NoError(t, err)
+
 		orphans, err := q.ListOrphanedStepRuns(ctx)
 		require.NoError(t, err)
 		require.Len(t, orphans, 1)
