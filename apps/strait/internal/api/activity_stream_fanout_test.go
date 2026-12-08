@@ -14,13 +14,9 @@ import (
 	"strait/internal/pubsub"
 )
 
-// TestProjectActivityStream_FanoutDrains locks in that the SSE handler waits for
-// its fanout goroutines to drain before returning, and cancels their context
-// first so the wait cannot deadlock. The subscription channels here never close,
-// so a fanout goroutine can only exit via context cancellation: a Wait() that
-// relied solely on the deferred cancel (which runs after the wait) would hang,
-// and a handler that never waited at all would leak these goroutines past its
-// own return and tear down the subscriptions while they were still in use.
+// TestProjectActivityStream_FanoutDrains locks in that a stream that ends leaves nothing behind: the
+// handler starts no goroutine of its own, and it closes its three subscriptions. The subscription
+// channels here never close, so the handler can only end through the client's context.
 func TestProjectActivityStream_FanoutDrains(t *testing.T) {
 	baseline := goleak.IgnoreCurrent()
 	ignoreCacheCleanup := goleak.IgnoreTopFunction("github.com/maypok86/otter/v2.(*cache[...]).periodicCleanUp")
@@ -52,7 +48,7 @@ func TestProjectActivityStream_FanoutDrains(t *testing.T) {
 		close(done)
 	}()
 
-	// Wait until every project channel has an active fanout goroutine.
+	// Wait until the stream holds all three feeds.
 	for range 3 {
 		select {
 		case <-subscribed:
@@ -67,10 +63,10 @@ func TestProjectActivityStream_FanoutDrains(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		require.Fail(t, "handler did not return after client disconnect: fanout barrier missing or deadlocked")
+		require.Fail(t, "handler did not return after client disconnect")
 	}
 	srv.Close()
 
-	// All fanout goroutines must be gone now that the handler has returned.
+	// No goroutine outlives the handler.
 	goleak.VerifyNone(t, baseline, ignoreCacheCleanup)
 }

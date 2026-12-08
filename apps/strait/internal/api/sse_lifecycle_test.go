@@ -24,6 +24,7 @@ type sseFixture struct {
 	url         string
 	feed        chan []byte
 	reconnected chan struct{}
+	overflowed  chan struct{}
 	closed      atomic.Int64
 }
 
@@ -43,15 +44,15 @@ func newSSEFixture(t *testing.T, writeTimeout time.Duration) *sseFixture {
 			return &domain.EventTrigger{ID: "evt-1", ProjectID: "proj-1", EventKey: "key-1", Status: domain.EventTriggerStatusWaiting}, nil
 		},
 	}
-	f := &sseFixture{feed: make(chan []byte, 8), reconnected: make(chan struct{}, 1)}
+	f := &sseFixture{feed: make(chan []byte, 8), reconnected: make(chan struct{}, 1), overflowed: make(chan struct{}, 1)}
 	var once sync.Once
 	publisher := &mockPublisher{
 		subscribeFn: func(context.Context, string) (*pubsub.Subscription, error) {
 			// The activity stream subscribes three times; one of them
 			// carries the gap.
-			var gap <-chan struct{}
-			once.Do(func() { gap = f.reconnected })
-			return pubsub.NewSubscriptionWithGaps(f.feed, gap, nil, func() { f.closed.Add(1) }), nil
+			var gap, overflow <-chan struct{}
+			once.Do(func() { gap, overflow = f.reconnected, f.overflowed })
+			return pubsub.NewSubscriptionWithGaps(f.feed, gap, overflow, func() { f.closed.Add(1) }), nil
 		},
 	}
 	f.server = NewServer(ServerDeps{
@@ -124,6 +125,19 @@ func TestEVT265_AGapEndsTheStream(t *testing.T) {
 			requireStreamEnds(t, response)
 		})
 	}
+}
+
+// TestEVT265_AnOverflowEndsTheActivityStream covers a stream that did not read in time: its
+// subscription dropped the oldest updates, which nothing replays, so the stream ends and the client
+// reads the state again.
+func TestEVT265_AnOverflowEndsTheActivityStream(t *testing.T) {
+	t.Parallel()
+	f := newSSEFixture(t, time.Second)
+	response := f.open(t, sseRoutes["activity"])
+
+	f.overflowed <- struct{}{}
+
+	requireStreamEnds(t, response)
 }
 
 func TestEVT266_AClientThatStopsReadingIsCutOff(t *testing.T) {

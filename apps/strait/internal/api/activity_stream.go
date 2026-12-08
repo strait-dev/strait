@@ -3,16 +3,15 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sourcegraph/conc"
 
 	"strait/internal/domain"
+	"strait/internal/pubsub"
 )
 
 var (
@@ -39,20 +38,19 @@ type activityStreamOrder struct {
 // aggregate and sequence passes, and so does a repeat, which the client drops by
 // event id.
 func (o *activityStreamOrder) admit(msg []byte) bool {
-	var update struct {
-		Table       string `json:"table"`
-		AggregateID string `json:"aggregate_id"`
-		Seq         int64  `json:"seq"`
-	}
-	if err := json.Unmarshal(msg, &update); err != nil || update.AggregateID == "" || update.Seq <= 0 {
+	return o.admitFrame(activityFrameFor(msg))
+}
+
+func (o *activityStreamOrder) admitFrame(f *activityFrame) bool {
+	if f.seq <= 0 {
 		return true
 	}
-	key := activityStreamAggregate{table: update.Table, id: update.AggregateID}
+	key := f.aggregate
 	last, isRecent := o.recent[key]
 	if !isRecent {
 		last = o.older[key]
 	}
-	if update.Seq < last {
+	if f.seq < last {
 		return false
 	}
 	if !isRecent && len(o.recent) >= activityStreamRememberedAggregates {
@@ -61,7 +59,7 @@ func (o *activityStreamOrder) admit(msg []byte) bool {
 	if o.recent == nil {
 		o.recent = make(map[activityStreamAggregate]int64)
 	}
-	o.recent[key] = update.Seq
+	o.recent[key] = f.seq
 	return true
 }
 
@@ -175,12 +173,6 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Subscribe to all of the project's feeds.
-	channels := activityStreamChannels(projectID)
-
-	merged := make(chan []byte, 64)
-	reconnected := make(chan struct{}, 1)
-
 	// Apply max connection duration timeout.
 	maxDuration := s.config.SSEMaxConnDuration
 	if maxDuration <= 0 {
@@ -189,39 +181,20 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), maxDuration)
 	defer cancel()
 
-	var fanoutWG conc.WaitGroup
-	for _, ch := range channels {
+	// One select reads the three feeds. A goroutine and a queue for each feed
+	// of each stream cost two wakeups a message and tens of thousands of
+	// goroutines on a node that holds that many streams.
+	var feeds [3]*pubsub.Subscription
+	for i, ch := range activityStreamChannels(projectID) {
 		sub, err := s.pubsub.Subscribe(ctx, ch)
 		if err != nil {
 			// A stream missing a feed would stay silently incomplete after
 			// Redis is back. Ending it makes the client try again.
 			slog.Warn("activity stream: subscribe failed", "channel", ch, "project_id", projectID, "error", err)
-			cancel()
-			break
+			return
 		}
 		defer sub.Close()
-		fanoutWG.Go(func() {
-			for {
-				select {
-				case <-sub.Reconnected():
-					select {
-					case reconnected <- struct{}{}:
-					default:
-					}
-				case msg, ok := <-sub.Ch:
-					if !ok {
-						return
-					}
-					select {
-					case merged <- msg:
-					case <-ctx.Done():
-						return
-					}
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
+		feeds[i] = sub
 	}
 
 	// SSE event loop with keepalive.
@@ -232,44 +205,116 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	ticker := time.NewTicker(keepalive)
 	defer ticker.Stop()
 
-	var order activityStreamOrder
-	var gapEnd <-chan time.Time
+	var (
+		order  activityStreamOrder
+		gapEnd <-chan time.Time
+		batch  = make([]*activityFrame, 0, activityStreamFlushFrames)
+		size   int
+	)
+	// A gap is a reconnect to Redis or messages this stream did not read in
+	// time. Nothing replays what was lost, so the stream ends and the client
+	// reads the state again.
+	gap := func(reason string) {
+		recordActivityStreamResync(ctx, reason)
+		if gapEnd == nil {
+			gapEnd = sseGapDelay()
+		}
+	}
+	take := func(msg []byte) {
+		if f := activityFrameFor(msg); order.admitFrame(f) {
+			batch = append(batch, f)
+			size += len(f.bytes)
+		}
+	}
 loop:
 	for {
+		batch, size = batch[:0], 0
+		feedClosed := false
 		select {
 		case <-ctx.Done():
 			break loop
 		case <-s.streamsDone:
 			break loop
-		case <-reconnected:
-			gapEnd = sseGapDelay()
+		case <-feeds[0].Reconnected():
+			gap(resyncReconnect)
+		case <-feeds[1].Reconnected():
+			gap(resyncReconnect)
+		case <-feeds[2].Reconnected():
+			gap(resyncReconnect)
+		case <-feeds[0].Overflowed():
+			gap(resyncOverflow)
+		case <-feeds[1].Overflowed():
+			gap(resyncOverflow)
+		case <-feeds[2].Overflowed():
+			gap(resyncOverflow)
 		case <-gapEnd:
 			break loop
-		case msg, ok := <-merged:
+		case msg, ok := <-feeds[0].Ch:
 			if !ok {
 				break loop
 			}
-			if !order.admit(msg) {
-				continue
-			}
-			err := response.send(func(w io.Writer) error { return writeActivityStreamEvent(w, stripSSENewlines(msg)) })
-			if err != nil {
-				slog.Debug("activity stream: write failed", "project_id", projectID, "error", err)
+			take(msg)
+		case msg, ok := <-feeds[1].Ch:
+			if !ok {
 				break loop
 			}
+			take(msg)
+		case msg, ok := <-feeds[2].Ch:
+			if !ok {
+				break loop
+			}
+			take(msg)
 		case <-ticker.C:
 			if err := response.send(writeActivityStreamKeepalive); err != nil {
 				slog.Debug("activity stream: keepalive write failed", "project_id", projectID, "error", err)
 				break loop
 			}
+			continue
+		}
+		// What queued up while this stream was busy goes out with it: a
+		// flush is a system call, and a relay batch lands on a stream at once.
+	drain:
+		for len(batch) > 0 && len(batch) < activityStreamFlushFrames && size < activityStreamFlushBytes {
+			select {
+			case msg, ok := <-feeds[0].Ch:
+				if !ok {
+					feedClosed = true
+					break drain
+				}
+				take(msg)
+			case msg, ok := <-feeds[1].Ch:
+				if !ok {
+					feedClosed = true
+					break drain
+				}
+				take(msg)
+			case msg, ok := <-feeds[2].Ch:
+				if !ok {
+					feedClosed = true
+					break drain
+				}
+				take(msg)
+			default:
+				break drain
+			}
+		}
+		if len(batch) > 0 {
+			recordActivityStreamFlush(ctx, len(batch))
+			err := response.send(func(w io.Writer) error {
+				for _, f := range batch {
+					if _, err := w.Write(f.bytes); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				slog.Debug("activity stream: write failed", "project_id", projectID, "error", err)
+				break loop
+			}
+		}
+		if feedClosed {
+			break loop
 		}
 	}
-
-	// Cancel the fanout goroutines and wait for them to drain before the deferred
-	// sub.Close()/releaseSSEConn run. conc.WaitGroup only re-raises a recovered
-	// panic from a fanout goroutine on Wait(); without this barrier a panic would
-	// be silently discarded and goroutines could outlive the handler. cancel()
-	// (also deferred, idempotent) is called explicitly so Wait() cannot block.
-	cancel()
-	fanoutWG.Wait()
 }

@@ -41,6 +41,8 @@ These metrics describe the node's side:
 | `strait_pubsub_subscription_up` | `0` while a node has no subscription, by group. |
 | `strait_pubsub_resubscribes_total` | Subscriptions established again after a loss. |
 | `strait_pubsub_ring_dropped_total` | Messages dropped because a subscriber read too slowly. |
+| `strait_sse_activity_resyncs_total` | Activity streams told to end because updates were lost, by reason: `reconnect` (the node lost Redis) or `overflow` (the stream did not read in time). |
+| `strait_sse_activity_flush_items` | Updates written to an activity stream by one flush. Values above 1 mean streams were busy and their updates were batched. |
 
 ## 3. If the Relay Is Behind
 
