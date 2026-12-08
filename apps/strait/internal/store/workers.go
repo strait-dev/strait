@@ -538,9 +538,20 @@ func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
 	return tag.RowsAffected() == 1, nil
 }
 
+// workerTaskFinalizingLease is how long a recovery claim holds a task before another claim may
+// take it. It is longer than a finalization takes and short enough that a stranded task does not
+// wait on the next incident.
+var workerTaskFinalizingLease = 5 * time.Minute
+
 // ClaimRecoverableWorkerTaskResults claims durable worker results that reached
 // the stream boundary but were never finalized, usually because the API process
 // crashed after the handoff.
+//
+// A task a claim moved to finalizing stays claimed for workerTaskFinalizingLease. A claim whose
+// client gave up after the server committed, or a node that died holding its tasks, leaves them
+// finalizing with no one to finish them, so a task finalizing past the lease is claimed again
+// and its lease starts over. A claimant that outlives its lease finalizes a task another node
+// also claimed; finalizing a run twice is a move from a state the run has left, which is refused.
 //
 // Sweeps on several nodes may pick the same tasks without a lock. Each locks
 // its picks in id order, checks them again once the lock is held, and moves
@@ -559,11 +570,11 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 			SELECT wt.id
 			FROM worker_tasks wt
 			JOIN runs jr ON jr.id = wt.run_id
-			WHERE wt.status = $1
-			  AND wt.result_status IS NOT NULL
+			WHERE wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < $2
 			  AND jr.state = 'running'
+			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
 		),
@@ -574,15 +585,15 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 				SELECT wt.id
 				FROM worker_tasks wt
 				WHERE wt.id = p.id
-				  AND wt.status = $1
 				  AND wt.result_status IS NOT NULL
 				  AND wt.result_received_at IS NOT NULL
 				  AND wt.result_received_at < $2
+				  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
 				FOR UPDATE OF wt
 			) l
 		)
 		UPDATE worker_tasks wt
-		SET status = $4
+		SET status = $4, finalizing_at = now()
 		FROM target
 		WHERE wt.id = target.id
 		RETURNING wt.id, wt.worker_id, wt.run_id, wt.project_id, wt.attempt, wt.status,
@@ -592,6 +603,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		cutoff,
 		limit,
 		string(domain.WorkerTaskStatusFinalizing),
+		time.Now().Add(-workerTaskFinalizingLease),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("claim recoverable worker task results: %w", err)
@@ -631,7 +643,7 @@ func (q *Queries) ResetWorkerTaskFinalizingToResultReceived(ctx context.Context,
 
 	_, err := q.db.Exec(ctx,
 		`UPDATE worker_tasks
-		 SET status = $1
+		 SET status = $1, finalizing_at = NULL
 		 WHERE id = $2
 		   AND status = $3`,
 		string(domain.WorkerTaskStatusResultReceived),

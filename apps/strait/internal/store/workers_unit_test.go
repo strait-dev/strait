@@ -382,7 +382,11 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "FOR UPDATE OF wt")
 				require.NotContains(t, sql, "SKIP LOCKED")
-				require.Equal(t, []any{"result_received", cutoff, 100, "finalizing"}, args)
+				require.Len(t, args, 5)
+				require.Equal(t, []any{"result_received", cutoff, 100, "finalizing"}, args[:4])
+				leaseCutoff, ok := args[4].(time.Time)
+				require.True(t, ok, "the fifth argument is the time before which a finalizing claim has lapsed")
+				require.WithinDuration(t, time.Now().Add(-workerTaskFinalizingLease), leaseCutoff, time.Minute)
 				return &mockRows{scanFns: []func(dest ...any) error{workerTaskScanFn(now, true)}}, nil
 			},
 		}

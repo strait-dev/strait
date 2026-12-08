@@ -91,6 +91,40 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 		require.ElementsMatch(t, all, lo.Map(next, func(task domain.WorkerTask, _ int) string { return task.ID }))
 	})
 
+	t.Run("DUR-335 a claim whose client gave up leaves the task to a later claim after the lease", func(t *testing.T) {
+		q, all := handedOff(t, 3)
+		lost, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+		require.NoError(t, err)
+		require.Len(t, lost, 3, "the claim committed but its client never saw the rows")
+
+		fresh, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+		require.NoError(t, err)
+		assert.Empty(t, fresh, "DUR-335 a claim inside its lease was taken again")
+
+		_, err = testDB.Pool.Exec(ctx,
+			`UPDATE worker_tasks SET finalizing_at = now() - interval '1 hour' WHERE id = $1`, all[0])
+		require.NoError(t, err)
+		again, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+		require.NoError(t, err)
+		require.Len(t, again, 1, "DUR-335 a task finalizing past its lease stayed stranded")
+		assert.Equal(t, all[0], again[0].ID)
+		assert.Equal(t, domain.WorkerTaskStatusFinalizing, again[0].Status)
+
+		var finalizingAt time.Time
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT finalizing_at FROM worker_tasks WHERE id = $1`, all[0]).Scan(&finalizingAt))
+		assert.WithinDuration(t, time.Now(), finalizingAt, time.Minute, "the new claim starts a new lease")
+	})
+
+	t.Run("DUR-335 a task finalizing with no lease time is as old as its result", func(t *testing.T) {
+		q, all := handedOff(t, 1)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE worker_tasks SET status = 'finalizing', finalizing_at = NULL WHERE id = $1`, all[0])
+		require.NoError(t, err)
+		got, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 1)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+	})
+
 	t.Run("EVT-132 a claim waits for a task being finalized and leaves it alone", func(t *testing.T) {
 		q, all := handedOff(t, 3)
 		tx, err := testDB.Pool.Begin(ctx)
