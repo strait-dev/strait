@@ -222,7 +222,7 @@ func (s *Server) enqueueExistingReadyRun(ctx context.Context, runID string) erro
 	if !ok {
 		return nil
 	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("load resumed run: %w", err)
 	}

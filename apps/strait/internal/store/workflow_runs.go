@@ -117,15 +117,18 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 	return nil
 }
 
+// workflowRunSelect is the columns scanWorkflowRun reads.
+const workflowRunSelect = `
+		SELECT id, workflow_id, project_id, status, triggered_by, payload,
+		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		FROM workflow_runs`
+
 func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRun")
 	defer span.End()
 
-	query := `
-		SELECT id, workflow_id, project_id, status, triggered_by, payload,
-		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-		FROM workflow_runs
+	query := workflowRunSelect + `
 		WHERE id = $1`
 
 	run, err := scanWorkflowRun(q.db.QueryRow(ctx, query, id))

@@ -35,7 +35,7 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 		return nil, huma.Error400BadRequest(fmt.Sprintf("reason must be %d characters or fewer", maxPauseReasonLen))
 	}
 
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
@@ -74,7 +74,7 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 		})
 	}
 
-	updated, err := s.store.GetJob(ctx, input.JobID)
+	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated job")
 	}
@@ -93,7 +93,7 @@ type ResumeJobOutput struct {
 }
 
 func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*ResumeJobOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
@@ -129,7 +129,7 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 		s.emitAuditEvent(ctx, domain.AuditActionJobResumed, "job", input.JobID, nil)
 	}
 
-	updated, err := s.store.GetJob(ctx, input.JobID)
+	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated job")
 	}

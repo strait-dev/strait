@@ -272,7 +272,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType, targetID, projectID string) error {
 	switch targetType {
 	case "job":
-		job, err := s.store.GetJob(ctx, targetID)
+		job, err := s.tenantJob(ctx, targetID)
 		if err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return huma.Error404NotFound("event subscription target not found")
@@ -283,7 +283,7 @@ func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType
 			return huma.Error404NotFound("event subscription target not found")
 		}
 	case "workflow":
-		wf, err := s.store.GetWorkflow(ctx, targetID)
+		wf, err := s.tenantWorkflow(ctx, targetID)
 		if err != nil {
 			if errors.Is(err, store.ErrWorkflowNotFound) {
 				return huma.Error404NotFound("event subscription target not found")

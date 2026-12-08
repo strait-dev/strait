@@ -27,7 +27,7 @@ type CloneJobOutput struct {
 }
 
 func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*CloneJobOutput, error) {
-	source, err := s.store.GetJob(ctx, input.JobID)
+	source, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")

@@ -108,7 +108,7 @@ func (s *Server) verifySecretJobEnvironment(ctx context.Context, projectID, jobI
 	if jobID == "" {
 		return nil
 	}
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.tenantJob(ctx, jobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return huma.Error404NotFound("job not found")

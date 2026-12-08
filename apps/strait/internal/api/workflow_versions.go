@@ -24,7 +24,7 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -45,7 +45,7 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 // another project, so a version or step read never confirms a foreign
 // workflow exists.
 func (s *Server) requireOwnedWorkflow(ctx context.Context, workflowID string) error {
-	wf, err := s.store.GetWorkflow(ctx, workflowID)
+	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return huma.Error404NotFound("workflow not found")
@@ -122,7 +122,7 @@ type WorkflowVersionDiffOutput struct {
 }
 
 func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowVersionDiffInput) (*WorkflowVersionDiffOutput, error) {
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -181,7 +181,7 @@ type WorkflowVersionImpactOutput struct {
 }
 
 func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *WorkflowVersionImpactInput) (*WorkflowVersionImpactOutput, error) {
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")

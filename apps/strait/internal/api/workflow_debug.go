@@ -18,7 +18,7 @@ type GetWorkflowRunDebugOutput struct {
 }
 
 func (s *Server) handleGetWorkflowRunDebug(ctx context.Context, input *GetWorkflowRunDebugInput) (*GetWorkflowRunDebugOutput, error) {
-	wfRun, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
@@ -55,7 +55,7 @@ type CompareWorkflowRunsOutput struct {
 }
 
 func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWorkflowRunsInput) (*CompareWorkflowRunsOutput, error) {
-	runA, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	runA, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run A not found")
 	}
@@ -67,7 +67,7 @@ func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWo
 		return nil, err
 	}
 
-	runB, err := s.store.GetWorkflowRun(ctx, input.OtherRunID)
+	runB, err := s.tenantWorkflowRun(ctx, input.OtherRunID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow run B not found")
 	}

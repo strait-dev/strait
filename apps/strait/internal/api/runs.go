@@ -175,7 +175,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		"error":       "canceled by user",
 	}); err != nil {
 		// The run may have finished, or been canceled, since it was read.
-		current, getErr := s.store.GetRun(ctx, run.ID)
+		current, getErr := s.tenantRun(ctx, run.ID)
 		if getErr == nil && current.Status.IsFinal() {
 			return cancelOfFinalRun(current)
 		}
@@ -196,7 +196,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		s.metrics.ChildCancellationsTotal.Add(ctx, canceledCount)
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
 	}
@@ -747,7 +747,7 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 		return nil, huma.Error500InternalServerError("failed to reschedule run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, input.RunID)
+	updatedRun, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch rescheduled run")
 	}
@@ -855,7 +855,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 		return nil, huma.Error409Conflict("failed to pause run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
 	}
@@ -895,7 +895,7 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 		return nil, huma.Error409Conflict("failed to resume run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
 	}
@@ -938,7 +938,7 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 		return nil, huma.Error409Conflict("failed to restart run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated run")
 	}

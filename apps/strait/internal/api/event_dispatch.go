@@ -425,7 +425,7 @@ func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outco
 		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
 	}
 
-	job, err := s.store.GetJob(ctx, outcome.TargetID)
+	job, err := s.tenantJob(ctx, outcome.TargetID)
 	switch {
 	case errors.Is(err, store.ErrJobNotFound):
 		return eventDispatchRejected(outcome, "target_not_found")
@@ -495,7 +495,7 @@ func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, 
 		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
 	}
 
-	wf, err := s.store.GetWorkflow(ctx, outcome.TargetID)
+	wf, err := s.tenantWorkflow(ctx, outcome.TargetID)
 	switch {
 	case errors.Is(err, store.ErrWorkflowNotFound):
 		return eventDispatchRejected(outcome, "target_not_found")

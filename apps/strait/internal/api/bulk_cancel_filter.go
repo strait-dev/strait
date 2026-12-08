@@ -37,7 +37,7 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 		if req.JobID == "" {
 			return nil, huma.Error403Forbidden("environment-scoped bulk cancellation requires a job_id filter")
 		}
-		job, err := s.store.GetJob(ctx, req.JobID)
+		job, err := s.tenantJob(ctx, req.JobID)
 		if err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")

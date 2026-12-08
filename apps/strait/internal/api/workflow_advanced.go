@@ -87,7 +87,7 @@ type SimulateWorkflowOutput struct {
 }
 
 func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWorkflowInput) (*SimulateWorkflowOutput, error) {
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}

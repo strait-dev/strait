@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"strait/internal/dbscan"
 	"strait/internal/domain"
 
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -87,10 +90,22 @@ func (q *Queries) GetRunScoped(ctx context.Context, scope TenantScope, id string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunScoped")
 	defer span.End()
 
-	if err := q.requireRunsInScope(ctx, scope, id); err != nil {
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
 		return nil, fmt.Errorf("get run: %w", err)
 	}
-	return q.GetRun(ctx, id)
+	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, `
+		SELECT `+runSelectColumns()+` FROM runs r
+		WHERE r.id = $1 AND r.project_id = $2
+		  AND ($3::text = '' OR r.environment_id = NULLIF($3::text, '')::uuid)
+		  AND `+liveProject("$2"), id, projectID, environmentID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get run: %w", err)
+	}
+	return run, nil
 }
 
 // GetRunsByIDsScoped returns the runs of the scope among ids, keyed by id. An id outside the scope

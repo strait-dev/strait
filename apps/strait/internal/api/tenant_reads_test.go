@@ -1,0 +1,118 @@
+package api
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// tenantReadStore records the scope of each scoped read by id.
+type tenantReadStore struct {
+	*APIStoreMock
+	scopes []store.TenantScope
+}
+
+func (s *tenantReadStore) GetRunScoped(_ context.Context, scope store.TenantScope, _ string) (*domain.JobRun, error) {
+	s.scopes = append(s.scopes, scope)
+	return nil, store.ErrRunNotFound
+}
+
+func (s *tenantReadStore) GetJobScoped(_ context.Context, scope store.TenantScope, _ string) (*domain.Job, error) {
+	s.scopes = append(s.scopes, scope)
+	return nil, store.ErrJobNotFound
+}
+
+func (s *tenantReadStore) GetWorkflowScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.Workflow, error) {
+	s.scopes = append(s.scopes, scope)
+	return nil, store.ErrWorkflowNotFound
+}
+
+func (s *tenantReadStore) GetWorkflowRunScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.WorkflowRun, error) {
+	s.scopes = append(s.scopes, scope)
+	return nil, store.ErrWorkflowRunNotFound
+}
+
+func readEachByID(ctx context.Context, srv *Server) {
+	_, _ = srv.tenantRun(ctx, "run-1")
+	_, _ = srv.tenantJob(ctx, "job-1")
+	_, _ = srv.projectJob(ctx, "job-1")
+	_, _ = srv.tenantWorkflow(ctx, "workflow-1")
+	_, _ = srv.tenantWorkflowRun(ctx, "workflow-run-1")
+}
+
+func TestReadsByIDCarryTheCallersScope(t *testing.T) {
+	t.Parallel()
+
+	project, err := store.NewProjectScope("proj-1")
+	require.NoError(t, err)
+	environment, err := store.NewScope("proj-1", "env-1")
+	require.NoError(t, err)
+	projectCtx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+
+	tests := []struct {
+		name  string
+		ctx   context.Context
+		want  []store.TenantScope
+		by    int
+		jobBy int
+	}{
+		{
+			name: "DB-002 a project caller reads inside its project",
+			ctx:  projectCtx,
+			want: []store.TenantScope{project, project, project, project, project},
+		},
+		{
+			name: "DB-003 an environment key reads runs and jobs inside its environment",
+			ctx:  context.WithValue(projectCtx, ctxEnvironmentIDKey, "env-1"),
+			want: []store.TenantScope{environment, environment, project, project, project},
+		},
+		{
+			name:  "an internal caller that named no project reads by id",
+			ctx:   context.Background(),
+			by:    1,
+			jobBy: 2,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := &tenantReadStore{APIStoreMock: &APIStoreMock{}}
+			readEachByID(tc.ctx, newTestServer(t, ms, &mockQueue{}, nil))
+
+			assert.Equal(t, tc.want, ms.scopes)
+			assert.Len(t, ms.GetRunCalls(), tc.by)
+			assert.Len(t, ms.GetJobCalls(), tc.jobBy)
+			assert.Len(t, ms.GetWorkflowCalls(), tc.by)
+			assert.Len(t, ms.GetWorkflowRunCalls(), tc.by)
+		})
+	}
+}
+
+// A handler reads a run, job, workflow or workflow run through tenant_reads.go,
+// which scopes the read to the caller. The status read model loads by id into a
+// cache that its callers check against the caller.
+func TestDB002_HandlersDoNotReadByIDAroundTheScope(t *testing.T) {
+	t.Parallel()
+
+	unscoped := regexp.MustCompile(`\.store\.(GetRun|GetJob|GetWorkflow|GetWorkflowRun)\(`)
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") || file == "tenant_reads.go" || file == "status_readmodel.go" {
+			continue
+		}
+		source, err := os.ReadFile(file)
+		require.NoError(t, err)
+		assert.Empty(t, unscoped.FindAllString(string(source), -1), "%s reads by id around the caller's scope", file)
+	}
+}

@@ -87,14 +87,17 @@ func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID st
 	return nil
 }
 
+// workflowSelect is the columns scanWorkflow reads.
+const workflowSelect = `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		FROM workflows`
+
 func (q *Queries) GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflow")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
-		FROM workflows
+	query := workflowSelect + `
 		WHERE id = $1`
 
 	w, err := scanWorkflow(q.db.QueryRow(ctx, query, id))

@@ -22,7 +22,7 @@ type GetJobOutput struct {
 }
 
 func (s *Server) handleGetJob(ctx context.Context, input *GetJobInput) (*GetJobOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")

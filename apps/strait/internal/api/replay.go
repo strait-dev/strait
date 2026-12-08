@@ -55,7 +55,7 @@ func parseReplayVersion(raw string) (int, error) {
 // concurrency key carry over, so a replay counts against the same limit. The
 // idempotency key does not: a replay is a request of its own.
 func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, request replayRequest) (*domain.JobRun, error) {
-	job, err := s.store.GetJob(ctx, original.JobID)
+	job, err := s.tenantJob(ctx, original.JobID)
 	if errors.Is(err, store.ErrJobNotFound) || (err == nil && job == nil) {
 		return nil, errReplayJobMissing
 	}

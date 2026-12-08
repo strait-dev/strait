@@ -232,7 +232,7 @@ type GetWorkflowOutput struct {
 }
 
 func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput) (*GetWorkflowOutput, error) {
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -387,7 +387,7 @@ func (s *Server) workflowUpdateIsNoop(ctx context.Context, state *updateWorkflow
 }
 
 func (s *Server) loadMutableWorkflow(ctx context.Context, workflowID string) (*domain.Workflow, error) {
-	wf, err := s.store.GetWorkflow(ctx, workflowID)
+	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -593,7 +593,7 @@ type DeleteWorkflowInput struct {
 }
 
 func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflowInput) (*struct{}, error) {
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -645,7 +645,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	}
 
 	workflowID := input.WorkflowID
-	wf, err := s.store.GetWorkflow(ctx, workflowID)
+	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -739,7 +739,7 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -804,7 +804,7 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 	workflowID := input.WorkflowID
 	req := input.Body
 
-	wf, err := s.store.GetWorkflow(ctx, workflowID)
+	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get workflow")
 	}
@@ -936,7 +936,7 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 	workflowID := input.WorkflowID
 	format := strings.ToLower(input.Format)
 
-	wf, err := s.store.GetWorkflow(ctx, workflowID)
+	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
@@ -1022,7 +1022,7 @@ type CloneWorkflowOutput struct {
 func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowInput) (*CloneWorkflowOutput, error) {
 	sourceID := input.WorkflowID
 
-	sourceWf, err := s.store.GetWorkflow(ctx, sourceID)
+	sourceWf, err := s.tenantWorkflow(ctx, sourceID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")

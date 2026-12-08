@@ -28,7 +28,7 @@ type jobDependencyListVersionGetter interface {
 
 func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJobDependencyInput) (*CreateJobDependencyOutput, error) {
 	jobID := input.JobID
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.tenantJob(ctx, jobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
@@ -48,7 +48,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 	if req.DependsOnJobID == jobID {
 		return nil, huma.Error400BadRequest("job cannot depend on itself")
 	}
-	depJob, err := s.store.GetJob(ctx, req.DependsOnJobID)
+	depJob, err := s.projectJob(ctx, req.DependsOnJobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error400BadRequest("depends_on_job_id does not exist")
@@ -93,7 +93,7 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
@@ -172,7 +172,7 @@ type DeleteJobDependencyInput struct {
 }
 
 func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJobDependencyInput) (*struct{}, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
