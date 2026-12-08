@@ -255,6 +255,25 @@ func TestDBAdmissionGate(t *testing.T) {
 		assert.Equal(t, 3, verdict.QueueDepth)
 	})
 
+	t.Run("REST-115 a line of 32 requests per slot is shed at once before any service time is known", func(t *testing.T) {
+		g := newTestGate(4, 0.5, 0.5, 5*time.Second)
+		mustAcquire(t, g, dbAdmissionWrite)
+		mustAcquire(t, g, dbAdmissionWrite)
+		lane := &g.lanes[dbAdmissionWrite]
+		lane.mu.Lock()
+		for range 2 * dbAdmissionMaxQueuePerSlot {
+			lane.queue = append(lane.queue, &dbAdmissionWaiter{granted: make(chan struct{})})
+		}
+		lane.mu.Unlock()
+
+		start := time.Now()
+		_, verdict := g.acquire(context.Background(), dbAdmissionWrite)
+
+		assert.False(t, verdict.Admitted)
+		assert.Equal(t, dbBackpressureReasonQueueDepth, verdict.Reason)
+		assert.Less(t, time.Since(start), 20*time.Millisecond)
+	})
+
 	t.Run("REST-115 Retry-After is one second while the queue drains quickly", func(t *testing.T) {
 		g := newTestGate(4, 0.5, 0.5, 30*time.Millisecond)
 		mustAcquire(t, g, dbAdmissionWrite)

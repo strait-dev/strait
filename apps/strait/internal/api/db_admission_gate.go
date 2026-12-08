@@ -48,6 +48,10 @@ const (
 	// from telling clients to stay away for minutes.
 	dbAdmissionMaxRetryAfterSeconds = 30
 
+	// dbAdmissionMaxQueuePerSlot bounds the line when no hold time is known yet,
+	// so that a burst before the first release cannot queue without limit.
+	dbAdmissionMaxQueuePerSlot = 32
+
 	// dbAdmissionServiceWeight is the share of each new hold time in the moving
 	// average the queue estimates its drain time from.
 	dbAdmissionServiceWeight = 8
@@ -216,7 +220,7 @@ func (g *dbAdmissionGate) acquire(ctx context.Context, class dbAdmissionClass) (
 			Reason: dbBackpressureReasonOccupancy, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),
 		}
 	}
-	if drain > g.maxWait {
+	if drain > g.maxWait || depth >= limit*dbAdmissionMaxQueuePerSlot {
 		lane.mu.Unlock()
 		return nil, dbAdmissionVerdict{
 			Reason: dbBackpressureReasonQueueDepth, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),
