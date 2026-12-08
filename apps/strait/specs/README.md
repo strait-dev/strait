@@ -60,7 +60,8 @@ which function or statement each action stands for.
 | [leader-failover](leader-failover/README.md) | a singleton loop whose lock session dies silently: the holder stops within a bound and a standby takes over within another |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [job-chain](job-chain/README.md) | a run that chains to another job: the pending-chain row written with the ending move, a crash before the start, the relay, and one start per key |
-| [common](common/README.md) | not a model: the run state machine that every model of a run takes from `internal/domain` |
+| [workflowrun](workflowrun/README.md) | a workflow run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts, compensation, retry and the stalled-run pass |
+| [common](common/README.md) | not a model: the run, workflow run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
 
 ## Running
@@ -123,8 +124,9 @@ honest:
   that no loop repairs is where a crash matters: `depwait` is the one model of it.
 - Liveness is checked only where a README says so (`RunsLive.cfg`, `DepWait*.cfg`, the properties
   named `...Eventually...` or `EveryRunEnds`), under the fairness the spec states.
-- The workflow run and step state machines, and the failure-reason rule of the run table, are not
-  linked to the Go code.
+- The workflow run and step run tables and the failure-reason rule are linked to the Go code by
+  the tests of [common](common/README.md). The job runs of a workflow step are the states of
+  [runs](runs/README.md).
 
 ## Audit of 2026-12-08
 
@@ -137,6 +139,8 @@ Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
 | claim, gatepark, moves, returnbatch, budgets, spawn-wait, child-resume | a private idea of which run moves are legal | `RunMovesLegal` from `RunFSM` |
 | child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeBrokenNoTell.cfg`; the code now ends the child and resumes its parent in one statement |
 | depwait (new) | nothing modelled the release of runs held on dependencies | three findings, repaired by the sweep (round 2) |
+| workflowrun (new) | nothing modelled the workflow run and step run state machines | `WorkflowFSM`, `StepRunFSM`, `StepFSM`, three findings in the engine |
+| runs | the reason rule was written by hand | `FailureReason.tla`, linked to `CheckRunFailureReason` and the CHECK constraints of `runs` |
 
 Findings in the code, each with a `Finding` configuration that fails today, except the ones marked fixed:
 
@@ -153,3 +157,14 @@ Findings in the code, each with a `Finding` configuration that fails today, exce
 3. Not modelled, from reading the code: job chaining (`OnCompleteTrigger`, `internal/worker`) starts
    the next job from the process that ended the run, after the commit, with no outbox row and no
    repair loop, so a crash there loses the chained run. The pipeline work replaces chaining.
+4. `WorkflowRunFindingWaitTimeout.cfg`: an approval or event wait that times out, or an event
+   trigger that is canceled, fails a `waiting` step run, which the step run table does not allow;
+   the store does not check the table. See [workflowrun](workflowrun/README.md).
+5. `WorkflowRunFindingRetryRefused.cfg`: the retry-step and replay-subtree routes reset an ended
+   step to pending and reopen a failed run, and the store and `ValidateWorkflowTransition` refuse
+   both, so every call answers 409. The API tests mock the store and miss it.
+6. `WorkflowRunFindingFailWhilePaused.cfg`: a step that fails while its run is paused cancels the
+   open steps and leaves the run paused with nothing to resume, until a resume and the stalled-run
+   pass close it. A delay of `WF_STALL_THRESHOLD`, not a lost run.
+
+Findings 4 to 6 are in the workflow engine and are reported, not fixed here.

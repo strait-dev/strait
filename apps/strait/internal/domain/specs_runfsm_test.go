@@ -19,12 +19,28 @@ const specsDir = "../../specs"
 // runFSMModule is the one TLA+ module that holds the run move table.
 const runFSMModule = "common/RunFSM.tla"
 
+// sharedModules are the modules a spec may link from common/, each with the way a spec shows it
+// uses the table: a step check it applies and a property its main configuration checks.
+// RunFSM is handled by the run-state checks of TestSpecsUseOneRunFSM; the others are checked by
+// the workflow loop of the same test.
+var sharedModules = map[string]struct{ step, property string }{
+	"RunFSM":        {"RunStep(", "RunMovesLegal"},
+	"WorkflowFSM":   {"WfStep(", "WfMovesLegal"},
+	"StepRunFSM":    {"SRStep(", "StepMovesLegal"},
+	"StepFSM":       {"JournalStep(", "JournalMovesLegal"},
+	"FailureReason": {"", ""},
+}
+
+// compensationWords name a workflow run state and nothing else.
+var compensationWords = regexp.MustCompile(`"(compensating|compensated|compensation_failed)"`)
+
 // specsWithOwnRunStates lists the specs whose quoted run-state word is not the state of a run
 // row, with the reason. Every other spec that names a run state has to take the move table from
 // RunFSM and check its steps against it.
 var specsWithOwnRunStates = map[string]string{
 	"db-admission": "an HTTP request waiting in the API admission line, not runs.state",
 	"drain":        "an executor's local view of a ready event, not runs.state",
+	"workflowrun":  "workflow run and step run states of the workflow engine, not runs.state",
 }
 
 var (
@@ -143,10 +159,13 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 					real = path
 					continue
 				}
-				// A symlink is only ever the shared module.
+				// A symlink is only ever a shared module of common/.
 				target, rerr := os.Readlink(path)
 				require.NoError(t, rerr)
-				assert.Equal(t, filepath.Join("..", runFSMModule), target, "%s links a module other than RunFSM", path)
+				module := strings.TrimSuffix(filepath.Base(path), ".tla")
+				_, shared := sharedModules[module]
+				assert.True(t, shared, "%s links a module that is not a shared module", path)
+				assert.Equal(t, filepath.Join("..", "common", module+".tla"), target, "%s links a module other than the one of its name", path)
 			}
 			require.NotEmpty(t, real, "%s has no spec", dir)
 
@@ -161,13 +180,31 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 					"%s writes the move %s -> %s itself; EXTEND RunFSM and use RunStep or LiftedStep", dir, from, to)
 			}
 
-			extends := false
+			extended := map[string]bool{}
 			for _, m := range tlaExtends.FindAllStringSubmatch(src, -1) {
 				for _, name := range strings.Split(m[1], ",") {
-					if strings.TrimSpace(name) == "RunFSM" {
-						extends = true
-					}
+					extended[strings.TrimSpace(name)] = true
 				}
+			}
+			extends := extended["RunFSM"]
+
+			name := strings.TrimSuffix(filepath.Base(real), ".tla")
+			cfg, err := os.ReadFile(filepath.Join(specsDir, dir, name+".cfg"))
+			require.NoError(t, err)
+
+			// A spec that extends a workflow module applies its step check and checks the
+			// property in its main configuration.
+			for module, use := range sharedModules {
+				if module == "RunFSM" || use.step == "" || !extended[module] {
+					continue
+				}
+				assert.Contains(t, src, use.step, "%s extends %s and checks no step against it", dir, module)
+				assert.Regexp(t, `(?m)^`+use.property+`\s*==`, src, "%s must define %s", dir, use.property)
+				assert.Regexp(t, `\b`+use.property+`\b`, string(cfg), "%s.cfg must check %s", name, use.property)
+			}
+			if !extended["WorkflowFSM"] {
+				assert.Empty(t, compensationWords.FindString(src),
+					"%s names a workflow run state and does not extend WorkflowFSM", dir)
 			}
 
 			if reason, own := specsWithOwnRunStates[dir]; own {
@@ -185,9 +222,6 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 				"%s extends RunFSM and checks no step against it", dir)
 			assert.Regexp(t, `(?m)^RunMovesLegal\s*==`, src, "%s must define RunMovesLegal", dir)
 
-			name := strings.TrimSuffix(filepath.Base(real), ".tla")
-			cfg, err := os.ReadFile(filepath.Join(specsDir, dir, name+".cfg"))
-			require.NoError(t, err)
 			assert.Regexp(t, `(?m)^\s*(PROPERTY|PROPERTIES)\b[^\n]*\bRunMovesLegal\b|(?m)^\s+[^\n]*\bRunMovesLegal\b`, string(cfg),
 				"%s.cfg must check RunMovesLegal", name)
 		})
