@@ -731,8 +731,11 @@ type Server struct {
 	auditAsyncStopOnce   sync.Once
 	auditAsyncStopped    bool
 	auditAsyncBufferSize int // 0 means use the package-level constant default
-	drainCtx             context.Context
-	drainCancel          context.CancelFunc
+	// auditAsyncLinger is how long the audit drainer waits for more events when its
+	// batch is small; zero waits for nothing.
+	auditAsyncLinger time.Duration
+	drainCtx         context.Context
+	drainCancel      context.CancelFunc
 }
 
 // acquireSSEConn attempts to reserve an SSE connection slot for the given project.
@@ -845,6 +848,7 @@ type ServerDeps struct {
 	CHExporter           *clickhouse.Exporter  // Optional: enables ClickHouse analytics export from API handlers.
 	Version              string                // Build version (injected via ldflags).
 	AuditAsyncBufferSize int                   // Optional: overrides the audit async channel capacity (default 16384, minimum 256).
+	AuditAsyncLinger     time.Duration         // Optional: how long the audit drainer waits for more events when its batch is small (default 20ms, negative for none).
 }
 
 // PoolStatter provides connection pool statistics for backpressure.
@@ -991,6 +995,12 @@ func NewServer(deps ServerDeps) *Server {
 	srv.auditAsyncBufferSize = deps.AuditAsyncBufferSize
 	if srv.auditAsyncBufferSize < 256 {
 		srv.auditAsyncBufferSize = auditAsyncBufferSize // fallback to constant default
+	}
+	switch {
+	case deps.AuditAsyncLinger > 0:
+		srv.auditAsyncLinger = deps.AuditAsyncLinger
+	case deps.AuditAsyncLinger == 0:
+		srv.auditAsyncLinger = auditAsyncLinger
 	}
 
 	if srv.poolStatter != nil && !deps.Config.DBBackpressureDisabled {

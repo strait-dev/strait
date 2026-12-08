@@ -32,6 +32,21 @@ const auditAsyncBufferSize = 16384
 // statement and how long the chains' heads stay locked against other writers.
 const auditAsyncBatchSize = 256
 
+// auditAsyncLinger is how long the drainer waits for more events once it holds a
+// small batch. Every append locks the head of each chain it adds to, and takes a
+// round trip for each of its statements, so one append per event at a few hundred
+// events a second made the drainer and the outbox relay queue behind each other
+// for the head of one project's chain. Waiting this long turns that into one
+// append per window. The events are already queued in memory, so the wait adds to
+// when an entry appears in the Record, not to what a crash loses, and a shutdown
+// ends it at once.
+const auditAsyncLinger = 20 * time.Millisecond
+
+// auditAsyncLingerBelow is the batch size from which the drainer stops waiting:
+// a batch this large already spreads an append's cost, and a backlog is not made
+// to wait.
+const auditAsyncLingerBelow = 64
+
 // auditAsyncShutdownTimeout bounds how long Close() waits for the drainer
 // to flush pending events before abandoning them.
 const auditAsyncShutdownTimeout = 5 * time.Second
@@ -96,9 +111,11 @@ func (s *Server) drainAuditAsync() {
 	done := s.auditAsyncDone
 	s.auditAsyncMu.RUnlock()
 	defer close(done)
+	linger := s.auditAsyncLinger
 	batch := make([]*domain.AuditEvent, 0, auditAsyncBatchSize)
 	for ev := range ch {
 		batch = takeQueuedAuditEvents(append(batch[:0], ev), ch)
+		batch = lingerForAuditEvents(batch, ch, linger)
 		s.processAuditAsyncBatch(batch)
 		clear(batch)
 	}
@@ -119,6 +136,31 @@ func takeQueuedAuditEvents(batch []*domain.AuditEvent, ch <-chan *domain.AuditEv
 		}
 	}
 	return batch
+}
+
+// lingerForAuditEvents lets a batch that is still small grow: it waits up to
+// linger for more events, and ends the wait when the batch reaches
+// auditAsyncLingerBelow events or the channel closes, then takes what has queued
+// meanwhile up to the batch's capacity. A zero linger waits for nothing. Events
+// keep the order they were queued in, so the chain's order is the same.
+func lingerForAuditEvents(batch []*domain.AuditEvent, ch <-chan *domain.AuditEvent, linger time.Duration) []*domain.AuditEvent {
+	if linger <= 0 || len(batch) >= auditAsyncLingerBelow {
+		return batch
+	}
+	timer := time.NewTimer(linger)
+	defer timer.Stop()
+	for len(batch) < auditAsyncLingerBelow {
+		select {
+		case ev, open := <-ch:
+			if !open {
+				return batch
+			}
+			batch = append(batch, ev)
+		case <-timer.C:
+			return batch
+		}
+	}
+	return takeQueuedAuditEvents(batch, ch)
 }
 
 // processAuditAsyncBatch appends the events together. When that fails, each is

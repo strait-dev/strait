@@ -123,6 +123,10 @@ range.
   time.
 - The API's audit drainer gives each event its id when it queues it. An event it deadletters keeps
   that id, and replaying the row appends nothing when the Record already holds it.
+- The API's audit drainer waits up to 20 ms for more events when its batch holds fewer than 64, so
+  a burst takes one append, one head lock and one set of round trips instead of one per event. An
+  entry therefore appears in the Record up to 20 ms after its event is queued; the queue is in
+  memory either way, and a shutdown ends the wait and appends what is queued.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.
