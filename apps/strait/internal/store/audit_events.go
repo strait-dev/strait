@@ -52,6 +52,22 @@ func (q *Queries) AppendAuditEvents(ctx context.Context, events ...*domain.Audit
 	return nil
 }
 
+// AppendAuditEventsUnannounced is AppendAuditEvents without the record.appended
+// outbox event. The caller takes over the event's one job, which is to carry the
+// stored entries to the log drain, and so must hand the filled-in entries to the
+// drain once its transaction commits. The outbox relay is the only such caller:
+// an event it wrote for its own entries would only be read by the relay again.
+func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*domain.AuditEvent) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.AppendAuditEventsUnannounced",
+		trace.WithAttributes(attribute.Int("record.entries", len(events))))
+	defer span.End()
+
+	if err := q.appendRecordEntriesAnnounced(ctx, events, false); err != nil {
+		return fmt.Errorf("append audit events: %w", err)
+	}
+	return nil
+}
+
 // resolveSigningKeyForEpoch returns the per-epoch HMAC signing key used for
 // both signing and verification. When secretEncryptionKey is configured, the
 // key is looked up in audit_signing_keys and, on first write for an epoch,

@@ -426,7 +426,8 @@ a batch of one.
 - A batch locks the head of each of its chains once, in project order, builds the entries in
   memory, inserts them in one statement, and moves the heads. The number of statements does not
   grow with the batch.
-- It writes one `record.appended` outbox event per chain. The payload is the inclusive range
+- It writes one `record.appended` outbox event per chain, except the event relay's own appends,
+  which forward their entries to the log drain directly. The payload is the inclusive range
   `first_seq` to `last_seq`, and the event relay reads that range to forward the entries to the log
   drain.
 - A head stays locked until the transaction ends, so an append is the last write of a transaction.

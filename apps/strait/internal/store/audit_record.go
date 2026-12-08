@@ -490,6 +490,13 @@ func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error)
 // the caller's transaction or in one of its own. The head locks are taken here,
 // after the data is prepared, and the events are filled in only on success.
 func (q *Queries) appendRecordEntries(ctx context.Context, events []*domain.AuditEvent) error {
+	return q.appendRecordEntriesAnnounced(ctx, events, true)
+}
+
+// appendRecordEntriesAnnounced is appendRecordEntries with a choice of whether the
+// append writes its record.appended events. Only a caller that hands the stored
+// entries to the log drain itself may leave them out.
+func (q *Queries) appendRecordEntriesAnnounced(ctx context.Context, events []*domain.AuditEvent, announce bool) error {
 	if len(events) == 0 {
 		return nil
 	}
@@ -564,8 +571,10 @@ func (q *Queries) appendRecordEntries(ctx context.Context, events []*domain.Audi
 		if err := tx.moveRecordHeads(ctx, projects, tails); err != nil {
 			return err
 		}
-		if err := tx.publishRecordAppends(ctx, ordered); err != nil {
-			return err
+		if announce {
+			if err := tx.publishRecordAppends(ctx, ordered); err != nil {
+				return err
+			}
 		}
 		if hook := tx.auditEventPostInsertHook; hook != nil {
 			if err := hook(ctx); err != nil {

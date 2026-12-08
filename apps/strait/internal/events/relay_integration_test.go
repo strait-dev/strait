@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -697,4 +698,78 @@ func TestRelayWritesBarrierForRemovedMember(t *testing.T) {
 	assert.Zero(t, f.pending(t))
 	require.Len(t, barrier.writes(), 1)
 	assert.Contains(t, barrier.writes()[0], "permission/"+f.project+"\x00user-1@")
+}
+
+// entryDrain keeps the Record entries the relay handed over.
+type entryDrain struct {
+	mu      sync.Mutex
+	entries []domain.AuditEvent
+}
+
+func (d *entryDrain) Enqueue(entry domain.AuditEvent) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.entries = append(d.entries, entry)
+}
+
+func (d *entryDrain) seen() []domain.AuditEvent {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]domain.AuditEvent(nil), d.entries...)
+}
+
+func TestRelayRunEntriesCostNoRecordEvent(t *testing.T) {
+	t.Run("REC-106 the entries a pass appends reach the log drain without an event of their own", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		f.finishedRun(t, f.job)
+		drain := &entryDrain{}
+		relay, _ := f.relay(t, func(c *events.Config) { c.Drain = drain })
+
+		require.NoError(t, relay.Drain(f.ctx))
+
+		stored := f.count(t,
+			`SELECT count(*) FROM record_entries WHERE project_id = $1 AND actor_id = 'system:events'`, f.project)
+		require.Positive(t, stored, "the run's events append audit entries")
+		var forwarded []string
+		for _, entry := range drain.seen() {
+			if entry.ActorID == "system:events" {
+				forwarded = append(forwarded, entry.ID)
+			}
+		}
+		assert.Len(t, forwarded, stored, "each appended entry reaches the drain once")
+		assert.Len(t, slicesCompactSorted(forwarded), stored, "no entry is forwarded twice")
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM event_outbox WHERE topic = 'record.appended' AND aggregate_id = $1`, f.project),
+			"the relay's own appends write no record.appended row")
+	})
+
+	t.Run("REC-106 a relay without a drain appends the same entries and still writes no event", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		f.finishedRun(t, f.job)
+		relay, _ := f.relay(t)
+
+		require.NoError(t, relay.Drain(f.ctx))
+
+		assert.Positive(t, f.count(t,
+			`SELECT count(*) FROM record_entries WHERE project_id = $1 AND actor_id = 'system:events'`, f.project))
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM event_outbox WHERE topic = 'record.appended' AND aggregate_id = $1`, f.project))
+		verification, err := f.queries.VerifyAuditChain(f.ctx, f.project)
+		require.NoError(t, err)
+		assert.True(t, verification.Valid, verification.Error)
+	})
+
+	t.Run("REC-106 an append by anyone else still writes its event", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		require.NoError(t, f.queries.AppendAuditEvents(f.ctx, &domain.AuditEvent{
+			ProjectID: f.project, ActorType: "system", Action: domain.AuditActionJobCreated, ResourceType: "job",
+		}))
+
+		assert.Equal(t, 1, f.count(t,
+			`SELECT count(*) FROM event_outbox WHERE topic = 'record.appended' AND aggregate_id = $1`, f.project))
+	})
+}
+
+func slicesCompactSorted(ids []string) []string {
+	sorted := append([]string(nil), ids...)
+	slices.Sort(sorted)
+	return slices.Compact(sorted)
 }

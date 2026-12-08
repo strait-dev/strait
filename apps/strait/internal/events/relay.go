@@ -335,6 +335,15 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 	for _, entry := range forward {
 		r.cfg.Drain.Enqueue(entry)
 	}
+	if r.cfg.Drain != nil {
+		// The entries this pass appended were written without a record.appended
+		// event, so they are forwarded from here, once the pass has committed.
+		for _, e := range done.delivered {
+			if e.entry != nil {
+				r.cfg.Drain.Enqueue(*e.entry)
+			}
+		}
+	}
 	return scanned > 0, nil
 }
 
@@ -466,7 +475,7 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 		}
 	}
 	if len(entries) > 0 {
-		if err := tx.AppendAuditEvents(ctx, entries...); err != nil {
+		if err := tx.AppendAuditEventsUnannounced(ctx, entries...); err != nil {
 			return &sinkError{sink: sinkAudit, err: err}
 		}
 	}
