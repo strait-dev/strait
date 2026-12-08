@@ -113,7 +113,8 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - A returned event that has been delivered more often than the queue allows (5 retries) goes
   to `pgque.dead_letter`; `ReconcileReadyRuns` sends a new event once the run's ready marker
   is stale (`ReadyEmitStaleAfter`). It leaves parked runs alone. `sweep_engine` deletes dead
-  letter events after 7 days.
+  letter events after 7 days. `queue_purge_dead_letter` never deletes a younger one, and the
+  app role may not call PgQue's replay or unsubscribe functions, which delete them too.
 - Two locks per job: the claim's job lock serializes counting slots, and the park lock
   (`queue_park_lock_key`) orders parking against releasing. A release takes only the park lock,
   because the transaction it runs in may already hold run rows a claim is waiting for.

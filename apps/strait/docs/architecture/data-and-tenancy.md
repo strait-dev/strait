@@ -95,7 +95,9 @@ rows in `public`, the queue's functions, and index rebuilds. The role owns no ta
 none, so partitions are added and dropped through `event_outbox_add_partition`,
 `enqueue_outbox_history_add_partition` and `outbox_drop_partition`, and PgQue's maintenance through
 `queue_maint_*`. It is not a member of `pgque_admin`, which may create objects in the schema PgQue's
-own functions resolve names in. Runtime DDL added later needs a function of this kind;
+own functions resolve names in. It cannot remove a PgQue dead letter event less than 7 days old:
+`queue_purge_dead_letter` clamps its cutoff, and PgQue's replay and unsubscribe functions, which
+also delete them, are the administrator's. Runtime DDL added later needs a function of this kind;
 `TestGrantedAppRole` exercises what the server does as such a role.
 
 ### The empty-setting bypass

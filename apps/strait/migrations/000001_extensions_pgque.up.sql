@@ -7075,7 +7075,9 @@ CREATE FUNCTION queue_maint_rotate_step2() RETURNS integer
     SET search_path = pg_catalog, pg_temp
     AS $$ SELECT pgque.maint_rotate_tables_step2() $$;
 -- Deletes up to p_limit dead letter events older than p_older_than. PgQue keeps them until
--- somebody deletes them.
+-- somebody deletes them. The cutoff is never inside the engine window (store.SweepEngineWindow),
+-- whatever the caller asks. It compares instants, not intervals: an interval of mixed months and
+-- days can sort as seven days and still reach into the future.
 CREATE FUNCTION queue_purge_dead_letter(p_older_than interval, p_limit integer) RETURNS integer
     LANGUAGE sql SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -7084,7 +7086,7 @@ CREATE FUNCTION queue_purge_dead_letter(p_older_than interval, p_limit integer) 
         DELETE FROM pgque.dead_letter
         WHERE dl_id = ANY(ARRAY(
             SELECT dl_id FROM pgque.dead_letter
-            WHERE dl_time < now() - p_older_than
+            WHERE dl_time < LEAST(now() - p_older_than, now() - interval '168 hours')
             ORDER BY dl_id
             LIMIT p_limit))
         RETURNING 1
@@ -7093,6 +7095,14 @@ CREATE FUNCTION queue_purge_dead_letter(p_older_than interval, p_limit integer) 
 $$;
 REVOKE ALL ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text),
     queue_maint_rotate_step2(), queue_purge_dead_letter(interval, integer) FROM PUBLIC;
+
+-- PgQue's other ways to remove a dead letter event: replaying one deletes it, and dropping a
+-- consumer's last subscription deletes all of its own. Strait calls none of them, so they are
+-- left to the queue's administrator.
+GRANT EXECUTE ON FUNCTION pgque.dlq_replay(bigint), pgque.dlq_replay_all(text),
+    pgque.unregister_consumer(text, text), pgque.unsubscribe(text, text) TO pgque_admin;
+REVOKE EXECUTE ON FUNCTION pgque.dlq_replay(bigint), pgque.dlq_replay_all(text),
+    pgque.unregister_consumer(text, text), pgque.unsubscribe(text, text) FROM pgque_reader, pgque_writer;
 
 -- pgque.receive() for a consumer name that several processes share, as Strait's do. next_batch
 -- locks the subscription row in the statement that joins it to the cursor's tick. A process that

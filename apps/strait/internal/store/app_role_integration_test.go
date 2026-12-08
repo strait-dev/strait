@@ -153,6 +153,50 @@ func TestGrantedAppRole(t *testing.T) {
 		assert.NotEqual(t, before, after, "the rotation truncated the next table")
 	})
 
+	t.Run("DB-078 it cannot remove a dead letter event inside the engine window", func(t *testing.T) {
+		owner(`SELECT pgque.create_queue('dead')`)
+		owner(`SELECT pgque.register_consumer('dead', 'c')`)
+		for ev, age := range []time.Duration{time.Minute, store.SweepEngineWindow - time.Hour, store.SweepEngineWindow + time.Hour} {
+			owner(`INSERT INTO pgque.dead_letter (dl_queue_id, dl_consumer_id, dl_time, ev_id, ev_time)
+				SELECT q.queue_id, s.sub_consumer, now() - $1::interval, $2, now()
+				FROM pgque.queue q JOIN pgque.subscription s ON s.sub_queue = q.queue_id
+				WHERE q.queue_name = 'dead'`, age, ev)
+		}
+		kept := func(t *testing.T) []int64 {
+			t.Helper()
+			rows, err := pool.Query(ctx, `SELECT ev_id FROM pgque.dead_letter d JOIN pgque.queue q ON q.queue_id = d.dl_queue_id
+				WHERE q.queue_name = 'dead' ORDER BY ev_id`)
+			require.NoError(t, err)
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+			require.NoError(t, err)
+			return ids
+		}
+
+		// The last interval sorts as seven days, and counted on the calendar it
+		// reaches into the future.
+		for _, age := range []string{"'0'::interval", "'-1 year'::interval", "NULL", "'-120 months 3607 days'::interval"} {
+			exec(t, `SELECT queue_purge_dead_letter(`+age+`, 100)`)
+			assert.Equal(t, []int64{0, 1}, kept(t), "after a purge of %s", age)
+		}
+
+		for _, query := range []string{
+			`DELETE FROM pgque.dead_letter`,
+			`SELECT pgque.dlq_purge('dead', '0')`,
+			`SELECT pgque.dlq_replay(dl_id) FROM pgque.dead_letter`,
+			`SELECT pgque.dlq_replay_all('dead')`,
+			`SELECT pgque.unregister_consumer('dead', 'c')`,
+			`SELECT pgque.unsubscribe('dead', 'c')`,
+			`SELECT pgque.drop_queue('dead', true)`,
+		} {
+			_, err := pool.Exec(ctx, query)
+			var pgErr *pgconn.PgError
+			if assert.ErrorAs(t, err, &pgErr, query) {
+				assert.Equal(t, "42501", pgErr.Code, "%s: %s", query, pgErr.Message)
+			}
+		}
+		assert.Equal(t, []int64{0, 1}, kept(t))
+	})
+
 	t.Run("it appends to the Record and trims no other way", func(t *testing.T) {
 		auditKey, err := store.DeriveAuditSigningKey("app-role-internal-secret")
 		require.NoError(t, err)
