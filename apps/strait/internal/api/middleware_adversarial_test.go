@@ -240,8 +240,11 @@ func TestRLSTxMiddleware_HappyPath_BeginsSetsConfigCommits(t *testing.T) {
 		gotTx, ok := store.TxFromContext(r.Context())
 		assert.True(t,
 			ok)
-		assert.Equal(
-			t, tx, gotTx)
+		// The transaction is marked with the project its session names, so a
+		// write for that project binds nothing.
+		project, known := store.TxProject(gotTx)
+		assert.True(t, known)
+		assert.Equal(t, "proj-123", project)
 
 		w.WriteHeader(http.StatusOK)
 	}))

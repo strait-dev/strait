@@ -21,6 +21,7 @@ var ErrCanaryNotFound = domain.ErrCanaryNotFound
 var ErrCanaryAlreadyActive = errors.New("an active canary deployment already exists for this workflow")
 
 func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error {
+	q = q.forRecord(ctx, canary.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateCanaryDeployment")
 	defer span.End()
 

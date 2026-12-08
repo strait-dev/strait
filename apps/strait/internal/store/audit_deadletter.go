@@ -24,6 +24,7 @@ import (
 // after in-memory retries are exhausted, the event lands here so it
 // survives process restart and can be replayed later.
 func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error {
+	q = q.forRecord(ctx, ev.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateAuditEventDeadletter")
 	defer span.End()
 

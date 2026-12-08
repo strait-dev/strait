@@ -13,6 +13,7 @@ import (
 )
 
 func (q *Queries) UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error {
+	q = q.forRecord(ctx, p.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertWorkflowPolicy")
 	defer span.End()
 	if p.ID == "" {

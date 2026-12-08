@@ -44,6 +44,7 @@ func (e *JobMemoryQuotaError) Is(target error) bool {
 }
 
 func (q *Queries) UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) error {
+	q = q.forRecord(ctx, mem.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemory")
 	defer span.End()
 

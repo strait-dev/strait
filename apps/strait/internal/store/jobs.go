@@ -20,6 +20,7 @@ import (
 const defaultJobQueueName = "default"
 
 func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
+	q = q.forRecord(ctx, job.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJob")
 	defer span.End()
 

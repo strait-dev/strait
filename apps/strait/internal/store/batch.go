@@ -11,6 +11,7 @@ import (
 )
 
 func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error {
+	q = q.forRecord(ctx, item.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertBatchBufferItem")
 	defer span.End()
 

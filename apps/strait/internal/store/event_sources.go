@@ -46,6 +46,7 @@ func scanEventSource(scanner interface {
 }
 
 func (q *Queries) CreateEventSource(ctx context.Context, src *domain.EventSource) error {
+	q = q.forRecord(ctx, src.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEventSource")
 	defer span.End()
 

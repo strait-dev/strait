@@ -20,6 +20,7 @@ import (
 
 // CreateEventTrigger inserts a new event trigger row.
 func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error {
+	q = q.forRecord(ctx, trigger.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEventTrigger")
 	defer span.End()
 

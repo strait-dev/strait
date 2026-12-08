@@ -50,6 +50,7 @@ func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) ([]string, []string)
 // updating last_seen_at and status. Worker IDs are tenant-local identifiers:
 // two projects may use the same worker ID without colliding.
 func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
+	q = q.forRecord(ctx, w.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RegisterWorker")
 	defer span.End()
 
@@ -400,6 +401,7 @@ func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Tim
 // worker, so it records nothing and returns domain.ErrRunCanceled for a run canceled since its
 // claim, at no extra round trip.
 func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) error {
+	q = q.forRecord(ctx, t.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkerTask")
 	defer span.End()
 	if t.Attempt <= 0 {

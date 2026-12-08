@@ -12,6 +12,7 @@ import (
 )
 
 func (q *Queries) CreateBatchOperation(ctx context.Context, op *domain.BatchOperation) error {
+	q = q.forRecord(ctx, op.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateBatchOperation")
 	defer span.End()
 
