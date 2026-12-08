@@ -29,6 +29,14 @@ const (
 	// looks for itself. A wake can be lost, and the write-to-dashboard bar of one
 	// second must hold without it.
 	defaultPollInterval = 250 * time.Millisecond
+	// defaultPassSpacing is the least time between the starts of two passes of a
+	// busy relay. Every run writes several events, each in a transaction of its own,
+	// and a pass per wake reads one or two of them and pays the fence read, the list
+	// read and the mark for it. Waiting this long lets those events gather, so a pass
+	// takes a batch. It is also the most it adds to the delivery of an event that
+	// commits while the relay is busy; an event that commits after the relay has been
+	// idle this long is picked up at once.
+	defaultPassSpacing = 20 * time.Millisecond
 	// defaultExportInterval spaces the analytics inserts, so the store takes a
 	// few larger batches and not many small ones.
 	defaultExportInterval = 2 * time.Second
@@ -81,6 +89,11 @@ type Config struct {
 	// PollInterval is the longest an idle relay waits for a wake. It also spaces
 	// the attempts to lead and to reconnect.
 	PollInterval time.Duration
+	// PassSpacing is the least time between the starts of two passes that follow a
+	// wake. Zero means defaultPassSpacing, and a negative value turns the spacing
+	// off. It never delays the first pass after the relay has been idle that long, a
+	// pass that continues a backlog, or the leader's keepalive.
+	PassSpacing time.Duration
 	// ExportInterval is how often published events are copied to analytics.
 	ExportInterval time.Duration
 	MaxAttempts    int
@@ -114,6 +127,10 @@ func NewRelay(cfg Config) (*Relay, error) {
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = defaultPollInterval
 	}
+	if cfg.PassSpacing == 0 {
+		cfg.PassSpacing = defaultPassSpacing
+	}
+	cfg.PassSpacing = max(cfg.PassSpacing, 0)
 	if cfg.ExportInterval <= 0 {
 		cfg.ExportInterval = defaultExportInterval
 	}
@@ -188,19 +205,40 @@ func (r *Relay) session(ctx context.Context) error {
 	r.fence.Store(fence)
 	r.cfg.Logger.Info("outbox relay is the leader", "fence", fence)
 
-	var maintained time.Time
+	var maintained, busySince time.Time
 	for {
 		if time.Since(maintained) >= maintainInterval {
 			r.maintain(ctx)
 			maintained = time.Now()
 		}
-		if err := r.drain(ctx, fence, listener.Keepalive, false); err != nil {
-			if errors.Is(err, errFenced) {
-				return err
+		started := time.Now()
+		scanned, drainErr := r.drainCounting(ctx, fence, listener.Keepalive, false)
+		if scanned > 0 {
+			busySince = started
+		}
+		if drainErr != nil {
+			if errors.Is(drainErr, errFenced) {
+				return drainErr
 			}
 			if ctx.Err() == nil {
-				r.cfg.Logger.Error("outbox relay pass failed", "error", err)
+				r.cfg.Logger.Error("outbox relay pass failed", "error", drainErr)
 			}
+		}
+		// The pause comes before the wait and not after it: notifications that arrive
+		// meanwhile stay on the session, so the wait takes them together and the pass
+		// that follows reads every event they announce. Paused after the wait, the
+		// same notifications would wake one more pass that finds nothing new.
+		//
+		// It is measured from the last drain that found events. A drain that found
+		// none, woken by the notification of an event an earlier pass had already
+		// read, does not begin a pause of its own, or an idle relay would hold back
+		// the next event for it.
+		//
+		// The relay holds no transaction here, so the fence and the barrier are not
+		// held up; the pause is shorter than the keepalive interval, and the wait
+		// that follows pings the session if it has been quiet.
+		if pause := r.cfg.PassSpacing - time.Since(busySince); pause > 0 && !sleep(ctx, pause) {
+			return ctx.Err()
 		}
 		if err := listener.Wait(ctx, r.cfg.PollInterval); err != nil {
 			return err
@@ -253,21 +291,29 @@ func holdFence(ctx context.Context, tx Store, fence int64) error {
 // before it waits, so the pass that would only confirm the end is not made.
 // Relay.Drain has no session to notify it and runs until a pass finds nothing.
 func (r *Relay) drain(ctx context.Context, fence int64, between func(context.Context) error, untilEmpty bool) error {
+	_, err := r.drainCounting(ctx, fence, between, untilEmpty)
+	return err
+}
+
+// drainCounting is drain, and also returns how many events its passes read in all.
+func (r *Relay) drainCounting(ctx context.Context, fence int64, between func(context.Context) error, untilEmpty bool) (int, error) {
+	scanned := 0
 	for ctx.Err() == nil {
 		result, err := r.pass(ctx, fence)
 		if err != nil {
-			return err
+			return scanned, err
 		}
+		scanned += result.scanned
 		if result.scanned == 0 || (!untilEmpty && !result.more) {
-			return nil
+			return scanned, nil
 		}
 		if between != nil {
 			if err := between(ctx); err != nil {
-				return fmt.Errorf("keep outbox leadership: %w", err)
+				return scanned, fmt.Errorf("keep outbox leadership: %w", err)
 			}
 		}
 	}
-	return ctx.Err()
+	return scanned, ctx.Err()
 }
 
 type aggregateKey struct{ projectID, kind, id string }
