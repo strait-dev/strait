@@ -36,6 +36,7 @@ type Scheduler struct {
 	anomalyMonitor           *AnomalyMonitor
 	priorityPromoter         *PriorityPromoter
 	readyRunReconciler       *ReadyRunReconciler
+	chainRelay               *ChainRelay
 	partitionEnsurer         *PartitionEnsurer
 	partitionReclaimer       *PartitionReclaimer
 	dlqAgeOut                *DLQAgeOut
@@ -146,6 +147,13 @@ func WithRotationSecretDecryptor(d SecretDecryptor) SchedulerOption {
 func WithPriorityPromoter(p *PriorityPromoter) SchedulerOption {
 	return func(s *Scheduler) {
 		s.priorityPromoter = p
+	}
+}
+
+// WithChainRelay starts the chains of runs that ended and whose process did not start them.
+func WithChainRelay(r *ChainRelay) SchedulerOption {
+	return func(s *Scheduler) {
+		s.chainRelay = r
 	}
 }
 

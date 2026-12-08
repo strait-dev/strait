@@ -69,6 +69,12 @@ func (s *Scheduler) components() []schedulerComponent {
 			run:  s.readyRunReconciler.Run,
 		})
 	}
+	if s.chainRelay != nil {
+		components = append(components, schedulerComponent{
+			name: "chain_relay",
+			run:  s.chainRelay.Run,
+		})
+	}
 	if s.partitionEnsurer != nil {
 		components = append(components, schedulerComponent{
 			name: "partition_ensurer",

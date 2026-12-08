@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1082,6 +1083,10 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps, purger)))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
+	schedOpts = append(schedOpts, scheduler.WithChainRelay(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
+		Locker: queries,
+		Logger: slog.Default(),
+	})))
 	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
@@ -1112,14 +1117,51 @@ func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *sched
 
 // newRunChain builds what creates the runs and workflow runs that a finished run
 // chains to. It applies what a trigger applies.
-func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *workflow.WorkflowEngine) *runs.Chain {
+func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *workflow.WorkflowEngine) *chainStarter {
 	var workflows runs.WorkflowStarter
 	if engine != nil {
 		workflows = engine
 	}
 	chainCfg := runs.ChainConfig{DefaultRunTTL: time.Duration(cfg.DefaultRunTTLSecs) * time.Second}
 	chainCfg.DeadLetter = runs.DeadLetterLimit{Store: queries, Limits: cfg.DeadLetterLimits()}
-	return runs.NewChain(queries, q, workflows, chainCfg)
+	return &chainStarter{Chain: runs.NewChain(queries, q, workflows, chainCfg)}
+}
+
+// chainStarter marks what the run chain refuses for good, so that the relay that starts a chain
+// again does not try a start that a limit or the state of the job will refuse every time.
+type chainStarter struct {
+	*runs.Chain
+}
+
+var (
+	_ worker.JobEnqueuer       = (*chainStarter)(nil)
+	_ worker.WorkflowTriggerer = (*chainStarter)(nil)
+)
+
+// refusedChain wraps err with worker.ErrChainRefused when a later try would be refused the same way.
+func refusedChain(err error) error {
+	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrInvalidTrigger) || errors.Is(err, runs.ErrJobNotFound) {
+		return fmt.Errorf("%w: %w", worker.ErrChainRefused, err)
+	}
+	return err
+}
+
+// Enqueue creates the run of a chained job.
+func (c *chainStarter) Enqueue(ctx context.Context, run *domain.JobRun) error {
+	return refusedChain(c.Chain.Enqueue(ctx, run))
+}
+
+// TriggerWorkflow starts a chained workflow.
+func (c *chainStarter) TriggerWorkflow(
+	ctx context.Context,
+	workflowID, projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+) (*domain.WorkflowRun, error) {
+	run, err := c.Chain.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+	return run, refusedChain(err)
 }
 
 // chainingStepCallback is the step callback of the API and the scheduler, which
@@ -1142,7 +1184,7 @@ func newChainingStepCallback(
 	steps *workflow.StepCallback,
 ) chainingStepCallback {
 	chain := newRunChain(cfg, queries, q, engine)
-	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default())
+	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default()).WithLedger(queries)
 	return chainingStepCallback{
 		StepCallback: steps,
 		chaining:     worker.NewChainingCallback(steps, queries, trigger),
@@ -1152,6 +1194,11 @@ func newChainingStepCallback(
 // OnJobRunTerminal advances the run's workflow step and starts what it chains to.
 func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
 	return c.chaining.OnJobRunTerminal(ctx, run)
+}
+
+// ChainRun starts what the run with this id chains to, for the chain relay.
+func (c chainingStepCallback) ChainRun(ctx context.Context, runID string) error {
+	return c.chaining.ChainRun(ctx, runID)
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
@@ -1307,6 +1354,7 @@ func buildExecutorConfig(
 		WorkflowTriggerer:       chain,
 		JobLookup:               deps.dispatch.queries,
 		JobEnqueuer:             chain,
+		ChainLedger:             deps.dispatch.queries,
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,
