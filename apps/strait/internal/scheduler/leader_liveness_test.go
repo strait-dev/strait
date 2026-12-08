@@ -23,6 +23,7 @@ import (
 // session that goes silent.
 var leaderLocks = map[string]int64{
 	"cronLeaderLockID":                 cronLeaderLockID,
+	"chainRelayAdvisoryLockID":         chainRelayAdvisoryLockID,
 	"reaperAdvisoryLockID":             reaperAdvisoryLockID,
 	"anomalyMonitorLockID":             anomalyMonitorLockID,
 	"batchAdvisoryLockID":              batchAdvisoryLockID,
