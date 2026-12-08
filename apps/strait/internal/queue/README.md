@@ -137,6 +137,14 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   another kind needs the reader changed first, in a release before the writer.
 - Advisory locks of limited jobs are taken in a statement before the claim statement, so the
   claim counts slots committed by whoever held the lock.
+- The wake listener pings its LISTEN connection after 15 seconds of silence and gives the
+  connection up when the ping fails or takes over 5 seconds, because a peer that vanished
+  without a reset leaves the read blocked for hours. Every LISTEN, the first included, is
+  followed by one wake, so the readers look at the queue once for anything missed while no
+  connection listened. Metrics: `strait_queue_notify_ping_failures_total`,
+  `strait_queue_notify_catchup_wakes_total`.
+- A lease refill that its leader's context cancels is retried by a waiter whose own context is
+  alive; only a throttle falls back from a lease to a single token.
 - `specs/claim` models the claim, the acknowledgement, and the retry release.
   `specs/returnbatch` models parking, release and returning the rest of a batch, with a lost
   return and a crash.

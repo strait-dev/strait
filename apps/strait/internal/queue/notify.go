@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -35,7 +36,11 @@ type DegradedNotifier interface {
 
 type QueueNotifier struct {
 	// setupTimeout overrides notifySetupTimeout when set.
-	setupTimeout  time.Duration
+	setupTimeout time.Duration
+	// pingInterval and pingTimeout override notifyPingInterval and
+	// notifyPingTimeout when set.
+	pingInterval  time.Duration
+	pingTimeout   time.Duration
 	databaseURL   string
 	channel       string
 	wake          chan struct{}
@@ -75,6 +80,13 @@ const (
 	notifySetupTimeout = 15 * time.Second
 	// notifyCloseTimeout bounds the goodbye to a connection that is being dropped.
 	notifyCloseTimeout = 2 * time.Second
+	// notifyPingInterval is how long the listener waits in silence before it
+	// proves the connection alive. A peer that vanished without a reset leaves
+	// the read blocked until TCP keepalive gives up, hours later, and every
+	// wake in that window is lost to the poll interval.
+	notifyPingInterval = 15 * time.Second
+	// notifyPingTimeout bounds one ping.
+	notifyPingTimeout = 5 * time.Second
 )
 
 type queueNotifyConnector func(context.Context, string) (queueNotifyConn, error)
@@ -260,6 +272,51 @@ func (n *QueueNotifier) backoffDelay(attempt int) time.Duration {
 	return time.Duration(base * jitter)
 }
 
+func (n *QueueNotifier) pingEvery() time.Duration {
+	if n.pingInterval > 0 {
+		return n.pingInterval
+	}
+	return notifyPingInterval
+}
+
+func (n *QueueNotifier) pingDeadline() time.Duration {
+	if n.pingTimeout > 0 {
+		return n.pingTimeout
+	}
+	return notifyPingTimeout
+}
+
+// ping proves the listening connection answers. A connection that does not is
+// given up so Run reconnects.
+func (n *QueueNotifier) ping(ctx context.Context, conn queueNotifyConn) error {
+	pingCtx, cancel := context.WithTimeout(ctx, n.pingDeadline())
+	defer cancel()
+	if _, err := conn.Exec(pingCtx, "SELECT 1"); err != nil {
+		if n.metrics != nil {
+			n.metrics.NotifyPingFailures.Add(ctx, 1)
+		}
+		return fmt.Errorf("ping listener: %w", err)
+	}
+	return nil
+}
+
+// deliverWake hands one wake to the readers, or counts it as dropped when one is
+// already pending: a pending wake makes the readers look at the queue anyway.
+func (n *QueueNotifier) deliverWake(ctx context.Context) {
+	select {
+	case n.wake <- struct{}{}:
+		if n.metrics != nil {
+			n.metrics.NotifyWakeDelivered.Add(ctx, 1)
+		}
+	default:
+		atomic.AddUint64(&n.droppedCount, 1)
+		if n.metrics != nil {
+			n.metrics.NotifyDropped.Add(ctx, 1)
+		}
+		n.logger.Debug("queue wake notification dropped (channel full)", "channel", n.channel)
+	}
+}
+
 // setupDeadline is how long connecting and LISTEN get.
 func (n *QueueNotifier) setupDeadline() time.Duration {
 	if n.setupTimeout > 0 {
@@ -299,9 +356,25 @@ func (n *QueueNotifier) listenLoop(ctx context.Context) (connected bool, err err
 	n.markListenConnected()
 	n.logger.Info("queue notifier listening", "channel", n.channel)
 
+	// Notifications sent while no connection listened are gone. One wake after
+	// every LISTEN makes the readers look at the queue once, so a wake missed
+	// across a reconnect costs a read and not a poll interval.
+	if n.metrics != nil {
+		n.metrics.NotifyCatchUpWakes.Add(ctx, 1)
+	}
+	n.deliverWake(ctx)
+
 	for {
-		notification, err := conn.WaitForNotification(ctx)
+		waitCtx, cancelWait := context.WithTimeout(ctx, n.pingEvery())
+		notification, err := conn.WaitForNotification(waitCtx)
+		cancelWait()
 		if err != nil {
+			if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				if pingErr := n.ping(ctx, conn); pingErr != nil {
+					return true, pingErr
+				}
+				continue
+			}
 			return true, fmt.Errorf("wait for notification: %w", err)
 		}
 		if notification == nil {
@@ -310,18 +383,6 @@ func (n *QueueNotifier) listenLoop(ctx context.Context) (connected bool, err err
 		if notification.Channel != n.channel {
 			continue
 		}
-
-		select {
-		case n.wake <- struct{}{}:
-			if n.metrics != nil {
-				n.metrics.NotifyWakeDelivered.Add(ctx, 1)
-			}
-		default:
-			atomic.AddUint64(&n.droppedCount, 1)
-			if n.metrics != nil {
-				n.metrics.NotifyDropped.Add(ctx, 1)
-			}
-			n.logger.Debug("queue wake notification dropped (channel full)", "channel", n.channel)
-		}
+		n.deliverWake(ctx)
 	}
 }

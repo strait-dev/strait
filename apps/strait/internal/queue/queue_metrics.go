@@ -22,6 +22,8 @@ type QueueMetrics struct {
 	HotUpdateRatio                metric.Float64Gauge
 	NotifyDropped                 metric.Int64Counter
 	NotifyReconnects              metric.Int64Counter
+	NotifyPingFailures            metric.Int64Counter
+	NotifyCatchUpWakes            metric.Int64Counter
 	NotifyWakeDelivered           metric.Int64Counter
 	HeartbeatReclaims             metric.Int64Counter
 	RetryScheduleLag              metric.Float64Histogram
@@ -141,6 +143,20 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("notify reconnects counter: %w", err)
+	}
+	notifyPingFailures, err := meter.Int64Counter(
+		"strait_queue_notify_ping_failures_total",
+		metric.WithDescription("Number of times the LISTEN connection failed its liveness ping and was dropped"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("notify ping failures counter: %w", err)
+	}
+	notifyCatchUpWakes, err := meter.Int64Counter(
+		"strait_queue_notify_catchup_wakes_total",
+		metric.WithDescription("Number of wakes sent to the readers after a LISTEN began, to cover notifications missed while no connection listened"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("notify catch-up wakes counter: %w", err)
 	}
 	notifyWakeDelivered, err := meter.Int64Counter(
 		"strait_queue_notify_wake_delivered_total",
@@ -361,6 +377,8 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		HotUpdateRatio:              hotRatio,
 		NotifyDropped:               notifyDropped,
 		NotifyReconnects:            notifyReconnects,
+		NotifyPingFailures:          notifyPingFailures,
+		NotifyCatchUpWakes:          notifyCatchUpWakes,
 		NotifyWakeDelivered:         notifyWakeDelivered,
 		HeartbeatReclaims:           heartbeatReclaims,
 		RetryScheduleLag:            retryLag,
