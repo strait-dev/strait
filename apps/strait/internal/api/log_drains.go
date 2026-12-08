@@ -220,7 +220,11 @@ type ListLogDrainsInput struct{}
 type ListLogDrainsOutput struct{ Body []domain.LogDrain }
 
 func (s *Server) handleListLogDrains(ctx context.Context, _ *ListLogDrainsInput) (*ListLogDrainsOutput, error) {
-	drains, err := s.store.ListLogDrains(ctx, projectIDFromContext(ctx))
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	drains, err := s.store.ListLogDrainsScoped(ctx, scope)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list log drains")
 	}
@@ -233,7 +237,11 @@ type GetLogDrainInput struct {
 type GetLogDrainOutput struct{ Body *domain.LogDrain }
 
 func (s *Server) handleGetLogDrain(ctx context.Context, input *GetLogDrainInput) (*GetLogDrainOutput, error) {
-	drain, err := s.store.GetLogDrain(ctx, input.DrainID, projectIDFromContext(ctx))
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	drain, err := s.store.GetLogDrainScoped(ctx, scope, input.DrainID)
 	if err != nil {
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
@@ -255,6 +263,10 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 	}
 	drainID := input.DrainID
 	projectID := projectIDFromContext(ctx)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	req := input.Body
 	patch := make(map[string]any)
 	if req.Name != nil {
@@ -274,7 +286,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		if req.AuthType != nil {
 			authType = *req.AuthType
 		} else {
-			existing, getErr := s.store.GetLogDrain(ctx, drainID, projectID)
+			existing, getErr := s.store.GetLogDrainScoped(ctx, scope, drainID)
 			if getErr != nil {
 				if errors.Is(getErr, store.ErrLogDrainNotFound) {
 					return nil, huma.Error404NotFound("log drain not found")
@@ -308,7 +320,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		}
 		return nil, huma.Error500InternalServerError("failed to update log drain")
 	}
-	drain, err := s.store.GetLogDrain(ctx, drainID, projectID)
+	drain, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get updated log drain")
 	}

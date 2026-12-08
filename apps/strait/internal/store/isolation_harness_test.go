@@ -355,7 +355,7 @@ func isolationAPIKey(t *testing.T, ctx context.Context, q *store.Queries, owner 
 			return isolationSeen(err, store.ErrAPIKeyNotFound)
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListAPIKeysByProject(ctx, scope.ProjectID(), 10, nil)
+			listed, err := q.ListAPIKeysByProjectScoped(ctx, scope, 10, nil)
 			return slices.ContainsFunc(listed, func(k domain.APIKey) bool { return k.ID == key.ID }), err
 		},
 		// Revoking is the one change a caller makes to a key.
@@ -755,11 +755,11 @@ func isolationEventSource(t *testing.T, ctx context.Context, q *store.Queries, o
 	require.NoError(t, q.CreateEventSource(ctx, source))
 	return isolationRow{
 		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			_, err := q.GetEventSource(ctx, source.ID, scope.ProjectID())
+			_, err := q.GetEventSourceScoped(ctx, scope, source.ID)
 			return isolationSeen(err, store.ErrEventSourceNotFound)
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListEventSources(ctx, scope.ProjectID())
+			listed, err := q.ListEventSourcesScoped(ctx, scope)
 			return slices.ContainsFunc(listed, func(s domain.EventSource) bool { return s.ID == source.ID }), err
 		},
 		update: func(ctx context.Context, scope store.ProjectScope) error {

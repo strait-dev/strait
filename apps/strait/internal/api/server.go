@@ -80,8 +80,8 @@ type APIStore interface {
 
 // WorkerStore handles worker read operations needed by the API.
 type WorkerStore interface {
-	GetWorker(ctx context.Context, workerID, projectID string) (*domain.Worker, error)
-	ListWorkers(ctx context.Context, projectID, queueName string, limit, offset int) ([]domain.Worker, error)
+	GetWorkerScoped(ctx context.Context, scope store.ProjectScope, workerID string) (*domain.Worker, error)
+	ListWorkersScoped(ctx context.Context, scope store.ProjectScope, queueName string, limit, offset int) ([]domain.Worker, error)
 	ListWorkerTasksByWorker(ctx context.Context, workerID, projectID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error)
 }
 
@@ -296,8 +296,8 @@ type RunMemoryStore interface {
 
 type LogDrainStore interface {
 	CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error
-	GetLogDrain(ctx context.Context, drainID, projectID string) (*domain.LogDrain, error)
-	ListLogDrains(ctx context.Context, projectID string) ([]domain.LogDrain, error)
+	GetLogDrainScoped(ctx context.Context, scope store.ProjectScope, drainID string) (*domain.LogDrain, error)
+	ListLogDrainsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.LogDrain, error)
 	UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error
 	DeleteLogDrain(ctx context.Context, drainID, projectID string) error
 }
@@ -305,9 +305,9 @@ type LogDrainStore interface {
 // EventSourceStore handles event source and subscription operations.
 type EventSourceStore interface {
 	CreateEventSource(ctx context.Context, src *domain.EventSource) error
-	GetEventSource(ctx context.Context, sourceID, projectID string) (*domain.EventSource, error)
-	GetEventSourceByName(ctx context.Context, projectID, name string) (*domain.EventSource, error)
-	ListEventSources(ctx context.Context, projectID string) ([]domain.EventSource, error)
+	GetEventSourceScoped(ctx context.Context, scope store.ProjectScope, sourceID string) (*domain.EventSource, error)
+	GetEventSourceByNameScoped(ctx context.Context, scope store.ProjectScope, name string) (*domain.EventSource, error)
+	ListEventSourcesScoped(ctx context.Context, scope store.ProjectScope) ([]domain.EventSource, error)
 	UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error
 	DeleteEventSource(ctx context.Context, sourceID, projectID string) error
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
@@ -420,7 +420,7 @@ type EventTriggerStore interface {
 // AuthStore handles API keys and authentication.
 type AuthStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
-	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
+	ListAPIKeysByProjectScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 	ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
 	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
@@ -508,11 +508,11 @@ type RBACStore interface {
 type NotificationChannelStore interface {
 	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	GetNotificationChannel(ctx context.Context, id, projectID string) (*domain.NotificationChannel, error)
-	ListNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
+	ListNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
 	UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	DeleteNotificationChannel(ctx context.Context, id, projectID string) error
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveriesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.

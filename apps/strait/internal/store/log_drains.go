@@ -151,15 +151,21 @@ func (q *Queries) createLogDrainWithOrgLimitLocked(ctx context.Context, drain *d
 	return q.CreateLogDrain(ctx, drain)
 }
 
-func (q *Queries) GetLogDrain(ctx context.Context, drainID, projectID string) (*domain.LogDrain, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLogDrain")
+// GetLogDrainScoped reads a drain of the project. A drain of another project is not found.
+func (q *Queries) GetLogDrainScoped(ctx context.Context, scope ProjectScope, drainID string) (*domain.LogDrain, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLogDrainScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get log drain: %w", err)
+	}
 
 	var d domain.LogDrain
 	var authConfigJSON []byte
-	err := q.db.QueryRow(ctx, `
+	err = q.db.QueryRow(ctx, `
 		SELECT id, project_id, name, drain_type, endpoint_url, auth_type, auth_config, level_filter, enabled, created_at, updated_at
-		FROM log_drains WHERE id = $1 AND project_id = $2
+		FROM log_drains WHERE id = $1 AND project_id = $2 AND `+liveProject("$2")+`
 	`, drainID, projectID).Scan(
 		&d.ID, &d.ProjectID, &d.Name, &d.DrainType, &d.EndpointURL,
 		&d.AuthType, &authConfigJSON, &d.LevelFilter, &d.Enabled, &d.CreatedAt, &d.UpdatedAt,
@@ -180,13 +186,19 @@ func (q *Queries) GetLogDrain(ctx context.Context, drainID, projectID string) (*
 	return &d, nil
 }
 
-func (q *Queries) ListLogDrains(ctx context.Context, projectID string) ([]domain.LogDrain, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListLogDrains")
+// ListLogDrainsScoped lists the drains of the project, newest first.
+func (q *Queries) ListLogDrainsScoped(ctx context.Context, scope ProjectScope) ([]domain.LogDrain, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListLogDrainsScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list log drains: %w", err)
+	}
 
 	rows, err := q.db.Query(ctx, `
 		SELECT id, project_id, name, drain_type, endpoint_url, auth_type, auth_config, level_filter, enabled, created_at, updated_at
-		FROM log_drains WHERE project_id = $1 ORDER BY created_at DESC
+		FROM log_drains WHERE project_id = $1 AND `+liveProject("$1")+` ORDER BY created_at DESC
 	`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list log drains: %w", err)

@@ -2442,7 +2442,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 	_, err = q.GetAPIKeyByHash(ctx, "missing-hash")
 	require.Error(t, err)
 
-	keys, err := q.ListAPIKeysByProject(ctx, projectID, 10000, nil)
+	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, keys, 2)
 	require.False(t, keys[0].
@@ -2451,7 +2451,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 		keys[1].ID !=
 			key1.ID)
 
-	none, err := q.ListAPIKeysByProject(ctx, testutil.ID("project-api-key-none"), 10000, nil)
+	none, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(testutil.ID("project-api-key-none")), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, none, 0)
 	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key1.ProjectID), key1.
@@ -2463,7 +2463,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 		RevokedAt,
 	)
 
-	keys, err = q.ListAPIKeysByProject(ctx, projectID, 10000, nil)
+	keys, err = q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 10000, nil)
 	require.NoError(t, err)
 	require.False(t, len(keys) != 1 ||
 		keys[0].
@@ -5423,7 +5423,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, updated)
 
-	deliveries, err := q.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := q.ListNotificationDeliveriesScoped(ctx, scopedProject(projectID), 10, nil)
 	require.NoError(t, err)
 
 	byID := make(map[string]domain.NotificationDelivery, len(deliveries))

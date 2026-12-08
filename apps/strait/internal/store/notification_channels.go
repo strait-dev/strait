@@ -124,14 +124,20 @@ func (q *Queries) GetNotificationChannel(ctx context.Context, id, projectID stri
 	return &ch, nil
 }
 
-func (q *Queries) ListNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationChannels")
+// ListNotificationChannelsScoped lists the channels of the project, newest first.
+func (q *Queries) ListNotificationChannelsScoped(ctx context.Context, scope ProjectScope) ([]domain.NotificationChannel, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationChannelsScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list notification channels: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at
 		FROM notification_channels
-		WHERE project_id = $1
+		WHERE project_id = $1 AND ` + liveProject("$1") + `
 		ORDER BY created_at DESC`
 
 	rows, err := q.db.Query(ctx, query, projectID)
@@ -464,16 +470,22 @@ func (q *Queries) UpdateClaimedNotificationDelivery(ctx context.Context, d *doma
 	return tag.RowsAffected() > 0, nil
 }
 
-func (q *Queries) ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationDeliveries")
+// ListNotificationDeliveriesScoped lists the deliveries of the project, newest first.
+func (q *Queries) ListNotificationDeliveriesScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationDeliveriesScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list notification deliveries: %w", err)
+	}
 
 	args := sqlArgs{projectID}
 	query := `
 		SELECT id, channel_id, project_id, event_type, payload, status, attempts, max_attempts,
 		       last_error, next_retry_at, delivered_at, created_at, updated_at
 		FROM notification_deliveries
-		WHERE project_id = $1` +
+		WHERE project_id = $1 AND ` + liveProject("$1") +
 		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
 		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 

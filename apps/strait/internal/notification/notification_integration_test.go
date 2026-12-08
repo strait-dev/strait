@@ -141,7 +141,7 @@ func TestListNotificationChannels(t *testing.T) {
 
 	}
 
-	channels, err := st.ListNotificationChannels(ctx, projectID)
+	channels, err := st.ListNotificationChannelsScoped(ctx, testutil.AccessProjectScope(projectID))
 	require.NoError(t, err)
 	require.Len(t, channels, 2)
 
@@ -254,7 +254,7 @@ func TestCreateAndListNotificationDeliveries(t *testing.T) {
 	require.False(t, d1.CreatedAt.
 		IsZero())
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 2)
 	assert.Equal(t, d2.ID, deliveries[0].ID)
@@ -284,14 +284,14 @@ func TestListNotificationDeliveries_Cursor(t *testing.T) {
 	}
 
 	// Fetch first page (limit 2).
-	page1, err := st.ListNotificationDeliveries(ctx, projectID, 2, nil)
+	page1, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	// Use the creation time and id of the last item as cursor.
 	last := page1[len(page1)-1]
 	cursor := &domain.PageCursor{CreatedAt: last.CreatedAt, ID: last.ID}
-	page2, err := st.ListNotificationDeliveries(ctx, projectID, 2, cursor)
+	page2, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 2, cursor)
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
@@ -400,7 +400,7 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	require.True(t, updated)
 
 	// Verify the delivery is now in delivered state.
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, "delivered", deliveries[0].Status)
@@ -456,7 +456,7 @@ func TestDeliveryStatusLifecycle_PendingToDelivered(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Equal(t, "pending", deliveries[0].Status)
 
@@ -481,7 +481,7 @@ func TestDeliveryStatusLifecycle_PendingToDelivered(t *testing.T) {
 
 		!updated)
 
-	deliveries, err = st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err = st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Equal(t, "delivered",
 		deliveries[0].Status)
@@ -517,7 +517,7 @@ func TestDeliveryStatusLifecycle_PendingToFailed(t *testing.T) {
 
 		!updated)
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "failed", deliveries[0].
 		Status)
@@ -661,7 +661,7 @@ func TestWorkerProcessesDeliveryFromRealDB(t *testing.T) {
 	require.Equal(t, 1, sender.callCount())
 
 	// Verify the delivery is now delivered.
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, "delivered", deliveries[0].Status)
@@ -698,7 +698,7 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 	w.Stop()
 	require.Equal(t, 0, sender.callCount())
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	require.Equal(t, "failed", deliveries[0].
@@ -770,7 +770,7 @@ func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
 
 	deadline := time.After(2 * time.Second)
 	for {
-		deliveries, err := st.ListNotificationDeliveries(ctx, chFast.ProjectID, 10, nil)
+		deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(chFast.ProjectID), 10, nil)
 		require.NoError(t, err)
 
 		if len(deliveries) == 1 && deliveries[0].Status == "delivered" {
@@ -816,7 +816,7 @@ func TestWorkerMarksDeliveryFailedAfterMaxAttempts(t *testing.T) {
 	cancel()
 	w.Stop()
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, "failed", deliveries[0].
@@ -857,7 +857,7 @@ func TestWorkerSetsRetryOnFailureBelowMaxAttempts(t *testing.T) {
 	cancel()
 	w.Stop()
 
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, "pending", deliveries[0].
@@ -889,7 +889,7 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 	))
 
 	// Deliveries referencing this channel should be cascade-deleted.
-	deliveries, err := st.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 0)
 

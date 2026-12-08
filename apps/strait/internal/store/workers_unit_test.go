@@ -121,7 +121,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 						return nil
 					}}
 				case strings.Contains(sql, "FROM workers WHERE id = $1 AND project_id = $2"):
-					require.Equal(t, []any{"worker-1", "project-1"}, args)
+					require.Equal(t, []any{"worker-1", unitScopeProjectID}, args)
 					return &mockRow{scanFn: workerScanFn(now)}
 				default:
 					require.Failf(t, "unexpected query", "sql=%s args=%v", sql, args)
@@ -136,7 +136,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, "project-1", projectID)
 
-		worker, err := q.GetWorker(context.Background(), "worker-1", "project-1")
+		worker, err := q.GetWorkerScoped(context.Background(), scopedProject(unitScopeProjectID), "worker-1")
 		require.NoError(t, err)
 		require.Equal(t, domain.WorkerStatusActive, worker.Status)
 
@@ -157,11 +157,11 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "queue_name = $2")
 				require.Contains(t, sql, "LIMIT $3 OFFSET $4")
-				require.Equal(t, []any{"project-1", "critical", 10, 5}, args)
+				require.Equal(t, []any{unitScopeProjectID, "critical", 10, 5}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerScanFn(now)}}, nil
 			},
 		}
-		got, err := New(db).ListWorkers(context.Background(), "project-1", "critical", 10, 5)
+		got, err := New(db).ListWorkersScoped(context.Background(), scopedProject(unitScopeProjectID), "critical", 10, 5)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "worker-1", got[0].ID)

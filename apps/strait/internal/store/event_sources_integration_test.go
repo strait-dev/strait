@@ -37,7 +37,7 @@ func TestCreateEventSource(t *testing.T) {
 	require.False(t, src.UpdatedAt.
 		IsZero())
 
-	got, err := q.GetEventSource(ctx, src.ID, src.ProjectID)
+	got, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Equal(t, src.ID,
 
@@ -70,7 +70,7 @@ func TestGetEventSource_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetEventSource(ctx, newID(), testutil.ID("project-not-found"))
+	_, err := q.GetEventSourceScoped(ctx, scopedProject(testutil.ID("project-not-found")), newID())
 	require.True(t, errors.Is(err, store.
 		ErrEventSourceNotFound,
 	))
@@ -91,7 +91,7 @@ func TestGetEventSourceByName(t *testing.T) {
 	require.NoError(t, q.CreateEventSource(ctx,
 		src))
 
-	got, err := q.GetEventSourceByName(ctx, src.ProjectID, src.Name)
+	got, err := q.GetEventSourceByNameScoped(ctx, scopedProject(src.ProjectID), src.Name)
 	require.NoError(t, err)
 	require.Equal(t, src.ID,
 
@@ -122,7 +122,7 @@ func TestListEventSources(t *testing.T) {
 	require.NoError(t, q.CreateEventSource(ctx,
 		src2))
 
-	list, err := q.ListEventSources(ctx, projectID)
+	list, err := q.ListEventSourcesScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	require.Equal(t, src2.ID,
@@ -159,7 +159,7 @@ func TestUpdateEventSource(t *testing.T) {
 			"description": "Updated desc",
 			"enabled":     false}))
 
-	got, err := q.GetEventSource(ctx, src.ID, src.ProjectID)
+	got, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated desc",
 
@@ -190,7 +190,7 @@ func TestDeleteEventSource(t *testing.T) {
 		src.ID, src.ProjectID,
 	))
 
-	_, err := q.GetEventSource(ctx, src.ID, src.ProjectID)
+	_, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
 	require.True(t, errors.Is(err, store.
 		ErrEventSourceNotFound,
 	))

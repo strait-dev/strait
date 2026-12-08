@@ -202,7 +202,7 @@ func TestListAPIKeysByProject(t *testing.T) {
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, other))
 
-	keys, err := q.ListAPIKeysByProject(ctx, projectID, 100, nil)
+	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, keys, 3)
 
@@ -216,12 +216,12 @@ func TestListAPIKeysByProject(t *testing.T) {
 	}
 
 	// Cursor pagination.
-	page1, err := q.ListAPIKeysByProject(ctx, projectID, 2, nil)
+	page1, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListAPIKeysByProject(ctx, projectID, 2, &domain.PageCursor{CreatedAt: cursor})
+	page2, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
@@ -358,7 +358,7 @@ func TestRevokeAPIKey(t *testing.T) {
 	require.NotNil(t, got.RevokedAt)
 
 	// Revoked keys excluded from list.
-	keys, err := q.ListAPIKeysByProject(ctx, key.ProjectID, 100, nil)
+	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(key.ProjectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, keys, 0)
 	require.Error(t, q.RevokeAPIKey(ctx,

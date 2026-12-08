@@ -112,14 +112,20 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.
 	return key, nil
 }
 
-func (q *Queries) ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAPIKeysByProject")
+// ListAPIKeysByProjectScoped lists the live keys of the project, newest first.
+func (q *Queries) ListAPIKeysByProjectScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAPIKeysByProjectScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list api keys: %w", err)
+	}
 
 	query := `SELECT id, project_id, org_id, name, key_hash, key_prefix, scopes, expires_at, last_used_at, created_at, revoked_at, replaced_by_key_id, grace_expires_at,
 	                 rate_limit_requests, rate_limit_window_secs,
 	                 environment_id, rotation_interval_days, next_rotation_at, rotation_webhook_url, rotation_webhook_secret, cache_version
-			  FROM api_keys WHERE project_id = $1 AND revoked_at IS NULL`
+			  FROM api_keys WHERE project_id = $1 AND ` + liveProject("$1") + ` AND revoked_at IS NULL`
 
 	args := sqlArgs{projectID}
 

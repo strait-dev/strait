@@ -348,7 +348,7 @@ func TestGetLogDrain_WrongProject_NotFound(t *testing.T) {
 	require.NoError(t, q.CreateLogDrain(ctx, drain))
 
 	// Correct project can fetch it.
-	got, err := q.GetLogDrain(ctx, drain.ID, projA)
+	got, err := q.GetLogDrainScoped(ctx, scopedProject(projA), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, drain.
 		ID,
@@ -356,7 +356,7 @@ func TestGetLogDrain_WrongProject_NotFound(t *testing.T) {
 	)
 
 	// Wrong project returns not-found.
-	if _, err := q.GetLogDrain(ctx, drain.ID, projB); !errors.Is(err, store.ErrLogDrainNotFound) {
+	if _, err := q.GetLogDrainScoped(ctx, scopedProject(projB), drain.ID); !errors.Is(err, store.ErrLogDrainNotFound) {
 		require.Failf(t, "test failure",
 
 			"cross-tenant GetLogDrain: err = %v, want ErrLogDrainNotFound", err)

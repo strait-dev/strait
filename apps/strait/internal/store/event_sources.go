@@ -67,12 +67,18 @@ func (q *Queries) CreateEventSource(ctx context.Context, src *domain.EventSource
 	return nil
 }
 
-func (q *Queries) GetEventSource(ctx context.Context, sourceID, projectID string) (*domain.EventSource, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSource")
+// GetEventSourceScoped reads a source of the project. A source of another project is not found.
+func (q *Queries) GetEventSourceScoped(ctx context.Context, scope ProjectScope, sourceID string) (*domain.EventSource, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSourceScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get event source: %w", err)
+	}
+
 	src, err := scanEventSource(q.db.QueryRow(ctx,
-		`SELECT `+eventSourceColumns+` FROM event_sources WHERE id = $1 AND project_id = $2`,
+		`SELECT `+eventSourceColumns+` FROM event_sources WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"),
 		sourceID, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -83,12 +89,18 @@ func (q *Queries) GetEventSource(ctx context.Context, sourceID, projectID string
 	return src, nil
 }
 
-func (q *Queries) GetEventSourceByName(ctx context.Context, projectID, name string) (*domain.EventSource, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSourceByName")
+// GetEventSourceByNameScoped reads the source of the project that has the name.
+func (q *Queries) GetEventSourceByNameScoped(ctx context.Context, scope ProjectScope, name string) (*domain.EventSource, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSourceByNameScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get event source by name: %w", err)
+	}
+
 	src, err := scanEventSource(q.db.QueryRow(ctx,
-		`SELECT `+eventSourceColumns+` FROM event_sources WHERE project_id = $1 AND name = $2`,
+		`SELECT `+eventSourceColumns+` FROM event_sources WHERE project_id = $1 AND `+liveProject("$1")+` AND name = $2`,
 		projectID, name))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -99,12 +111,18 @@ func (q *Queries) GetEventSourceByName(ctx context.Context, projectID, name stri
 	return src, nil
 }
 
-func (q *Queries) ListEventSources(ctx context.Context, projectID string) ([]domain.EventSource, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventSources")
+// ListEventSourcesScoped lists the sources of the project, newest first.
+func (q *Queries) ListEventSourcesScoped(ctx context.Context, scope ProjectScope) ([]domain.EventSource, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventSourcesScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list event sources: %w", err)
+	}
+
 	rows, err := q.db.Query(ctx,
-		`SELECT `+eventSourceColumns+` FROM event_sources WHERE project_id = $1 ORDER BY created_at DESC`,
+		`SELECT `+eventSourceColumns+` FROM event_sources WHERE project_id = $1 AND `+liveProject("$1")+` ORDER BY created_at DESC`,
 		projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list event sources: %w", err)
