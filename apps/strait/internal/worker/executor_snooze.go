@@ -14,18 +14,16 @@ import (
 // maxSnoozeDelay bounds how long one snooze can park a run.
 const maxSnoozeDelay = 24 * time.Hour
 
-// snoozeWakeAt is when a snoozed run returns to the queue. A missing or past time
-// means now, and a start deadline that falls first wakes the run so it can expire.
-func snoozeWakeAt(run *domain.JobRun, requested *time.Time, now time.Time) time.Time {
+// snoozeWakeAt is when a snoozed run returns to the queue, by the clock of this process. A
+// missing or past time means now. A run's start deadline is not weighed here: the store holds the
+// wake time to it, in the database's terms.
+func snoozeWakeAt(requested *time.Time, now time.Time) time.Time {
 	wake := now
 	if requested != nil && requested.After(now) {
 		wake = *requested
 	}
 	if latest := now.Add(maxSnoozeDelay); wake.After(latest) {
 		wake = latest
-	}
-	if expires := run.ExpiresAt; expires != nil && expires.After(now) && expires.Before(wake) {
-		wake = *expires
 	}
 	return wake
 }
@@ -96,7 +94,9 @@ func (e *Executor) waitRun(ctx context.Context, run *domain.JobRun, reason strin
 }
 
 func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) {
-	fields["next_retry_at"] = new(snoozeWakeAt(run, retryAt, time.Now()))
+	fields["next_retry_at"] = new(snoozeWakeAt(retryAt, time.Now()))
+	// A start deadline that falls first wakes the run, so that it can expire.
+	fields["next_retry_before_expiry"] = true
 	err := e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields)
 	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
 }
