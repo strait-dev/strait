@@ -115,7 +115,9 @@ seams.
 
 - The API key hash lookup is the one read made before a project is known. The project comes
   from the row, never from the request.
-- The lockout counter is cleared by any correct key, before the scope check.
+- The lockout counter is cleared by any correct key, before the scope check. The check reads the
+  counter with the lockout (`ratelimit.Check`), so the clear sends nothing when the address has no
+  failure on record.
 - `ErrTokenInvalid` is the caller's fault and counts toward the lockout. `ErrUnavailable`,
   such as an unreachable key set, does not.
 - An admin is a member whose role, or a parent of it, grants `*`. The store counts admins

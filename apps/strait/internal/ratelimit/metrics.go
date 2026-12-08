@@ -47,8 +47,20 @@ var authMergeOutcome = map[string]metric.AddOption{
 	authMergeFailed: metric.WithAttributeSet(attribute.NewSet(attribute.String("outcome", authMergeFailed))),
 }
 
+// What a request that authenticated did about its failure counter.
+const (
+	authResetSent    = "sent"
+	authResetSkipped = "skipped"
+)
+
+var authResetOutcome = map[string]metric.AddOption{
+	authResetSent:    metric.WithAttributeSet(attribute.NewSet(attribute.String("outcome", authResetSent))),
+	authResetSkipped: metric.WithAttributeSet(attribute.NewSet(attribute.String("outcome", authResetSkipped))),
+}
+
 var (
 	metricsOnce   sync.Once
+	authResets    metric.Int64Counter
 	authFallbacks metric.Int64Counter
 	authMerges    metric.Int64Counter
 	leaseCalls    metric.Int64Counter
@@ -64,8 +76,8 @@ func initMetrics() {
 			metric.WithDescription("Lockout steps answered from process-local state because Redis could not be reached"))
 		authMerges, _ = meter.Int64Counter("strait_auth_lockout_merge_total",
 			metric.WithDescription("Merges of the process-local lockouts into Redis after an outage"))
-		authMerges, _ = meter.Int64Counter("strait_auth_lockout_merge_total",
-			metric.WithDescription("Merges of the process-local lockouts into Redis after an outage"))
+		authResets, _ = meter.Int64Counter("strait_auth_lockout_reset_total",
+			metric.WithDescription("Successful authentications that cleared a failure counter (sent) or found none to clear (skipped)"))
 		leaseSlices, _ = meter.Int64Histogram("strait_ratelimit_lease_items",
 			metric.WithDescription("Requests granted by one slice"),
 			metric.WithExplicitBucketBoundaries(1, 2, 5, 10, 25, 50, 100, 250, 500, 1000))
@@ -88,4 +100,9 @@ func recordAuthLockoutFallback(ctx context.Context, operation string) {
 func recordAuthLockoutMerge(ctx context.Context, outcome string) {
 	initMetrics()
 	authMerges.Add(ctx, 1, authMergeOutcome[outcome])
+}
+
+func recordAuthLockoutReset(ctx context.Context, outcome string) {
+	initMetrics()
+	authResets.Add(ctx, 1, authResetOutcome[outcome])
 }

@@ -96,6 +96,17 @@ func (f *authFallback) blockedFor(key string) time.Duration {
 	return 0
 }
 
+// has reports whether a failure is held for the key.
+func (f *authFallback) has(key string) bool {
+	if f.size.Load() == 0 {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.entries[key]
+	return e != nil && f.now().Before(e.windowEnds)
+}
+
 func (f *authFallback) clear(keys ...string) {
 	if f.size.Load() == 0 {
 		return

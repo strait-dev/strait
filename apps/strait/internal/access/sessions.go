@@ -135,8 +135,9 @@ type SessionAuthenticator struct {
 // RoleID when the user holds no role there; such a user may do nothing but
 // grant themselves one.
 func (a SessionAuthenticator) Authenticate(ctx context.Context, clientIP, token, projectID string) (Actor, Session, error) {
-	if blocked, retryAfter := a.Lockout.IsBlockedScoped(ctx, clientIP, ratelimit.AuthScopeSession); blocked {
-		return Actor{}, Session{}, &DeniedError{Kind: ErrLockedOut, Reason: ratelimit.BlockedError(retryAfter), RetryAfter: retryAfter}
+	check := ratelimit.Check(ctx, a.Lockout, clientIP, ratelimit.AuthScopeSession)
+	if check.Blocked {
+		return Actor{}, Session{}, &DeniedError{Kind: ErrLockedOut, Reason: ratelimit.BlockedError(check.RetryAfter), RetryAfter: check.RetryAfter}
 	}
 	session, err := a.Verifier.Verify(ctx, token)
 	if err != nil {
@@ -152,7 +153,7 @@ func (a SessionAuthenticator) Authenticate(ctx context.Context, clientIP, token,
 	if revoked {
 		return Actor{}, Session{}, deny(ErrTokenInvalid, "session has ended")
 	}
-	a.Lockout.ResetScoped(ctx, clientIP, ratelimit.AuthScopeSession)
+	ratelimit.Succeed(ctx, a.Lockout, clientIP, ratelimit.AuthScopeSession, check)
 
 	if projectID == "" {
 		projectID = session.ProjectID

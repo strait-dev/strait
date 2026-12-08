@@ -38,8 +38,9 @@ type KeyAuthenticator struct {
 // Authenticate checks the key. It returns the key row beside the actor for the
 // caller's bookkeeping.
 func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorization string) (Actor, *domain.APIKey, error) {
-	if blocked, retryAfter := a.Lockout.IsBlockedScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey); blocked {
-		return Actor{}, nil, &DeniedError{Kind: ErrLockedOut, Reason: ratelimit.BlockedError(retryAfter), RetryAfter: retryAfter}
+	check := ratelimit.Check(ctx, a.Lockout, clientIP, ratelimit.AuthScopeAPIKey)
+	if check.Blocked {
+		return Actor{}, nil, &DeniedError{Kind: ErrLockedOut, Reason: ratelimit.BlockedError(check.RetryAfter), RetryAfter: check.RetryAfter}
 	}
 	key, err := a.verify(ctx, authorization)
 	if err != nil {
@@ -48,7 +49,7 @@ func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorizat
 	}
 	// A correct key clears the counter, so a few typos before it do not leave
 	// the caller locked out.
-	a.Lockout.ResetScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey)
+	ratelimit.Succeed(ctx, a.Lockout, clientIP, ratelimit.AuthScopeAPIKey, check)
 	if len(key.Scopes) == 0 {
 		return Actor{}, nil, deny(ErrForbidden, "api key has no scopes")
 	}
