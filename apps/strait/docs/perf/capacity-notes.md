@@ -87,8 +87,10 @@ still holds 50 a second and sheds 2.5% at 100.
 
 1. Event send, a regression at the head. The send of one event to 100 waiting runs does not
    return within 30 s, where `008e50888` resumed 1,000 in 10 s. It reproduces on every run
-   (`sysbench -capacity -areas 07-event-waits`). The change in between that touches the path is
-   `6077d6b03`, the filter on an event wait.
+   (`sysbench -capacity -areas 07-event-waits`). A bisect found `868e6496a`: settling admission
+   at the end of the request made every later enqueue of the same request wait on a refill that
+   only its own commit credits. `1a2862855` fixed it: 100 waits resume in 0.36 s and 1,000 in
+   5.4 s, at 8 statements per wait.
 2. Writes per run on the trigger and run path. 24 commits and 33.6 ms of Postgres CPU per HTTP
    run against 11 and 14.5 on master is why v2 holds a quarter of master's single project load,
    and what the shed is: admission control answers 429 when the pool is busy. The tuned pool row
