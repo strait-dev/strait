@@ -15,7 +15,9 @@ import (
 // activityQuery reads every client session of the database under load.
 const activityQuery = Marker + `
 SELECT a.pid, COALESCE(a.state, ''), COALESCE(a.wait_event_type, ''), COALESCE(a.wait_event, ''),
-       left(COALESCE(a.query, ''), 400), COALESCE(pg_blocking_pids(a.pid), '{}')::int4[]
+       left(COALESCE(a.query, ''), 400), COALESCE(pg_blocking_pids(a.pid), '{}')::int4[],
+       COALESCE((SELECT string_agg(DISTINCT l.relation::regclass::text, ',')
+                 FROM pg_locks l WHERE l.pid = a.pid AND l.locktype = 'tuple'), '')
 FROM pg_stat_activity a
 WHERE a.datname = $1 AND a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()`
 
@@ -118,6 +120,9 @@ type activityRow struct {
 	waitName string
 	query    string
 	blockers []int32
+	// tupleRelation is the table of a row the session holds or waits for the
+	// lock of, which names the hot row a lock wait queues on.
+	tupleRelation string
 }
 
 func (s *sampler) read(ctx context.Context, database string) error {
@@ -128,7 +133,7 @@ func (s *sampler) read(ctx context.Context, database string) error {
 	var all []activityRow
 	for rows.Next() {
 		var r activityRow
-		if err := rows.Scan(&r.pid, &r.state, &r.waitType, &r.waitName, &r.query, &r.blockers); err != nil {
+		if err := rows.Scan(&r.pid, &r.state, &r.waitType, &r.waitName, &r.query, &r.blockers, &r.tupleRelation); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan pg_stat_activity: %w", err)
 		}
@@ -169,7 +174,11 @@ func (s *sampler) read(ctx context.Context, database string) error {
 			if b, ok := byPID[r.blockers[0]]; ok {
 				holder = b.state + ": " + Normalize(b.query)
 			}
-			s.lock[Normalize(r.query)+"  <-blocked by->  "+holder]++
+			waitKey := Normalize(r.query) + "  <-blocked by->  " + holder
+			if r.tupleRelation != "" {
+				waitKey += "  [row of " + r.tupleRelation + "]"
+			}
+			s.lock[waitKey]++
 		}
 	}
 	return nil
