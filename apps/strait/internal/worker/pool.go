@@ -68,6 +68,14 @@ func (p *Pool) Submit(ctx context.Context, fn func()) {
 	p.inner.Submit(fn)
 }
 
+// Concurrency is the most calls the pool runs at once.
+func (p *Pool) Concurrency() int {
+	if p == nil {
+		return 0
+	}
+	return p.concurrency
+}
+
 // ActiveCount returns the number of currently running workers.
 func (p *Pool) ActiveCount() int {
 	running, _ := p.observedSnapshot()

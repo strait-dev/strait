@@ -16,5 +16,9 @@ func resolveExecutorHTTPClient(cfg ExecutorConfig) *http.Client {
 		Timeout:               cfg.ExecutorHTTPTimeout,
 		IdleConnTimeout:       cfg.ExecutorIdleConnTimeout,
 		AllowPrivateEndpoints: cfg.AllowPrivateEndpoints,
+		// Every run of one job calls the same endpoint, so the pool can hold
+		// that many calls to one host at once; idle connections for all of
+		// them keep a burst from paying a handshake per call.
+		MaxIdleConnsPerHost: cfg.Pool.Concurrency(),
 	})
 }
