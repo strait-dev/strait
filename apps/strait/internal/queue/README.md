@@ -112,6 +112,11 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   waits for it, and a pool full of requests in that state serves none of them. The run is then
   visible only when the caller commits. `TestTriggerHoldsOneConnection` and
   `TestPgQue_EnqueueUsesTheTransactionOnItsContext` hold it.
+- A run created with no state is queued or scheduled by the database clock, in the insert. The
+  guess an enqueue makes from its own clock (`normalizePgQueEnqueueStatus`) only decides whether
+  to set a route up first; the ready event is sent for the runs the insert left `queued`
+  (`run.Status` after it), so a process whose clock is off neither announces a scheduled run nor
+  leaves a due one unannounced. `TestPgQueEnqueueFollowsTheDatabaseClock` holds it.
 - An event whose run left the generation it names is stale and is dropped with the batch.
 - The first run of a route sets the route up on a pool connection of its own, once per process.
   Inside a transaction, set it up before the transaction begins (`PrepareRouteForJob`):

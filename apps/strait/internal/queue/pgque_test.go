@@ -3126,7 +3126,9 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "INSERT INTO runs")
 				insertedStatus = args[5].(domain.RunStateName)
+				require.Equal(t, true, args[38], "the statement decides the state by the database clock")
 				return &mockRow{scanFn: func(dest ...any) error {
+					assignInsertedState(dest, args)
 					return assignTimeDest(dest[0], time.Now())
 				}}
 			},
@@ -3148,7 +3150,7 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, domain.RunStateScheduled, run.Status)
-		require.Equal(t, domain.RunStateScheduled, insertedStatus)
+		require.Equal(t, domain.RunStateQueued, insertedStatus, "the run goes in asking to follow its schedule")
 		require.Zero(t, execCalls)
 	})
 }
@@ -3262,10 +3264,11 @@ func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
 				}
 				return pgconn.CommandTag{}, nil
 			},
-			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "INSERT INTO runs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					inserted = true
+					assignInsertedState(dest, args)
 					return assignTimeDest(dest[0], time.Now())
 				}}
 			},
@@ -4042,6 +4045,32 @@ func assignTimePtrDest(dest any, value *time.Time) error {
 	}
 	*ptr = value
 	return nil
+}
+
+// assignInsertedState stands in for the database in a run insert: it gives the run the state the
+// statement would, from the arguments it was sent. A run that follows its schedule is scheduled
+// while its scheduled time is ahead of the clock and queued when it is not; any other run keeps
+// the state it named.
+func assignInsertedState(dest, args []any) {
+	const stateDest, statusArg, scheduledAtArg, followsScheduleArg = 7, 5, 30, 38
+	if len(dest) <= stateDest || len(args) <= followsScheduleArg {
+		return
+	}
+	state, ok := dest[stateDest].(*domain.RunStateName)
+	if !ok {
+		return
+	}
+	named, _ := args[statusArg].(domain.RunStateName)
+	follows, _ := args[followsScheduleArg].(bool)
+	scheduledAt, _ := args[scheduledAtArg].(*time.Time)
+	switch {
+	case !follows:
+		*state = named
+	case scheduledAt != nil && scheduledAt.After(time.Now()):
+		*state = domain.RunStateScheduled
+	default:
+		*state = domain.RunStateQueued
+	}
 }
 
 func assignTimeDest(dest any, value time.Time) error {

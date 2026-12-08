@@ -11,6 +11,20 @@ import (
 // process whose clock is off.
 var processNow = time.Now
 
+// ProcessNow reads the clock of this process. A caller that has to guess,
+// before a statement runs, how the database will judge a time reads it here, so
+// a test that moves the clock of the process moves the guess too.
+func ProcessNow() time.Time { return processNow() }
+
+// UseProcessClockForTest makes the store read the clock of this process from
+// now for the rest of the test, as a process whose clock is off does. Tests
+// that use it must not run in parallel.
+func UseProcessClockForTest(t interface{ Cleanup(func()) }, now func() time.Time) {
+	was := processNow
+	processNow = now
+	t.Cleanup(func() { processNow = was })
+}
+
 // The database clock decides when a run is due or expired (DUR-Q1): the
 // statements that write a due time add a delay to now(), so two processes with
 // clocks that disagree still agree on it. A caller that computes a due time as

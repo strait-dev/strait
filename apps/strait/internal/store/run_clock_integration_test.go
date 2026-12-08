@@ -132,3 +132,62 @@ func TestRunDueTimesFollowTheDatabaseClock(t *testing.T) {
 		assert.False(t, retry)
 	})
 }
+
+// TestRunStateFollowsTheDatabaseClock pins DUR-095 for the state a run is
+// created in: a run is scheduled when its scheduled time is ahead of the
+// database clock, and queued when it is not, whatever the clock of the process
+// that makes the run says.
+func TestRunStateFollowsTheDatabaseClock(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	const skew = time.Hour
+
+	for name, tc := range map[string]struct {
+		processSkew time.Duration
+		status      domain.RunStateName
+		scheduled   *time.Duration
+		want        domain.RunStateName
+		queuedAt    bool
+	}{
+		"DUR-095 a due run is queued when the process clock is an hour behind": {
+			processSkew: -skew, scheduled: new(-2 * time.Second), want: domain.RunStateQueued, queuedAt: true,
+		},
+		"DUR-095 a run scheduled ahead is scheduled when the process clock is an hour ahead": {
+			processSkew: skew, scheduled: new(30 * time.Minute), want: domain.RunStateScheduled,
+		},
+		"DUR-095 a run asked to be queued follows the schedule, not the process clock": {
+			processSkew: skew, status: domain.RunStateQueued, scheduled: new(30 * time.Minute), want: domain.RunStateScheduled,
+		},
+		"DUR-095 a run with no scheduled time is queued when the process clock is behind": {
+			processSkew: -skew, want: domain.RunStateQueued, queuedAt: true,
+		},
+		"DUR-095 a run with no scheduled time is queued when the process clock is ahead": {
+			processSkew: skew, want: domain.RunStateQueued, queuedAt: true,
+		},
+		"DUR-095 a state the caller names is kept": {
+			processSkew: skew, status: domain.RunStateScheduled, scheduled: new(-time.Minute), want: domain.RunStateScheduled,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mustClean(t, ctx)
+			skewed := tc.processSkew
+			store.UseProcessClockForTest(t, func() time.Time { return time.Now().Add(skewed).Round(0) })
+			job := mustCreateJob(t, ctx, q, testutil.ID("project-clock-state"))
+			run := baseRun(job, newID())
+			run.Status = tc.status
+			if tc.scheduled != nil {
+				run.ScheduledAt = new(time.Now().Add(*tc.scheduled))
+			}
+
+			require.NoError(t, q.CreateRun(ctx, run))
+
+			var state domain.RunStateName
+			var queued bool
+			require.NoError(t, testDB.Pool.QueryRow(ctx,
+				`SELECT state, queued_at IS NOT NULL FROM runs WHERE id = $1`, run.ID).Scan(&state, &queued))
+			assert.Equal(t, tc.want, state, "stored state")
+			assert.Equal(t, tc.want, run.Status, "state the caller reads")
+			assert.Equal(t, tc.queuedAt, queued, "queued_at set")
+		})
+	}
+}
