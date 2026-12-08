@@ -35,6 +35,10 @@ type GuardState struct {
 	HealthAllowed  bool
 }
 
+// maxGuardCacheEntries bounds how many endpoints the cache holds. Endpoints are chosen by tenants,
+// so the count cannot be left to grow with them.
+const maxGuardCacheEntries = 10_000
+
 // GuardCache keeps "this endpoint may be called" for a short time. It never
 // keeps a refusal, so a recovered endpoint is not held back by the cache. A nil
 // cache caches nothing.
@@ -42,6 +46,9 @@ type GuardCache struct {
 	ttl     time.Duration
 	mu      sync.Mutex
 	entries map[string]guardEntry
+	// swept is when expired entries were last dropped, so a cache full of live entries does not
+	// scan itself on every write.
+	swept time.Time
 }
 
 type guardEntry struct {
@@ -82,7 +89,27 @@ func (c *GuardCache) SetAllowed(endpointKey string, now time.Time, state GuardSt
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, held := c.entries[endpointKey]; !held && len(c.entries) >= maxGuardCacheEntries {
+		c.dropExpiredLocked(now)
+		if len(c.entries) >= maxGuardCacheEntries {
+			// Every entry is live: a refused entry only costs this endpoint a read of its state.
+			return
+		}
+	}
 	c.entries[endpointKey] = guardEntry{expiresAt: now.Add(c.ttl), state: cloneGuardState(state)}
+}
+
+// dropExpiredLocked removes the entries that have expired, at most once per ttl.
+func (c *GuardCache) dropExpiredLocked(now time.Time) {
+	if now.Sub(c.swept) < c.ttl {
+		return
+	}
+	c.swept = now
+	for key, entry := range c.entries {
+		if !now.Before(entry.expiresAt) {
+			delete(c.entries, key)
+		}
+	}
 }
 
 // Invalidate drops what is cached for the endpoint.
