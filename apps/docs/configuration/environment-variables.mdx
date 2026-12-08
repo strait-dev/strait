@@ -431,12 +431,14 @@ Each path of a Strait process has a connection pool of its own, so a path that h
 | Pool | Share in `all` mode | Share in `api` mode | Share in `worker` mode |
 |---|---|---|---|
 | Leader lock sessions | `DB_MAX_CONNS / 8`, between 4 and 8 | none | `DB_MAX_CONNS / 8`, between 4 and 8 |
-| API | 40% of the rest | 40% | uses the background pool |
-| Dispatch | 30% of the rest | 30% | 60% of the rest |
-| Background | 20% of the rest | 20% | 40% of the rest |
+| API | 50% of the rest | 70% | uses the background pool |
+| Dispatch | 25% of the rest | 10% | 60% of the rest |
+| Background | 15% of the rest | 10% | 40% of the rest |
 | Analytics | 10% of the rest | 10% | uses the background pool |
 
-With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 18 API, 14 dispatch, 8 background, and 4 analytics connections.
+With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 23 API, 11 dispatch, 6 background, and 4 analytics connections.
+
+A trigger holds an API connection from its first statement to its commit, so the API pool sets how many run at once. For a node that runs every path under API load, `DB_MAX_CONNS=70` gives 32 API connections; an `api` node needs about half that for the same API pool. See [database admission](/operations/database-saturation) for what happens when the pool is full.
 
 - A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
 - Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.

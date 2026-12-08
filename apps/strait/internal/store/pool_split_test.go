@@ -34,7 +34,7 @@ func TestPlanPools(t *testing.T) {
 		t.Parallel()
 		plan := store.PlanPools(splitConfig("all", 50))
 		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 18, store.PoolDispatch: 14, store.PoolBackground: 8,
+			store.PoolAPI: 23, store.PoolDispatch: 11, store.PoolBackground: 6,
 			store.PoolAnalytics: 4, store.PoolLocks: 6,
 		}, poolSizes(plan))
 		assert.Equal(t, store.PoolAPI, plan.API)
@@ -48,9 +48,29 @@ func TestPlanPools(t *testing.T) {
 		t.Parallel()
 		plan := store.PlanPools(splitConfig("api", 50))
 		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 20, store.PoolDispatch: 15, store.PoolBackground: 10, store.PoolAnalytics: 5,
+			store.PoolAPI: 35, store.PoolDispatch: 5, store.PoolBackground: 5, store.PoolAnalytics: 5,
 		}, poolSizes(plan))
 		assert.Empty(t, plan.Locks)
+	})
+
+	t.Run("DB-095 an api node gives most of its connections to requests", func(t *testing.T) {
+		t.Parallel()
+		for _, total := range []int32{config.DBMinConnsForPoolSplit, 30, 50, 100} {
+			sizes := poolSizes(store.PlanPools(splitConfig("api", total)))
+			assert.GreaterOrEqual(t, sizes[store.PoolAPI]*100, total*70, "api pool of %d", total)
+			for _, class := range []store.PoolClass{store.PoolDispatch, store.PoolBackground, store.PoolAnalytics} {
+				assert.Positive(t, sizes[class], "%s of %d", class, total)
+			}
+		}
+	})
+
+	t.Run("DB-095 a mixed node with 70 connections gives the API pool about half of them", func(t *testing.T) {
+		t.Parallel()
+		sizes := poolSizes(store.PlanPools(splitConfig("all", 70)))
+		assert.Equal(t, map[store.PoolClass]int32{
+			store.PoolAPI: 32, store.PoolDispatch: 15, store.PoolBackground: 9,
+			store.PoolAnalytics: 6, store.PoolLocks: 8,
+		}, sizes)
 	})
 
 	t.Run("DB-092 a worker node gives the API shares to the paths it runs", func(t *testing.T) {
