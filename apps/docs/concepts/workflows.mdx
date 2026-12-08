@@ -148,6 +148,25 @@ curl -X POST https://api.strait.dev/v1/events/kyc:user_abc123/send \
 
 See [Workflow Approvals](/guides/workflow-approvals) and [Event Triggers](/concepts/event-triggers).
 
+## Workflow Run Statuses
+
+A workflow run has one of these statuses. The `status` field on the run and the `status` filter on the list endpoint use these values.
+
+| Status | Meaning |
+|---|---|
+| `pending` | The run exists and has not started. |
+| `running` | Steps are executing. |
+| `paused` | The run is paused. It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
+| `completed` | Every step finished. |
+| `failed` | The run ended because a step failed. |
+| `timed_out` | The run did not finish in time. |
+| `canceled` | The run was canceled. |
+| `compensating` | A `failed` or `timed_out` run is running its compensation steps. |
+| `compensated` | The compensation steps finished. |
+| `compensation_failed` | A compensation step failed. |
+
+`completed`, `failed`, `timed_out`, `canceled`, `compensated`, and `compensation_failed` are final. A `failed` or `timed_out` run can still move on to `compensating`.
+
 ## Versioning
 
 Workflows are versioned. A workflow run keeps using the version it started with, even if you edit the workflow while that run is active.
