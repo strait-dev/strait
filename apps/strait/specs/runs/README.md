@@ -17,7 +17,7 @@ Model last confirmed against the code at `89b4f1ee7` (audit of 2026-12-08; the e
 Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the code:
 
 1. Only the 22 moves of `runMoves` happen, and a final state is never left. The table is not
-   written in this model: `RunMovesLegal` takes it from [`common/RunFSM.tla`](common/README.md), which
+   written in this model: `RunMovesLegal` takes it from [`common/RunFSM.tla`](../common/README.md), which
    `TestSpecsRunFSMMatchesDomain` compares with `internal/domain/run_state.go`.
 2. A run whose executor dies is eventually requeued or ended.
 3. Concurrent complete, fail, cancel, expiry and reaper writes on one run produce one final write.
