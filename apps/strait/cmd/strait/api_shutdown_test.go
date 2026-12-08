@@ -41,7 +41,7 @@ func TestDUR301_APIShutdownDrainsRequestsBeforeClosingTheHandler(t *testing.T) {
 
 		err := shutdownAPIServer(rec, rec, time.Second)
 
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, []string{"end_streams", "http_shutdown", "close"}, rec.calls)
 	})
 }
