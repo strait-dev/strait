@@ -1038,6 +1038,27 @@ func TestRelayPollInterval(t *testing.T) {
 	})
 }
 
+func TestRelayPassSpacingDefaults(t *testing.T) {
+	t.Parallel()
+	dial := func(context.Context) (Listener, error) { return nil, errors.New("unused") }
+
+	for name, tc := range map[string]struct {
+		set  time.Duration
+		want time.Duration
+	}{
+		"EVT-016 unset spaces the passes of a busy relay by 20 ms": {set: 0, want: 20 * time.Millisecond},
+		"EVT-016 a value is kept":                                  {set: 5 * time.Millisecond, want: 5 * time.Millisecond},
+		"EVT-016 a negative value turns the spacing off":           {set: -time.Second, want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			relay, err := NewRelay(Config{Store: newRelayMemory(), Dial: dial, PassSpacing: tc.set})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, relay.cfg.PassSpacing)
+		})
+	}
+}
+
 func TestRelayOrder(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-order-project")
