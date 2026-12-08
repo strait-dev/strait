@@ -25,7 +25,7 @@ func newCronMetrics() cronRuntimeMetrics {
 		metric.WithUnit("1"),
 	)
 	batchSize, _ := meter.Int64Histogram(
-		"strait_cron_batch_schedules",
+		"strait_cron_batch_items",
 		metric.WithDescription("Due schedules taken in one batch"),
 		metric.WithUnit("1"),
 		metric.WithExplicitBucketBoundaries(1, 5, 10, 25, 50, 100, 200),
