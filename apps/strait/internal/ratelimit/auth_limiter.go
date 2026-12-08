@@ -56,8 +56,8 @@ type AuthLimiter struct {
 }
 
 // NewAuthLimiter creates an AuthLimiter. If client is nil or enabled is false,
-// all operations are no-ops: the lockout is a configuration choice then, not a
-// fault.
+// all operations are no-ops. Configuration validation requires Redis, so a nil
+// client is a test or tool wiring, not a deployment.
 func NewAuthLimiter(client *redis.Client, enabled bool) *AuthLimiter {
 	return &AuthLimiter{
 		client:     client,
