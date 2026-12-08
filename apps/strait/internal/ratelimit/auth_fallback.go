@@ -1,0 +1,113 @@
+package ratelimit
+
+import (
+	"sync"
+	"time"
+)
+
+// maxAuthFallbackEntries bounds the process-local lockout state. Source
+// addresses are attacker-chosen, so the map cannot grow with them.
+const maxAuthFallbackEntries = 10_000
+
+// authFallback is the lockout state a replica keeps for itself while Redis
+// cannot be reached. Without it a Redis fault would switch the lockout off, and
+// a credential-guessing client could time its attempts to the fault. The
+// thresholds are the Redis ones, but each replica counts only what it sees, so
+// the effective limit during an outage is per replica. State is not shared back
+// to Redis on recovery: a lockout set here ends at its own expiry.
+type authFallback struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	entries map[string]*authFallbackEntry
+}
+
+type authFallbackEntry struct {
+	failures     int
+	windowEnds   time.Time
+	blockedUntil time.Time
+}
+
+func newAuthFallback() *authFallback {
+	return &authFallback{now: time.Now, entries: make(map[string]*authFallbackEntry)}
+}
+
+// record counts one failure and returns the count inside the current window.
+func (f *authFallback) record(key string, window time.Duration) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.now()
+	e := f.entries[key]
+	if e == nil || !now.Before(e.windowEnds) {
+		f.makeRoomLocked(now)
+		blockedUntil := time.Time{}
+		if e != nil {
+			blockedUntil = e.blockedUntil
+		}
+		e = &authFallbackEntry{windowEnds: now.Add(window), blockedUntil: blockedUntil}
+		f.entries[key] = e
+	}
+	e.failures++
+	return e.failures
+}
+
+// block records a lockout; a longer one already in place is kept.
+func (f *authFallback) block(key string, d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.entries[key]
+	if e == nil {
+		return
+	}
+	if until := f.now().Add(d); until.After(e.blockedUntil) {
+		e.blockedUntil = until
+	}
+}
+
+// blockedFor returns the remaining lockout, or zero.
+func (f *authFallback) blockedFor(key string) time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.entries[key]
+	if e == nil {
+		return 0
+	}
+	if left := e.blockedUntil.Sub(f.now()); left > 0 {
+		return left
+	}
+	return 0
+}
+
+func (f *authFallback) clear(keys ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, k := range keys {
+		delete(f.entries, k)
+	}
+}
+
+// makeRoomLocked drops expired entries, then, if the map is still full, the
+// entry that is not blocked and ends soonest. A blocked entry is never evicted
+// for a counting one, so filling the map with new addresses cannot lift a
+// lockout.
+func (f *authFallback) makeRoomLocked(now time.Time) {
+	if len(f.entries) < maxAuthFallbackEntries {
+		return
+	}
+	var victim string
+	var victimEnds time.Time
+	for k, e := range f.entries {
+		if !now.Before(e.windowEnds) && !now.Before(e.blockedUntil) {
+			delete(f.entries, k)
+			continue
+		}
+		if now.Before(e.blockedUntil) {
+			continue
+		}
+		if victim == "" || e.windowEnds.Before(victimEnds) {
+			victim, victimEnds = k, e.windowEnds
+		}
+	}
+	if len(f.entries) >= maxAuthFallbackEntries && victim != "" {
+		delete(f.entries, victim)
+	}
+}

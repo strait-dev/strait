@@ -13,8 +13,11 @@ gRPC worker plane.
     It returns an error when Redis does not answer, and the caller must refuse the request.
   - `Allow` admits the request when Redis does not answer.
 - `RedisConcurrencyLimiter`: numbered slots with a TTL. Admits when Redis does not answer.
-- `AuthLimiter`: failed-authentication counts and lockouts per address and scope. Reports not
-  blocked when Redis does not answer.
+- `AuthLimiter`: failed-authentication counts and lockouts per address and scope. When Redis does
+  not answer it counts and locks out in this process with the same thresholds (bounded, and a lockout
+  is never evicted for a new address), so an outage does not switch the lockout off. The limit is
+  then per replica, and a local lockout is not copied to Redis on recovery. Each such step adds to
+  `strait_auth_lockout_fallback_total`.
 
 A disabled limiter, or one with no client, admits everything.
 

@@ -25,10 +25,22 @@ var leaseOutcome = map[string]metric.AddOption{
 	leaseFailed:    metric.WithAttributeSet(attribute.NewSet(attribute.String("outcome", leaseFailed))),
 }
 
+// Which lockout step ran on the process-local fallback.
+const (
+	authFallbackRecord = "record"
+	authFallbackCheck  = "check"
+)
+
+var authFallbackOp = map[string]metric.AddOption{
+	authFallbackRecord: metric.WithAttributeSet(attribute.NewSet(attribute.String("operation", authFallbackRecord))),
+	authFallbackCheck:  metric.WithAttributeSet(attribute.NewSet(attribute.String("operation", authFallbackCheck))),
+}
+
 var (
-	metricsOnce sync.Once
-	leaseCalls  metric.Int64Counter
-	leaseSlices metric.Int64Histogram
+	metricsOnce   sync.Once
+	authFallbacks metric.Int64Counter
+	leaseCalls    metric.Int64Counter
+	leaseSlices   metric.Int64Histogram
 )
 
 func initMetrics() {
@@ -36,6 +48,8 @@ func initMetrics() {
 		meter := otel.Meter("strait/ratelimit")
 		leaseCalls, _ = meter.Int64Counter("strait_ratelimit_leases_total",
 			metric.WithDescription("Calls to Redis for a slice of a rate limit window, or to confirm one"))
+		authFallbacks, _ = meter.Int64Counter("strait_auth_lockout_fallback_total",
+			metric.WithDescription("Lockout steps answered from process-local state because Redis could not be reached"))
 		leaseSlices, _ = meter.Int64Histogram("strait_ratelimit_lease_items",
 			metric.WithDescription("Requests granted by one slice"),
 			metric.WithExplicitBucketBoundaries(1, 2, 5, 10, 25, 50, 100, 250, 500, 1000))
@@ -48,4 +62,9 @@ func recordLease(ctx context.Context, outcome string, granted int) {
 	if granted > 0 {
 		leaseSlices.Record(ctx, int64(granted))
 	}
+}
+
+func recordAuthLockoutFallback(ctx context.Context, operation string) {
+	initMetrics()
+	authFallbacks.Add(ctx, 1, authFallbackOp[operation])
 }

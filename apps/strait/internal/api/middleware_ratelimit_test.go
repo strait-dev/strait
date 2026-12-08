@@ -394,3 +394,33 @@ func TestProjectRateLimit_InternalSecretAuth_Bypasses(t *testing.T) {
 		rr.
 			Code)
 }
+
+// FAILOPEN-LOCKOUT-9: a Redis outage must not give a client free guesses at the
+// internal secret.
+func TestInternalSecretLockout_HoldsWhileRedisIsDown(t *testing.T) {
+	t.Parallel()
+	const secret = "internal-secret-for-test"
+	client, proxy := faultyRedis(t)
+	s := &Server{
+		config:      &config.Config{InternalSecret: secret},
+		authLimiter: ratelimit.NewAuthLimiter(client, true),
+	}
+	handler := s.internalSecretAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(presented string) int {
+		req := httptest.NewRequest(http.MethodGet, "/internal/x", http.NoBody)
+		req.RemoteAddr = "198.51.100.4:4444"
+		req.Header.Set("X-Internal-Secret", presented)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	proxy.Refuse()
+
+	for range 10 {
+		require.Equal(t, http.StatusUnauthorized, call("wrong"))
+	}
+	require.Equal(t, http.StatusTooManyRequests, call(secret),
+		"the address is locked out after ten bad guesses even with Redis down")
+}

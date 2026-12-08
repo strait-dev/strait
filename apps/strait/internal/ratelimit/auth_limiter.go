@@ -45,19 +45,25 @@ var DefaultAuthThresholds = defaultAuthThresholds()
 
 // AuthLimiter tracks failed authentication attempts per IP in Redis
 // and enforces progressive lockout.
+//
+// When Redis cannot be reached the limiter keeps counting in process (see
+// authFallback), so a Redis fault does not switch the lockout off.
 type AuthLimiter struct {
 	client     *redis.Client
 	enabled    bool
 	thresholds []AuthLimiterThreshold
+	fallback   *authFallback
 }
 
 // NewAuthLimiter creates an AuthLimiter. If client is nil or enabled is false,
-// all operations are no-ops (fail open).
+// all operations are no-ops: the lockout is a configuration choice then, not a
+// fault.
 func NewAuthLimiter(client *redis.Client, enabled bool) *AuthLimiter {
 	return &AuthLimiter{
 		client:     client,
 		enabled:    enabled,
 		thresholds: DefaultAuthThresholds,
+		fallback:   newAuthFallback(),
 	}
 }
 
@@ -79,16 +85,33 @@ func (a *AuthLimiter) RecordFailureScoped(ctx context.Context, ip, scope string)
 	ctx = redisadapter.With(ctx, redisadapter.AuthLockout)
 	failKey := authFailKey(scope, ip)
 	var incr *redis.IntCmd
-	_, _ = a.client.TxPipelined(ctx, func(p redis.Pipeliner) error {
+	_, txErr := a.client.TxPipelined(ctx, func(p redis.Pipeliner) error {
 		incr = p.Incr(ctx, failKey)
 		p.PExpire(ctx, failKey, authFailWindow())
 		return nil
 	})
-	if incr == nil || incr.Err() != nil {
+	if txErr != nil || incr == nil || incr.Err() != nil {
+		a.recordLocal(ctx, scope, ip)
 		return
 	}
 	if threshold, ok := a.thresholdForCount(int(incr.Val())); ok {
-		_ = a.client.Set(ctx, authBlockKey(scope, ip), "1", threshold.Lockout).Err()
+		if err := a.client.Set(ctx, authBlockKey(scope, ip), "1", threshold.Lockout).Err(); err != nil {
+			// The count reached the threshold but the lockout was not stored:
+			// hold it here so the address is not let through.
+			recordAuthLockoutFallback(ctx, authFallbackRecord)
+			a.fallback.record(authFailKey(scope, ip), authFailWindow())
+			a.fallback.block(authFailKey(scope, ip), threshold.Lockout)
+		}
+	}
+}
+
+// recordLocal counts a failure in process because Redis could not take it.
+func (a *AuthLimiter) recordLocal(ctx context.Context, scope, ip string) {
+	recordAuthLockoutFallback(ctx, authFallbackRecord)
+	key := authFailKey(scope, ip)
+	count := a.fallback.record(key, authFailWindow())
+	if threshold, ok := a.thresholdForCount(count); ok {
+		a.fallback.block(key, threshold.Lockout)
 	}
 }
 
@@ -104,7 +127,13 @@ func (a *AuthLimiter) IsBlockedScoped(ctx context.Context, ip, scope string) (bo
 	}
 	ttl, err := a.client.PTTL(redisadapter.With(ctx, redisadapter.AuthLockout), authBlockKey(scope, ip)).Result()
 	if err != nil {
-		return false, 0 // fail open: key missing or Redis error
+		// A missing key is not an error (PTTL answers -2), so this is a Redis
+		// fault: answer from what this replica has seen instead of allowing.
+		recordAuthLockoutFallback(ctx, authFallbackCheck)
+		if left := a.fallback.blockedFor(authFailKey(scope, ip)); left > 0 {
+			return true, left
+		}
+		return false, 0
 	}
 	if ttl > 0 {
 		return true, ttl
@@ -122,6 +151,7 @@ func (a *AuthLimiter) ResetScoped(ctx context.Context, ip, scope string) {
 	if !a.isActive() {
 		return
 	}
+	a.fallback.clear(authFailKey(scope, ip))
 	a.client.Del(redisadapter.With(ctx, redisadapter.AuthLockout), authFailKey(scope, ip), authBlockKey(scope, ip))
 }
 
