@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,9 @@ type authFallback struct {
 	mu      sync.Mutex
 	now     func() time.Time
 	entries map[string]*authFallbackEntry
+	// size mirrors len(entries) so the common case, an empty table, is read
+	// without the lock on every authenticated request.
+	size atomic.Int64
 }
 
 type authFallbackEntry struct {
@@ -45,6 +49,7 @@ func (f *authFallback) record(key string, window time.Duration) int {
 		}
 		e = &authFallbackEntry{windowEnds: now.Add(window), blockedUntil: blockedUntil}
 		f.entries[key] = e
+		f.size.Store(int64(len(f.entries)))
 	}
 	e.failures++
 	return e.failures
@@ -65,6 +70,9 @@ func (f *authFallback) block(key string, d time.Duration) {
 
 // blockedFor returns the remaining lockout, or zero.
 func (f *authFallback) blockedFor(key string) time.Duration {
+	if f.size.Load() == 0 {
+		return 0
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e := f.entries[key]
@@ -78,11 +86,15 @@ func (f *authFallback) blockedFor(key string) time.Duration {
 }
 
 func (f *authFallback) clear(keys ...string) {
+	if f.size.Load() == 0 {
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, k := range keys {
 		delete(f.entries, k)
 	}
+	f.size.Store(int64(len(f.entries)))
 }
 
 // makeRoomLocked drops expired entries, then, if the map is still full, the
@@ -110,4 +122,5 @@ func (f *authFallback) makeRoomLocked(now time.Time) {
 	if len(f.entries) >= maxAuthFallbackEntries && victim != "" {
 		delete(f.entries, victim)
 	}
+	f.size.Store(int64(len(f.entries)))
 }
