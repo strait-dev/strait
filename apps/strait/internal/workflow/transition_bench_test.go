@@ -257,6 +257,69 @@ func BenchmarkStepDiamond(b *testing.B) {
 	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N*len(refs)), "ms/step")
 }
 
+// BenchmarkStepFanIn ends the 50 children of a root all at once from 16 callers, as
+// workers do, and then the join they all feed. The children of a run end behind one
+// another on the lock of their run; grouped records the ends that queued together.
+func BenchmarkStepFanIn(b *testing.B) {
+	const width, callers = 50, 16
+	for _, grouped := range []bool{false, true} {
+		name := "alone"
+		if grouped {
+			name = "grouped"
+		}
+		b.Run(name, func(b *testing.B) {
+			h := newStepBench(b)
+			if grouped {
+				h.callback.WithHandoffGroups()
+			}
+			children := make([]string, width)
+			refs := []string{"root"}
+			deps := map[string][]string{}
+			for i := range children {
+				children[i] = fmt.Sprintf("c%03d", i)
+				deps[children[i]] = []string{"root"}
+			}
+			refs = append(refs, children...)
+			refs = append(refs, "join")
+			deps["join"] = children
+			workflowID := h.define(b, refs, deps)
+
+			var spent time.Duration
+			var total tally
+			for b.Loop() {
+				runID := h.trigger(b, workflowID)
+				h.finish(b, h.endJobRun(b, runID, "root"))
+				ended := make([]*domain.JobRun, width)
+				for i, ref := range children {
+					ended[i] = h.endJobRun(b, runID, ref)
+				}
+				h.counter.Reset()
+				start := time.Now()
+				var wg conc.WaitGroup
+				jobs := make(chan *domain.JobRun, width)
+				for range callers {
+					wg.Go(func() {
+						for run := range jobs {
+							h.finish(b, run)
+						}
+					})
+				}
+				for _, run := range ended {
+					jobs <- run
+				}
+				close(jobs)
+				wg.Wait()
+				spent += time.Since(start)
+				h.take(&total)
+				h.finish(b, h.endJobRun(b, runID, "join"))
+				h.requireCompleted(b, runID)
+			}
+			total.report(b, b.N*width, "child")
+			b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N*width), "ms/child")
+		})
+	}
+}
+
 // BenchmarkStepLatency is the time from a step's end to its child's job run
 // being there.
 func BenchmarkStepLatency(b *testing.B) {

@@ -160,6 +160,71 @@ func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.W
 	return run, step, nil
 }
 
+// LockWorkflowStepsByJobRunIDs is LockWorkflowStepByJobRunID for many job runs:
+// it locks, in id order, the runs of the steps those job runs execute, and then
+// reads the steps, in one round trip. A job run that executes no step is left
+// out of the result.
+func (q *Queries) LockWorkflowStepsByJobRunIDs(ctx context.Context, jobRunIDs []string) ([]domain.WorkflowRun, []domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowStepsByJobRunIDs")
+	defer span.End()
+
+	lockRuns := `SELECT ` + lockedWorkflowRunColumns + `
+		FROM workflow_runs
+		WHERE id IN (SELECT workflow_run_id FROM workflow_step_runs WHERE job_run_id = ANY($1::uuid[]))
+		ORDER BY id
+		FOR NO KEY UPDATE`
+	readSteps := `
+		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
+		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		FROM workflow_step_runs
+		WHERE job_run_id = ANY($1::uuid[])`
+
+	var runRows, stepRows func() (pgx.Rows, error)
+	if sender, ok := q.db.(interface {
+		SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+	}); ok {
+		batch := &pgx.Batch{}
+		batch.Queue(lockRuns, jobRunIDs)
+		batch.Queue(readSteps, jobRunIDs)
+		results := sender.SendBatch(ctx, batch)
+		defer func() { _ = results.Close() }()
+		runRows, stepRows = results.Query, results.Query
+	} else {
+		runRows = func() (pgx.Rows, error) { return q.db.Query(ctx, lockRuns, jobRunIDs) }
+		stepRows = func() (pgx.Rows, error) { return q.db.Query(ctx, readSteps, jobRunIDs) }
+	}
+
+	rows, err := runRows()
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock workflow runs of steps: %w", err)
+	}
+	runs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WorkflowRun, error) {
+		run, err := scanWorkflowRun(row)
+		if err != nil {
+			return domain.WorkflowRun{}, err
+		}
+		return *run, nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock workflow runs of steps: %w", err)
+	}
+	rows, err = stepRows()
+	if err != nil {
+		return nil, nil, fmt.Errorf("get locked step runs: %w", err)
+	}
+	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WorkflowStepRun, error) {
+		step, err := scanWorkflowStepRun(row)
+		if err != nil {
+			return domain.WorkflowStepRun{}, err
+		}
+		return *step, nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("get locked step runs: %w", err)
+	}
+	return runs, steps, nil
+}
+
 // StepResolution is one step to record as finished and count toward its
 // dependents.
 type StepResolution struct {

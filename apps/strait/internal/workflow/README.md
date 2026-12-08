@@ -70,10 +70,19 @@ A step transition is one transaction (`transition.go`, `advance.go`):
    are ready (`store.ResolveStepRuns`).
 3. Apply the step's `on_failure` policy.
 4. Start the ready steps the run's limits and conditions allow. Plain job steps are enqueued
-   together.
+   together. A single step starts in the statement that creates its job run
+   (`store.StepStartWrite`), so a chain costs one statement less per step.
 5. Close the pipeline run when no step is open.
 6. Commit, then run what must not happen for a transaction that rolled back: metrics,
    notifications, audit entries, step decisions, hooks, and releasing waiting job runs.
+
+Step ends that arrive together are recorded together (`handoff_group.go`). Every end takes the lock
+of its run, so the ends of one run queue; the caller that finds none recording leads: it records
+every end waiting in one transaction (one lock, one `ResolveStepRuns`, one batch of starts, one
+commit) and hands the next group to the first caller that waits. A group that fails is not
+failed for its members: each records its end alone, as it would without a group, and gets its own
+error. Callers wait for their group and do not honor their own cancellation while they do.
+`WithHandoffGroups` turns it on, and it needs a store with `LockWorkflowStepsByJobRunIDs`.
 
 Timers (`timers.go`): one process holds the leader lock. It takes the due rows in batches, and the
 same transaction deletes them, applies their effects and advances the pipeline runs they settle.

@@ -29,6 +29,7 @@ type StepCallback struct {
 	effects       *effects
 	unbound       *StepCallback
 	jobDependents *jobDependents
+	handoffs      *handoffGroup
 }
 
 // WaitFilter reports whether a payload satisfies the filter expression of an
@@ -302,9 +303,7 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 		return nil
 	}
 
-	if err := s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
-		return s.finishJobStep(ctx, run)
-	}); err != nil {
+	if err := s.finishRun(ctx, run); err != nil {
 		s.logger.Error("failed to advance workflow for job run", "job_run_id", run.ID, "error", err)
 		s.scheduleStepRetry(ctx, []string{run.WorkflowStepRunID}, err)
 		return fmt.Errorf("advance workflow for job run %s: %w", run.ID, err)
@@ -340,7 +339,13 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 	if err != nil {
 		return fmt.Errorf("load workflow context: %w", err)
 	}
+	return s.finishSteps(ctx, []finishedStep{s.jobStepEnd(wc, run, stepRun)})
+}
 
+// jobStepEnd is the end of the step stepRun that the job run run executed. It
+// applies the output transform of the step and moves stepRun to its final state
+// in memory.
+func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain.WorkflowStepRun) finishedStep {
 	stepStatus, fields := mapRunStatusToStepStatus(run)
 
 	// Apply output transformation for completed steps before persisting.
@@ -370,7 +375,7 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 	}
 
 	root, finished := s.outside(), *stepRun
-	return s.finishSteps(ctx, []finishedStep{{
+	return finishedStep{
 		wc: wc, step: finished, from: from,
 		counted: func(ctx context.Context) {
 			// Auto-emit event if step has event_emit_key configured.
@@ -378,7 +383,7 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 				root.tryEmitEvent(ctx, &finished, wc)
 			}
 		},
-	}})
+	}
 }
 
 func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *domain.JobRun) (bool, error) {
