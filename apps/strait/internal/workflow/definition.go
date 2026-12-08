@@ -62,7 +62,11 @@ func newSnapshotCache() *snapshotCache {
 // snapshotDefinition reads and parses a snapshot once: it never changes.
 func (s *StepCallback) snapshotDefinition(ctx context.Context, run *domain.WorkflowRun) (*definition, error) {
 	load := func(ctx context.Context, key snapshotKey) (*definition, error) {
-		snapshot, err := s.store.GetWorkflowSnapshot(ctx, key.projectID, key.snapshotID)
+		scope, err := projectScopeOf(key.projectID)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := s.store.GetWorkflowSnapshotScoped(ctx, scope, key.snapshotID)
 		if err != nil {
 			return nil, err
 		}

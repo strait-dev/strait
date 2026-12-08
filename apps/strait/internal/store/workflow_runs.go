@@ -401,16 +401,36 @@ func (q *Queries) GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRun
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunsByParent")
 	defer span.End()
 
-	query := `
-		SELECT id, workflow_id, project_id, status, triggered_by, payload,
-		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-		FROM workflow_runs
-		WHERE parent_workflow_run_id = $1
+	return q.getWorkflowRunsByParent(ctx, parentWorkflowRunID, "")
+}
+
+// GetWorkflowRunsByParentScoped is GetWorkflowRunsByParent for child runs of the project.
+func (q *Queries) GetWorkflowRunsByParentScoped(ctx context.Context, scope ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunsByParentScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow runs by parent: %w", err)
+	}
+	return q.getWorkflowRunsByParent(ctx, parentWorkflowRunID, projectID)
+}
+
+// getWorkflowRunsByParent lists the child runs of a workflow run. A projectID holds them to that
+// project.
+func (q *Queries) getWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID, projectID string) ([]domain.WorkflowRun, error) {
+	args := sqlArgs{parentWorkflowRunID}
+	query := workflowRunSelect + `
+		WHERE parent_workflow_run_id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND project_id = " + project + " AND " + liveProject(project)
+	}
+	query += `
 		ORDER BY created_at ASC
 		LIMIT 10000`
 
-	rows, err := q.db.Query(ctx, query, parentWorkflowRunID)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow runs by parent: %w", err)
 	}

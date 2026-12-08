@@ -151,7 +151,11 @@ func (e *WorkflowEngine) startStep(
 	// Cost gate: if a threshold is configured and the estimated cost exceeds it,
 	// pause the step and request approval before proceeding.
 	if step.CostGateThresholdMicrousd > 0 && step.JobID != "" {
-		estimate, err := e.store.GetJobCostEstimate(ctx, step.JobID)
+		scope, scopeErr := projectScopeOf(wfRun.ProjectID)
+		if scopeErr != nil {
+			return scopeErr
+		}
+		estimate, err := e.store.GetJobCostEstimateScoped(ctx, scope, step.JobID)
 		if err == nil && estimate != nil && estimate.AvgCostMicrousd > step.CostGateThresholdMicrousd {
 			timeoutSecs := step.CostGateTimeoutSecs
 			if timeoutSecs <= 0 {
@@ -610,6 +614,10 @@ func (e *WorkflowEngine) startSleepStep(
 
 // getNestingDepth calculates how deeply nested a workflow run is by walking up the parent chain.
 func (e *WorkflowEngine) getNestingDepth(ctx context.Context, wfRun *domain.WorkflowRun) (int, error) {
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		return 0, err
+	}
 	depth := 0
 	current := wfRun
 	seen := make(map[string]struct{})
@@ -621,7 +629,7 @@ func (e *WorkflowEngine) getNestingDepth(ctx context.Context, wfRun *domain.Work
 		seen[current.ID] = struct{}{}
 		depth++
 
-		parent, err := e.store.GetWorkflowRun(ctx, current.ParentWorkflowRunID)
+		parent, err := e.store.GetWorkflowRunScoped(ctx, scope, current.ParentWorkflowRunID)
 		if err != nil {
 			return depth, fmt.Errorf("get parent workflow run %s: %w", current.ParentWorkflowRunID, err)
 		}
@@ -981,7 +989,12 @@ func cloneRaw(in json.RawMessage) json.RawMessage {
 // enqueueApprovalNotification creates notification deliveries for all enabled
 // notification channels in the project for a given approval event.
 func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, projectID, eventType string, payload map[string]any) {
-	channels, err := e.store.ListEnabledNotificationChannels(ctx, projectID)
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		e.logger.Warn("failed to scope notification channels for approval", "project_id", projectID, "error", err)
+		return
+	}
+	channels, err := e.store.ListEnabledNotificationChannelsScoped(ctx, scope)
 	if err != nil {
 		e.logger.Warn("failed to list notification channels for approval", "project_id", projectID, "error", err)
 		return

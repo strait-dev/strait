@@ -361,13 +361,37 @@ func (q *Queries) ListUncountedStepRuns(ctx context.Context, workflowRunID strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListUncountedStepRuns")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, `
+	return q.listUncountedStepRuns(ctx, workflowRunID, "")
+}
+
+// ListUncountedStepRunsScoped is ListUncountedStepRuns for a workflow run of the project.
+func (q *Queries) ListUncountedStepRunsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListUncountedStepRunsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list uncounted step runs: %w", err)
+	}
+	return q.listUncountedStepRuns(ctx, workflowRunID, projectID)
+}
+
+// listUncountedStepRuns lists the ended steps not yet counted. A projectID holds the workflow run to
+// that project.
+func (q *Queries) listUncountedStepRuns(ctx context.Context, workflowRunID, projectID string) ([]domain.WorkflowStepRun, error) {
+	args := sqlArgs{workflowRunID}
+	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM workflow_step_runs
 		WHERE workflow_run_id = $1 AND NOT advanced
-		  AND status IN ('completed', 'failed', 'skipped', 'canceled')
-		ORDER BY created_at, step_ref`, workflowRunID)
+		  AND status IN ('completed', 'failed', 'skipped', 'canceled')`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	query += `
+		ORDER BY created_at, step_ref`
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list uncounted step runs: %w", err)
 	}

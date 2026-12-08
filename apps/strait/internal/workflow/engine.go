@@ -38,9 +38,11 @@ type WorkflowEngine struct {
 }
 
 type EngineStore interface {
+	// GetWorkflow reads a workflow for a trigger that names no project.
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
+	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
+	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
+	CountRunningWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) (int, error)
 	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
 	CreateWorkflowStepRun(ctx context.Context, sr *domain.WorkflowStepRun) error
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
@@ -48,14 +50,16 @@ type EngineStore interface {
 	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	UpdateStepRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 	ListWorkflowEnvironmentIDs(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
-	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
+	GetStepOutputsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
+	// GetWorkflowRun reads the run a retry names, before its project is known.
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
+	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
+	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
+	GetWorkflowRunsByParentScoped(ctx context.Context, scope store.ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	GetOrCreateWorkflowSnapshot(ctx context.Context, wf *domain.Workflow, steps []domain.WorkflowStep) (*domain.WorkflowSnapshot, error)
 	CopyRunState(ctx context.Context, fromRunID, toRunID string) error
-	GetJobCostEstimate(ctx context.Context, jobID string) (*domain.JobCostEstimate, error)
-	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
+	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
+	ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.WorkflowRun, error)
 	StartStepRuns(ctx context.Context, stepRunIDs, jobRunIDs []string, startedAt time.Time) error
@@ -70,7 +74,7 @@ var _ workflowCanaryStore = (*store.Queries)(nil)
 
 type workflowCanaryStore interface {
 	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
-	GetWorkflowVersion(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error)
+	GetWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error)
 }
 
 type projectExecutionStateStore interface {
@@ -175,10 +179,17 @@ func (e *WorkflowEngine) TriggerSubWorkflow(
 	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, parentWorkflowRunID, parentStepRunID, nil, nil)
 }
 
-func (e *WorkflowEngine) listStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+// listStepsByWorkflowVersion reads the steps of a version of a workflow of the project. The cache is
+// keyed by the workflow, which belongs to one project, so a project that is not the workflow's loads
+// nothing into it.
+func (e *WorkflowEngine) listStepsByWorkflowVersion(ctx context.Context, projectID, workflowID string, version int) ([]domain.WorkflowStep, error) {
 	key := workflowStepsVersionKey{WorkflowID: workflowID, Version: version}
 	loader := func(loadCtx context.Context, loadKey workflowStepsVersionKey) ([]domain.WorkflowStep, error) {
-		steps, err := e.store.ListStepsByWorkflowVersion(loadCtx, loadKey.WorkflowID, loadKey.Version)
+		scope, err := projectScopeOf(projectID)
+		if err != nil {
+			return nil, err
+		}
+		steps, err := e.store.ListStepsByWorkflowVersionScoped(loadCtx, scope, loadKey.WorkflowID, loadKey.Version)
 		if err != nil {
 			return nil, err
 		}
@@ -263,7 +274,7 @@ func (e *WorkflowEngine) prepareWorkflowTrigger(
 	workflowID string,
 	stepOverrides []domain.StepOverride,
 ) (preparedWorkflowTrigger, error) {
-	steps, err := e.listStepsByWorkflowVersion(ctx, workflowID, wf.Version)
+	steps, err := e.listStepsByWorkflowVersion(ctx, wf.ProjectID, workflowID, wf.Version)
 	if err != nil {
 		return preparedWorkflowTrigger{}, fmt.Errorf("list workflow steps by version: %w", err)
 	}
@@ -276,7 +287,7 @@ func (e *WorkflowEngine) prepareWorkflowTrigger(
 	if err := ValidateDAG(steps); err != nil {
 		return preparedWorkflowTrigger{}, fmt.Errorf("validate workflow dag: %w", err)
 	}
-	if err := e.enforceWorkflowConcurrency(ctx, workflowID, wf.MaxConcurrentRuns); err != nil {
+	if err := e.enforceWorkflowConcurrency(ctx, wf.ProjectID, workflowID, wf.MaxConcurrentRuns); err != nil {
 		return preparedWorkflowTrigger{}, err
 	}
 
@@ -299,11 +310,15 @@ func workflowRunLimit(wf *domain.Workflow, triggeredBy string, skipIfRunning boo
 // enforceWorkflowConcurrency refuses a workflow that is already at its limit
 // before any work is done for it. Nothing is held here: the transaction that
 // creates the run counts again under a lock.
-func (e *WorkflowEngine) enforceWorkflowConcurrency(ctx context.Context, workflowID string, maxConcurrentRuns int) error {
+func (e *WorkflowEngine) enforceWorkflowConcurrency(ctx context.Context, projectID, workflowID string, maxConcurrentRuns int) error {
 	if maxConcurrentRuns <= 0 {
 		return nil
 	}
-	running, err := e.store.CountRunningWorkflowRuns(ctx, workflowID)
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		return err
+	}
+	running, err := e.store.CountRunningWorkflowRunsScoped(ctx, scope, workflowID)
 	if err != nil {
 		return fmt.Errorf("count running workflow runs: %w", err)
 	}
@@ -363,7 +378,17 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 }
 
 func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, projectID string) (*domain.Workflow, string, bool, error) {
-	wf, err := e.store.GetWorkflow(ctx, workflowID)
+	var wf *domain.Workflow
+	var err error
+	if projectID == "" {
+		wf, err = e.store.GetWorkflow(ctx, workflowID)
+	} else {
+		scope, scopeErr := projectScopeOf(projectID)
+		if scopeErr != nil {
+			return nil, "", false, scopeErr
+		}
+		wf, err = e.store.GetWorkflowScoped(ctx, scope, workflowID)
+	}
 	if err != nil {
 		return nil, "", false, fmt.Errorf("get workflow: %w", err)
 	}
@@ -655,7 +680,7 @@ func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Work
 	if resolved == 0 || resolved == wf.Version {
 		return nil
 	}
-	version, err := canaryStore.GetWorkflowVersion(ctx, wf.ID, resolved)
+	version, err := canaryStore.GetWorkflowVersionScoped(ctx, scope, wf.ID, resolved)
 	if err != nil {
 		return fmt.Errorf("load canary workflow version %d: %w", resolved, err)
 	}

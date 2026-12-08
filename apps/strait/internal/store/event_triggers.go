@@ -106,6 +106,18 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 	return trigger, nil
 }
 
+// GetEventTriggerByEventKeyScoped is GetEventTriggerByEventKeyForProject for the project of the scope.
+func (q *Queries) GetEventTriggerByEventKeyScoped(ctx context.Context, scope ProjectScope, eventKey string) (*domain.EventTrigger, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByEventKeyScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get event trigger by event key: %w", err)
+	}
+	return q.GetEventTriggerByEventKeyForProject(ctx, eventKey, projectID)
+}
+
 // GetEventTriggerByEventKeyForProject retrieves an event trigger by event key
 // only when it belongs to the supplied project.
 func (q *Queries) GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
@@ -137,6 +149,24 @@ func (q *Queries) GetEventTriggerByStepRunID(ctx context.Context, stepRunID stri
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByStepRunID")
 	defer span.End()
 
+	return q.getEventTriggerByStepRunID(ctx, stepRunID, "")
+}
+
+// GetEventTriggerByStepRunIDScoped is GetEventTriggerByStepRunID for a trigger of the project.
+func (q *Queries) GetEventTriggerByStepRunIDScoped(ctx context.Context, scope ProjectScope, stepRunID string) (*domain.EventTrigger, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByStepRunIDScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get event trigger by step run id: %w", err)
+	}
+	return q.getEventTriggerByStepRunID(ctx, stepRunID, projectID)
+}
+
+// getEventTriggerByStepRunID reads the trigger of a step run. A projectID holds it to that project.
+func (q *Queries) getEventTriggerByStepRunID(ctx context.Context, stepRunID, projectID string) (*domain.EventTrigger, error) {
+	args := sqlArgs{stepRunID}
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
 		       workflow_run_id, workflow_step_run_id, job_run_id,
@@ -145,8 +175,12 @@ func (q *Queries) GetEventTriggerByStepRunID(ctx context.Context, stepRunID stri
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
 		WHERE workflow_step_run_id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND project_id = " + project + " AND " + liveProject(project)
+	}
 
-	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, stepRunID))
+	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

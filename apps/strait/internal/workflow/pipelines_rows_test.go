@@ -352,11 +352,11 @@ func TestPipelineDefinitionCache(t *testing.T) {
 			},
 		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCache(NewDefinitionCache(cacheCfg))
 
-		first, err := engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
+		first, err := engine.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 2)
 		require.NoError(t, err)
 		first[0].DependsOn[0] = "poisoned"
 		first[0].Payload[0] = '['
-		second, err := engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
+		second, err := engine.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 2)
 		require.NoError(t, err)
 
 		assert.EqualValues(t, 1, storeReads.Load(), "the second read is served from the cache")
@@ -370,7 +370,7 @@ func TestPipelineDefinitionCache(t *testing.T) {
 				return nil, errors.New("must be served by the shared layer")
 			},
 		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCache(NewDefinitionCache(cacheCfg))
-		shared, err := other.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
+		shared, err := other.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 2)
 		require.NoError(t, err)
 		assert.Zero(t, otherReads.Load(), "another process reads the version through the shared layer")
 		assert.Equal(t, "a", shared[0].StepRef)

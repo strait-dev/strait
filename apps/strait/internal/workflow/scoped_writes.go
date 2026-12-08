@@ -22,6 +22,11 @@ func projectScopeOf(projectID string) (storepkg.ProjectScope, error) {
 	return scope, nil
 }
 
+// scope is the project of the run, for the reads the engine makes about it.
+func (wc *wfCtx) scope() (storepkg.ProjectScope, error) {
+	return projectScopeOf(wc.run.ProjectID)
+}
+
 func (e *WorkflowEngine) setStepRunStatus(ctx context.Context, projectID, id string, status domain.StepRunStatus, fields map[string]any) error {
 	scope, err := projectScopeOf(projectID)
 	if err != nil {

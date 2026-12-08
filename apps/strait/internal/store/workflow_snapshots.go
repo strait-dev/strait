@@ -97,6 +97,18 @@ func workflowSnapshotDefinitionHash(definition []byte) string {
 	return fmt.Sprintf("%x", sum[:])
 }
 
+// GetWorkflowSnapshotScoped is GetWorkflowSnapshot for a snapshot of the project.
+func (q *Queries) GetWorkflowSnapshotScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WorkflowSnapshot, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowSnapshotScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow snapshot: %w", err)
+	}
+	return q.GetWorkflowSnapshot(ctx, projectID, id)
+}
+
 // GetWorkflowSnapshot retrieves a workflow snapshot by ID, scoped to the
 // caller's project so a snapshot id from one tenant cannot read another
 // tenant's snapshot definition.

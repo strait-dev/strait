@@ -90,13 +90,37 @@ func (q *Queries) CountIncompleteCompensationRuns(ctx context.Context, workflowR
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountIncompleteCompensationRuns")
 	defer span.End()
 
-	var count int
-	if err := q.db.QueryRow(ctx, `
+	return q.countIncompleteCompensationRuns(ctx, workflowRunID, "")
+}
+
+// CountIncompleteCompensationRunsScoped is CountIncompleteCompensationRuns for a workflow run of the
+// project.
+func (q *Queries) CountIncompleteCompensationRunsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountIncompleteCompensationRunsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("count incomplete compensation runs: %w", err)
+	}
+	return q.countIncompleteCompensationRuns(ctx, workflowRunID, projectID)
+}
+
+// countIncompleteCompensationRuns counts the compensations not completed. A projectID holds the
+// workflow run to that project.
+func (q *Queries) countIncompleteCompensationRuns(ctx context.Context, workflowRunID, projectID string) (int, error) {
+	args := sqlArgs{workflowRunID, domain.CompensationCompleted}
+	query := `
 		SELECT COUNT(*)
 		FROM compensation_runs
 		WHERE workflow_run_id = $1
-		  AND status <> $2
-	`, workflowRunID, domain.CompensationCompleted).Scan(&count); err != nil {
+		  AND status <> $2`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+
+	var count int
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count incomplete compensation runs: %w", err)
 	}
 	return count, nil
