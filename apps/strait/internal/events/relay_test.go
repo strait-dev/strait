@@ -323,7 +323,7 @@ func (m *relayMemory) ListRecordRanges(_ context.Context, _ store.SystemScope, r
 	return found, nil
 }
 
-func (m *relayMemory) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
+func (m *relayMemory) AppendAuditEventsUnannounced(_ context.Context, events ...*domain.AuditEvent) error {
 	m.appends = append(m.appends, len(events))
 	if err := m.fail["audit"]; err != nil {
 		return err

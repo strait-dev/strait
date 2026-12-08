@@ -37,7 +37,9 @@ type Store interface {
 	CreateOutboxNotificationDeliveries(ctx context.Context, system store.SystemScope, deliveries []domain.NotificationDelivery) error
 	FoldJobRunStats(ctx context.Context, system store.SystemScope, samples []store.JobRunSample) error
 	CreateOutboxLogDrainRuns(ctx context.Context, system store.SystemScope, runs []store.OutboxLogDrainRun) error
-	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+	// AppendAuditEventsUnannounced appends the entries and fills them in without
+	// writing a record.appended event. The relay forwards them to the drain itself.
+	AppendAuditEventsUnannounced(ctx context.Context, events ...*domain.AuditEvent) error
 	ListRecordRanges(ctx context.Context, system store.SystemScope, ranges []store.RecordRange) ([]domain.AuditEvent, error)
 }
 

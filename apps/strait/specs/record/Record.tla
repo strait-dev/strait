@@ -16,7 +16,11 @@ CONSTANTS
   OneTransaction,   \* TRUE: entry and head are committed together
   OneSnapshot,      \* TRUE: the verifier reads everything from one snapshot
   ChainBatch,       \* TRUE: each entry of a batch follows the one before it
-  AnnounceRange     \* TRUE: the record.appended event names the whole batch
+  AnnounceRange,    \* TRUE: the record.appended event names the whole batch
+  DirectModes,      \* {FALSE}: every append is announced by an event; {TRUE}: every append is the
+                    \* event relay's and forwards its entries itself
+  ForwardDirect,    \* TRUE: a forwarding append hands its entries to the drain once
+  AnnounceDirect    \* TRUE: a forwarding append also writes the event (a double delivery)
 
 VARIABLES
   entries,    \* committed entries: records [seq, prev, hash]
@@ -32,7 +36,8 @@ VARIABLES
   verifyPc,   \* program counter of the verifier
   seen,       \* anchor the verifier read, when it reads in two steps
   verdict,    \* "none", "valid" or "broken"
-  announced   \* committed record.appended events: ranges [first, last] of seq
+  announced   \* what is bound for the log drain: ranges [first, last, via] of seq, via being
+              \* the record.appended event or the appending pass forwarding them itself
 
 vars == <<entries, head, anchor, lock, pc, buffer, done,
           trimPc, trimTo, trimmed, verifyPc, seen, verdict, announced>>
@@ -56,9 +61,10 @@ Batch(h, w, n) ==
 
 Entries(batch) == {batch[i] : i \in 1..Len(batch)}
 
-Named(batch) ==
+Named(batch, via) ==
   [first |-> IF AnnounceRange THEN batch[1].seq ELSE batch[Len(batch)].seq,
-   last  |-> batch[Len(batch)].seq]
+   last  |-> batch[Len(batch)].seq,
+   via   |-> via]
 
 \* The verifier: from the anchor, the surviving entries must be dense in seq,
 \* each linked to the one before, and end at the head.
@@ -111,12 +117,19 @@ Insert(w) ==
   /\ UNCHANGED <<head, anchor, lock, buffer, done, trimPc, trimTo, trimmed, verifyPc, seen, verdict, announced>>
 
 \* store.moveRecordHeads, store.publishRecordAppends and the COMMIT of the
-\* caller's transaction.
+\* caller's transaction. An append by the event relay uses
+\* store.AppendAuditEventsUnannounced: it writes no event, and the relay hands the
+\* stored entries to the drain once its pass has committed.
 Commit(w) ==
   /\ pc[w] = "inserted"
   /\ entries' = entries \cup Entries(buffer[w])
   /\ head' = Tip(buffer[w][Len(buffer[w])])
-  /\ announced' = announced \cup {Named(buffer[w])}
+  /\ \E direct \in DirectModes :
+       announced' = announced \cup
+         (IF ~direct
+          THEN {Named(buffer[w], "event")}
+          ELSE (IF ForwardDirect THEN {Named(buffer[w], "forward")} ELSE {})
+               \cup (IF AnnounceDirect THEN {Named(buffer[w], "event")} ELSE {}))
   /\ lock' = IF lock = w THEN "free" ELSE lock
   /\ done' = [done EXCEPT ![w] = @ + 1]
   /\ pc' = [pc EXCEPT ![w] = "idle"]
@@ -152,7 +165,7 @@ TrimCommit ==
        IN /\ anchor' = [seq |-> trimTo, hash |-> last.hash]
           /\ entries' = {e \in entries : e.seq > trimTo} \cup {marker}
           /\ head' = Tip(marker)
-          /\ announced' = announced \cup {Named(<<marker>>)}
+          /\ announced' = announced \cup {Named(<<marker>>, "event")}
   /\ lock' = "free"
   /\ trimPc' = "idle"
   /\ trimmed' = trimmed + 1
@@ -213,8 +226,8 @@ NoFork == \A a, b \in entries : a.seq = b.seq => a = b
 \* after any mix of appends, rollbacks, crashes and trims.
 ChainValid == Valid(anchor, entries, head)
 
-\* The record.appended events name every committed seq exactly once, which is
-\* what carries each entry to the log drain.
+\* Every committed seq is bound for the log drain exactly once, by a record.appended
+\* event or by the pass that appended it, never both and never neither.
 NamedOnce ==
   \A n \in 1..head.seq : Cardinality({a \in announced : a.first <= n /\ n <= a.last}) = 1
 

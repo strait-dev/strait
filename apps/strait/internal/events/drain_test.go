@@ -159,3 +159,65 @@ func TestRelayForwardsRecordEntries(t *testing.T) {
 		assert.Empty(t, memory.published, "the pass must roll back so a later one forwards the entries")
 	})
 }
+
+func TestRelayForwardsItsOwnEntries(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("relay-own-project")
+	run := testutil.ID("relay-own-run")
+
+	completed := func(t *testing.T) *relayMemory {
+		t.Helper()
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, run, topicRunStateChanged, "completed")}
+		return memory
+	}
+
+	t.Run("REC-106 an entry the pass appends reaches the drain once the pass commits", func(t *testing.T) {
+		t.Parallel()
+		memory := completed(t)
+		drain := &relayDrain{}
+		relay, _ := newTestRelay(t, memory, func(cfg *Config) { cfg.Drain = drain })
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		require.Len(t, memory.audits, 1)
+		assert.Equal(t, []string{memory.events[0].ID}, forwardedIDs(drain))
+	})
+
+	t.Run("REC-106 a pass that rolls back sends nothing and the retry sends one", func(t *testing.T) {
+		t.Parallel()
+		memory := completed(t)
+		memory.fail["mark"] = errors.New("commit failed")
+		drain := &relayDrain{}
+		relay, _ := newTestRelay(t, memory, func(cfg *Config) { cfg.Drain = drain })
+
+		require.Error(t, relay.Drain(t.Context()))
+		assert.Empty(t, drain.entries)
+
+		delete(memory.fail, "mark")
+		require.NoError(t, relay.Drain(t.Context()))
+		assert.Equal(t, []string{memory.events[0].ID}, forwardedIDs(drain))
+	})
+
+	t.Run("REC-106 an event whose entry cannot be stored forwards nothing", func(t *testing.T) {
+		t.Parallel()
+		memory := completed(t)
+		memory.refused = run
+		drain := &relayDrain{}
+		relay, _ := newTestRelay(t, memory, func(cfg *Config) { cfg.Drain = drain })
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Empty(t, drain.entries)
+	})
+
+	t.Run("REC-106 a relay without a drain appends and forwards nothing", func(t *testing.T) {
+		t.Parallel()
+		memory := completed(t)
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Len(t, memory.audits, 1)
+	})
+}

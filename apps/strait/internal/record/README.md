@@ -78,7 +78,8 @@ with `store.Queries.AppendAuditEvents`, which is the same append.
 Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_days` and
 `retention_record_forever` of `project_settings`. Writes one `record.appended` event to
 `event_outbox` per chain of an append, with the payload `{"first_seq": n, "last_seq": m}`, both
-inclusive. `store.RecordAppended.Range` also reads the `{"seq": n}` of an event written before the
+inclusive. The event relay's own appends of run entries use `AppendAuditEventsUnannounced`, which
+writes no event: the relay forwards what it stored to the log drain itself. `store.RecordAppended.Range` also reads the `{"seq": n}` of an event written before the
 range.
 
 ## How it works

@@ -90,7 +90,10 @@ projects have a log drain. Writes
 `webhook_deliveries`, `notification_deliveries`, `job_run_stats` (finished runs per job, which
 health scores, adaptive timeouts and SLOs read instead of `runs`), `log_drain_feed` (read by
 `internal/logdrain`), and run entries in the Record (`record_entries`). Reads the Record
-entries in the `seq` ranges that `record.appended` events name.
+entries in the `seq` ranges that `record.appended` events name. The run entries the relay writes
+itself carry no `record.appended` event (`AppendAuditEventsUnannounced`): an event only the relay
+would read back costs an insert and a mark for nothing. The pass hands those entries to the log
+drain after it commits, as it does the entries an event names.
 
 ### Topics
 
@@ -109,7 +112,7 @@ entries in the `seq` ranges that `record.appended` events name.
 | `api_key.created`, `.rotated`, `.revoked` | triggers on `api_keys` | none |
 | `role.created`, `.updated`, `.deleted` | triggers on `project_roles` | none |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
-| `record.appended` | every Record append, one event per chain (`first_seq`, `last_seq`) | log drain |
+| `record.appended` | every Record append except the relay's own, one event per chain (`first_seq`, `last_seq`) | log drain |
 | `usage.limit_reached` | the admission that uses up a usage limit (`internal/store`) | none |
 | `budget.breached` | the first decision or cost write that finds a cost budget breached in a period (`internal/store`) | none |
 | `trigger.rejected` | event dispatch, for each matching subscription that started no run (aggregate: the stored event) | none |
