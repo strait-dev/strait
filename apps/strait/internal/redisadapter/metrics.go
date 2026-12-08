@@ -44,11 +44,28 @@ func recordBreakerState(c class, state string) {
 	))
 }
 
+type unansweredLabels struct {
+	rejected metric.AddOption
+	failed   metric.AddOption
+}
+
+func labelled(use Use) Use {
+	label := func(reason string) metric.AddOption {
+		return metric.WithAttributeSet(attribute.NewSet(
+			attribute.String("use", use.name),
+			attribute.String("policy", string(use.policy)),
+			attribute.String("reason", reason),
+		))
+	}
+	use.labels = &unansweredLabels{rejected: label(reasonRejected), failed: label(reasonFailed)}
+	return use
+}
+
 func recordUnavailable(ctx context.Context, use Use, reason string) {
 	initMetrics()
-	unavailable.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("use", use.name),
-		attribute.String("policy", string(use.policy)),
-		attribute.String("reason", reason),
-	))
+	label := use.labels.failed
+	if reason == reasonRejected {
+		label = use.labels.rejected
+	}
+	unavailable.Add(ctx, 1, label)
 }

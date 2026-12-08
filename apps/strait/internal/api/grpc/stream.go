@@ -827,14 +827,14 @@ func (s *workerService) startWorkerConnectionReservationRenewal(
 				// The slot is still held, so a store that is briefly away
 				// costs the worker nothing (specs/connlease).
 				recordWorkerConnectionRenewalFailure(ctx, "tolerated")
-				slog.Warn("grpc worker connection reservation renewal failed; retrying while the lease runs",
+				slog.WarnContext(ctx, "grpc worker connection reservation renewal failed; retrying while the lease runs",
 					"worker_id", workerID,
 					"project_id", projectID,
 					"error", err,
 				)
 			default:
 				recordWorkerConnectionRenewalFailure(ctx, "lease_ended")
-				slog.Warn("grpc worker connection reservation ran out; closing stream",
+				slog.WarnContext(ctx, "grpc worker connection reservation ran out; closing stream",
 					"worker_id", workerID,
 					"project_id", projectID,
 					"error", err,
@@ -984,7 +984,7 @@ func (s *workerService) listenForAPIKeyExpiry(
 				key, err := s.checkAPIKey(ctx, projectID, apiKeyID)
 				switch {
 				case errors.Is(err, errAPIKeyRevoked), errors.Is(err, errAPIKeyExpired):
-					slog.Info("grpc worker api key no longer valid after a control channel gap, closing stream",
+					slog.InfoContext(ctx, "grpc worker api key no longer valid after a control channel gap, closing stream",
 						"worker_id", workerID,
 						"api_key_id", apiKeyID,
 						"project_id", projectID,
@@ -994,7 +994,7 @@ func (s *workerService) listenForAPIKeyExpiry(
 					streamErr <- err
 					return
 				case err != nil:
-					slog.Debug("grpc worker api key re-read failed, keeping stream",
+					slog.DebugContext(ctx, "grpc worker api key re-read failed, keeping stream",
 						"worker_id", workerID,
 						"api_key_id", apiKeyID,
 						"error", err,

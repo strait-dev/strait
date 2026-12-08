@@ -249,7 +249,7 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 		case err != nil || sub == nil:
 			// Once per outage, not once per attempt.
 			if !failing && ctx.Err() == nil {
-				b.logger.Warn("cachebus subscribe failed; local caches rely on their TTL until it succeeds",
+				b.logger.WarnContext(ctx, "cachebus subscribe failed; local caches rely on their TTL until it succeeds",
 					"channel", b.channel,
 					"error", err,
 				)
@@ -257,7 +257,7 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 			failing = true
 		default:
 			if failing {
-				b.logger.Info("cachebus subscribed again", "channel", b.channel)
+				b.logger.InfoContext(ctx, "cachebus subscribed again", "channel", b.channel)
 				failing = false
 			}
 			// Nothing published while there was no subscription will arrive.

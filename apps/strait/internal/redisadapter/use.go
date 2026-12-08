@@ -44,6 +44,9 @@ type Use struct {
 	class  class
 	// ungated calls are sent even when the breaker is open and do not move it.
 	ungated bool
+	// labels are the metric labels of its calls that got no answer. Every call
+	// is one during an outage, so they are built once.
+	labels *unansweredLabels
 }
 
 // Policy is what the callers of this use do when Redis does not answer.
@@ -53,36 +56,36 @@ func (u Use) Policy() Policy { return u.policy }
 // breaker.
 var (
 	// RateLimit is the general REST request limit.
-	RateLimit = Use{name: "rate_limit", policy: LocalFallback, class: classFast}
+	RateLimit = labelled(Use{name: "rate_limit", policy: LocalFallback, class: classFast})
 	// SensitiveRateLimit guards audit export, audit verify and profiling.
-	SensitiveRateLimit = Use{name: "sensitive_rate_limit", policy: FailClosed, class: classGuarded}
+	SensitiveRateLimit = labelled(Use{name: "sensitive_rate_limit", policy: FailClosed, class: classGuarded})
 	// AuthLockout counts failed authentications. It fails open, so a shorter
 	// deadline would stop enforcing it on a Redis that is only slow.
-	AuthLockout = Use{name: "auth_lockout", policy: FailOpen, class: classPatient}
+	AuthLockout = labelled(Use{name: "auth_lockout", policy: FailOpen, class: classPatient})
 	// ConcurrencyLimit holds advisory concurrency slots.
-	ConcurrencyLimit = Use{name: "concurrency_limit", policy: FailOpen, class: classFast}
+	ConcurrencyLimit = labelled(Use{name: "concurrency_limit", policy: FailOpen, class: classFast})
 	// ConnectionLimit leases worker and stream connections.
-	ConnectionLimit = Use{name: "connection_limit", policy: FailClosed, class: classGuarded}
+	ConnectionLimit = labelled(Use{name: "connection_limit", policy: FailClosed, class: classGuarded})
 	// Cache reads and fills the L2 cache and its read models.
-	Cache = Use{name: "cache", policy: FailOpen, class: classFast}
+	Cache = labelled(Use{name: "cache", policy: FailOpen, class: classFast})
 	// CacheInvalidate removes or bars a cached value. Skipping one would keep
 	// serving a revoked key or a removed permission, so no breaker stops it.
-	CacheInvalidate = Use{name: "cache_invalidate", policy: FailOpen, class: classPatient, ungated: true}
+	CacheInvalidate = labelled(Use{name: "cache_invalidate", policy: FailOpen, class: classPatient, ungated: true})
 	// CacheIndex records which cached values an invalidation must remove. It
 	// is sent even with the breaker open, with the short deadline.
-	CacheIndex = Use{name: "cache_index", policy: FailOpen, class: classFast, ungated: true}
+	CacheIndex = labelled(Use{name: "cache_index", policy: FailOpen, class: classFast, ungated: true})
 	// Publish sends realtime events.
-	Publish = Use{name: "publish", policy: FailOpen, class: classFast}
+	Publish = labelled(Use{name: "publish", policy: FailOpen, class: classFast})
 	// ControlPublish sends revocation, disconnect and invalidation signals.
 	// Nothing resends a lost one, so no breaker stops it.
-	ControlPublish = Use{name: "control_publish", policy: FailOpen, class: classPatient, ungated: true}
+	ControlPublish = labelled(Use{name: "control_publish", policy: FailOpen, class: classPatient, ungated: true})
 	// WebhookBreaker holds the per-endpoint webhook circuit state.
-	WebhookBreaker = Use{name: "webhook_breaker", policy: FailOpen, class: classFast}
+	WebhookBreaker = labelled(Use{name: "webhook_breaker", policy: FailOpen, class: classFast})
 	// Subscribe opens a subscription. Its own supervisor backs off, so the
 	// breaker does not delay a reconnect.
-	Subscribe = Use{name: "subscribe", policy: CallerDecides, class: classGuarded, ungated: true}
+	Subscribe = labelled(Use{name: "subscribe", policy: CallerDecides, class: classGuarded, ungated: true})
 
-	unnamed = Use{name: "other", policy: CallerDecides, class: classGuarded}
+	unnamed = labelled(Use{name: "other", policy: CallerDecides, class: classGuarded})
 )
 
 type useKey struct{}
