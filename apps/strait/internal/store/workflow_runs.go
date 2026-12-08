@@ -293,7 +293,7 @@ func (q *Queries) UpdateWorkflowRunStatusScoped(ctx context.Context, scope Proje
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflowRunStatusScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update workflow run status: %w", err)
 	}
@@ -793,7 +793,7 @@ func (q *Queries) BulkCancelWorkflowRunsScoped(ctx context.Context, scope Projec
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelWorkflowRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("bulk cancel workflow runs: %w", err)
 	}
