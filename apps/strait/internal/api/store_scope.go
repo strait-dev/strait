@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http"
 
 	"strait/internal/access"
 	"strait/internal/projects"
@@ -23,6 +24,21 @@ func requestProjectScope(projectID string) (store.ProjectScope, error) {
 		return store.ProjectScope{}, huma.Error400BadRequest("project context is required: send X-Project-Id")
 	}
 	return scope, nil
+}
+
+// requireProjectContext refuses a request to a project route that names no
+// project, which only an internal caller can send. The routes below it read
+// and write tenant rows, none of which is reachable without a project. A server
+// built without a transaction pool runs over a mock store, which takes no scope,
+// so it does not check.
+func (s *Server) requireProjectContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.txPool != nil && projectIDFromContext(r.Context()) == "" {
+			respondError(w, r, http.StatusBadRequest, "project context is required: send X-Project-Id")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // requestTenantScope is the caller's project, narrowed to the one environment

@@ -395,10 +395,11 @@ func (s *Server) routes() chi.Router {
 			})
 		})
 
-		r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/webhook-deliveries", TypedHandler(s, http.StatusOK, s.handleListWebhookDeliveries))
-		r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/webhook-deliveries/{deliveryID}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
+		r.With(s.requireProjectContext, s.requirePermission(domain.ScopeRunsRead)).Get("/webhook-deliveries", TypedHandler(s, http.StatusOK, s.handleListWebhookDeliveries))
+		r.With(s.requireProjectContext, s.requirePermission(domain.ScopeRunsWrite)).Post("/webhook-deliveries/{deliveryID}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
 
 		r.Route("/webhooks", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeWebhooksWrite), s.idempotencyMiddleware, rateLimit(5, time.Minute)).Post("/test", TypedHandler(s, http.StatusOK, s.handleTestWebhook))
 			r.Route("/deliveries", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWebhookDeliveries))
@@ -426,6 +427,7 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/notification-deliveries", TypedHandler(s, http.StatusOK, s.handleListNotificationDeliveries))
 
 		r.Route("/log-drains", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListLogDrains))
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateLogDrain))
 			r.Route("/{drainID}", func(r chi.Router) {
@@ -449,6 +451,7 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeRunsRead)).Post("/sse-token", TypedHandler(s, http.StatusCreated, s.handleCreateSSEToken))
 
 		r.Route("/analytics", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.Use(s.requireProjectWideAnalytics)
 			r.Use(s.readFromAnalyticsPool)
 			// Community analytics (Postgres-backed, always available)
@@ -509,6 +512,7 @@ func (s *Server) routes() chi.Router {
 		})
 
 		r.Route("/roles", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateRole))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListRoles))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/{roleID}", TypedHandler(s, http.StatusOK, s.handleGetRole))
@@ -526,6 +530,7 @@ func (s *Server) routes() chi.Router {
 		})
 
 		r.Route("/members", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(40, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleAssignMember))
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/bulk", TypedHandler(s, http.StatusOK, s.handleBulkAssignMembers))
 			// No permission gate: an organization owner holds none in a project
@@ -568,12 +573,14 @@ func (s *Server) routes() chi.Router {
 		})
 
 		r.Route("/resource-policies", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateResourcePolicy))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListResourcePolicies))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteResourcePolicy))
 		})
 
 		r.Route("/tag-policies", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateTagPolicy))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListTagPolicies))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteTagPolicy))
@@ -592,7 +599,7 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateWorkflow))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteWorkflow))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Post("/dry-run", TypedHandler(s, http.StatusOK, s.handleDryRunWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Post("/plan", TypedHandler(s, http.StatusOK, s.handleWorkflowPlan))
+				r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsRead)).Post("/plan", TypedHandler(s, http.StatusOK, s.handleWorkflowPlan))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Post("/simulate", TypedHandler(s, http.StatusOK, s.handleSimulateWorkflow))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/graph", TypedHandler(s, http.StatusOK, s.handleWorkflowGraph))
 				r.With(s.requirePermission(domain.ScopeWorkflowsTrigger), s.idempotencyMiddleware).Post("/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerWorkflow))
@@ -613,6 +620,7 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/canary-deployments", TypedHandler(s, http.StatusCreated, s.handleCreateCanaryDeployment))
 
 		r.Route("/deployments", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateDeploymentVersion))
 			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListDeploymentVersions))
 			r.Route("/{deploymentID}", func(r chi.Router) {
