@@ -224,7 +224,7 @@ func newChildWaitFixture(t *testing.T, db *testutil.TestDB, pool *pgxpool.Pool) 
 		Queue:  newTriggerLimitPgQueQueue(t, db),
 		TxPool: pool,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-child-waits", Name: "child waits"}))
 	return childWaitFixture{

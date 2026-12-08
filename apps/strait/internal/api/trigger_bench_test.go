@@ -67,7 +67,7 @@ func BenchmarkTrigger(b *testing.B) {
 		}),
 		TxPool: scoped,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := srv.handleTriggerJob(r.Context(), &TriggerJobInput{JobID: job.ID, Body: TriggerRequest{Payload: []byte(`{"n":1}`)}}); err != nil {

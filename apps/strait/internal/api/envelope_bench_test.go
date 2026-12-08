@@ -66,7 +66,7 @@ func BenchmarkHandleTriggerJobEnvelope(b *testing.B) {
 		}),
 		TxPool: pool,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	serve := func(b *testing.B, method, path, body string, want int) {
 		req := httptest.NewRequestWithContext(counter.Scope(ctx), method, path, strings.NewReader(body))

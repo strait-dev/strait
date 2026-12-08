@@ -298,7 +298,7 @@ func FuzzOIDCProjectHeader(f *testing.F) {
 		},
 		Store: ms,
 	})
-	f.Cleanup(srv.Close)
+	closeOnCleanup(f, srv)
 
 	f.Add("")
 	f.Add("proj-123")

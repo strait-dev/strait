@@ -41,7 +41,7 @@ func newRunListFixture(t testing.TB, db *testutil.TestDB, payload []byte) runLis
 		Store:  q,
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	_, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "run list project")

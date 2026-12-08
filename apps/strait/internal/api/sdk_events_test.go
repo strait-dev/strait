@@ -52,7 +52,7 @@ func TestSDKEventBatch(t *testing.T) {
 			Queue:  &mockQueue{},
 			PubSub: pub,
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-1/events", "run-1", body))
 		return rec

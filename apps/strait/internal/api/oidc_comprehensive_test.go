@@ -766,7 +766,7 @@ func FuzzOIDCVerify_AuthorizationHeader(f *testing.F) {
 		},
 		Store: ms,
 	})
-	f.Cleanup(srv.Close)
+	closeOnCleanup(f, srv)
 
 	f.Add("")
 	f.Add("Bearer ")

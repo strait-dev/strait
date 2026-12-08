@@ -41,7 +41,7 @@ func BenchmarkSDKComplete(b *testing.B) {
 			TickInterval: 10 * time.Millisecond, ConsumerName: "api-sdk-complete-" + uuid.Must(uuid.NewV7()).String(),
 		}),
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	projectID := testutil.ID("project-sdk-complete")
 	_, err = db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "sdk complete")
