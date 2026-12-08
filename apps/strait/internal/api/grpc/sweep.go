@@ -11,6 +11,17 @@ import (
 
 const staleOfflineWorkerDeleteAfter = 24 * time.Hour
 
+// sweepStatementTimeout bounds each statement of a sweep pass. The claim and the recovery lock
+// the task rows they move in id order and wait for a row another writer holds, so a holder that
+// stalled would otherwise stop the sweep loop, and with it the recovery of every worker's tasks,
+// for as long as it lives. A statement that runs out of time leaves its rows for the next pass.
+var sweepStatementTimeout = 30 * time.Second
+
+// sweepStatement returns the context of one statement of a sweep pass.
+func sweepStatement(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, sweepStatementTimeout)
+}
+
 type workerSweepQueries interface {
 	workerResultRecoveryQueries
 	recoveredRunLoader
@@ -77,11 +88,15 @@ func sweepOnce(
 	}
 	recoverDurableResultHandoffs(ctx, q, finalizer, cutoff)
 	connectedWorkers := connectedWorkerRefs(registry)
-	recoveredRunIDs, listErr := q.ListRecoverableStaleWorkerTaskRunIDs(ctx, cutoff, connectedWorkers)
+	listCtx, listCancel := sweepStatement(ctx)
+	recoveredRunIDs, listErr := q.ListRecoverableStaleWorkerTaskRunIDs(listCtx, cutoff, connectedWorkers)
+	listCancel()
 	if listErr != nil {
 		slog.Warn("grpc sweep: list recoverable stale worker task runs failed", "error", listErr)
 	}
-	recovered, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, "worker heartbeat expired before reporting result", connectedWorkers)
+	recoverCtx, recoverCancel := sweepStatement(ctx)
+	recovered, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, "worker heartbeat expired before reporting result", connectedWorkers)
+	recoverCancel()
 	if err != nil {
 		slog.Warn("grpc sweep: recover stale worker tasks failed", "error", err)
 		return
@@ -90,7 +105,9 @@ func sweepOnce(
 		slog.Info("grpc sweep: recovered stale worker tasks", "count", recovered)
 		enqueueRecoveredWorkerRuns(ctx, q, readyRunQueue, recoveredRunIDs, "grpc sweep")
 	}
-	n, err := q.EvictStaleWorkersExceptRefs(ctx, cutoff, connectedWorkers)
+	evictCtx, evictCancel := sweepStatement(ctx)
+	n, err := q.EvictStaleWorkersExceptRefs(evictCtx, cutoff, connectedWorkers)
+	evictCancel()
 	if err != nil {
 		slog.Warn("grpc sweep: evict stale workers failed", "error", err)
 		return
@@ -99,7 +116,9 @@ func sweepOnce(
 		slog.Info("grpc sweep: evicted stale workers", "count", n)
 	}
 	deleteCutoff := time.Now().Add(-staleOfflineWorkerDeleteAfter)
-	deleted, err := q.DeleteStaleOfflineWorkers(ctx, deleteCutoff)
+	deleteCtx, deleteCancel := sweepStatement(ctx)
+	deleted, err := q.DeleteStaleOfflineWorkers(deleteCtx, deleteCutoff)
+	deleteCancel()
 	if err != nil {
 		slog.Warn("grpc sweep: delete stale offline workers failed", "error", err)
 		return
@@ -122,7 +141,11 @@ func recoverDurableResultHandoffs(
 	if runFinalizer == nil {
 		return
 	}
-	tasks, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff, 100)
+	// Only the claim has a deadline: the tasks it returns are finalized with the caller's context,
+	// so a pass that ran out of time never leaves a claimed task behind.
+	claimCtx, claimCancel := sweepStatement(ctx)
+	tasks, err := q.ClaimRecoverableWorkerTaskResults(claimCtx, cutoff, 100)
+	claimCancel()
 	if err != nil {
 		slog.Warn("grpc sweep: claim recoverable worker results failed", "error", err)
 		return
