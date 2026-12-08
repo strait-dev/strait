@@ -68,13 +68,15 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
 | `run_timeline_counts` | How many events the timeline has been given and how many it dropped. |
+| `run_chains` | One row per run that ended with a job or workflow to chain to and whose chain has not started yet (see [Job chaining](#job-chaining)). |
 | `run_child_waits` | For a run that started others: how many it has spawned or continued into, how many of its waits for children are open, and the claim generation they belong to. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
 timeline event, and publishes `run.state_changed` to the
 [event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
-event waits of the run and clears its retry time. A move into `queued` cancels the waits the run
+event waits of the run and clears its retry time, and records the chain of a run that has one
+(see [Job chaining](#job-chaining)). A move into `queued` cancels the waits the run
 opened for children it spawned, so an expired one cannot end a run that has resumed. A sent event
 marks its wait and queues the run in one transaction. As a backstop, the reaper queues a waiting run
 whose event arrived but never resumed it, only while the run is still on the start that opened that
@@ -396,8 +398,18 @@ daily cost budget, the dead-letter cap and the version pin of a trigger, under t
 target. A chained workflow run carries its depth in the tag `strait_lineage_depth`, which a step's
 run is measured by, so a loop through workflows ends too.
 
-Chaining happens after the run's end is committed and is not repeated. A process that dies between
-the two leaves the chain unstarted.
+A run's end is committed first and the chain starts after it, so the move that ends a run also
+writes the chain down. When the run ends in `completed` with a success target, or in `failed`,
+`timed_out` or `dead_letter` with a failure target, the same statement inserts a row in `run_chains`
+(`runChainEffect`, `internal/store/run_chains.go`). The process that ended the run starts the chain
+at once and deletes the row (`OnCompleteTrigger.finish`). A process that dies in between leaves the
+row, and `scheduler.ChainRelay` starts the chain of every row older than its grace through
+`ChainingCallback.ChainRun`, under the leader lock of the `chain_relay` loop. The key
+`chain:<run_id>` makes a second start of the same end start nothing, so the inline start and the
+relay cannot both create a run. A start the engine refuses for good (a limit, a missing target, a
+project that does not accept runs) deletes the row without a chained run. Any other failure retries
+with a backoff and, after ten attempts, leaves the row with `failed_at` set. Retention and the
+project purge delete the rows with the run. Model: `specs/job-chain`.
 
 ## Debounce and batch
 

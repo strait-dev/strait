@@ -110,6 +110,8 @@ A chained job run does not wait for the target job's dependencies, and the targe
 
 A finished run starts each of its targets once, even when its end is reported more than once.
 
+If the server stops after a run finishes and before the chained run is created, the chain is not lost. The same commit that ends the run records the chain, and a background loop starts it within a few seconds of the server coming back. A chain that keeps failing for another reason, such as a database error, is tried up to ten times with a growing delay.
+
 ## Loop Protection
 
 Every chain has a depth: the runs and workflow runs it creates are one level below the run that finished. Once a run is at the project's `max_lineage_depth` (10 by default, [project settings](/concepts/projects)), nothing more is chained from it.

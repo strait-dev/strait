@@ -48,8 +48,11 @@ A caller must know:
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
 - `Chain` does not wait for job dependencies and applies no payload schema or buffering window.
-- `Chain` claims a chained workflow's key before the engine starts it. A start that fails leaves
-  the key held, so that run's end does not start the workflow later.
+- `Chain` claims a chained workflow's key before the engine starts it. A start that fails leaves a
+  claim that names no run, and the next start of the same end takes it over. The chain relay
+  (`scheduler.ChainRelay`) is that next start: the move that ends a run writes a `run_chains` row,
+  and the row stays until a start finishes it. Keep the key `chain:<run_id>`: it is what lets the
+  inline start and the relay both try without creating two runs.
 
 ## Hides
 
