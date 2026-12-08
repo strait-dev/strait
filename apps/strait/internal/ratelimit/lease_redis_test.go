@@ -74,28 +74,39 @@ func counted(tb testing.TB, server *miniredis.Miniredis, key string) int {
 
 func TestREST174_AHotKeyCostsFarFewerRoundTripsThanRequests(t *testing.T) {
 	t.Parallel()
-	limiter, log := leaseNode(t, miniredis.RunT(t))
-
-	t.Run("REST-174 one node admits exactly the limit and reports what is left", func(t *testing.T) {
+	const key = "rl:project:hot"
+	spent := func(t *testing.T) (*RedisRateLimiter, *commandLog) {
+		t.Helper()
+		limiter, log := leaseNode(t, miniredis.RunT(t))
 		for request := 1; request <= 1000; request++ {
-			result := limiter.AllowOrLocal(t.Context(), "rl:project:hot", 1000, time.Minute)
+			result := limiter.AllowOrLocal(t.Context(), key, 1000, time.Minute)
 			require.True(t, result.Allowed, "request %d", request)
 			require.Equal(t, 1000-request, result.Remaining, "request %d", request)
 		}
+		return limiter, log
+	}
+
+	t.Run("REST-174 one node admits exactly the limit and reports what is left", func(t *testing.T) {
+		t.Parallel()
+		limiter, log := spent(t)
 		assert.Less(t, len(log.sent()), 100, "round trips for 1000 requests")
+		assert.False(t, limiter.AllowOrLocal(t.Context(), key, 1000, time.Minute).Allowed)
 	})
 
 	t.Run("REST-174 refusing an exhausted key needs no round trip", func(t *testing.T) {
-		first := limiter.AllowOrLocal(t.Context(), "rl:project:hot", 1000, time.Minute)
-		require.False(t, first.Allowed)
+		t.Parallel()
+		limiter, log := spent(t)
+		require.False(t, limiter.AllowOrLocal(t.Context(), key, 1000, time.Minute).Allowed)
 		before := len(log.sent())
 		for range 100 {
-			assert.False(t, limiter.AllowOrLocal(t.Context(), "rl:project:hot", 1000, time.Minute).Allowed)
+			assert.False(t, limiter.AllowOrLocal(t.Context(), key, 1000, time.Minute).Allowed)
 		}
 		assert.Len(t, log.sent(), before)
 	})
 
 	t.Run("REST-174 the script text is sent once", func(t *testing.T) {
+		t.Parallel()
+		_, log := spent(t)
 		sent := log.sent()
 		assert.Equal(t, []string{"evalsha", "eval", "evalsha"}, sent[:3])
 		assert.NotContains(t, sent[2:], "eval")
