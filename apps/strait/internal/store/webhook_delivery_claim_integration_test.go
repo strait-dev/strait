@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"testing"
 	"time"
@@ -65,6 +66,14 @@ func (f *claimFixture) claim(claim domain.WebhookClaim) []domain.WebhookDelivery
 	return got
 }
 
+func fromWalk(deliveries []domain.WebhookDelivery) []bool {
+	return lo.Map(deliveries, func(d domain.WebhookDelivery, _ int) bool { return d.FromHostWalk })
+}
+
+// anyStart spreads a draw over the whole range of a host's hash, negative half
+// included.
+func anyStart(draw uint64) int64 { return int64(draw) }
+
 func claimedIDs(deliveries []domain.WebhookDelivery) []string {
 	return lo.Map(deliveries, func(d domain.WebhookDelivery, _ int) string { return d.ID })
 }
@@ -119,6 +128,71 @@ func TestClaimDueWebhookDeliveries_HostBulkhead(t *testing.T) {
 		assert.ElementsMatch(t, []string{"example.com", "example.com:8443", ""}, hosts)
 		assert.Contains(t, claimedIDs(got), other[0])
 		assert.Contains(t, claimedIDs(got), broken[0], "an unparsable URL is still claimed, to fail and die")
+	})
+
+	t.Run("EVT-131 reserved slots go one each to hosts that hold nothing", func(t *testing.T) {
+		f := newClaimFixture(t)
+		slow := f.due("https://slow.example.com/hook", 20)
+		fastA := f.due("https://a.example.com/hook", 2)
+		fastB := f.due("https://b.example.com/hook", 2)
+
+		got := f.claim(domain.WebhookClaim{Limit: 10, Reserved: 4, PerHost: 8})
+
+		assert.Equal(t, slices.Concat(slow[:6], fastA[:1], fastB[:1]), claimedIDs(got))
+		assert.NotContains(t, fromWalk(got), true, "the oldest rows filled it")
+	})
+
+	t.Run("EVT-131 a host that already holds one gets none of the reserve", func(t *testing.T) {
+		f := newClaimFixture(t)
+		f.due("https://slow.example.com/hook", 5)
+		fast := f.due("https://a.example.com/hook", 3)
+
+		got := f.claim(domain.WebhookClaim{
+			Limit: 3, Reserved: 3, PerHost: 5, InFlight: map[string]int{"slow.example.com": 1},
+		})
+
+		assert.Equal(t, fast[:1], claimedIDs(got))
+	})
+
+	t.Run("EVT-135 a backlog longer than the window does not hide another host", func(t *testing.T) {
+		f := newClaimFixture(t)
+		f.due("https://slow.example.com/hook", 300)
+		fast := f.due("https://a.example.com/hook", 2)
+
+		got := f.claim(domain.WebhookClaim{
+			Limit: 10, PerHost: 3, InFlight: map[string]int{"slow.example.com": 3}, Start: anyStart(rand.Uint64()),
+		})
+
+		assert.Equal(t, fast, claimedIDs(got))
+		assert.Equal(t, []bool{true, true}, fromWalk(got), "only the walk reaches past the window")
+	})
+
+	t.Run("EVT-135 walks from changing starts reach every host", func(t *testing.T) {
+		// More hosts than one walk visits, behind a backlog that fills the window.
+		const hosts = 300
+		f := newClaimFixture(t)
+		f.due("https://slow.example.com/hook", 300)
+		_, err := testDB.Pool.Exec(context.Background(), `
+			INSERT INTO webhook_deliveries (project_id, webhook_url, status, next_retry_at)
+			SELECT $1, 'https://h' || g || '.example.com/hook', 'pending', NOW() - interval '1 second'
+			FROM generate_series(1, $2::int) g`, f.jobs.ProjectID, hosts)
+		require.NoError(t, err)
+
+		reached := map[string]bool{}
+		// A fixed sequence of starts, spread over the whole range.
+		draw := rand.New(rand.NewPCG(1, 2))
+		for range 100 {
+			for _, d := range f.claim(domain.WebhookClaim{
+				Limit: 50, PerHost: 1, InFlight: map[string]int{"slow.example.com": 1}, Start: anyStart(draw.Uint64()),
+			}) {
+				reached[d.EndpointHost] = true
+			}
+			if len(reached) == hosts {
+				break
+			}
+		}
+
+		assert.Len(t, reached, hosts)
 	})
 
 	t.Run("EVT-132 a retry not yet due is left alone", func(t *testing.T) {
@@ -250,4 +324,54 @@ func TestClaimDueWebhookDeliveries_ReadsHeadsWithStaleStatistics(t *testing.T) {
 
 	assert.Len(t, got, 50, "EVT-135")
 	assert.Less(t, rowsRead()-before, 10*pending, "EVT-135 rows read by one claim")
+}
+
+// What one claim reads does not grow with the number of hosts that have pending
+// rows, whether they are due or wait for a retry.
+func TestClaimDueWebhookDeliveries_ReadsABoundedNumberOfHosts(t *testing.T) {
+	const hosts = 2000
+	ctx := context.Background()
+	// 4 * 50 rows of the window, and a walk of 100 hosts with up to 10 rows each.
+	const bound = 1500
+
+	for name, seed := range map[string]struct {
+		delay   string
+		claimed int
+	}{
+		"EVT-135 every host has a due row":           {delay: "-1 second", claimed: 50},
+		"EVT-135 every host waits for a later retry": {delay: "1 hour", claimed: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newClaimFixture(t)
+			_, err := testDB.Pool.Exec(ctx, `
+				INSERT INTO webhook_deliveries (project_id, webhook_url, status, next_retry_at)
+				SELECT $1, 'https://h' || (g % $2::int) || '.example.com/hook', 'pending', NOW() + $3::interval
+				FROM generate_series(1, $2::int * 5) g`, f.jobs.ProjectID, hosts, seed.delay)
+			require.NoError(t, err)
+
+			tx, err := testDB.Pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+			read := func() (n int) {
+				t.Helper()
+				// Rows from the heap and entries from the indexes: a walk over the
+				// hosts reads the indexes even when it fetches nothing.
+				require.NoError(t, tx.QueryRow(ctx, `
+					SELECT sum(pg_stat_get_xact_tuples_returned(rel))
+					FROM (
+						SELECT 'webhook_deliveries'::regclass::oid AS rel
+						UNION ALL
+						SELECT indexrelid FROM pg_index WHERE indrelid = 'webhook_deliveries'::regclass
+					) relations`).Scan(&n))
+				return n
+			}
+
+			before := read()
+			got, err := store.New(tx).ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 50, PerHost: 10})
+			require.NoError(t, err)
+
+			assert.Len(t, got, seed.claimed)
+			assert.Less(t, read()-before, bound, "rows and index entries read by one claim")
+		})
+	}
 }

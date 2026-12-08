@@ -246,15 +246,24 @@ func TestEVT131_SlowHostHoldsOnlyItsShare(t *testing.T) {
 
 func TestEVT131_NodeNeverHoldsMoreThanItsConcurrency(t *testing.T) {
 	t.Parallel()
-	servers := []*endpoint{newEndpoint(t, true, 0), newEndpoint(t, true, 0), newEndpoint(t, true, 0)}
+	// Enough hosts that the reserved slot also has one that holds nothing.
+	servers := make([]*endpoint, 6)
+	for i := range servers {
+		servers[i] = newEndpoint(t, true, 0)
+	}
 	store := newClaimStore()
 	for i := range 30 {
-		store.add(fmt.Sprintf("d%d", i), servers[i%3].URL)
+		store.add(fmt.Sprintf("d%d", i), servers[i%len(servers)].URL)
 	}
 
 	runWorker(t, store, WithConcurrency(5), WithHostConcurrency(4))
 
-	open := func() int32 { return servers[0].open.Load() + servers[1].open.Load() + servers[2].open.Load() }
+	open := func() (n int32) {
+		for _, s := range servers {
+			n += s.open.Load()
+		}
+		return n
+	}
 	require.Eventually(t, func() bool { return open() == 5 }, 2*time.Second, time.Millisecond)
 	assert.Never(t, func() bool { return open() > 5 }, 200*time.Millisecond, 5*time.Millisecond)
 	for _, s := range servers {
@@ -434,4 +443,28 @@ func TestEVT131_OutcomesAreWrittenInBatches(t *testing.T) {
 		require.ErrorIs(t, errs[2], refused)
 		require.NoError(t, errors.Join(errs[0], errs[1], errs[3]))
 	})
+}
+
+func TestDispatcher_HangingHostsCannotFillEverySlot(t *testing.T) {
+	t.Parallel()
+	store := newClaimStore()
+	slow := []*endpoint{newEndpoint(t, true, 0), newEndpoint(t, true, 0)}
+	for i, server := range slow {
+		for j := range 10 {
+			store.add(fmt.Sprintf("slow-%d-%d", i, j), server.URL)
+		}
+	}
+	fast := newEndpoint(t, false, 0)
+	for i := range 20 {
+		store.add(fmt.Sprintf("fast-%d", i), fast.URL)
+	}
+
+	runWorker(t, store, WithConcurrency(10), WithHostConcurrency(5))
+
+	require.Eventually(t, func() bool { return fast.served.Load() == 20 }, 4*time.Second, 5*time.Millisecond,
+		"EVT-131 two hanging hosts with older backlogs leave a slot for a third")
+	assert.LessOrEqual(t, slow[0].open.Load()+slow[1].open.Load(), int32(9))
+	for _, server := range slow {
+		server.release()
+	}
 }

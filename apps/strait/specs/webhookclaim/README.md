@@ -1,0 +1,42 @@
+# Webhook claim model
+
+`WebhookClaim.tla` models what one node claims when two endpoints hang and always hold older due
+rows than a healthy one. The lease and the outcomes are modelled in [webhooks](../webhooks/README.md).
+
+```sh
+cd apps/strait
+everystate -workers auto -config specs/webhookclaim/WebhookClaim.cfg specs/webhookclaim/WebhookClaim.tla
+```
+
+## Promises
+
+| Property | Meaning |
+|---|---|
+| `HealthyHostIsServed` | a host behind an older backlog of hanging hosts is still claimed |
+| `SlowHostsCannotFill` | fewer hanging hosts than reserved slots never hold every slot |
+| `NeverOverTheSlots`, `NeverOverTheBulkhead` | the node and each host stay within their limits |
+
+## Configurations
+
+| File | Mutation | Result |
+|---|---|---|
+| `WebhookClaim.cfg` | the design | holds, 24 distinct states |
+| `WebhookClaimBroken.cfg` | the claim reads only the window of oldest due rows | one host's backlog fills the window and the others are never read |
+| `WebhookClaimBrokenFixedStart.cfg` | every walk starts at the same host | hosts past the walk's length are never visited |
+| `WebhookClaimBrokenNoReserve.cfg` | no slot is kept for a host holding none | two hanging hosts take every slot |
+
+## Bounds
+
+3 hosts, 6 slots, 3 per host, 3 reserved, a walk of 1 host. Liveness assumes that claims keep
+happening and that every start position keeps being drawn, which a uniform random start gives with
+probability 1. No request has to finish.
+
+Left out: ages inside a host's backlog, leases, several nodes (`SKIP LOCKED` only makes a claim
+shorter), and a window that spans several hosts, which the claim treats like one.
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `Claim(s)` | `webhook_claim_candidates` and `store.ClaimDueWebhookDeliveries`; `s` is the `Start` the dispatcher draws |
+| `Finish(h)` | `dispatcher.release` freeing a slot |

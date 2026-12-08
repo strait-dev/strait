@@ -41,19 +41,24 @@ func claimRows(rows []domain.WebhookDelivery, claim domain.WebhookClaim, claimed
 		held[host] = count
 	}
 	var taken []domain.WebhookDelivery
-	for _, row := range rows {
-		if len(taken) >= claim.Limit || claimed[row.ID] {
-			continue
+	// pass takes the oldest rows that allowed admits, up to total in all.
+	pass := func(total int, allowed func(host string) bool) {
+		for _, row := range rows {
+			if len(taken) >= total || claimed[row.ID] {
+				continue
+			}
+			if parsed, err := url.Parse(row.WebhookURL); err == nil {
+				row.EndpointHost = strings.ToLower(parsed.Host)
+			}
+			if !allowed(row.EndpointHost) {
+				continue
+			}
+			held[row.EndpointHost]++
+			claimed[row.ID] = true
+			taken = append(taken, row)
 		}
-		if parsed, err := url.Parse(row.WebhookURL); err == nil {
-			row.EndpointHost = strings.ToLower(parsed.Host)
-		}
-		if held[row.EndpointHost] >= claim.PerHost {
-			continue
-		}
-		held[row.EndpointHost]++
-		claimed[row.ID] = true
-		taken = append(taken, row)
 	}
+	pass(claim.Limit-claim.Reserved, func(host string) bool { return held[host] < claim.PerHost })
+	pass(claim.Limit, func(host string) bool { return held[host] == 0 })
 	return taken
 }
