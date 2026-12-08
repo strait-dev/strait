@@ -2,7 +2,6 @@ package grpc
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -14,22 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// unreachableSubscribePublisher stands in for Redis being unreachable.
-type unreachableSubscribePublisher struct{ noopPub }
-
-func (unreachableSubscribePublisher) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
-	return nil, errors.New("dial tcp: connect: connection refused")
-}
-
 // closedPubSubSubscription is what a caller holds when its subscription ended
-// without any message: the degraded publisher returns one with a nil error.
+// without any message.
 func closedPubSubSubscription(t *testing.T) *pubsub.Subscription {
 	t.Helper()
-	publisher := pubsub.NewResilientPublisher(unreachableSubscribePublisher{}, nil, 1)
-	sub, err := publisher.Subscribe(t.Context(), "apikey:revoked:key-1")
-	require.NoError(t, err)
-	require.NotNil(t, sub)
-	return sub
+	ch := make(chan []byte)
+	close(ch)
+	return pubsub.NewSubscription(ch, func() {})
 }
 
 func assertStreamStaysOpen(t *testing.T, streamErr <-chan error) {
