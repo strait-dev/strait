@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -77,6 +78,15 @@ func profileWindow(b *testing.B, name string) func() {
 	}
 }
 
+// connectConcurrency is how many streams connect at once: STRAIT_PLANE_CONNECT_CONCURRENCY, or 64.
+// A restart sends every worker at the same time, so a storm is run with a few hundred.
+func connectConcurrency() int {
+	if n, err := strconv.Atoi(os.Getenv("STRAIT_PLANE_CONNECT_CONCURRENCY")); err == nil && n > 0 {
+		return n
+	}
+	return 64
+}
+
 func heapInUse() uint64 {
 	runtime.GC()
 	var stats runtime.MemStats
@@ -125,6 +135,12 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	loops.Add(2)
 	go func() { defer loops.Done(); srv.liveness.run(ctx) }()
 	go func() { defer loops.Done(); srv.logs.run(ctx) }()
+	// STRAIT_PLANE_AUDIT_GROUP=off leaves the group commit of lifecycle audit events stopped, so
+	// every connect appends its own entry, as before the group commit existed.
+	if os.Getenv("STRAIT_PLANE_AUDIT_GROUP") != "off" {
+		loops.Add(1)
+		go func() { defer loops.Done(); srv.audit.run(ctx) }()
+	}
 	lc := net.ListenConfig{}
 	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	require.NoError(b, err)
@@ -153,8 +169,10 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	stopConnectProfile := profileWindow(b, fmt.Sprintf("connect-%d", streams))
 	connectStart := time.Now()
 	var connectErrors atomic.Int64
+	var connectMu sync.Mutex
+	connectLatencies := make([]time.Duration, 0, streams)
 	var firstConnectError atomic.Value
-	slots := make(chan struct{}, 64)
+	slots := make(chan struct{}, connectConcurrency())
 	var connecting sync.WaitGroup
 	for i := range streams {
 		slots <- struct{}{}
@@ -163,10 +181,15 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 			defer connecting.Done()
 			defer func() { <-slots }()
 			project := projects[i/planeStreamsPerProject]
+			began := time.Now()
 			if err := startPlaneWorker(ctx, workersDone, conns[i%planeClientConns], project, fmt.Sprintf("plane-worker-%d-%d", streams, i)); err != nil {
 				connectErrors.Add(1)
 				firstConnectError.CompareAndSwap(nil, err.Error())
+				return
 			}
+			connectMu.Lock()
+			connectLatencies = append(connectLatencies, time.Since(began))
+			connectMu.Unlock()
 		}()
 	}
 	connecting.Wait()
@@ -221,6 +244,12 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	b.ReportMetric(float64(heapAfter-heapBefore)/float64(streams), "heap-B/stream")
 	b.ReportMetric(float64(goroutinesAfter-goroutinesBefore)/float64(streams), "goroutines/stream")
 	b.ReportMetric(float64(connectTime.Microseconds())/float64(streams), "connect-us/stream")
+	sort.Slice(connectLatencies, func(i, j int) bool { return connectLatencies[i] < connectLatencies[j] })
+	if len(connectLatencies) > 0 {
+		b.ReportMetric(float64(connectLatencies[len(connectLatencies)/2].Microseconds())/1000, "connect-p50-ms")
+		b.ReportMetric(float64(connectLatencies[len(connectLatencies)*99/100].Microseconds())/1000, "connect-p99-ms")
+	}
+	b.ReportMetric(float64(streams)/connectTime.Seconds(), "connects/s")
 }
 
 // startPlaneWorker opens one worker stream, registers it, waits for the ack, and then answers
