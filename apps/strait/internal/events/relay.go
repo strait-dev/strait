@@ -306,7 +306,12 @@ func (r *Relay) pass(ctx context.Context, fence int64) (bool, error) {
 		}
 		outcomes := make([]store.OutboxOutcome, 0, len(done.delivered)+len(done.failed))
 		for _, e := range done.delivered {
-			outcomes = append(outcomes, store.OutboxOutcome{ID: e.event.ID, Attempts: e.event.Attempts})
+			outcomes = append(outcomes, store.OutboxOutcome{
+				ID: e.event.ID, Attempts: e.event.Attempts,
+				// The export would only mark it, and a second write of the row costs
+				// more than the first.
+				ExportDone: r.cfg.Analytics != nil && e.exportsNothing(),
+			})
 		}
 		for _, failed := range done.failed {
 			outcomes = append(outcomes, r.failure(ctx, failed.event, failed.cause))

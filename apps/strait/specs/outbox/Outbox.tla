@@ -18,6 +18,9 @@ CONSTANTS
     MaxFreezes,      \* relays that stop running, possibly for good
     Serialized,      \* producers of one aggregate hold a common row lock
     Analytics,       \* the export loop runs
+    NoRow,           \* events that have no analytics row: the export only marks them
+    ExportAtPublish, \* which events the publishing pass marks exported itself:
+                     \* "rowless" the ones in NoRow; the mutation "all" every one
     IdleTimeout,     \* idle_session_timeout on the leader's session
     ShareLock,       \* HoldOutboxFence uses FOR SHARE
     Watermark,       \* mutation: scan after the highest published seq
@@ -60,7 +63,7 @@ TypeOK ==
     /\ ev \in [Seqs -> {"none", "open", "committed", "rolledback"}]
     /\ row \in [Seqs -> [published : BOOLEAN, failed : BOOLEAN,
                          backoff : BOOLEAN, attempts : 0..MaxAttempts,
-                         exported : BOOLEAN]]
+                         exported : BOOLEAN, chRow : BOOLEAN]]
     /\ sinkRows \in [Seqs -> 0..2]
     /\ fence \in 0..MaxFence
     /\ lock \in Relays \cup {NoOne}
@@ -80,7 +83,7 @@ Init ==
     /\ ev = [s \in Seqs |-> "none"]
     /\ row = [s \in Seqs |-> [published |-> FALSE, failed |-> FALSE,
                               backoff |-> FALSE, attempts |-> 0,
-                              exported |-> FALSE]]
+                              exported |-> FALSE, chRow |-> FALSE]]
     /\ sinkRows = [s \in Seqs |-> 0]
     /\ fence = 0
     /\ lock = NoOne
@@ -247,6 +250,14 @@ Broadcast(r) ==
     /\ relay' = [relay EXCEPT ![r].pc = "sent"]
     /\ UNCHANGED <<ev, row, sinkRows, fence, lock>>
 
+\* MarkOutboxEvents sets exported_at in the same statement for an event whose
+\* export would write nothing (events.exportsNothing). An event with a row is left
+\* for the export loop, which inserts the row first.
+MarkedAtPublish(s) ==
+    CASE ExportAtPublish = "rowless" -> s \in NoRow
+      [] ExportAtPublish = "all" -> TRUE
+      [] OTHER -> FALSE
+
 \* MarkOutboxEvents and COMMIT. A dead transaction writes nothing.
 Commit(r) ==
     /\ Running(r) /\ relay[r].pc = "sent"
@@ -256,7 +267,8 @@ Commit(r) ==
        IF relay[r].tx = "open"
        THEN /\ row' = [s \in Seqs |->
                   IF s \in ok
-                  THEN [row[s] EXCEPT !.published = TRUE, !.backoff = FALSE]
+                  THEN [row[s] EXCEPT !.published = TRUE, !.backoff = FALSE,
+                                      !.exported = @ \/ (Analytics /\ MarkedAtPublish(s))]
                   ELSE IF s \in bad
                   THEN [row[s] EXCEPT
                           !.attempts = IF @ < MaxAttempts THEN @ + 1 ELSE @,
@@ -305,10 +317,12 @@ ExportMark(r) ==
     /\ LET stale == relay[r].exportFence # fence
            refused == stale /\ FencedExport
        IN
-       /\ row' = IF refused THEN row
-                 ELSE [s \in Seqs |->
-                         IF s \in relay[r].export
-                         THEN [row[s] EXCEPT !.exported = TRUE] ELSE row[s]]
+       \* The insert is outside any transaction, so a refused mark leaves its row.
+       /\ row' = [s \in Seqs |->
+                    IF s \in relay[r].export
+                    THEN [row[s] EXCEPT !.chRow = @ \/ s \notin NoRow,
+                                        !.exported = @ \/ ~refused]
+                    ELSE row[s]]
        /\ flags' = IF stale /\ ~refused
                    THEN flags \cup {"staleExport"} ELSE flags
     /\ relay' = [relay EXCEPT ![r].export = {}, ![r].exportFence = 0]
@@ -427,10 +441,15 @@ FirstSentInOrder == "firstSentOrder" \notin flags
 \* A client connected all along never applies an older state over a newer one.
 ClientNeverGoesBack == "clientRegressed" \notin flags
 
+\* An event marked exported has its analytics row, or has none to write.
+ExportedHasRow ==
+    \A s \in Seqs : row[s].exported => s \in NoRow \/ row[s].chRow
+
 \* Every committed event reaches the delivery rows, and analytics.
 EveryEventDelivered ==
     <>[](\A s \in Seqs : ev[s] = "committed" =>
-            sinkRows[s] = 1 /\ (Analytics => row[s].exported))
+            sinkRows[s] = 1 /\ (Analytics => row[s].exported
+                                              /\ (s \in NoRow \/ row[s].chRow)))
 
 \* Every committed event is sent to Redis.
 EveryEventSent == <>[](\A s \in Seqs : ev[s] = "committed" => s \in sent)

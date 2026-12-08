@@ -166,7 +166,7 @@ func (m *relayMemory) MarkOutboxEvents(_ context.Context, _ store.SystemScope, o
 		m.outcomes[outcome.ID] = outcome
 		if outcome.Error == "" {
 			m.published[outcome.ID] = true
-			if exportDone {
+			if exportDone || outcome.ExportDone {
 				m.exported[outcome.ID] = true
 			}
 		}

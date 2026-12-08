@@ -127,8 +127,10 @@ entries in the `seq` ranges that `record.appended` events name.
    projects with a log drain to their feed in one, and appends the audit entries in one batch, last,
    so that a chain's head is
    locked for the end of the pass only. It publishes live updates and invalidations and marks the
-   events in one statement. The number of round trips does not grow with the batch, and an event
-   that writes nothing costs none of its own.
+   events in one statement. With an analytics store, the same statement also marks exported an
+   event that the export would write no row for (`run.created`, a run that is not finished, and
+   the like), so such an event is written once and not twice. The number of round trips does not
+   grow with the batch, and an event that writes nothing costs none of its own.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
@@ -158,6 +160,11 @@ entries in the `seq` ranges that `record.appended` events name.
   when it runs again.
 - The leader raises the fence through the listener session, never through the pool. A relay whose
   session is gone has lost the lock, and a raise made another way would fence off its successor.
+- An event's analytics row comes from its payload and from reads made at export time. The pass
+  that publishes an event marks it exported only when no row can come from it
+  (`exportsNothing`, held to the export by `TestRelayMarksRowlessEventsExportedWhenPublished`), so
+  a new analytics row for an existing topic needs that function to change with it
+  ([the model](../../specs/outbox/README.md), `OutboxBrokenExportAtPublish.cfg`).
 - The ClickHouse insert is outside any transaction. A relay replaced while it inserts leaves its
   rows there, and the successor inserts them again. A pass given up in the middle of a long
   timeline inserts that run's rows again too. A run that finishes a second time (a dead letter

@@ -59,6 +59,28 @@ func (r *Relay) ExportPending(ctx context.Context) error {
 	return err
 }
 
+// exportsNothing reports whether the export would write no analytics row for the
+// event and only mark it. It is true only for an event that no row can come from:
+// whether a wait or a run that has a row is still there is read at export time, so
+// those events are left to the export. The cases mirror exportBatch.add, and
+// TestRelayMarksRowlessEventsExportedWhenPublished holds the two together.
+func (e *batchEvent) exportsNothing() bool {
+	if e.finished() || e.waitID != "" {
+		return false
+	}
+	if e.workflow != nil && e.workflow.firstOutcome() {
+		return false
+	}
+	if _, ok := decodeApproval(e.event); ok {
+		return false
+	}
+	if _, ok := decodeClosedWait(e.event); ok {
+		return false
+	}
+	_, ranStep := decodeRanStep(e.event)
+	return !ranStep
+}
+
 // pendingExport is the rows of one event that the store takes or refuses
 // together.
 type pendingExport struct {
