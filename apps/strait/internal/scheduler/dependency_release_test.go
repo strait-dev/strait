@@ -75,20 +75,17 @@ func (f *fakeHeldRuns) movesSnapshot() []store.RunMove {
 	return append([]store.RunMove(nil), f.moves...)
 }
 
-func (f *fakeHeldRuns) MoveRuns(_ context.Context, moves []store.RunMove) ([]error, error) {
+func (f *fakeHeldRuns) UpdateRunStatus(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.moveErr != nil {
-		return nil, f.moveErr
+		return f.moveErr
 	}
-	f.moves = append(f.moves, moves...)
-	results := make([]error, len(moves))
-	for i, move := range moves {
-		if f.conflicts[move.RunID] {
-			results[i] = store.ErrRunConflict
-		}
+	if f.conflicts[id] {
+		return store.ErrRunConflict
 	}
-	return results, nil
+	f.moves = append(f.moves, store.RunMove{RunID: id, From: from, To: to})
+	return nil
 }
 
 func heldMoveIDs(moves []store.RunMove) []string {

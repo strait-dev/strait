@@ -160,17 +160,28 @@ type racingMoves struct {
 	*store.Queries
 }
 
-func (r racingMoves) MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error) {
-	for _, move := range moves {
-		if err := r.UpdateRunStatus(ctx, move.RunID, move.From, move.To, nil); err != nil {
-			return nil, err
-		}
+func (r racingMoves) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+	if err := r.Queries.UpdateRunStatus(ctx, id, from, to, nil); err != nil {
+		return err
 	}
-	return r.Queries.MoveRuns(ctx, moves)
+	return r.Queries.UpdateRunStatus(ctx, id, from, to, fields)
+}
+
+// startsFirst starts the run the sweep is about to queue and has it open a wait, as a claim, an
+// event wait and the heartbeat of a worker do between the sweep's read and its write.
+type startsFirst struct {
+	*store.Queries
+	exec func(sql string, args ...any)
+}
+
+func (r startsFirst) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+	r.exec(`UPDATE runs SET started_at = now() WHERE id = $1`, id)
+	return r.Queries.UpdateRunStatus(ctx, id, from, to, fields)
 }
 
 // DEPREL-023: a run the callback queued between the sweep's read and its write is no failure and
 // no second release: the store answers a move that had already happened without writing it again.
+// The sweep counts that answer as a release; the count is a metric, the run is queued once.
 func TestDependencyRelease_RunQueuedByTheCallbackFirstIsNotAnError(t *testing.T) {
 	f := newHeldFixture(t, "completed")
 	run := f.heldRun("both")
@@ -190,6 +201,23 @@ func TestDependencyRelease_RunQueuedByTheCallbackFirstIsNotAnError(t *testing.T)
 
 	assert.Equal(t, domain.RunStateQueued, f.state(run))
 	assert.Equal(t, before+1, readyGeneration(), "the run was queued once, so one ready event is owed")
+}
+
+// DEPREL-025: a run that started and opened a wait after the sweep listed it is waiting again,
+// and the sweep does not queue it.
+func TestDependencyRelease_DoesNotQueueARunThatStartedSinceTheList(t *testing.T) {
+	f := newHeldFixture(t, "completed")
+	run := f.heldRun("started-meanwhile")
+	f.dependencyRun("started-meanwhile", domain.RunStateCompleted)
+	sweep := scheduler.NewDependencyRelease(startsFirst{Queries: f.q, exec: f.exec}, scheduler.DependencyReleaseConfig{
+		Logger: slog.New(slog.DiscardHandler),
+	}).WithAdvisoryLocker(f.q)
+
+	released, err := sweep.RunOnce(f.ctx)
+	require.NoError(t, err)
+
+	assert.Zero(t, released)
+	assert.Equal(t, domain.RunStateWaiting, f.state(run), "a started run waits for what it opened, not for the dependency")
 }
 
 // DEPREL-024: a run that waits for an event or a child, which started, and a snoozed run are not
