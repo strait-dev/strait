@@ -67,7 +67,7 @@ func BenchmarkHandleTriggerJob(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{"payload":{"key":"value"}}`
 	var reqCount atomic.Uint64
 
@@ -105,7 +105,7 @@ func BenchmarkHandleTriggerJob_EmptyPayload(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{}`
 	var reqCount atomic.Uint64
 
@@ -143,7 +143,7 @@ func BenchmarkHandleBulkTrigger(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{"items":[{},{},{},{},{},{},{},{},{},{}]}`
 
 	b.ReportAllocs()
@@ -181,7 +181,7 @@ func BenchmarkHandleBulkTrigger_500Items(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	// Build a 500-item JSON body.
 	var sb strings.Builder
@@ -228,7 +228,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{"run_ids":["run-1","run-2","run-3","run-4","run-5","run-6","run-7","run-8","run-9","run-10"]}`
 
 	b.ReportAllocs()
@@ -258,7 +258,7 @@ func BenchmarkHandleStats(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -297,7 +297,7 @@ func BenchmarkHandleListJobs(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -335,7 +335,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	auth := "Bearer " + rawKey
 
 	b.ReportAllocs()

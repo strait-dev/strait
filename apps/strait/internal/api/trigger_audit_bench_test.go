@@ -34,7 +34,7 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	body := `{"payload":{"key":"value"}}`
 	var reqCount atomic.Uint64
@@ -67,7 +67,7 @@ func BenchmarkEmitAuditEventAsync_EmptyDetails(b *testing.B) {
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
@@ -90,7 +90,7 @@ func BenchmarkEmitAuditEventAsync_SmallDetails(b *testing.B) {
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
@@ -122,7 +122,7 @@ func BenchmarkEmitAuditEventRawAsync_ImmediateDetails(b *testing.B) {
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
@@ -152,7 +152,7 @@ func BenchmarkEmitAuditEvent_Sync(b *testing.B) {
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")

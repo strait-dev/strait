@@ -46,7 +46,7 @@ func newKeysetHarness(t *testing.T) *keysetHarness {
 		Store:  st,
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return &keysetHarness{srv: srv, st: st, db: db, projectID: testutil.ID("project-keyset-" + uuid.Must(uuid.NewV7()).String())}
 }
 

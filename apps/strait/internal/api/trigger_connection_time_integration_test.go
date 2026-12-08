@@ -182,7 +182,7 @@ func newConnTimeHarness(t testing.TB) *connTimeHarness {
 		}),
 		TxPool: pool,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	trigger := func() time.Duration {
 		tracer.reset()

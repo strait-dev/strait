@@ -44,7 +44,7 @@ func BenchmarkSDKEvents(b *testing.B) {
 			TickInterval: 10 * time.Millisecond, ConsumerName: "api-sdk-events-" + uuid.Must(uuid.NewV7()).String(),
 		}),
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	projectID := testutil.ID("project-sdk-events")
 	_, err = db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "sdk events")
