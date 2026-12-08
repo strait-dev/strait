@@ -89,9 +89,9 @@ type retryResult struct {
 	calls  map[string][]Call
 	runs   map[string]RunState
 	// shifts is, per scheduled retry, how far its due time sits from the
-	// database clock: next_retry_at (stamped by the engine process that
-	// failed the attempt) minus scheduled_at (the database's NOW() in the
-	// same insert) minus the 1 s default delay. Jitter adds up to 200 ms.
+	// database clock: next_retry_at (the delay the engine process that
+	// failed the attempt computed, added to the database's now()) minus
+	// scheduled_at (the database's NOW() in the same insert) minus the 1 s default delay. Jitter adds up to 200 ms.
 	shifts []time.Duration
 	// shiftIDs names the run of each entry of shifts.
 	shiftIDs []string
@@ -111,30 +111,6 @@ func without(ids, skip []string) []string {
 		}
 	}
 	return out
-}
-
-// excludeClockExpired handles runs that finished expired because an engine
-// process clock stamped their expiry or retry due time in the past (bug). Each
-// is excluded from the checks of the rest of the stack and, outside strict
-// mode, dropped from rep so it is not reported as a failure; in strict mode rep
-// keeps them and fails.
-func excludeClockExpired(t *testing.T, s *Stack, rep *Report, bug string) {
-	t.Helper()
-	var ids []string
-	for _, r := range rep.NotCompleted {
-		if r.Status == domain.RunStateExpired {
-			ids = append(ids, r.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	s.Exclude(ids...)
-	t.Logf("%d runs expired on a clock miss (%s): %v", len(ids), bug, ids)
-	if knownMiss(t, bug) {
-		return
-	}
-	rep.NotCompleted = slices.DeleteFunc(slices.Clone(rep.NotCompleted), func(r RunState) bool { return slices.Contains(ids, r.ID) })
 }
 
 // explain logs, for each listed run, its state, its calls, its attempts, and
@@ -352,10 +328,11 @@ func absDuration(d time.Duration) time.Duration {
 // Which clock decides what, in the engine: a delayed run comes due when
 // the database's NOW() passes its scheduled_at, and a claim's lease expires
 // when the database's NOW() passes its last heartbeat (also stamped with
-// NOW()) by STALE_THRESHOLD. A retry's due time is stamped by the engine
-// process that failed the attempt, from its own clock, and compared with the
-// database's NOW(); a run's expiry is stamped by the API process the same way.
-// DUR-Q1 decides the database clock for all of them.
+// NOW()) by STALE_THRESHOLD. A retry's due time and a run's expiry are
+// computed by the process that fails the attempt or takes the trigger, from its
+// own clock, as a delay from now; the store writes the delay added to the
+// database's NOW(), so a process clock that is off moves neither. DUR-Q1
+// decides the database clock for all of them.
 func TestEngineProcessClocks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -424,7 +401,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		t.Logf("delayed after the jump: late p50=%s p99=%s max=%s", Percentile(late, 50).Round(time.Millisecond), Percentile(late, 99).Round(time.Millisecond), Percentile(late, 100).Round(time.Millisecond))
 		t.Logf("retry timer after the jump: %s", rr)
 		if Percentile(rr.gaps, 50) < firstRetryDelay*8/10 {
-			t.Logf("DUR-093 finding: after a -1 h jump a retry fires as soon as it is scheduled (failed answer to retry call p50=%s) instead of after its 1 s delay: the due time comes from the process clock", Percentile(rr.gaps, 50).Round(time.Millisecond))
+			t.Errorf("DUR-093: after a -1 h jump a retry fires as soon as it is scheduled (failed answer to retry call p50=%s) instead of after its 1 s delay: the due time comes from the process clock", Percentile(rr.gaps, 50).Round(time.Millisecond))
 		}
 
 		require.Len(t, wakes, 300)
@@ -451,7 +428,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		}
 		t.Logf("delayed: late p50=%s p99=%s max=%s (due time decided by the database clock)",
 			Percentile(late, 50).Round(time.Millisecond), Percentile(late, 99).Round(time.Millisecond), Percentile(late, 100).Round(time.Millisecond))
-		t.Logf("retry timer: %s; %d retries due on the +10 s clock, %d on the real clock (due time decided by the clock of the process that failed the attempt)", rr, slow, fast)
+		t.Logf("retry timer: %s; %d retries due 5 s or more late, %d on time (due time decided by the database clock)", rr, slow, fast)
 
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
@@ -479,10 +456,8 @@ func TestEngineProcessClocks(t *testing.T) {
 		require.NotEmpty(t, rr.shifts)
 		checkBar(t, "DUR-095", absDuration(Percentile(rr.shifts, 50)), timerWakeBound, "retry due time shift from the database clock with engine clocks at -1 h")
 
-		// The API clock is moved only now: it stamps every run's expiry, and a
-		// run created with an expiry in the past can end expired before it is
-		// dispatched (#28), which would lose the stall and retry runs above to
-		// the expiry miss instead of measuring the worker clocks.
+		// The API clock is moved only now, so the runs above are made on a clock
+		// that is on time and the expiry of this last run is what it measures.
 		setClocks(t, clocks, map[string]time.Duration{"api": -time.Hour})
 		var expiryShift float64
 		var out struct {
@@ -499,7 +474,6 @@ func TestEngineProcessClocks(t *testing.T) {
 		checkBar(t, "DUR-095", absDuration(shift), timerWakeBound, "run expiry shift from the database clock with the API clock at -1 h")
 		finished, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 		require.NoError(t, err)
-		excludeClockExpired(t, s, &finished, "strait-v2-plan#28")
 		assert.Empty(t, finished.Problems(), finished.String())
 	})
 }

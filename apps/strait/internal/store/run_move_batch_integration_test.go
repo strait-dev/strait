@@ -315,9 +315,10 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 	// Everything a move writes, without ids and without the times the database sets itself.
 	const snapshot = `
 		SELECT jsonb_build_object(
-			'run', (SELECT to_jsonb(r) - ARRAY['id','created_at','updated_at','queued_at','started_at','deadline_at','scheduled_at','root_run_id','definition_id','version_id','project_id','environment_id']
+			'run', (SELECT to_jsonb(r) - ARRAY['id','created_at','updated_at','queued_at','started_at','deadline_at','scheduled_at','next_retry_at','root_run_id','definition_id','version_id','project_id','environment_id']
 			               - CASE WHEN $2::boolean THEN ARRAY[]::text[] ELSE ARRAY['finished_at'] END FROM runs r WHERE r.id = $1::uuid),
 			'started', (SELECT r.started_at IS NOT NULL FROM runs r WHERE r.id = $1::uuid),
+			'retry_set', (SELECT r.next_retry_at IS NOT NULL FROM runs r WHERE r.id = $1::uuid),
 			'finished', (SELECT r.finished_at IS NOT NULL FROM runs r WHERE r.id = $1::uuid),
 			'attempts', (SELECT jsonb_agg(jsonb_build_object('n', a.attempt_number, 'outcome', a.outcome, 'error', a.error, 'leased', a.lease_duration IS NOT NULL) ORDER BY a.attempt_number)
 			             FROM run_attempts a WHERE a.run_id = $1::uuid),

@@ -48,7 +48,6 @@ var knownMisses = map[string]knownMissBar{
 	"DUR-007": {"strait-v2-plan#26", "10,000 timers due within a minute with dispatch on 2 workers: wake p99 2.56 s on the worse of two runs (95 ms on the other)"},
 	"DUR-006": {"strait-v2-plan#25", "shipped lease timings: takeover waits STALE_THRESHOLD 60 s plus up to REAPER_INTERVAL 30 s; measured first progress 62 s, 62 s, 92 s over 3 kills"},
 	"DUR-010": {"strait-v2-plan#27", "the stalled process's late retry write requeues a run another process took over; 5 of 5 runs called attempt 2 a second time 60 s after SIGCONT"},
-	"DUR-095": {"strait-v2-plan#28", "a retry's due time is stamped from the failing engine process's clock and a run's expiry from the API process's clock; with those clocks at -1 h both sit -1h0m0s from the database clock"},
 }
 
 // checkFinding asserts ok. For a known miss it logs the finding and asserts

@@ -131,6 +131,14 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 			(key == "started_at" && to == domain.RunStateRunning) {
 			continue
 		}
+		if key == "next_retry_at" {
+			delay, err := dueDelayOf(fields[key])
+			if err != nil {
+				return nil, fmt.Errorf("move field %s: %w", key, err)
+			}
+			sets = append(sets, "next_retry_at = now() + "+args.add(delay)+"::interval")
+			continue
+		}
 		value, err := runStatusValue(key, fields[key])
 		if err != nil {
 			return nil, err
