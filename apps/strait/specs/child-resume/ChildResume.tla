@@ -15,7 +15,9 @@ CONSTANTS
     AtomicResume, \* a sent event marks its wait and queues the parent in one transaction
     LostResume,   \* some writer marks the wait received and never queues the parent
     SweepLocks,   \* the repair re-reads the wait and the parent under the parent's row lock
-    SameStart     \* the repair acts only on the start that opened the wait
+    SameStart,    \* the repair acts only on the start that opened the wait
+    LoseTell      \* a finished child may never tell its parent: the process dies after the
+                  \* child's final commit, or the child ended by a path that does not tell
 
 Ext == "ext"                       \* the wait opened by wait-for-event
 Waits == IF External THEN Awaited \cup {Ext} ELSE Awaited
@@ -57,6 +59,16 @@ Finish(c) ==
     /\ child[c] = "running"
     /\ child' = [child EXCEPT ![c] = "done"]
     /\ UNCHANGED <<parent, wait, tx, others, lock, early, repair>>
+
+\* The call to store.ReceiveSpawnWait never happens. In the code only the SDK
+\* handlers call it (tellParent, internal/api/sdk_terminal.go): a child that the
+\* executor, the worker plane or the reaper ends tells nobody, and so does one whose
+\* process dies between its final commit and the call.
+Forget(c) ==
+    /\ LoseTell
+    /\ child[c] = "done" /\ tx[c] = "idle"
+    /\ tx' = [tx EXCEPT ![c] = "done"]
+    /\ UNCHANGED <<parent, wait, child, others, lock, early, repair>>
 
 \* store.ReceiveSpawnWait: lock the parent's row. A child with no open wait of its
 \* own changes nothing.
@@ -175,7 +187,7 @@ SweepQueue(s) ==
 Next ==
     \/ Send \/ SendQueue \/ Lose \/ Claim \/ WaitAgain
     \/ \E s \in Sweepers : SweepList(s) \/ SweepQueue(s)
-    \/ \E c \in Children : Finish(c) \/ Begin(c) \/ Check(c) \/ Commit(c)
+    \/ \E c \in Children : Finish(c) \/ Begin(c) \/ Check(c) \/ Commit(c) \/ Forget(c)
 
 Spec == Init /\ [][Next]_vars
 
@@ -198,6 +210,11 @@ NoEarlyResume == ~early
 
 \* When every child is dealt with and nothing is open, the parent is queued: two
 \* children finishing at once cannot each leave the resume to the other.
+\* When every awaited child has ended and been dealt with and the parent waits on nothing
+\* else, the parent is not left waiting.
+AwaitedEndResumes ==
+    ((\A c \in Awaited : child[c] = "done" /\ tx[c] = "done") /\ ~External) => parent # "waiting"
+
 NotStuck ==
     ((\A c \in Children : tx[c] = "done") /\ Open = {}) => parent = "queued"
 =============================================================================

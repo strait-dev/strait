@@ -13,6 +13,7 @@ else.
 |---|---|
 | `Finish` | the child's move into a final state |
 | `Begin`, `Check`, `Commit` | `store.ReceiveSpawnWait`: lock the parent's row, close the child's own wait, queue the parent when no wait is open |
+| `Forget` | the call to `store.ReceiveSpawnWait` that never happens: `tellParent`, `internal/api/sdk_terminal.go`, is the only caller, so a child that the executor, the worker plane or the reaper ends tells nobody, and a process that dies after the child's final commit does not tell either |
 | `Send` | the event of a `wait-for-event` call arriving (`store.ReceiveEventAndRequeueRun`), from `POST /v1/events/{key}/send` and from the send by prefix |
 | `SendQueue` | the second transaction of a send in two steps, which no code does any more |
 | `Lose` | a received wait that queued nobody: what the repair is a backstop for |
@@ -28,12 +29,18 @@ cd apps/strait/specs/child-resume
 everystate ChildResume.tla                                          # exit 0
 everystate -config ChildResumeExternal.cfg ChildResume.tla          # exit 0
 everystate -config ChildResumeSweep.cfg ChildResume.tla             # exit 0
+everystate -config ChildResumeFindingNoTell.cfg ChildResume.tla     # exit 12, AwaitedEndResumes
 everystate -config ChildResumeBroken.cfg ChildResume.tla            # exit 12, NoEarlyResume
 everystate -config ChildResumeBrokenNoLock.cfg ChildResume.tla      # exit 12, NotStuck
 everystate -config ChildResumeBrokenSweepList.cfg ChildResume.tla   # exit 12, NoEarlyResume
 everystate -config ChildResumeBrokenSplitSend.cfg ChildResume.tla   # exit 12, NoEarlyResume
 everystate -config ChildResumeBrokenAnyStart.cfg ChildResume.tla    # exit 12, NoEarlyResume
 ```
+
+`ChildResumeFindingNoTell.cfg` is the code as it is: a parent that awaits a child is queued only when
+the child ends through the SDK handlers. The docs promise that for a child that "reports `complete` or
+`fail`"; a child that ends any other way leaves the parent waiting until its wait times out. Known
+and open for the worker work (decisions log, P3-17 round 6).
 
 The broken configurations remove one guard each:
 

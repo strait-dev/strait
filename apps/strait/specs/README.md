@@ -125,6 +125,7 @@ Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
 | runs | no start in `waiting` (job dependencies), no snooze, no wake by wake time, no ending without attempts spent, no dead-letter cap, no bulk cancel, no retention | actions, `RunsFull.cfg`, `RunsLive.cfg`, three mutations |
 | retention | the dead-letter replay requeued the run in place; the code creates a new run without the key | `InPlaceReplay` mutation only; the main model has no replay of the first run |
 | claim, gatepark, moves, returnbatch, budgets, spawn-wait, child-resume | a private idea of which run moves are legal | `RunMovesLegal` from `RunFSM` |
+| child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeFindingNoTell.cfg` |
 | depwait (new) | nothing modelled the release of runs held on dependencies | three findings, below |
 
 Findings in the code, each with a `Finding` configuration that fails today:
@@ -133,6 +134,9 @@ Findings in the code, each with a `Finding` configuration that fails today:
    held on dependencies can wait for ever. The release is one post-commit call
    (`tryReleaseDependencyRuns`, `internal/workflow/callback.go`) with a list of 1000, and no loop
    repairs it. Not fixed here: the file belongs to the workflow step work.
-2. `child-resume`: a child that ends through the executor, the worker plane or the reaper does not
-   resume a parent that awaits it; only the SDK handlers call `tellParent`
+2. `ChildResumeFindingNoTell.cfg`: a child that ends through the executor, the worker plane or the
+   reaper does not resume a parent that awaits it; only the SDK handlers call `tellParent`
    (`internal/api/sdk_terminal.go`). Known; the worker work is to land it.
+3. Not modelled, from reading the code: job chaining (`OnCompleteTrigger`, `internal/worker`) starts
+   the next job from the process that ended the run, after the commit, with no outbox row and no
+   repair loop, so a crash there loses the chained run. The pipeline work replaces chaining.
