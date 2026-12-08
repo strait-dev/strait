@@ -11,6 +11,7 @@ which function or statement each action stands for.
 | [claim](claim/README.md) | the claims of one job's runs: ready events, heartbeats, leases derived from them, lost-worker reapers, retry release and concurrency slots |
 | [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
 | [gatepark](gatepark/README.md) | runs behind a closed endpoint gate: refusals, the one probe, and the release when the endpoint answers |
+| [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |

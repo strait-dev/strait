@@ -44,7 +44,7 @@ func (c pgQueClient) sendTextBatch(ctx context.Context, queueName, eventType str
 func (c pgQueClient) receive(ctx context.Context, queueName string, maxReturn int) ([]pgQueMessage, error) {
 	rows, err := c.db.Query(ctx, `
 		SELECT msg_id, batch_id, payload
-		FROM pgque.receive($1, $2, $3)`, queueName, c.consumerName, maxReturn)
+		FROM queue_receive($1, $2, $3)`, queueName, c.consumerName, maxReturn)
 	if err != nil {
 		return nil, fmt.Errorf("pgque receive: %w", err)
 	}

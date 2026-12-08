@@ -702,7 +702,7 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "pgque.receive"):
+			case strings.Contains(sql, "queue_receive"):
 				return &noRows{}, nil
 			default:
 				t.Fatalf("unexpected query SQL = %s", sql)
@@ -890,7 +890,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "pgque.receive"):
+			case strings.Contains(sql, "queue_receive"):
 				return nil, receiveErr
 			default:
 				t.Fatalf("unexpected query SQL = %s", sql)
@@ -933,7 +933,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			switch {
-			case strings.Contains(sql, "pgque.receive"):
+			case strings.Contains(sql, "queue_receive"):
 				receiveCalls++
 				return &pgQueMessageRows{values: []pgQueMessage{
 					{ID: 2, BatchID: 13, Payload: "not-json"},

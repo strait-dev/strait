@@ -3,6 +3,10 @@
 -- releases one such run when the endpoint is owed a probe, and clears gate once it is open, after
 -- which the run waits only for its job's limits. specs/gatepark models this.
 
+-- The binary receives through queue_receive. A database whose baseline predates it fails here and
+-- not at its first claim.
+SELECT 'queue_receive(text, text, integer)'::regprocedure;
+
 ALTER TABLE run_parked ADD COLUMN gate text;
 -- The run's attempt when it was gated, so a probe goes to the run that has made the fewest.
 ALTER TABLE run_parked ADD COLUMN attempt integer;

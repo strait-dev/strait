@@ -129,7 +129,7 @@ func TestGrantedAppRole(t *testing.T) {
 		exec(t, `SELECT pgque.ticker('probe')`)
 		exec(t, `SELECT pgque.ticker()`)
 
-		rows, err := pool.Query(ctx, `SELECT batch_id FROM pgque.receive('probe', 'c', 10)`)
+		rows, err := pool.Query(ctx, `SELECT batch_id FROM queue_receive('probe', 'c', 10)`)
 		require.NoError(t, err)
 		batches, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 		require.NoError(t, err)

@@ -105,7 +105,8 @@ func TestClaimBatchIsOneRoundTrip(t *testing.T) {
 	require.Len(t, batches, 1, "one batch claims every run")
 	assert.Contains(t, strings.Join(batches[0], "\n"), "UPDATE runs r SET")
 	for _, sql := range queries {
-		assert.Contains(t, sql, "pgque.", "only PgQue calls are sent outside the claim batch: %s", sql)
+		assert.True(t, strings.Contains(sql, "pgque.") || strings.Contains(sql, "queue_receive("),
+			"only PgQue calls are sent outside the claim batch: %s", sql)
 	}
 	assert.Less(t, len(queries), 6, "the calls around the claim do not grow with the batch")
 }

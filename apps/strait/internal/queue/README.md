@@ -120,6 +120,9 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - `queue_release_parked` repeats the claim's rules for whether a run can start. Change both.
 - `pgque.nack` reads its whole batch twice per event, so return events with
   `pgque.nack_many`, never one at a time.
+- Every process receives under one consumer name, so receive with `queue_receive`, never
+  `pgque.receive`: PgQue's own locking raises `does not see tick <NULL>` when another process
+  moves the cursor meanwhile (`specs/sharedconsumer`).
 - The ready-event payload is written and read by hand (`marshalPgQueReadyEventText`,
   `decodePgQueReadyEvent`): flat JSON whose values are strings and integers. A new member of
   another kind needs the reader changed first, in a release before the writer.

@@ -7094,6 +7094,28 @@ $$;
 REVOKE ALL ON FUNCTION queue_maint_retry_events(), queue_maint_rotate_step1(text),
     queue_maint_rotate_step2(), queue_purge_dead_letter(interval, integer) FROM PUBLIC;
 
+-- pgque.receive() for a consumer name that several processes share, as Strait's do. next_batch
+-- locks the subscription row in the statement that joins it to the cursor's tick. A process that
+-- waited there while another moved the cursor joins the new row to the tick it had already read,
+-- finds none, and raises "does not see tick <NULL>". Locking the row first lets next_batch join
+-- in a statement that starts after the move. specs/sharedconsumer models this.
+CREATE FUNCTION queue_receive(p_queue text, p_consumer text, p_max integer) RETURNS SETOF pgque.message
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+BEGIN
+    PERFORM 1
+    FROM pgque.subscription s
+    JOIN pgque.queue q ON q.queue_id = s.sub_queue
+    JOIN pgque.consumer c ON c.co_id = s.sub_consumer
+    WHERE q.queue_name = p_queue AND c.co_name = p_consumer
+    FOR UPDATE OF s;
+    RETURN QUERY SELECT * FROM pgque.receive(p_queue, p_consumer, p_max);
+END;
+$$;
+REVOKE ALL ON FUNCTION queue_receive(text, text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION queue_receive(text, text, integer) TO pgque_reader;
+
 -- Sends ready events from SQL, for the release of parked runs (000025_parked_runs).
 CREATE FUNCTION queue_send_ready(p_queue text, p_events text[]) RETURNS void
     LANGUAGE sql
