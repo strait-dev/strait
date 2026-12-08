@@ -33,19 +33,86 @@ const (
 type SecretShape struct {
 	Name    string
 	Pattern *regexp.Regexp
+	// needs lists literals of which a string must hold at least one to match
+	// Pattern, and foldCase says they are compared without regard to ASCII case.
+	// It lets the scan skip the matcher for a string that cannot hold the shape.
+	needs    []string
+	foldCase bool
+}
+
+// mayMatch is false only when the shape's pattern cannot match s.
+func (sh SecretShape) mayMatch(s string) bool {
+	for _, literal := range sh.needs {
+		if sh.foldCase {
+			if containsFold(s, literal) {
+				return true
+			}
+		} else if strings.Contains(s, literal) {
+			return true
+		}
+	}
+	return len(sh.needs) == 0
+}
+
+// mayMatchBytes is mayMatch for raw JSON text.
+func (sh SecretShape) mayMatchBytes(b []byte) bool {
+	for _, literal := range sh.needs {
+		if sh.foldCase {
+			if containsFoldBytes(b, literal) {
+				return true
+			}
+		} else if bytes.Contains(b, []byte(literal)) {
+			return true
+		}
+	}
+	return len(sh.needs) == 0
+}
+
+// containsFold reports whether s holds lower, an all-lowercase ASCII literal, in
+// any ASCII case. The letters of the literals used here have no other Unicode
+// case form, so this finds what a case-insensitive pattern finds.
+func containsFold(s, lower string) bool {
+	for i := 0; i+len(lower) <= len(s); i++ {
+		if equalFoldAt(s[i:i+len(lower)], lower) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFoldBytes(b []byte, lower string) bool {
+	for i := 0; i+len(lower) <= len(b); i++ {
+		if equalFoldAt(string(b[i:i+len(lower)]), lower) {
+			return true
+		}
+	}
+	return false
+}
+
+func equalFoldAt(window, lower string) bool {
+	for i := 0; i < len(lower); i++ {
+		c := window[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 var recordSecretShapes = []SecretShape{
-	{Name: "stripe_secret_key", Pattern: regexp.MustCompile(`\bsk_(live|test)_[A-Za-z0-9]{16,}\b`)},
-	{Name: "webhook_signing_secret", Pattern: regexp.MustCompile(`\bwhsec_[A-Za-z0-9]{16,}\b`)},
-	{Name: "github_personal_token", Pattern: regexp.MustCompile(`\bghp_[A-Za-z0-9]{20,}\b`)},
-	{Name: "slack_bot_token", Pattern: regexp.MustCompile(`\bxox[bpas]-[A-Za-z0-9-]{20,}\b`)},
-	{Name: "jwt_like", Pattern: regexp.MustCompile(`\bey[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
-	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
-	{Name: "google_api_key", Pattern: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
-	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer [A-Za-z0-9._~+/=-]{16,}\b`)},
-	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
-	{Name: "strait_api_key_raw", Pattern: regexp.MustCompile(`\bstrait_[a-f0-9]{40,}\b`)},
+	{Name: "stripe_secret_key", Pattern: regexp.MustCompile(`\bsk_(live|test)_[A-Za-z0-9]{16,}\b`), needs: []string{"sk_live_", "sk_test_"}},
+	{Name: "webhook_signing_secret", Pattern: regexp.MustCompile(`\bwhsec_[A-Za-z0-9]{16,}\b`), needs: []string{"whsec_"}},
+	{Name: "github_personal_token", Pattern: regexp.MustCompile(`\bghp_[A-Za-z0-9]{20,}\b`), needs: []string{"ghp_"}},
+	{Name: "slack_bot_token", Pattern: regexp.MustCompile(`\bxox[bpas]-[A-Za-z0-9-]{20,}\b`), needs: []string{"xox"}},
+	{Name: "jwt_like", Pattern: regexp.MustCompile(`\bey[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`), needs: []string{"ey"}},
+	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), needs: []string{"AKIA"}},
+	{Name: "google_api_key", Pattern: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), needs: []string{"AIza"}},
+	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer [A-Za-z0-9._~+/=-]{16,}\b`), needs: []string{"bearer "}, foldCase: true},
+	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), needs: []string{"-----BEGIN "}},
+	{Name: "strait_api_key_raw", Pattern: regexp.MustCompile(`\bstrait_[a-f0-9]{40,}\b`), needs: []string{"strait_"}},
 }
 
 // SecretShapes returns the formats RedactSecretShapes removes.
@@ -68,6 +135,9 @@ func redactValue(value any, found map[string]struct{}) (any, bool) {
 	case string:
 		out := v
 		for _, shape := range recordSecretShapes {
+			if !shape.mayMatch(out) {
+				continue
+			}
 			if shape.Pattern.MatchString(out) {
 				found[shape.Name] = struct{}{}
 				out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
@@ -128,6 +198,11 @@ func PrepareRecordData(action string, details json.RawMessage, hidden []string, 
 	if len(details) == 0 {
 		details = json.RawMessage(`{}`)
 	}
+	if len(hidden) == 0 && cannotHoldSecretShape(details) && json.Valid(details) {
+		// Nothing to hide or redact: the data is stored as given, as it is
+		// after the full pass finds nothing to change.
+		return sizeCappedRecordData(action, details, nil)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(details))
 	decoder.UseNumber()
 	var value any
@@ -162,6 +237,27 @@ func PrepareRecordData(action string, details json.RawMessage, hidden []string, 
 		}
 		stored = encoded
 	}
+	return sizeCappedRecordData(action, stored, shapes)
+}
+
+// cannotHoldSecretShape is true when raw JSON text has no escape sequence and
+// holds none of the literals a secret shape needs. An escape could spell a
+// literal that the text does not show, so any backslash sends the data down the
+// full pass.
+func cannotHoldSecretShape(details []byte) bool {
+	if bytes.IndexByte(details, '\\') >= 0 {
+		return false
+	}
+	for _, shape := range recordSecretShapes {
+		if shape.mayMatchBytes(details) {
+			return false
+		}
+	}
+	return true
+}
+
+// sizeCappedRecordData stores data, or the truncation marker when it is over the cap.
+func sizeCappedRecordData(action string, stored json.RawMessage, shapes []string) (RecordData, error) {
 	if len(stored) <= RecordDataCapBytes {
 		return RecordData{Stored: stored}, nil
 	}
