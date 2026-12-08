@@ -21,6 +21,7 @@ type fakeChainStore struct {
 	claimErr error
 	stats    store.RunChainStats
 	claims   int
+	statRead int
 }
 
 type retryCall struct {
@@ -53,6 +54,9 @@ func (f *fakeChainStore) RetryRunChain(_ context.Context, _ store.SystemScope, r
 }
 
 func (f *fakeChainStore) RunChainStats(context.Context, store.SystemScope) (store.RunChainStats, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statRead++
 	return f.stats, nil
 }
 
@@ -134,13 +138,14 @@ func TestChainRelay(t *testing.T) {
 		assert.Len(t, s.due, 20)
 	})
 
-	t.Run("RUNS-236 a relay that was not elected claims nothing", func(t *testing.T) {
+	t.Run("RUNS-236 a relay that was not elected claims nothing and still reports the backlog", func(t *testing.T) {
 		t.Parallel()
 		s := &fakeChainStore{due: []store.RunChain{{RunID: "a", Attempts: 1}}}
 		starter := &fakeStarter{}
 		require.NoError(t, NewChainRelay(s, starter, ChainRelayConfig{Locker: unelectedLocker{}}).RunOnce(ctx))
 		assert.Zero(t, s.claims)
 		assert.Empty(t, starter.started)
+		assert.Equal(t, 1, s.statRead, "a node that lost the election would otherwise keep reporting its last backlog")
 	})
 
 	t.Run("RUNS-236 a claim that failed is the pass's error", func(t *testing.T) {

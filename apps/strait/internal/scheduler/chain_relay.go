@@ -103,13 +103,20 @@ func (r *ChainRelay) Run(ctx context.Context) {
 	loop.Run(ctx)
 }
 
-// RunOnce claims the rows that are due, starts their chains, and reports the backlog. A pass that
-// does not hold the election does nothing.
+// RunOnce claims the rows that are due and starts their chains. A pass that does not hold the
+// election starts nothing. Every node reports the backlog, elected or not: a gauge keeps the last
+// value its process wrote, so a node that stopped leading would otherwise go on reporting the
+// backlog it last saw and hold an alert open after the new leader cleared it.
 func (r *ChainRelay) RunOnce(ctx context.Context) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "scheduler.ChainRelay.RunOnce")
 	defer span.End()
 
 	_, err := runWithOptionalAdvisoryLock(ctx, r.cfg.Locker, chainRelayAdvisoryLockID, r.pass)
+	stats, statsErr := r.store.RunChainStats(ctx, r.system)
+	if statsErr != nil {
+		return errors.Join(err, fmt.Errorf("read run chain backlog: %w", statsErr))
+	}
+	chainRelayMetrics.record(ctx, stats)
 	return err
 }
 
@@ -132,12 +139,6 @@ func (r *ChainRelay) pass(ctx context.Context) error {
 		}
 		schedulerMetrics.swept.Add(ctx, int64(len(claimed)), metric.WithAttributes(
 			attribute.String("loop", "chain_relay"), attribute.String("kind", "chains")))
-	}
-	stats, err := r.store.RunChainStats(ctx, r.system)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("read run chain backlog: %w", err))
-	} else {
-		chainRelayMetrics.record(ctx, stats)
 	}
 	return errors.Join(errs...)
 }
@@ -197,12 +198,10 @@ func newChainRelayMetrics() chainRelayRuntimeMetrics {
 	pending, _ := meter.Int64Gauge(
 		"strait_scheduler_chain_relay_pending",
 		metric.WithDescription("Runs whose chain has not been started or confirmed"),
-		metric.WithUnit("1"),
 	)
 	failed, _ := meter.Int64Gauge(
 		"strait_scheduler_chain_relay_failed",
 		metric.WithDescription("Runs whose chain the relay gave up on"),
-		metric.WithUnit("1"),
 	)
 	oldest, _ := meter.Float64Gauge(
 		"strait_scheduler_chain_relay_oldest_due_seconds",
