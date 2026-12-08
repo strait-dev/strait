@@ -47,6 +47,13 @@ No tables. The channel names are owned by the publishing modules.
 - A new channel family belongs in `controlPatterns` or `dataPatterns`, and matches one pattern at
   most: Redis delivers a message once for every pattern it matches.
 - Every node receives every message of both groups, whether or not it has a subscriber for it.
+- Every subscriber of a channel is handed the same slice. It is read-only: a subscriber that
+  changes it changes it for the others.
+- One goroutine routes a connection's messages, under a read lock. A 100-subscriber channel costs it
+  about 20 microseconds a message (`BenchmarkRouteToAProjectOfSubscribers`), a few million deliveries
+  a second, and opening and closing streams at full speed slows it by less than 2x
+  (`BenchmarkRouteWhileSubscribersChurn`). That is far above what one node's sockets take, so the
+  subscriber map is not sharded; measure before changing it.
 - A full ring drops its oldest message and signals `Overflowed`. Publishing never waits for a
   reader.
 - go-redis reconnects a subscription by itself and says nothing about what was lost, so a
