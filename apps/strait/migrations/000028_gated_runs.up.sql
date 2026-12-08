@@ -45,8 +45,18 @@ DECLARE
     v_chosen uuid[];
     v_sent integer := 0;
     v_queue record;
+    v_top uuid := nullif(current_setting('strait.park_top', true), '')::uuid;
 BEGIN
-    PERFORM pg_advisory_xact_lock(queue_park_lock_key(p_job));
+    -- A park lock is waited for in job id order only: a transaction that frees slots of several
+    -- jobs in separate statements comes to them in any order, and two such would wait for each
+    -- other. For a job below one it has waited for, it takes the lock if nobody holds it and
+    -- otherwise leaves the release to the reconciler. specs/parkorder models this.
+    IF v_top IS NULL OR p_job >= v_top THEN
+        PERFORM pg_advisory_xact_lock(queue_park_lock_key(p_job));
+        PERFORM set_config('strait.park_top', p_job::text, true);
+    ELSIF NOT pg_try_advisory_xact_lock(queue_park_lock_key(p_job)) THEN
+        RETURN 0;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM run_parked WHERE definition_id = p_job AND released_at IS NULL AND gate IS NULL) THEN
         RETURN 0;
     END IF;

@@ -12,6 +12,7 @@ which function or statement each action stands for.
 | [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
 | [gatepark](gatepark/README.md) | runs behind a closed endpoint gate: refusals, the one probe, and the release when the endpoint answers |
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
+| [parkorder](parkorder/README.md) | park locks taken by transactions that free slots of several jobs, one statement at a time |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |

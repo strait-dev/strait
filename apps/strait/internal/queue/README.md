@@ -118,6 +118,10 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - Two locks per job: the claim's job lock serializes counting slots, and the park lock
   (`queue_park_lock_key`) orders parking against releasing. A release takes only the park lock,
   because the transaction it runs in may already hold run rows a claim is waiting for.
+- A transaction waits for park locks in job id order only. One that frees slots of several jobs
+  in separate statements takes a lower job's lock if it is free and otherwise skips that release,
+  which `ReleaseParkedRuns` then makes ([specs/parkorder](../../specs/parkorder/README.md)).
+  Take park locks any other way and the deadlock returns.
 - `queue_release_parked` repeats the claim's rules for whether a run can start. Change both.
 - `pgque.nack` reads its whole batch twice per event, so return events with
   `pgque.nack_many`, never one at a time.

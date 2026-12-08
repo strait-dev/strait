@@ -481,8 +481,9 @@ const releaseParkedRunsSQL = `
 
 // ReleaseParkedRuns releases parked runs that have room, at most perJob of one
 // job. Whatever makes room releases them itself; this covers what that misses: a
-// released run canceled before it was claimed, a release that was capped, and a
-// run parked as its job was being changed.
+// released run canceled before it was claimed, a release that was capped, a run
+// parked as its job was being changed, and a release a transaction passed over
+// rather than wait for a park lock out of job id order.
 func (q *PgQueQueue) ReleaseParkedRuns(ctx context.Context, perJob int) (int64, error) {
 	if perJob <= 0 {
 		return 0, nil
