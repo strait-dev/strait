@@ -23,7 +23,7 @@ var unscopedReads = map[string][]string{
 		"CountActiveEventTriggersByProject", "CountCronJobsByOrg", "CountEnvironmentsByOrg",
 		"CountEnvironmentsByProject",
 		"CountExecutingRunsByOrg", "CountLogDrainsByOrg", "CountNotificationChannelsByProject",
-		"CountProjectActiveRuns", "CountProjectQueuedRuns", "CountWebhookSubscriptionsByOrg",
+		"CountProjectActiveRuns", "CountProjectAdmissionRuns", "CountProjectQueuedRuns", "CountWebhookSubscriptionsByOrg",
 		"CountWebhookSubscriptionsByProject", "GetApprovalStats", "GetAuditEvent",
 		"GetAuditEventDeadletter", "GetAuditExportRowCap", "GetAuditSigningKey", "GetCostAnalytics",
 		"GetCostOutliers", "GetCostTrends", "GetDeploymentVersion", "GetEventSource",

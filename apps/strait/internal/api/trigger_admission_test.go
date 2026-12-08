@@ -41,7 +41,7 @@ func TestWithTriggerLimitGuard_SetsStatementTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, called)
 	require.Equal(t, 1, storeMock.txCalls)
-	require.Contains(t, strings.Join(tx.execSQL, "\n"), "SET LOCAL statement_timeout")
+	require.Contains(t, strings.Join(tx.execSQL, "\n"), "set_config('statement_timeout'")
 }
 
 func TestWithTriggerLimitGuard_NoLimitsSkipsTransaction(t *testing.T) {

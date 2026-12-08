@@ -774,6 +774,25 @@ func (q *Queries) CountProjectActiveRuns(ctx context.Context, projectID string) 
 	return count, nil
 }
 
+// CountProjectAdmissionRuns returns the project's queued and scheduled runs and
+// its running runs in one statement, for an admission that checks both quotas.
+func (q *Queries) CountProjectAdmissionRuns(ctx context.Context, projectID string) (queued, executing int, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectAdmissionRuns")
+	defer span.End()
+
+	query := `
+		SELECT COUNT(*) FILTER (WHERE jr.state IN ('queued', 'scheduled')),
+		       COUNT(*) FILTER (WHERE jr.state = 'running')
+		FROM runs jr
+		WHERE jr.project_id = $1
+		  AND jr.state IN ('queued', 'scheduled', 'running')`
+
+	if err := q.db.QueryRow(ctx, query, projectID).Scan(&queued, &executing); err != nil {
+		return 0, 0, fmt.Errorf("count project admission runs: %w", err)
+	}
+	return queued, executing, nil
+}
+
 // CountExecutingRunsByOrg counts runs in executing status across all projects in an org.
 func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountExecutingRunsByOrg")

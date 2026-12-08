@@ -17,18 +17,21 @@ const (
 	admissionLockTimeout      = "2500ms"
 	admissionStatementTimeout = "250ms"
 
-	setAdmissionLockTimeoutSQL      = "SET LOCAL lock_timeout = '" + admissionLockTimeout + "'"
-	setAdmissionStatementTimeoutSQL = "SET LOCAL statement_timeout = '" + admissionStatementTimeout + "'"
+	// One statement sets both, because each statement is a round trip made while
+	// the transaction holds its connection.
+	setAdmissionTimeoutsSQL = "SELECT set_config('statement_timeout', '" + admissionStatementTimeout +
+		"', true), set_config('lock_timeout', '" + admissionLockTimeout + "', true)"
 
 	// A null value resets a setting to the connection's own.
 	resetAdmissionTimeoutsSQL = `SELECT set_config('statement_timeout', NULL, true), set_config('lock_timeout', NULL, true)`
 )
 
-// SetAdmissionStatementTimeout bounds each statement of an admission
-// transaction.
-func SetAdmissionStatementTimeout(ctx context.Context, tx DBTX) error {
-	if _, err := tx.Exec(ctx, setAdmissionStatementTimeoutSQL); err != nil {
-		return fmt.Errorf("set trigger admission statement timeout: %w", err)
+// SetAdmissionTimeouts bounds each statement of an admission transaction and the
+// wait for the locks LockAdmission takes. Both last until the transaction ends or
+// ResetAdmissionTimeouts runs.
+func SetAdmissionTimeouts(ctx context.Context, tx DBTX) error {
+	if _, err := tx.Exec(ctx, setAdmissionTimeoutsSQL); err != nil {
+		return fmt.Errorf("set trigger admission timeouts: %w", err)
 	}
 	return nil
 }
@@ -68,13 +71,11 @@ type AdmissionLocks struct {
 // triggers under one limit cannot both count the last free place. The order is
 // the same for every caller: the project's admission lock, then its settings
 // row, then the job's row. A schedule fire takes the first alone, which is why
-// the API takes it too.
+// the API takes it too. The wait for a lock is bounded by the lock timeout
+// SetAdmissionTimeouts sets, which the caller sets first.
 func LockAdmission(ctx context.Context, tx DBTX, locks AdmissionLocks) error {
 	if locks == (AdmissionLocks{}) {
 		return nil
-	}
-	if _, err := tx.Exec(ctx, setAdmissionLockTimeoutSQL); err != nil {
-		return fmt.Errorf("set trigger admission lock timeout: %w", err)
 	}
 	if locks.ProjectID != "" {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", ProjectAdmissionLockID(locks.ProjectID)); err != nil {

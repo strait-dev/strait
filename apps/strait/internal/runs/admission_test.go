@@ -36,13 +36,24 @@ func TestTRIG044_AdmissionTakesTheProjectLockBeforeItsRows(t *testing.T) {
 		&store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}))
 
 	joined := strings.Join(append(tx.execSQL, tx.queryRowSQL...), "\n")
-	assert.Contains(t, joined, "SET LOCAL lock_timeout")
 	lock := strings.Index(joined, "pg_advisory_xact_lock")
 	settings := strings.Index(joined, "FROM project_settings")
 	jobs := strings.Index(joined, "FROM jobs")
 	require.NotEqual(t, -1, lock)
 	assert.Less(t, lock, settings)
 	assert.Less(t, settings, jobs)
+	assert.NotContains(t, joined, "lock_timeout", "the timeouts are set once by SetAdmissionTimeouts")
+}
+
+func TestAdmissionSetsBothTimeoutsInOneStatement(t *testing.T) {
+	t.Parallel()
+
+	tx := &admissionTx{}
+	require.NoError(t, store.SetAdmissionTimeouts(context.Background(), tx))
+
+	require.Len(t, tx.execSQL, 1)
+	assert.Contains(t, tx.execSQL[0], "set_config('statement_timeout', '250ms', true)")
+	assert.Contains(t, tx.execSQL[0], "set_config('lock_timeout', '2500ms', true)")
 }
 
 func TestAdmissionWithoutLimitsDoesNoDatabaseWork(t *testing.T) {
@@ -73,13 +84,29 @@ func TestAdmissionCountsInItsTransaction(t *testing.T) {
 
 	tx := &admissionTx{}
 	require.NoError(t, Admission{}.checkCounts(context.Background(), tx, job, quota))
-	assert.Equal(t, 3, strings.Count(strings.Join(tx.queryRowSQL, "\n"), "FROM runs"))
+	assert.Equal(t, 2, strings.Count(strings.Join(tx.queryRowSQL, "\n"), "FROM runs"),
+		"the project's two counts are one statement, the job's rate limit another")
 
 	for name, want := range map[string]error{"queued": ErrQueuedQuota, "active": ErrExecutingQuota, "job": ErrJobRateLimit} {
 		full := &admissionTx{counts: map[string]int{name: 100}}
 		err := Admission{}.checkCounts(context.Background(), full, job, quota)
 		require.ErrorIs(t, err, want, name)
 		assert.ErrorIs(t, err, ErrLimitReached, name)
+	}
+}
+
+func TestAdmissionCountsOneQuotaWithItsOwnStatement(t *testing.T) {
+	t.Parallel()
+
+	job := admissionLimitedJob()
+	for name, quota := range map[string]*store.ProjectQuota{
+		"queued only":    {ProjectID: job.ProjectID, MaxQueuedRuns: 100},
+		"executing only": {ProjectID: job.ProjectID, MaxExecutingRuns: 100},
+	} {
+		tx := &admissionTx{}
+		require.NoError(t, Admission{}.checkCounts(context.Background(), tx, job, quota), name)
+		assert.Equal(t, 2, strings.Count(strings.Join(tx.queryRowSQL, "\n"), "FROM runs"), name)
+		assert.NotContains(t, strings.Join(tx.queryRowSQL, "\n"), "FILTER", name)
 	}
 }
 
@@ -114,6 +141,8 @@ func (tx *admissionTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row
 	tx.queryRowSQL = append(tx.queryRowSQL, sql)
 	normalized := strings.Join(strings.Fields(sql), " ")
 	switch {
+	case strings.Contains(normalized, "COUNT(*) FILTER"):
+		return admissionRow{value: tx.counts["queued"], second: tx.counts["active"]}
 	case strings.Contains(normalized, "state IN ('queued', 'scheduled')"):
 		return admissionRow{value: tx.counts["queued"]}
 	case strings.Contains(normalized, "state = 'running'"):
@@ -125,7 +154,10 @@ func (tx *admissionTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row
 	}
 }
 
-type admissionRow struct{ value any }
+type admissionRow struct {
+	value  any
+	second int
+}
 
 func (r admissionRow) Scan(dest ...any) error {
 	switch d := dest[0].(type) {
@@ -135,6 +167,13 @@ func (r admissionRow) Scan(dest ...any) error {
 			return errors.New("admissionRow value is not int")
 		}
 		*d = v
+		if len(dest) == 2 {
+			second, ok := dest[1].(*int)
+			if !ok {
+				return errors.New("admissionRow second destination is not int")
+			}
+			*second = r.second
+		}
 	case *string:
 		v, ok := r.value.(string)
 		if !ok {
