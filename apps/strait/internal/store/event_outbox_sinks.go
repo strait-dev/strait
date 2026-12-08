@@ -182,6 +182,7 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		dedupeKeys, eventTypes             = make([]string, n), make([]string, n)
 		runs, jobs                         = make([]*string, n), make([]*string, n)
 		subscriptions, triggers            = make([]*string, n), make([]*string, n)
+		eventIDs                           = make([]*string, n)
 		maxAttempts                        = make([]int, n)
 		nextRetries                        = make([]*time.Time, n)
 		changedAts                         = make([]time.Time, n)
@@ -197,17 +198,17 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		maxAttempts[i], nextRetries[i] = d.MaxAttempts, d.NextRetryAt
 		subscriptions[i], triggers[i] = outboxNullable(d.SubscriptionID), outboxNullable(d.EventTriggerID)
 		projects[i], payloads[i] = d.ProjectID, string(d.Payload)
-		dedupeKeys[i] = d.DedupeKey
+		dedupeKeys[i], eventIDs[i] = d.DedupeKey, outboxNullable(d.EventID)
 		eventTypes[i], changedAts[i] = deliveries[i].EventType, deliveries[i].ChangedAt
 	}
 
 	const query = `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
-			subscription_id, payload, payload_size_bytes, dedupe_key, event_trigger_id, project_id)
+			subscription_id, payload, payload_size_bytes, dedupe_key, event_trigger_id, event_id, project_id)
 		SELECT d.id, d.run_id, d.job_id, d.url, NULLIF(d.retry_policy, ''), d.status, 0, d.max_attempts, d.next_retry_at,
 		       d.subscription_id, d.payload::jsonb, octet_length(d.payload::jsonb::text), NULLIF(d.dedupe_key, ''),
-		       d.event_trigger_id,
+		       d.event_trigger_id, d.event_id,
 		       COALESCE(
 		           (SELECT r.project_id FROM runs r WHERE r.id = d.run_id),
 		           (SELECT t.project_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
@@ -216,9 +217,10 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		           '00000000-0000-0000-0000-000000000000'::uuid)
 		FROM unnest(
 			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[],
-			$9::uuid[], $10::text[], $11::text[], $12::uuid[], $13::text[], $14::timestamptz[], $15::text[]
+			$9::uuid[], $10::text[], $11::text[], $12::uuid[], $13::text[], $14::timestamptz[], $15::text[],
+			$16::uuid[]
 		) AS d(id, run_id, job_id, url, retry_policy, status, max_attempts, next_retry_at,
-		       subscription_id, payload, dedupe_key, project_id, event_type, changed_at, event_trigger_id)
+		       subscription_id, payload, dedupe_key, project_id, event_type, changed_at, event_trigger_id, event_id)
 		WHERE NOT EXISTS (
 			SELECT 1 FROM webhook_deliveries w
 			WHERE w.project_id = d.project_id AND w.run_id = d.run_id AND w.subscription_id = d.subscription_id
@@ -232,7 +234,7 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING`
 	if _, err := q.db.Exec(ctx, query,
 		ids, runs, jobs, urls, retryPolicies, statuses, maxAttempts, nextRetries,
-		subscriptions, payloads, dedupeKeys, projects, eventTypes, changedAts, triggers,
+		subscriptions, payloads, dedupeKeys, projects, eventTypes, changedAts, triggers, eventIDs,
 	); err != nil {
 		return fmt.Errorf("create webhook deliveries: %w", err)
 	}

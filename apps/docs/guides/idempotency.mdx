@@ -97,6 +97,7 @@ Outbound webhook deliveries include three identity headers:
 
 - `X-Strait-Dedupe-Key`: names what the delivery announces. Dedup on this header: if your handler sees a key twice, treat the second call as a no-op. See [which requests share a key](/concepts/webhook-subscriptions#dropping-duplicate-deliveries).
 - `X-Strait-Replay-Key`: stable across every retry of one delivery record. Two records about the same change have different replay keys.
+- `X-Strait-Event-ID`: the change the delivery announces, the same across subscriptions, retries and replays. Not every delivery has one: see [event ids](/concepts/webhook-subscriptions#event-ids).
 - `X-Strait-Idempotency-Key`: changes on every attempt. Useful for tracing an individual attempt.
 
 Treat all three as opaque values. Verify webhook authenticity with `X-Strait-Signature`.

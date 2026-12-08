@@ -63,8 +63,8 @@ func TestCompleteRunWithWebhook_NoTxPool_WithWebhook(t *testing.T) {
 	// Webhook is silently skipped (but warning log emitted).
 }
 
-// subscribedRun returns a run, its job and a store whose project subscribes to completions.
-func subscribedRun() (*domain.JobRun, *domain.Job, *fakeCompletionStore) {
+// batchedRun returns a running run, its job with a webhook, and a store for its batched move.
+func batchedRun() (*domain.JobRun, *domain.Job, *fakeCompletionStore) {
 	run := &domain.JobRun{ID: "run-batched", JobID: "job-batched", ProjectID: "project-batched", Status: domain.RunStateRunning, Attempt: 1}
 	job := &domain.Job{
 		ID:            run.JobID,
@@ -73,11 +73,7 @@ func subscribedRun() (*domain.JobRun, *domain.Job, *fakeCompletionStore) {
 		WebhookURL:    "https://example.com/job-webhook",
 		WebhookSecret: "whsec",
 	}
-	completions := &fakeCompletionStore{subscriptions: []domain.WebhookSubscription{
-		{ID: "sub-completed", ProjectID: run.ProjectID, WebhookURL: "https://example.com/sub", EventTypes: []string{domain.WebhookEventRunCompleted}, Active: true},
-		{ID: "sub-failed", ProjectID: run.ProjectID, WebhookURL: "https://example.com/other", EventTypes: []string{domain.WebhookEventRunFailed}, Active: true},
-	}}
-	return run, job, completions
+	return run, job, &fakeCompletionStore{}
 }
 
 func TestCompleteRunWithWebhook_Batched(t *testing.T) {
@@ -88,9 +84,9 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 			map[string]any{"result": json.RawMessage(`{"ok":true}`)})
 	}
 
-	t.Run("EVT-136 the move carries the claim, the webhook deliveries and the endpoint circuit", func(t *testing.T) {
+	t.Run("EVT-121 EVT-136 the move carries the claim, the job webhook and the endpoint circuit", func(t *testing.T) {
 		t.Parallel()
-		run, job, completions := subscribedRun()
+		run, job, completions := batchedRun()
 		plain := &mockExecutorStore{}
 		exec := newCompletionTestExecutor(t, plain, completions)
 
@@ -104,17 +100,16 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		assert.Equal(t, domain.RunStateCompleted, move.To)
 		assert.Equal(t, int64(7), move.Claim)
 		assert.Equal(t, dispatch.EndpointKey(job.ProjectID, job.EndpointURL), move.ClosedCircuit)
-		require.Len(t, move.Deliveries, 2)
+		require.Len(t, move.Deliveries, 1, "the relay writes subscription deliveries")
 		assert.Equal(t, "run.completed", move.Deliveries[0].EventType)
 		assert.Equal(t, job.WebhookURL, move.Deliveries[0].Delivery.WebhookURL)
 		assert.Equal(t, job.WebhookSecret, move.Deliveries[0].Delivery.WebhookSecret)
-		assert.Equal(t, "sub-completed", move.Deliveries[1].Delivery.SubscriptionID)
 		assert.Empty(t, plain.statusUpdates(), "the batch is the only write")
 	})
 
 	t.Run("a run that left running is reported to the caller and the circuit is recorded again next time", func(t *testing.T) {
 		t.Parallel()
-		run, job, completions := subscribedRun()
+		run, job, completions := batchedRun()
 		completions.rowErr = orcstore.ErrRunConflict
 		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
 
@@ -129,34 +124,21 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 
 	t.Run("a batch write failure is returned", func(t *testing.T) {
 		t.Parallel()
-		run, job, completions := subscribedRun()
+		run, job, completions := batchedRun()
 		completions.batchErr = errors.New("db write failed")
 		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
 
 		require.ErrorContains(t, complete(exec, context.Background(), run, job), "db write failed")
 	})
 
-	t.Run("nothing is written when the subscriptions cannot be read", func(t *testing.T) {
+	t.Run("nothing is written when the job webhook payload cannot be built", func(t *testing.T) {
 		t.Parallel()
-		run, job, completions := subscribedRun()
-		completions.listErr = errors.New("list subscriptions failed")
-		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
-
-		require.ErrorContains(t, complete(exec, context.Background(), run, job), "list run webhook subscriptions")
-		assert.Empty(t, completions.written())
-	})
-
-	t.Run("nothing is written when a delivery payload cannot be built", func(t *testing.T) {
-		t.Parallel()
-		run, job, completions := subscribedRun()
+		run, job, completions := batchedRun()
 		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
 		broken := &domain.JobRun{ID: run.ID, JobID: run.JobID, ProjectID: run.ProjectID, Status: domain.RunStateCompleted, Result: json.RawMessage(`{`)}
-		completion := terminalRunCompletion{from: domain.RunStateRunning, to: domain.RunStateCompleted, fields: map[string]any{}, webhookRun: broken}
+		completion := terminalRunCompletion{from: domain.RunStateRunning, to: domain.RunStateCompleted, fields: map[string]any{}, webhookRun: broken, enqueueWebhook: true}
 
 		err := exec.completeRunWithWebhookOnce(context.Background(), run, job, completion)
-		require.ErrorContains(t, err, "marshal run subscription webhook payload")
-		completion.enqueueWebhook = true
-		err = exec.completeRunWithWebhookOnce(context.Background(), run, job, completion)
 		require.ErrorContains(t, err, "build run webhook delivery")
 		assert.Empty(t, completions.written())
 	})
@@ -343,57 +325,6 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 				Equal(finishedAt))
 }
 
-func TestRunWebhookEventType(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		status domain.RunStateName
-		want   string
-		ok     bool
-	}{
-		{status: domain.RunStateCompleted, want: domain.WebhookEventRunCompleted, ok: true},
-		{status: domain.RunStateFailed, want: domain.WebhookEventRunFailed, ok: true},
-		{status: domain.RunStateTimedOut, want: domain.WebhookEventRunTimedOut, ok: true},
-		{status: domain.RunStateCanceled, want: domain.WebhookEventRunCanceled, ok: true},
-		{status: domain.RunStateQueued, ok: false},
-	}
-	for _, tt := range tests {
-		t.Run(string(tt.status), func(t *testing.T) {
-			got, ok := runWebhookEventType(tt.status)
-			require.Equal(t, tt.ok, ok)
-			require.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestRunSubscriptionWebhookPayload(t *testing.T) {
-	t.Parallel()
-
-	run := &domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.RunStateCompleted,
-		Attempt:   2,
-		Result:    json.RawMessage(`{"ok":true}`),
-	}
-
-	payload, err := runSubscriptionWebhookPayload(run, domain.WebhookEventRunCompleted)
-	require.NoError(t, err)
-
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal(payload, &decoded))
-	require.Equal(t, domain.WebhookEventRunCompleted, decoded["type"])
-	require.Equal(t, "run-1", decoded["run_id"])
-	require.Equal(t, "job-1", decoded["job_id"])
-	require.Equal(t, "project-1", decoded["project_id"])
-	require.Equal(t, "completed", decoded["status"])
-	require.EqualValues(t, 2, decoded["attempt"])
-	require.Equal(t, map[string]any{"ok": true}, decoded["result"])
-}
-
-// Handler integration tests.
-
 func TestHandleSuccess_EmitsCompletedEvent(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{
@@ -548,19 +479,16 @@ func newCompletionTestExecutor(t *testing.T, s *mockExecutorStore, completions *
 		Store:         s,
 		PollInterval:  time.Millisecond,
 	})
-	exec.completionStore = completions
 	exec.completions = newCompletionCoalescer(completions, 0, nil)
 	return exec
 }
 
 // fakeCompletionStore stands for the database behind batched completions.
 type fakeCompletionStore struct {
-	subscriptions []domain.WebhookSubscription
-	listErr       error
-	batchErr      error
-	rowErr        error
-	holdBusy      chan struct{} // holds the write of the run named busyRun
-	holding       atomic.Bool
+	batchErr error
+	rowErr   error
+	holdBusy chan struct{} // holds the write of the run named busyRun
+	holding  atomic.Bool
 
 	mu    sync.Mutex
 	moves []orcstore.RunMove
@@ -582,10 +510,6 @@ func (f *fakeCompletionStore) MoveRuns(_ context.Context, moves []orcstore.RunMo
 		results[i] = f.rowErr
 	}
 	return results, nil
-}
-
-func (f *fakeCompletionStore) ListWebhookSubscriptions(context.Context, string) ([]domain.WebhookSubscription, error) {
-	return f.subscriptions, f.listErr
 }
 
 func (f *fakeCompletionStore) written() []orcstore.RunMove {

@@ -402,6 +402,7 @@ func hasSignedDelivery(deliveries []domain.WebhookDelivery) bool {
 type batchPayloadItem struct {
 	DeliveryID string          `json:"delivery_id"`
 	DedupeKey  string          `json:"dedupe_key"`
+	EventID    string          `json:"event_id,omitempty"`
 	Payload    json.RawMessage `json:"payload"`
 }
 
@@ -440,6 +441,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 		items[i] = batchPayloadItem{
 			DeliveryID: deliveries[i].ID,
 			DedupeKey:  dedupeKey(&deliveries[i]),
+			EventID:    publicEventID(&deliveries[i]),
 			Payload:    extractedPayloads[i],
 		}
 	}
@@ -843,6 +845,9 @@ func applyDeliveryMetadataHeaders(req *http.Request, d *domain.WebhookDelivery) 
 	req.Header.Set("X-Strait-Delivery-ID", d.ID)
 	req.Header.Set("X-Strait-Attempt", deliveryAttemptHeader(d.Attempts, d.MaxAttempts))
 	req.Header.Set(dedupeKeyHeader, dedupeKey(d))
+	if id := publicEventID(d); id != "" {
+		req.Header.Set(eventIDHeader, id)
+	}
 }
 
 func deliveryAttemptHeader(attempts, maxAttempts int) string {

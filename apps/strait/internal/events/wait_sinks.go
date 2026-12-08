@@ -121,6 +121,7 @@ func (r *Relay) buildWait(e *batchEvent, wait store.OutboxEventWait, due time.Ti
 			NextRetryAt:    &due,
 			Payload:        payload,
 			DedupeKey:      deliveryKey(e.event.ID, e.waitID),
+			EventID:        e.event.ID,
 		},
 		ChangedAt: e.event.CreatedAt,
 	}}

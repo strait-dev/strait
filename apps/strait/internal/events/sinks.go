@@ -232,6 +232,7 @@ func (r *Relay) webhookDelivery(event store.OutboxEvent, target store.OutboxWebh
 		NextRetryAt:    &due,
 		Payload:        payload,
 		DedupeKey:      deliveryKey(event.ID, target.ID),
+		EventID:        event.ID,
 	}
 }
 
@@ -239,7 +240,7 @@ func (r *Relay) webhookDelivery(event store.OutboxEvent, target store.OutboxWebh
 // or "" when it did not ask for it. A subscription gets one delivery per state
 // change: a dead lettered run is a failed one to a subscription that names
 // run.failed, and an expired run a canceled one to a subscription that names
-// run.canceled, which is how the executor sends them.
+// run.canceled.
 func subscribedType(types []string, state domain.RunStateName) string {
 	asks := func(eventType string) bool {
 		return slices.Contains(types, eventType) || slices.Contains(types, "*")

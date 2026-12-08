@@ -5,6 +5,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/events"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -336,7 +338,9 @@ func TestExecutorDrainsBurstAfterSaturatedBatchCompletes(t *testing.T) {
 	}
 }
 
-func TestExecutorEnqueuesRunCompletedWebhookSubscription(t *testing.T) {
+// A completed run reaches its subscription once, through the event the
+// completion commits and the relay publishes.
+func TestExecutorCompletionReachesRunSubscription(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)
@@ -374,6 +378,16 @@ func TestExecutorEnqueuesRunCompletedWebhookSubscription(t *testing.T) {
 
 	wake <- struct{}{}
 	waitForRunsCompleted(t, ctx, st, runIDs, 10*time.Second)
+
+	written, err := st.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
+	require.NoError(t, err)
+	require.Empty(t, written, "the executor writes no subscription delivery")
+	relay, err := events.NewRelay(events.Config{
+		Store: events.NewStore(st),
+		Dial:  func(context.Context) (events.Listener, error) { return nil, errors.New("the test drains by hand") },
+	})
+	require.NoError(t, err)
+	require.NoError(t, relay.Drain(ctx))
 
 	deliveries, err := st.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
 	require.NoError(t, err)
