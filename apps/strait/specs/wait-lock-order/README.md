@@ -10,10 +10,10 @@ The transactions that close an event wait of a job run never deadlock each other
 |---|---|
 | `send` | `store.ReceiveEventAndRequeueRun` |
 | `report` | `end_awaited_child`, called by the statement that ends an awaited child |
-| `timeout` | `store.TimeOutEventWait` |
+| `timeout` | `TimerDriver.timeOutWaits`: `store.LockRunsOfEventWaits`, then `store.TimeOutEventWaits`, then the run's move, in the transaction of the timer batch |
 | `resume` (same order as `report`, so it is not a fourth process of the model) | `store.ResumeFromReceivedWait` |
 
-All three take the run's row before they write the wait: `send` and `timeout` with `store.lockRun`,
+All three take the run's row before they write the wait: `send` with `store.lockRun` and `timeout` with `store.LockRunsOfEventWaits`,
 `report` in the function. A run's own move locks its row and then closes its waits in the same
 statement, which is the same order. `report` takes the parent's counter row before the parent's row;
 no other transaction here takes the counter, and [child-counter](../child-counter/README.md) models

@@ -143,24 +143,6 @@ func TestRunsPastTheirRunTimeout(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	t.Run("RUNS-129 every unfinished state past the deadline is listed", func(t *testing.T) {
-		want := make([]string, 0, 4)
-		for _, state := range []domain.RunStateName{
-			domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStatePaused,
-		} {
-			run := newRun(t, state, "")
-			passDeadline(t, run.ID)
-			want = append(want, run.ID)
-		}
-		future := newRun(t, domain.RunStateQueued, "")
-
-		past, err := q.ListRunsPastDeadline(ctx)
-		require.NoError(t, err)
-		ids := listedRunIDs(past)
-		assert.Subset(t, ids, want)
-		assert.NotContains(t, ids, future.ID)
-	})
-
 	t.Run("RUNS-233 every unfinished descendant is canceled, also under a finished child", func(t *testing.T) {
 		parent := newRun(t, domain.RunStateRunning, "")
 		child := newRun(t, domain.RunStateRunning, parent.ID)

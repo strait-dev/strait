@@ -76,7 +76,7 @@ var unscopedReads = map[string][]string{
 		"ListFlushableBatches", "ListOrgsWithExecutingRuns", "ListOrphanedStepRuns",
 		"ListPendingRunWebhookDeliveries", "ListPendingWebhookRetries", "ListQueueDepthByJob",
 		"ListReceivedEventTriggersWithStaleSteps", "ListRecoverableStaleWorkerTaskRunIDs",
-		"ListRunsPastDeadline", "ListStaleRuns", "ListStalledWorkflowRuns",
+		"ListStaleRuns", "ListStalledWorkflowRuns",
 		"ListWaitingStepRunsWithoutWait",
 	},
 	// Platform paths: the secret is what finds the tenant.

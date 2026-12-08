@@ -457,17 +457,6 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	return q.queryRuns(ctx, "list expired runs", query)
 }
 
-// ListRunsPastDeadline lists the runs whose run timeout has passed, oldest deadline first.
-func (q *Queries) ListRunsPastDeadline(ctx context.Context) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsPastDeadline")
-	defer span.End()
-
-	query := `SELECT ` + runSelectColumns() + `
-		FROM runs r WHERE r.state IN ('queued', 'running', 'waiting', 'paused') AND r.deadline_at <= now()
-		ORDER BY r.deadline_at LIMIT 1000`
-	return q.queryRuns(ctx, "list runs past deadline", query)
-}
-
 // ListChildRuns lists the children of a run as summaries, oldest first.
 func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListChildRuns")
