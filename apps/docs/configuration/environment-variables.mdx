@@ -389,7 +389,7 @@ Use these when running connected workers.
 |---|---|---|
 | `DB_MAX_CONNS` | `50` | Maximum PostgreSQL connections per Strait process, shared by the application pool and the platform pool. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside the pool for the database health check. |
 | `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, shared the same way. |
-| `DB_PLATFORM_MAX_CONNS` | `0` | How many of `DB_MAX_CONNS` the platform pool gets. `0` follows the mode: one fifth in `api`, four fifths in `worker`, half in `all`. |
+| `DB_PLATFORM_MAX_CONNS` | `0` | How many of `DB_MAX_CONNS` the platform pool gets. `0` follows the mode: one fifth in `api`, three fifths in `worker`, half in `all`. The application pool also holds the sessions of the scheduler's advisory locks, so do not leave it only a few connections on a node that runs a worker. |
 | `DATABASE_PLATFORM_URL` | - | PostgreSQL connection for background work that spans projects, as a role with `app.platform_scope = 'on'`. Unset connects to `DATABASE_DIRECT_URL`, or `DATABASE_URL`, and asks for the setting at connect time. Required only when those go through a transaction-mode pooler, or the setting is refused. See [the platform connection](/guides/deployment#platform-connection). |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |

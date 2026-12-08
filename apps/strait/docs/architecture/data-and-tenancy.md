@@ -106,7 +106,10 @@ raise on a statement that has no scope.
 The platform pool connects with `app.platform_scope=on` as a startup parameter, to
 `DATABASE_DIRECT_URL` when it is set. A transaction-mode pooler does not carry startup parameters,
 so behind one with no direct URL, `DATABASE_PLATFORM_URL` names a role that has the setting. The
-two pools share `DB_MAX_CONNS`. The server refuses to start unless the platform pool reaches every
+two pools share `DB_MAX_CONNS`. The sessions of the scheduler's advisory locks come from the
+application pool whatever the context says (`ScopedPool.Acquire`): the work under a lock takes
+platform connections, so holding the lock on one too would let the loops exhaust the pool and wait
+on each other. The server refuses to start unless the platform pool reaches every
 project and the application pool does not.
 
 Row level security is a guard against a missing filter, not against someone who holds the role's

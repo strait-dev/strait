@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"strait/internal/store"
 
@@ -242,4 +243,25 @@ func appRolePool(t *testing.T, ctx context.Context, mode pgx.QueryExecMode, sett
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// A scheduler loop holds a connection for its advisory lock while its work takes
+// another. If both came from one pool, enough loops would hold all of it and
+// wait on each other for good.
+func TestAdvisoryLockLeavesThePlatformPoolToTheWork(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	app := appRolePool(t, ctx, pgx.QueryExecModeCacheStatement, nil)
+	platform := appRolePool(t, ctx, pgx.QueryExecModeCacheStatement, map[string]string{"app.platform_scope": "on"})
+	queries := store.NewWithContextRouting(store.NewScopedPool(app, platform))
+	scheduler := store.PlatformContext(ctx, store.PlatformScheduler)
+
+	t.Run("DB-025 work under an advisory lock gets a platform connection from a pool of one", func(t *testing.T) {
+		acquired, err := queries.RunWithAdvisoryLock(scheduler, 1_900_001, func(ctx context.Context) error {
+			_, err := queries.QueueStats(ctx)
+			return err
+		})
+		require.NoError(t, err)
+		require.True(t, acquired)
+	})
 }

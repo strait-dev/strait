@@ -230,12 +230,13 @@ func (p *ScopedPool) CopyFrom(ctx context.Context, table pgx.Identifier, columns
 	return copied, err
 }
 
-// Acquire takes a connection of the pool ctx picks. The connection carries no
-// project: a session setting would outlive the work behind a pooler, so its
-// holder names the project in each transaction.
+// Acquire takes a connection to hold a session lock on, from the application
+// pool whatever ctx names. Its holder keeps it while the work under the lock
+// takes platform connections, so a connection of the platform pool here would
+// let enough holders take all of it and wait on each other. The connection has
+// no scope and reaches no tenant row.
 func (p *ScopedPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) {
-	pool, _ := p.route(ctx)
-	return pool.Acquire(ctx)
+	return p.app.Acquire(ctx)
 }
 
 const setProjectSQL = "SELECT set_config('app.current_project_id', $1, true)"
@@ -321,7 +322,8 @@ func (b failedBatch) Tx() pgx.Tx                       { return nil }
 // platform pools, so a process opens no more connections than it did with one.
 // DB_PLATFORM_MAX_CONNS sets the platform share; without it the share follows
 // the mode, since a worker's traffic is almost all platform work and an API
-// node's almost all scoped.
+// node's almost all scoped. A worker's application pool still holds the sessions
+// of the scheduler's advisory locks (ScopedPool.Acquire).
 func PoolShares(cfg *config.Config) (app, platform PoolShare) {
 	total := max(cfg.DBMaxConns, 2)
 	size := cfg.DBPlatformMaxConns
@@ -330,7 +332,7 @@ func PoolShares(cfg *config.Config) (app, platform PoolShare) {
 		case "api":
 			size = total / 5
 		case "worker":
-			size = total - total/5
+			size = total * 3 / 5
 		default:
 			size = total / 2
 		}

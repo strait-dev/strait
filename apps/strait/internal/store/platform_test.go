@@ -23,7 +23,7 @@ func TestPoolShares(t *testing.T) {
 		app, platform int32
 	}{
 		{name: "DB-025 an api node keeps most for requests", mode: "api", total: 20, app: 16, platform: 4},
-		{name: "DB-025 a worker keeps most for platform work", mode: "worker", total: 20, app: 4, platform: 16},
+		{name: "DB-025 a worker leaves room for its lock sessions", mode: "worker", total: 20, app: 8, platform: 12},
 		{name: "DB-025 all splits evenly", mode: "all", total: 20, app: 10, platform: 10},
 		{name: "DB-025 a setting wins over the mode", mode: "api", total: 20, wanted: 7, app: 13, platform: 7},
 		{name: "DB-025 a share leaves the other pool a connection", mode: "api", total: 20, wanted: 40, app: 1, platform: 19},
