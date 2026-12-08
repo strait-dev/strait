@@ -247,7 +247,11 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 		return nil, err
 	}
 
-	deps, err := s.listCachedJobDependencies(ctx, run.JobID, 1000)
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	deps, err := s.listCachedJobDependencies(ctx, scope, run.JobID, 1000)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list job dependencies")
 	}

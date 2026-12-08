@@ -422,3 +422,17 @@ func (mock *APIStoreMock) GetWebhookDeliveryScoped(ctx context.Context, scope st
 func (mock *APIStoreMock) GetAuditEventScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.AuditEvent, error) {
 	return mock.GetAuditEvent(ctx, scope.ProjectID(), id)
 }
+
+func (mock *APIStoreMock) GetJobHealthStatsScoped(ctx context.Context, _ store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error) {
+	return mock.GetJobHealthStats(ctx, jobID, since)
+}
+
+func (mock *APIStoreMock) ListJobDependenciesScoped(ctx context.Context, _ store.ProjectScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
+	return mock.ListJobDependencies(ctx, jobID, limit, cursor)
+}
+
+// GetJobDependencyListVersionScoped has no plain func on the mock: a list with no versioned row has
+// version zero, which the cache treats as uncacheable.
+func (mock *APIStoreMock) GetJobDependencyListVersionScoped(context.Context, store.ProjectScope, string) (int64, error) {
+	return 0, nil
+}

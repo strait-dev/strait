@@ -242,7 +242,7 @@ func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t 
 		metrics:            &telemetry.Metrics{TriggerDependencyGate: counter},
 	}
 
-	satisfied, err := srv.triggerDependenciesSatisfied(context.Background(), &domain.JobRun{JobID: "job-1"})
+	satisfied, err := srv.triggerDependenciesSatisfied(context.Background(), &domain.JobRun{JobID: "job-1", ProjectID: "proj-1"})
 
 	require.NoError(t, err)
 	require.True(t, satisfied)
