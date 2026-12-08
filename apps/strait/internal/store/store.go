@@ -133,7 +133,7 @@ type RunStore interface {
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	ListRunsByJob(ctx context.Context, jobID string, limit, offset int) ([]domain.JobRun, error)
-	ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, DBTX) error) error
 	ListDeadLetterRunsScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)

@@ -67,6 +67,10 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 	if err != nil {
 		return nil, err
 	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 
 	var (
 		runs    []domain.JobRun
@@ -75,7 +79,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 	if query.usesFilteredStorePath(environmentIDFromContext(ctx)) {
 		runs, listErr = s.listRunsWithFilters(
 			ctx,
-			projectID,
+			scope,
 			query.statusQuery,
 			query.statuses,
 			query.tagKey,
@@ -91,7 +95,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 			query.cursor,
 		)
 	} else {
-		runs, listErr = s.store.ListRunsByProject(ctx, projectID, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.payloadContains, query.executionMode, query.failureReason, query.limit+1, query.cursor)
+		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.payloadContains, query.executionMode, query.failureReason, query.limit+1, query.cursor)
 	}
 	if listErr != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
@@ -993,7 +997,7 @@ func parseBracketParam(param, prefix string) (string, bool) {
 
 func (s *Server) listRunsWithFilters(
 	ctx context.Context,
-	projectID string,
+	scope store.ProjectScope,
 	statusQuery *domain.RunStateName,
 	statuses map[domain.RunStateName]struct{},
 	tagKey, tagValue string,
@@ -1005,25 +1009,23 @@ func (s *Server) listRunsWithFilters(
 	cursor *domain.PageCursor,
 ) ([]domain.JobRun, error) {
 	if lister, ok := s.store.(interface {
-		ListRunsByProjectFiltered(context.Context, string, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *domain.PageCursor) ([]domain.JobRun, error)
+		ListRunsByProjectFilteredScoped(context.Context, store.TenantScope, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *domain.PageCursor) ([]domain.JobRun, error)
 	}); ok {
 		statusList := make([]domain.RunStateName, 0, len(statuses))
 		for status := range statuses {
 			statusList = append(statusList, status)
 		}
-		envID := environmentIDFromContext(ctx)
-		var envFilter *string
-		if envID != "" {
-			envFilter = &envID
+		tenant, err := requestScopeIn(ctx, scope.ProjectID())
+		if err != nil {
+			return nil, err
 		}
-		return lister.ListRunsByProjectFiltered(
+		return lister.ListRunsByProjectFilteredScoped(
 			ctx,
-			projectID,
+			tenant,
 			statusQuery,
 			statusList,
 			tagKey,
 			tagValue,
-			envFilter,
 			metadataKey,
 			metadataValue,
 			triggeredBy,
@@ -1046,9 +1048,9 @@ func (s *Server) listRunsWithFilters(
 			page []domain.JobRun
 			err  error
 		)
-		page, err = s.store.ListRunsByProject(
+		page, err = s.store.ListRunsByProjectScoped(
 			ctx,
-			projectID,
+			scope,
 			statusQuery,
 			metadataKey,
 			metadataValue,

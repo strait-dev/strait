@@ -92,7 +92,7 @@ func TestListRunsByProject_TriggeredByFilter(t *testing.T) {
 	)
 
 	triggeredBy := domain.TriggerManual
-	runs, err := q.ListRunsByProject(ctx, job.ProjectID, nil, nil, nil, &triggeredBy, nil, nil, nil, nil, 20, nil)
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(job.ProjectID), nil, nil, nil, &triggeredBy, nil, nil, nil, nil, 20, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, domain.
@@ -118,7 +118,7 @@ func TestListRunsByProject_PayloadContainsFilter(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run2))
 
-	runs, err := q.ListRunsByProject(ctx, job.ProjectID, nil, nil, nil, nil, nil, json.RawMessage(`{"hello":"world"}`), nil, nil, 20, nil)
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(job.ProjectID), nil, nil, nil, nil, nil, json.RawMessage(`{"hello":"world"}`), nil, nil, 20, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run1.ID,
@@ -191,14 +191,13 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 	))
 
 	envID := testutil.ID("env-prod")
-	runs, err := q.ListRunsByProjectFiltered(
+	runs, err := q.ListRunsByProjectFilteredScoped(
 		ctx,
-		projectID,
+		scopedProjectEnvironment(t, projectID, envID),
 		nil,
 		[]domain.RunStateName{domain.RunStateQueued},
 		"team",
 		"core",
-		&envID,
 		nil,
 		nil,
 		nil,

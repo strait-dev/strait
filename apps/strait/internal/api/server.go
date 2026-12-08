@@ -179,9 +179,9 @@ type RunLifecycleStore interface {
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
-	ListRunsByProject(
+	ListRunsByProjectScoped(
 		ctx context.Context,
-		projectID string,
+		scope store.ProjectScope,
 		status *domain.RunStateName,
 		metadataKey, metadataValue, triggeredBy, batchID *string,
 		payloadContains json.RawMessage,

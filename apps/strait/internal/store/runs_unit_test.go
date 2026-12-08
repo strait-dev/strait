@@ -739,9 +739,9 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 			},
 		}
 
-		runs, err := New(db).ListRunsByProject(
+		runs, err := New(db).ListRunsByProjectScoped(
 			context.Background(),
-			"project-1",
+			scopedProject(unitScopeProjectID),
 			&status,
 			&metadataKey,
 			&metadataValue,
@@ -767,7 +767,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 		require.Contains(t, query, "r.created_at < $10")
 		require.Contains(t, query, "LIMIT $11")
 		require.Equal(t, []any{
-			"project-1",
+			unitScopeProjectID,
 			string(status),
 			metadataKey,
 			metadataValue,
@@ -795,15 +795,15 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 			},
 		}
 
-		runs, err := New(db).ListRunsByProject(
-			context.Background(), "project-1", nil, &metadataKey, nil, nil, nil, nil, nil, nil, 10, nil,
+		runs, err := New(db).ListRunsByProjectScoped(
+			context.Background(), scopedProject(unitScopeProjectID), nil, &metadataKey, nil, nil, nil, nil, nil, nil, 10, nil,
 		)
 
 		require.NoError(t, err)
 		require.Empty(t, runs)
 		require.Contains(t, query, "r.metadata ? $2")
 		require.Contains(t, query, "LIMIT $3")
-		require.Equal(t, []any{"project-1", metadataKey, 10}, args)
+		require.Equal(t, []any{unitScopeProjectID, metadataKey, 10}, args)
 	})
 
 	t.Run("wraps query scan and rows errors", func(t *testing.T) {
@@ -813,7 +813,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) { return nil, queryErr },
 		}
-		_, err := New(db).ListRunsByProject(context.Background(), "project-1", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		_, err := New(db).ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
 		require.ErrorContains(t, err, "list runs by project: query failed")
 
 		scanDB := &mockDBTX{
@@ -823,7 +823,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 				}}, nil
 			},
 		}
-		_, err = New(scanDB).ListRunsByProject(context.Background(), "project-1", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		_, err = New(scanDB).ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
 		require.ErrorContains(t, err, "list runs by project scan")
 		require.ErrorContains(t, err, "scan failed")
 
@@ -832,7 +832,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 				return &mockRows{err: errors.New("rows failed")}, nil
 			},
 		}
-		_, err = New(rowsDB).ListRunsByProject(context.Background(), "project-1", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		_, err = New(rowsDB).ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
 		require.ErrorContains(t, err, "list runs by project rows: rows failed")
 	})
 }
@@ -844,7 +844,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		t.Parallel()
 
 		status := domain.RunStateFailed
-		environmentID := "env-prod"
+		environmentID := unitScopeEnvironmentID
 		metadataKey := "tenant"
 		metadataValue := "acme"
 		triggeredBy := "workflow"
@@ -863,14 +863,13 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 			},
 		}
 
-		runs, err := New(db).ListRunsByProjectFiltered(
+		runs, err := New(db).ListRunsByProjectFilteredScoped(
 			context.Background(),
-			"project-1",
+			scopedEnvironment(),
 			&status,
 			nil,
 			"team",
 			"infra",
-			&environmentID,
 			&metadataKey,
 			&metadataValue,
 			&triggeredBy,
@@ -897,7 +896,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		require.Contains(t, query, "r.created_at < $13")
 		require.Contains(t, query, "LIMIT $14")
 		require.Equal(t, []any{
-			"project-1",
+			unitScopeProjectID,
 			string(status),
 			"team",
 			"infra",
@@ -917,7 +916,6 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 	t.Run("applies status list tag existence and metadata existence filters", func(t *testing.T) {
 		t.Parallel()
 
-		emptyEnvironment := ""
 		metadataKey := "tenant"
 		statuses := []domain.RunStateName{domain.RunStateQueued, domain.RunStateRunning}
 		var query string
@@ -930,14 +928,13 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 			},
 		}
 
-		runs, err := New(db).ListRunsByProjectFiltered(
+		runs, err := New(db).ListRunsByProjectFilteredScoped(
 			context.Background(),
-			"project-1",
+			scopedProject(unitScopeProjectID),
 			nil,
 			statuses,
 			"team",
 			"",
-			&emptyEnvironment,
 			&metadataKey,
 			nil,
 			nil,
@@ -957,7 +954,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		require.Contains(t, query, "r.metadata ? $4")
 		require.Contains(t, query, "LIMIT $5")
 		require.Equal(t, []any{
-			"project-1",
+			unitScopeProjectID,
 			[]string{string(domain.RunStateQueued), string(domain.RunStateRunning)},
 			"team",
 			metadataKey,
@@ -972,7 +969,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) { return nil, queryErr },
 		}
-		_, err := New(db).ListRunsByProjectFiltered(context.Background(), "project-1", nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		_, err := New(db).ListRunsByProjectFilteredScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, 10, nil)
 		require.ErrorContains(t, err, "list runs by project filtered: query failed")
 
 		scanDB := &mockDBTX{
@@ -982,7 +979,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 				}}, nil
 			},
 		}
-		_, err = New(scanDB).ListRunsByProjectFiltered(context.Background(), "project-1", nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		_, err = New(scanDB).ListRunsByProjectFilteredScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, 10, nil)
 		require.ErrorContains(t, err, "list runs by project filtered scan: scan failed")
 
 		rowsDB := &mockDBTX{
@@ -990,7 +987,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 				return &mockRows{err: errors.New("rows failed")}, nil
 			},
 		}
-		_, err = New(rowsDB).ListRunsByProjectFiltered(context.Background(), "project-1", nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		_, err = New(rowsDB).ListRunsByProjectFilteredScoped(context.Background(), scopedProject(unitScopeProjectID), nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, 10, nil)
 		require.ErrorContains(t, err, "list runs by project filtered rows: rows failed")
 	})
 }

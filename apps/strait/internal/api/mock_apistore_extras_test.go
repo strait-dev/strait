@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -480,4 +481,8 @@ func (mock *APIStoreMock) ListNotificationChannelsScoped(ctx context.Context, sc
 
 func (mock *APIStoreMock) ListNotificationDeliveriesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	return mock.ListNotificationDeliveries(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	return mock.ListRunsByProject(ctx, scope.ProjectID(), status, metadataKey, metadataValue, triggeredBy, batchID, payloadContains, executionMode, failureReason, limit, cursor)
 }
