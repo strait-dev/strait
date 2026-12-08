@@ -5,20 +5,18 @@ import type { components } from "@/lib/api/schema";
 
 type Schema = components["schemas"];
 
-/** Matches Go domain.RunStatus constants. */
+/** Matches the Go domain.RunStateName constants: the eleven states of a run. */
 export type RunStatus =
-  | "delayed"
+  | "scheduled"
   | "queued"
-  | "dequeued"
-  | "executing"
+  | "running"
   | "waiting"
+  | "paused"
   | "completed"
   | "failed"
   | "timed_out"
-  | "crashed"
-  | "system_failed"
-  | "canceled"
   | "expired"
+  | "canceled"
   | "dead_letter";
 
 /** Matches Go domain.WorkflowRunStatus constants. */
@@ -163,8 +161,8 @@ export type Project = {
 /** Queue stats from GET /v1/stats. */
 export type QueueStatsResponse = {
   queued: number;
-  executing: number;
-  delayed: number;
+  running: number;
+  scheduled: number;
 };
 
 /** Individual job performance metrics from analytics. */

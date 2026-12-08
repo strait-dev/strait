@@ -20,7 +20,7 @@ function runToMessage(run: JobRun): string {
   switch (run.status) {
     case "completed":
       return `${jobId} completed`;
-    case "executing":
+    case "running":
       return `${jobId} started (${run.id.slice(0, 10)})`;
     case "failed":
       return `${jobId} failed: ${run.error || "unknown error"}`;

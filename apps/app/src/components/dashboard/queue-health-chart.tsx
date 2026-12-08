@@ -36,8 +36,8 @@ const QueueHealthChart = ({ hasProject = true }: { hasProject?: boolean }) => {
   const health = analytics?.health_summary;
   const chartData = [
     { metric: "Queued", count: stats?.queued ?? 0 },
-    { metric: "Executing", count: stats?.executing ?? 0 },
-    { metric: "Delayed", count: stats?.delayed ?? 0 },
+    { metric: "Running", count: stats?.running ?? 0 },
+    { metric: "Scheduled", count: stats?.scheduled ?? 0 },
     { metric: "Active jobs", count: health?.active_jobs ?? 0 },
     { metric: "Total jobs", count: health?.total_jobs ?? 0 },
   ];

@@ -92,15 +92,16 @@ export const Route = createFileRoute("/app/runs/$id")({
 
 const FAILED_STATUSES: ReadonlySet<RunStatus> = new Set([
   "failed",
-  "crashed",
-  "system_failed",
   "timed_out",
+  "dead_letter",
 ]);
 
 const ACTIVE_STATUSES: ReadonlySet<RunStatus> = new Set([
-  "executing",
+  "scheduled",
   "queued",
+  "running",
   "waiting",
+  "paused",
 ]);
 
 const LEVEL_FILTERS = ["all", "error", "warn", "info", "debug"] as const;

@@ -7,15 +7,17 @@ export const EVENT_STATUSES = [
 
 // Run status filter options (used by runs, DLQ pages)
 export const RUN_STATUS_OPTIONS = [
+  "scheduled",
   "queued",
-  "executing",
+  "running",
+  "waiting",
+  "paused",
   "completed",
   "failed",
   "timed_out",
+  "expired",
   "canceled",
   "dead_letter",
-  "crashed",
-  "system_failed",
 ] as const;
 
 // Job/Schedule/Workflow enabled/disabled options

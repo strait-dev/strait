@@ -102,10 +102,10 @@ function getRunSummary(runs: JobRun[]) {
   const totalRuns = runs.length;
   const succeeded = runs.filter((run) => run.status === "completed").length;
   const failed = runs.filter((run) =>
-    ["failed", "crashed", "timed_out", "system_failed"].includes(run.status)
+    ["failed", "timed_out", "dead_letter"].includes(run.status)
   ).length;
   const running = runs.filter((run) =>
-    ["executing", "queued", "waiting"].includes(run.status)
+    ["running", "queued", "waiting"].includes(run.status)
   ).length;
   const successRate =
     totalRuns > 0 ? Math.round((succeeded / totalRuns) * 100) : 0;
