@@ -226,6 +226,8 @@ database health check runs on one further connection, outside the budget (`conne
   level security applies there as it does on the `api` pool.
 - Only the dispatch queue claims. The other queues of the process tell it about a new route
   (`PgQueConfig.OnNewRoute`), so a run does not wait for its list of routes to expire.
+- The paths share one `workflow.DefinitionCache`, because a workflow version never changes. A path
+  that misses while another is loading the same version waits for that load.
 - New code takes the store of the path it runs on. A request handler that must not wait behind
   other requests is not a reason to use the `dispatch` or `background` pool.
 

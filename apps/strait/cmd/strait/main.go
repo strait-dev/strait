@@ -333,14 +333,15 @@ func runServe(ctx context.Context, modeOverride string) error {
 	eventNotifier := webhook.NewEventNotifier(paths.background.queries, slog.Default(), webhookOptions...)
 
 	// Workflow progression runs on the path of whoever drives it.
+	definitions := workflow.NewDefinitionCache(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
 	newWorkflows := func(path dataPath) workflowRuntime {
 		engine := workflow.NewWorkflowEngine(path.queries, path.queue, slog.Default()).
 			WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
 			WithMetrics(metrics).
-			WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
+			WithDefinitionCache(definitions)
 		callback := workflow.NewStepCallback(path.queries, engine, slog.Default()).
 			WithMetrics(metrics).
-			WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
+			WithDefinitionCache(definitions)
 		return workflowRuntime{engine: engine, callback: callback}
 	}
 	apiWorkflows := newWorkflows(paths.api)
