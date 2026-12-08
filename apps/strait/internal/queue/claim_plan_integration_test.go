@@ -65,7 +65,7 @@ func TestClaimUsesItsIndexUnderRowLevelSecurity(t *testing.T) {
 	for name, scope := range map[string]string{
 		// The claim runs with no project, which the policy lets through.
 		"DB-099 the claim of every project uses the index with row level security on": "",
-		"DB-099 a claim held to one project uses the index too":                      projectID,
+		"DB-099 a claim held to one project uses the index too":                       projectID,
 	} {
 		t.Run(name, func(t *testing.T) {
 			plan := explain(t, scope)
