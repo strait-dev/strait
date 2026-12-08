@@ -372,7 +372,9 @@ func TestQueueNotifierListenLoopHandlesConnectListenWaitAndNotifications(t *test
 		require.ErrorIs(t, err, wantErr)
 		require.Equal(t, "LISTEN "+QueueWakeChannel, conn.listenSQL)
 		require.True(t, conn.closed)
-		require.EqualValues(t, 1, n.DroppedNotifications())
+		// The wake sent when LISTEN began holds the one slot, so both
+		// notifications find it taken.
+		require.EqualValues(t, 2, n.DroppedNotifications())
 		select {
 		case <-n.Wake():
 		default:
