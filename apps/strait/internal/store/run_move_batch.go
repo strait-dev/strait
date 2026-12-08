@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -183,6 +184,10 @@ func (row *runMoveRow) set(key string, value any) error {
 		default:
 			return fmt.Errorf("move field %s: want JSON, got %T", key, value)
 		}
+		// The statement embeds the value in its own JSON, so a bad one is refused here, alone.
+		if row.result != nil && !json.Valid(row.result) {
+			return fmt.Errorf("move field %s: not valid JSON", key)
+		}
 	case "error":
 		text, ok := value.(string)
 		if !ok {
@@ -235,15 +240,15 @@ func runMoveTime(key string, value any) (*time.Time, error) {
 }
 
 const (
+	// The moves arrive as one JSON array, so that a statement carries two parameters whatever it
+	// holds: encoding a parameter per column cost more than the statement did. A column a move
+	// leaves out is NULL.
 	runBatchInput = `input AS (
-	SELECT * FROM unnest(
-		$1::int[], $2::uuid[], $3::text[], $4::text[], $5::bigint[], $6::boolean[], $7::timestamptz[],
-		$8::int[], $9::int[], $10::jsonb[], $11::text[], $12::text[], $13::timestamptz[],
-		$14::timestamptz[], $15::timestamptz[], $16::jsonb[], $17::boolean[], $18::boolean[],
-		$19::boolean[], $20::boolean[], $21::text[]
-	) AS i(ord, run_id, from_state, to_state, claim, check_silence, last_beat, mask, attempt, result,
-	       error, failure_reason, started_at, finished_at, next_retry_at, execution_trace, to_final,
-	       to_running, to_queued, releases, circuit)
+	SELECT * FROM jsonb_to_recordset($1::jsonb) AS i(
+		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
+		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
+		started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz, execution_trace jsonb,
+		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
 )`
 
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
@@ -275,10 +280,9 @@ const (
 	queued_at = CASE WHEN c.to_queued THEN now() ELSE r.queued_at END`
 )
 
-// runDeliveryInsert inserts the deliveries in the arrays that start at parameter first, for the
-// rows source joins them to. source names the run as m.
-func runDeliveryInsert(first int, source string) string {
-	p := func(n int) string { return fmt.Sprintf("$%d", first+n) }
+// runDeliveryInsert inserts the deliveries in the JSON array of parameter number, for the rows
+// source joins them to. source names the run as m.
+func runDeliveryInsert(number int, source string) string {
 	return `run_deliveries AS (
 	INSERT INTO webhook_deliveries (
 		id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
@@ -286,11 +290,9 @@ func runDeliveryInsert(first int, source string) string {
 	SELECT d.id, m.id, d.job_id, d.url, d.retry_policy, d.status, 0, d.max_attempts,
 	       COALESCE(d.next_retry_at, now()), d.subscription_id, d.secret, d.payload,
 	       COALESCE(octet_length(d.payload::text), 0), d.event_type, m.project_id
-	FROM unnest(` + p(0) + `::int[], ` + p(1) + `::uuid[], ` + p(2) + `::uuid[], ` + p(3) + `::text[], ` +
-		p(4) + `::text[], ` + p(5) + `::text[], ` + p(6) + `::int[], ` + p(7) + `::timestamptz[], ` +
-		p(8) + `::uuid[], ` + p(9) + `::text[], ` + p(10) + `::jsonb[], ` + p(11) + `::text[]
-	) AS d(ord, id, job_id, url, retry_policy, status, max_attempts, next_retry_at, subscription_id,
-	       secret, payload, event_type)
+	FROM jsonb_to_recordset($` + strconv.Itoa(number) + `::jsonb) AS d(
+		ord int, id uuid, job_id uuid, url text, retry_policy text, status text, max_attempts int,
+		next_retry_at timestamptz, subscription_id uuid, secret text, payload jsonb, event_type text)
 	` + source + `
 )`
 }
@@ -311,7 +313,7 @@ var runBatchStatement = fencedMoveRunsSQL(
 	runBatchCandidates,
 	runBatchSilence,
 	runBatchSet,
-	",\n"+runDeliveryInsert(22, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id")+
+	",\n"+runDeliveryInsert(2, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id")+
 		",\n"+runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''")+
 		"\nSELECT c.ord FROM candidates c JOIN moved m ON m.id = c.id",
 	runBatchInput,
@@ -329,95 +331,110 @@ var runRepeatStatement = "WITH input AS (\n\tSELECT * FROM unnest($1::int[], $2:
 	",\n" + runCircuitClose("FROM input i WHERE i.circuit <> ''") +
 	"\nSELECT 1"
 
-// runDeliveryArrays are the arguments of runDeliveryInsert.
-type runDeliveryArrays struct {
-	ords          []int32
-	ids           []string
-	jobs          []*string
-	urls          []string
-	retryPolicies []*string
-	statuses      []string
-	maxAttempts   []int32
-	nextRetries   []*time.Time
-	subscriptions []*string
-	secrets       []*string
-	payloads      [][]byte
-	eventTypes    []*string
+// runDeliveryRows are the delivery rows of runDeliveryInsert, as the JSON array it reads.
+type runDeliveryRows []runDeliveryRow
+
+type runDeliveryRow struct {
+	Ord            int32           `json:"ord"`
+	ID             string          `json:"id"`
+	JobID          string          `json:"job_id,omitempty"`
+	URL            string          `json:"url"`
+	RetryPolicy    string          `json:"retry_policy,omitempty"`
+	Status         string          `json:"status"`
+	MaxAttempts    int32           `json:"max_attempts"`
+	NextRetryAt    *time.Time      `json:"next_retry_at,omitempty"`
+	SubscriptionID string          `json:"subscription_id,omitempty"`
+	Secret         string          `json:"secret,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+	EventType      string          `json:"event_type,omitempty"`
 }
 
-func (a *runDeliveryArrays) add(ord int32, deliveries []RunDelivery) {
+func (r *runDeliveryRows) add(ord int32, deliveries []RunDelivery) {
 	for i := range deliveries {
 		d := &deliveries[i].Delivery
 		id := d.ID
 		if id == "" {
 			id = uuid.Must(uuid.NewV7()).String()
 		}
-		a.ords = append(a.ords, ord)
-		a.ids = append(a.ids, id)
-		a.jobs = append(a.jobs, lo.EmptyableToPtr(d.JobID))
-		a.urls = append(a.urls, d.WebhookURL)
-		a.retryPolicies = append(a.retryPolicies, lo.EmptyableToPtr(d.RetryPolicy))
-		a.statuses = append(a.statuses, d.Status)
-		a.maxAttempts = append(a.maxAttempts, int32(d.MaxAttempts))
-		a.nextRetries = append(a.nextRetries, d.NextRetryAt)
-		a.subscriptions = append(a.subscriptions, lo.EmptyableToPtr(d.SubscriptionID))
-		a.secrets = append(a.secrets, lo.EmptyableToPtr(d.WebhookSecret))
-		a.payloads = append(a.payloads, nilIfEmptyBytes(d.Payload))
-		a.eventTypes = append(a.eventTypes, lo.EmptyableToPtr(deliveries[i].EventType))
+		*r = append(*r, runDeliveryRow{
+			Ord: ord, ID: id, JobID: d.JobID, URL: d.WebhookURL, RetryPolicy: d.RetryPolicy,
+			Status: d.Status, MaxAttempts: int32(d.MaxAttempts), NextRetryAt: d.NextRetryAt,
+			SubscriptionID: d.SubscriptionID, Secret: d.WebhookSecret, Payload: d.Payload,
+			EventType: deliveries[i].EventType,
+		})
 	}
 }
 
-func (a *runDeliveryArrays) args() []any {
-	return []any{
-		a.ords, a.ids, a.jobs, a.urls, a.retryPolicies, a.statuses, a.maxAttempts, a.nextRetries,
-		a.subscriptions, a.secrets, a.payloads, a.eventTypes,
+// encode returns the array, which is [] and not null when there are no rows.
+func (r *runDeliveryRows) encode() ([]byte, error) {
+	if *r == nil {
+		return []byte("[]"), nil
 	}
+	out, err := json.Marshal(*r)
+	if err != nil {
+		return nil, fmt.Errorf("encode deliveries: %w", err)
+	}
+	return out, nil
+}
+
+// runMoveJSON is a row of runBatchInput.
+type runMoveJSON struct {
+	Ord           int32           `json:"ord"`
+	RunID         string          `json:"run_id"`
+	From          string          `json:"from_state"`
+	To            string          `json:"to_state"`
+	Claim         int64           `json:"claim"`
+	CheckSilence  bool            `json:"check_silence"`
+	LastBeat      *time.Time      `json:"last_beat,omitempty"`
+	Mask          int32           `json:"mask"`
+	Attempt       *int32          `json:"attempt,omitempty"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	Error         *string         `json:"error,omitempty"`
+	FailureReason *string         `json:"failure_reason,omitempty"`
+	StartedAt     *time.Time      `json:"started_at,omitempty"`
+	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
+	NextRetryAt   *time.Time      `json:"next_retry_at,omitempty"`
+	Trace         json.RawMessage `json:"execution_trace,omitempty"`
+	ToFinal       bool            `json:"to_final"`
+	ToRunning     bool            `json:"to_running"`
+	ToQueued      bool            `json:"to_queued"`
+	Releases      bool            `json:"releases"`
+	Circuit       string          `json:"circuit,omitempty"`
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
 func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results []error) error {
 	n := len(rows)
-	var (
-		ords                       = make([]int32, n)
-		ids, froms, tos, circuits  = make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-		claims                     = make([]int64, n)
-		silences                   = make([]bool, n)
-		finals, runnings, queueds  = make([]bool, n), make([]bool, n), make([]bool, n)
-		releases                   = make([]bool, n)
-		lastBeats, startedAts      = make([]*time.Time, n), make([]*time.Time, n)
-		finishedAts, nextRetryAts  = make([]*time.Time, n), make([]*time.Time, n)
-		masks                      = make([]int32, n)
-		attempts                   = make([]*int32, n)
-		resultValues, traces       = make([][]byte, n), make([][]byte, n)
-		errorTexts, failureReasons = make([]*string, n), make([]*string, n)
-		deliveries                 runDeliveryArrays
-	)
+	input := make([]runMoveJSON, n)
+	var deliveries runDeliveryRows
 	for i := range rows {
 		row, move := &rows[i], rows[i].move
-		ords[i] = int32(i)
-		ids[i], froms[i], tos[i], circuits[i] = move.RunID, string(move.From), string(move.To), move.ClosedCircuit
-		claims[i] = move.Claim
-		if move.Silence != nil {
-			silences[i], lastBeats[i] = true, move.Silence.LastBeat
+		input[i] = runMoveJSON{
+			Ord: int32(i), RunID: move.RunID, From: string(move.From), To: string(move.To), Claim: move.Claim,
+			Mask: row.mask, Attempt: row.attempt, Result: row.result, Error: row.errorText,
+			FailureReason: row.failureReason, StartedAt: row.startedAt, FinishedAt: row.finishedAt,
+			NextRetryAt: row.nextRetryAt, Trace: row.trace,
+			ToFinal: move.To.IsFinal(), ToRunning: move.To == domain.RunStateRunning,
+			ToQueued: move.To == domain.RunStateQueued, Releases: releasesRunClaim(move.To),
+			Circuit: move.ClosedCircuit,
 		}
-		finals[i], runnings[i] = move.To.IsFinal(), move.To == domain.RunStateRunning
-		queueds[i], releases[i] = move.To == domain.RunStateQueued, releasesRunClaim(move.To)
-		masks[i], attempts[i] = row.mask, row.attempt
-		resultValues[i], traces[i] = row.result, row.trace
-		errorTexts[i], failureReasons[i] = row.errorText, row.failureReason
-		startedAts[i], finishedAts[i], nextRetryAts[i] = row.startedAt, row.finishedAt, row.nextRetryAt
-		deliveries.add(ords[i], move.Deliveries)
+		if move.Silence != nil {
+			input[i].CheckSilence, input[i].LastBeat = true, move.Silence.LastBeat
+		}
+		deliveries.add(int32(i), move.Deliveries)
 	}
-
-	args := append([]any{
-		ords, ids, froms, tos, claims, silences, lastBeats, masks, attempts, resultValues, errorTexts,
-		failureReasons, startedAts, finishedAts, nextRetryAts, traces, finals, runnings, queueds,
-		releases, circuits,
-	}, deliveries.args()...)
+	moves, err := json.Marshal(input)
+	if err != nil {
+		return fmt.Errorf("move runs: encode moves: %w", err)
+	}
+	encoded, err := deliveries.encode()
+	if err != nil {
+		return fmt.Errorf("move runs: %w", err)
+	}
+	args := []any{moves, encoded}
 	moved := make([]bool, n)
 	var count int
 	if letters, limits := deadLetterEntrants(rows); len(letters) > 0 {
-		var err error
 		if count, err = q.moveRunsAndTrim(ctx, args, letters, limits, moved); err != nil {
 			return err
 		}
@@ -492,7 +509,7 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 	var (
 		ords               []int32
 		repeated, circuits []string
-		deliveries         runDeliveryArrays
+		deliveries         runDeliveryRows
 	)
 	for _, row := range refused {
 		move := row.move
@@ -513,7 +530,11 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 	if len(ords) == 0 {
 		return nil
 	}
-	if _, err := q.db.Exec(ctx, runRepeatStatement, append([]any{ords, repeated, circuits}, deliveries.args()...)...); err != nil {
+	encoded, err := deliveries.encode()
+	if err != nil {
+		return fmt.Errorf("move runs: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, runRepeatStatement, ords, repeated, circuits, encoded); err != nil {
 		return fmt.Errorf("move runs: write rows of repeated moves: %w", err)
 	}
 	return nil

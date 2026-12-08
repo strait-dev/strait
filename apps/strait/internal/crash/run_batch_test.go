@@ -71,7 +71,7 @@ func batchStatements(ctx context.Context, t *testing.T, s *Stack, waitingOnly bo
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		SELECT count(*) FROM pg_stat_activity
 		WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'
-		  AND query LIKE '%input AS (%FROM unnest(%'
+		  AND query LIKE '%input AS (%FROM jsonb_to_recordset($1::jsonb)%'
 		  AND (NOT $1 OR wait_event_type = 'Lock')`, waitingOnly).Scan(&n))
 	return n
 }

@@ -72,6 +72,24 @@ func TestMoveRuns(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
+	t.Run("RUNS-092 a result that is not JSON fails its move alone", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-batch-bad-result")
+		good, goodClaim := batchRun(t, ctx, q, project)
+		bad, badClaim := batchRun(t, ctx, q, project)
+		badMove := completion(bad, badClaim)
+		badMove.Fields["result"] = json.RawMessage(`{"ok":`)
+
+		results, err := q.MoveRuns(ctx, []store.RunMove{badMove, completion(good, goodClaim)})
+		require.NoError(t, err)
+
+		require.Len(t, results, 2)
+		require.ErrorContains(t, results[0], "not valid JSON")
+		require.NoError(t, results[1])
+		assert.Equal(t, domain.RunStateRunning, runState(t, ctx, q, bad.ID))
+		assert.Equal(t, domain.RunStateCompleted, runState(t, ctx, q, good.ID))
+	})
+
 	t.Run("RUNS-092 a refused row fails alone and the rest of the batch moves", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-batch-refused")
