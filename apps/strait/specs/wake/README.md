@@ -39,6 +39,9 @@ Bounds: three writes, two nodes, one listener.
 
 ## Left out
 
-The coalescing window (timing only), several listeners, and the executors' claim, which
+The coalescing window and the relay's `PassSpacing`, a pause before the relay waits for a
+notification (both timing only: the model has no clock, and a delay is a stutter step, so the
+promises hold with or without it; that the pause drops no wake is covered by
+`TestRelayPassSpacing` in `internal/events`), several listeners, and the executors' claim, which
 [claim](../claim/README.md) models. The notice and the transaction status it is read from are
 covered by `internal/wake/wake_integration_test.go` against PostgreSQL.

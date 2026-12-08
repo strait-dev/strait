@@ -224,6 +224,7 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 			return fmt.Errorf("write diagnostics: %w", err)
 		}
 	}
+	e.outboxDelivery(ctx, res)
 	res.PeakConnections, res.AvgConnections = peak, avg
 	res.ServerRSSMB = float64(e.server.rssKB()) / 1024
 	res.Duplicates = e.endpoint.duplicates.Load()
@@ -239,6 +240,33 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 		res.PostgresCPUPerRun = pgCPU.Seconds() * 1000 / n
 	}
 	return nil
+}
+
+// outboxDelivery adds how long the events of the window waited to be published.
+// created_at is when the writing transaction began and published_at when the
+// relay's pass began, so the figure counts the writer's own time and leaves out
+// the pass's: it is for comparing two binaries, not an exact latency. A database
+// that cannot be read leaves the figures out.
+func (e *env) outboxDelivery(ctx context.Context, res *result) {
+	conn, err := pgx.Connect(ctx, adminDSN(e.database))
+	if err != nil {
+		res.notef("outbox delivery not read: %v", err)
+		return
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	var p50, p99 *float64
+	err = conn.QueryRow(ctx, statementMarker+`
+		SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY ms), percentile_cont(0.99) WITHIN GROUP (ORDER BY ms)
+		FROM (SELECT extract(epoch FROM published_at - created_at) * 1000 AS ms
+		      FROM event_outbox WHERE published_at IS NOT NULL AND created_at >= $1) delivered`, e.beginAt).Scan(&p50, &p99)
+	if err != nil {
+		res.notef("outbox delivery not read: %v", err)
+		return
+	}
+	if p50 != nil && p99 != nil {
+		res.value("outbox_delivery_p50_ms", *p50)
+		res.value("outbox_delivery_p99_ms", *p99)
+	}
 }
 
 func selfPID() int {

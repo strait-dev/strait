@@ -124,7 +124,8 @@ drain after it commits, as it does the entries an event names.
    transaction sends nothing itself.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
    the fence on that same session, and drains, running passes for as long as they find events.
-   Then it waits for a notification, at most the poll interval (250 ms). A notification can be
+   Then it pauses until `PassSpacing` (20 ms) has passed since the drain began, if that drain read
+   events, and waits for a notification, at most the poll interval (250 ms). A notification can be
    lost, so the poll alone keeps write-to-dashboard under a second. The database ends a listener
    session that sends nothing for 30 s; a running relay sends at least every 5 s, between batches
    too.
@@ -212,6 +213,17 @@ drain after it commits, as it does the entries an event names.
   the first pass that read less: what committed since sent a notification, which the session
   reads before it waits, so no pass is made only to find the end. `Drain` has no session and runs
   until a pass finds nothing.
+- The pause keeps a busy relay from making a pass per wake. A run writes several events, each
+  committed on its own, and a pass costs the fence read, the list read and the mark whatever it
+  carries, so a pass per wake spent about 1.4 passes per run at 100 runs a second. With the pause,
+  passes start at least `PassSpacing` apart and the events that commit meanwhile go in one
+  batch. It is measured from the last drain that read events, so an event after an idle spell is
+  published at once, and an empty drain woken by a stale notification does not begin a pause. It
+  comes before the wait so the notifications that arrive during it are taken by that wait, with
+  the pass that reads their events. A backlog is not paced: the passes inside one drain follow
+  each other, and the pause holds no transaction, so the fence, the barrier and the keepalive are
+  unaffected. The most it adds to a delivery is `PassSpacing`, which keeps p99 well under 50 ms at
+  100 commits a second; a negative `PassSpacing` turns it off.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - Order per aggregate also needs its producers to serialize. `seq` is taken at insert, not at
   commit, so every producer of one aggregate takes a common lock before it publishes and holds it
