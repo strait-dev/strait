@@ -24,7 +24,12 @@ test.describe("Organization RBAC permissions", () => {
       await expect(
         page.getByRole("button", { name: "Invite member" })
       ).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Leave" })).toBeVisible();
+      await expect(
+        page
+          .getByRole("button", { name: "Leave" })
+          .locator("visible=true")
+          .first()
+      ).toBeVisible();
     } finally {
       await setE2EUserOrganizationRole(orgId, "owner");
     }

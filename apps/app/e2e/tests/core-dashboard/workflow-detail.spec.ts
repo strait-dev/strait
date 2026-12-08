@@ -60,12 +60,12 @@ test.describe("Workflow detail dashboard", () => {
 
     await selectTab(page, "Recent runs");
     await expect(
-      page.getByRole("table", { name: "Workflow runs" })
+      page.getByRole("tabpanel", { name: "Recent runs" }).getByRole("table")
     ).toBeVisible();
     await expect(
       page.getByRole("row", {
         name: new RegExp(
-          `${observedRun.id.slice(0, 8)}\\s+(running|completed|failed)`,
+          `${observedRun.id.slice(0, 8)}.*\\s(running|completed|failed)\\s`,
           "i"
         ),
       })
@@ -133,7 +133,7 @@ test.describe("Workflow detail dashboard", () => {
     await selectTab(page, "Recent runs");
     await expect(
       page.getByRole("row", {
-        name: new RegExp(`${failedRun.id.slice(0, 8)}\\s+failed`, "i"),
+        name: new RegExp(`${failedRun.id.slice(0, 8)}.*\\sfailed\\s`, "i"),
       })
     ).toBeVisible();
   });

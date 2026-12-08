@@ -489,8 +489,8 @@ async function cleanupDogfoodDatabase() {
 
       CREATE TEMP TABLE dogfood_target_runs ON COMMIT DROP AS
       SELECT id
-      FROM job_runs
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
+      FROM runs
+      WHERE definition_id IN (SELECT id FROM dogfood_target_jobs);
 
       CREATE TEMP TABLE dogfood_target_workflows ON COMMIT DROP AS
       SELECT id
@@ -517,6 +517,9 @@ async function cleanupDogfoodDatabase() {
         (SELECT COUNT(*)::INT FROM dogfood_target_workflow_runs) AS workflow_runs,
         (SELECT COUNT(*)::INT FROM dogfood_target_webhooks) AS webhooks;
     `);
+    // Runs of other tables point at a run by id without a foreign key, so they
+    // are removed by hand. Rows that cascade from a job or a workflow (versions,
+    // dependencies, steps, SLOs) go with it.
     await client.query(`
       DELETE FROM workflow_progression_event_claims
       WHERE event_id IN (
@@ -547,62 +550,44 @@ async function cleanupDogfoodDatabase() {
          OR event_key LIKE 'e2e-dogfood-%'
          OR event_key LIKE 'dogfood-%';
 
-      DELETE FROM job_run_active_claims
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_lifecycle_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_ready_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_priority_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_visibility_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_cache_versions
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_heartbeats
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_terminal_state
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_retries
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_queue
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM strait_pgque_ready_events
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM queue_entries
+      DELETE FROM run_attempts
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM enqueue_outbox
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM run_events
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM run_checkpoints
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM run_outputs
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM run_state
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM run_slots
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM run_parked
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM worker_tasks
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM trigger_keys
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
 
+      DELETE FROM compensation_runs
+      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
+         OR compensation_job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM workflow_step_runs
       WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs);
       DELETE FROM workflow_runs
       WHERE id IN (SELECT id FROM dogfood_target_workflow_runs);
 
-      DELETE FROM job_runs
+      DELETE FROM runs
       WHERE id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_versions
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_dependencies
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs)
-         OR depends_on_job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_memory
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_slos
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_active_counts
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM batch_buffer
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM debounce_pending
+      DELETE FROM enqueue_outbox
       WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM enqueue_outbox_history
+      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
+      DELETE FROM batch_operations
+      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
+      DELETE FROM job_memory
       WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
 
       DELETE FROM webhook_subscriptions

@@ -52,7 +52,10 @@ test.describe("Dogfood resource management", () => {
       name,
       endpointUrl: api.fakeEndpoint("/success"),
     });
-    await page.getByRole("button", { name: "Create job" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Create job" })
+      .click();
 
     await searchAndExpect(page, "Search", name);
     const created = await waitForJobIdByName(api, name);
@@ -121,7 +124,10 @@ test.describe("Dogfood resource management", () => {
       endpointUrl: api.fakeEndpoint("/success"),
       cron: "*/10 * * * *",
     });
-    await page.getByRole("button", { name: "Create schedule" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Create schedule" })
+      .click();
 
     await searchAndExpect(page, "Search", name);
     const created = await waitForJobIdByName(api, name);
@@ -209,7 +215,10 @@ test.describe("Dogfood resource management", () => {
       await page.getByLabel("Name", { exact: true }).fill(workflowName);
       await page.getByRole("combobox", { name: "First job step" }).click();
       await page.getByRole("option", { name: job.name }).click();
-      await page.getByRole("button", { name: "Create workflow" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Create workflow" })
+        .click();
 
       await searchAndExpect(page, "Search", workflowName);
       workflowId = await waitForWorkflowIdByName(api, workflowName);
@@ -547,7 +556,11 @@ async function openCreateDialog(
   await expect(button).toBeVisible({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt++) {
     await button.click();
-    if (await heading.isVisible({ timeout: 3000 }).catch(() => false)) {
+    const opened = await expect(heading)
+      .toBeVisible({ timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (opened) {
       return;
     }
   }
@@ -719,7 +732,7 @@ async function openRowAction(page: Page, rowName: string, actionName: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await row.scrollIntoViewIfNeeded();
     const directAction = row.getByRole("button", { name: actionName });
-    if (await directAction.isVisible({ timeout: 1000 }).catch(() => false)) {
+    if (await appearsWithin(directAction, 1000)) {
       await directAction.click();
       if (await rowActionResultVisible(page, actionName)) {
         return;
@@ -730,7 +743,7 @@ async function openRowAction(page: Page, rowName: string, actionName: string) {
     if (await rowActionResultVisible(page, actionName)) {
       return;
     }
-    if (await rowActions.isVisible({ timeout: 1000 }).catch(() => false)) {
+    if (await appearsWithin(rowActions, 1000)) {
       await rowActions.click();
       await page.getByRole("menuitem", { name: actionName }).click();
       if (await rowActionResultVisible(page, actionName)) {
@@ -741,26 +754,28 @@ async function openRowAction(page: Page, rowName: string, actionName: string) {
   throw new Error(`Could not open ${actionName} action for row ${rowName}`);
 }
 
+async function appearsWithin(
+  locator: ReturnType<Page["locator"]>,
+  timeout: number
+) {
+  return await locator
+    .waitFor({ state: "visible", timeout })
+    .then(() => true)
+    .catch(() => false);
+}
+
 async function rowActionResultVisible(page: Page, actionName: string) {
   if (actionName === "Edit") {
-    return await page
-      .getByLabel("Name", { exact: true })
-      .isVisible({ timeout: 5000 })
-      .catch(() => false);
+    return await appearsWithin(page.getByLabel("Name", { exact: true }), 5000);
   }
   if (actionName === "Delete") {
-    if (
-      await page
-        .getByRole("alertdialog")
-        .isVisible({ timeout: 5000 })
-        .catch(() => false)
-    ) {
-      return true;
-    }
-    return await page
-      .getByRole("button", { name: /^Delete (job|schedule|workflow)$/ })
-      .isVisible({ timeout: 5000 })
-      .catch(() => false);
+    return (
+      (await appearsWithin(page.getByRole("alertdialog"), 5000)) ||
+      (await appearsWithin(
+        page.getByRole("button", { name: /^Delete (job|schedule|workflow)$/ }),
+        1000
+      ))
+    );
   }
   return true;
 }
@@ -785,10 +800,10 @@ async function selectCommand(page: Page, commandName: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.getByRole("button", { name: /search/i }).click();
     if (
-      await page
-        .getByRole("dialog", { name: "Command palette" })
-        .isVisible({ timeout: 3000 })
-        .catch(() => false)
+      await appearsWithin(
+        page.getByRole("dialog", { name: "Command palette" }),
+        3000
+      )
     ) {
       break;
     }

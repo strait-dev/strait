@@ -29,7 +29,7 @@ test.describe("Webhook data flows", () => {
     page,
   }) => {
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("table", { name: "Webhooks" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("table")).toBeVisible();
 
     await expect(page.getByText(webhookUrl).first()).toBeVisible();
     await page.goto(`/app/webhooks/${webhookId}`, {

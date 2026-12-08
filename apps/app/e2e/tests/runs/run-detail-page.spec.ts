@@ -31,9 +31,7 @@ test.describe("Run detail page", () => {
 
       await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
       await expect(
-        page
-          .getByText(/queued|executing|completed|succeeded|failed|dead letter/i)
-          .first()
+        page.getByText(/queued|running|completed|failed|dead letter/i).first()
       ).toBeVisible();
       await expect(page.getByText("What happened")).toBeVisible();
 

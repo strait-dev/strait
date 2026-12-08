@@ -11,7 +11,9 @@ test.describe("Dashboard Metrics", () => {
   });
 
   test("success rate card shows percentage", async ({ page }) => {
-    const card = page.getByText("Success rate").locator("../..");
+    const card = page
+      .getByText("Success rate")
+      .locator("xpath=ancestor::*[@data-slot='metric-card'][1]");
     await expect(card).toBeVisible();
     await expect(card).toContainText("%");
   });

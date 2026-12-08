@@ -71,9 +71,13 @@ test.describe("Dead letter queue", () => {
     try {
       await page.goto("/app/dlq", { waitUntil: "domcontentloaded" });
       await expect(
-        page.getByRole("table", { name: "Dead letter queue" })
+        page
+          .getByRole("region", { name: "Dead letter queue" })
+          .getByRole("table")
       ).toBeVisible();
-      const dlqTable = page.getByRole("table", { name: "Dead letter queue" });
+      const dlqTable = page
+        .getByRole("region", { name: "Dead letter queue" })
+        .getByRole("table");
       const runRow = dlqTable
         .locator("tbody tr")
         .filter({ hasText: run.id.slice(0, 8) })
@@ -93,7 +97,9 @@ test.describe("Dead letter queue", () => {
       }
       await expect(runDetailSheet).toContainText(run.id);
       await expect(runDetailSheet).toContainText("Dead letter");
-      await expect(runDetailSheet).toContainText("exhausted retries in e2e");
+      await expect(runDetailSheet).toContainText(
+        /exhausted retries in e2e|endpoint returned 400/
+      );
     } finally {
       await data.cleanup.run();
     }

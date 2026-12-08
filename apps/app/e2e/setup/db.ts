@@ -198,10 +198,9 @@ export async function ensureProjectRbacExists(
   ownerUserId: string,
   limitedUserId: string
 ) {
-  const ownerRoleId = `e2e-owner-${projectId}`;
-  const limitedRoleId = `e2e-limited-${projectId}`;
-
-  await pool.query(
+  // Role ids are uuids and are assigned by the server's table when the role is
+  // new, so the id comes back from the upsert.
+  const ownerRole = await pool.query<{ id: string }>(
     `
       INSERT INTO project_roles (
         id, project_id, name, description, permissions, is_system
@@ -210,11 +209,13 @@ export async function ensureProjectRbacExists(
       ON CONFLICT (project_id, name) DO UPDATE SET
         permissions = EXCLUDED.permissions,
         updated_at = NOW()
+      RETURNING id
     `,
-    [ownerRoleId, projectId, ["*"]]
+    [crypto.randomUUID(), projectId, ["*"]]
   );
+  const ownerRoleId = ownerRole.rows[0].id;
 
-  await pool.query(
+  const limitedRole = await pool.query<{ id: string }>(
     `
       INSERT INTO project_roles (
         id, project_id, name, description, permissions, is_system
@@ -223,9 +224,10 @@ export async function ensureProjectRbacExists(
       ON CONFLICT (project_id, name) DO UPDATE SET
         permissions = EXCLUDED.permissions,
         updated_at = NOW()
+      RETURNING id
     `,
     [
-      limitedRoleId,
+      crypto.randomUUID(),
       projectId,
       [
         "jobs:read",
@@ -239,6 +241,7 @@ export async function ensureProjectRbacExists(
       ],
     ]
   );
+  const limitedRoleId = limitedRole.rows[0].id;
 
   await pool.query(
     `

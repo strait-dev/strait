@@ -26,8 +26,8 @@ test.describe("Dashboard metrics and activity", () => {
 
     const stats = await api.getStats();
     expect(stats.queued).toBeGreaterThanOrEqual(0);
-    expect(stats.executing).toBeGreaterThanOrEqual(0);
-    expect(stats.delayed).toBeGreaterThanOrEqual(0);
+    expect(stats.running).toBeGreaterThanOrEqual(0);
+    expect(stats.scheduled).toBeGreaterThanOrEqual(0);
 
     const analytics = await api.getAnalytics(24);
     expect(analytics.health_summary.total_jobs).toBeGreaterThanOrEqual(1);

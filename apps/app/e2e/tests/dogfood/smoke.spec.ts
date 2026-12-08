@@ -21,8 +21,8 @@ test.describe("Dogfood local stack smoke", () => {
 
     const stats = await api.getStats();
     expect(typeof stats.queued).toBe("number");
-    expect(typeof stats.executing).toBe("number");
-    expect(typeof stats.delayed).toBe("number");
+    expect(typeof stats.running).toBe("number");
+    expect(typeof stats.scheduled).toBe("number");
 
     const analytics = await api.getAnalytics();
     expect(analytics.throughput).toBeDefined();

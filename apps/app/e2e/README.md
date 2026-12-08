@@ -123,6 +123,22 @@ When running the dashboard e2e tests against a local Strait backend with the
 managed fake endpoint, start the backend with `ALLOW_PRIVATE_ENDPOINTS=true` so
 job dispatch and webhook delivery can call the loopback test server.
 
+## Running against a v2 server
+
+- Run the Go server as a native process, not in a container: the managed fake
+  endpoint listens on `127.0.0.1`, which a containerized server cannot reach.
+- Raise the rate limits on the server, because the suite triggers far more
+  than the default 10 triggers and 100 requests per minute and would see 429
+  responses: `RATE_LIMIT_REQUESTS=100000`, `TRIGGER_RATE_LIMIT_REQUESTS=100000`
+  and `DEFAULT_API_KEY_RATE_LIMIT=100000`. `bun run dogfood` sets them.
+- The fixtures write the v2 schema directly: `runs` (with `state`,
+  `failure_reason` and `definition_id`) and `project_roles` with uuid ids.
+  Run states are the 11 v2 states, and `GET /v1/stats` returns
+  `queued`, `running` and `scheduled`.
+- `use-sync-external-store` is a direct devDependency of the app. Under bun's
+  isolated linker Vite cannot pre-bundle it as a transitive dependency, which
+  stops hydration and leaves every page unrendered.
+
 ## Adding new tests
 
 1. Create a spec file in the appropriate `e2e/tests/<category>/` directory

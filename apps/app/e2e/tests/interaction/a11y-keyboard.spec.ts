@@ -15,7 +15,7 @@ test.describe("Keyboard and accessibility interactions", () => {
     );
 
     await expect(
-      page.getByRole("heading", { name: "Command palette" })
+      page.getByRole("textbox", { name: "Command palette" })
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Webhooks" })).toBeVisible();
 
@@ -34,10 +34,13 @@ test.describe("Keyboard and accessibility interactions", () => {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page.getByRole("table", { name: "Dead letter queue" })
+        page
+          .getByRole("region", { name: "Dead letter queue" })
+          .getByRole("table")
       );
       const row = page
-        .getByRole("table", { name: "Dead letter queue" })
+        .getByRole("region", { name: "Dead letter queue" })
+        .getByRole("table")
         .locator("tbody tr")
         .filter({ hasText: run.id.slice(0, 8) })
         .first();

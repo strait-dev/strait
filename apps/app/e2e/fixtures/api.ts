@@ -387,8 +387,8 @@ export class ApiHelper {
   getStats() {
     return this.request<{
       queued: number;
-      executing: number;
-      delayed: number;
+      running: number;
+      scheduled: number;
     }>("GET", "/v1/stats");
   }
 
@@ -409,7 +409,7 @@ export class ApiHelper {
 
   async deleteRunsForJob(jobId: string) {
     await this.withDatabase(async (client) => {
-      await client.query("DELETE FROM job_runs WHERE job_id = $1", [jobId]);
+      await client.query("DELETE FROM runs WHERE definition_id = $1", [jobId]);
     });
   }
 
@@ -876,10 +876,10 @@ export class ApiHelper {
     await this.withDatabase(async (client) => {
       await client.query(
         `
-          UPDATE job_runs
-          SET status = 'dead_letter',
+          UPDATE runs
+          SET state = 'dead_letter',
               error = $2,
-              error_class = 'client',
+              failure_reason = 'non_retryable',
               attempt = GREATEST(attempt, 1),
               finished_at = NOW()
           WHERE id = $1

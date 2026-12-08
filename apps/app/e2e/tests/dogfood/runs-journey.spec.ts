@@ -38,9 +38,7 @@ test.describe("Dogfood runs journey", () => {
         .poll(async () => (await api.getRun(failed.run.id)).status, {
           timeout: 15_000,
         })
-        .toMatch(
-          /queued|dequeued|executing|waiting|completed|failed|dead_letter/
-        );
+        .toMatch(/queued|running|waiting|completed|failed|dead_letter/);
 
       await page
         .getByRole("link", { name: failed.run.id.slice(0, 8) })
@@ -74,9 +72,7 @@ test.describe("Dogfood runs journey", () => {
     try {
       await expect(async () => {
         const current = await api.getRun(run.id);
-        expect(["queued", "dequeued", "executing", "waiting"]).toContain(
-          current.status
-        );
+        expect(["queued", "running", "waiting"]).toContain(current.status);
       }).toPass({ timeout: 30_000 });
 
       await page.goto(`/app/runs/${run.id}`, {

@@ -17,7 +17,7 @@ test.describe("Dashboard Charts", () => {
 
   test("failed runs by job chart renders", async ({ page }) => {
     await expect(
-      page.getByText("Failed runs by Job", { exact: true })
+      page.getByText("Failed runs by job", { exact: true })
     ).toBeVisible();
   });
 
