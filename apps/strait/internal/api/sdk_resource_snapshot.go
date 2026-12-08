@@ -28,7 +28,7 @@ func (s *Server) handleSDKResourceSnapshot(ctx context.Context, input *SDKResour
 	snapshot := &domain.RunResourceSnapshot{RunID: input.RunID, CPUPercent: req.CPUPercent, MemoryMB: req.MemoryMB, MemoryLimitMB: req.MemoryLimitMB, NetworkRxBytes: req.NetworkRxBytes, NetworkTxBytes: req.NetworkTxBytes}
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.CreateRunResourceSnapshotForActiveRun(ctx, snapshot, runTokenAttemptFromContext(ctx))
+		err = guardedStore.CreateRunResourceSnapshotForActiveRun(ctx, runTokenScope(ctx), snapshot, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.CreateRunResourceSnapshot(ctx, snapshot)
 	}
@@ -42,7 +42,7 @@ func (s *Server) handleSDKResourceSnapshot(ctx context.Context, input *SDKResour
 		data, _ := marshalSDKOOMRiskData(req.MemoryMB, req.MemoryLimitMB)
 		event := &domain.RunEvent{RunID: input.RunID, Type: domain.EventType("resource.oom_risk"), Level: "warn", Message: fmt.Sprintf("memory usage %.0fMB exceeds 90%% of limit %.0fMB", req.MemoryMB, req.MemoryLimitMB), Data: json.RawMessage(data)}
 		if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-			_ = guardedStore.InsertEventForActiveRun(ctx, event, runTokenAttemptFromContext(ctx))
+			_ = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 		} else {
 			_ = s.store.InsertEvent(ctx, event)
 		}

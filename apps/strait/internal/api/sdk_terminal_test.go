@@ -63,7 +63,7 @@ func TestSDKTerminal_Complete_Success(t *testing.T) {
 			}
 			return nil, store.ErrRunNotFound
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, from, to domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-1", id)
 			require.Equal(t, domain.RunStateCompleted,
@@ -106,7 +106,7 @@ func TestSDKTerminal_Complete_EmptyResult(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			return nil
 		},
@@ -189,7 +189,7 @@ func TestSDKTerminal_Complete_Conflict(t *testing.T) {
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -254,7 +254,7 @@ func TestSDKTerminal_Complete_PublishesPubSubEvent(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
 		},
@@ -304,7 +304,7 @@ func TestSDKTerminal_Fail_Success(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _, to domain.RunStateName, fields map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _, to domain.RunStateName, fields map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-1", id)
 			require.Equal(t, domain.RunStateFailed,
@@ -370,7 +370,7 @@ func TestSDKTerminal_Fail_Conflict(t *testing.T) {
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -404,7 +404,7 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
 		},
@@ -458,7 +458,7 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
 		},

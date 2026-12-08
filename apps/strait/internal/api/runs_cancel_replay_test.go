@@ -37,7 +37,7 @@ func TestRunsCancelOfAnEndedRun(t *testing.T) {
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				moves.Add(1)
 				return nil
 			},
@@ -87,7 +87,7 @@ func TestRunsCancelOfAnEndedRun(t *testing.T) {
 				}
 				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				return store.ErrRunConflict
 			},
 		}
@@ -108,7 +108,7 @@ func TestRunsCancelOfAnotherProjectsRun(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-bbb", Status: domain.RunStateQueued}, nil
 		},
-		UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+		UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			moves.Add(1)
 			return nil
 		},
@@ -139,7 +139,7 @@ func TestRunsCancelReachesEveryDescendant(t *testing.T) {
 			}
 			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+		UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			return nil
 		},
 		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {

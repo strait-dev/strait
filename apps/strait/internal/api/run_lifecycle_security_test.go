@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestRunLifecycle_CancelTerminalRun verifies that canceling a run already in a
@@ -59,7 +60,7 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 				Status: domain.RunStateRunning,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			call := updateCalls.Add(1)
 			if call > 1 {
 				return fmt.Errorf("conflict")
@@ -143,13 +144,14 @@ func TestRunLifecycle_RestartMaxDepth(t *testing.T) {
 				status = domain.RunStateQueued
 			}
 			return &domain.JobRun{
+				ProjectID:     "proj-1",
 				ID:            "run-restart",
 				Status:        status,
 				ExecutionMode: domain.ExecutionModeHTTP,
 				LineageDepth:  99,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -175,13 +177,14 @@ func TestRunLifecycle_RestartLineageOverflow(t *testing.T) {
 				status = domain.RunStateQueued
 			}
 			return &domain.JobRun{
+				ProjectID:     "proj-1",
 				ID:            "run-overflow",
 				Status:        status,
 				ExecutionMode: domain.ExecutionModeHTTP,
 				LineageDepth:  1<<31 - 1,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -205,16 +208,18 @@ func TestRunLifecycle_CancelChildRuns(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			if id == "run-parent" {
 				return &domain.JobRun{
-					ID:     "run-parent",
-					Status: domain.RunStateRunning,
+					ProjectID: "proj-1",
+					ID:        "run-parent",
+					Status:    domain.RunStateRunning,
 				}, nil
 			}
 			return &domain.JobRun{
-				ID:     id,
-				Status: domain.RunStateCanceled,
+				ProjectID: "proj-1",
+				ID:        id,
+				Status:    domain.RunStateCanceled,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
@@ -248,11 +253,12 @@ func TestRunLifecycle_CancelMaxDepthExceeded(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{
-				ID:     "run-deep",
-				Status: domain.RunStateRunning,
+				ProjectID: "proj-1",
+				ID:        "run-deep",
+				Status:    domain.RunStateRunning,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
@@ -325,7 +331,7 @@ func TestRunLifecycle_PauseResumeRace(t *testing.T) {
 				ExecutionMode: domain.ExecutionModeHTTP,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			updateCalls.Add(1)
 			return nil
 		},
@@ -400,7 +406,7 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 				Status: domain.RunStateCanceled,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {

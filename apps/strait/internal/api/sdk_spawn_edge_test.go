@@ -32,7 +32,7 @@ func TestHandleSDKSpawn_AwaitCompletion_TransitionsParent(t *testing.T) {
 			projectID := scope.ProjectID()
 			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from, to domain.RunStateName, _ map[string]any) error {
 			if from == domain.RunStateRunning && to == domain.RunStateWaiting {
 				statusUpdated.Store(true)
 			}
@@ -89,7 +89,7 @@ func TestHandleSDKSpawn_AwaitCompletion_RejectsTimeoutAboveMaximum(t *testing.T)
 			projectID := scope.ProjectID()
 			return &domain.Job{ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+		UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			statusUpdated.Store(true)
 			return nil
 		},
@@ -131,7 +131,7 @@ func TestHandleSDKSpawn_NoAwait_DoesNotTransitionParent(t *testing.T) {
 			projectID := scope.ProjectID()
 			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			statusUpdated.Store(true)
 			return nil
 		},
@@ -166,7 +166,7 @@ func TestHandleSDKSpawn_AwaitCompletion_ParentNotExecuting(t *testing.T) {
 			projectID := scope.ProjectID()
 			return &domain.Job{Enabled: true, ID: "job-123", ProjectID: projectID, Slug: "child"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			assert.Fail(t,
 
 				"should not update status when parent is not executing")

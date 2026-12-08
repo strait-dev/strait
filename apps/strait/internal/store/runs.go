@@ -122,22 +122,11 @@ func (q *Queries) GetRunEnvironmentID(ctx context.Context, scope ProjectScope, r
 
 // EnsureRunActiveForAttempt returns ErrRunConflict unless the run is running or waiting on the
 // given attempt.
-func (q *Queries) EnsureRunActiveForAttempt(ctx context.Context, id string, attempt int) error {
+func (q *Queries) EnsureRunActiveForAttempt(ctx context.Context, scope ProjectScope, id string, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.EnsureRunActiveForAttempt")
 	defer span.End()
 
-	var exists bool
-	err := q.db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM runs WHERE id = $1 AND attempt = $2 AND state IN ('running', 'waiting') AND `+runHeldClaim("runs", 3)+`
-		)`, id, attempt, runClaimParam(ctx, id)).Scan(&exists)
-	if err != nil {
-		return fmt.Errorf("ensure active run: %w", err)
-	}
-	if !exists {
-		return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, id, attempt)
-	}
-	return nil
+	return q.requireRunHeld(ctx, scope, id, "", attempt)
 }
 
 // GetRun returns one run, or ErrRunNotFound.

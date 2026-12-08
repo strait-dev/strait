@@ -45,7 +45,7 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 	event := &domain.RunEvent{RunID: input.RunID, Type: domain.EventType("resource_sample"), Level: level, Message: message, Data: json.RawMessage(data)}
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.InsertEventForActiveRun(ctx, event, runTokenAttemptFromContext(ctx))
+		err = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.InsertEvent(ctx, event)
 	}

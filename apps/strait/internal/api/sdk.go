@@ -53,23 +53,34 @@ const staleRunClaimMessage = "run token claim is stale: the run has moved on"
 // rather than fall back to attempt=0 and silently bypass the staleness check.
 var errRunTokenStateUnsupported = errors.New("store does not support run token state lookup")
 
+// activeRunMutationStore is the fenced half of the store, which production always has. The
+// assertion below keeps a signature change from dropping the handlers to the unfenced calls.
 type activeRunMutationStore interface {
-	EnsureRunActiveForAttempt(context.Context, string, int) error
-	InsertEventForActiveRun(context.Context, *domain.RunEvent, int) error
-	UpdateRunMetadataForActiveRun(context.Context, string, map[string]string, int) error
-	UpdateHeartbeatForActiveRun(context.Context, string, int) error
-	CreateRunCheckpointForActiveRun(context.Context, *domain.RunCheckpoint, int) error
-	UpsertRunStateForActiveRun(context.Context, *domain.RunState, int) error
-	GetRunStateForActiveRun(context.Context, string, string, int) (*domain.RunState, error)
-	ListRunStateForActiveRun(context.Context, string, int) ([]domain.RunState, error)
-	DeleteRunStateForActiveRun(context.Context, string, string, int) error
-	UpsertRunOutputForActiveRun(context.Context, *domain.RunOutput, int) error
-	UpsertJobMemoryWithQuotaForActiveRun(context.Context, string, *domain.JobMemory, int, int, int) error
-	GetJobMemoryForActiveRun(context.Context, string, string, string, int) (*domain.JobMemory, error)
-	ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error)
-	DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error
-	CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error
-	UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error
+	EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error
+	InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error
+	UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error
+	UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error
+	CreateRunCheckpointForActiveRun(context.Context, store.ProjectScope, *domain.RunCheckpoint, int) error
+	UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error
+	GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error)
+	ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error)
+	DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error
+	UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error
+	UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error
+	GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error)
+	ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error)
+	DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error
+	CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error
+	UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error
+}
+
+var _ activeRunMutationStore = (*store.Queries)(nil)
+
+// runTokenScope is the project of the token's run, which runTokenAuth put on the context. With no
+// project it is the zero scope, which every store call refuses.
+func runTokenScope(ctx context.Context) store.ProjectScope {
+	scope, _ := store.NewProjectScope(projectIDFromContext(ctx))
+	return scope
 }
 
 func runTokenAttemptFromContext(ctx context.Context) int {
@@ -106,7 +117,7 @@ func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
 
 func (s *Server) ensureSDKRunActive(ctx context.Context, runID string) error {
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		if err := guardedStore.EnsureRunActiveForAttempt(ctx, runID, runTokenAttemptFromContext(ctx)); err != nil {
+		if err := guardedStore.EnsureRunActiveForAttempt(ctx, runTokenScope(ctx), runID, runTokenAttemptFromContext(ctx)); err != nil {
 			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 				return sdkErr
 			}
@@ -431,7 +442,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 	event := &domain.RunEvent{RunID: runID, Type: eventType, Level: req.Level, Message: req.Message, Data: data}
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.InsertEventForActiveRun(ctx, event, runTokenAttemptFromContext(ctx))
+		err = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.InsertEvent(ctx, event)
 	}
@@ -480,7 +491,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 	event := &domain.RunEvent{RunID: runID, Type: domain.EventProgress, Level: "info", Message: req.Message, Data: data}
 	var eventErr error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		eventErr = guardedStore.InsertEventForActiveRun(ctx, event, runTokenAttemptFromContext(ctx))
+		eventErr = guardedStore.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	} else {
 		eventErr = s.store.InsertEvent(ctx, event)
 	}
@@ -535,7 +546,7 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 	}
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunMetadataForActiveRun(ctx, runID, req.Annotations, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpdateRunMetadataForActiveRun(ctx, runTokenScope(ctx), runID, req.Annotations, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.UpdateRunMetadata(ctx, runID, req.Annotations)
 	}
@@ -560,7 +571,7 @@ type SDKHeartbeatOutput struct{ Body map[string]string }
 func (s *Server) handleSDKHeartbeat(ctx context.Context, input *SDKRunIDInput) (*SDKHeartbeatOutput, error) {
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateHeartbeatForActiveRun(ctx, input.RunID, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpdateHeartbeatForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.UpdateHeartbeat(ctx, input.RunID)
 	}
@@ -596,7 +607,7 @@ func (s *Server) handleSDKCheckpoint(ctx context.Context, input *SDKCheckpointIn
 	}
 	checkpoint := &domain.RunCheckpoint{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, Source: source, State: req.State}
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err := guardedStore.CreateRunCheckpointForActiveRun(ctx, checkpoint, runTokenAttemptFromContext(ctx))
+		err := guardedStore.CreateRunCheckpointForActiveRun(ctx, runTokenScope(ctx), checkpoint, runTokenAttemptFromContext(ctx))
 		if err != nil {
 			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 				return nil, sdkErr

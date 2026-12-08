@@ -224,6 +224,8 @@ type racingTerminalSDKStore struct {
 	stateCalls atomic.Int64
 }
 
+var _ activeRunMutationStore = (*racingTerminalSDKStore)(nil)
+
 func (m *racingTerminalSDKStore) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
 	if m.stateCalls.Add(1) == 1 {
 		return fakeRunTokenState(domain.RunStateRunning, 1, "proj-1", nil)
@@ -231,47 +233,47 @@ func (m *racingTerminalSDKStore) GetRunTokenState(_ context.Context, _ string) (
 	return fakeRunTokenState(domain.RunStateCompleted, 1, "proj-1", nil)
 }
 
-func (m *racingTerminalSDKStore) EnsureRunActiveForAttempt(context.Context, string, int) error {
+func (m *racingTerminalSDKStore) EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) InsertEventForActiveRun(context.Context, *domain.RunEvent, int) error {
+func (m *racingTerminalSDKStore) InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpdateRunMetadataForActiveRun(context.Context, string, map[string]string, int) error {
+func (m *racingTerminalSDKStore) UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpdateHeartbeatForActiveRun(context.Context, string, int) error {
+func (m *racingTerminalSDKStore) UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) CreateRunCheckpointForActiveRun(context.Context, *domain.RunCheckpoint, int) error {
+func (m *racingTerminalSDKStore) CreateRunCheckpointForActiveRun(context.Context, store.ProjectScope, *domain.RunCheckpoint, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpsertRunStateForActiveRun(context.Context, *domain.RunState, int) error {
+func (m *racingTerminalSDKStore) UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) DeleteRunStateForActiveRun(context.Context, string, string, int) error {
+func (m *racingTerminalSDKStore) DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpsertRunOutputForActiveRun(context.Context, *domain.RunOutput, int) error {
+func (m *racingTerminalSDKStore) UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpsertJobMemoryWithQuotaForActiveRun(context.Context, string, *domain.JobMemory, int, int, int) error {
+func (m *racingTerminalSDKStore) UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error {
+func (m *racingTerminalSDKStore) DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error {
+func (m *racingTerminalSDKStore) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }
 
@@ -279,23 +281,23 @@ func (m *racingTerminalSDKStore) CreateRunIterationForActiveRun(context.Context,
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) GetRunStateForActiveRun(context.Context, string, string, int) (*domain.RunState, error) {
+func (m *racingTerminalSDKStore) GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) ListRunStateForActiveRun(context.Context, string, int) ([]domain.RunState, error) {
+func (m *racingTerminalSDKStore) ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) GetJobMemoryForActiveRun(context.Context, string, string, string, int) (*domain.JobMemory, error) {
+func (m *racingTerminalSDKStore) GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error) {
+func (m *racingTerminalSDKStore) ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
+func (m *racingTerminalSDKStore) UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 

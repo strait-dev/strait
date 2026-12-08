@@ -192,7 +192,7 @@ type RunLifecycleStore interface {
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
-	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
 	UnmaskDLQRun(ctx context.Context, scope store.TenantScope, runID string) error

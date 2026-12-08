@@ -43,9 +43,14 @@ func (q *Queries) CreateRunResourceSnapshot(ctx context.Context, snapshot *domai
 	return nil
 }
 
-func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, snapshot *domain.RunResourceSnapshot, attempt int) error {
+func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, scope ProjectScope, snapshot *domain.RunResourceSnapshot, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRunResourceSnapshotForActiveRun")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create active run resource snapshot: %w", err)
+	}
 
 	if snapshot.ID == "" {
 		snapshot.ID = uuid.Must(uuid.NewV7()).String()
@@ -58,6 +63,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sna
 			WHERE jr.id = $2
 			  AND jr.attempt = $8
 			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 9) + `
+			  AND ` + runOfProject("jr", 10) + `
 			FOR UPDATE OF jr
 		)
 		INSERT INTO run_resource_snapshots (id, run_id, cpu_percent, memory_mb, memory_limit_mb, network_rx_bytes, network_tx_bytes)
@@ -65,7 +71,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sna
 		FROM active_run
 		RETURNING created_at`
 
-	err := q.db.QueryRow(ctx, query,
+	err = q.db.QueryRow(ctx, query,
 		snapshot.ID,
 		snapshot.RunID,
 		snapshot.CPUPercent,
@@ -75,10 +81,11 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sna
 		snapshot.NetworkTxBytes,
 		attempt,
 		runClaimParam(ctx, snapshot.RunID),
+		projectID,
 	).Scan(&snapshot.CreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, snapshot.RunID, attempt)
+			return q.refusedRunTokenWrite(ctx, scope, snapshot.RunID, attempt)
 		}
 		return fmt.Errorf("create active run resource snapshot: %w", err)
 	}

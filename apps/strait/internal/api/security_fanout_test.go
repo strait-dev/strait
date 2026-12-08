@@ -131,7 +131,7 @@ func TestSecurityChildRunLimits(t *testing.T) {
 				projectID := scope.ProjectID()
 				return &domain.Job{ID: "job-1", ProjectID: projectID, Enabled: true}, nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				parentMoves++
 				return nil
 			},
@@ -220,7 +220,7 @@ func TestChildRunRefusesUnavailableJob(t *testing.T) {
 					projectID := scope.ProjectID()
 					return job("job-1", projectID), nil
 				},
-				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 					parentMoves++
 					return nil
 				},

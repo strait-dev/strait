@@ -489,11 +489,11 @@ func TestHandlePauseRun_HTTPRun_CanBePaused(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
 			if getCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.RunStateRunning, ExecutionMode: domain.ExecutionModeHTTP}, nil
+				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning, ExecutionMode: domain.ExecutionModeHTTP}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -546,11 +546,11 @@ func TestHandleResumeRun_RequeuesRun(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
 			if getCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
+				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateQueued, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from, to domain.RunStateName, _ map[string]any) error {
 			require.Equal(t, domain.RunStatePaused, from)
 			require.Equal(t, domain.RunStateQueued, to)
 

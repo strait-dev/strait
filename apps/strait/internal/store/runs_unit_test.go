@@ -325,14 +325,14 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 				}}
 			},
 		}
-		err := New(db).EnsureRunActiveForAttempt(context.Background(), "run-1", 3)
+		err := New(db).EnsureRunActiveForAttempt(context.Background(), scopedProject(unitScopeProjectID), "run-1", 3)
 		require.NoError(t, err)
-		require.Equal(t, []any{"run-1", 3, (*int64)(nil)}, args)
+		require.Equal(t, []any{"run-1", 3, "", (*int64)(nil), unitScopeProjectID}, args)
 
-		err = New(db).EnsureRunActiveForAttempt(WithRunClaim(context.Background(), "run-1", 7), "run-1", 3)
+		err = New(db).EnsureRunActiveForAttempt(WithRunClaim(context.Background(), "run-1", 7), scopedProject(unitScopeProjectID), "run-1", 3)
 		require.NoError(t, err)
-		require.Len(t, args, 3)
-		claim, ok := args[2].(*int64)
+		require.Len(t, args, 5)
+		claim, ok := args[3].(*int64)
 		require.True(t, ok)
 		require.NotNil(t, claim)
 		require.Equal(t, int64(7), *claim)
@@ -342,6 +342,7 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 		t.Parallel()
 
 		db := &mockDBTX{
+			queryFn: unitRunInScope("run-1"),
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*bool)) = false
@@ -349,7 +350,7 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 				}}
 			},
 		}
-		err := New(db).EnsureRunActiveForAttempt(context.Background(), "run-1", 3)
+		err := New(db).EnsureRunActiveForAttempt(context.Background(), scopedProject(unitScopeProjectID), "run-1", 3)
 		require.ErrorIs(t, err, ErrRunConflict)
 		require.ErrorContains(t, err, "run run-1 is not active for attempt 3")
 	})
@@ -362,8 +363,8 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return errors.New("read failed") }}
 			},
 		}
-		err := New(db).EnsureRunActiveForAttempt(context.Background(), "run-1", 3)
-		require.ErrorContains(t, err, "ensure active run: read failed")
+		err := New(db).EnsureRunActiveForAttempt(context.Background(), scopedProject(unitScopeProjectID), "run-1", 3)
+		require.ErrorContains(t, err, "check run active for attempt: read failed")
 	})
 }
 

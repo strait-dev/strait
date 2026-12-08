@@ -140,6 +140,16 @@ func buildRunStatusFilter(status string, statuses []string) (map[domain.RunState
 	return filter, nil, nil
 }
 
+// moveRunForRequest moves a run the handler has already checked, with the write kept to the
+// caller's scope.
+func (s *Server) moveRunForRequest(ctx context.Context, run *domain.JobRun, from, to domain.RunStateName, fields map[string]any) error {
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return err
+	}
+	return s.store.UpdateRunStatusScoped(ctx, scope, run.ID, from, to, fields)
+}
+
 // CancelRunInput is the typed input for canceling a run.
 type CancelRunInput struct {
 	RunID string `path:"runID"`
@@ -160,7 +170,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		return cancelOfFinalRun(run)
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateCanceled, map[string]any{
+	if err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
 		"finished_at": time.Now(),
 		"error":       "canceled by user",
 	}); err != nil {
@@ -839,7 +849,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 		return nil, invalidRunState(run.Status, runOperationPause)
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
+	if err := s.moveRunForRequest(ctx, run, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
 		"metadata": map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to pause run")
@@ -877,7 +887,7 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 		return nil, invalidRunState(run.Status, runOperationResume)
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
+	if err := s.moveRunForRequest(ctx, run, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
 		"started_at":  nil,
 		"finished_at": nil,
 		"metadata":    map[string]string{},
@@ -920,7 +930,7 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 		return nil, huma.Error400BadRequest("run must be running or paused to restart")
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateQueued, map[string]any{
+	if err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateQueued, map[string]any{
 		"started_at":  nil,
 		"finished_at": nil,
 		"metadata":    map[string]string{},

@@ -86,7 +86,7 @@ func TestReplayCreatesALinkedRun(t *testing.T) {
 			assert.Equal(t, domain.ExecutionModeWorker, replay.ExecutionMode, "the mode of that version")
 			assert.Equal(t, "old", replay.QueueName)
 			assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
-			assert.Empty(t, fixture.store.UpdateRunStatusCalls(), "RUNS-144 the original never moves")
+			assert.Empty(t, fixture.store.UpdateRunStatusScopedCalls(), "RUNS-144 the original never moves")
 
 			var body domain.JobRun
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))

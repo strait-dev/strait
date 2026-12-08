@@ -885,8 +885,8 @@ var _ APIStore = &APIStoreMock{}
 //			UpdateRunMetadataFunc: func(ctx context.Context, id string, annotations map[string]string) error {
 //				panic("mock out the UpdateRunMetadata method")
 //			},
-//			UpdateRunStatusFunc: func(ctx context.Context, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error {
-//				panic("mock out the UpdateRunStatus method")
+//			UpdateRunStatusScopedFunc: func(ctx context.Context, scope store.TenantScope, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error {
+//				panic("mock out the UpdateRunStatusScoped method")
 //			},
 //			UpdateStepRunStatusFunc: func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error {
 //				panic("mock out the UpdateStepRunStatus method")
@@ -1799,7 +1799,7 @@ type APIStoreMock struct {
 	UpdateRunMetadataFunc func(ctx context.Context, id string, annotations map[string]string) error
 
 	// UpdateRunStatusFunc mocks the UpdateRunStatus method.
-	UpdateRunStatusFunc func(ctx context.Context, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error
+	UpdateRunStatusScopedFunc func(ctx context.Context, scope store.TenantScope, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error
 
 	// UpdateStepRunStatusFunc mocks the UpdateStepRunStatus method.
 	UpdateStepRunStatusFunc func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
@@ -4572,10 +4572,12 @@ type APIStoreMock struct {
 			// Annotations is the annotations argument value.
 			Annotations map[string]string
 		}
-		// UpdateRunStatus holds details about calls to the UpdateRunStatus method.
-		UpdateRunStatus []struct {
+		// UpdateRunStatusScoped holds details about calls to the UpdateRunStatusScoped method.
+		UpdateRunStatusScoped []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
 			// ID is the id argument value.
 			ID string
 			// From is the from argument value.
@@ -4995,7 +4997,7 @@ type APIStoreMock struct {
 	lockUpdateProjectSettings                       sync.RWMutex
 	lockUpdateRunDebugMode                          sync.RWMutex
 	lockUpdateRunMetadata                           sync.RWMutex
-	lockUpdateRunStatus                             sync.RWMutex
+	lockUpdateRunStatusScoped                       sync.RWMutex
 	lockUpdateStepRunStatus                         sync.RWMutex
 	lockUpdateWebhookDelivery                       sync.RWMutex
 	lockUpdateWorkflow                              sync.RWMutex
@@ -17836,39 +17838,42 @@ func (mock *APIStoreMock) UpdateRunMetadataCalls() []struct {
 	return calls
 }
 
-// UpdateRunStatus calls UpdateRunStatusFunc.
-func (mock *APIStoreMock) UpdateRunStatus(ctx context.Context, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error {
+// UpdateRunStatusScoped calls UpdateRunStatusScopedFunc.
+func (mock *APIStoreMock) UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any) error {
 	callInfo := struct {
 		Ctx    context.Context
+		Scope  store.TenantScope
 		ID     string
 		From   domain.RunStateName
 		To     domain.RunStateName
 		Fields map[string]any
 	}{
 		Ctx:    ctx,
+		Scope:  scope,
 		ID:     id,
 		From:   from,
 		To:     to,
 		Fields: fields,
 	}
-	mock.lockUpdateRunStatus.Lock()
-	mock.calls.UpdateRunStatus = append(mock.calls.UpdateRunStatus, callInfo)
-	mock.lockUpdateRunStatus.Unlock()
-	if mock.UpdateRunStatusFunc == nil {
+	mock.lockUpdateRunStatusScoped.Lock()
+	mock.calls.UpdateRunStatusScoped = append(mock.calls.UpdateRunStatusScoped, callInfo)
+	mock.lockUpdateRunStatusScoped.Unlock()
+	if mock.UpdateRunStatusScopedFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.UpdateRunStatusFunc(ctx, id, from, to, fields)
+	return mock.UpdateRunStatusScopedFunc(ctx, scope, id, from, to, fields)
 }
 
-// UpdateRunStatusCalls gets all the calls that were made to UpdateRunStatus.
+// UpdateRunStatusScopedCalls gets all the calls that were made to UpdateRunStatusScoped.
 // Check the length with:
 //
-//	len(mockedAPIStore.UpdateRunStatusCalls())
-func (mock *APIStoreMock) UpdateRunStatusCalls() []struct {
+//	len(mockedAPIStore.UpdateRunStatusScopedCalls())
+func (mock *APIStoreMock) UpdateRunStatusScopedCalls() []struct {
 	Ctx    context.Context
+	Scope  store.TenantScope
 	ID     string
 	From   domain.RunStateName
 	To     domain.RunStateName
@@ -17876,14 +17881,15 @@ func (mock *APIStoreMock) UpdateRunStatusCalls() []struct {
 } {
 	var calls []struct {
 		Ctx    context.Context
+		Scope  store.TenantScope
 		ID     string
 		From   domain.RunStateName
 		To     domain.RunStateName
 		Fields map[string]any
 	}
-	mock.lockUpdateRunStatus.RLock()
-	calls = mock.calls.UpdateRunStatus
-	mock.lockUpdateRunStatus.RUnlock()
+	mock.lockUpdateRunStatusScoped.RLock()
+	calls = mock.calls.UpdateRunStatusScoped
+	mock.lockUpdateRunStatusScoped.RUnlock()
 	return calls
 }
 

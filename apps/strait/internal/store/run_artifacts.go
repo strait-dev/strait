@@ -27,7 +27,7 @@ func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.Ru
 	}
 
 	err := q.WithTxQueries(ctx, func(txQ *Queries) error {
-		return txQ.createRunCheckpointLocked(ctx, checkpoint, 0, false)
+		return txQ.createRunCheckpointLocked(ctx, checkpoint, "", 0)
 	})
 	if err != nil {
 		return fmt.Errorf("create run checkpoint: %w", err)
@@ -36,9 +36,14 @@ func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.Ru
 	return nil
 }
 
-func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoint *domain.RunCheckpoint, attempt int) error {
+func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, scope ProjectScope, checkpoint *domain.RunCheckpoint, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRunCheckpointForActiveRun")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create active run checkpoint: %w", err)
+	}
 
 	if checkpoint.ID == "" {
 		checkpoint.ID = uuid.Must(uuid.NewV7()).String()
@@ -47,12 +52,12 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoin
 		checkpoint.Source = "sdk"
 	}
 
-	err := q.WithTxQueries(ctx, func(txQ *Queries) error {
-		return txQ.createRunCheckpointLocked(ctx, checkpoint, attempt, true)
+	err = q.WithTxQueries(ctx, func(txQ *Queries) error {
+		return txQ.createRunCheckpointLocked(ctx, checkpoint, projectID, attempt)
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, checkpoint.RunID, attempt)
+			return q.refusedRunTokenWrite(ctx, scope, checkpoint.RunID, attempt)
 		}
 		return fmt.Errorf("create active run checkpoint: %w", err)
 	}
@@ -60,22 +65,23 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoin
 	return nil
 }
 
-func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *domain.RunCheckpoint, attempt int, requireActive bool) error {
+func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *domain.RunCheckpoint, projectID string, attempt int) error {
 	lockQuery := `
 		SELECT id
 		FROM runs
 		WHERE id = $1
 		FOR UPDATE`
 	args := []any{checkpoint.RunID}
-	if requireActive {
+	if projectID != "" {
 		lockQuery = `
 			SELECT jr.id
 			FROM runs jr
 			WHERE jr.id = $1
 			  AND jr.attempt = $2
 			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 3) + `
+			  AND ` + runOfProject("jr", 4) + `
 			FOR UPDATE OF jr`
-		args = append(args, attempt, runClaimParam(ctx, checkpoint.RunID))
+		args = append(args, attempt, runClaimParam(ctx, checkpoint.RunID), projectID)
 	}
 
 	var lockedRunID string
@@ -232,9 +238,14 @@ func (q *Queries) UpsertRunOutput(ctx context.Context, output *domain.RunOutput)
 	return nil
 }
 
-func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domain.RunOutput, attempt int) error {
+func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope ProjectScope, output *domain.RunOutput, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertRunOutputForActiveRun")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("upsert active run output: %w", err)
+	}
 
 	if output.ID == "" {
 		output.ID = uuid.Must(uuid.NewV7()).String()
@@ -247,6 +258,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 			WHERE jr.id = $2
 			  AND jr.attempt = $6
 			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 7) + `
+			  AND ` + runOfProject("jr", 8) + `
 			FOR UPDATE OF jr
 		),
 		inserted AS (
@@ -291,12 +303,12 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 	var active bool
 	var outputID string
 	var createdAt *time.Time
-	err := q.db.QueryRow(ctx, query, output.ID, output.RunID, output.OutputKey, dbscan.NilIfEmptyRawMessage(output.Schema), dbscan.NilIfEmptyRawMessage(output.Value), attempt, runClaimParam(ctx, output.RunID)).Scan(&active, &outputID, &createdAt)
+	err = q.db.QueryRow(ctx, query, output.ID, output.RunID, output.OutputKey, dbscan.NilIfEmptyRawMessage(output.Schema), dbscan.NilIfEmptyRawMessage(output.Value), attempt, runClaimParam(ctx, output.RunID), projectID).Scan(&active, &outputID, &createdAt)
 	if err != nil {
 		return fmt.Errorf("upsert active run output: %w", err)
 	}
 	if !active {
-		return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, output.RunID, attempt)
+		return q.refusedRunTokenWrite(ctx, scope, output.RunID, attempt)
 	}
 	if outputID != "" {
 		output.ID = outputID

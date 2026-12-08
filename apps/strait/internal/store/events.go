@@ -74,16 +74,21 @@ func (q *Queries) InsertEvent(ctx context.Context, event *domain.RunEvent) error
 
 // InsertEventForActiveRun is InsertEvent for the holder of one attempt of a running or waiting
 // run.
-func (q *Queries) InsertEventForActiveRun(ctx context.Context, event *domain.RunEvent, attempt int) error {
+func (q *Queries) InsertEventForActiveRun(ctx context.Context, scope ProjectScope, event *domain.RunEvent, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEventForActiveRun")
 	defer span.End()
 
-	args := append(timelineEventArgs(event), attempt, runClaimParam(ctx, event.RunID))
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("insert active run event: %w", err)
+	}
+
+	args := append(timelineEventArgs(event), attempt, runClaimParam(ctx, event.RunID), projectID)
 	query := insertTimelineEventSQL("r.id = $2::uuid AND r.attempt = $7 AND r.state IN ('running', 'waiting') AND " +
-		runHeldClaim("r", 8))
+		runHeldClaim("r", 8) + " AND " + runOfProject("r", 9))
 	if err := q.db.QueryRow(ctx, query, args...).Scan(&event.CreatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, event.RunID, attempt)
+			return q.refusedRunTokenWrite(ctx, scope, event.RunID, attempt)
 		}
 		return fmt.Errorf("insert active run event: %w", err)
 	}

@@ -15,6 +15,30 @@ import (
 // its insert, so proving the scope in one statement and acting in the next cannot be raced into
 // another tenant.
 
+// runTenant keeps a run move inside one scope, in the statement that moves it.
+type runTenant struct {
+	scope         TenantScope
+	projectID     string
+	environmentID string
+}
+
+func bindRunTenant(ctx context.Context, scope TenantScope) (*runTenant, error) {
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	return &runTenant{scope: scope, projectID: projectID, environmentID: environmentID}, nil
+}
+
+// requireRunInTenant runs after a scoped move matched nothing, so that a run outside the scope is
+// not found instead of a conflict or a repeat of the move.
+func (q *Queries) requireRunInTenant(ctx context.Context, id string, within *runTenant) error {
+	if within == nil {
+		return nil
+	}
+	return q.requireRunsInScope(ctx, within.scope, id)
+}
+
 // runsInScope returns the ids among ids that name runs of the scope.
 func (q *Queries) runsInScope(ctx context.Context, scope TenantScope, ids []string) (map[string]bool, error) {
 	projectID, environmentID, err := bindScope(ctx, scope)
@@ -92,10 +116,11 @@ func (q *Queries) UpdateRunStatusScoped(ctx context.Context, scope TenantScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusScoped")
 	defer span.End()
 
-	if err := q.requireRunsInScope(ctx, scope, id); err != nil {
+	within, err := bindRunTenant(ctx, scope)
+	if err != nil {
 		return fmt.Errorf("update run status: %w", err)
 	}
-	return q.updateRunStatus(ctx, id, from, to, fields)
+	return q.updateRunStatus(ctx, id, from, to, fields, within)
 }
 
 // BulkCancelRunsScoped cancels the listed runs of the scope. It refuses the whole list when any id

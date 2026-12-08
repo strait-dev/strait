@@ -117,7 +117,7 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, "run_moves.go", src, 0)
 		require.NoError(t, err)
-		for _, name := range []string{"updateRunStatus", "UpdateRunStatusForActiveRun"} {
+		for _, name := range []string{"updateRunStatus", "updateRunStatusForAttempt"} {
 			found := false
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)

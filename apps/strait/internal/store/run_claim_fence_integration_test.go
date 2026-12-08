@@ -21,43 +21,49 @@ import (
 // sdkWrites are the writes a run token reaches, each as the holder of attempt 1.
 func sdkWrites(q *store.Queries, run *domain.JobRun) map[string]func(context.Context) error {
 	return map[string]func(context.Context) error{
-		"ensure active":  func(ctx context.Context) error { return q.EnsureRunActiveForAttempt(ctx, run.ID, 1) },
+		"ensure active": func(ctx context.Context) error {
+			return q.EnsureRunActiveForAttempt(ctx, scopedProject(run.ProjectID), run.ID, 1)
+		},
 		"hold the claim": func(ctx context.Context) error { return q.HoldRunClaim(ctx, run.ID, 1) },
 		"event": func(ctx context.Context) error {
-			return q.InsertEventForActiveRun(ctx, &domain.RunEvent{RunID: run.ID, Type: domain.EventLog, Level: "info", Message: "m"}, 1)
+			return q.InsertEventForActiveRun(ctx, scopedProject(run.ProjectID), &domain.RunEvent{RunID: run.ID, Type: domain.EventLog, Level: "info", Message: "m"}, 1)
 		},
 		"annotate": func(ctx context.Context) error {
-			return q.UpdateRunMetadataForActiveRun(ctx, run.ID, map[string]string{"k": "v"}, 1)
+			return q.UpdateRunMetadataForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, map[string]string{"k": "v"}, 1)
 		},
 		"checkpoint": func(ctx context.Context) error {
-			return q.CreateRunCheckpointForActiveRun(ctx, &domain.RunCheckpoint{RunID: run.ID, State: json.RawMessage(`{}`)}, 1)
+			return q.CreateRunCheckpointForActiveRun(ctx, scopedProject(run.ProjectID), &domain.RunCheckpoint{RunID: run.ID, State: json.RawMessage(`{}`)}, 1)
 		},
 		"output": func(ctx context.Context) error {
-			return q.UpsertRunOutputForActiveRun(ctx, &domain.RunOutput{RunID: run.ID, OutputKey: "k", Value: json.RawMessage(`1`)}, 1)
+			return q.UpsertRunOutputForActiveRun(ctx, scopedProject(run.ProjectID), &domain.RunOutput{RunID: run.ID, OutputKey: "k", Value: json.RawMessage(`1`)}, 1)
 		},
 		"set state": func(ctx context.Context) error {
-			return q.UpsertRunStateForActiveRun(ctx, &domain.RunState{RunID: run.ID, StateKey: "k", Value: json.RawMessage(`1`)}, 1)
+			return q.UpsertRunStateForActiveRun(ctx, scopedProject(run.ProjectID), &domain.RunState{RunID: run.ID, StateKey: "k", Value: json.RawMessage(`1`)}, 1)
 		},
 		"read state": func(ctx context.Context) error {
-			_, err := q.GetRunStateForActiveRun(ctx, run.ID, "absent", 1)
+			_, err := q.GetRunStateForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, "absent", 1)
 			return err
 		},
 		"list state": func(ctx context.Context) error {
-			_, err := q.ListRunStateForActiveRun(ctx, run.ID, 1)
+			_, err := q.ListRunStateForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, 1)
 			return err
 		},
-		"delete state": func(ctx context.Context) error { return q.DeleteRunStateForActiveRun(ctx, run.ID, "k", 1) },
+		"delete state": func(ctx context.Context) error {
+			return q.DeleteRunStateForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, "k", 1)
+		},
 		"set memory": func(ctx context.Context) error {
-			return q.UpsertJobMemoryWithQuotaForActiveRun(ctx, run.ID,
+			return q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(run.ProjectID), run.ID,
 				&domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: "k", Value: json.RawMessage(`1`)}, 1024, 4096, 1)
 		},
 		"list memory": func(ctx context.Context) error {
-			_, err := q.ListJobMemoryForActiveRun(ctx, run.ID, run.JobID, 1)
+			_, err := q.ListJobMemoryForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, run.JobID, 1)
 			return err
 		},
-		"delete memory": func(ctx context.Context) error { return q.DeleteJobMemoryForActiveRun(ctx, run.ID, run.JobID, "k", 1) },
+		"delete memory": func(ctx context.Context) error {
+			return q.DeleteJobMemoryForActiveRun(ctx, scopedProject(run.ProjectID), run.ID, run.JobID, "k", 1)
+		},
 		"resources": func(ctx context.Context) error {
-			return q.CreateRunResourceSnapshotForActiveRun(ctx, &domain.RunResourceSnapshot{RunID: run.ID}, 1)
+			return q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(run.ProjectID), &domain.RunResourceSnapshot{RunID: run.ID}, 1)
 		},
 		"iteration": func(ctx context.Context) error {
 			return q.CreateRunIterationForActiveRun(ctx, &domain.RunIteration{RunID: run.ID, Iteration: 1}, 1)
@@ -97,7 +103,7 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 		for name, write := range sdkWrites(q, run) {
 			assert.NoError(t, write(held), name)
 		}
-		assert.NoError(t, q.UpdateHeartbeatForActiveRun(held, run.ID, 1))
+		assert.NoError(t, q.UpdateHeartbeatForActiveRun(held, scopedProject(run.ProjectID), run.ID, 1))
 		assert.NoError(t, complete(held, run.ID, domain.RunStateRunning))
 	})
 
@@ -140,7 +146,7 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStatePaused, domain.RunStateQueued, nil))
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
 		assert.ErrorIs(t, complete(held, run.ID, domain.RunStateRunning), store.ErrRunConflict)
-		assert.ErrorIs(t, q.EnsureRunActiveForAttempt(held, run.ID, 1), store.ErrRunConflict)
+		assert.ErrorIs(t, q.EnsureRunActiveForAttempt(held, scopedProject(run.ProjectID), run.ID, 1), store.ErrRunConflict)
 	})
 }
 
@@ -197,7 +203,7 @@ func TestSDKHeartbeatIsFencedByTheClaim(t *testing.T) {
 		require.NoError(t, err)
 		beatBefore, lengthBefore := lease(t, run.ID)
 
-		require.ErrorIs(t, q.UpdateHeartbeatForActiveRun(stale, run.ID, 1), store.ErrRunConflict)
+		require.ErrorIs(t, q.UpdateHeartbeatForActiveRun(stale, scopedProject(run.ProjectID), run.ID, 1), store.ErrRunConflict)
 
 		beatAfter, lengthAfter := lease(t, run.ID)
 		assert.Equal(t, beatBefore, beatAfter)
@@ -208,13 +214,13 @@ func TestSDKHeartbeatIsFencedByTheClaim(t *testing.T) {
 		run, held := claimedRun(t)
 		racing := store.New(beforeHeartbeat{DBTX: testDB.Pool, step: func() { reclaim(t, run.ID) }})
 
-		require.ErrorIs(t, racing.UpdateHeartbeatForActiveRun(held, run.ID, 1), store.ErrRunConflict)
+		require.ErrorIs(t, racing.UpdateHeartbeatForActiveRun(held, scopedProject(run.ProjectID), run.ID, 1), store.ErrRunConflict)
 	})
 
 	t.Run("ACC-089 a holder that put its run into waiting is not refused", func(t *testing.T) {
 		run, held := claimedRun(t)
 		require.NoError(t, q.UpdateRunStatus(held, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil))
 
-		require.NoError(t, q.UpdateHeartbeatForActiveRun(held, run.ID, 1))
+		require.NoError(t, q.UpdateHeartbeatForActiveRun(held, scopedProject(run.ProjectID), run.ID, 1))
 	})
 }
