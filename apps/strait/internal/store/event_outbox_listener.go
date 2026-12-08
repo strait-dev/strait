@@ -21,31 +21,32 @@ const (
 	outboxDialTimeout = 10 * time.Second
 	// outboxDrainWindow is how long a wake gathers further notifications.
 	outboxDrainWindow = time.Millisecond
-
-	// outboxIdleTimeout is how long the server keeps a relay session that sends
-	// nothing. The leader lock lasts as long as the session, so this bounds how
-	// long a relay that stopped running keeps another one from taking over.
-	outboxIdleTimeout = 30 * time.Second
-	// outboxKeepalive is how often a running relay sends something. It leaves
-	// room for several late round trips inside outboxIdleTimeout.
-	outboxKeepalive = 5 * time.Second
 )
 
 // OutboxListener is the relay's own database session. It holds the leader lock
 // and receives notifications, both of which belong to one server session, so it
 // must reach PostgreSQL directly and never through a transaction-mode pooler.
 //
-// The server ends the session when it stays quiet for outboxIdleTimeout. A
-// notification does not count as the session sending something, so a leader
-// calls Keepalive while it is busy.
+// The relay session follows the same LockSessionLiveness as every other leader
+// lock: the server ends a session that stays quiet for Lease, which frees the
+// leader lock, and the relay pings every PingInterval and stops leading when a
+// ping fails or takes longer than PingTimeout. A notification does not count as
+// the session sending something, so a leader calls Keepalive while it is busy.
 type OutboxListener struct {
 	conn *pgx.Conn
+	live LockSessionLiveness
 	// lastSent is when the session last made a round trip.
 	lastSent time.Time
 }
 
-// DialOutboxListener opens a session at databaseURL.
+// DialOutboxListener opens a session at databaseURL with the default liveness.
 func DialOutboxListener(ctx context.Context, databaseURL string) (*OutboxListener, error) {
+	return DialOutboxListenerWith(ctx, databaseURL, DefaultLockSessionLiveness)
+}
+
+// DialOutboxListenerWith opens a session at databaseURL that follows live.
+func DialOutboxListenerWith(ctx context.Context, databaseURL string, live LockSessionLiveness) (*OutboxListener, error) {
+	live = live.orDefault()
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse outbox listener url: %w", err)
@@ -60,11 +61,11 @@ func DialOutboxListener(ctx context.Context, databaseURL string) (*OutboxListene
 		return nil, fmt.Errorf("connect outbox listener: %w", err)
 	}
 	// SET takes no bind parameters; the value is a constant of this file.
-	if _, err := conn.Exec(ctx, fmt.Sprintf("SET idle_session_timeout = %d", outboxIdleTimeout.Milliseconds())); err != nil {
+	if _, err := conn.Exec(ctx, fmt.Sprintf("SET idle_session_timeout = %d", max(live.Lease.Milliseconds(), 1))); err != nil {
 		closeErr := conn.Close(ctx)
 		return nil, errors.Join(fmt.Errorf("limit outbox listener idle time: %w", err), closeErr)
 	}
-	return &OutboxListener{conn: conn, lastSent: time.Now()}, nil
+	return &OutboxListener{conn: conn, live: live, lastSent: time.Now()}, nil
 }
 
 // TryLead takes the relay's leader lock if no other session holds it. The lock
@@ -106,7 +107,7 @@ func (l *OutboxListener) Listen(ctx context.Context) error {
 func (l *OutboxListener) Wait(ctx context.Context, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		woken, err := l.waitForNotification(ctx, min(time.Until(deadline), outboxKeepalive))
+		woken, err := l.waitForNotification(ctx, min(time.Until(deadline), l.live.PingInterval))
 		if err != nil {
 			return err
 		}
@@ -157,14 +158,14 @@ func (l *OutboxListener) waitForNotification(ctx context.Context, timeout time.D
 // the server does not end it as idle. An error means the session is gone, and
 // the leader lock with it.
 func (l *OutboxListener) Keepalive(ctx context.Context) error {
-	if time.Since(l.lastSent) < outboxKeepalive {
+	if time.Since(l.lastSent) < l.live.PingInterval {
 		return nil
 	}
 	return l.ping(ctx)
 }
 
 func (l *OutboxListener) ping(ctx context.Context) error {
-	pingCtx, cancel := context.WithTimeout(ctx, outboxDialTimeout)
+	pingCtx, cancel := context.WithTimeout(ctx, l.live.PingTimeout)
 	defer cancel()
 	if err := l.conn.Ping(pingCtx); err != nil {
 		return fmt.Errorf("ping outbox listener: %w", err)

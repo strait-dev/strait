@@ -17,6 +17,16 @@ runs, because 10 s < 15 s. `LeaderFailover.cfg` checks both, with the holder's s
 upper bound and the server's release at its lower bound. `LeaderFailoverBroken.cfg` lets the holder
 notice later than the server frees the lock and two loops lead.
 
+The outbox relay holds its leader lock in a session of its own (`store.OutboxListener`), not in a
+`RunWithAdvisoryLock` section, and follows the same numbers: it pings every `PingInterval`, stops
+leading when a ping fails or takes `PingTimeout`, and its session has the same lease.
+`TestTRIG034_OutboxRelayOnASilentSessionStopsAndIsReplaced` shows it, and
+`TestTRIG034_EveryLeaderOnASilentSessionIsReplaced` runs every lock a scheduler loop takes (21 of
+them, listed in `leaderLocks`) against a session that goes silent. A loop that takes a new lock
+must be added to that table: `TestTRIG034_EveryLeaderLockIsInTheLivenessTable` fails otherwise,
+and `TestTRIG034_SessionAdvisoryLocksAreTakenOnlyWhereTheSessionIsKeptAlive` fails for a session
+lock taken anywhere but `RunWithAdvisoryLock` and the relay listener.
+
 The condition behind the numbers is `Lease > 2 * PingInterval + PingTimeout`; the integration test
 `TestDefaultLockSessionLivenessNoticesBeforeTheServerDoes` fails when a setting breaks it.
 
