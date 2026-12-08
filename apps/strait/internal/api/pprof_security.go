@@ -71,11 +71,12 @@ func (s *Server) mountProfilingRoutes(r chi.Router) {
 func (s *Server) profilingAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling); blocked {
+		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling)
+		if check.Blocked {
 			recordAuthDecision(r.Context(), pprofAuthKind, "throttled")
 			recordAuthRateLimitThrottled(r.Context(), pprofAuthKind)
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
+			w.Header().Set("Retry-After", strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
 
@@ -92,7 +93,7 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling)
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling, check)
 		recordAuthDecision(r.Context(), pprofAuthKind, "success")
 
 		// Throttle authenticated profiling too. Auth-failure lockout does not

@@ -601,11 +601,12 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
 
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC); blocked {
+		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
+		if check.Blocked {
 			recordAuthDecision(r.Context(), "oidc", "throttled")
 			recordAuthRateLimitThrottled(r.Context(), "oidc")
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
+			w.Header().Set("Retry-After", strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
 
@@ -633,7 +634,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC, check)
 		recordAuthDecision(r.Context(), "oidc", "success")
 		if claims.IssuedAt != nil {
 			recordAuthTokenAge(r.Context(), "oidc", claims.IssuedAt.Time)
@@ -718,11 +719,12 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
 
 		// Check if this IP is locked out from too many failed attempts.
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret); blocked {
+		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		if check.Blocked {
 			recordAuthDecision(r.Context(), "internal_secret", "throttled")
 			recordAuthRateLimitThrottled(r.Context(), "internal_secret")
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
+			w.Header().Set("Retry-After", strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
 
@@ -734,7 +736,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret, check)
 		recordAuthDecision(r.Context(), "internal_secret", "success")
 
 		ctx := r.Context()

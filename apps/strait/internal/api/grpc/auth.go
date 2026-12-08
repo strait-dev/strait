@@ -77,8 +77,9 @@ func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver 
 	}
 
 	ip := grpcPeerIP(ctx)
-	if blocked, retryAfter := limiter.IsBlockedScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker); blocked {
-		return nil, status.Errorf(codes.ResourceExhausted, "too many failed authentication attempts; retry after %s", retryAfter.Truncate(time.Second))
+	check := ratelimit.Check(ctx, limiter, ip, ratelimit.AuthScopeGRPCWorker)
+	if check.Blocked {
+		return nil, status.Errorf(codes.ResourceExhausted, "too many failed authentication attempts; retry after %s", check.RetryAfter.Truncate(time.Second))
 	}
 
 	apiKey, err := resolveAPIKeyFromContextWithResolver(ctx, resolver)
@@ -90,7 +91,7 @@ func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver 
 		}
 		return nil, err
 	}
-	limiter.ResetScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
+	ratelimit.Succeed(ctx, limiter, ip, ratelimit.AuthScopeGRPCWorker, check)
 	return apiKey, nil
 }
 

@@ -21,6 +21,13 @@ gRPC worker plane.
   merging twice or from several replicas changes nothing), at most 100 entries a second with the
   lockouts first. Each fallback step adds to `strait_auth_lockout_fallback_total` and each merge to
   `strait_auth_lockout_merge_total`.
+  A request that authenticates asks `CheckScoped` (or `ratelimit.Check` for an interface that has
+  only the three older calls): one pipeline reads the lockout (`PTTL`) and the failure counter
+  (`GET`). The success then calls `SucceedScoped`, which sends the `DEL` of the counter only when the
+  check found one, in Redis or in this process, or could not ask Redis; a clean address costs one
+  round trip, not two. A failure counted after the check stays until its window ends, where the
+  `DEL` would have erased it. `strait_auth_lockout_reset_total{outcome}` counts the `DEL`s sent and
+  skipped.
 
 A disabled limiter, or one with no client, admits everything.
 
