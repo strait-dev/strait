@@ -367,8 +367,8 @@ const runCostOwedInsert = `run_costs AS (
 	RETURNING run_id, project_id, period_date, compute_cost_microusd
 ),
 run_cost_meters AS (
-	INSERT INTO usage_daily (project_id, day, meter, amount)
-	SELECT k.project_id, k.period_date, 'compute_cost', LEAST(sum(k.compute_cost_microusd), 9223372036854775807)::bigint
+	INSERT INTO usage_daily (project_id, day, meter, shard, amount)
+	SELECT k.project_id, k.period_date, 'compute_cost', ` + usageDailyShard + `, LEAST(sum(k.compute_cost_microusd), 9223372036854775807)::bigint
 	FROM run_costs k
 	GROUP BY k.project_id, k.period_date
 	ORDER BY k.project_id, k.period_date` + addToUsageDay + `
