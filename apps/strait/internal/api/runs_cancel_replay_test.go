@@ -100,6 +100,77 @@ func TestRunsCancelOfAnEndedRun(t *testing.T) {
 	})
 }
 
+func TestRunsCancelRacingAClaim(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-149 a cancel that loses to a claim cancels the run from its new state", func(t *testing.T) {
+		t.Parallel()
+
+		var mu sync.Mutex
+		state := domain.RunStateQueued
+		var movesFrom []domain.RunStateName
+		ms := &APIStoreMock{
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: state}, nil
+			},
+			UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from, to domain.RunStateName, _ map[string]any) error {
+				mu.Lock()
+				defer mu.Unlock()
+				movesFrom = append(movesFrom, from)
+				if from != state {
+					return store.ErrRunConflict
+				}
+				if len(movesFrom) == 1 {
+					// A worker claims the run between the read and the move.
+					state = domain.RunStateRunning
+					return store.ErrRunConflict
+				}
+				state = to
+				return nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+
+		require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+		var run domain.JobRun
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &run))
+		assert.Equal(t, domain.RunStateCanceled, run.Status)
+		assert.Equal(t, []domain.RunStateName{domain.RunStateQueued, domain.RunStateRunning}, movesFrom)
+	})
+
+	t.Run("RUNS-094 a cancel that keeps losing stops after a bounded number of tries", func(t *testing.T) {
+		t.Parallel()
+
+		var moves, reads atomic.Int32
+		ms := &APIStoreMock{
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				// The run keeps changing state under the cancel.
+				status := domain.RunStateRunning
+				if reads.Add(1)%2 == 0 {
+					status = domain.RunStateWaiting
+				}
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: status}, nil
+			},
+			UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				moves.Add(1)
+				return store.ErrRunConflict
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
+
+		require.Equal(t, http.StatusConflict, w.Code, "body: %s", w.Body.String())
+		assert.Equal(t, int32(cancelMoveAttempts), moves.Load())
+	})
+}
+
 func TestRunsCancelOfAnotherProjectsRun(t *testing.T) {
 	t.Parallel()
 

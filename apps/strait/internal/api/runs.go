@@ -156,6 +156,10 @@ type CancelRunOutput struct {
 	Body *domain.JobRun
 }
 
+// cancelMoveAttempts bounds how often a cancel re-reads a run that moved
+// between the read and the move, for example a queued run a worker claims.
+const cancelMoveAttempts = 3
+
 func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*CancelRunOutput, error) {
 	run, err := s.getRunForAccess(ctx, input.RunID)
 	if err != nil {
@@ -166,16 +170,24 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		return cancelOfFinalRun(run)
 	}
 
-	if err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
-		"finished_at": time.Now(),
-		"error":       "canceled by user",
-	}); err != nil {
-		// The run may have finished, or been canceled, since it was read.
+	for attempt := 1; ; attempt++ {
+		err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
+			"finished_at": time.Now(),
+			"error":       "canceled by user",
+		})
+		if err == nil {
+			break
+		}
+		// The run may have finished, been canceled, or moved on, for example
+		// a queued run a worker claimed, since it was read.
 		current, getErr := s.tenantRun(ctx, run.ID)
 		if getErr == nil && current.Status.IsFinal() {
 			return cancelOfFinalRun(current)
 		}
-		return nil, huma.Error409Conflict("failed to cancel run")
+		if getErr != nil || current.Status == run.Status || attempt >= cancelMoveAttempts {
+			return nil, huma.Error409Conflict("failed to cancel run")
+		}
+		run = current
 	}
 
 	if s.workflowCallback != nil {
