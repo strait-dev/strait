@@ -13,7 +13,7 @@ import (
 )
 
 func addWorkerRunBreadcrumb(ctx context.Context, category, message string, run *domain.JobRun, job *domain.Job, data map[string]any) {
-	if run == nil {
+	if run == nil || !telemetry.SentryEnabled() {
 		return
 	}
 	if sentry.GetHubFromContext(ctx) == nil {

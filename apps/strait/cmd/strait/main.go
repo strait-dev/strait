@@ -104,6 +104,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 			"release", release,
 			"traces_sample_rate", cfg.SentryTracesSampleRate,
 		)
+	} else {
+		telemetry.DisableSentry()
 	}
 
 	slog.Info("starting strait",

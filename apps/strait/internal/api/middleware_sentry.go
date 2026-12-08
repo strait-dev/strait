@@ -28,6 +28,11 @@ func (s *Server) serveAuthenticated(next http.Handler, w http.ResponseWriter, r 
 }
 
 func (s *Server) configureHTTPSentryScope(r *http.Request) {
+	// The scope only labels events. With Sentry off none is ever built, and the
+	// hub stays on the request for the trace metadata it stamps on runs.
+	if !telemetry.SentryEnabled() {
+		return
+	}
 	hub := sentry.GetHubFromContext(r.Context())
 	if hub == nil {
 		return

@@ -287,21 +287,68 @@ func SanitizeValue(key, val string) string {
 	return ScrubSecrets(val)
 }
 
-var secretPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`postgres://[^\s"]+`),
-	regexp.MustCompile(`redis://[^\s"]+`),
-	regexp.MustCompile(`clickhouse://[^\s"]+`),
-	regexp.MustCompile(`https?://[^@\s"]*:[^@\s"]*@[^\s"]+`),
-	regexp.MustCompile(`Bearer\s+\S+`),
-	regexp.MustCompile(`strait_[a-zA-Z0-9_]{20,}`),
-	regexp.MustCompile(`(?i)sentry\.io/\S+`),
-	regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|api_?key|password|secret|signature|client_secret)=[^&\s"]+`),
+// secretPattern is a redaction regexp and a cheap test that the string can hold
+// a match at all. Running a regexp allocates its matcher even when nothing
+// matches, and almost every string a breadcrumb or tag carries holds no secret,
+// so each guard is an exact necessary condition for its pattern: it never
+// skips a string the pattern would have changed.
+type secretPattern struct {
+	re       *regexp.Regexp
+	mayMatch func(string) bool
+}
+
+func containsLiteral(literal string) func(string) bool {
+	return func(s string) bool { return strings.Contains(s, literal) }
+}
+
+var secretPatterns = []secretPattern{
+	{regexp.MustCompile(`postgres://[^\s"]+`), containsLiteral("postgres://")},
+	{regexp.MustCompile(`redis://[^\s"]+`), containsLiteral("redis://")},
+	{regexp.MustCompile(`clickhouse://[^\s"]+`), containsLiteral("clickhouse://")},
+	{regexp.MustCompile(`https?://[^@\s"]*:[^@\s"]*@[^\s"]+`), containsLiteral("://")},
+	{regexp.MustCompile(`Bearer\s+\S+`), containsLiteral("Bearer")},
+	{regexp.MustCompile(`strait_[a-zA-Z0-9_]{20,}`), containsLiteral("strait_")},
+	{regexp.MustCompile(`(?i)sentry\.io/\S+`), containsSentryHost},
+	{regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|api_?key|password|secret|signature|client_secret)=[^&\s"]+`), endsKeywordBeforeEquals},
+}
+
+// containsSentryHost reports whether s holds ".io/" in any ASCII case, the tail
+// of the case-insensitive sentry.io/ pattern. Its characters have no other
+// case-fold partners, so no match is missed.
+func containsSentryHost(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '/' {
+			continue
+		}
+		if i >= 3 && s[i-3] == '.' && (s[i-2]|0x20) == 'i' && (s[i-1]|0x20) == 'o' {
+			return true
+		}
+	}
+	return false
+}
+
+// endsKeywordBeforeEquals reports whether some '=' follows a byte that can end
+// one of the credential keywords (token, key, password, secret, signature).
+// Those end in n, y, d, t or e, which fold only to their ASCII capitals.
+func endsKeywordBeforeEquals(s string) bool {
+	for i := 1; i < len(s); i++ {
+		if s[i] != '=' {
+			continue
+		}
+		switch s[i-1] {
+		case 'n', 'N', 'y', 'Y', 'd', 'D', 't', 'T', 'e', 'E':
+			return true
+		}
+	}
+	return false
 }
 
 // ScrubSecrets removes connection strings, bearer tokens, API keys from a string.
 func ScrubSecrets(s string) string {
 	for _, p := range secretPatterns {
-		s = p.ReplaceAllString(s, "[REDACTED]")
+		if p.mayMatch(s) {
+			s = p.re.ReplaceAllString(s, "[REDACTED]")
+		}
 	}
 	return s
 }
