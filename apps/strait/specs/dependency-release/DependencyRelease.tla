@@ -1,6 +1,8 @@
 -------------------------- MODULE DependencyRelease --------------------------
 \* Two finished dependencies release the same held run. The run can start and wait for an event
 \* between the moment a release lists it and the moment it queues it.
+EXTENDS RunFSM
+
 CONSTANTS
   Releasers,
   Fenced     \* TRUE: the queue statement also requires that the run never started
@@ -60,4 +62,7 @@ TypeOK ==
   /\ early \in BOOLEAN
 
 NeverResumesAWaitingStart == ~early
+
+\* Every step of the held run is an edge of the run state machine.
+RunMovesLegal == [][RunStep(run, run')]_vars
 =============================================================================
