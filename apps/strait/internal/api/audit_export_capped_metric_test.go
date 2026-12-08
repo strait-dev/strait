@@ -127,7 +127,7 @@ func TestAuditExport_CapHit_IncrementsExportCappedCounter(t *testing.T) {
 		Store:   ms,
 		Metrics: h.metrics,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := authedProjectRequest(http.MethodGet,
@@ -166,7 +166,7 @@ func TestAuditExport_NoCap_DoesNotIncrementExportCappedCounter(t *testing.T) {
 		JWTSigningKey:       testJWTSigningKey,
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Metrics: h.metrics})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	r := authedProjectRequest(http.MethodGet,

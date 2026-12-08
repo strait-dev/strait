@@ -136,8 +136,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 				return nil
 			},
 		}
-		triggerChildCounts.Store(ms, func(string) int { return children })
-		t.Cleanup(func() { triggerChildCounts.Delete(ms) })
+		triggerChildCounts.set(ms, func(string) int { return children })
+		t.Cleanup(func() { triggerChildCounts.remove(ms) })
 		mq := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
 			enqueued = append(enqueued, *run)
 			return nil

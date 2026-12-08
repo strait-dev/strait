@@ -35,7 +35,7 @@ func TestRevokeAPIKey_RateLimited(t *testing.T) {
 		RateLimitWindow:     time.Minute,
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	var got429 bool
 	for range 15 {
@@ -165,7 +165,7 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 		Store: ms,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/api-keys/key-old/rotate", `{"grace_period_minutes":30}`, "proj-1"))

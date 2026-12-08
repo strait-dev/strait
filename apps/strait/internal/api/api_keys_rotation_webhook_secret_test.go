@@ -70,7 +70,7 @@ func newAPIKeyRotationWebhookTestServer(t *testing.T, enc Encryptor) (*Server, *
 		PubSub:    &mockPublisher{},
 		Encryptor: enc,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, &captured
 }
 
@@ -156,7 +156,7 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 		PubSub:    &mockPublisher{},
 		Encryptor: roundTripEncryptor{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
 
 	rawURL := "https://localhost/rotate/super-secret-path?token=opaque-shared-secret"
@@ -286,7 +286,7 @@ func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T
 				PubSub:    &mockPublisher{},
 				Encryptor: roundTripEncryptor{},
 			})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 
 			body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_webhook_url":"` + tc.url + `"}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))

@@ -437,7 +437,7 @@ func TestDrainer_RetryMetricIncremented(t *testing.T) {
 		Store:   ms,
 		Metrics: &telemetry.Metrics{AuditRetryAttempts: retryAttempts, AuditEventsEmitted: emitted},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")

@@ -60,7 +60,7 @@ func newServerWithPriorityLimit(t *testing.T, s APIStore, q *mockQueue, limit Di
 		Queue:         q,
 		PriorityLimit: limit,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

@@ -35,7 +35,7 @@ func TestTriggerLimitGuardKeepsTimeoutsInsideTheGuard(t *testing.T) {
 		Queue:  newTriggerLimitPgQueQueue(t, db),
 		TxPool: db.Pool,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-guard-timeouts", Name: "guard timeouts"}))

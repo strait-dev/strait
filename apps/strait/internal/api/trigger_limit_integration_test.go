@@ -79,7 +79,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 		Store: st,
 		Queue: q,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(
@@ -162,7 +162,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 		Store: st,
 		Queue: q,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "trigger rate project"); err != nil {
@@ -229,7 +229,7 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testi
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
 		Store:  st, Queue: q})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "trigger cross-job quota project"); err != nil {
@@ -299,7 +299,7 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
 		Store:  st, Queue: q})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(

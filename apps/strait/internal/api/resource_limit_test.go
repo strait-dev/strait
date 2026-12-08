@@ -33,7 +33,7 @@ func newResourceLimitServer(t *testing.T, ms *APIStoreMock, limit ResourceLimit)
 		Queue:         &mockQueue{},
 		ResourceLimit: limit,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

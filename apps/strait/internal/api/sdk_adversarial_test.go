@@ -168,7 +168,7 @@ func newAuthTestServer(t *testing.T) *Server {
 		Store:  &APIStoreMock{},
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -420,7 +420,7 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 		Store: store,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
 		Attempt: 1,
@@ -511,7 +511,7 @@ func TestRunTokenAuth_TerminalRun_Rejected(t *testing.T) {
 				projectID:    "proj-1",
 			}
 			srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 			var called atomic.Bool
 			handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 				called.Store(true)
@@ -545,7 +545,7 @@ func TestRunTokenAuth_StaleAttemptRejected(t *testing.T) {
 		projectID:    "proj-1",
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	var called atomic.Bool
 	handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
@@ -635,7 +635,7 @@ func TestRunTokenAuth_AssignmentBoundTokenRequiresActiveMatchingWorkerTask(t *te
 				err:          tt.taskErr,
 			}
 			srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 
 			handler := srv.runTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
@@ -667,7 +667,7 @@ func TestRunTokenAuth_RunNotFound_Rejected(t *testing.T) {
 		stateErr:     store.ErrRunNotFound,
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	var called atomic.Bool
 	handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		called.Store(true)

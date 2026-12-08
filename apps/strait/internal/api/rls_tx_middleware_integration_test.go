@@ -70,7 +70,7 @@ func TestProjectReadsWithoutATransaction(t *testing.T) {
 		TxPool:      pool,
 		AnalyticsDB: analytics,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	get := func(path, projectID string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(counter.Scope(ctx), http.MethodGet, path, nil)
@@ -203,7 +203,7 @@ func TestProjectReadFailsWhenAStatementFailed(t *testing.T) {
 				Queue:  newTriggerLimitPgQueQueue(t, db),
 				TxPool: pool,
 			})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 
 			req := httptest.NewRequestWithContext(context.WithValue(ctx, ctxProjectIDKey, projectID), http.MethodGet, "/v1/any", nil)
 			rec := httptest.NewRecorder()

@@ -62,7 +62,7 @@ func TestSessionOrganizationBudgets(t *testing.T) {
 			Store: ms,
 			Queue: &mockQueue{},
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		budgets := &mockBudgetService{}
 		srv.budgetService = budgets
 		w := httptest.NewRecorder()

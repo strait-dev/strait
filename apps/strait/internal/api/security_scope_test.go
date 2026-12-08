@@ -194,7 +194,7 @@ func TestSecurityRealtimeStreams(t *testing.T) {
 		st := newSecSweepStore()
 		cfg := &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey}
 		srv := NewServer(ServerDeps{Config: cfg, Store: st.APIStoreMock, Queue: &mockQueue{}, PubSub: pub})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 
 		tokenOut, err := srv.handleCreateSSEToken(
 			context.WithValue(context.WithValue(context.Background(), ctxProjectIDKey, secSweepCaller), ctxScopesKey, []string{domain.ScopeAll}),
@@ -267,7 +267,7 @@ func newSecCacheServer(t *testing.T) (*Server, *secSweepStore) {
 		PubSub:      &mockPublisher{},
 		RedisClient: rdb,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, st
 }
 

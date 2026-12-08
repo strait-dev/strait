@@ -46,7 +46,7 @@ func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, pub *m
 		Queue:       q,
 		ActorSyncer: syncer,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

@@ -104,7 +104,7 @@ func TestREST171_RequestsAreServedWhileRedisIsBlackholed(t *testing.T) {
 		Queue:       &mockQueue{},
 		RedisClient: client,
 	})
-	t.Cleanup(server.Close)
+	closeOnCleanup(t, server)
 	request := func() *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
 		r.Header.Set("Authorization", "Bearer "+rawKey)

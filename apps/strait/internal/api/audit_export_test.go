@@ -76,7 +76,7 @@ func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 		SecretEncryptionKey: "some-encryption-key",
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
 	rawReq := httptest.NewRequest(http.MethodGet,

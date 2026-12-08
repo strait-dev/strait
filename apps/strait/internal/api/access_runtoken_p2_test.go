@@ -32,7 +32,7 @@ func TestRunTokenBoundaryP2(t *testing.T) {
 			Store:  ms,
 			Queue:  &mockQueue{},
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		tok := signToken(t, testSigningKey, "run-1", exp)
 
 		for _, tc := range []struct {

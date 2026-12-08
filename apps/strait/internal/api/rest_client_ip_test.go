@@ -29,7 +29,7 @@ func TestRESTClientIPComesFromTheTrustedProxyOnly(t *testing.T) {
 			Store: &APIStoreMock{},
 			Queue: &mockQueue{},
 		})
-		t.Cleanup(srv.Close)
+		closeOnCleanup(t, srv)
 		return srv
 	}
 	hit := func(srv *Server, peer string, xff string) int {

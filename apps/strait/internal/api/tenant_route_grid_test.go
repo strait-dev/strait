@@ -337,7 +337,7 @@ func newGridServer(t *testing.T, issuers gridIssuers, credential gridCredential,
 		CostService:    gridServices{st: st, orgs: orgs},
 		AnomalyService: gridServices{st: st, orgs: orgs},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, st
 }
 

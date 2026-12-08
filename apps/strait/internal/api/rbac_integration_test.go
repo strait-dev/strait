@@ -53,7 +53,7 @@ func newAppRoleAPI(t *testing.T) appRoleAPI {
 		Queue:  newTriggerLimitPgQueQueue(t, db),
 		TxPool: scoped,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	return appRoleAPI{db: db, admin: store.New(db.Pool), srv: srv}
 }

@@ -32,7 +32,7 @@ func newTestServerWithRedis(t *testing.T, s APIStore) *Server {
 		PubSub:      &mockPublisher{},
 		RedisClient: rdb,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

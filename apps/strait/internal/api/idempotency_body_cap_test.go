@@ -201,15 +201,30 @@ func FuzzCaptureWriterBoundedBufferSize(f *testing.F) {
 func TestCaptureWriterPropertyBoundedBuffer(t *testing.T) {
 	t.Parallel()
 
+	// One chunk is reused and the answer is not kept, so a run holds one chunk
+	// and the capture buffer, never the 32 MiB a single write of the largest size
+	// would take. Sizes up to a chunk go in one write, larger ones in chunks, so a
+	// single write and a run of writes both reach the cap.
+	chunk := make([]byte, 64<<10)
 	prop := func(rawSize uint32) bool {
-		// Bound at 2x cap so a 200-iteration property check tops out
-		// around 6 GB of allocations rather than 12 GB. Still exercises
-		// both under-cap and over-cap branches.
 		size := int(rawSize % (2 * uint32(maxIdempotencyResponseBytes)))
-		cw := &captureWriter{ResponseWriter: httptest.NewRecorder()}
-		_, _ = cw.Write(make([]byte, size))
+		cw := &captureWriter{ResponseWriter: discardResponseWriter{}}
+		for written := 0; written < size; {
+			n := min(len(chunk), size-written)
+			if _, err := cw.Write(chunk[:n]); err != nil {
+				return false
+			}
+			written += n
+		}
 		return cw.body.Len() <= maxIdempotencyResponseBytes
 	}
 	require.NoError(t, quick.
 		Check(prop, &quick.Config{MaxCount: 200}))
 }
+
+// discardResponseWriter takes the answer and keeps none of it.
+type discardResponseWriter struct{}
+
+func (discardResponseWriter) Header() http.Header         { return http.Header{} }
+func (discardResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (discardResponseWriter) WriteHeader(int)             {}

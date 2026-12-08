@@ -398,7 +398,7 @@ func TestGlobalAllowPrivateEndpoints_ResetBetweenServers(t *testing.T) {
 		AllowPrivateEndpoints: true,
 	}
 	srv1 := NewServer(ServerDeps{Config: cfg1, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	t.Cleanup(srv1.Close)
+	closeOnCleanup(t, srv1)
 	require.True(
 		t, globalAllowPrivateEndpoints.
 			Load())
@@ -410,7 +410,7 @@ func TestGlobalAllowPrivateEndpoints_ResetBetweenServers(t *testing.T) {
 		AllowPrivateEndpoints: false,
 	}
 	srv2 := NewServer(ServerDeps{Config: cfg2, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	t.Cleanup(srv2.Close)
+	closeOnCleanup(t, srv2)
 	require.False(t, globalAllowPrivateEndpoints.
 		Load())
 }
@@ -467,7 +467,7 @@ func TestGlobalAllowPrivateEndpoints_DefaultFalse(t *testing.T) {
 		JWTSigningKey:       testJWTSigningKey,
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	require.False(t, globalAllowPrivateEndpoints.
 		Load())
 }

@@ -743,7 +743,7 @@ func newSecSweepServerWithEngine(t *testing.T, allow func(id string) bool) (*Ser
 		PubSub:         &mockPublisher{},
 		WorkflowEngine: secSweepEngine{t: t, allow: allow},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, st
 }
 

@@ -32,7 +32,7 @@ func newTestServerWithRetentionConfig(t *testing.T, s APIStore, defaultDays int)
 		Config: cfg,
 		Store:  s,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -321,7 +321,7 @@ func TestPutAuditRetention_KeepsTheConfiguredLimit(t *testing.T) {
 				Store:          ms,
 				RetentionLimit: fixedRetention{runs: 30, record: 400},
 			})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 
 			in := &UpdateAuditRetentionInput{ID: "proj-a"}
 			in.Body.Days = days

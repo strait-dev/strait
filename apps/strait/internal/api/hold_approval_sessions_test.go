@@ -56,7 +56,7 @@ func (p holdPerson) serve(t *testing.T, issuer sessIssuer, method, path string) 
 		Store: ms,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	budgets := &mockBudgetService{}
 	srv.budgetService = budgets
 	w := httptest.NewRecorder()

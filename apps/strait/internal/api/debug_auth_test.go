@@ -31,7 +31,7 @@ func TestDebugStatsviz_RequiresAuth(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("no auth returns 401", func(t *testing.T) {
 		t.Parallel()
@@ -81,7 +81,7 @@ func TestDebugStatsviz_Disabled_Returns404(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
@@ -105,7 +105,7 @@ func TestPprof_RequiresAuth(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("no auth returns 401", func(t *testing.T) {
 		t.Parallel()
@@ -167,7 +167,7 @@ func TestPprof_ProfilingSecretOverridesInternalSecret(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("internal secret no longer authorizes pprof", func(t *testing.T) {
 		t.Parallel()
@@ -212,7 +212,7 @@ func TestPprof_AuthLimiterScopeIsDedicated(t *testing.T) {
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		RedisClient:    rdb,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for range 10 {
 		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
@@ -260,7 +260,7 @@ func TestPprof_AuthLimiterScopeIsDedicatedWithProfilingSecret(t *testing.T) {
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		RedisClient:    rdb,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for range 10 {
 		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -337,7 +337,7 @@ func TestPprof_AllowedCIDRs(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("allowed remote ip returns 200", func(t *testing.T) {
 		t.Parallel()
@@ -377,7 +377,7 @@ func TestPprof_TextDebugOutputRejected(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug=1", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
@@ -401,7 +401,7 @@ func TestPprof_ExploratoryEndpointsNotExposed(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/trace", "/debug/pprof/symbol"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -465,7 +465,7 @@ func TestPprof_APIListenerCanBeDisabledForManagementOnly(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
@@ -488,7 +488,7 @@ func TestPprof_Disabled_Returns404(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")

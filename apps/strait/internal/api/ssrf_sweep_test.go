@@ -55,7 +55,7 @@ func newSSRFSweepServer(t *testing.T, mutate func(*config.Config)) (*Server, *se
 		mutate(cfg)
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: st.APIStoreMock, Queue: &mockQueue{}, PubSub: &mockPublisher{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, st
 }
 

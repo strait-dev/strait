@@ -34,7 +34,7 @@ func newChunkStreamServer(t *testing.T, ms *APIStoreMock, pub *mockPublisher, ma
 		Queue:  &mockQueue{},
 		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

@@ -43,7 +43,7 @@ func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback W
 		PubSub:           ps,
 		WorkflowCallback: wfCallback,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -113,7 +113,7 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 		Queue:  queue,
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	require.NoError(t, srv.receiveJobRunEventTrigger(context.
 		Background(), trigger,
 		payload,
@@ -1456,7 +1456,7 @@ func TestHandleEventTriggerStream_IgnoresGenericRequestTimeout(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: pub,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/events/no-generic-timeout/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")

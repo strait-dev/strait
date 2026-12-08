@@ -28,7 +28,7 @@ func newTestServerWithAnalytics(t *testing.T, s APIStore, as AnalyticsStore, q *
 		AnalyticsStore: as,
 		Queue:          q,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

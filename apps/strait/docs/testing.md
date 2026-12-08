@@ -60,13 +60,13 @@ Gotchas:
   job slug, or Redis key with another test: give each test its own names.
 - PostgreSQL 18 is the oldest supported server. `.github/workflows/test-postgres18.yml` runs
   the whole integration suite against it nightly and on manual dispatch.
-- `go test -race ./internal/api/` in one process needs more than the 8 GB of the default Boat
-  sandbox (the race detector's shadow memory on top of a live heap that grows to about 1 GB per
-  quarter of the package), and the kernel kills it with `signal: killed` and no race report.
-  Build the binary once and run it in name ranges from `internal/api`, with or without
-  `-tags integration`: `go test -race -c -o /tmp/api.race.test ./internal/api/`, then
-  `/tmp/api.race.test -test.run '^Test[A-D]'`, `'^Test[E-H]'`, `'^Test[I-R]'`, `'^Test[S-Z]'` and
-  `'^(Fuzz|Example)'`. `/tmp/api.race.test -test.list .` shows which names a range covers.
+- `go test -race ./internal/api/` runs in one process in the default 8 GB Boat sandbox (about
+  3 GB at its peak). It was killed there with `signal: killed` until the test helpers stopped
+  holding every Server they built: close a Server with `closeOnCleanup(t, srv)`, which lets go of it
+  after closing (the `testing` package keeps a finished test's cleanup functions until the binary
+  exits), and key per-mock state in a `mockKeyed` table, not in a map keyed by the mock pointer.
+  A test that allocates a response of tens of MiB per iteration should write a reused chunk to a
+  discarding writer, as `TestCaptureWriterPropertyBoundedBuffer` does.
 - Persisted containers are named `strait-test-*`. After a crashed run,
   `docker ps -aq --filter 'name=strait-test-' | xargs -r docker rm -f` clears them.
 

@@ -301,7 +301,7 @@ func TestTenantIso_SDKAuth_FallbackAttemptDoesNotBypass(t *testing.T) {
 	// the wrapper.
 	store := &noRunTokenStateStore{APIStore: &APIStoreMock{}}
 	srv := NewServer(ServerDeps{Config: cfg, Store: store, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	var called atomic.Bool
 	handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
