@@ -272,8 +272,10 @@ decided one at a time in the database. `specs/usagelease` models the protocol.
   no budget from being passed: it is a guard against mistakes of unit, not a budget.
 - A report adds cost that no reservation covered, so a day or month budget can be passed by what
   running runs report. Only a per-run budget stops a run that is working.
-- The run token is bound to the attempt, not yet to the claim: a report from an execution that a
-  later claim of the same attempt replaced is recorded under the later claim.
+- The run token names the attempt and the claim generation it was handed. A report from an
+  execution that a later claim replaced, or from a run that is no longer running, is refused with
+  `store.ErrRunConflict` and records nothing; the costs of the claims of one run are kept apart by
+  claim generation in the ledger key.
 - Amounts are whole `int64` and never negative. Sums saturate at the largest `int64` in the
   store, in the Postgres upsert, and in the reads, so a runaway value cannot wrap into a
   negative total or fail a read.
