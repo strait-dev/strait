@@ -98,12 +98,17 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 		// Throttle authenticated profiling too. Auth-failure lockout does not
 		// bound a secret-holder who issues unbounded back-to-back profiles; the
 		// CPU profiler is a singleton and each profile imposes continuous
-		// overhead, so cap the per-IP request rate as well.
+		// overhead, so cap the per-IP request rate as well. A limit that cannot
+		// be counted refuses: the management listener, which has no request
+		// limit and is not exposed by default, still serves during an outage.
 		if s.rateLimiter != nil {
 			res, rlErr := s.rateLimiter.AllowStrict(r.Context(), "profiling:"+clientIP, maxProfilingRequestsPerMinute, time.Minute)
 			if rlErr != nil {
-				slog.Warn("profiling rate limit check failed; allowing", "error", rlErr)
-			} else if !res.Allowed {
+				slog.ErrorContext(r.Context(), "profiling rate limiter error, failing closed", "error", rlErr)
+				respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
+				return
+			}
+			if !res.Allowed {
 				recordAuthDecision(r.Context(), pprofAuthKind, "throttled")
 				recordAuthRateLimitThrottled(r.Context(), pprofAuthKind)
 				w.Header().Set("Retry-After", "60")
