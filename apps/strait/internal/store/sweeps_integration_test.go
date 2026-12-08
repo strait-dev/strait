@@ -373,7 +373,7 @@ func TestSweepBuffers(t *testing.T) {
 // runRowTables are the tables that hold rows of one run.
 var runRowTables = []string{
 	"run_attempts", "run_slots", "run_events", "run_checkpoints", "run_iterations", "run_outputs",
-	"run_resource_snapshots", "run_state", "run_child_waits", "run_timeline_counts", "worker_tasks", "cost_reservations", "cost_holds",
+	"run_resource_snapshots", "run_state", "run_child_waits", "run_chains", "run_timeline_counts", "worker_tasks", "cost_reservations", "cost_holds",
 }
 
 // finishedRunWithRows stores a dead-letter run with one row in each of
@@ -400,6 +400,7 @@ func finishedRunWithRows(t *testing.T, ctx context.Context, q *store.Queries, jo
 	sweepExec(t, ctx, `INSERT INTO run_events (run_id, type) VALUES ($1, 'log')`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_checkpoints (run_id, sequence, state) VALUES ($1, 1, '{}')`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_child_waits (run_id) VALUES ($1)`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_chains (run_id, project_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, run.ID, job.ProjectID)
 	sweepExec(t, ctx, `INSERT INTO run_iterations (run_id, iteration) VALUES ($1, 1)`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_outputs (run_id, output_key, value) VALUES ($1, 'k', '1')`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_resource_snapshots (run_id) VALUES ($1)`, run.ID)

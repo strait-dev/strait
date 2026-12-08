@@ -613,7 +613,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		audit_events_deadletter, tag_policies,
 		event_subscriptions, event_sources, events, trigger_keys, log_drains, batch_operations,
 		worker_tasks, workers,
-		runs, run_attempts, run_slots, run_parked, secrets, connections, job_dependencies, jobs, job_groups,
+		runs, run_attempts, run_slots, run_parked, run_chains, secrets, connections, job_dependencies, jobs, job_groups,
 		environments, endpoint_circuit_state, project_settings, project_tombstones,
 		organizations, org_members, org_former_members,
 		run_checkpoints, run_outputs,
