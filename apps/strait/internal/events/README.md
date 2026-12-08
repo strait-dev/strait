@@ -215,7 +215,7 @@ drain after it commits, as it does the entries an event names.
   until a pass finds nothing.
 - The pause keeps a busy relay from making a pass per wake. A run writes several events, each
   committed on its own, and a pass costs the fence read, the list read and the mark whatever it
-  carries, so a pass per wake spent about 1.4 passes per run at 100 runs a second. With the pause,
+  carries, so a pass per wake spent about 1.5 passes per run at 100 runs a second, and the pause brings that to about 0.5. With it,
   passes start at least `PassSpacing` apart and the events that commit meanwhile go in one
   batch. It is measured from the last drain that read events, so an event after an idle spell is
   published at once, and an empty drain woken by a stale notification does not begin a pause. It
