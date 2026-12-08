@@ -174,8 +174,10 @@ A write that takes a project scope names that project itself. `forWrite` in
 back, so it costs no round trip. It adds only what the session lacks: a request transaction (begun
 by the scoped pool or marked with `store.TxScopedTo`, which the transaction follows through
 `SetProjectContext` and the platform scope) already names the project, so a write for it sends
-nothing extra; a transaction of another project names the project and puts its own back; a
-transaction that knows nothing saves, binds and restores; a statement outside a transaction names
+nothing extra; a transaction of another project names the project and puts its own back, and a
+transaction the scoped pool began with no scope names none, so it puts back the empty project; a
+transaction that knows nothing (one begun on a pool that is not the scoped pool, or one that took a
+scope statement the transaction cannot follow) saves, binds and restores; a statement outside a transaction names
 the project and needs no restore, since its batch is its own transaction. A trigger runs 16
 statements and 3 `set_config` calls, 1 of them naming the project. It holds whatever the context says, which is how an organization
 key or the internal secret acts on a sibling of the project its request transaction names, and a
