@@ -60,9 +60,14 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
 1. Enqueue inserts the run and sends one `run.ready` event naming the run and its ready
    generation to the queue of its route (HTTP, or one per worker queue). For an HTTP run the
    insert statement also sends the event, marks it and counts the run (`store.RunWrite`).
-2. A tick turns the events committed since the last tick into one batch.
+2. A tick turns the events committed since the last tick into one batch. Every claim pays the
+   same fixed statements for one run as for a hundred, so the executor polls on a wake at most
+   once per `QUEUE_PGQUE_TICK_INTERVAL` (250 ms; the first wake after a quiet spell polls at
+   once), and the wakes between polls become one poll.
 3. A consumer reads the whole batch and claims from it with one round trip: the claim moves a
-   run to `running` only while it is queued at the generation its event names.
+   run to `running` only while it is queued at the generation its event names. It also says
+   whether any cost budget covers the run's project or organization (`JobRun.NoCostBudget`),
+   so budget admission reads nothing for a run that has none.
 4. When a run of a limited, paused or disabled job stays queued, a second round trip parks the
    ones the job has no room for. Their events are done with. A claim that leaves no such run
    skips it.
