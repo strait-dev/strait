@@ -65,6 +65,7 @@ func (q *Queries) AppendAuditEvents(ctx context.Context, events ...*domain.Audit
 // subsequent re-read are atomic with the chain insert. q.db is the tx
 // handle in that context.
 func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID string, epoch int) ([]byte, error) {
+	q = q.boundTo(projectID)
 	if q.secretEncryptionKey == "" {
 		return q.auditSigningKey, nil
 	}

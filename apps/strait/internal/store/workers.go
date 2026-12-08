@@ -96,6 +96,7 @@ func (q *Queries) GetWorkerProjectByID(ctx context.Context, workerID string) (st
 
 // SetWorkerStatus transitions a worker to a new status within one project.
 func (q *Queries) SetWorkerStatus(ctx context.Context, workerID, projectID string, status domain.WorkerStatus) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetWorkerStatus")
 	defer span.End()
 
@@ -333,6 +334,7 @@ func (q *Queries) ListRecoverableStaleWorkerTaskRunIDs(ctx context.Context, cuto
 // active worker stream. Stale recovery must not requeue tasks while this lease
 // remains valid, even if last_seen_at has fallen behind.
 func (q *Queries) RenewWorkerStreamLease(ctx context.Context, workerID, projectID string, expiresAt time.Time) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RenewWorkerStreamLease")
 	defer span.End()
 
@@ -472,6 +474,7 @@ func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
 	output []byte,
 	durationMS int64,
 ) (bool, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkWorkerTaskResultReceivedByAssignment")
 	defer span.End()
 
@@ -607,6 +610,7 @@ func (q *Queries) ResetWorkerTaskFinalizingToResultReceived(ctx context.Context,
 // for a worker/run pair to disconnect requeue as soon as its TaskResult reaches
 // the API stream boundary.
 func (q *Queries) MarkOpenWorkerTaskResultReceivedByRunID(ctx context.Context, workerID, projectID, runID string) (bool, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkOpenWorkerTaskResultReceivedByRunID")
 	defer span.End()
 
@@ -785,6 +789,7 @@ func (q *Queries) RequeueOpenWorkerTask(ctx context.Context, workerID, projectID
 // requeueOpenWorkerTasks requeues every open assignment of the worker, or only
 // taskID when it is set.
 func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (int64, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
 	defer span.End()
 

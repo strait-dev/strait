@@ -356,6 +356,7 @@ func (q *Queries) GetAuditExportRowCap(ctx context.Context, projectID string) (i
 // Upserts into project_settings so a project without any prior quota row
 // still gets its cap recorded. Every other column keeps its default.
 func (q *Queries) SetAuditExportRowCap(ctx context.Context, projectID string, rowCap int64) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetAuditExportRowCap")
 	defer span.End()
 

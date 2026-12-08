@@ -721,6 +721,7 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 }
 
 func (q *Queries) BulkCancelWorkflowRuns(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelWorkflowRuns")
 	defer span.End()
 

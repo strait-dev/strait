@@ -245,6 +245,7 @@ func (q *Queries) DeactivateExcessLogDrains(ctx context.Context, orgID string, m
 // beyond the per-project limit. Keeps the most recently created channels and
 // disables the oldest excess ones.
 func (q *Queries) DeactivateExcessNotificationChannelsByProject(ctx context.Context, projectID string, maxChannels int) (int64, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeactivateExcessNotificationChannelsByProject")
 	defer span.End()
 

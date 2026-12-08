@@ -274,6 +274,7 @@ func (q *Queries) UpdateNotificationChannel(ctx context.Context, ch *domain.Noti
 }
 
 func (q *Queries) DeleteNotificationChannel(ctx context.Context, id, projectID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteNotificationChannel")
 	defer span.End()
 

@@ -208,6 +208,7 @@ func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environ
 }
 
 func (q *Queries) FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FinalizeDeploymentVersion")
 	defer span.End()
 
@@ -248,6 +249,7 @@ func (q *Queries) RollbackDeploymentVersion(ctx context.Context, deploymentID, p
 }
 
 func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string, rollback bool) (*domain.DeploymentVersion, error) {
+	q = q.boundTo(projectID)
 	_, ok := q.db.(TxBeginner)
 	if !ok {
 		return nil, fmt.Errorf("promote deployment version: transactional database required")

@@ -718,6 +718,7 @@ func scanClaimedWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, er
 // ReplayWebhookDelivery creates a new delivery with the same payload as the original,
 // announcing the same event.
 func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWebhookDelivery")
 	defer span.End()
 

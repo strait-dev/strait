@@ -499,6 +499,7 @@ type BulkCancelFilter struct {
 // BulkCancelByFilter cancels the project's runs that have not started and match f, at most
 // 10000 per call.
 func (q *Queries) BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilter")
 	defer span.End()
 

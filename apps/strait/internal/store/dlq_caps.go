@@ -101,6 +101,7 @@ func (q *Queries) OldestUnmaskedDLQAge(ctx context.Context) (float64, error) {
 // drop_oldest overflow policy to make room for a new failure without letting
 // the DLQ grow unbounded.
 func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string) (string, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MaskOldestDLQRow")
 	defer span.End()
 
