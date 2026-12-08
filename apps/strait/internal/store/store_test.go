@@ -466,7 +466,7 @@ func TestBulkCancelByFilter_HasLimit(t *testing.T) {
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			capturedSQL = sql
-			return nil, errors.New("mock: stop early")
+			return &mockRows{}, errors.New("mock: stop early")
 		},
 	}
 
