@@ -287,3 +287,65 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 		assert.Empty(t, limit.asked)
 	})
 }
+
+// batchCallback is a workflow engine that takes the ended runs of a pass together.
+type batchCallback struct {
+	mockWorkflowCallback
+	calls  [][]string
+	claims []int64
+	err    error
+}
+
+func (c *batchCallback) OnJobRunTerminal(context.Context, *domain.JobRun) error {
+	return errors.New("a pass tells a batching engine about its runs in one call")
+}
+
+func (c *batchCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	c.calls = append(c.calls, lo.Map(runs, func(run *domain.JobRun, _ int) string { return run.ID + ":" + string(run.Status) }))
+	for _, run := range runs {
+		c.claims = append(c.claims, store.RunClaim(ctx, run.ID))
+	}
+	return c.err
+}
+
+func TestReaper_EndedRunsReachABatchingEngineTogether(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-269 a stale pass tells the engine once, holding the claim it judged of each run", func(t *testing.T) {
+		t.Parallel()
+		first, second := staleRun("dead-1", "job-1", 3), staleRun("dead-2", "job-1", 3)
+		second.ClaimGeneration = 9
+		s := staleStore(first, staleRun("retry", "job-1", 1), second)
+		engine := &batchCallback{}
+
+		NewReaper(s, time.Second, 30*time.Second, 0, 0, false, engine).reapStale(context.Background())
+
+		assert.Equal(t, [][]string{{"dead-1:dead_letter", "dead-2:dead_letter"}}, engine.calls)
+		assert.Equal(t, []int64{7, 9}, engine.claims)
+	})
+
+	t.Run("RUNS-058 an expiry pass tells the engine once and a failure is not retried run by run", func(t *testing.T) {
+		t.Parallel()
+		s := staleStore()
+		s.listExpiredRunsFn = func(context.Context) ([]domain.JobRun, error) {
+			return []domain.JobRun{{ID: "a", Status: domain.RunStateQueued}, {ID: "b", Status: domain.RunStateQueued}}, nil
+		}
+		engine := &batchCallback{err: errors.New("engine unavailable")}
+
+		NewReaper(s, time.Second, 30*time.Second, 0, 0, false, engine).reapExpired(context.Background())
+
+		assert.Equal(t, [][]string{{"a:expired", "b:expired"}}, engine.calls)
+	})
+
+	t.Run("a pass that ends nothing does not call the engine", func(t *testing.T) {
+		t.Parallel()
+		engine := &batchCallback{}
+		s := staleStore(staleRun("retry", "job-1", 1))
+
+		reaper := NewReaper(s, time.Second, 30*time.Second, 0, 0, false, engine)
+		reaper.reapStale(context.Background())
+		reaper.reapExpired(context.Background())
+
+		assert.Empty(t, engine.calls)
+	})
+}
