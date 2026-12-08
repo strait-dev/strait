@@ -1223,19 +1223,20 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 
 	// No dispatcher is waiting (e.g. timed out or disconnected mid-flight)
 	// OR the message was dropped above due to a project mismatch.
-	// Adversarial guard: confirm the run belongs to this worker's project before
-	// touching status. Without this check, a worker authenticated to project A
-	// could mark runs in project B if it knew (or guessed) the run ID.
-	run, err := s.queries.GetRun(ctx, tr.RunId)
-	if err != nil || run == nil {
-		slog.Warn("grpc task result: get run failed",
-			"worker_id", workerID, "run_id", tr.RunId, "error", err)
+	// Adversarial guard: the run is read and written inside the worker's own
+	// project. Without it, a worker authenticated to project A could mark runs
+	// in project B if it knew (or guessed) the run ID. A run of another project
+	// is not found, the same as an id with no row.
+	scope, scopeErr := store.NewProjectScope(projectID)
+	if scopeErr != nil {
+		slog.Warn("grpc task result: worker has no project scope",
+			"worker_id", workerID, "run_id", tr.RunId, "error", scopeErr)
 		return nil
 	}
-	if run.ProjectID != projectID {
-		slog.Warn("grpc task result: project mismatch — rejecting",
-			"worker_id", workerID, "run_id", tr.RunId,
-			"worker_project", projectID, "run_project", run.ProjectID)
+	run, err := s.queries.GetRunScoped(ctx, scope, tr.RunId)
+	if err != nil || run == nil {
+		slog.Warn("grpc task result: run not found in the worker's project",
+			"worker_id", workerID, "run_id", tr.RunId, "worker_project", projectID, "error", err)
 		return nil
 	}
 
@@ -1318,7 +1319,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		copy(out, tr.OutputJson)
 		fields["result"] = json.RawMessage(out)
 	}
-	if err := s.queries.UpdateRunStatus(ctx, tr.RunId, domain.RunStateRunning, newStatus, fields); err != nil {
+	if err := s.queries.UpdateRunStatusScoped(ctx, scope, tr.RunId, domain.RunStateRunning, newStatus, fields); err != nil {
 		slog.Warn("grpc task result: update run status failed",
 			"run_id", tr.RunId,
 			"status", newStatus,
@@ -1459,6 +1460,12 @@ func grpcWorkerLogChannel(runID string) string {
 // are logged and skipped — this prevents a malicious or buggy worker from
 // marking runs it doesn't own.
 func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, projectID string, tasks []*workerv1.InFlightTask) {
+	scope, scopeErr := store.NewProjectScope(projectID)
+	if scopeErr != nil {
+		slog.Warn("grpc reconcile: worker has no project scope - skipping",
+			"worker_id", workerID, "error", scopeErr)
+		return
+	}
 	for _, t := range tasks {
 		if t == nil || t.RunId == "" {
 			continue
@@ -1526,7 +1533,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 				if len(t.OutputJson) > 0 {
 					reconcileFields["result"] = copyJSONBytes(t.OutputJson)
 				}
-				if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, domain.RunStateCompleted, reconcileFields, int(t.Attempt)); err != nil {
+				if err := s.queries.UpdateRunStatusForActiveRunScoped(ctx, scope, t.RunId, domain.RunStateRunning, domain.RunStateCompleted, reconcileFields, int(t.Attempt)); err != nil {
 					slog.Warn("grpc reconcile: mark completed failed",
 						"run_id", t.RunId,
 						"error", err,
@@ -1557,7 +1564,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			} else {
 				// For failed/abandoned: attempt a retry if the job allows it,
 				// otherwise mark as dead-letter.
-				s.reconcileFailedTask(ctx, t)
+				s.reconcileFailedTask(ctx, scope, t)
 			}
 			// Whether the run gets requeued or dead-lettered, the worker_task
 			// row that recorded this assignment is done — mark it failed so it
@@ -1604,8 +1611,8 @@ func copyJSONBytes(in []byte) json.RawMessage {
 // reconcileFailedTask applies retry-or-fail logic for a failed/abandoned run
 // reported during worker reconnection. It mirrors the retry scheduling in
 // internal/worker/executor_handlers.go without importing that package.
-func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InFlightTask) {
-	run, err := s.queries.GetRun(ctx, t.RunId)
+func (s *workerService) reconcileFailedTask(ctx context.Context, scope store.ProjectScope, t *workerv1.InFlightTask) {
+	run, err := s.queries.GetRunScoped(ctx, scope, t.RunId)
 	if err != nil || run == nil {
 		slog.Warn("grpc reconcile: get run failed",
 			"run_id", t.RunId,
@@ -1614,9 +1621,9 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 		return
 	}
 
-	job, err := s.queries.GetJob(ctx, run.JobID)
+	job, err := s.queries.GetJobScoped(ctx, scope, run.JobID)
 	if errors.Is(err, store.ErrJobNotFound) || (err == nil && job == nil) {
-		s.reconcileMarkFailed(ctx, t, run)
+		s.reconcileMarkFailed(ctx, scope, t, run)
 		return
 	}
 	if err != nil {
@@ -1644,7 +1651,7 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 		if t.ErrorMessage != "" {
 			fields["error"] = t.ErrorMessage
 		}
-		if err := s.queries.UpdateRunStatusForActiveRun(ctx, t.RunId, domain.RunStateRunning, domain.RunStateQueued, fields, int(t.Attempt)); err != nil {
+		if err := s.queries.UpdateRunStatusForActiveRunScoped(ctx, scope, t.RunId, domain.RunStateRunning, domain.RunStateQueued, fields, int(t.Attempt)); err != nil {
 			slog.Warn("grpc reconcile: retry requeue failed",
 				"run_id", t.RunId,
 				"error", err,
@@ -1660,7 +1667,7 @@ func (s *workerService) reconcileFailedTask(ctx context.Context, t *workerv1.InF
 	}
 
 	// Exhausted retries: mark dead-letter.
-	s.reconcileMarkFailed(ctx, t, run)
+	s.reconcileMarkFailed(ctx, scope, t, run)
 }
 
 // reconcileFailureReason is why a task the worker no longer runs failed. An abandoned task never
@@ -1674,7 +1681,7 @@ func reconcileFailureReason(t *workerv1.InFlightTask) domain.FailureReason {
 
 // reconcileMarkFailed ends a run with no attempt left as dead_letter. Under drop_oldest the move
 // trims the queue in its own transaction, so the cap is not asked first.
-func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InFlightTask, run *domain.JobRun) {
+func (s *workerService) reconcileMarkFailed(ctx context.Context, scope store.ProjectScope, t *workerv1.InFlightTask, run *domain.JobRun) {
 	reason := reconcileFailureReason(t)
 	fields := map[string]any{"finished_at": time.Now(), "failure_reason": reason}
 	target := domain.RunStateDeadLetter
@@ -1689,7 +1696,7 @@ func (s *workerService) reconcileMarkFailed(ctx context.Context, t *workerv1.InF
 	} else if t.ErrorMessage != "" {
 		fields["error"] = t.ErrorMessage
 	}
-	if err := s.queries.UpdateRunStatusForActiveRunTrimmed(ctx, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt), trim); err != nil {
+	if err := s.queries.UpdateRunStatusForActiveRunTrimmedScoped(ctx, scope, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt), trim); err != nil {
 		slog.Warn("grpc reconcile: mark failed",
 			"run_id", t.RunId,
 			"error", err,
