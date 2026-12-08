@@ -102,6 +102,7 @@ test.describe("Webhooks", () => {
   });
 
   test("clicking the row opens the webhook detail page", async ({ page }) => {
+    await expect(webhookRow(page)).toBeVisible();
     await expect(async () => {
       await webhookRow(page).click({ timeout: 2000 });
       await expect(page).toHaveURL(new RegExp(`/app/webhooks/${webhookId}`), {

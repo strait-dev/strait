@@ -84,6 +84,7 @@ test.describe("Webhook CRUD", () => {
     const { id, endpointName } = await seedWebhook("webhook-detail");
     await openList(page);
 
+    await expect(webhookRow(page, endpointName)).toBeVisible();
     await expect(async () => {
       await webhookRow(page, endpointName).click({ timeout: 2000 });
       await expect(page).toHaveURL(new RegExp(`/app/webhooks/${id}`), {
