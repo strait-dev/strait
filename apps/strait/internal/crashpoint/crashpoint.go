@@ -58,7 +58,7 @@ const (
 	// runs go and before the statement that moves them.
 	SchedulerBeforeStaleMoves Point = "scheduler.before_stale_moves"
 	// SchedulerAfterStaleMoves fires after the stale runs moved and before the
-	// dead-letter trim and the workflow callbacks of the pass.
+	// workflow callbacks of the pass.
 	SchedulerAfterStaleMoves Point = "scheduler.after_stale_moves"
 )
 

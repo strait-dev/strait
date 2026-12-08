@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -35,6 +36,9 @@ type RunMove struct {
 	Deliveries []RunDelivery
 	// ClosedCircuit is the endpoint key whose circuit the move closes, or empty.
 	ClosedCircuit string
+	// DeadLetterLimits, on a move into dead_letter, hides the oldest dead letters past the limits
+	// in the transaction of the move. A batch trims to the first limits one of its moves carries.
+	DeadLetterLimits DLQLimits
 }
 
 // RunSilence is the last heartbeat a mover saw before it decided the holder was gone. The move
@@ -411,22 +415,20 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 		releases, circuits,
 	}, deliveries.args()...)
 	moved := make([]bool, n)
-	cursor, err := q.db.Query(ctx, runBatchStatement, args...)
-	if err != nil {
-		return fmt.Errorf("move runs: %w", err)
-	}
-	defer cursor.Close()
-	count := 0
-	for cursor.Next() {
-		var ord int
-		if err := cursor.Scan(&ord); err != nil {
-			return fmt.Errorf("move runs: scan: %w", err)
+	var count int
+	if letters, limits := deadLetterEntrants(rows); len(letters) > 0 {
+		var err error
+		if count, err = q.moveRunsAndTrim(ctx, args, letters, limits, moved); err != nil {
+			return err
 		}
-		moved[ord] = true
-		count++
-	}
-	if err := cursor.Err(); err != nil {
-		return fmt.Errorf("move runs: %w", err)
+	} else {
+		cursor, err := q.db.Query(ctx, runBatchStatement, args...)
+		if err != nil {
+			return fmt.Errorf("move runs: %w", err)
+		}
+		if count, err = readMovedRows(cursor, moved); err != nil {
+			return err
+		}
 	}
 	if count == n {
 		return nil
@@ -439,6 +441,24 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 		}
 	}
 	return q.answerRefusedMoves(ctx, refused, results)
+}
+
+// readMovedRows marks the rows the batch statement returns and closes cursor.
+func readMovedRows(cursor pgx.Rows, moved []bool) (int, error) {
+	defer cursor.Close()
+	count := 0
+	for cursor.Next() {
+		var ord int
+		if err := cursor.Scan(&ord); err != nil {
+			return 0, fmt.Errorf("move runs: scan: %w", err)
+		}
+		moved[ord] = true
+		count++
+	}
+	if err := cursor.Err(); err != nil {
+		return 0, fmt.Errorf("move runs: %w", err)
+	}
+	return count, nil
 }
 
 type runPosition struct {

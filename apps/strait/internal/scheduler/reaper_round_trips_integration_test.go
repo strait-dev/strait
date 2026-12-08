@@ -80,14 +80,14 @@ func TestReaperPassRoundTrips(t *testing.T) {
 		},
 		{
 			name: "RUNS-269 dead-letters stale runs under the cap", maxAttempts: 1, cap: limit(deadletter.DropOldest, 1000), run: stale,
-			// List, jobs, moves, depths.
-			trips: 4,
+			// List, jobs, moves with their trim.
+			trips: 3,
 			want:  func(n int) map[string]int { return map[string]int{string(domain.RunStateDeadLetter): n} },
 		},
 		{
 			name: "RUNS-142 drops the oldest past the cap", maxAttempts: 1, cap: limit(deadletter.DropOldest, 2), run: stale,
-			// List, jobs, moves, depths, mask.
-			trips: 5,
+			// List, jobs, moves with their trim.
+			trips: 3,
 			want: func(n int) map[string]int {
 				return map[string]int{"dead_letter": 4, "dead_letter masked": n - 4}
 			},

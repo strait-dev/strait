@@ -50,6 +50,9 @@ func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.J
 		Claim:      store.RunClaim(ctx, run.ID),
 		Deliveries: deliveries,
 	}
+	if completion.to == domain.RunStateDeadLetter {
+		move.DeadLetterLimits = e.deadLetterTrim()
+	}
 	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
 	if completion.recordEndpointSuccess && e.shouldRecordCircuitSuccess(endpointKey, time.Now()) {
 		move.ClosedCircuit = endpointKey

@@ -32,7 +32,7 @@ crash harness in `internal/crash` arms points to kill a process there.
 | `WorkerBeforeCompletionBatch` | `worker.before_completion_batch` | two or more finished runs gathered into one batch, statement not sent |
 | `WorkerAfterCompletionBatch` | `worker.after_completion_batch` | that batch committed, no caller answered |
 | `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
-| `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved; dead-letter trim and workflow callbacks not done |
+| `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; workflow callbacks not done |
 | `StoreBeforeWaitedRunTimeout` | `store.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
 | `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
 | `SchedulerBeforeFireCommit` | `scheduler.before_fire_commit` | inside the schedule fire transaction: fires claimed and runs written, not committed |

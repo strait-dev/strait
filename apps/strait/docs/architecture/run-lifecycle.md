@@ -299,9 +299,16 @@ the cap when they dead-letter it ([`internal/deadletter`](../../internal/deadlet
 The cap counts the dead letters still in the queue, which is also what the job's
 `dlq_alert_threshold` counts. Under `drop_oldest` the job's oldest dead letter is hidden to
 make room. Under `reject` the run ends `failed` with the same reason, and its error starts with
-`dlq overflow`. A cap check that errors lets the run be dead-lettered. The reaper applies the cap
-to a whole pass: `reject` is decided before the move, and `drop_oldest` hides the letters right
-after it, so the queue can be over its cap if the process stops between the two.
+`dlq overflow`. A cap check that errors lets the run be dead-lettered.
+
+Under `drop_oldest` the executor and the reaper make the room in the transaction of the move
+(`RunMove.DeadLetterLimits`, `store/dlq_trim.go`), so stopping the process cannot leave the queue
+over a cap. The movers of one project trim one after another, so two of them cannot each count
+the queue without the other's letters. A job gives up at most one letter for each it brought and
+never its only one, so a job's first dead letter can still pass a full project cap. The reaper
+decides `reject` for a whole pass before its move. The gRPC worker plane and a cost budget stop
+hide their one letter before the move, and two of them at once can pass the cap by one.
+`specs/deadletter-trim` is the model.
 
 Under `reject` a full cap also refuses new triggers of the job with 409 and `reason=dead_letter_full`
 (`runs.Triggerer`). A repeated idempotency key still answers with its run, and a schedule, debounce

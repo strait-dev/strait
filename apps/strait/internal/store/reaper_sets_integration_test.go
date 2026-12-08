@@ -109,30 +109,6 @@ func TestReaperSetReads(t *testing.T) {
 		})
 	})
 
-	t.Run("RUNS-142 the overflow of many jobs is masked oldest first in one statement", func(t *testing.T) {
-		mustClean(t, ctx)
-		project := testutil.ID("project-mask")
-		first := mustCreateJob(t, ctx, q, project)
-		second := mustCreateJob(t, ctx, q, project)
-		untouched := mustCreateJob(t, ctx, q, project)
-		firstIDs := deadLetters(t, ctx, q, first, 3)
-		secondIDs := deadLetters(t, ctx, q, second, 2)
-		deadLetters(t, ctx, q, untouched, 1)
-
-		masked, err := q.MaskDLQOverflow(ctx, map[store.DLQScope]int{
-			{ProjectID: project, JobID: first.ID}:  2,
-			{ProjectID: project, JobID: second.ID}: 5,
-		})
-		require.NoError(t, err)
-
-		assert.EqualValues(t, 4, masked)
-		assert.ElementsMatch(t, []string{firstIDs[0], firstIDs[1], secondIDs[0], secondIDs[1]}, maskedRuns(t, ctx))
-
-		masked, err = q.MaskDLQOverflow(ctx, nil)
-		require.NoError(t, err)
-		assert.Zero(t, masked)
-	})
-
 	t.Run("RUNS-127 the children of many timed out runs are canceled together", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-descendants")

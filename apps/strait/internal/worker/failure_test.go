@@ -194,10 +194,6 @@ func (f *fakeDLQStore) DLQDepths(context.Context, []domain.DLQScope) (domain.DLQ
 	return domain.DLQCounts{Jobs: map[domain.DLQScope]int{}, Projects: map[string]int{}}, nil
 }
 
-func (f *fakeDLQStore) MaskDLQOverflow(context.Context, map[domain.DLQScope]int) (int64, error) {
-	return 0, nil
-}
-
 func TestRunFailureRows_DeadLetterCap(t *testing.T) {
 	t.Parallel()
 

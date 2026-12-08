@@ -67,12 +67,6 @@ func (m *dlqModel) DLQDepths(_ context.Context, scopes []domain.DLQScope) (domai
 	return counts, m.err
 }
 
-func (m *dlqModel) mask(scope domain.DLQScope, n int) int {
-	n = min(n, len(m.visible[scope]))
-	m.visible[scope] = m.visible[scope][n:]
-	return n
-}
-
 func (m *dlqModel) MaskOldestDLQRow(_ context.Context, projectID, jobID string) (string, error) {
 	m.writes++
 	scope := domain.DLQScope{ProjectID: projectID, JobID: jobID}
@@ -80,17 +74,8 @@ func (m *dlqModel) MaskOldestDLQRow(_ context.Context, projectID, jobID string) 
 		return "", m.err
 	}
 	id := m.visible[scope][0]
-	m.mask(scope, 1)
+	m.visible[scope] = m.visible[scope][1:]
 	return id, m.err
-}
-
-func (m *dlqModel) MaskDLQOverflow(_ context.Context, drop map[domain.DLQScope]int) (int64, error) {
-	m.writes++
-	var masked int
-	for scope, n := range drop {
-		masked += m.mask(scope, n)
-	}
-	return int64(masked), m.err
 }
 
 func (m *dlqModel) rows() []string {
@@ -124,21 +109,18 @@ func asOneBatch(t *testing.T, m *dlqModel, limits deadletter.Limits, runs []doma
 	limit := deadletter.NewCap(m, limits, nil)
 	admitted, err := limit.AdmitDeadLetters(context.Background(), runs)
 	require.NoError(t, err)
-	var entered []domain.DLQScope
 	for i, scope := range runs {
 		if admitted[i] {
 			m.enter(scope, fmt.Sprintf("new-%03d", i))
-			entered = append(entered, scope)
 		}
 	}
-	require.NoError(t, limit.TrimDeadLetters(context.Background(), entered))
 	return admitted
 }
 
 func TestCapBatch(t *testing.T) {
 	t.Parallel()
 
-	t.Run("RUNS-142 a batch leaves the queue as one run at a time does", func(t *testing.T) {
+	t.Run("RUNS-142 a full queue refuses a batch as it refuses one run at a time", func(t *testing.T) {
 		t.Parallel()
 
 		scopes := []domain.DLQScope{
@@ -151,7 +133,7 @@ func TestCapBatch(t *testing.T) {
 			limits := deadletter.Limits{
 				MaxPerJob:     random.IntN(4),
 				MaxPerProject: random.IntN(6),
-				Policy:        []deadletter.Policy{deadletter.DropOldest, deadletter.Reject}[random.IntN(2)],
+				Policy:        deadletter.Reject,
 			}
 			start := map[domain.DLQScope]int{}
 			for _, scope := range scopes {
@@ -169,7 +151,7 @@ func TestCapBatch(t *testing.T) {
 			require.Equal(t, wantAdmitted, gotAdmitted, "scenario %d: %+v start %v runs %v", scenario, limits, start, runs)
 			require.Equal(t, sequential.rows(), batched.rows(), "scenario %d: %+v start %v runs %v", scenario, limits, start, runs)
 			require.LessOrEqual(t, batched.reads, 1, "scenario %d", scenario)
-			require.LessOrEqual(t, batched.writes, 1, "scenario %d", scenario)
+			require.Zero(t, batched.writes, "scenario %d", scenario)
 		}
 	})
 
@@ -187,15 +169,14 @@ func TestCapBatch(t *testing.T) {
 		assert.Equal(t, []bool{true, true}, admitted)
 	})
 
-	t.Run("RUNS-142 a trim that cannot be written is reported", func(t *testing.T) {
+	t.Run("RUNS-142 only a capped DropOldest queue trims with the move", func(t *testing.T) {
 		t.Parallel()
 
-		scope := domain.DLQScope{ProjectID: "p", JobID: "j"}
-		m := newDLQModel(map[domain.DLQScope]int{scope: 5})
-		m.err = errors.New("mask unavailable")
-		limit := deadletter.NewCap(m, deadletter.Limits{MaxPerJob: 1}, nil)
-
-		require.ErrorIs(t, limit.TrimDeadLetters(context.Background(), []domain.DLQScope{scope}), m.err)
+		limits := deadletter.Limits{MaxPerJob: 3, MaxPerProject: 7}
+		want := domain.DLQLimits{MaxPerJob: 3, MaxPerProject: 7}
+		assert.Equal(t, want, deadletter.NewCap(newDLQModel(nil), limits, nil).TrimOnEntry())
+		limits.Policy = deadletter.Reject
+		assert.Zero(t, deadletter.NewCap(newDLQModel(nil), limits, nil).TrimOnEntry())
 	})
 
 	t.Run("RUNS-142 no cap and a nil cap read nothing", func(t *testing.T) {
@@ -208,7 +189,7 @@ func TestCapBatch(t *testing.T) {
 			admitted, err := limit.AdmitDeadLetters(context.Background(), scopes)
 			require.NoError(t, err)
 			assert.Equal(t, []bool{true}, admitted)
-			require.NoError(t, limit.TrimDeadLetters(context.Background(), scopes))
+			assert.Zero(t, limit.TrimOnEntry())
 		}
 		assert.Zero(t, m.reads+m.writes)
 	})

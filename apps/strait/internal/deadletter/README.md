@@ -15,9 +15,11 @@ own queues.
   left ends in, and the error to record. Call it before every move to `dead_letter`. A nil
   `*Cap` always answers `dead_letter`.
 - `Cap.In(store)`: the same cap counting and hiding inside the caller's transaction.
-- `Cap.AdmitDeadLetters(ctx, scopes)` then `Cap.TrimDeadLetters(ctx, entered)`: the cap for runs
-  that are moved together. Admit before the move, trim after it. Each reads once and writes at
-  most once, whatever the number of runs.
+- `Cap.AdmitDeadLetters(ctx, scopes)`: the cap for runs that are moved together. It reads once,
+  whatever the number of runs, and under `Reject` decides which are turned away.
+- `Cap.TrimOnEntry()`: the limits a move into `dead_letter` carries (`RunMove.DeadLetterLimits`)
+  under `DropOldest`, so that the move hides what it overflows in its own transaction. Zero under
+  `Reject` and with no cap. A mover that carries them does not call `Target`.
 - `TurnedAway(runError)`: the state and error of a run `AdmitDeadLetters` did not admit.
 - `Counter`, `Store`: what the caps read and write. `*store.Queries` is both.
 - `Exhausted(attempts, limit)`: whether a delivery is dead.
@@ -52,16 +54,17 @@ No tables of its own. `Store` counts and hides `runs` rows through `internal/sto
 4. A full cap under `Reject` ends the run `failed`, with `dlq overflow` at the front of its error.
 
 For a batch, `Reject` is decided on the depths read before the move, counting each run it admits.
-`DropOldest` reads after the move, rewinds by the runs that entered, and hides what the same runs
-would have hidden one at a time.
+`DropOldest` is done by the move itself: `internal/store/dlq_trim.go` hides, in the transaction
+of the batch statement, what the same runs would have hidden one at a time (`specs/deadletter-trim`).
 
 ## Invariants and gotchas
 
 - A failed count or hide dead-letters the run. Losing the cap is better than losing its end.
 - The count and the move are two statements, so runs that end together can pass a cap by as
   many as there are of them.
-- A batch under `DropOldest` is over its cap between the move and the trim, and stays over it if
-  the process stops there.
+- A move that carries `TrimOnEntry` is never over its cap in a committed state. A mover that
+  moves one run with `UpdateRunStatus` (the gRPC reconcile, a cost budget stop) still calls
+  `Target` first, and can be over the cap if the process stops before its move.
 - `DropOldest` hides the job's oldest dead letter even when the project cap is the full one. A
   job with none hides nothing, and the project grows past its cap.
 

@@ -45,10 +45,6 @@ func (f *fakeStore) DLQDepths(context.Context, []domain.DLQScope) (domain.DLQCou
 	return domain.DLQCounts{}, f.countErr
 }
 
-func (f *fakeStore) MaskDLQOverflow(context.Context, map[domain.DLQScope]int) (int64, error) {
-	return 0, f.maskErr
-}
-
 var run = deadletter.Run{ProjectID: "p", JobID: "j", RunID: "r"}
 
 func TestCapTarget(t *testing.T) {

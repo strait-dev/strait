@@ -62,9 +62,9 @@ func (s *batchReaperStore) CancelDescendantsOfRuns(_ context.Context, parentIDs 
 }
 
 type fakeDeadLetterCap struct {
-	reject  map[string]bool
-	asked   [][]store.DLQScope
-	trimmed [][]store.DLQScope
+	reject map[string]bool
+	limits store.DLQLimits
+	asked  [][]store.DLQScope
 }
 
 func (c *fakeDeadLetterCap) AdmitDeadLetters(_ context.Context, scopes []store.DLQScope) ([]bool, error) {
@@ -72,10 +72,7 @@ func (c *fakeDeadLetterCap) AdmitDeadLetters(_ context.Context, scopes []store.D
 	return lo.Map(scopes, func(s store.DLQScope, _ int) bool { return !c.reject[s.JobID] }), nil
 }
 
-func (c *fakeDeadLetterCap) TrimDeadLetters(_ context.Context, entered []store.DLQScope) error {
-	c.trimmed = append(c.trimmed, entered)
-	return nil
-}
+func (c *fakeDeadLetterCap) TrimOnEntry() store.DLQLimits { return c.limits }
 
 // callbackLog records the runs the workflow engine is told ended.
 type callbackLog struct {
@@ -151,20 +148,19 @@ func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 		t.Parallel()
 		s := staleStore(staleRun("gone", "job-1", 3), staleRun("dead", "job-1", 3))
 		s.refused = map[string]error{"gone": store.ErrRunConflict}
-		callbacks, limit := &callbackLog{}, &fakeDeadLetterCap{}
+		callbacks := &callbackLog{}
 
-		reaper(s, callbacks).WithDeadLetterCap(limit).reapStale(context.Background())
+		reaper(s, callbacks).reapStale(context.Background())
 
 		assert.Len(t, s.statements, 1)
 		assert.Equal(t, []string{"dead:dead_letter"}, callbacks.ended)
-		require.Len(t, limit.trimmed, 1)
-		assert.Len(t, limit.trimmed[0], 1, "only the run that entered the queue makes room")
 	})
 
 	t.Run("RUNS-142 a run the cap turns away ends failed and does not make room", func(t *testing.T) {
 		t.Parallel()
 		s := staleStore(staleRun("kept", "job-open", 3), staleRun("turned-away", "job-full", 3))
-		limit := &fakeDeadLetterCap{reject: map[string]bool{"job-full": true}}
+		limits := store.DLQLimits{MaxPerJob: 5}
+		limit := &fakeDeadLetterCap{reject: map[string]bool{"job-full": true}, limits: limits}
 
 		reaper(s, nil).WithDeadLetterCap(limit).reapStale(context.Background())
 
@@ -174,7 +170,20 @@ func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 		assert.ElementsMatch(t, []string{"kept>dead_letter", "turned-away>failed"}, movedIDs(s.statements[0]))
 		turned, _ := lo.Find(s.statements[0], func(m store.RunMove) bool { return m.RunID == "turned-away" })
 		assert.Equal(t, "dlq overflow: cap reached before dead-lettering run: heartbeat lost", turned.Fields["error"])
-		assert.Equal(t, [][]store.DLQScope{{{ProjectID: "project-1", JobID: "job-open"}}}, limit.trimmed)
+		assert.Zero(t, turned.DeadLetterLimits)
+	})
+
+	t.Run("RUNS-142 only the moves into the dead-letter queue carry its trim", func(t *testing.T) {
+		t.Parallel()
+		s := staleStore(staleRun("dead", "job-1", 3), staleRun("retry", "job-1", 1))
+		limits := store.DLQLimits{MaxPerJob: 5, MaxPerProject: 50}
+
+		reaper(s, nil).WithDeadLetterCap(&fakeDeadLetterCap{limits: limits}).reapStale(context.Background())
+
+		require.Len(t, s.statements, 1)
+		moves := lo.KeyBy(s.statements[0], func(m store.RunMove) string { return m.RunID })
+		assert.Equal(t, limits, moves["dead"].DeadLetterLimits)
+		assert.Zero(t, moves["retry"].DeadLetterLimits)
 	})
 
 	t.Run("a row the database refuses is found by moving the runs one at a time", func(t *testing.T) {
@@ -276,6 +285,5 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 		assert.Empty(t, s.statements)
 		assert.Empty(t, s.canceledUnder)
 		assert.Empty(t, limit.asked)
-		assert.Empty(t, limit.trimmed)
 	})
 }

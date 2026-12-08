@@ -132,7 +132,7 @@ func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, job *domai
 	transition := newSystemFailureTransition(run, reason, time.Now())
 	transition.fields = terminalStatusFields(transition.finished, reason, domain.FailureReasonNonRetryable)
 	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
-	if err := e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields); err != nil {
+	if err := e.endRun(ctx, run, transition); err != nil {
 		e.logger.Error("failed to end refused run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}
