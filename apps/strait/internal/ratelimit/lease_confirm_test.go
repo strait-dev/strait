@@ -82,14 +82,19 @@ func TestREST185_ASliceOfAWindowThatEndedEarlyIsNotSpent(t *testing.T) {
 func TestREST186_AConfirmedSliceCountsNothingMore(t *testing.T) {
 	t.Parallel()
 	const key, limit = "rl:project:confirm", 1000
-	server := miniredis.RunT(t)
-	clock := newSharedClock(server)
-	limiter, log := clock.node(t)
-	spend(t, limiter, key, limit, 300)
-	leased := counted(t, server, key)
-	require.Greater(t, leased, 300, "the node holds a slice")
+	holding := func(t *testing.T) (*sharedClock, *RedisRateLimiter, *commandLog) {
+		t.Helper()
+		clock := newSharedClock(miniredis.RunT(t))
+		limiter, log := clock.node(t)
+		spend(t, limiter, key, limit, 300)
+		require.Greater(t, counted(t, clock.server, key), 300, "the node holds a slice")
+		return clock, limiter, log
+	}
 
 	t.Run("REST-186 one call confirms the window and the slice is kept", func(t *testing.T) {
+		t.Parallel()
+		clock, limiter, log := holding(t)
+		leased := counted(t, clock.server, key)
 		clock.advance(confirmEvery)
 		before := len(log.sent())
 
@@ -97,14 +102,18 @@ func TestREST186_AConfirmedSliceCountsNothingMore(t *testing.T) {
 
 		require.True(t, result.Allowed)
 		assert.Equal(t, limit-301, result.Remaining)
-		assert.Equal(t, leased, counted(t, server, key))
+		assert.Equal(t, leased, counted(t, clock.server, key))
 		assert.Len(t, log.sent(), before+1)
 	})
 
-	t.Run("REST-186 no more calls until the interval passes again", func(t *testing.T) {
+	t.Run("REST-186 no call within the interval", func(t *testing.T) {
+		t.Parallel()
+		clock, limiter, log := holding(t)
 		before := len(log.sent())
 		clock.advance(confirmEvery - time.Millisecond)
+
 		spend(t, limiter, key, limit, 5)
+
 		assert.Len(t, log.sent(), before)
 	})
 }

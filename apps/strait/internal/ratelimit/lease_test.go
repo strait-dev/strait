@@ -53,32 +53,37 @@ func (o *outcomes) take(ctx context.Context, l *leases, ask askFunc) {
 
 func TestREST176_ASliceIsTimedFromBeforeItWasAsked(t *testing.T) {
 	t.Parallel()
-	now := time.Unix(0, 0)
-	l := newLeases(func() time.Time { return now })
-	calls := 0
+	const window = 600 * time.Millisecond
 	// The reply takes 400ms of the window's 600ms to arrive.
-	ask := func(context.Context, int, int64) (leaseReply, error) {
-		calls++
-		now = now.Add(400 * time.Millisecond)
-		return leaseReply{granted: 10, ttl: 600 * time.Millisecond, window: 1}, nil
+	for name, c := range map[string]struct {
+		next  time.Duration
+		calls int
+	}{
+		"REST-176 the slice is spent while its window lasts":            {next: 400 * time.Millisecond, calls: 1},
+		"REST-176 and not after it, even though the reply arrived late": {next: window, calls: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := time.Unix(0, 0)
+			l := newLeases(func() time.Time { return now })
+			calls := 0
+			ask := func(context.Context, int, int64) (leaseReply, error) {
+				calls++
+				now = now.Add(400 * time.Millisecond)
+				return leaseReply{granted: 10, ttl: window, window: 1}, nil
+			}
+			first, err := l.take(t.Context(), "key", 10, window, ask)
+			require.NoError(t, err)
+			require.True(t, first.Allowed)
+
+			now = time.Unix(0, 0).Add(c.next)
+			result, err := l.take(t.Context(), "key", 10, window, ask)
+
+			require.NoError(t, err)
+			assert.True(t, result.Allowed)
+			assert.Equal(t, c.calls, calls)
+		})
 	}
-	first, err := l.take(t.Context(), "key", 10, 600*time.Millisecond, ask)
-	require.NoError(t, err)
-	require.True(t, first.Allowed)
-
-	t.Run("REST-176 the slice is spent while its window lasts", func(t *testing.T) {
-		result, err := l.take(t.Context(), "key", 10, 600*time.Millisecond, ask)
-		require.NoError(t, err)
-		assert.True(t, result.Allowed)
-		assert.Equal(t, 1, calls)
-	})
-
-	t.Run("REST-176 and not after it, even though the reply arrived late", func(t *testing.T) {
-		now = time.Unix(0, 0).Add(600 * time.Millisecond)
-		_, err := l.take(t.Context(), "key", 10, 600*time.Millisecond, ask)
-		require.NoError(t, err)
-		assert.Equal(t, 2, calls)
-	})
 }
 
 // A confirmation is not a new slice: it names the window held and does not make
