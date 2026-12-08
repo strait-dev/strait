@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -321,23 +319,4 @@ func workflowArea(name, title, unit string, kind loadKind, loads []float64, buil
 			return c.workflowLoad(project, wf, steps, kind), nil
 		},
 	}
-}
-
-// ensureRunning guards a request path against a server that answered with a
-// non-2xx status where the area needs a 2xx.
-func ensureOK(status int, err error) error {
-	if err != nil {
-		return err
-	}
-	if status < http.StatusOK || status >= http.StatusMultipleChoices {
-		return fmt.Errorf("unexpected status %d", status)
-	}
-	return nil
-}
-
-// sorted returns the durations in ascending order without changing the input.
-func sorted(d []time.Duration) []time.Duration {
-	out := slices.Clone(d)
-	slices.Sort(out)
-	return out
 }

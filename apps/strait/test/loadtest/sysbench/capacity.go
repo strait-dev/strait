@@ -226,9 +226,6 @@ type cell struct {
 	values map[string]float64
 }
 
-// isV1 reports whether the binary is the pre-v2 baseline.
-func isV1(label string) bool { return label == "master" }
-
 // window measures the resource cost of what a step runs between its start and
 // the returned end function. units is how many runs the window created.
 func (c *cell) window(ctx context.Context) (end func(units int) cost, err error) {
@@ -350,7 +347,7 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 			break
 		}
 		last := i == len(a.Steps)-1
-		if len(cr.Steps) > 0 && !cr.Steps[len(cr.Steps)-1].Held && !(a.AlwaysLast && last) {
+		if len(cr.Steps) > 0 && !cr.Steps[len(cr.Steps)-1].Held && (!a.AlwaysLast || !last) {
 			break
 		}
 		log.Printf("capacity: %s on %s (%s) step %g %s", a.Name, bin.Label, config, load, a.Unit)
@@ -397,19 +394,6 @@ func (cr *cellResult) finish() {
 			cr.MaxUnitsPerSec = s.UnitsPerSec
 		}
 	}
-}
-
-// capacityFile is what a capacity run writes next to its cells.
-type capacityFile struct {
-	GeneratedAt string        `json:"generated_at"`
-	VCPU        int           `json:"vcpu"`
-	Binaries    []binaryInfo  `json:"binaries"`
-	Cells       []*cellResult `json:"cells"`
-}
-
-type binaryInfo struct {
-	Label string `json:"label"`
-	Path  string `json:"path"`
 }
 
 // runCapacity runs the areas on every binary and configuration, one fresh

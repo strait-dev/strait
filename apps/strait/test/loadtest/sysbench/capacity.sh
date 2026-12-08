@@ -82,7 +82,8 @@ done
 
 if [ "$render_only" = 0 ]; then
   (cd "$root/apps/strait" && go build -o "$out/sysbench" ./test/loadtest/sysbench)
-  rm -rf "$out/capacity"
+  # A full run starts clean; a partial run replaces only the cells it measures.
+  if [ "$areas" = all ] && [ "$configs" = "default,pool200" ]; then rm -rf "$out/capacity"; fi
   "$out/sysbench" -capacity "${bin_args[@]}" -areas "$areas" -configs "$configs" -out "$out/capacity"
 fi
 

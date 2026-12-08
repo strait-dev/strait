@@ -15,7 +15,8 @@ func allAreas() []area {
 	diamond := workflowArea("05-dag-diamond", "Workflow DAG: a diamond", "runs/s", kindRate,
 		[]float64{5, 10, 25, 50, 100, 200}, diamondShape, 0)
 	diamond.Tuned = true
-	areas := []area{
+	areas := make([]area, 0, 24)
+	areas = append(areas,
 		httpRunsArea(),
 		tenantsArea(),
 		chain,
@@ -25,7 +26,7 @@ func allAreas() []area {
 		workflowArea("05-dag-5level", "Workflow DAG: 5 levels with fan-in", "runs/s", kindRate,
 			[]float64{2, 5, 10, 20, 40, 80}, fiveLevelShape, 0),
 		schedulesArea(),
-	}
+	)
 	areas = append(areas, moreAreas()...)
 	return areas
 }

@@ -325,7 +325,7 @@ func TestAreas(t *testing.T) {
 	areas := allAreas()
 
 	t.Run("LOAD-033 every area of the brief has a row", func(t *testing.T) {
-		var names []string
+		names := make([]string, 0, len(areas))
 		for _, a := range areas {
 			names = append(names, a.Name)
 		}

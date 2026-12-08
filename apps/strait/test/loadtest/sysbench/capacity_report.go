@@ -296,7 +296,7 @@ var latencyLabels = map[string]string{
 }
 
 func latencyFigures(key string, quantiles ...string) []figure {
-	var out []figure
+	out := make([]figure, 0, len(quantiles))
 	for _, q := range quantiles {
 		out = append(out, figure{Name: fmt.Sprintf("%s %s at common load (ms)", latencyLabels[key], q), Read: func(c *cellResult) (float64, bool) {
 			s := commonStep(c)
@@ -429,11 +429,11 @@ func renderCapacityMarkdown(rep *capacityReport, w io.Writer) error {
 		if cfg == nil {
 			continue
 		}
-		max := func(role string) string {
+		maxOf := func(role string) string {
 			return cellFigure(cfg.Cells[role], func(c *cellResult) (float64, bool) { return c.MaxLoad, true })
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", ar.Title, ar.Unit,
-			max("A"), max("B"), max("C"), verdictText(cfg.VsA), verdictText(cfg.VsB))
+			maxOf("A"), maxOf("B"), maxOf("C"), verdictText(cfg.VsA), verdictText(cfg.VsB))
 	}
 	b.WriteString("\n")
 
