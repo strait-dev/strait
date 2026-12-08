@@ -73,7 +73,7 @@ func TestListDeadLetterRunsForEnvironment_PaginatesUntilLimit(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	runs, err := srv.listDeadLetterRunsForEnvironment(envScopedRunCtx(), "proj-1", 2, nil)
+	runs, err := srv.listDeadLetterRunsForEnvironment(envScopedRunCtx(), testProjectScope(t, "proj-1"), 2, nil)
 	require.NoError(t, err)
 
 	gotIDs := runIDs(runs)
@@ -113,7 +113,7 @@ func TestDeadLetterRunIDsForEnvironment_ReplaysAllowedRunIDs(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	runIDs, err := srv.deadLetterRunIDsForEnvironment(envScopedRunCtx(), "proj-1", 3)
+	runIDs, err := srv.deadLetterRunIDsForEnvironment(envScopedRunCtx(), testProjectScope(t, "proj-1"), 3)
 	require.NoError(t, err)
 	require.Equal(t, []string{"run-prod-1", "run-prod-2"}, runIDs)
 	require.Equal(t, map[string]int{"job-prod": 1, "job-staging": 1}, jobLookups)
@@ -134,7 +134,7 @@ func TestDeadLetterRunIDsForEnvironment_NoMatches(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	runIDs, err := srv.deadLetterRunIDsForEnvironment(envScopedRunCtx(), "proj-1", 10)
+	runIDs, err := srv.deadLetterRunIDsForEnvironment(envScopedRunCtx(), testProjectScope(t, "proj-1"), 10)
 	require.NoError(t, err)
 	require.Empty(t, runIDs)
 }

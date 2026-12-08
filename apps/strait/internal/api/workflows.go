@@ -287,11 +287,16 @@ func (s *Server) handleListWorkflows(ctx context.Context, input *ListWorkflowsIn
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	var workflows []domain.Workflow
 	if input.TagKey != "" {
-		workflows, err = s.store.ListWorkflowsByTag(ctx, projectID, input.TagKey, input.TagValue, limit+1, cursor)
+		workflows, err = s.store.ListWorkflowsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		workflows, err = s.store.ListWorkflows(ctx, projectID, limit+1, cursor)
+		workflows, err = s.store.ListWorkflowsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflows")

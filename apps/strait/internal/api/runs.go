@@ -360,11 +360,16 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	var runs []domain.JobRun
 	if environmentIDFromContext(ctx) != "" {
-		runs, err = s.listDeadLetterRunsForEnvironment(ctx, projectID, limit+1, cursor)
+		runs, err = s.listDeadLetterRunsForEnvironment(ctx, scope, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListDeadLetterRuns(ctx, projectID, limit+1, cursor)
+		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
@@ -530,7 +535,11 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 // among those an environment-bound key may touch.
 func (s *Server) deadLetterRunIDs(ctx context.Context, projectID string, limit int) ([]string, error) {
 	if environmentIDFromContext(ctx) != "" {
-		return s.deadLetterRunIDsForEnvironment(ctx, projectIDFromContext(ctx), limit)
+		scope, err := requestProjectScope(projectIDFromContext(ctx))
+		if err != nil {
+			return nil, err
+		}
+		return s.deadLetterRunIDsForEnvironment(ctx, scope, limit)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {

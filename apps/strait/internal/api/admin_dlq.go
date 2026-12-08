@@ -124,13 +124,18 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 		jobFilter = &job
 	}
 
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	var runs []domain.JobRun
 	if environmentIDFromContext(ctx) != "" {
-		runs, err = s.listAdminDeadLetterRunsForEnvironment(ctx, projectID, jobFilter, maskedFilter, limit+1, cursor)
+		runs, err = s.listAdminDeadLetterRunsForEnvironment(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
 	} else if jobFilter != nil || maskedFilter != nil {
-		runs, err = s.store.ListDeadLetterRunsFiltered(ctx, projectID, jobFilter, maskedFilter, limit+1, cursor)
+		runs, err = s.store.ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListDeadLetterRuns(ctx, projectID, limit+1, cursor)
+		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
@@ -139,7 +144,7 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 	return &ListAdminDLQOutput{Body: runListPage(runs, limit)}, nil
 }
 
-func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, projectID string, jobFilter *string, maskedFilter *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, scope store.ProjectScope, jobFilter *string, maskedFilter *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	jobEnvCache := make(map[string]bool)
 	filtered := make([]domain.JobRun, 0, limit)
 	pageCursor := cursor
@@ -151,9 +156,9 @@ func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, proj
 			err  error
 		)
 		if jobFilter != nil || maskedFilter != nil {
-			page, err = s.store.ListDeadLetterRunsFiltered(ctx, projectID, jobFilter, maskedFilter, fetchLimit, pageCursor)
+			page, err = s.store.ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, fetchLimit, pageCursor)
 		} else {
-			page, err = s.store.ListDeadLetterRuns(ctx, projectID, fetchLimit, pageCursor)
+			page, err = s.store.ListDeadLetterRunsScoped(ctx, scope, fetchLimit, pageCursor)
 		}
 		if err != nil {
 			return nil, err

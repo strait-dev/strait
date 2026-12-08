@@ -23,11 +23,16 @@ const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.visible_until IS NULL
 // ErrRunAlreadyReplayed refuses to replay a dead letter that has left the queue.
 var ErrRunAlreadyReplayed = fmt.Errorf("%w: run was already replayed", ErrRunConflict)
 
-// ListDeadLetterRuns lists the project's dead letter queue, newest first.
-func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRuns")
+// ListDeadLetterRunsScoped lists the project's dead letter queue, newest first. A soft-deleted
+// project lists none.
+func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list dead letter runs: %w", err)
+	}
 	if limit <= 0 {
 		limit = 50
 	}
@@ -35,6 +40,7 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
+		  AND ` + liveProject("$1") + `
 		  AND r.state = 'dead_letter'
 		  AND ` + dlqNotReplayed +
 		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
@@ -42,16 +48,20 @@ func (q *Queries) ListDeadLetterRuns(ctx context.Context, projectID string, limi
 	return q.queryRuns(ctx, "list dead letter runs", query, args...)
 }
 
-// ListDeadLetterRunsFiltered is the filtered counterpart to
-// ListDeadLetterRuns. Both jobID and masked are optional; when masked is
+// ListDeadLetterRunsFilteredScoped is the filtered counterpart to
+// ListDeadLetterRunsScoped. Both jobID and masked are optional; when masked is
 // non-nil it selects masked (true) vs visible (false) runs (masked ==
 // visible_until IS NOT NULL). Pushing the filter into SQL keeps pagination
 // honest: client-side filtering of a single page would under-report results
 // that live on earlier pages.
-func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFiltered")
+func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFilteredScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list dead letter runs filtered: %w", err)
+	}
 	if limit <= 0 {
 		limit = 50
 	}
@@ -66,6 +76,7 @@ func (q *Queries) ListDeadLetterRunsFiltered(ctx context.Context, projectID stri
 	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
+		  AND ` + liveProject("$1") + `
 		  AND r.state = 'dead_letter'
 		  AND ` + dlqNotReplayed + `
 		  AND ($2::uuid IS NULL OR r.definition_id = $2::uuid)

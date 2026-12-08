@@ -98,11 +98,16 @@ func (s *Server) handleListWorkflowRunsByProject(ctx context.Context, input *Lis
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	var runs []domain.WorkflowRun
 	if input.TagKey != "" {
-		runs, err = s.store.ListWorkflowRunsByTag(ctx, projectID, input.TagKey, input.TagValue, limit+1, cursor)
+		runs, err = s.store.ListWorkflowRunsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListWorkflowRunsByProject(ctx, projectID, status, limit+1, cursor)
+		runs, err = s.store.ListWorkflowRunsByProjectScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow runs")

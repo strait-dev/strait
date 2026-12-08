@@ -78,7 +78,7 @@ func TestReplayOfADeadLetter(t *testing.T) {
 		assert.Equal(t, domain.RunStateQueued, got.Status)
 		assert.Equal(t, 1, got.Attempt)
 		assert.Equal(t, 0, depth(t, job), "a replayed dead letter has left the queue")
-		listed, err := q.ListDeadLetterRuns(ctx, job.ProjectID, 10, nil)
+		listed, err := q.ListDeadLetterRunsScoped(ctx, scopedProject(job.ProjectID), 10, nil)
 		require.NoError(t, err)
 		assert.Empty(t, listed)
 	})

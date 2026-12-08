@@ -241,7 +241,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"project-1", cursor, 2}, args)
+				require.Equal(t, []any{unitScopeProjectID, cursor, 2}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						fillWorkflowDest(dest, "workflow-1", createdAt)
@@ -251,7 +251,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListWorkflows(context.Background(), "project-1", 2, &domain.PageCursor{CreatedAt: cursor})
+		got, err := New(db).ListWorkflowsScoped(context.Background(), scopedProject(unitScopeProjectID), 2, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "workflow-1", got[0].ID)
@@ -281,7 +281,7 @@ func TestWorkflowListQueries(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListWorkflows(context.Background(), "project-1", 2, nil)
+				_, err := New(db).ListWorkflowsScoped(context.Background(), scopedProject(unitScopeProjectID), 2, nil)
 				require.ErrorContains(t, err, tt.want)
 			})
 		}
@@ -322,12 +322,12 @@ func TestWorkflowListQueries(t *testing.T) {
 				case 1:
 					require.Contains(t, sql, "tags ? $2")
 					require.NotContains(t, sql, "tags ->> $2 = $3")
-					require.Equal(t, []any{"project-1", "team", 5}, args)
+					require.Equal(t, []any{unitScopeProjectID, "team", 5}, args)
 				case 2:
 					require.Contains(t, sql, "tags ->> $2 = $3")
 					require.Contains(t, sql, "created_at < $4")
 					require.Contains(t, sql, "LIMIT $5")
-					require.Equal(t, []any{"project-1", "team", "platform", cursor, 5}, args)
+					require.Equal(t, []any{unitScopeProjectID, "team", "platform", cursor, 5}, args)
 				default:
 					require.Fail(t, "unexpected query")
 				}
@@ -336,9 +336,9 @@ func TestWorkflowListQueries(t *testing.T) {
 		}
 		q := New(db)
 
-		_, err := q.ListWorkflowsByTag(context.Background(), "project-1", "team", "", 5, nil)
+		_, err := q.ListWorkflowsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "team", "", 5, nil)
 		require.NoError(t, err)
-		_, err = q.ListWorkflowsByTag(context.Background(), "project-1", "team", "platform", 5, &domain.PageCursor{CreatedAt: cursor})
+		_, err = q.ListWorkflowsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "team", "platform", 5, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Equal(t, 2, calls)
 	})
@@ -356,7 +356,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).ListWorkflowsByTag(context.Background(), "project-1", "team", "platform", 5, nil)
+		_, err := New(db).ListWorkflowsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "team", "platform", 5, nil)
 		require.ErrorContains(t, err, "list workflows by tag scan")
 		require.ErrorContains(t, err, "tag row failed")
 	})
