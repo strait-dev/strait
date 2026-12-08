@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	storepkg "strait/internal/store"
 
 	"github.com/tidwall/gjson"
 )
@@ -20,7 +21,7 @@ type StageNotifier struct {
 }
 
 type stageNotifierStore interface {
-	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
+	ListEnabledNotificationChannelsScoped(ctx context.Context, scope storepkg.ProjectScope) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 }
 
@@ -80,7 +81,15 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
-	channels, err := n.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		n.logger.Warn("failed to scope notification channels for stage notification",
+			"project_id", wfRun.ProjectID,
+			"error", err,
+		)
+		return
+	}
+	channels, err := n.store.ListEnabledNotificationChannelsScoped(ctx, scope)
 	if err != nil {
 		n.logger.Warn("failed to list notification channels for stage notification",
 			"project_id", wfRun.ProjectID,

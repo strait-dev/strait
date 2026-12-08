@@ -79,7 +79,7 @@ func TestPrefetchStepOutputs_BatchesAllDeps(t *testing.T) {
 		{ID: "sr-c", StepRef: "step-c", Status: domain.StepPending, DepsCompleted: 2, DepsRequired: 2},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.NoError(t,
 		err)
 	require.Equal(t, 1,
@@ -125,7 +125,7 @@ func TestPrefetchStepOutputs_NoDeps_ReturnsNil(t *testing.T) {
 		{ID: "sr-b", StepRef: "step-b", Status: domain.StepPending},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.NoError(t,
 		err)
 	require.Nil(t, outputs)
@@ -165,7 +165,7 @@ func TestPrefetchStepOutputs_SkipsTerminalAndRunning(t *testing.T) {
 		{ID: "sr-4", StepRef: "pending-step", Status: domain.StepPending},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.NoError(t,
 		err)
 	require.False(t, len(capturedRefs) !=
@@ -196,7 +196,7 @@ func TestPrefetchStepOutputs_Error_PropagatedCorrectly(t *testing.T) {
 		{ID: "sr-a", StepRef: "step-a", Status: domain.StepPending},
 	}
 
-	_, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	_, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.Error(t, err)
 	require.ErrorIs(t, err, storeErr)
 }
@@ -216,7 +216,7 @@ func TestPrefetchStepOutputs_EmptySlice(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", nil, nil)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", nil, nil)
 	require.NoError(t,
 		err)
 	require.Nil(t, outputs)
@@ -247,7 +247,7 @@ func TestPrefetchStepOutputs_AllTerminal(t *testing.T) {
 		{ID: "sr-2", StepRef: "b", Status: domain.StepRunning},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runs, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runs, stepByRef)
 	require.NoError(t,
 		err)
 	require.Nil(t, outputs)

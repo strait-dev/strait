@@ -38,43 +38,50 @@ type WaitFilter func(filterExpr, payload json.RawMessage) (bool, error)
 type CallbackStore interface {
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
 	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
+	GetWorkflowStepRunScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.WorkflowStepRun, error)
 	UpdateStepRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 	UpdateStepRunStatusFrom(ctx context.Context, id string, from, to domain.StepRunStatus, fields map[string]any) error
 	LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.WorkflowRun, error)
 	LockWorkflowStep(ctx context.Context, stepRunID string) (*domain.WorkflowRun, *domain.WorkflowStepRun, error)
 	LockWorkflowStepByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowRun, *domain.WorkflowStepRun, error)
 	ResolveStepRuns(ctx context.Context, steps []storepkg.StepResolution) (map[string]*storepkg.StepAdvance, error)
-	ListUncountedStepRuns(ctx context.Context, workflowRunID string) ([]domain.WorkflowStepRun, error)
+	ListUncountedStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error)
+	// ListWorkflowStepRunsByIDs and GetWorkflowRun are the reads that learn a row's project from its id.
 	ListWorkflowStepRunsByIDs(ctx context.Context, ids []string) ([]domain.WorkflowStepRun, error)
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
+	GetWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.WorkflowRun, error)
 	UpdateWorkflowRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
-	ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
-	ListStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID string) (map[string]domain.StepRunStatus, error)
-	CountNonTerminalStepRuns(ctx context.Context, workflowRunID string) (int, error)
-	ListFailedStepRunRefs(ctx context.Context, workflowRunID string) ([]string, error)
+	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
+	ListRunnableStepRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
+	ListRunningStepRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
+	ListStepRunStatusesByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (map[string]domain.StepRunStatus, error)
+	CountNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, error)
+	ListFailedStepRunRefsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) ([]string, error)
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	SkipStepRunsByRefs(ctx context.Context, workflowRunID string, refs []string, finishedAt time.Time) (int64, error)
-	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
-	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
+	GetStepOutputsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
+	ListStepsByWorkflowVersionScoped(ctx context.Context, scope storepkg.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
+	GetWorkflowScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.Workflow, error)
+	GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
+	GetWorkflowStepApprovalByStepRunIDScoped(ctx context.Context, scope storepkg.ProjectScope, stepRunID string) (*domain.WorkflowStepApproval, error)
+	// GetWorkflowStepApprovalByStepRunID is read by the timer that decides a cost gate, which finds the
+	// approval before it knows the project.
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	// The dependency listener learns a job from a notification that names no project.
 	ListDependentsByDependencyJob(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
 	ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error)
 	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
-	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
-	GetEventTriggerByStepRunID(ctx context.Context, stepRunID string) (*domain.EventTrigger, error)
-	GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
+	GetWorkflowRunsByParentScoped(ctx context.Context, scope storepkg.ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
+	GetEventTriggerByStepRunIDScoped(ctx context.Context, scope storepkg.ProjectScope, stepRunID string) (*domain.EventTrigger, error)
+	GetEventTriggerByEventKeyScoped(ctx context.Context, scope storepkg.ProjectScope, eventKey string) (*domain.EventTrigger, error)
 	ListWorkflowEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, workflowID string, version int) ([]string, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
-	GetWorkflowSnapshot(ctx context.Context, projectID, id string) (*domain.WorkflowSnapshot, error)
+	GetWorkflowSnapshotScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.WorkflowSnapshot, error)
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 	ListStepRunsWithCounts(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error)
 	ReopenStepRuns(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, reopen []storepkg.StepReopen, uncount map[string]int) (int64, error)
@@ -82,7 +89,7 @@ type CallbackStore interface {
 
 type compensationCallbackStore interface {
 	MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
-	CountIncompleteCompensationRuns(ctx context.Context, workflowRunID string) (int, error)
+	CountIncompleteCompensationRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, error)
 }
 
 type pausedRunQueueRequeuer interface {
@@ -147,7 +154,7 @@ func (s *StepCallback) loadDefinition(ctx context.Context, wfRun *domain.Workflo
 	}
 
 	// Fallback: read from live workflow_version_steps table.
-	steps, err := s.listStepsByWorkflowVersion(ctx, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	steps, err := s.listStepsByWorkflowVersion(ctx, wfRun.ProjectID, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		return nil, fmt.Errorf("list steps by workflow version: %w", err)
 	}
@@ -160,10 +167,17 @@ func (s *StepCallback) WithDefinitionCache(cache *DefinitionCache) *StepCallback
 	return s
 }
 
-func (s *StepCallback) listStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+// listStepsByWorkflowVersion reads the steps of a version of a workflow of the project. The cache is
+// keyed by the workflow, which belongs to one project, so a project that is not the workflow's loads
+// nothing into it.
+func (s *StepCallback) listStepsByWorkflowVersion(ctx context.Context, projectID, workflowID string, version int) ([]domain.WorkflowStep, error) {
 	key := workflowStepsVersionKey{WorkflowID: workflowID, Version: version}
 	loader := func(loadCtx context.Context, loadKey workflowStepsVersionKey) ([]domain.WorkflowStep, error) {
-		steps, err := s.store.ListStepsByWorkflowVersion(loadCtx, loadKey.WorkflowID, loadKey.Version)
+		scope, err := projectScopeOf(projectID)
+		if err != nil {
+			return nil, err
+		}
+		steps, err := s.store.ListStepsByWorkflowVersionScoped(loadCtx, scope, loadKey.WorkflowID, loadKey.Version)
 		if err != nil {
 			return nil, err
 		}
@@ -401,7 +415,11 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 		return true, nil
 	}
 
-	remaining, err := compStore.CountIncompleteCompensationRuns(ctx, compRun.WorkflowRunID)
+	scope, err := projectScopeOf(run.ProjectID)
+	if err != nil {
+		return true, err
+	}
+	remaining, err := compStore.CountIncompleteCompensationRunsScoped(ctx, scope, compRun.WorkflowRunID)
 	if err != nil {
 		return true, fmt.Errorf("count incomplete compensation runs: %w", err)
 	}
@@ -617,7 +635,12 @@ func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domai
 		return
 	}
 
-	trigger, err := s.store.GetEventTriggerByEventKeyForProject(ctx, emitKey, wfRun.ProjectID)
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		s.logger.Error("emit event: invalid workflow project scope", "event_key", emitKey, "error", err)
+		return
+	}
+	trigger, err := s.store.GetEventTriggerByEventKeyScoped(ctx, scope, emitKey)
 	if err != nil {
 		s.logger.Error("emit event: failed to get trigger", "event_key", emitKey, "error", err)
 		return

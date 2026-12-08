@@ -354,7 +354,11 @@ func (s *StepCallback) conditionAllows(ctx context.Context, wc *wfCtx, step *dom
 		return true, nil
 	}
 	if ready.statuses == nil {
-		statuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, wc.run.ID)
+		scope, err := wc.scope()
+		if err != nil {
+			return false, err
+		}
+		statuses, err := s.store.ListStepRunStatusesByWorkflowRunScoped(ctx, scope, wc.run.ID)
 		if err != nil {
 			return false, fmt.Errorf("list step run statuses by workflow run: %w", err)
 		}
@@ -377,7 +381,11 @@ func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domai
 		ready.outputs = make(map[string]json.RawMessage, len(step.DependsOn))
 	}
 	if !lo.EveryBy(step.DependsOn, func(ref string) bool { _, ok := ready.outputs[ref]; return ok }) {
-		fetched, err := s.prefetchStepOutputs(ctx, wc.run.ID, ready.candidates, wc.stepByRef)
+		scope, scopeErr := wc.scope()
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		fetched, err := s.prefetchStepOutputs(ctx, scope, wc.run.ID, ready.candidates, wc.stepByRef)
 		if err != nil {
 			return nil, err
 		}
@@ -405,15 +413,19 @@ func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domai
 // startAllReady starts every ready step of a run from a fresh read of its steps,
 // for a run that is resumed or repaired.
 func (s *StepCallback) startAllReady(ctx context.Context, wc *wfCtx) error {
-	statuses, err := s.store.ListStepRunStatusesByWorkflowRun(ctx, wc.run.ID)
+	scope, err := wc.scope()
+	if err != nil {
+		return err
+	}
+	statuses, err := s.store.ListStepRunStatusesByWorkflowRunScoped(ctx, scope, wc.run.ID)
 	if err != nil {
 		return fmt.Errorf("list step run statuses by workflow run: %w", err)
 	}
-	running, err := s.store.ListRunningStepRunsByWorkflowRun(ctx, wc.run.ID, 10000)
+	running, err := s.store.ListRunningStepRunsByWorkflowRunScoped(ctx, scope, wc.run.ID, 10000)
 	if err != nil {
 		return fmt.Errorf("list running step runs by workflow run: %w", err)
 	}
-	runnable, err := s.store.ListRunnableStepRunsByWorkflowRun(ctx, wc.run.ID, 10000)
+	runnable, err := s.store.ListRunnableStepRunsByWorkflowRunScoped(ctx, scope, wc.run.ID, 10000)
 	if err != nil {
 		return fmt.Errorf("list runnable step runs by workflow run: %w", err)
 	}

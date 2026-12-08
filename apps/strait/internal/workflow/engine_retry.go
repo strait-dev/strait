@@ -112,7 +112,11 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	}
 
 	// 2. Fetch the workflow definition.
-	wf, err := e.store.GetWorkflow(ctx, origRun.WorkflowID)
+	scope, err := projectScopeOf(origRun.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	wf, err := e.store.GetWorkflowScoped(ctx, scope, origRun.WorkflowID)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow: %w", err)
 	}
@@ -124,7 +128,7 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	}
 
 	// 3. Get step definitions for the original version.
-	steps, err := e.listStepsByWorkflowVersion(ctx, origRun.WorkflowID, origRun.WorkflowVersion)
+	steps, err := e.listStepsByWorkflowVersion(ctx, origRun.ProjectID, origRun.WorkflowID, origRun.WorkflowVersion)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow steps: %w", err)
 	}
@@ -133,7 +137,7 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	}
 
 	// 4. Get original step runs to determine which completed.
-	origStepRuns, err := e.store.ListStepRunsByWorkflowRun(ctx, originalRunID, 10000, nil)
+	origStepRuns, err := e.store.ListStepRunsByWorkflowRunScoped(ctx, scope, originalRunID, 10000, nil)
 	if err != nil {
 		return nil, fmt.Errorf("list original step runs: %w", err)
 	}
@@ -232,7 +236,11 @@ func (e *WorkflowEngine) startRetryReadySteps(ctx context.Context, wfRun *domain
 			// Build parent outputs payload from pre-completed steps.
 			var parentOutputsPayload json.RawMessage
 			if len(root.step.DependsOn) > 0 {
-				outputs, err := e.store.GetStepOutputs(ctx, wfRun.ID, root.step.DependsOn)
+				scope, err := projectScopeOf(wfRun.ProjectID)
+				if err != nil {
+					return err
+				}
+				outputs, err := e.store.GetStepOutputsScoped(ctx, scope, wfRun.ID, root.step.DependsOn)
 				if err != nil {
 					return fmt.Errorf("get step outputs for retry %s: %w", root.step.StepRef, err)
 				}

@@ -66,7 +66,7 @@ func TestWorkflowDefinitionCache_EngineCachesAndClonesSteps(t *testing.T) {
 		VersionTTL: time.Minute,
 	}))
 
-	got, err := engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 7)
+	got, err := engine.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 7)
 	require.NoError(t,
 		err)
 
@@ -76,7 +76,7 @@ func TestWorkflowDefinitionCache_EngineCachesAndClonesSteps(t *testing.T) {
 	got[0].ApprovalApprovers[0] = "poisoned"
 	got[0].StageNotifications[0] = '['
 
-	got, err = engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 7)
+	got, err = engine.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 7)
 	require.NoError(t,
 		err)
 	require.EqualValues(t, 1,
@@ -105,7 +105,7 @@ func TestWorkflowDefinitionCache_CallbackUsesSharedRedisL2(t *testing.T) {
 		Redis:      rdb,
 		VersionTTL: time.Minute,
 	}))
-	if _, err := seed.listStepsByWorkflowVersion(t.Context(), "wf-shared", 3); err != nil {
+	if _, err := seed.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-shared", 3); err != nil {
 		require.Failf(t, "test failure",
 
 			"seed listStepsByWorkflowVersion() error = %v", err)
@@ -160,9 +160,9 @@ func TestWorkflowDefinitionCacheIsOnePerProcess(t *testing.T) {
 		callback := NewStepCallback(&mockCallbackStore{listStepsByWorkflowVerFn: list}, dispatch, slog.Default()).
 			WithDefinitionCache(cache)
 
-		_, err := api.listStepsByWorkflowVersion(t.Context(), "wf-1", 1)
+		_, err := api.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 1)
 		require.NoError(t, err)
-		_, err = dispatch.listStepsByWorkflowVersion(t.Context(), "wf-1", 1)
+		_, err = dispatch.listStepsByWorkflowVersion(t.Context(), testProjectID, "wf-1", 1)
 		require.NoError(t, err)
 		_, err = callback.loadStepDefinitions(t.Context(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-1", WorkflowID: "wf-1", WorkflowVersion: 1})
 		require.NoError(t, err)
@@ -207,7 +207,7 @@ func BenchmarkDefinitionCacheAcrossPaths(b *testing.B) {
 			for b.Loop() {
 				version++
 				for _, engine := range engines {
-					if _, err := engine.listStepsByWorkflowVersion(b.Context(), "wf-bench", version); err != nil {
+					if _, err := engine.listStepsByWorkflowVersion(b.Context(), testProjectID, "wf-bench", version); err != nil {
 						b.Fatal(err)
 					}
 				}

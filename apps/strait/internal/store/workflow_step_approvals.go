@@ -54,13 +54,36 @@ func (q *Queries) GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRu
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepApprovalByStepRunID")
 	defer span.End()
 
+	return q.getWorkflowStepApprovalByStepRunID(ctx, stepRunID, "")
+}
+
+// GetWorkflowStepApprovalByStepRunIDScoped is GetWorkflowStepApprovalByStepRunID for a step run of
+// the project. An approval of another project is not found.
+func (q *Queries) GetWorkflowStepApprovalByStepRunIDScoped(ctx context.Context, scope ProjectScope, stepRunID string) (*domain.WorkflowStepApproval, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepApprovalByStepRunIDScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow step approval: %w", err)
+	}
+	return q.getWorkflowStepApprovalByStepRunID(ctx, stepRunID, projectID)
+}
+
+// getWorkflowStepApprovalByStepRunID reads the approval of a step run. A projectID holds it to that
+// project.
+func (q *Queries) getWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID, projectID string) (*domain.WorkflowStepApproval, error) {
+	args := sqlArgs{stepRunID}
 	query := `
 		SELECT id, workflow_run_id, workflow_step_run_id, approvers, status,
 		       approved_by, requested_at, approved_at, expires_at, error
 		FROM workflow_step_approvals
 		WHERE workflow_step_run_id = $1`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
 
-	approval, err := scanWorkflowStepApproval(q.db.QueryRow(ctx, query, stepRunID))
+	approval, err := scanWorkflowStepApproval(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

@@ -277,6 +277,10 @@ func (m *snapshotMockCallbackStore) GetWorkflowSnapshot(ctx context.Context, pro
 	return nil, nil
 }
 
+func (m *snapshotMockCallbackStore) GetWorkflowSnapshotScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowSnapshot, error) {
+	return m.GetWorkflowSnapshot(ctx, scope.ProjectID(), id)
+}
+
 // Ensure snapshotMockCallbackStore satisfies CallbackStore.
 var _ CallbackStore = (*snapshotMockCallbackStore)(nil)
 

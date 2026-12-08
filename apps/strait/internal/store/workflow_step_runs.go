@@ -69,13 +69,34 @@ func (q *Queries) GetWorkflowStepRun(ctx context.Context, id string) (*domain.Wo
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepRun")
 	defer span.End()
 
+	return q.getWorkflowStepRun(ctx, id, "")
+}
+
+// GetWorkflowStepRunScoped is GetWorkflowStepRun for a step run of a workflow run of the project.
+func (q *Queries) GetWorkflowStepRunScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepRunScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow step run: %w", err)
+	}
+	return q.getWorkflowStepRun(ctx, id, projectID)
+}
+
+// getWorkflowStepRun reads one step run. A projectID holds it to that project.
+func (q *Queries) getWorkflowStepRun(ctx context.Context, id, projectID string) (*domain.WorkflowStepRun, error) {
+	args := sqlArgs{id}
 	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM workflow_step_runs
 		WHERE id = $1`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
 
-	sr, err := scanWorkflowStepRun(q.db.QueryRow(ctx, query, id))
+	sr, err := scanWorkflowStepRun(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrWorkflowStepRunNotFound
@@ -90,15 +111,37 @@ func (q *Queries) ListWorkflowStepRunsByIDs(ctx context.Context, ids []string) (
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowStepRunsByIDs")
 	defer span.End()
 
+	return q.listWorkflowStepRunsByIDs(ctx, ids, "")
+}
+
+// ListWorkflowStepRunsByIDsScoped is ListWorkflowStepRunsByIDs for step runs of workflow runs of the
+// project. A step run of another project is left out.
+func (q *Queries) ListWorkflowStepRunsByIDsScoped(ctx context.Context, scope ProjectScope, ids []string) ([]domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowStepRunsByIDsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow step runs by ids: %w", err)
+	}
+	return q.listWorkflowStepRunsByIDs(ctx, ids, projectID)
+}
+
+// listWorkflowStepRunsByIDs lists step runs by id. A projectID holds them to that project.
+func (q *Queries) listWorkflowStepRunsByIDs(ctx context.Context, ids []string, projectID string) ([]domain.WorkflowStepRun, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := q.db.Query(ctx, `
+	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM workflow_step_runs
-		WHERE id = ANY($1)
-	`, ids)
+		WHERE id = ANY($1)`
+	args := sqlArgs{ids}
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow step runs by ids: %w", err)
 	}
@@ -202,21 +245,45 @@ func (q *Queries) ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflo
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunnableStepRunsByWorkflowRun")
 	defer span.End()
 
+	return q.listRunnableStepRunsByWorkflowRun(ctx, workflowRunID, limit, "")
+}
+
+// ListRunnableStepRunsByWorkflowRunScoped is ListRunnableStepRunsByWorkflowRun for a workflow run of
+// the project.
+func (q *Queries) ListRunnableStepRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunnableStepRunsByWorkflowRunScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list runnable step runs by workflow run: %w", err)
+	}
+	return q.listRunnableStepRunsByWorkflowRun(ctx, workflowRunID, limit, projectID)
+}
+
+// listRunnableStepRunsByWorkflowRun lists the steps ready to start. A projectID holds the workflow run
+// to that project.
+func (q *Queries) listRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, projectID string) ([]domain.WorkflowStepRun, error) {
 	if limit <= 0 {
 		limit = 10000
 	}
 
+	args := sqlArgs{workflowRunID}
 	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM workflow_step_runs
 		WHERE workflow_run_id = $1
 		  AND status IN ('pending', 'waiting')
-		  AND deps_completed = deps_required
+		  AND deps_completed = deps_required`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	query += `
 		ORDER BY created_at ASC, step_ref ASC
-		LIMIT $2`
+		LIMIT ` + args.add(limit)
 
-	rows, err := q.db.Query(ctx, query, workflowRunID, limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list runnable step runs by workflow run: %w", err)
 	}
@@ -242,19 +309,43 @@ func (q *Queries) ListRunningStepRunsByWorkflowRun(ctx context.Context, workflow
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunningStepRunsByWorkflowRun")
 	defer span.End()
 
+	return q.listRunningStepRunsByWorkflowRun(ctx, workflowRunID, limit, "")
+}
+
+// ListRunningStepRunsByWorkflowRunScoped is ListRunningStepRunsByWorkflowRun for a workflow run of
+// the project.
+func (q *Queries) ListRunningStepRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunningStepRunsByWorkflowRunScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list running step runs by workflow run: %w", err)
+	}
+	return q.listRunningStepRunsByWorkflowRun(ctx, workflowRunID, limit, projectID)
+}
+
+// listRunningStepRunsByWorkflowRun lists the running steps. A projectID holds the workflow run to
+// that project.
+func (q *Queries) listRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, projectID string) ([]domain.WorkflowStepRun, error) {
 	if limit <= 0 {
 		limit = 10000
 	}
 
+	args := sqlArgs{workflowRunID}
 	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM workflow_step_runs
-		WHERE workflow_run_id = $1 AND status = 'running'
+		WHERE workflow_run_id = $1 AND status = 'running'`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	query += `
 		ORDER BY created_at ASC, step_ref ASC
-		LIMIT $2`
+		LIMIT ` + args.add(limit)
 
-	rows, err := q.db.Query(ctx, query, workflowRunID, limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list running step runs by workflow run: %w", err)
 	}
@@ -280,7 +371,31 @@ func (q *Queries) ListStepRunStatusesByWorkflowRun(ctx context.Context, workflow
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunStatusesByWorkflowRun")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, `SELECT step_ref, status FROM workflow_step_runs WHERE workflow_run_id = $1`, workflowRunID)
+	return q.listStepRunStatusesByWorkflowRun(ctx, workflowRunID, "")
+}
+
+// ListStepRunStatusesByWorkflowRunScoped is ListStepRunStatusesByWorkflowRun for a workflow run of
+// the project.
+func (q *Queries) ListStepRunStatusesByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string) (map[string]domain.StepRunStatus, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunStatusesByWorkflowRunScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list step run statuses by workflow run: %w", err)
+	}
+	return q.listStepRunStatusesByWorkflowRun(ctx, workflowRunID, projectID)
+}
+
+// listStepRunStatusesByWorkflowRun maps step ref to status. A projectID holds the workflow run to
+// that project.
+func (q *Queries) listStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID, projectID string) (map[string]domain.StepRunStatus, error) {
+	args := sqlArgs{workflowRunID}
+	query := `SELECT step_ref, status FROM workflow_step_runs WHERE workflow_run_id = $1`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list step run statuses by workflow run: %w", err)
 	}
@@ -503,12 +618,34 @@ func (q *Queries) GetStepOutputs(ctx context.Context, workflowRunID string, step
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepOutputs")
 	defer span.End()
 
+	return q.getStepOutputs(ctx, workflowRunID, stepRefs, "")
+}
+
+// GetStepOutputsScoped is GetStepOutputs for a workflow run of the project.
+func (q *Queries) GetStepOutputsScoped(ctx context.Context, scope ProjectScope, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepOutputsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get step outputs: %w", err)
+	}
+	return q.getStepOutputs(ctx, workflowRunID, stepRefs, projectID)
+}
+
+// getStepOutputs reads the outputs of the named steps. A projectID holds the workflow run to that
+// project.
+func (q *Queries) getStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string, projectID string) (map[string]json.RawMessage, error) {
+	args := sqlArgs{workflowRunID, stepRefs}
 	query := `
 		SELECT step_ref, output
 		FROM workflow_step_runs
 		WHERE workflow_run_id = $1 AND step_ref = ANY($2)`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
 
-	rows, err := q.db.Query(ctx, query, workflowRunID, stepRefs)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get step outputs: %w", err)
 	}
@@ -537,14 +674,36 @@ func (q *Queries) CountNonTerminalStepRuns(ctx context.Context, workflowRunID st
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountNonTerminalStepRuns")
 	defer span.End()
 
+	return q.countNonTerminalStepRuns(ctx, workflowRunID, "")
+}
+
+// CountNonTerminalStepRunsScoped is CountNonTerminalStepRuns for a workflow run of the project.
+func (q *Queries) CountNonTerminalStepRunsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountNonTerminalStepRunsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("count non-terminal step runs: %w", err)
+	}
+	return q.countNonTerminalStepRuns(ctx, workflowRunID, projectID)
+}
+
+// countNonTerminalStepRuns counts the steps still to end. A projectID holds the workflow run to that
+// project.
+func (q *Queries) countNonTerminalStepRuns(ctx context.Context, workflowRunID, projectID string) (int, error) {
+	args := sqlArgs{workflowRunID}
 	query := `
 		SELECT COUNT(*)
 		FROM workflow_step_runs
 		WHERE workflow_run_id = $1
 		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
 
 	var count int
-	if err := q.db.QueryRow(ctx, query, workflowRunID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count non-terminal step runs: %w", err)
 	}
 	return count, nil
@@ -554,7 +713,30 @@ func (q *Queries) ListFailedStepRunRefs(ctx context.Context, workflowRunID strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListFailedStepRunRefs")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, `SELECT step_ref FROM workflow_step_runs WHERE workflow_run_id = $1 AND status = 'failed'`, workflowRunID)
+	return q.listFailedStepRunRefs(ctx, workflowRunID, "")
+}
+
+// ListFailedStepRunRefsScoped is ListFailedStepRunRefs for a workflow run of the project.
+func (q *Queries) ListFailedStepRunRefsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListFailedStepRunRefsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list failed step refs: %w", err)
+	}
+	return q.listFailedStepRunRefs(ctx, workflowRunID, projectID)
+}
+
+// listFailedStepRunRefs lists the refs of the failed steps. A projectID holds the workflow run to that
+// project.
+func (q *Queries) listFailedStepRunRefs(ctx context.Context, workflowRunID, projectID string) ([]string, error) {
+	args := sqlArgs{workflowRunID}
+	query := `SELECT step_ref FROM workflow_step_runs WHERE workflow_run_id = $1 AND status = 'failed'`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list failed step refs: %w", err)
 	}
@@ -583,15 +765,39 @@ func (q *Queries) GetWorkflowStepCompletionSummary(ctx context.Context, workflow
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepCompletionSummary")
 	defer span.End()
 
-	var summary WorkflowStepCompletionSummary
-	var failedRefs []string
-	err := q.db.QueryRow(ctx, `
+	return q.getWorkflowStepCompletionSummary(ctx, workflowRunID, "")
+}
+
+// GetWorkflowStepCompletionSummaryScoped is GetWorkflowStepCompletionSummary for a workflow run of the
+// project.
+func (q *Queries) GetWorkflowStepCompletionSummaryScoped(ctx context.Context, scope ProjectScope, workflowRunID string) (WorkflowStepCompletionSummary, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepCompletionSummaryScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return WorkflowStepCompletionSummary{}, fmt.Errorf("get workflow step completion summary: %w", err)
+	}
+	return q.getWorkflowStepCompletionSummary(ctx, workflowRunID, projectID)
+}
+
+// getWorkflowStepCompletionSummary counts the open steps and names the failed ones. A projectID holds
+// the workflow run to that project.
+func (q *Queries) getWorkflowStepCompletionSummary(ctx context.Context, workflowRunID, projectID string) (WorkflowStepCompletionSummary, error) {
+	args := sqlArgs{workflowRunID}
+	query := `
 		SELECT
 			COUNT(*) FILTER (WHERE status NOT IN ('completed', 'failed', 'skipped', 'canceled'))::int,
 			COALESCE(array_agg(step_ref ORDER BY step_ref) FILTER (WHERE status = 'failed'), ARRAY[]::text[])
 		FROM workflow_step_runs
-		WHERE workflow_run_id = $1
-	`, workflowRunID).Scan(&summary.NonTerminalCount, &failedRefs)
+		WHERE workflow_run_id = $1`
+	if projectID != "" {
+		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+
+	var summary WorkflowStepCompletionSummary
+	var failedRefs []string
+	err := q.db.QueryRow(ctx, query, args...).Scan(&summary.NonTerminalCount, &failedRefs)
 	if err != nil {
 		return summary, fmt.Errorf("get workflow step completion summary: %w", err)
 	}
@@ -721,6 +927,25 @@ func (q *Queries) GetCostGateDefaultAction(ctx context.Context, stepRunID string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostGateDefaultAction")
 	defer span.End()
 
+	return q.getCostGateDefaultAction(ctx, stepRunID, "")
+}
+
+// GetCostGateDefaultActionScoped is GetCostGateDefaultAction for a step run of the project.
+func (q *Queries) GetCostGateDefaultActionScoped(ctx context.Context, scope ProjectScope, stepRunID string) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostGateDefaultActionScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return "", fmt.Errorf("get cost gate default action: %w", err)
+	}
+	return q.getCostGateDefaultAction(ctx, stepRunID, projectID)
+}
+
+// getCostGateDefaultAction reads the default action of the step definition. A projectID holds the step
+// run to that project.
+func (q *Queries) getCostGateDefaultAction(ctx context.Context, stepRunID, projectID string) (string, error) {
+	args := sqlArgs{stepRunID}
 	query := `
 		SELECT COALESCE(wvs.cost_gate_default_action, '')
 		FROM workflow_step_runs wsr
@@ -729,9 +954,13 @@ func (q *Queries) GetCostGateDefaultAction(ctx context.Context, stepRunID string
 		  ON wvs.workflow_version_id = wr.workflow_id || ':v' || wr.workflow_version
 		 AND wvs.step_ref = wsr.step_ref
 		WHERE wsr.id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND wr.project_id = " + project + " AND " + liveProject(project)
+	}
 
 	var action string
-	if err := q.db.QueryRow(ctx, query, stepRunID).Scan(&action); err != nil {
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&action); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
 		}

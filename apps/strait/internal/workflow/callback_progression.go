@@ -56,7 +56,11 @@ func (s *StepCallback) recordStepWaitDuration(ctx context.Context, wfRun *domain
 }
 
 func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunID string, wc *wfCtx) error {
-	nonTerminalCount, failedStepRefs, err := s.workflowCompletionCounts(ctx, workflowRunID)
+	scope, err := wc.scope()
+	if err != nil {
+		return err
+	}
+	nonTerminalCount, failedStepRefs, err := s.workflowCompletionCounts(ctx, scope, workflowRunID)
 	if err != nil {
 		return err
 	}
@@ -65,7 +69,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	}
 
 	// Re-fetch the workflow run for fresh terminal status check (concurrent completions can race).
-	wfRun, err := s.store.GetWorkflowRun(ctx, workflowRunID)
+	wfRun, err := s.store.GetWorkflowRunScoped(ctx, scope, workflowRunID)
 	if err != nil {
 		return fmt.Errorf("get workflow run: %w", err)
 	}
@@ -84,7 +88,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		wfRun.Status = domain.WfStatusFailed
 		wfRun.FinishedAt = &now
 		if wfRun.ParentWorkflowRunID != "" {
-			stepRuns, listErr := s.store.ListStepRunsByWorkflowRun(ctx, workflowRunID, 10000, nil)
+			stepRuns, listErr := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, 10000, nil)
 			if listErr != nil {
 				return fmt.Errorf("list step runs: %w", listErr)
 			}
@@ -100,7 +104,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	wfRun.Status = domain.WfStatusCompleted
 	wfRun.FinishedAt = &now
 	if wfRun.ParentWorkflowRunID != "" {
-		stepRuns, listErr := s.store.ListStepRunsByWorkflowRun(ctx, workflowRunID, 10000, nil)
+		stepRuns, listErr := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, 10000, nil)
 		if listErr != nil {
 			return fmt.Errorf("list step runs: %w", listErr)
 		}
@@ -109,24 +113,24 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	return nil
 }
 
-func (s *StepCallback) workflowCompletionCounts(ctx context.Context, workflowRunID string) (int, []string, error) {
+func (s *StepCallback) workflowCompletionCounts(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, []string, error) {
 	if summaryStore, ok := s.store.(interface {
-		GetWorkflowStepCompletionSummary(context.Context, string) (storepkg.WorkflowStepCompletionSummary, error)
+		GetWorkflowStepCompletionSummaryScoped(context.Context, storepkg.ProjectScope, string) (storepkg.WorkflowStepCompletionSummary, error)
 	}); ok {
-		summary, err := summaryStore.GetWorkflowStepCompletionSummary(ctx, workflowRunID)
+		summary, err := summaryStore.GetWorkflowStepCompletionSummaryScoped(ctx, scope, workflowRunID)
 		if err != nil {
 			return 0, nil, fmt.Errorf("get workflow step completion summary: %w", err)
 		}
 		return summary.NonTerminalCount, summary.FailedStepRefs, nil
 	}
-	nonTerminalCount, err := s.store.CountNonTerminalStepRuns(ctx, workflowRunID)
+	nonTerminalCount, err := s.store.CountNonTerminalStepRunsScoped(ctx, scope, workflowRunID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("count non-terminal step runs: %w", err)
 	}
 	if nonTerminalCount > 0 {
 		return nonTerminalCount, nil, nil
 	}
-	failedStepRefs, err := s.store.ListFailedStepRunRefs(ctx, workflowRunID)
+	failedStepRefs, err := s.store.ListFailedStepRunRefsScoped(ctx, scope, workflowRunID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("list failed step refs: %w", err)
 	}
@@ -193,7 +197,11 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.W
 
 	var parentStepRun *domain.WorkflowStepRun
 	if childRun.ParentStepRunID != "" {
-		parentStepRun, err = s.store.GetWorkflowStepRun(ctx, childRun.ParentStepRunID)
+		parentScope, scopeErr := projectScopeOf(parentRun.ProjectID)
+		if scopeErr != nil {
+			return scopeErr
+		}
+		parentStepRun, err = s.store.GetWorkflowStepRunScoped(ctx, parentScope, childRun.ParentStepRunID)
 		if err != nil {
 			return fmt.Errorf("get parent step run by id for sub-workflow: %w", err)
 		}
@@ -220,7 +228,11 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.W
 			return nil
 		}
 
-		parentStepRun, err = s.store.GetStepRunByWorkflowRunAndRef(ctx, parentRun.ID, matchingStepRef)
+		parentScope, scopeErr := projectScopeOf(parentRun.ProjectID)
+		if scopeErr != nil {
+			return scopeErr
+		}
+		parentStepRun, err = s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, parentScope, parentRun.ID, matchingStepRef)
 		if err != nil {
 			return fmt.Errorf("get parent step run for sub-workflow fallback: %w", err)
 		}
@@ -332,7 +344,15 @@ func (s *StepCallback) inRunTransition(ctx context.Context, workflowRunID string
 }
 
 func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
+	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
+	if wcErr != nil {
+		return fmt.Errorf("load workflow context: %w", wcErr)
+	}
+	scope, err := wc.scope()
+	if err != nil {
+		return err
+	}
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, workflowRunID, stepRef)
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
 	}
@@ -343,7 +363,7 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 		return fmt.Errorf("step %s is already in terminal state", stepRef)
 	}
 
-	approval, err := s.store.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
+	approval, err := s.store.GetWorkflowStepApprovalByStepRunIDScoped(ctx, scope, stepRun.ID)
 	if err != nil {
 		return fmt.Errorf("get workflow step approval: %w", err)
 	}
@@ -376,7 +396,7 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 	})
 
 	// Sync parallel event trigger (if exists) — non-fatal.
-	trigger, getErr := s.store.GetEventTriggerByStepRunID(ctx, stepRun.ID)
+	trigger, getErr := s.store.GetEventTriggerByStepRunIDScoped(ctx, scope, stepRun.ID)
 	triggerWaiting := getErr == nil && trigger != nil && trigger.Status == domain.EventTriggerStatusWaiting
 	if triggerWaiting {
 		if syncErr := s.store.UpdateEventTriggerStatus(ctx, trigger.ID, domain.EventTriggerStatusReceived, nil, &now, ""); syncErr != nil {
@@ -385,10 +405,6 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 	}
 
 	stepRun.Status = domain.StepCompleted
-	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
-	if wcErr != nil {
-		return fmt.Errorf("load workflow context: %w", wcErr)
-	}
 	s.recordStepDuration(ctx, wc, *stepRun, now)
 
 	s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, approver, "workflow.step.approved", "approved", "")
@@ -433,7 +449,15 @@ func (s *StepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, rea
 }
 
 func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error {
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
+	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
+	if wcErr != nil {
+		return fmt.Errorf("load workflow context: %w", wcErr)
+	}
+	scope, err := wc.scope()
+	if err != nil {
+		return err
+	}
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, workflowRunID, stepRef)
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
 	}
@@ -444,16 +468,11 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 		return fmt.Errorf("cannot skip step in %s status", stepRun.Status)
 	}
 
-	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
-	if wcErr != nil {
-		return fmt.Errorf("load workflow context: %w", wcErr)
-	}
-
 	now := time.Now()
 
 	// Reject any pending approval before marking the step as skipped: if the
 	// rejection fails the step stays as it was and the caller can retry.
-	approval, aprErr := s.store.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
+	approval, aprErr := s.store.GetWorkflowStepApprovalByStepRunIDScoped(ctx, scope, stepRun.ID)
 	if aprErr != nil {
 		return fmt.Errorf("get workflow step approval: %w", aprErr)
 	}
@@ -505,7 +524,15 @@ func (s *StepCallback) ForceCompleteStep(ctx context.Context, workflowRunID, ste
 }
 
 func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error {
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
+	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
+	if wcErr != nil {
+		return fmt.Errorf("load workflow context: %w", wcErr)
+	}
+	scope, err := wc.scope()
+	if err != nil {
+		return err
+	}
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, workflowRunID, stepRef)
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
 	}
@@ -521,11 +548,7 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 	if len(result) > 0 {
 		fields["output"] = result
 	}
-	wfRun, err := s.store.GetWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		return fmt.Errorf("get workflow run: %w", err)
-	}
-	if err := s.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepCompleted, fields); err != nil {
+	if err := s.setStepRunStatus(ctx, wc.run.ProjectID, stepRun.ID, domain.StepCompleted, fields); err != nil {
 		return fmt.Errorf("force-complete step: %w", err)
 	}
 	previous := stepRun.Status
@@ -534,10 +557,6 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 	})
 	stepRun.Status = domain.StepCompleted
 	stepRun.Output = result
-	wc, wcErr := s.loadWfCtx(ctx, workflowRunID)
-	if wcErr != nil {
-		return fmt.Errorf("load workflow context: %w", wcErr)
-	}
 	s.recordStepDuration(ctx, wc, *stepRun, now)
 
 	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
@@ -615,7 +634,11 @@ func (s *StepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID s
 		if workflowProgressionShouldStop(wc.run.Status) {
 			return nil
 		}
-		uncounted, err := s.store.ListUncountedStepRuns(ctx, workflowRunID)
+		scope, err := wc.scope()
+		if err != nil {
+			return err
+		}
+		uncounted, err := s.store.ListUncountedStepRunsScoped(ctx, scope, workflowRunID)
 		if err != nil {
 			return fmt.Errorf("list uncounted step runs: %w", err)
 		}
@@ -670,6 +693,7 @@ func hasResourceClassCapacity(running map[string]int, class string) bool {
 // prefetchStepOutputs batches all dependency output fetches into one query.
 func (s *StepCallback) prefetchStepOutputs(
 	ctx context.Context,
+	scope storepkg.ProjectScope,
 	workflowRunID string,
 	runnableStepRuns []domain.WorkflowStepRun,
 	stepByRef map[string]domain.WorkflowStep,
@@ -692,7 +716,7 @@ func (s *StepCallback) prefetchStepOutputs(
 	for dep := range allDeps {
 		depRefs = append(depRefs, dep)
 	}
-	outputs, err := s.store.GetStepOutputs(ctx, workflowRunID, depRefs)
+	outputs, err := s.store.GetStepOutputsScoped(ctx, scope, workflowRunID, depRefs)
 	if err != nil {
 		return nil, fmt.Errorf("prefetch step outputs: %w", err)
 	}

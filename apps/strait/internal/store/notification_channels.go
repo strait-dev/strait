@@ -168,6 +168,18 @@ func (q *Queries) ListNotificationChannelsScoped(ctx context.Context, scope Proj
 	return channels, nil
 }
 
+// ListEnabledNotificationChannelsScoped is ListEnabledNotificationChannels for the project of the scope.
+func (q *Queries) ListEnabledNotificationChannelsScoped(ctx context.Context, scope ProjectScope) ([]domain.NotificationChannel, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEnabledNotificationChannelsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list enabled notification channels: %w", err)
+	}
+	return q.ListEnabledNotificationChannels(ctx, projectID)
+}
+
 func (q *Queries) ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEnabledNotificationChannels")
 	defer span.End()

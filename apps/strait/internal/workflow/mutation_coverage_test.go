@@ -28,14 +28,14 @@ type fallbackCompletionCountStore struct {
 	listFailedRefsCalls int
 }
 
-func (s *fallbackCompletionCountStore) CountNonTerminalStepRuns(context.Context, string) (int, error) {
+func (s *fallbackCompletionCountStore) CountNonTerminalStepRunsScoped(context.Context, storepkg.ProjectScope, string) (int, error) {
 	if s.countErr != nil {
 		return 0, s.countErr
 	}
 	return s.count, nil
 }
 
-func (s *fallbackCompletionCountStore) ListFailedStepRunRefs(context.Context, string) ([]string, error) {
+func (s *fallbackCompletionCountStore) ListFailedStepRunRefsScoped(context.Context, storepkg.ProjectScope, string) ([]string, error) {
 	s.listFailedRefsCalls++
 	if s.failedRefsErr != nil {
 		return nil, s.failedRefsErr
@@ -388,6 +388,7 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 			cb := NewStepCallback(store, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, nil), nil)
 
 			err := cb.checkWorkflowCompletion(context.Background(), "wr-1", &wfCtx{
+				run:   &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1"},
 				steps: []domain.WorkflowStep{{StepRef: "a"}},
 			})
 			require.Error(t, err)
@@ -405,7 +406,7 @@ func TestMutationCoverage_WorkflowCompletionCountsFallbackErrors(t *testing.T) {
 		countErr := errors.New("count failed")
 		cb := &StepCallback{store: &fallbackCompletionCountStore{countErr: countErr}}
 
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), "wr-1")
+		count, refs, err := cb.workflowCompletionCounts(context.Background(), testScope(), "wr-1")
 		require.Error(t, err)
 		assert.Zero(t, count)
 		assert.Nil(t, refs)
@@ -417,7 +418,7 @@ func TestMutationCoverage_WorkflowCompletionCountsFallbackErrors(t *testing.T) {
 		store := &fallbackCompletionCountStore{count: 1}
 		cb := &StepCallback{store: store}
 
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), "wr-1")
+		count, refs, err := cb.workflowCompletionCounts(context.Background(), testScope(), "wr-1")
 		require.NoError(t, err)
 		assert.Equal(t, 1, count)
 		assert.Nil(t, refs)
@@ -429,7 +430,7 @@ func TestMutationCoverage_WorkflowCompletionCountsFallbackErrors(t *testing.T) {
 		failedRefsErr := errors.New("failed refs failed")
 		cb := &StepCallback{store: &fallbackCompletionCountStore{failedRefsErr: failedRefsErr}}
 
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), "wr-1")
+		count, refs, err := cb.workflowCompletionCounts(context.Background(), testScope(), "wr-1")
 		require.Error(t, err)
 		assert.Zero(t, count)
 		assert.Nil(t, refs)

@@ -212,11 +212,38 @@ func (q *Queries) ListDependentsByDependencyJob(ctx context.Context, dependsOnJo
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDependentsByDependencyJob")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, `
+	return q.listDependentsByDependencyJob(ctx, dependsOnJobID, "")
+}
+
+// ListDependentsByDependencyJobScoped is ListDependentsByDependencyJob for dependents that are jobs of
+// the project.
+func (q *Queries) ListDependentsByDependencyJobScoped(ctx context.Context, scope ProjectScope, dependsOnJobID string) ([]domain.JobDependency, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDependentsByDependencyJobScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list dependents by dependency job: %w", err)
+	}
+	return q.listDependentsByDependencyJob(ctx, dependsOnJobID, projectID)
+}
+
+// listDependentsByDependencyJob lists the jobs that wait on a job. A projectID holds the dependents
+// to that project.
+func (q *Queries) listDependentsByDependencyJob(ctx context.Context, dependsOnJobID, projectID string) ([]domain.JobDependency, error) {
+	args := sqlArgs{dependsOnJobID}
+	query := `
 		SELECT id, job_id, depends_on_job_id, condition, created_at, cache_version
 		FROM job_dependencies
-		WHERE depends_on_job_id = $1
-		ORDER BY created_at DESC`, dependsOnJobID)
+		WHERE depends_on_job_id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += ` AND EXISTS (SELECT 1 FROM jobs dependent WHERE dependent.id = job_dependencies.job_id AND dependent.project_id = ` +
+			project + ` AND ` + liveProject(project) + `)`
+	}
+	query += `
+		ORDER BY created_at DESC`
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list dependents by dependency job: %w", err)
 	}
@@ -244,6 +271,24 @@ func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWaitingRunsByJobIDs")
 	defer span.End()
 
+	return q.listWaitingRunsByJobIDs(ctx, jobIDs, limit, "")
+}
+
+// ListWaitingRunsByJobIDsScoped is ListWaitingRunsByJobIDs for runs of the project.
+func (q *Queries) ListWaitingRunsByJobIDsScoped(ctx context.Context, scope ProjectScope, jobIDs []string, limit int) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWaitingRunsByJobIDsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list waiting runs by job ids: %w", err)
+	}
+	return q.listWaitingRunsByJobIDs(ctx, jobIDs, limit, projectID)
+}
+
+// listWaitingRunsByJobIDs lists the runs held on their dependencies. A projectID holds them to that
+// project.
+func (q *Queries) listWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int, projectID string) ([]domain.JobRun, error) {
 	if len(jobIDs) == 0 {
 		return nil, nil
 	}
@@ -251,12 +296,19 @@ func (q *Queries) ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 		limit = 1000
 	}
 
-	rows, err := q.db.Query(ctx, `SELECT `+runSelectColumns()+`
+	args := sqlArgs{jobIDs}
+	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL
-		  AND r.definition_id = ANY($1)
+		  AND r.definition_id = ANY($1)`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND r.project_id = " + project + " AND " + liveProject(project)
+	}
+	query += `
 		ORDER BY r.created_at
-		LIMIT $2`, jobIDs, limit)
+		LIMIT ` + args.add(limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list waiting runs by job ids: %w", err)
 	}
