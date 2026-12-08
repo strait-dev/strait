@@ -85,6 +85,41 @@ Gotchas:
 - Persisted containers are named `strait-test-*`. After a crashed run,
   `docker ps -aq --filter 'name=strait-test-' | xargs -r docker rm -f` clears them.
 
+### Hunting flakes
+
+A test that fails one run in twenty costs more than one that always fails, because nobody can
+tell whether a red run is theirs. `scripts/flake-hunt.sh` reruns packages and counts how often each
+test failed:
+
+```bash
+cd apps/strait
+scripts/flake-hunt.sh -n 5 -p 4 ./internal/store/ ./internal/api/grpc/   # five fresh runs, four packages at once
+scripts/flake-hunt.sh -n 1 -c 5 -p 2 ./...                              # five passes inside one process
+scripts/flake-hunt.sh -t crash -n 3 -r 'TestKillMid' ./internal/crash/  # crash tests
+```
+
+`-n` is the number of runs, and each is a new `go test` process with its own containers, so it
+finds failures of the container lifecycle. `-c` is `go test -count`: it reruns the tests in one
+process, so it finds tests that leave state behind for the next pass. `-p` is `go test -p`. The
+output is one line per failing test with the number of runs it failed in; the log of every
+failing run is kept under `.cache/flake-hunt/`. The exit status is 1 when any run failed.
+
+What a flake has turned out to be here, in order of how often:
+
+- A test that leaves work running. The next test cleans the database while the writer is still
+  at it. `TestDB.CleanTables` waits for the other sessions of the database to finish, and runs
+  a truncate that still loses a deadlock again. Stop what a test starts before it returns.
+- A name two tests share: a project, a job slug, a Redis key. Give each test its own.
+- A cleanup that names a large value. A finished test stays reachable from its parent, and the
+  cleanup it ran stays in the slice that held it, so `t.Cleanup(srv.Close)` kept every closed
+  `api.Server` alive for the whole package. Use `closeAfterTest` in `internal/api`, or close over
+  nothing that is large.
+- A container that is not ready when the first connection arrives. Wait for a ping on the
+  connection string a test will use, not only for the port (`testutil.WaitForPostgres`).
+
+Never wrap an assertion in a retry. A retry belongs around starting a container or cleaning a
+database, which assert nothing and are safe to run twice.
+
 ## Scenario IDs in test names
 
 Each behavior Strait must handle has a scenario ID: a module prefix and a number, such as
