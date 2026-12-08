@@ -235,20 +235,29 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 		held = append(held, count)
 	}
 
-	// webhook_claim_candidates picks the rows; this locks them, checks again that
-	// they are due and takes the lease. The empty concatenation keeps the planner
-	// on the primary key: while the statistics lag behind a burst, it would read
-	// every due row through a partial index to find these few.
+	// webhook_claim_candidates picks the rows without a lock; this locks them in
+	// key order, so two claims and a late outcome never wait on each other in a
+	// cycle, and checks again that each is still due, so a row another node
+	// leased in between is left out. The locks are held until the update, so it
+	// needs no check of its own: a check there moves the planner off the primary
+	// key. The empty
+	// concatenation keeps the planner on the primary key: while the statistics
+	// lag behind a burst, it would read every due row through a partial index to
+	// find these few. The model is specs/rowclaim.
 	query := `
 		WITH claimable AS (
 			SELECT locked.id, candidates.host, candidates.walked
-			FROM webhook_claim_candidates($1, $2, $3, $4::text[], $5::int[], $6) AS candidates
+			FROM (
+				SELECT c.id, c.host, c.walked
+				FROM webhook_claim_candidates($1, $2, $3, $4::text[], $5::int[], $6) AS c
+				ORDER BY c.id
+			) AS candidates
 			CROSS JOIN LATERAL (
 				SELECT wd.id FROM webhook_deliveries wd
 				WHERE wd.id = candidates.id
 				  AND wd.status || '' = 'pending' AND wd.next_retry_at <= NOW()
 				  AND (wd.claim_token IS NULL OR wd.lease_expires_at IS NULL OR wd.lease_expires_at <= NOW())
-				FOR UPDATE OF wd SKIP LOCKED
+				FOR UPDATE OF wd
 			) locked
 		),
 		claimed AS (
@@ -319,15 +328,31 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 		statusCodes[i], nextRetries[i], deliveredAt[i] = d.LastStatusCode, d.NextRetryAt, d.DeliveredAt
 	}
 
+	// The rows are locked in key order, as the claim locks them. A claim that
+	// read a row just before its lease was written holds that row's lock until
+	// its statement ends, so an outcome that took its rows in another order could
+	// wait on a claim that waits on it.
 	rows, err := q.db.Query(ctx, `
+		WITH locked AS MATERIALIZED (
+			SELECT o.id, o.retry_policy, o.status, o.attempts, o.status_code, o.last_error, o.next_retry_at, o.delivered_at
+			FROM (
+				SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::text[],
+				                     $8::timestamptz[], $9::timestamptz[])
+				     AS u(id, claim_token, retry_policy, status, attempts, status_code, last_error, next_retry_at, delivered_at)
+				ORDER BY u.id
+			) o
+			CROSS JOIN LATERAL (
+				SELECT wd.id FROM webhook_deliveries wd
+				WHERE wd.id = o.id AND wd.claim_token = o.claim_token
+				FOR UPDATE OF wd
+			) l
+		)
 		UPDATE webhook_deliveries wd
-		SET webhook_retry_policy = o.retry_policy, status = o.status, attempts = o.attempts,
-		    last_status_code = o.status_code, last_error = o.last_error, next_retry_at = o.next_retry_at,
-		    delivered_at = o.delivered_at, claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
-		FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::text[],
-		            $8::timestamptz[], $9::timestamptz[])
-		     AS o(id, claim_token, retry_policy, status, attempts, status_code, last_error, next_retry_at, delivered_at)
-		WHERE wd.id = o.id AND wd.claim_token = o.claim_token
+		SET webhook_retry_policy = locked.retry_policy, status = locked.status, attempts = locked.attempts,
+		    last_status_code = locked.status_code, last_error = locked.last_error, next_retry_at = locked.next_retry_at,
+		    delivered_at = locked.delivered_at, claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
+		FROM locked
+		WHERE wd.id = locked.id
 		RETURNING wd.id`,
 		ids, tokens, policies, statuses, attempts, statusCodes, lastErrors, nextRetries, deliveredAt)
 	if err != nil {

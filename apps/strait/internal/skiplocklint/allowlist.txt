@@ -8,5 +8,4 @@
 internal/store/workers.go 1 P4 worker task claim
 internal/store/workflow_progression_events.go 3 P5 pipeline progression claim
 internal/store/notification_channels.go 1 P6 notification delivery claim
-internal/store/webhook_deliveries.go 1 P6 webhook delivery claim
 internal/store/audit_deadletter.go 1 G audit dead letter drain

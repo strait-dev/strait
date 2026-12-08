@@ -312,7 +312,7 @@ func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 		now := time.Now().UTC()
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FOR UPDATE OF wd SKIP LOCKED")
+				require.Contains(t, sql, "FOR UPDATE OF wd")
 				require.Equal(t, 7, args[0])
 				require.Equal(t, 7, args[1], "no more can be reserved than the claim takes")
 				require.Equal(t, 7, args[2], "no host limit means the claim limit")
