@@ -66,7 +66,7 @@ func newWorkflowIsolationStore() *APIStoreMock {
 		CompleteCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string) error {
 			return nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
 	}

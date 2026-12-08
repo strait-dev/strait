@@ -112,9 +112,9 @@ func TestHandleBulkCancelAll_Success(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		BulkCancelByFilterFunc: func(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
-			if projectID != "proj-1" {
-				return nil, fmt.Errorf("unexpected project_id: %s", projectID)
+		BulkCancelByFilterScopedFunc: func(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+			if scope.ProjectID() != "proj-1" {
+				return nil, fmt.Errorf("unexpected project_id: %s", scope.ProjectID())
 			}
 			return []string{"run-1", "run-2"}, nil
 		},
@@ -163,13 +163,13 @@ func TestHandleBulkCancelWorkflowRuns_Success(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		BulkCancelWorkflowRunsFunc: func(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error) {
+		BulkCancelWorkflowRunsScopedFunc: func(ctx context.Context, _ store.ProjectScope, ids []string, now time.Time) ([]string, error) {
 			return ids, nil // all canceled
 		},
-		CancelNonTerminalStepRunsFunc: func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+		CancelNonTerminalStepRunsScopedFunc: func(ctx context.Context, _ store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
 			return 1, nil
 		},
-		CancelJobRunsByWorkflowRunFunc: func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+		CancelJobRunsByWorkflowRunScopedFunc: func(ctx context.Context, _ store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
 			return 1, nil
 		},
 	}, &mockQueue{}, nil)

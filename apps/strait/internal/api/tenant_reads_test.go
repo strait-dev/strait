@@ -123,3 +123,11 @@ func TestDB002_HandlersDoNotReadByIDAroundTheScope(t *testing.T) {
 		assert.Empty(t, unscoped.FindAllString(string(source), -1), "%s reads by id around the caller's scope", file)
 	}
 }
+
+// testProjectScope is the scope of one project for a test that calls a store-scoped helper directly.
+func testProjectScope(t *testing.T, projectID string) store.ProjectScope {
+	t.Helper()
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	return scope
+}

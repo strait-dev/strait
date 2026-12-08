@@ -53,9 +53,9 @@ func TestHandleBulkCancelAllMapsRequestToStoreFilter(t *testing.T) {
 		Status:      req.Status,
 	}
 	ms := &APIStoreMock{
-		BulkCancelByFilterFunc: func(_ context.Context, projectID string, got store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(_ context.Context, scope store.TenantScope, got store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
 			require.Equal(t, "project-1",
-				projectID,
+				scope.ProjectID(),
 			)
 			require.True(
 				t, reflect.
@@ -89,7 +89,7 @@ func TestHandleBulkCancelAllSkipsStoreWhenFilterMissing(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		BulkCancelByFilterFunc: func(context.Context, string, store.BulkCancelFilter, time.Time, string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(context.Context, store.TenantScope, store.BulkCancelFilter, time.Time, string) ([]string, error) {
 			require.Fail(t,
 
 				"BulkCancelByFilter must not be called without a filter")

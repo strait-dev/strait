@@ -62,7 +62,7 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 
 			return stepRuns, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
 			require.False(t, id != wfRun.ID ||
 				from !=
 					domain.WfStatusFailed ||

@@ -304,7 +304,7 @@ func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
 			updates[id] = to
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			bulkCancelParentIDs = append(bulkCancelParentIDs, parentIDs...)
 			// Simulate canceling 1 non-terminal child (child-running), skipping the terminal one (child-done).
 			if len(parentIDs) > 0 && parentIDs[0] == "run-parent" {
@@ -353,7 +353,7 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			bulkCancelCalls++
 			// First call: cancel children of run-parent (3 children)
 			if bulkCancelCalls == 1 {

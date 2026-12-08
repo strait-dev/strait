@@ -114,11 +114,11 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 	ms.GetStepRunByWorkflowRunAndRefFunc = func(_ context.Context, runID, ref string) (*domain.WorkflowStepRun, error) {
 		return &domain.WorkflowStepRun{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: ref, Status: domain.StepCompleted}, nil
 	}
-	ms.CancelNonTerminalStepRunsFunc = func(_ context.Context, id string, _ time.Time, _ string) (int64, error) {
+	ms.CancelNonTerminalStepRunsScopedFunc = func(_ context.Context, _ store.ProjectScope, id string, _ time.Time, _ string) (int64, error) {
 		f.record("cancel steps " + id)
 		return 1, nil
 	}
-	ms.BulkCancelWorkflowRunsFunc = func(_ context.Context, _ string, ids []string, _ time.Time) ([]string, error) {
+	ms.BulkCancelWorkflowRunsScopedFunc = func(_ context.Context, _ store.ProjectScope, ids []string, _ time.Time) ([]string, error) {
 		for _, id := range ids {
 			f.record("cancel " + id)
 		}

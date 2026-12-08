@@ -949,7 +949,7 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 		trigger := &mockWorkflowTrigger{
 			triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
 				triggerCalled = true
-				return &domain.WorkflowRun{ID: "wr-1"}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1"}, nil
 			},
 		}
 		ms := &APIStoreMock{
@@ -972,7 +972,7 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 		trigger := &mockWorkflowTrigger{
 			triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
 				triggerCalled = true
-				return &domain.WorkflowRun{ID: "wr-1"}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1"}, nil
 			},
 		}
 		ms := &APIStoreMock{
@@ -1110,7 +1110,7 @@ func TestHandleGetWorkflowRun(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
 		}
 
@@ -1147,11 +1147,11 @@ func TestHandlePauseWorkflowRun(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getCalls++
 				if getCalls == 1 {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 				}
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
 				require.False(t, from != domain.
 					WfStatusRunning ||
 					to != domain.
@@ -1188,9 +1188,9 @@ func TestHandleResumeWorkflowRun(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getCalls++
 				if getCalls == 1 {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 				}
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 		}
 
@@ -1373,7 +1373,7 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 				}
 				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCanceled}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
 				require.False(t, from != domain.
 					WfStatusRunning ||
 					to != domain.
@@ -1382,13 +1382,13 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 
 				return nil
 			},
-			CancelNonTerminalStepRunsFunc: func(_ context.Context, workflowRunID string, _ time.Time, _ string) (int64, error) {
+			CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, workflowRunID string, _ time.Time, _ string) (int64, error) {
 				require.Equal(t, "wr-1", workflowRunID)
 
 				stepsCanceled = true
 				return 1, nil
 			},
-			CancelJobRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, _ time.Time, _ string) (int64, error) {
+			CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, workflowRunID string, _ time.Time, _ string) (int64, error) {
 				require.Equal(t, "wr-1", workflowRunID)
 
 				jobsCanceled = true
@@ -1427,7 +1427,7 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", Status: domain.WfStatusCompleted}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", Status: domain.WfStatusCompleted}, nil
 			},
 		}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -1464,9 +1464,9 @@ func TestHandleApproveWorkflowStep(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getWorkflowRunCalls++
 				if getWorkflowRunCalls == 1 {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 				}
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
 				require.False(t, workflowRunID !=
@@ -1564,9 +1564,9 @@ func TestHandleSkipWorkflowStep(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getWorkflowRunCalls++
 				if getWorkflowRunCalls == 1 {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 				}
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
 				require.False(t, workflowRunID !=
@@ -1609,7 +1609,7 @@ func TestHandleSkipWorkflowStep(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 		}
 
@@ -1684,9 +1684,9 @@ func TestHandleForceCompleteWorkflowStep(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getWorkflowRunCalls++
 				if getWorkflowRunCalls == 1 {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 				}
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
 				require.False(t, workflowRunID !=
@@ -1729,7 +1729,7 @@ func TestHandleForceCompleteWorkflowStep(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 		}
 
@@ -1787,7 +1787,7 @@ func TestHandleGetWorkflowRunGraph(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", WorkflowVersion: 2}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", WorkflowVersion: 2}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
 			require.False(t, workflowID !=
@@ -1817,7 +1817,7 @@ func TestHandleGetWorkflowRunGraph_CriticalPathEstimate(t *testing.T) {
 	finishedAt := startedAt.Add(1 * time.Second)
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
@@ -1902,12 +1902,12 @@ func TestHandleRetryWorkflowStep(t *testing.T) {
 	}}
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 		},
 		GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, status domain.StepRunStatus, _ map[string]any) error {
 			require.False(t, id != "sr-1" ||
 				status !=
 					domain.
@@ -1929,7 +1929,7 @@ func TestHandleReplayWorkflowSubtree(t *testing.T) {
 	cb := &mockWorkflowTrigger{resumeWorkflowFn: func(_ context.Context, _ string) error { return nil }}
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "a"}, {StepRef: "b", DependsOn: []string{"a"}}, {StepRef: "c", DependsOn: []string{"b"}}}, nil
@@ -1937,7 +1937,7 @@ func TestHandleReplayWorkflowSubtree(t *testing.T) {
 		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted}, {ID: "sr-b", StepRef: "b", Status: domain.StepFailed}, {ID: "sr-c", StepRef: "c", Status: domain.StepPending}}, nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, status domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, status domain.StepRunStatus, _ map[string]any) error {
 			require.Equal(t, domain.StepPending,
 				status,
 			)
@@ -1974,7 +1974,7 @@ func TestHandlePauseWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", Status: domain.WfStatusCompleted}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", Status: domain.WfStatusCompleted}, nil
 			},
 		}
 
@@ -1994,9 +1994,9 @@ func TestHandlePauseWorkflowRun_ErrorPaths(t *testing.T) {
 		updateCalls := 0
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusPaused}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				updateCalls++
 				return nil
 			},
@@ -2014,7 +2014,7 @@ func TestHandlePauseWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusPending}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusPending}, nil
 			},
 		}
 
@@ -2033,9 +2033,9 @@ func TestHandlePauseWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return errors.New("conflict")
 			},
 		}
@@ -2055,11 +2055,11 @@ func TestHandlePauseWorkflowRun_ErrorPaths(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getCalls++
 				if getCalls == 1 {
-					return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 				}
 				return nil, errors.New("read failed")
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
 			},
 		}
@@ -2107,7 +2107,7 @@ func TestHandleResumeWorkflowRun_ErrorPaths(t *testing.T) {
 		cb := &mockWorkflowTrigger{}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
 		}
 
@@ -2131,7 +2131,7 @@ func TestHandleResumeWorkflowRun_ErrorPaths(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusPaused}, nil
 			},
 		}
 
@@ -2155,7 +2155,7 @@ func TestHandleResumeWorkflowRun_ErrorPaths(t *testing.T) {
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getCalls++
 				if getCalls == 1 {
-					return &domain.WorkflowRun{ID: id, Status: domain.WfStatusPaused}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusPaused}, nil
 				}
 				return nil, errors.New("read failed")
 			},
@@ -2176,9 +2176,9 @@ func TestHandleCancelWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return errors.New("conflict")
 			},
 		}
@@ -2195,12 +2195,12 @@ func TestHandleCancelWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
 			},
-			CancelNonTerminalStepRunsFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+			CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
 				return 0, errors.New("db down")
 			},
 		}
@@ -2217,12 +2217,12 @@ func TestHandleCancelWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
-			UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
 			},
-			CancelJobRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+			CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
 				return 0, errors.New("db down")
 			},
 		}
@@ -2915,7 +2915,7 @@ func TestHandleTriggerWorkflowWithStepOverrides(t *testing.T) {
 				require.Empty(t,
 					stepOverrides)
 
-				return &domain.WorkflowRun{ID: "wr-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", Status: domain.WfStatusRunning}, nil
 			},
 		}
 		ms := &APIStoreMock{
@@ -3146,7 +3146,7 @@ func TestHandleRetryWorkflowStep_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 				return nil, nil
@@ -3165,7 +3165,7 @@ func TestHandleRetryWorkflowStep_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 				return nil, errors.New("step lookup failed")
@@ -3182,7 +3182,7 @@ func TestHandleRetryWorkflowStep_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepRunning}, nil
@@ -3217,12 +3217,12 @@ func TestHandleRetryWorkflowStep_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 			},
 			GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
 			},
-			UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+			UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 				return errors.New("db write failed")
 			},
 		}
@@ -3259,7 +3259,7 @@ func TestHandleReplayWorkflowSubtree_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 			},
 			ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "x"}, {StepRef: "y"}}, nil
@@ -3309,7 +3309,7 @@ func TestHandleApproveWorkflowStep_ErrorPaths(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 			},
 		}
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
@@ -3717,11 +3717,11 @@ func TestHandlePauseWorkflowRun_MarksJobRunsPaused(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			getCalls++
 			if getCalls == 1 {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			}
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
 		MarkJobRunsPausedByWorkflowRunFunc: func(_ context.Context, wfRunID string) (int64, error) {
@@ -3750,11 +3750,11 @@ func TestHandlePauseWorkflowRun_NoContainerRuntime(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			getCalls++
 			if getCalls == 1 {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			}
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -3773,7 +3773,7 @@ func TestHandlePauseWorkflowRun_AlreadyPaused(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 		},
 	}
 
@@ -3789,7 +3789,7 @@ func TestHandlePauseWorkflowRun_TerminalState(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCompleted}, nil
 		},
 	}
 

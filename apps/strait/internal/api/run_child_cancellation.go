@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // maxCancelDepth limits recursive child cancellation to prevent runaway traversal.
@@ -15,7 +16,7 @@ const childCancelPageLimit = 100
 
 // cancelChildRunsRecursive uses CancelChildRunsByParentIDs to bulk-cancel
 // children at each depth level, avoiding N+1 individual UpdateRunStatus calls.
-func (s *Server) cancelChildRunsRecursive(ctx context.Context, parentRunID string) int64 {
+func (s *Server) cancelChildRunsRecursive(ctx context.Context, scope store.ProjectScope, parentRunID string) int64 {
 	now := time.Now()
 	parentIDs := []string{parentRunID}
 	var total int64
@@ -31,7 +32,7 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, parentRunID strin
 			break
 		}
 
-		canceled, err := s.store.CancelChildRunsByParentIDs(ctx, parentIDs, now, "parent run canceled")
+		canceled, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, parentIDs, now, "parent run canceled")
 		if err != nil {
 			slog.Error("failed to bulk cancel child runs", "depth", depth, "parent_count", len(parentIDs), "error", err)
 			break

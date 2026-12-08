@@ -765,7 +765,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 			canceledTriggerStatus = status
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _ domain.StepRunStatus, _ map[string]any) error {
 			failedStepRunID = id
 			return nil
 		},

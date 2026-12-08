@@ -121,7 +121,7 @@ func TestTenantIso_EventTrigger_Send_WorkflowStepRequiresWorkflowTrigger(t *test
 				"UpdateEventTriggerStatusFrom must not be called when caller only has jobs:trigger")
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			require.Fail(t,
 
 				"UpdateStepRunStatus must not be called when caller only has jobs:trigger")
@@ -271,7 +271,7 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowStepRequiresWorkflowWrite(t *test
 				"UpdateEventTriggerStatusFrom must not be called when caller only has jobs:write")
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			require.Fail(t,
 
 				"UpdateStepRunStatus must not be called when caller only has jobs:write")
@@ -310,7 +310,7 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowWriteAllowsWorkflowStep(t *testin
 
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, status domain.StepRunStatus, _ map[string]any) error {
 			stepUpdated = true
 			require.False(t, id != "wsr-1" ||
 				status !=

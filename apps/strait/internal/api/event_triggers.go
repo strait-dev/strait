@@ -403,6 +403,10 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	if err != nil {
 		return nil, err
 	}
+	projectScope, err := requestProjectScope(trigger.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.store.UpdateEventTriggerStatusFromScoped(ctx, triggerScope, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by user"); err != nil {
 		if errors.Is(err, store.ErrEventTriggerConflict) {
 			return nil, huma.Error409Conflict("event trigger is not in waiting state")
@@ -415,7 +419,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	switch trigger.SourceType {
 	case domain.EventSourceWorkflowStep:
 		if trigger.WorkflowStepRunID != "" {
-			if stepErr := s.store.UpdateStepRunStatus(ctx, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{"finished_at": now, "error": "event trigger canceled by user"}); stepErr != nil {
+			if stepErr := s.store.UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{"finished_at": now, "error": "event trigger canceled by user"}); stepErr != nil {
 				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, "error", stepErr)
 			} else if trigger.WorkflowRunID != "" && s.workflowCallback != nil {
 				s.workflowCallback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)

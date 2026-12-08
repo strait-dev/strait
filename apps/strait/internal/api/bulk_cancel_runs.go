@@ -73,9 +73,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 
 		// Child cancellation is best-effort: parent cancellation has already
 		// succeeded, and retrying the whole request would duplicate results.
-		if _, err := s.store.CancelChildRunsByParentIDs(ctx, selection.cancelableIDs, now, "parent run canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel child runs in bulk", "error", err)
-		}
+		s.cancelChildrenOfSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
@@ -125,6 +123,22 @@ func (s *Server) cancelSelectedRuns(ctx context.Context, ids []string, runsMap m
 		results = append(results, canceled...)
 	}
 	return results, nil
+}
+
+// cancelChildrenOfSelectedRuns cancels the children of the selected runs one project at a time, each
+// under that project's scope.
+func (s *Server) cancelChildrenOfSelectedRuns(ctx context.Context, ids []string, runsMap map[string]*domain.JobRun, finishedAt time.Time) {
+	byProject := lo.GroupBy(ids, func(id string) string { return runsMap[id].ProjectID })
+	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
+		scope, err := requestProjectScope(projectID)
+		if err != nil {
+			slog.Error("failed to cancel child runs in bulk", "error", err)
+			continue
+		}
+		if _, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)"); err != nil {
+			slog.Error("failed to cancel child runs in bulk", "project_id", projectID, "error", err)
+		}
+	}
 }
 
 type bulkCancelSelection struct {

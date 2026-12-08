@@ -157,7 +157,11 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 		return nil, huma.Error400BadRequest("workflow run already in terminal state")
 	}
 
-	if err := s.store.UpdateWorkflowRunStatus(ctx, run.ID, run.Status, domain.WfStatusCanceled, map[string]any{
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, run.Status, domain.WfStatusCanceled, map[string]any{
 		"finished_at": time.Now(),
 		"error":       "canceled by user",
 	}); err != nil {
@@ -167,21 +171,17 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 	reason := "workflow canceled by user"
 
 	// Bulk-cancel all non-terminal step runs in one UPDATE.
-	if _, err := s.store.CancelNonTerminalStepRuns(ctx, run.ID, now, reason); err != nil {
+	if _, err := s.store.CancelNonTerminalStepRunsScoped(ctx, scope, run.ID, now, reason); err != nil {
 		return nil, huma.Error500InternalServerError("failed to cancel workflow step runs")
 	}
 
 	// Bulk-cancel all non-terminal job runs linked to this workflow run.
-	if _, err := s.store.CancelJobRunsByWorkflowRun(ctx, run.ID, now, reason); err != nil {
+	if _, err := s.store.CancelJobRunsByWorkflowRunScoped(ctx, scope, run.ID, now, reason); err != nil {
 		return nil, huma.Error500InternalServerError("failed to cancel workflow job runs")
 	}
 
 	// Cancel any pending event triggers for this workflow (non-fatal).
-	triggerScope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if _, triggerErr := s.store.CancelEventTriggersByWorkflowRunScoped(ctx, triggerScope, run.ID); triggerErr != nil {
+	if _, triggerErr := s.store.CancelEventTriggersByWorkflowRunScoped(ctx, scope, run.ID); triggerErr != nil {
 		slog.Warn("failed to cancel event triggers for workflow (non-fatal)", "workflow_run_id", run.ID, "error", triggerErr)
 	}
 
@@ -226,7 +226,11 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 		return nil, huma.Error400BadRequest("workflow run can only be paused from running state")
 	}
 
-	if err := s.store.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
 		return nil, huma.Error409Conflict("failed to pause workflow run")
 	}
 
@@ -678,16 +682,21 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		return nil, huma.Error400BadRequest("step run must be terminal to retry")
 	}
 
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+
 	// If the workflow run is terminal, transition it back to running so
 	// ResumeWorkflowRun can proceed. If it is paused, ResumeWorkflowRun
 	// handles the transition internally.
 	if run.Status.IsTerminal() {
-		if err := s.store.UpdateWorkflowRunStatus(ctx, run.ID, run.Status, domain.WfStatusRunning, nil); err != nil {
+		if err := s.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, run.Status, domain.WfStatusRunning, nil); err != nil {
 			return nil, huma.Error409Conflict("failed to reopen workflow run for retry")
 		}
 	}
 
-	if err := s.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
+	if err := s.store.UpdateStepRunStatusScoped(ctx, scope, stepRun.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
 		return nil, huma.Error409Conflict("failed to reset step run")
 	}
 
@@ -727,6 +736,10 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
 	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
@@ -769,7 +782,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 		if _, ok := toReset[sr.StepRef]; !ok {
 			continue
 		}
-		if err := s.store.UpdateStepRunStatus(ctx, sr.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
+		if err := s.store.UpdateStepRunStatusScoped(ctx, scope, sr.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
 			resetErrs = append(resetErrs, fmt.Sprintf("%s: %v", sr.StepRef, err))
 			continue
 		}
@@ -830,7 +843,10 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 		return nil, newValidationError(err)
 	}
 
-	projectID := projectIDFromContext(ctx)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
 
 	ids, err := s.runsInEnvironment(ctx, req.WorkflowRunIDs)
 	if err != nil {
@@ -838,17 +854,17 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 	}
 
 	now := time.Now()
-	canceled, err := s.store.BulkCancelWorkflowRuns(ctx, projectID, ids, now)
+	canceled, err := s.store.BulkCancelWorkflowRunsScoped(ctx, scope, ids, now)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to cancel workflow runs")
 	}
 
 	// Cancel associated step runs and job runs for each canceled workflow run.
 	for _, wrID := range canceled {
-		if _, err := s.store.CancelNonTerminalStepRuns(ctx, wrID, now, "parent workflow canceled (bulk)"); err != nil {
+		if _, err := s.store.CancelNonTerminalStepRunsScoped(ctx, scope, wrID, now, "parent workflow canceled (bulk)"); err != nil {
 			slog.Error("failed to cancel step runs", "workflow_run_id", wrID, "error", err)
 		}
-		if _, err := s.store.CancelJobRunsByWorkflowRun(ctx, wrID, now, "parent workflow canceled (bulk)"); err != nil {
+		if _, err := s.store.CancelJobRunsByWorkflowRunScoped(ctx, scope, wrID, now, "parent workflow canceled (bulk)"); err != nil {
 			slog.Error("failed to cancel job runs", "workflow_run_id", wrID, "error", err)
 		}
 	}

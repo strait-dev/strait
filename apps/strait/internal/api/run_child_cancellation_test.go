@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +19,7 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 	var canceledBatches [][]string
 	childPageCalls := 0
 	ms := &APIStoreMock{
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			canceledBatches = append(canceledBatches, slices.Clone(parentIDs))
 			if len(canceledBatches) == 1 {
 				return 3, nil
@@ -62,7 +63,7 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	total := srv.cancelChildRunsRecursive(context.Background(), "run-parent")
+	total := srv.cancelChildRunsRecursive(context.Background(), testProjectScope(t, "proj-1"), "run-parent")
 	require.EqualValues(t, 3, total)
 
 	wantBatches := [][]string{{"run-parent"}, {"child-1", "child-2", "child-3"}}
@@ -80,7 +81,7 @@ func TestCancelChildRunsRecursive_StopsOnCancelError(t *testing.T) {
 
 	cancelCalls := 0
 	ms := &APIStoreMock{
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			cancelCalls++
 			if cancelCalls == 1 {
 				return 2, nil
@@ -96,7 +97,7 @@ func TestCancelChildRunsRecursive_StopsOnCancelError(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	total := srv.cancelChildRunsRecursive(context.Background(), "run-parent")
+	total := srv.cancelChildRunsRecursive(context.Background(), testProjectScope(t, "proj-1"), "run-parent")
 	require.EqualValues(t, 2, total)
 	require.Equal(t, 2, cancelCalls)
 }
@@ -106,7 +107,7 @@ func TestCancelChildRunsRecursive_StopsAtDepthLimit(t *testing.T) {
 
 	cancelCalls := 0
 	ms := &APIStoreMock{
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			cancelCalls++
 			return 1, nil
 		},
@@ -119,7 +120,7 @@ func TestCancelChildRunsRecursive_StopsAtDepthLimit(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	total := srv.cancelChildRunsRecursive(context.Background(), "run-parent")
+	total := srv.cancelChildRunsRecursive(context.Background(), testProjectScope(t, "proj-1"), "run-parent")
 	require.Equal(t, int64(
 		maxCancelDepth,
 	), total,

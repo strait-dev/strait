@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -276,6 +277,25 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflowRunStatus")
 	defer span.End()
 
+	return q.updateWorkflowRunStatus(ctx, id, from, to, fields, "")
+}
+
+// UpdateWorkflowRunStatusScoped is UpdateWorkflowRunStatus for a workflow run of the project. A run
+// outside the project is ErrWorkflowRunNotFound.
+func (q *Queries) UpdateWorkflowRunStatusScoped(ctx context.Context, scope ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflowRunStatusScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update workflow run status: %w", err)
+	}
+	return q.updateWorkflowRunStatus(ctx, id, from, to, fields, projectID)
+}
+
+// updateWorkflowRunStatus moves a workflow run. A projectID holds the move to that live project,
+// in the statement itself; "" is the engine's own call by id.
+func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any, projectID string) error {
 	if err := domain.ValidateWorkflowTransition(from, to); err != nil {
 		return fmt.Errorf("invalid workflow status transition: %w", err)
 	}
@@ -320,10 +340,14 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 		param++
 	}
 
-	query := fmt.Sprintf(
-		"UPDATE workflow_runs SET %s WHERE id = $2 AND status = $3",
-		strings.Join(setClauses, ", "),
-	)
+	within, probeArgs := "", []any{id}
+	if projectID != "" {
+		args = append(args, projectID)
+		placeholder := "$" + strconv.Itoa(param)
+		within = " AND project_id = " + placeholder + " AND " + liveProject(placeholder)
+		probeArgs = append(probeArgs, projectID)
+	}
+	query := "UPDATE workflow_runs SET " + strings.Join(setClauses, ", ") + " WHERE id = $2 AND status = $3" + within
 
 	tag, err := q.db.Exec(ctx, query, args...)
 	if err != nil {
@@ -332,7 +356,11 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 
 	if tag.RowsAffected() == 0 {
 		var currentStatus domain.WorkflowRunStatus
-		err := q.db.QueryRow(ctx, "SELECT status FROM workflow_runs WHERE id = $1", id).Scan(&currentStatus)
+		probe := "SELECT status FROM workflow_runs WHERE id = $1"
+		if projectID != "" {
+			probe += " AND project_id = $2 AND " + liveProject("$2")
+		}
+		err := q.db.QueryRow(ctx, probe, probeArgs...).Scan(&currentStatus)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrWorkflowRunNotFound
@@ -720,15 +748,20 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 	return versions, rows.Err()
 }
 
-func (q *Queries) BulkCancelWorkflowRuns(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error) {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelWorkflowRuns")
+// BulkCancelWorkflowRunsScoped cancels the workflow runs of the project that have not finished. An
+// id outside it is skipped, as one that is already finished is.
+func (q *Queries) BulkCancelWorkflowRunsScoped(ctx context.Context, scope ProjectScope, ids []string, now time.Time) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelWorkflowRunsScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("bulk cancel workflow runs: %w", err)
+	}
 	rows, err := q.db.Query(ctx, `
 		UPDATE workflow_runs
 		SET status = 'canceled', finished_at = $2, error = 'canceled by user (bulk)'
-		WHERE id = ANY($1) AND project_id = $3
+		WHERE id = ANY($1) AND project_id = $3 AND `+liveProject("$3")+`
 		  AND status NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')
 		RETURNING id
 	`, ids, now, projectID)

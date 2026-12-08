@@ -473,16 +473,40 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 func (q *Queries) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelChildRunsByParentIDs")
 	defer span.End()
+
+	return q.cancelChildRuns(ctx, parentIDs, finishedAt, reason, "")
+}
+
+// CancelChildRunsByParentIDsScoped is CancelChildRunsByParentIDs for the children of the project.
+// A child of another project is left running, whatever parent it names.
+func (q *Queries) CancelChildRunsByParentIDsScoped(ctx context.Context, scope ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelChildRunsByParentIDsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("cancel child runs: %w", err)
+	}
+	return q.cancelChildRuns(ctx, parentIDs, finishedAt, reason, projectID)
+}
+
+func (q *Queries) cancelChildRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason, projectID string) (int64, error) {
 	if len(parentIDs) == 0 {
 		return 0, nil
 	}
+	within := ""
+	args := []any{finishedAt, reason, parentIDs}
+	if projectID != "" {
+		within = ` AND project_id = $4::uuid AND ` + liveProject("$4")
+		args = append(args, projectID)
+	}
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
-	if err := q.db.QueryRow(ctx, query, finishedAt, reason, parentIDs).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("cancel child runs: %w", err)
 	}
 	return count, nil
@@ -496,19 +520,27 @@ type BulkCancelFilter struct {
 	Status      domain.RunStateName
 }
 
-// BulkCancelByFilter cancels the project's runs that have not started and match f, at most
-// 10000 per call.
-func (q *Queries) BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilter")
+// BulkCancelByFilterScoped cancels the runs of the scope that have not started and match f, at most
+// 10000 per call. An environment scope cancels only runs of that environment, whatever the filter
+// names.
+func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScope, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilterScoped")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("bulk cancel by filter: %w", err)
+	}
 	args := sqlArgs{now, reason}
 	where := []string{
 		"project_id = " + args.add(projectID),
 		"state IN ('scheduled', 'queued')",
 		"started_at IS NULL",
 	}
+	if environmentID != "" {
+		where = append(where, "environment_id = "+args.add(environmentID)+"::uuid")
+	}
+	where = append(where, liveProject("$3"))
 	if f.JobID != "" {
 		where = append(where, "definition_id = "+args.add(f.JobID))
 	}
@@ -608,16 +640,39 @@ func (q *Queries) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRun")
 	defer span.End()
 
+	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, "")
+}
+
+// CancelJobRunsByWorkflowRunScoped is CancelJobRunsByWorkflowRun for a workflow run of the project,
+// and only for the job runs of that project.
+func (q *Queries) CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRunScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
+	}
+	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, projectID)
+}
+
+func (q *Queries) cancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
+	within := ""
+	args := []any{finishedAt, reason, workflowRunID}
+	if projectID != "" {
+		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("wsr.", "$4")
+		args = append(args, projectID)
+	}
 	query := moveRunsSQL(
 		`SELECT r.id FROM runs r
 		 JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
-		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+`
+		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+within+`
 		 ORDER BY r.id FOR UPDATE OF r`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
-	if err := q.db.QueryRow(ctx, query, finishedAt, reason, workflowRunID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
 	}
 	return count, nil

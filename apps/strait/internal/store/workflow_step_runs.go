@@ -284,6 +284,25 @@ func (q *Queries) UpdateStepRunStatus(ctx context.Context, id string, status dom
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateStepRunStatus")
 	defer span.End()
 
+	return q.updateStepRunStatus(ctx, id, status, fields, "")
+}
+
+// UpdateStepRunStatusScoped is UpdateStepRunStatus for a step run of a workflow run of the project.
+// One outside it is ErrWorkflowStepRunNotFound.
+func (q *Queries) UpdateStepRunStatusScoped(ctx context.Context, scope ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateStepRunStatusScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update step run status: %w", err)
+	}
+	return q.updateStepRunStatus(ctx, id, status, fields, projectID)
+}
+
+// updateStepRunStatus moves a step run. A projectID holds it to a workflow run of that live
+// project, in the statement itself; "" is the engine's own call by id.
+func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any, projectID string) error {
 	allowedColumns := map[string]struct{}{
 		"job_run_id":  {},
 		"output":      {},
@@ -328,12 +347,17 @@ func (q *Queries) UpdateStepRunStatus(ctx context.Context, id string, status dom
 	// CAS guard: prevent transitions away from terminal statuses while still
 	// allowing idempotent field updates on a step that is already in the target
 	// status (e.g. adding output to a completed step).
+	within := ""
+	if projectID != "" {
+		within = " AND " + stepRunOfProject("", fmt.Sprintf("$%d", param))
+		args = append(args, projectID)
+	}
 	query := `
 		WITH target AS MATERIALIZED (
 			SELECT id
 			FROM workflow_step_runs
 			WHERE id = $2
-			  AND (status NOT IN ('completed', 'failed', 'skipped', 'canceled') OR status = $1)
+			  AND (status NOT IN ('completed', 'failed', 'skipped', 'canceled') OR status = $1)` + within + `
 		),
 		updated AS (
 			UPDATE workflow_step_runs wsr
@@ -818,15 +842,45 @@ func (q *Queries) CancelNonTerminalStepRuns(ctx context.Context, workflowRunID s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelNonTerminalStepRuns")
 	defer span.End()
 
+	return q.cancelNonTerminalStepRuns(ctx, workflowRunID, finishedAt, reason, "")
+}
+
+// CancelNonTerminalStepRunsScoped is CancelNonTerminalStepRuns for a workflow run of the project. A
+// workflow run outside it has no step runs to cancel, so the answer is 0.
+func (q *Queries) CancelNonTerminalStepRunsScoped(ctx context.Context, scope ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelNonTerminalStepRunsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("cancel non-terminal step runs: %w", err)
+	}
+	return q.cancelNonTerminalStepRuns(ctx, workflowRunID, finishedAt, reason, projectID)
+}
+
+// stepRunOfProject holds a step run to a workflow run of a live project. param is the placeholder
+// bound to the project id.
+func stepRunOfProject(alias, param string) string {
+	return `EXISTS (SELECT 1 FROM workflow_runs wr WHERE wr.id = ` + alias + `workflow_run_id AND wr.project_id = ` +
+		param + ` AND ` + liveProject(param) + `)`
+}
+
+func (q *Queries) cancelNonTerminalStepRuns(ctx context.Context, workflowRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
+	within := ""
+	args := []any{workflowRunID, finishedAt, reason}
+	if projectID != "" {
+		within = " AND " + stepRunOfProject("", "$4")
+		args = append(args, projectID)
+	}
 	query := `
 		UPDATE workflow_step_runs
 		SET status = 'canceled',
 		    finished_at = $2,
 		    error = NULLIF($3, '')
 		WHERE workflow_run_id = $1
-		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
+		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')` + within
 
-	tag, err := q.db.Exec(ctx, query, workflowRunID, finishedAt, reason)
+	tag, err := q.db.Exec(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("cancel non-terminal step runs: %w", err)
 	}

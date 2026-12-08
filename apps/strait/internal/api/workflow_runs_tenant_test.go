@@ -65,13 +65,13 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 		ListWorkflowStepDecisionsFunc: func(_ context.Context, _ string, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 			return []domain.WorkflowStepDecision{}, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
-		CancelNonTerminalStepRunsFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
-		CancelJobRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+		CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 		CancelEventTriggersByWorkflowRunScopedFunc: func(_ context.Context, _ store.TenantScope, _ string) (int64, error) {
@@ -83,7 +83,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 		GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "step-one", Status: domain.StepFailed}, nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
 		GetWorkflowStepApprovalByStepRunIDFunc: func(_ context.Context, _ string) (*domain.WorkflowStepApproval, error) {

@@ -213,7 +213,7 @@ func TestRunsCancelReachesEveryDescendant(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			cancelCalls = append(cancelCalls, append([]string(nil), parentIDs...))
@@ -285,7 +285,7 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(context.Context, []string, time.Time, string) (int64, error) { return 0, nil },
+		CancelChildRunsByParentIDsScopedFunc: func(context.Context, store.ProjectScope, []string, time.Time, string) (int64, error) { return 0, nil },
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
