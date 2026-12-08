@@ -395,7 +395,7 @@ func TestLogDrainCursor(t *testing.T) {
 			RunIDs: []string{run.ID}, Reason: domain.LogDrainDeadServerError, StatusCode: 500, Events: 1,
 		}))
 
-		entries, err := f.q.ListAuditEvents(ctx, f.drain.ProjectID, "", "log_drain", f.drain.ID, 10, nil, nil, nil, true)
+		entries, err := f.q.ListAuditEventsScoped(ctx, scopedProject(f.drain.ProjectID), "", "log_drain", f.drain.ID, 10, nil, nil, nil, true)
 		require.NoError(t, err)
 		require.Len(t, entries, 1)
 		assert.Equal(t, domain.AuditActionLogDrainRunsDropped, entries[0].Action)
@@ -423,7 +423,7 @@ func TestLogDrainCursor(t *testing.T) {
 			RunIDs: runs, Reason: domain.LogDrainDeadRefused, StatusCode: 400, Events: 250,
 		}))
 
-		entries, err := f.q.ListAuditEvents(ctx, f.drain.ProjectID, "", "log_drain", f.drain.ID, 10, nil, nil, nil, true)
+		entries, err := f.q.ListAuditEventsScoped(ctx, scopedProject(f.drain.ProjectID), "", "log_drain", f.drain.ID, 10, nil, nil, nil, true)
 		require.NoError(t, err)
 		require.Len(t, entries, 1)
 		var details struct {

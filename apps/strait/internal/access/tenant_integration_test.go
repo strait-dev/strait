@@ -8,6 +8,7 @@ import (
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,7 +65,7 @@ func TestScopedAccessQueries(t *testing.T) {
 		})
 
 		require.ErrorIs(t, err, store.ErrRoleNotFound)
-		held, err := f.q.GetUserPermissions(ctx, foreign.ProjectID(), "user-b")
+		held, err := f.q.GetUserPermissionsScoped(ctx, testutil.AccessProjectScope(foreign.ProjectID()), "user-b")
 		require.NoError(t, err)
 		assert.Empty(t, held)
 	})

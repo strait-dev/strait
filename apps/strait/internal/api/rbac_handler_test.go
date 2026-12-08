@@ -86,7 +86,7 @@ func TestHandleListRoles(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -300,7 +300,7 @@ func TestHandleListMembers(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/members", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/members", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -328,7 +328,7 @@ func TestHandleRemoveMember_InvalidatesCache(t *testing.T) {
 	require.True(
 		t, ok)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/user-to-remove", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/user-to-remove", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
@@ -515,7 +515,7 @@ func TestHandleRemoveMember_NotFound(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/unknown_user", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/unknown_user", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -682,7 +682,7 @@ func TestHandleListRoles_Empty(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -704,7 +704,7 @@ func TestHandleListRoles_StoreError(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -867,7 +867,7 @@ func TestHandleListMembers_Empty(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/members", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/members", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -889,7 +889,7 @@ func TestHandleListMembers_StoreError(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/members", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/members", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -906,7 +906,7 @@ func TestHandleRemoveMember_Success(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/user_1", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/user_1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
@@ -923,7 +923,7 @@ func TestHandleRemoveMember_StoreError(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/user_1", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/user_1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,

@@ -506,3 +506,39 @@ func tenantEnvironmentID(scope store.TenantScope) string {
 	}
 	return ""
 }
+
+func (mock *APIStoreMock) GetUserPermissionsScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, error) {
+	return mock.GetUserPermissions(ctx, scope.ProjectID(), userID)
+}
+
+func (mock *APIStoreMock) ListProjectRolesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
+	return mock.ListProjectRoles(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) GetMemberRoleScoped(ctx context.Context, scope store.ProjectScope, userID string) (*domain.ProjectMemberRole, error) {
+	return mock.GetMemberRole(ctx, scope.ProjectID(), userID)
+}
+
+func (mock *APIStoreMock) ListProjectMembersScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
+	return mock.ListProjectMembers(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) GetResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID, userID string) ([]string, error) {
+	return mock.GetResourcePolicies(ctx, scope.ProjectID(), resourceType, resourceID, userID)
+}
+
+func (mock *APIStoreMock) ListResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
+	return mock.ListResourcePolicies(ctx, scope.ProjectID(), resourceType, resourceID, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListTagPoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
+	return mock.ListTagPolicies(ctx, scope.ProjectID(), resourceType, userID, limit, cursor)
+}
+
+func (mock *APIStoreMock) GetTagPolicyActionsScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, tags map[string]string) ([]string, error) {
+	return mock.GetTagPolicyActions(ctx, scope.ProjectID(), resourceType, userID, tags)
+}
+
+func (mock *APIStoreMock) ListAuditEventsScoped(ctx context.Context, scope store.ProjectScope, actorID, resourceType, resourceID string, limit int, cursor *domain.PageCursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
+	return mock.ListAuditEvents(ctx, scope.ProjectID(), actorID, resourceType, resourceID, limit, cursor, from, to, ascending)
+}

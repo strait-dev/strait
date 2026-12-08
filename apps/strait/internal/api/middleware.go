@@ -993,14 +993,18 @@ func (s *Server) hasProjectPermission(ctx context.Context, permission string) bo
 }
 
 type versionedUserPermissionStore interface {
-	GetUserPermissionsWithVersion(ctx context.Context, projectID, userID string) ([]string, int64, error)
+	GetUserPermissionsWithVersionScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, int64, error)
 }
 
 func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, actorID string) ([]string, int64, error) {
-	if versioned, ok := s.store.(versionedUserPermissionStore); ok {
-		return versioned.GetUserPermissionsWithVersion(ctx, projectID, actorID)
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, 0, err
 	}
-	perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
+	if versioned, ok := s.store.(versionedUserPermissionStore); ok {
+		return versioned.GetUserPermissionsWithVersionScoped(ctx, scope, actorID)
+	}
+	perms, err := s.store.GetUserPermissionsScoped(ctx, scope, actorID)
 	if err != nil {
 		return nil, 0, err
 	}

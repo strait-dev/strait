@@ -91,7 +91,7 @@ func TestMembershipChangesCommit(t *testing.T) {
 	projectID := testutil.ID("membership-writes")
 	require.NoError(t, api.admin.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: orgID, Name: "membership"}))
 	require.NoError(t, api.admin.SeedProjectSystemRoles(ctx, projectID))
-	roles, err := api.admin.ListProjectRoles(ctx, projectID, 10, nil)
+	roles, err := api.admin.ListProjectRolesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, roles)
 

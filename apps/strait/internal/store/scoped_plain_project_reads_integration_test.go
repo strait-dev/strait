@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +59,104 @@ func TestScopedEventTriggerReadsHoldTheProject(t *testing.T) {
 			assert.Equal(t, 1, n)
 		})
 		t.Run("DB-004 another project reads nothing: "+read.name, func(t *testing.T) {
+			n, err := read.count(other)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+		t.Run("DB-013 no scope is refused: "+read.name, func(t *testing.T) {
+			_, err := read.count(store.ProjectScope{})
+			require.ErrorIs(t, err, store.ErrMissingScope)
+		})
+	}
+
+	_, err := testDB.Pool.Exec(ctx, `UPDATE projects SET deleted_at = now() WHERE id = $1`, projectID)
+	require.NoError(t, err)
+	for _, read := range reads {
+		t.Run("DB-004 a soft-deleted project reads nothing: "+read.name, func(t *testing.T) {
+			n, err := read.count(owner)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+	}
+}
+
+// The role, member, policy and audit reads hold the project of the caller.
+func TestScopedAccessReadsHoldTheProject(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	projectID := accProject(t, ctx, q)
+	owner := scopedProject(projectID)
+	other := scopedProject(accProject(t, ctx, q))
+
+	role := accRole(t, ctx, q, projectID, "reader", "", "jobs:read")
+	require.NoError(t, q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: "user-1", RoleID: role.ID}))
+	require.NoError(t, q.CreateResourcePolicy(ctx, &domain.ResourcePolicy{
+		ProjectID: projectID, ResourceType: "job", ResourceID: "job-1", UserID: "user-1", Actions: []string{"jobs:write"},
+	}))
+	require.NoError(t, q.CreateTagPolicy(ctx, &domain.TagPolicy{
+		ProjectID: projectID, ResourceType: "job", UserID: "user-1", TagKey: "team", TagValue: "core", Actions: []string{"jobs:delete"},
+	}))
+	require.NoError(t, q.AppendAuditEvents(ctx, &domain.AuditEvent{
+		ProjectID: projectID, ActorID: "user-1", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: testutil.ID("job-audit"),
+	}))
+
+	reads := []struct {
+		name  string
+		count func(scope store.ProjectScope) (int, error)
+	}{
+		{"ListProjectRolesScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListProjectRolesScoped(ctx, scope, 10, nil)
+			return len(rows), err
+		}},
+		{"ListProjectMembersScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListProjectMembersScoped(ctx, scope, 10, nil)
+			return len(rows), err
+		}},
+		{"GetMemberRoleScoped", func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetMemberRoleScoped(ctx, scope, "user-1")
+			if row == nil {
+				return 0, err
+			}
+			return 1, err
+		}},
+		{"GetUserPermissionsScoped", func(scope store.ProjectScope) (int, error) {
+			perms, err := q.GetUserPermissionsScoped(ctx, scope, "user-1")
+			return len(perms), err
+		}},
+		{"GetUserPermissionsWithVersionScoped", func(scope store.ProjectScope) (int, error) {
+			perms, _, err := q.GetUserPermissionsWithVersionScoped(ctx, scope, "user-1")
+			return len(perms), err
+		}},
+		{"ListResourcePoliciesScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListResourcePoliciesScoped(ctx, scope, "job", "job-1", 10, nil)
+			return len(rows), err
+		}},
+		{"GetResourcePoliciesScoped", func(scope store.ProjectScope) (int, error) {
+			actions, err := q.GetResourcePoliciesScoped(ctx, scope, "job", "job-1", "user-1")
+			return len(actions), err
+		}},
+		{"ListTagPoliciesScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListTagPoliciesScoped(ctx, scope, "job", "user-1", 10, nil)
+			return len(rows), err
+		}},
+		{"GetTagPolicyActionsScoped", func(scope store.ProjectScope) (int, error) {
+			actions, err := q.GetTagPolicyActionsScoped(ctx, scope, "job", "user-1", map[string]string{"team": "core"})
+			return len(actions), err
+		}},
+		{"ListAuditEventsScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListAuditEventsScoped(ctx, scope, "", "", "", 10, nil, nil, nil, false)
+			return len(rows), err
+		}},
+	}
+	for _, read := range reads {
+		t.Run("DB-001 the owner reads its rows: "+read.name, func(t *testing.T) {
+			n, err := read.count(owner)
+			require.NoError(t, err)
+			assert.NotZero(t, n)
+		})
+		t.Run("DB-002 another project reads nothing: "+read.name, func(t *testing.T) {
 			n, err := read.count(other)
 			require.NoError(t, err)
 			assert.Zero(t, n)

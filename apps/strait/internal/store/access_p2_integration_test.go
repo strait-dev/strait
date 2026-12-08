@@ -89,13 +89,13 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 	t.Run("ACC-114 system roles are seeded once and a rerun adds none", func(t *testing.T) {
 		projectID := accProject(t, ctx, q)
 		require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
-		first, err := q.ListProjectRoles(ctx, projectID, 50, nil)
+		first, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 		require.NoError(t, err)
 		require.Len(t, first, len(domain.SystemRolePermissions))
 
 		require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 		require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
-		second, err := q.ListProjectRoles(ctx, projectID, 50, nil)
+		second, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 		require.NoError(t, err)
 		require.Len(t, second, len(domain.SystemRolePermissions))
 
@@ -123,43 +123,43 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 			ProjectID: projectID, ResourceType: "job", UserID: user, TagKey: "tier", Actions: []string{"read"},
 		}))
 
-		got, err := q.GetTagPolicyActions(ctx, projectID, "job", user, map[string]string{"team": "payments"})
+		got, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", user, map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{"read", "trigger"}, got, "matching key and value")
 
-		got, err = q.GetTagPolicyActions(ctx, projectID, "job", user, map[string]string{"team": "growth"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", user, map[string]string{"team": "growth"})
 		require.NoError(t, err)
 		assert.Empty(t, got, "same key, other value")
 
-		got, err = q.GetTagPolicyActions(ctx, projectID, "job", user, map[string]string{"tier": "anything"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", user, map[string]string{"tier": "anything"})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"read"}, got, "a policy with no value matches any value of its key")
 
-		got, err = q.GetTagPolicyActions(ctx, projectID, "job", user, map[string]string{})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", user, map[string]string{})
 		require.NoError(t, err)
 		assert.Empty(t, got, "tag removed from the resource means access removed")
 
-		got, err = q.GetTagPolicyActions(ctx, projectID, "job", "other-user", map[string]string{"team": "payments"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", "other-user", map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		assert.Empty(t, got, "another user holds no grant")
 
-		got, err = q.GetTagPolicyActions(ctx, projectID, "workflow", user, map[string]string{"team": "payments"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "workflow", user, map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		assert.Empty(t, got, "another resource type")
 
 		other := accProject(t, ctx, q)
-		got, err = q.GetTagPolicyActions(ctx, other, "job", user, map[string]string{"team": "payments"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(other), "job", user, map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		assert.Empty(t, got, "another project")
 
-		policies, err := q.ListTagPolicies(ctx, projectID, "job", user, 10, nil)
+		policies, err := q.ListTagPoliciesScoped(ctx, scopedProject(projectID), "job", user, 10, nil)
 		require.NoError(t, err)
 		require.Len(t, policies, 2)
 		for _, p := range policies {
 			_, _, delErr := q.DeleteTagPolicy(ctx, projectID, p.ID)
 			require.NoError(t, delErr)
 		}
-		got, err = q.GetTagPolicyActions(ctx, projectID, "job", user, map[string]string{"team": "payments"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", user, map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		assert.Empty(t, got, "policy removed means access removed")
 	})
@@ -201,7 +201,7 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 		require.NoError(t, q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: "user-cycle", RoleID: c.ID}))
 		lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		perms, err := q.GetUserPermissions(lookupCtx, projectID, "user-cycle")
+		perms, err := q.GetUserPermissionsScoped(lookupCtx, scopedProject(projectID), "user-cycle")
 		require.NoError(t, err, "the lookup must finish on a cyclic chain")
 		assert.ElementsMatch(t, []string{"jobs:read", "runs:read", "logs:read"}, perms)
 	})
@@ -219,7 +219,7 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 
 		lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		perms, err := q.GetUserPermissions(lookupCtx, projectID, "user-deep")
+		perms, err := q.GetUserPermissionsScoped(lookupCtx, scopedProject(projectID), "user-deep")
 		require.NoError(t, err)
 		assert.Len(t, perms, 32, "the lookup follows at most 32 levels")
 		assert.Contains(t, perms, fmt.Sprintf("perm:%02d", depth-1), "the member's own role is always included")

@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ import (
 type storedGrants struct{ f accessFixture }
 
 func (g storedGrants) RolePermissions(ctx context.Context, projectID, userID string) ([]string, error) {
-	return g.f.q.GetUserPermissions(ctx, projectID, userID)
+	return g.f.q.GetUserPermissionsScoped(ctx, testutil.AccessProjectScope(projectID), userID)
 }
 
 func (g storedGrants) PolicyAllows(context.Context, string, string, string, access.Resource) bool {

@@ -456,26 +456,26 @@ type AuthStore interface {
 
 // RBACStore handles role-based access control.
 type RBACStore interface {
-	GetUserPermissions(ctx context.Context, projectID, userID string) ([]string, error)
+	GetUserPermissionsScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, error)
 	UserHasProjectAccess(ctx context.Context, userID, projectID string) (bool, error)
 	CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error
 	GetProjectRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
 	UpdateProjectRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error
-	ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error)
+	ListProjectRolesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error)
 	DeleteProjectRole(ctx context.Context, scope store.ProjectScope, id string) error
 	AssignMemberRole(ctx context.Context, m *domain.ProjectMemberRole) error
-	GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error)
+	GetMemberRoleScoped(ctx context.Context, scope store.ProjectScope, userID string) (*domain.ProjectMemberRole, error)
 	RemoveMemberRole(ctx context.Context, projectID, userID string) error
-	ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error)
+	ListProjectMembersScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error)
 	SeedProjectSystemRoles(ctx context.Context, projectID string) error
 	CreateResourcePolicy(ctx context.Context, p *domain.ResourcePolicy) error
-	GetResourcePolicies(ctx context.Context, projectID, resourceType, resourceID, userID string) ([]string, error)
+	GetResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID, userID string) ([]string, error)
 	DeleteResourcePolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
-	ListResourcePolicies(ctx context.Context, projectID, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error)
+	ListResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error)
 	CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) error
-	ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error)
+	ListTagPoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error)
 	DeleteTagPolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
-	GetTagPolicyActions(ctx context.Context, projectID, resourceType, userID string, tags map[string]string) ([]string, error)
+	GetTagPolicyActionsScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, tags map[string]string) ([]string, error)
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
 	CountAuditEventsDeadletter(ctx context.Context) (int64, error)
@@ -483,9 +483,10 @@ type RBACStore interface {
 	GetAuditEventDeadletter(ctx context.Context, id, projectID string) (*domain.AuditEvent, error)
 	DeleteAuditEventDeadletter(ctx context.Context, id, projectID string) error
 	MarkAuditDeadletterReclaimed(ctx context.Context, dlqID, newEventID string) error
-	ListAuditEvents(
+	ListAuditEventsScoped(
 		ctx context.Context,
-		projectID, actorID, resourceType, resourceID string,
+		scope store.ProjectScope,
+		actorID, resourceType, resourceID string,
 		limit int,
 		cursor *domain.PageCursor, from, to *time.Time,
 		ascending bool,
