@@ -191,8 +191,8 @@ func answered(err error) bool {
 	if err == nil {
 		return true
 	}
-	var reply redis.Error
-	return errors.As(err, &reply)
+	_, replied := errors.AsType[redis.Error](err)
+	return replied
 }
 
 func stateName(s circuitbreaker.State) string {

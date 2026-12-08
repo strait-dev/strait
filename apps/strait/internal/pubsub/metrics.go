@@ -28,13 +28,23 @@ func initMetrics() {
 	})
 }
 
+// The labels are built once: a flood drops a message per message routed.
+var (
+	controlLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "control")))
+	dataLabel    = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "data")))
+	channelLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "channel")))
+)
+
 // groupLabel keeps the label set small: a connection for one channel is named
 // after that channel.
 func groupLabel(group string) metric.MeasurementOption {
-	if group != "control" && group != "data" {
-		group = "channel"
+	switch group {
+	case "control":
+		return controlLabel
+	case "data":
+		return dataLabel
 	}
-	return metric.WithAttributes(attribute.String("group", group))
+	return channelLabel
 }
 
 func recordDropped(ctx context.Context, group string, n int) {

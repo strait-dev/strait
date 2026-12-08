@@ -210,7 +210,7 @@ func (c *patternConn) supervise(ctx context.Context) {
 		}
 		if confirmed || !lost {
 			// Once per outage, not once per attempt.
-			slog.Warn("redis subscription lost; resubscribing", "group", c.name, "error", err)
+			slog.WarnContext(ctx, "redis subscription lost; resubscribing", "group", c.name, "error", err)
 			lost = true
 		}
 		recordResubscribe(ctx, c.name)
@@ -246,8 +246,8 @@ func (c *patternConn) receive(ctx context.Context) (bool, error) {
 	for {
 		msg, err := sub.ReceiveTimeout(handshake, c.healthInterval)
 		if err != nil {
-			var netErr net.Error
-			quiet := errors.As(err, &netErr) && netErr.Timeout()
+			netErr, isNet := errors.AsType[net.Error](err)
+			quiet := isNet && netErr.Timeout()
 			// A quiet connection is asked once; a second quiet interval
 			// means nothing is coming back.
 			if !quiet || pinged || confirmations < want {
