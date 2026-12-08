@@ -27,6 +27,10 @@ type authFallback struct {
 	// unsynced is set when an entry changed and cleared when a merge found nothing
 	// left to send, so the common case costs no scan.
 	unsynced atomic.Bool
+	// lastSweep is when expired entries were last dropped, and fullScans counts the walks of the
+	// whole table made to make room.
+	lastSweep time.Time
+	fullScans int
 }
 
 type authFallbackEntry struct {
@@ -119,30 +123,50 @@ func (f *authFallback) clear(keys ...string) {
 	f.size.Store(int64(len(f.entries)))
 }
 
-// makeRoomLocked drops expired entries, then, if the map is still full, the
-// entry that is not blocked and ends soonest. A blocked entry is never evicted
-// for a counting one, so filling the map with new addresses cannot lift a
-// lockout.
+// authFallbackSweepInterval is the least time between two walks of the whole table to drop expired
+// entries, and authFallbackEvictSample how many counting entries one eviction looks at.
+const (
+	authFallbackSweepInterval = time.Second
+	authFallbackEvictSample   = 64
+)
+
+// makeRoomLocked makes room for one entry when the table is full. It drops expired entries, at
+// most once an interval, then, if the table is still full, the counting entry that ends soonest
+// among a sample of them. A blocked entry is never evicted for a counting one, so filling the map
+// with new addresses cannot lift a lockout. Source addresses are chosen by the client and the same
+// mutex answers every lockout check while Redis is away, so a flood of new addresses must not
+// walk the whole table once each.
 func (f *authFallback) makeRoomLocked(now time.Time) {
 	if len(f.entries) < maxAuthFallbackEntries {
 		return
 	}
-	var victim string
-	var victimEnds time.Time
-	for k, e := range f.entries {
-		if !now.Before(e.windowEnds) && !now.Before(e.blockedUntil) {
-			delete(f.entries, k)
-			continue
-		}
-		if now.Before(e.blockedUntil) {
-			continue
-		}
-		if victim == "" || e.windowEnds.Before(victimEnds) {
-			victim, victimEnds = k, e.windowEnds
+	if now.Sub(f.lastSweep) >= authFallbackSweepInterval {
+		f.lastSweep = now
+		f.fullScans++
+		for k, e := range f.entries {
+			if !now.Before(e.windowEnds) && !now.Before(e.blockedUntil) {
+				delete(f.entries, k)
+			}
 		}
 	}
-	if len(f.entries) >= maxAuthFallbackEntries && victim != "" {
-		delete(f.entries, victim)
+	if len(f.entries) >= maxAuthFallbackEntries {
+		var victim string
+		var victimEnds time.Time
+		sampled := 0
+		for k, e := range f.entries {
+			if now.Before(e.blockedUntil) {
+				continue
+			}
+			if victim == "" || e.windowEnds.Before(victimEnds) {
+				victim, victimEnds = k, e.windowEnds
+			}
+			if sampled++; sampled >= authFallbackEvictSample {
+				break
+			}
+		}
+		if victim != "" {
+			delete(f.entries, victim)
+		}
 	}
 	f.size.Store(int64(len(f.entries)))
 }
