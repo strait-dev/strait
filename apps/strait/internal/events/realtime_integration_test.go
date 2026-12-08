@@ -21,6 +21,7 @@ func TestRealtimeOverRedis(t *testing.T) {
 	client := redis.NewClient(eventsRedis.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	publisher := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = publisher.Close() })
 
 	subscribe := func(t *testing.T, f outboxFixture, project string) *pubsub.Subscription {
 		t.Helper()

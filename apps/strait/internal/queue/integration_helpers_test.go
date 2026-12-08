@@ -3,6 +3,8 @@
 package queue_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"log"
 	"os"
@@ -36,7 +38,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	testDB.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 func mustQueue(t *testing.T) *queue.PgQueQueue {

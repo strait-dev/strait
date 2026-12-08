@@ -3,6 +3,8 @@
 package events_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"errors"
 	"log"
@@ -43,7 +45,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	eventsRedis.Cleanup(ctx)
 	eventsDB.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 // outboxFixture is a project with one job, on empty tables.

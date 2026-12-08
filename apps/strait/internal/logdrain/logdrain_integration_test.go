@@ -3,6 +3,8 @@
 package logdrain_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,7 +41,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	testDB.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 func newID() string {

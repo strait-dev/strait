@@ -3,6 +3,8 @@
 package usage_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"errors"
 	"fmt"
@@ -37,7 +39,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	testDB.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 func newProject() string { return testutil.ID("proj-" + uuid.NewString()) }

@@ -3,6 +3,8 @@
 package ratelimit_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"fmt"
 	"os"
@@ -31,7 +33,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	testRedis.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 func newRateLimiter(t *testing.T) *ratelimit.RedisRateLimiter {

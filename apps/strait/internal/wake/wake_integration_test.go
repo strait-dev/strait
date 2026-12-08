@@ -3,6 +3,8 @@
 package wake_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"errors"
 	"log"
@@ -38,7 +40,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	wakeDB.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 // quiet is how long a test listens for a notification that must not come, or
