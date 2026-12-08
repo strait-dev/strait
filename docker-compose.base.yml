@@ -1,5 +1,5 @@
 # Shared Strait runtime definition for local development and self-hosting.
-# Override files select build vs published images, host ports, and dashboard services.
+# Override files select the images, host ports, and dashboard services.
 
 name: strait
 
@@ -108,7 +108,6 @@ services:
   strait-migrate:
     profiles: ["core"]
     container_name: strait-migrate
-    image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6}
     restart: "no"
     command: ["migrate", "up"]
     environment:
@@ -122,7 +121,6 @@ services:
   strait:
     profiles: ["core"]
     container_name: strait
-    image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6}
     restart: unless-stopped
     command: ["serve", "--mode", "${MODE:-all}"]
     environment:

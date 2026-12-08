@@ -28,7 +28,7 @@ This is the fastest way to get everything running on one host.
 
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2 or newer
 - 2 GB RAM minimum, 4 GB recommended
-- Ports 3000, 8080, 5432, and 6379 free
+- Ports 3000 and 8080 free
 
 ### Quick start
 
@@ -38,7 +38,7 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` generates secrets with `./packages/scripts/selfhost-init.sh`, then starts the stack with `docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d`.
+`make selfhost` generates secrets with `./packages/scripts/selfhost-init.sh`, then starts the stack with `docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d`. The server and dashboard images are built from your checkout, so the first start takes a few minutes.
 
 Check the API and open the dashboard:
 
@@ -58,14 +58,16 @@ make selfhost-reset   # stop and wipe data and secrets
 
 ### What runs
 
-| Service | Image | Port | Purpose |
+| Service | Image | Host port | Purpose |
 |---|---|---|---|
-| `strait-api` | `ghcr.io/strait-dev/strait` | 8080 | API server and worker |
-| `strait-app` | `ghcr.io/strait-dev/strait-app` | 3000 | Dashboard |
-| `strait-postgres` | `postgres:19-alpine` | 5432 | Source of truth and queue |
-| `strait-redis` | `redis:8-alpine` | 6379 | Pub/sub, SSE, worker-plane signalling |
+| `strait-api` | Built from `apps/strait` | 8080 | API server and worker |
+| `strait-app` | Built from `apps/app` | 3000 | Dashboard |
+| `strait-postgres` | `postgres:19-alpine` | none | Source of truth and queue |
+| `strait-redis` | `redis:8-alpine` | none | Pub/sub, SSE, worker-plane signalling |
 
-`docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` pins the self-host images to known-good release tags, so `docker compose up` reproduces the same combination every time. Override `STRAIT_IMAGE` or `STRAIT_APP_IMAGE` to track a different tag.
+`docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run images you already have, set `STRAIT_IMAGE`, `STRAIT_APP_IMAGE`, and `STRAIT_PULL_POLICY=missing` in `.env.selfhost`.
+
+Sign-up and password mail go through Resend. Set `RESEND_API_KEY` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard.
 
 ## Option 2: Vercel dashboard
 
@@ -121,7 +123,7 @@ The full list lives in [Environment Variables](/configuration/environment-variab
 
 The server reads across projects in its background work without naming one, so `strait_app` has `app.current_project_id` set to an empty string by default. Row level security still holds a transaction that names a project to that project, and lets every other session of the role through: see [tenant isolation](/guides/security#tenant-isolation-in-the-database).
 
-Because port `5432` is published on the host, keep it closed to other machines: anyone who reaches it can try the owner password.
+PostgreSQL and Redis publish no port on the host. For a database shell, use `docker exec -it strait-postgres psql -U strait strait`. If a tool on the host needs a connection, add a Compose file of your own that publishes `127.0.0.1:5432:5432` on the `postgres` service, and pass it with one more `-f`. Redis has no password, so never publish it on another address.
 
 ## Audit logs of deleted projects
 
@@ -154,7 +156,7 @@ PROJECT_ID=$(curl -s -X POST http://localhost:8080/v1/projects \
 API_KEY=$(curl -s -X POST http://localhost:8080/v1/api-keys \
   -H "Content-Type: application/json" \
   -H "X-Internal-Secret: $SECRET" \
-  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"dev-key\", \"scopes\": [\"*\"]}" | jq -r '.key')
+  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"dev-key\", \"scopes\": [\"*\"], \"expires_in_days\": 90}" | jq -r '.key')
 
 curl -X POST http://localhost:8080/v1/jobs \
   -H "Authorization: Bearer $API_KEY" \
@@ -167,8 +169,9 @@ curl -X POST http://localhost:8080/v1/jobs \
 For the full operator checklist, use [Self-Host Upgrades](/guides/self-host-upgrades).
 
 ```bash
-docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard pull
-docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d
+./packages/scripts/selfhost-backup.sh
+git pull
+make selfhost
 ```
 
 Migrations run automatically on startup.

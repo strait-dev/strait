@@ -1,21 +1,25 @@
 ---
 title: "Self-Host Upgrades"
-description: "Upgrade a self-hosted Strait stack with backups, image pulls, migrations, and checks."
+description: "Upgrade a self-hosted Strait stack with backups, a rebuild, migrations, and checks."
 icon: "arrow-up-circle"
 ---
 
 Use this runbook when upgrading a self-hosted stack.
 
-Migrations run automatically when the Strait API container starts. Always take a database backup before pulling new images.
+Migrations run automatically when the stack starts. Always take a database backup before you upgrade.
+
+<Warning>
+A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up, run `make selfhost-reset`, which deletes the data and the secrets, and start the new version on an empty database.
+</Warning>
 
 ## 1. Check the Current Version
 
 ```bash
 docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml ps
-docker image ls "ghcr.io/strait-dev/strait*"
+git describe --tags --always
 ```
 
-Record the current image tags before changing them.
+Record the version of the checkout before changing it.
 
 ## 2. Back Up PostgreSQL
 
@@ -31,18 +35,13 @@ ls -lh backups
 
 Read [Self-Host Backup and Restore](/guides/self-host-backup-restore) before continuing if this is your first production upgrade.
 
-## 3. Pull the New Images
+## 3. Get the New Version
 
 ```bash
-docker compose --env-file .env.selfhost \
-  -f docker-compose.base.yml \
-  -f docker-compose.selfhost.yml \
-  --profile core \
-  --profile dashboard \
-  pull
+git pull
 ```
 
-If you pin `STRAIT_IMAGE` or `STRAIT_APP_IMAGE`, update those tags in `.env.selfhost` before pulling.
+The next start builds the server and the dashboard from the checkout. If you run images of your own through `STRAIT_IMAGE` and `STRAIT_APP_IMAGE`, update those tags in `.env.selfhost` instead.
 
 ## 4. Restart the Stack
 
@@ -104,10 +103,10 @@ docker compose --env-file .env.selfhost \
 
 ## Roll Back
 
-Rollback means restoring the previous image tag and, when required, restoring the database backup.
+Rollback means going back to the previous version and, when required, restoring the database backup.
 
 1. Stop the stack.
-2. Set `STRAIT_IMAGE` and `STRAIT_APP_IMAGE` back to the previous tags.
+2. Check out the version you recorded, or set `STRAIT_IMAGE` and `STRAIT_APP_IMAGE` back to the previous tags.
 3. Restore the database backup if the release notes require it.
 4. Start the stack.
 5. Run the health and ready checks again.

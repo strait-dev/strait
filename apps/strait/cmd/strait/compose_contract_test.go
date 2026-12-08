@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestComposeRuntimeContract(t *testing.T) {
@@ -46,6 +48,81 @@ func TestComposeRuntimeContract(t *testing.T) {
 	} {
 		requireContains(t, dev, want)
 	}
+}
+
+type composeService struct {
+	Image      string `yaml:"image"`
+	PullPolicy string `yaml:"pull_policy"`
+	Build      struct {
+		Context    string `yaml:"context"`
+		Dockerfile string `yaml:"dockerfile"`
+	} `yaml:"build"`
+	Ports       []string          `yaml:"ports"`
+	Environment map[string]string `yaml:"environment"`
+}
+
+func readComposeServices(t *testing.T, path string) map[string]composeService {
+	t.Helper()
+	var file struct {
+		Services map[string]composeService `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(readRepoFile(t, path)), &file))
+	require.NotEmpty(t, file.Services)
+	return file.Services
+}
+
+// The self-hosted stack runs the server and the dashboard built from this
+// checkout, keeps its data stores off the host's network, and gives the
+// dashboard the secret the server checks.
+func TestSelfhostComposeStack(t *testing.T) {
+	t.Parallel()
+	base := readComposeServices(t, "../../../../docker-compose.base.yml")
+	selfhost := readComposeServices(t, "../../../../docker-compose.selfhost.yml")
+	const secret = "${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}"
+
+	t.Run("the server image is built from this checkout", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"strait-migrate", "strait"} {
+			service := selfhost[name]
+			assert.Equal(t, "./apps/strait", service.Build.Context, name)
+			assert.Equal(t, "${STRAIT_IMAGE:-strait-selfhost:local}", service.Image, name)
+			assert.Equal(t, "${STRAIT_PULL_POLICY:-build}", service.PullPolicy, name)
+			assert.Empty(t, base[name].Image, "%s: no image of an older release behind the build", name)
+		}
+	})
+
+	t.Run("the dashboard image is built from this checkout", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"strait-app-migrate", "strait-app"} {
+			service := selfhost[name]
+			assert.Equal(t, ".", service.Build.Context, name)
+			assert.Equal(t, "apps/app/Dockerfile", service.Build.Dockerfile, name)
+			assert.Equal(t, "${STRAIT_APP_IMAGE:-strait-app-selfhost:local}", service.Image, name)
+			assert.Equal(t, "${STRAIT_PULL_POLICY:-build}", service.PullPolicy, name)
+		}
+	})
+
+	t.Run("the database and Redis publish no port on the host", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"postgres", "redis"} {
+			assert.Empty(t, base[name].Ports, name)
+			assert.Empty(t, selfhost[name].Ports, name)
+		}
+	})
+
+	t.Run("the dashboard sends the secret the server checks", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, secret, selfhost["strait"].Environment["INTERNAL_SECRET"])
+		assert.Equal(t, secret, selfhost["strait-app"].Environment["INTERNAL_SECRET"])
+		migrate, set := selfhost["strait-app-migrate"].Environment["INTERNAL_SECRET"]
+		assert.True(t, set, "the migration step must blank the secret its env file carries")
+		assert.Empty(t, migrate)
+	})
+
+	t.Run("a mail key set by the operator reaches the dashboard", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "${RESEND_API_KEY:-re_selfhost_placeholder}", selfhost["strait-app"].Environment["RESEND_API_KEY"])
+	})
 }
 
 // The self-hosted server connects as roles that are not the database owner,

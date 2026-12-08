@@ -20,12 +20,9 @@ leave it to release-please.
 
 Check these on the release pull request before merging it.
 
-- **The self-host stack needs v2 images.** `docker-compose.selfhost.yml` runs only with a v2 server
-  image and a v2 dashboard image: its `strait-roles` service calls `strait_grant_app_role` and
-  `strait_setup_dashboard_role`, which the `0.1.x` images' migrations do not create, so the stack
-  stops there. The pins stay where they are until a v2 release exists. Confirm that the release pull
-  request moves all four `x-release-please-version` lines to it, and that both images are published
-  under that tag before pointing anyone at the Compose file.
+- **The self-host stack builds from the checkout.** `docker-compose.selfhost.yml` pins no release:
+  it builds `apps/strait` and `apps/app`. Before merging, start it from the release commit on an empty
+  database (`make selfhost`), check `/health/ready`, and run one job to completion.
 
 ## Bump rules
 

@@ -9,7 +9,7 @@ Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest wa
 - Docker Engine with Docker Compose v2
 - Git
 - A POSIX-compatible shell
-- Open ports `3000`, `8080`, `5432`, `6379`, and `7376` on the host, or adjust the Compose files before starting
+- Free ports `3000` and `8080` on the host, or adjust the Compose files before starting
 
 You do not need a Strait Cloud account or hosted control plane to run the stack.
 
@@ -21,7 +21,7 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` generates secrets and starts the API, dashboard, PostgreSQL, and Redis via `docker-compose.base.yml` plus `docker-compose.selfhost.yml`. Then check the API and open the dashboard:
+`make selfhost` generates secrets and starts the API, dashboard, PostgreSQL, and Redis via `docker-compose.base.yml` plus `docker-compose.selfhost.yml`. The server and dashboard images are built from your checkout, so the first start takes a few minutes. Then check the API and open the dashboard:
 
 ```bash
 curl http://localhost:8080/health
@@ -31,14 +31,20 @@ curl http://localhost:8080/health
 open http://localhost:3000
 ```
 
-The Compose file needs v2 images of the server and the dashboard. If the version it pins is older,
-build both from your checkout:
+To run images you already have instead of building, for example ones built on another machine for an
+air-gapped host, name them and turn the build off in `.env.selfhost`:
 
 ```bash
-docker build -t strait:local apps/strait
-docker build -t strait-app:local -f apps/app/Dockerfile .
-STRAIT_IMAGE=strait:local STRAIT_APP_IMAGE=strait-app:local make selfhost
+STRAIT_IMAGE=registry.example.com/strait:your-tag
+STRAIT_APP_IMAGE=registry.example.com/strait-app:your-tag
+STRAIT_PULL_POLICY=missing
 ```
+
+Sign-up and password mail go through Resend. Set `RESEND_API_KEY` in `.env.selfhost`; without a real
+key no verification mail is sent, so nobody can sign in to the dashboard. The API works without it.
+
+A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
+run `make selfhost-reset`, which deletes the data and the secrets, and start again.
 
 The first run creates `.env.selfhost` with random secrets and database passwords. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
 
@@ -50,6 +56,34 @@ make selfhost-reset   # stop and wipe data and secrets
 ```
 
 Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. If Strait reaches PostgreSQL through a transaction-mode pooler, also set `DATABASE_DIRECT_URL` to a direct connection for the event relay.
+
+## Reaching PostgreSQL and Redis
+
+Neither publishes a port on the host: only the services of the stack reach them. For a shell on the
+database, run it inside the container:
+
+```bash
+docker exec -it strait-postgres psql -U strait strait
+```
+
+If a tool on the host needs a connection, publish the port on the loopback address with a Compose
+file of your own, here `docker-compose.ports.yml`:
+
+```yaml
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+```
+
+Add it as a third `-f` file to the start command:
+
+```bash
+docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml \
+  -f docker-compose.ports.yml --profile core --profile dashboard up -d
+```
+
+Redis has no password, so do not publish it on any other address.
 
 ## Database roles
 

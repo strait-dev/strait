@@ -68,14 +68,6 @@ All service wiring happens in `cmd/strait/services.go`. Start there to understan
 
 Strait has one edition and one build, with no build tags. It runs the orchestrator (API, scheduler, workers, gRPC worker plane) against Postgres and Redis, and customer code runs on customer infrastructure. There are no plans or billing in the server; usage meters and per-project limits come from config.
 
----|---|---|
-| Community | `go build ./...` | Self-hosted, open-source. No billing. |
-| Cloud | `go build -tags cloud ./...` | Hosted orchestrator at strait.dev (API + Postgres + Redis + scheduler + gRPC worker plane). Multi-region, Stripe billing, hosted reporting. Customer code runs on customer infra in both editions. |
-
-`internal/domain/edition_community.go` and `internal/domain/edition_cloud.go` each implement `ParseEdition()` and feature gate constants. Only one compiles per build.
-
-When adding a cloud-only feature: gate it with `domain.CurrentEdition().IsCloud()` and put the implementation in a `_cloud.go` file with `//go:build cloud`.
-
 ---
 
 ## Getting started

@@ -2,6 +2,25 @@
 #
 # Start the full self-host stack:
 #   docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d
+#
+# PostgreSQL and Redis publish no port: only the stack's own services reach
+# them. SELFHOST.md says how to expose one.
+
+# The server and the dashboard are built from this checkout on every start. To
+# run images you already have, name them in STRAIT_IMAGE and STRAIT_APP_IMAGE
+# and set STRAIT_PULL_POLICY=missing.
+x-server-image: &server-image
+  image: ${STRAIT_IMAGE:-strait-selfhost:local}
+  build:
+    context: ./apps/strait
+  pull_policy: ${STRAIT_PULL_POLICY:-build}
+
+x-dashboard-image: &dashboard-image
+  image: ${STRAIT_APP_IMAGE:-strait-app-selfhost:local}
+  build:
+    context: .
+    dockerfile: apps/app/Dockerfile
+  pull_policy: ${STRAIT_PULL_POLICY:-build}
 
 # The dashboard reads .env.selfhost for its sign-in settings. The database
 # passwords and the server's keys in that file are blanked for it.
@@ -15,22 +34,16 @@ x-dashboard-env: &dashboard-env
   DATABASE_PURGE_URL: ""
   JWT_SIGNING_KEY: ""
   ENCRYPTION_KEY: ""
+  INTERNAL_SECRET: ""
   SECRET_ENCRYPTION_KEY: ""
   AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
   BETTER_AUTH_URL: http://localhost:3000
-  RESEND_API_KEY: "re_selfhost_placeholder"
+  # Sign-up and password mail needs a real key.
+  RESEND_API_KEY: ${RESEND_API_KEY:-re_selfhost_placeholder}
 
 services:
-  postgres:
-    ports:
-      - "5432:5432"
-
-  redis:
-    ports:
-      - "6379:6379"
-
   strait-migrate:
-    image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6} # x-release-please-version
+    <<: *server-image
     environment:
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
@@ -61,8 +74,8 @@ services:
         condition: service_completed_successfully
 
   strait:
+    <<: *server-image
     container_name: strait-api
-    image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6} # x-release-please-version
     ports:
       - "8080:8080"
     environment:
@@ -81,9 +94,9 @@ services:
         condition: service_completed_successfully
 
   strait-app-migrate:
+    <<: *dashboard-image
     profiles: ["dashboard"]
     container_name: strait-app-migrate
-    image: ${STRAIT_APP_IMAGE:-ghcr.io/strait-dev/strait-app:0.1.6} # x-release-please-version
     restart: "no"
     command: [".output/migrate.mjs"]
     env_file:
@@ -95,9 +108,9 @@ services:
         condition: service_completed_successfully
 
   strait-app:
+    <<: *dashboard-image
     profiles: ["dashboard"]
     container_name: strait-app
-    image: ${STRAIT_APP_IMAGE:-ghcr.io/strait-dev/strait-app:0.1.6} # x-release-please-version
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -106,6 +119,8 @@ services:
     environment:
       <<: *dashboard-env
       STRAIT_API_URL: http://strait:8080
+      # The same value the server checks, or the dashboard cannot call it.
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       PORT: "3000"
     depends_on:
       strait:
