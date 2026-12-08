@@ -9,14 +9,29 @@ import (
 // maxSlice bounds how much of a window one node can hold and not use.
 const maxSlice = 1000
 
-// askFunc leases up to want requests of a key's window from the shared store.
-// It returns what was granted, what is left for anyone, and how long the window
-// still lasts.
-type askFunc func(ctx context.Context, want int) (granted, left int, ttl time.Duration, err error)
+// confirmEvery is how long a slice is spent before the node asks the shared
+// store whether the slice's window is still open. A window can end early, when
+// the store's clock jumps forward or it loses the key, and nothing else tells a
+// node that.
+const confirmEvery = time.Second
+
+// askFunc leases up to want requests of a key's window from the shared store. A
+// node that still holds a slice names its window in holding, and zero
+// otherwise: while that window is the open one nothing more is leased.
+type askFunc func(ctx context.Context, want int, holding int64) (leaseReply, error)
+
+type leaseReply struct {
+	granted int
+	left    int           // not leased to any node
+	ttl     time.Duration // how long the open window still lasts
+	window  int64         // identifies the open window
+	kept    bool          // the slice named in holding is of the open window
+}
 
 // leases admits requests from slices of a window that the shared store already
 // counted, so most requests need no round trip. It is the model in
-// specs/ratelease: a slice is only spent while the window it came from lasts.
+// specs/ratelease: a slice is only spent while the window it came from lasts,
+// and for at most confirmEvery after the store last said it does.
 type leases struct {
 	now     func() time.Time
 	maxKeys int
@@ -29,17 +44,21 @@ type lease struct {
 	limit  int
 	window time.Duration
 
-	tokens int // counted for this node and not yet spent
-	left   int // not leased to any node, as of the last refill
-	want   int // size of the last refill
-	// ends is never later than the end of the window in the store: it is
-	// counted from before the refill was sent.
-	ends    time.Time
-	pending *refill
+	tokens int   // counted for this node and not yet spent
+	left   int   // not leased to any node, as of the last reply
+	want   int   // size of the last refill
+	holds  int64 // the window the tokens were counted in
+	// ends and confirmed are counted from before the call was sent, so neither
+	// is later than the store would have it. ends is the end of the window if
+	// it does not end early; the tokens are spent only before confirmed.
+	ends      time.Time
+	confirmed time.Time
+	pending   *refill
 }
 
-// refill is the one call that is fetching a key's next slice. Requests that find
-// the slice empty wait for it instead of each making their own.
+// refill is the one call in flight for a key, fetching its next slice or
+// confirming the one held. Requests that cannot be answered without it wait for
+// it instead of each making their own.
 type refill struct {
 	done chan struct{}
 	err  error // set before done closes
@@ -73,21 +92,28 @@ func (l *leases) take(ctx context.Context, key string, limit int, window time.Du
 		}
 		pending := &refill{done: make(chan struct{})}
 		held.pending = pending
-		held.want = min(max(held.want*2, 1), maxSlice)
+		var holding int64
+		if held.tokens > 0 {
+			holding = held.holds
+		} else {
+			held.want = min(max(held.want*2, 1), maxSlice)
+		}
 		want := held.want
 		l.mu.Unlock()
 
-		return l.fetch(ctx, held, pending, want, ask)
+		return l.fetch(ctx, held, pending, want, holding, ask)
 	}
 }
 
-// fetch makes the refill that pending stands for and answers its own request
-// from it.
-func (l *leases) fetch(ctx context.Context, held *lease, pending *refill, want int, ask askFunc) (RateLimitResult, error) {
+// fetch makes the call that pending stands for and answers its own request from
+// it. Tokens held when the call fails stay unconfirmed, and so unspent.
+func (l *leases) fetch(
+	ctx context.Context, held *lease, pending *refill, want int, holding int64, ask askFunc,
+) (RateLimitResult, error) {
 	sent := l.now()
 	// Others wait on this call, so it does not end with the request that
 	// happened to make it. The Redis adapter gives it its deadline.
-	granted, left, ttl, err := ask(context.WithoutCancel(ctx), want)
+	reply, err := ask(context.WithoutCancel(ctx), want, holding)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -97,14 +123,21 @@ func (l *leases) fetch(ctx context.Context, held *lease, pending *refill, want i
 	if err != nil {
 		return RateLimitResult{}, err
 	}
-	held.left = left
-	held.ends = sent.Add(ttl)
-	if granted <= 0 {
+	held.left = reply.left
+	held.ends = sent.Add(reply.ttl)
+	held.confirmed = sent.Add(confirmEvery)
+	if reply.kept {
+		// This request takes one of the tokens the call confirmed.
+		held.tokens--
+		return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}, nil
+	}
+	held.holds = reply.window
+	if reply.granted <= 0 {
 		held.tokens = 0
 		return RateLimitResult{}, nil
 	}
 	// The store counted this request when it granted the slice.
-	held.tokens = granted - 1
+	held.tokens = reply.granted - 1
 	return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}, nil
 }
 
@@ -122,7 +155,7 @@ func (l *leases) leaseLocked(key string, limit int, window time.Duration) *lease
 }
 
 // spendLocked answers from what the node already knows, if it can: a request of
-// the slice, or the refusal of a window with nothing left to lease.
+// a confirmed slice, or the refusal of a window with nothing left to lease.
 func (held *lease) spendLocked(now time.Time) (RateLimitResult, bool) {
 	if !now.Before(held.ends) {
 		if held.pending == nil {
@@ -131,6 +164,9 @@ func (held *lease) spendLocked(now time.Time) (RateLimitResult, bool) {
 		return RateLimitResult{}, false
 	}
 	if held.tokens > 0 {
+		if !now.Before(held.confirmed) {
+			return RateLimitResult{}, false
+		}
 		held.tokens--
 		return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}, true
 	}

@@ -23,21 +23,27 @@ return {1, limit - current}
 
 // leaseScript counts a slice of a window for one node: at most what it asked
 // for, and no more than a tenth of what is left, so slices shrink to single
-// requests near the limit. It returns the slice, what is left, and the window's
-// remaining milliseconds.
+// requests near the limit. A node that names the window of a slice it still
+// holds is leased nothing while that window is the open one. A window is named
+// by the time its key expires, which a key keeps for its whole life.
+//
+// It returns the slice, what is left, the window's remaining milliseconds, the
+// window's name, and whether the held slice was kept.
 var leaseScript = redis.NewScript(`
 local limit = tonumber(ARGV[2])
-local left = limit - tonumber(redis.call("GET", KEYS[1]) or "0")
+local holding = tonumber(ARGV[4])
+local left = math.max(0, limit - tonumber(redis.call("GET", KEYS[1]) or "0"))
+if holding > 0 and redis.call("PEXPIRETIME", KEYS[1]) == holding then
+  return {0, left, redis.call("PTTL", KEYS[1]), holding, 1}
+end
 local grant = 0
 if left > 0 then
   grant = math.min(tonumber(ARGV[3]), math.max(1, math.floor(left / 10)))
   redis.call("INCRBY", KEYS[1], grant)
   redis.call("PEXPIRE", KEYS[1], ARGV[1], "NX")
   left = left - grant
-else
-  left = 0
 end
-return {grant, left, redis.call("PTTL", KEYS[1])}
+return {grant, left, redis.call("PTTL", KEYS[1]), redis.call("PEXPIRETIME", KEYS[1]), 0}
 `)
 
 const effectivelyUnlimitedRequests = 1_000_000
@@ -92,8 +98,8 @@ func (r *RedisRateLimiter) AllowOrLocal(ctx context.Context, key string, limit i
 		return RateLimitResult{Allowed: true, Remaining: limit}
 	}
 	result, err := r.leased.take(ctx, key, limit, window,
-		func(ctx context.Context, want int) (int, int, time.Duration, error) {
-			return r.askLease(ctx, key, limit, window, want)
+		func(ctx context.Context, want int, holding int64) (leaseReply, error) {
+			return r.askLease(ctx, key, limit, window, want, holding)
 		})
 	if err != nil {
 		return r.local.allow(key, limit, window)
@@ -135,22 +141,33 @@ func (r *RedisRateLimiter) count(ctx context.Context, key string, limit int, win
 	}, nil
 }
 
-func (r *RedisRateLimiter) askLease(ctx context.Context, key string, limit int, window time.Duration, want int) (int, int, time.Duration, error) {
+func (r *RedisRateLimiter) askLease(
+	ctx context.Context, key string, limit int, window time.Duration, want int, holding int64,
+) (leaseReply, error) {
 	ctx = redisadapter.With(ctx, redisadapter.RateLimit)
-	vals, err := leaseScript.Run(ctx, r.client, []string{key}, window.Milliseconds(), limit, want).Int64Slice()
+	vals, err := leaseScript.Run(ctx, r.client, []string{key}, window.Milliseconds(), limit, want, holding).Int64Slice()
 	if err != nil {
 		recordLease(ctx, leaseFailed, 0)
-		return 0, 0, 0, fmt.Errorf("rate limit lease: %w", err)
+		return leaseReply{}, fmt.Errorf("rate limit lease: %w", err)
 	}
-	if len(vals) < 3 {
+	if len(vals) < 5 {
 		recordLease(ctx, leaseFailed, 0)
-		return 0, 0, 0, fmt.Errorf("rate limit lease: unexpected script response length %d", len(vals))
+		return leaseReply{}, fmt.Errorf("rate limit lease: unexpected script response length %d", len(vals))
 	}
-	granted := int(vals[0])
+	reply := leaseReply{
+		granted: int(vals[0]),
+		left:    int(vals[1]),
+		ttl:     time.Duration(vals[2]) * time.Millisecond,
+		window:  vals[3],
+		kept:    vals[4] == 1,
+	}
 	outcome := leaseGranted
-	if granted == 0 {
+	switch {
+	case reply.kept:
+		outcome = leaseConfirmed
+	case reply.granted == 0:
 		outcome = leaseExhausted
 	}
-	recordLease(ctx, outcome, granted)
-	return granted, int(vals[1]), time.Duration(vals[2]) * time.Millisecond, nil
+	recordLease(ctx, outcome, reply.granted)
+	return reply, nil
 }

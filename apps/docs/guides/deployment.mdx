@@ -21,7 +21,7 @@ Strait needs Redis to start. If Redis stops answering later, each command gets a
 
 | What uses Redis | While it does not answer |
 |---|---|
-| General request rate limit | A node first uses what it had already counted in Redis, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
+| General request rate limit | A node uses what it had already counted in Redis for at most a second, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
 | Audit export, audit verify, and profiling rate limits | The request is refused with `503`. |
 | Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
 | Worker and stream connection limits | New connections are refused. A connected worker keeps its stream until its connection lease runs out, three times `WORKER_HEARTBEAT_TIMEOUT` after the last renewal, and is closed if Redis still does not answer then. |
