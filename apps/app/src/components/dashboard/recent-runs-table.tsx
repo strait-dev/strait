@@ -17,7 +17,11 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
-import type { JobRun, PaginatedResponse, RunStatus } from "@/hooks/api/types";
+import type {
+  PaginatedResponse,
+  RunStatus,
+  RunSummary,
+} from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
@@ -45,7 +49,7 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
     refetchInterval: LIVE_REFETCH_INTERVAL,
     refetchIntervalInBackground: false,
   });
-  const typed = data as PaginatedResponse<JobRun> | undefined;
+  const typed = data as PaginatedResponse<RunSummary> | undefined;
   const runs = typed?.data ?? [];
 
   return (

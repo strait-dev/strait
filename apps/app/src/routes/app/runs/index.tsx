@@ -39,7 +39,11 @@ import {
 } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { JobRun, PaginatedResponse, RunStatus } from "@/hooks/api/types";
+import type {
+  PaginatedResponse,
+  RunStatus,
+  RunSummary,
+} from "@/hooks/api/types";
 import {
   runsQueryOptions,
   useCancelRun,
@@ -98,7 +102,7 @@ export const Route = createFileRoute("/app/runs/")({
 
 const EMPTY_ARRAY: never[] = [];
 
-function getRunSummary(runs: JobRun[]) {
+function getRunSummary(runs: RunSummary[]) {
   const totalRuns = runs.length;
   const succeeded = runs.filter((run) => run.status === "completed").length;
   const failed = runs.filter((run) =>
@@ -133,7 +137,7 @@ function RunsPage() {
     }),
     enabled: hasProject,
   });
-  const [selectedRun, setSelectedRun] = useState<JobRun | null>(null);
+  const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const retryRun = useRetryRun();
   const cancelRun = useCancelRun();
@@ -143,7 +147,7 @@ function RunsPage() {
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const selectedStatuses = (search.status ?? EMPTY_ARRAY) as RunStatus[];
 
-  const typed = data as PaginatedResponse<JobRun> | undefined;
+  const typed = data as PaginatedResponse<RunSummary> | undefined;
   const filteredData = (() => {
     let runs = hasProject ? (typed?.data ?? []) : [];
     const query = search.query?.trim().toLowerCase();
@@ -212,7 +216,7 @@ function RunsPage() {
     });
   }
 
-  function handleRowClick(run: JobRun) {
+  function handleRowClick(run: RunSummary) {
     setSelectedRun(run);
     setSheetOpen(true);
   }

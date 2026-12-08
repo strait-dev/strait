@@ -2,21 +2,21 @@ import { Button } from "@strait/ui/components/button";
 import { IdCell } from "@strait/ui/components/id-cell";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
-import type { JobRun } from "@/hooks/api/types";
+import type { RunSummary } from "@/hooks/api/types";
 import { EyeIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
 type DlqColumnActions = {
-  onView?: (run: JobRun) => void;
-  onRetry?: (run: JobRun) => void;
-  onDiscard?: (run: JobRun) => void;
+  onView?: (run: RunSummary) => void;
+  onRetry?: (run: RunSummary) => void;
+  onDiscard?: (run: RunSummary) => void;
   disabled?: boolean;
 };
 
 export const createDlqColumns = (
   actions: DlqColumnActions = {}
-): ColumnDef<JobRun>[] => [
-  createSelectColumn<JobRun>(),
+): ColumnDef<RunSummary>[] => [
+  createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",
     header: "Run ID",
@@ -64,7 +64,7 @@ export const createDlqColumns = (
     header: "Failed at",
     cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
   },
-  createActionsColumn<JobRun>([
+  createActionsColumn<RunSummary>([
     {
       label: "View",
       icon: EyeIcon,

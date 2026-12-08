@@ -11,6 +11,7 @@ import type {
   ListParams,
   PaginatedResponse,
   RunEvent,
+  RunSummary,
 } from "@/hooks/api/types";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, HIGH_CHURN_STALE_TIME } from "@/hooks/utils";
@@ -42,11 +43,10 @@ const fetchRuns = createServerFn({ method: "GET" })
   )
   .middleware([authMiddleware])
   .handler(
-    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
-    async ({ context, data }): Promise<PaginatedResponse<JobRun>> => {
+    async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
       await requireActiveProjectAccess(context);
       return await runWithSentryReport(
-        apiEffect<PaginatedResponse<JobRun>>("/v1/runs", {
+        apiEffect<PaginatedResponse<RunSummary>>("/v1/runs", {
           params: {
             limit: data.limit,
             cursor: data.cursor,
@@ -165,7 +165,7 @@ export const useRetryRun = () => {
         queryKeys.runs.detail(data.run_id).queryKey
       );
       const previousLists = queryClient.getQueriesData<
-        PaginatedResponse<JobRun>
+        PaginatedResponse<RunSummary>
       >({ queryKey: queryKeys.runs.list._def });
 
       queryClient.setQueryData<JobRun>(
@@ -173,7 +173,7 @@ export const useRetryRun = () => {
         (old) => (old ? { ...old, status: "queued" as const } : old)
       );
 
-      queryClient.setQueriesData<PaginatedResponse<JobRun>>(
+      queryClient.setQueriesData<PaginatedResponse<RunSummary>>(
         { queryKey: queryKeys.runs.list._def },
         (old) =>
           old
@@ -239,7 +239,7 @@ export const useCancelRun = () => {
         (old) => (old ? { ...old, status: "canceled" as const } : old)
       );
 
-      queryClient.setQueriesData<PaginatedResponse<JobRun>>(
+      queryClient.setQueriesData<PaginatedResponse<RunSummary>>(
         { queryKey: queryKeys.runs.list._def },
         (old) =>
           old

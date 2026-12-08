@@ -10,12 +10,12 @@ import {
 } from "@strait/ui/components/card";
 import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
 import { useQuery } from "@tanstack/react-query";
-import type { JobRun, PaginatedResponse } from "@/hooks/api/types";
+import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
 
-function runToMessage(run: JobRun): string {
+function runToMessage(run: RunSummary): string {
   const jobId = run.job_id;
   switch (run.status) {
     case "completed":
@@ -44,7 +44,7 @@ const LiveActivityFeed = ({ hasProject = true }: { hasProject?: boolean }) => {
     refetchInterval: LIVE_REFETCH_INTERVAL,
     refetchIntervalInBackground: false,
   });
-  const typed = data as PaginatedResponse<JobRun> | undefined;
+  const typed = data as PaginatedResponse<RunSummary> | undefined;
   const runs = typed?.data ?? [];
   const items: ActivityItem[] = runs.map((run) => ({
     id: run.id,

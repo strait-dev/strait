@@ -52,7 +52,7 @@ import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { Job, JobRun, PaginatedResponse } from "@/hooks/api/types";
+import type { Job, PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
   jobHealthQueryOptions,
   jobQueryOptions,
@@ -185,12 +185,12 @@ function JobDetailPage() {
   const { data: runsData } = useSuspenseQuery(
     runsQueryOptions({ job_id: id })
   ) as {
-    data: PaginatedResponse<JobRun> | undefined;
+    data: PaginatedResponse<RunSummary> | undefined;
   };
 
   const [activeTab, setActiveTab] = useState("overview");
   const [healthWindow, setHealthWindow] = useState<HealthWindow>("7d");
-  const [selectedRun, setSelectedRun] = useState<JobRun | null>(null);
+  const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const isHydrated = useIsHydrated();
@@ -271,7 +271,7 @@ function JobDetailPage() {
     ].filter((d) => d.value > 0);
   })();
 
-  function handleRowClick(run: JobRun) {
+  function handleRowClick(run: RunSummary) {
     setSelectedRun(run);
     setSheetOpen(true);
   }

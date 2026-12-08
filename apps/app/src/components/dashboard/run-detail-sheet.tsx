@@ -106,14 +106,15 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
 
   const isFailed =
     run.status === "failed" ||
-    run.status === "dead_letter" ||
-    run.status === "crashed" ||
-    run.status === "system_failed";
+    run.status === "timed_out" ||
+    run.status === "dead_letter";
 
   const isActive =
-    run.status === "executing" ||
+    run.status === "running" ||
     run.status === "queued" ||
-    run.status === "waiting";
+    run.status === "waiting" ||
+    run.status === "paused" ||
+    run.status === "scheduled";
 
   return (
     <Sheet onOpenChange={onOpenChange} open={open}>
