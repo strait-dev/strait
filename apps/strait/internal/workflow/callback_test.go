@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1104,4 +1105,42 @@ func TestEmitEventIfConfigured_JobRunSource(t *testing.T) {
 	require.Equal(t, "run-99",
 		requeuedRunID,
 	)
+}
+
+// A reaper pass hands the engine every run it ended in one call. Each run moves its step as it
+// would through OnJobRunTerminal, and the failure of one run does not keep the others from it.
+func TestStepCallback_OnJobRunsTerminal(t *testing.T) {
+	t.Parallel()
+
+	t.Run("every run of the pass reaches its step and one failure is reported", func(t *testing.T) {
+		t.Parallel()
+		seen := map[string]int{}
+		failing := errors.New("lock failed")
+		ms := &mockCallbackStore{
+			getStepRunByJobRunIDFn: func(_ context.Context, jobRunID string) (*domain.WorkflowStepRun, error) {
+				seen[jobRunID]++
+				if jobRunID == "jr-bad" {
+					return nil, failing
+				}
+				return &domain.WorkflowStepRun{ID: "sr-" + jobRunID, WorkflowRunID: "wr-1", StepRef: "a", Status: domain.StepCompleted}, nil
+			},
+		}
+		runs := []*domain.JobRun{
+			{ID: "jr-bad", Status: domain.RunStateExpired, WorkflowStepRunID: "sr-bad"},
+			{ID: "jr-ok", Status: domain.RunStateDeadLetter, WorkflowStepRunID: "sr-ok"},
+			{ID: "jr-free", Status: domain.RunStateExpired},
+		}
+
+		err := newTestCallback(ms).OnJobRunsTerminal(context.Background(), runs)
+
+		require.ErrorIs(t, err, failing)
+		assert.Equal(t, 1, seen["jr-bad"])
+		assert.Equal(t, 1, seen["jr-ok"], "a run after the failed one still reaches its step")
+		assert.Zero(t, seen["jr-free"], "a run outside a workflow looks up no step")
+	})
+
+	t.Run("a pass that ended nothing is not an error", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, newTestCallback(&mockCallbackStore{}).OnJobRunsTerminal(context.Background(), nil))
+	})
 }

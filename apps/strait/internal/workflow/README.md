@@ -21,6 +21,9 @@ scheduler, and the API.
 
 Facts a caller must know:
 
+- `OnJobRunsTerminal` is the batched hand-off of the reaper: the runs a stale or expiry pass ended, with
+  their claims in the context. It calls `OnJobRunTerminal` for each run, so both paths move a step the
+  same way, and it joins the failures instead of stopping at the first.
 - `OnJobRunTerminal` is safe to repeat. When it returns an error the transition wrote nothing: the
   step is still `running`, a `step_advance` timer retries it, and the caller need not.
 - `TimerDriver` and `ListenForJobDependencies` need a PostgreSQL URL that does not go through a

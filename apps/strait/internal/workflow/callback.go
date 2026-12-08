@@ -296,6 +296,20 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 	return nil
 }
 
+// OnJobRunsTerminal hands the engine the runs a reaper pass ended, with the claims the pass
+// judged in ctx. Each run goes through OnJobRunTerminal, so a run ended by a pass moves its step
+// exactly as one that ended through its own completion does. A failure of one run is joined
+// into the result and does not stop the rest: the repair sweep finds a step that stayed behind.
+func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	var errs []error
+	for _, run := range runs {
+		if err := s.OnJobRunTerminal(ctx, run); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // finishJobStep records the end of the step that run executed and advances its
 // workflow run.
 func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) error {
