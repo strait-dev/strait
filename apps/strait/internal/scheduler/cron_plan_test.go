@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
@@ -101,4 +103,36 @@ func TestTRIG045_DeferredScheduleKeepsItsWatermark(t *testing.T) {
 
 		assert.Equal(t, now.Add(10*time.Second), move.Next)
 	})
+}
+
+// BenchmarkPlanBatch is the planning of one batch of due schedules: parsing each
+// expression and finding its latest due time and its next one.
+func BenchmarkPlanBatch(b *testing.B) {
+	cs := &CronScheduler{}
+	now := time.Date(2026, time.June, 1, 9, 0, 3, 0, time.UTC)
+	for name, expr := range map[string]func(i int) (string, string){
+		"every-minute-utc": func(int) (string, string) { return "* * * * *", "UTC" },
+		"hourly-utc":       func(i int) (string, string) { return fmt.Sprintf("%d * * * *", i%60), "UTC" },
+		"daily-zone":       func(i int) (string, string) { return fmt.Sprintf("%d 9 * * *", i%60), "America/New_York" },
+	} {
+		due := store.DueSchedules{Now: now}
+		for i := range cronBatchSize {
+			cron, zone := expr(i)
+			due.Schedules = append(due.Schedules, store.Schedule{
+				Key:        store.ScheduleKey{Kind: store.ScheduleKindJob, TargetID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i)},
+				ProjectID:  "00000000-0000-0000-0000-000000000001",
+				NextFireAt: now.Add(-3 * time.Second).Truncate(time.Minute),
+				Job: &domain.Job{
+					ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i), ProjectID: "00000000-0000-0000-0000-000000000001",
+					Cron: cron, Timezone: zone, Enabled: true,
+				},
+			})
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cs.planBatch(due)
+			}
+		})
+	}
 }

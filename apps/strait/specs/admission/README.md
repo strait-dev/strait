@@ -5,7 +5,7 @@ Each counts the project's runs and inserts one only if the count is under the qu
 must count one after the other. The API took the settings row and the fire took an advisory lock,
 which exclude only their own kind, and both inserted.
 
-Both now take the project's advisory lock (`store.ProjectAdmissionLockID`) first: the API before
+Both now take the project's advisory lock (`store.ProjectAdmissionLockKey`) first: the API before
 its settings and job rows (`store.LockAdmission`), the fire alone (`lockCronAdmission`). One lock
 order for both, so neither waits for a lock the other holds while it waits for one of its own.
 `Admission.cfg` checks the quota holds with two fires and two triggers; `AdmissionBroken.cfg`
@@ -28,3 +28,14 @@ leaves the API with its row alone and exceeds it.
   has nothing to count.
 - The lock timeout turns a long wait into `ErrAdmissionLockBusy` for the API; the model leaves
   timeouts out.
+
+## The key
+
+`store.ProjectAdmissionLockKey` is a 64-bit hash of the project id, split in two int32 for
+`pg_advisory_xact_lock(int, int)`. PostgreSQL keeps that lock space apart from the bigint one, which
+holds every other advisory lock of the service (the leader locks, the text-hash locks), so a
+project's key can only meet another project's. Two projects with one key (a chance of about
+1.8e19 to one per pair) wait for each other and nothing more: the lock excludes, it carries no
+data, and holders take several keys in key order, so one key held twice is one key. A collision-free
+key would need a stable integer per project, a migration that rewrites `projects` and a read on
+every trigger; the bound above is what it would buy.

@@ -76,8 +76,15 @@ Schedules are fired by one worker, the holder of the schedule lock
 (`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
 to look at it; triggers on `jobs` and `workflows` keep the rows. The leader takes due rows in
 batches and, in one transaction per batch, moves them on, claims each fire's key and writes the
-job runs (`internal/scheduler/cron_batch.go`). It sleeps until the earliest row is due, at most
-one second. A workflow run is written by the engine in transactions of its own, so a workflow
+job runs (`internal/scheduler/cron_batch.go`). `CRON_FIRE_WORKERS` workers (4 by default) fire
+batches at once; each takes only the schedules of the projects in its shard
+(`store.TakeDueScheduleShard`), so two workers never wait for the same project's admission lock
+([specs/cron-shards](../../specs/cron-shards/README.md)). The limit is the database: a fire costs
+about 1.3 ms of server time, nearly all in the run insert, and about 0.1 ms of leader CPU. On a
+4 vCPU sandbox one worker fires 1,000 to 1,600 schedules a second and four fire 1,700 to 3,000, so
+10,000 schedules due in one minute are all fired within 5 s (p99) and 100,000 within 33 s; with 100,000
+schedules spread over the hour, each minute's 1,700 fire within 2 s. It sleeps until the earliest
+row is due, at most one second. A workflow run is written by the engine in transactions of its own, so a workflow
 row moves only after its fire is decided. The next leader finds whatever was not committed still
 due.
 

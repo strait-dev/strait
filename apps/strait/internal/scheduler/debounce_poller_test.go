@@ -35,7 +35,7 @@ type mockDebounceStore struct {
 	dailyCostTimezone string
 	tryAdvisoryLockFn func(ctx context.Context, lockID int64) (bool, error)
 	txCalls           int
-	txLockIDs         []int64
+	txLockIDs         []store.AdmissionLockKey
 }
 
 type nonTransactionalDebounceStore struct {
@@ -196,13 +196,9 @@ type mockDebounceTx struct {
 }
 
 func (m *mockDebounceTx) Exec(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
-	if len(arguments) > 0 {
-		if lockID, ok := arguments[0].(int64); ok {
-			m.store.mu.Lock()
-			m.store.txLockIDs = append(m.store.txLockIDs, lockID)
-			m.store.mu.Unlock()
-		}
-	}
+	m.store.mu.Lock()
+	m.store.txLockIDs = append(m.store.txLockIDs, admissionKeysOf(arguments)...)
+	m.store.mu.Unlock()
 	return pgconn.NewCommandTag("SELECT 1"), nil
 }
 
@@ -269,7 +265,7 @@ func TestDebouncePoller_FiresDuePending(t *testing.T) {
 	require.Equal(t, []string{"dp-1"}, ds.completed)
 	require.Empty(t, ds.restored)
 	require.Equal(t, 1, ds.txCalls)
-	require.Equal(t, []int64{cronAdmissionLockID("proj-1")}, ds.txLockIDs)
+	require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-1")}, ds.txLockIDs)
 }
 
 func TestDebouncePoller_FiresDuePendingWithoutTransactionalStore(t *testing.T) {

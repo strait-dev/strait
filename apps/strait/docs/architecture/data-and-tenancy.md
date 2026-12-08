@@ -229,7 +229,14 @@ database health check runs on one further connection, outside the budget (`conne
   the lock 15 to 20 s after the network died and a standby leads about a second later
   (`store.LockSessionLiveness`, [specs/leader-failover](../../specs/leader-failover/README.md)).
   The holder stops before the server frees the lock because the lease is longer than two ping
-  intervals and a ping timeout.
+  intervals and a ping timeout. Every leader is held to this: all scheduler loops take their lock
+  through `RunWithAdvisoryLock`, and the outbox relay, which keeps its lock in a session of its
+  own, pings and leases it with the same numbers (`store.OutboxListener`). A test lists every lock
+  a loop takes and runs each against a session that goes silent, and another fails for a session
+  advisory lock taken anywhere else.
+- An admission lock is taken with two integers (`store.ProjectAdmissionLockKey`). PostgreSQL keeps
+  that lock space apart from the bigint one every other advisory lock uses, so a project's key can
+  only meet another project's, which makes the two wait for each other and nothing more.
 - Moving a read to the analytics pool (`store.ContextReadingFrom`) keeps its read scope, so row
   level security applies there as it does on the `api` pool.
 - Only the dispatch queue claims. The other queues of the process tell it about a new route

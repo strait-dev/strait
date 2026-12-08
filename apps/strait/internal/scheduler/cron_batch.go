@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"strait/internal/crashpoint"
@@ -124,14 +123,43 @@ func (b cronBatch) jobFires() []*cronJobFire {
 	return lo.Map(b.jobs, func(j cronScheduledJob, _ int) *cronJobFire { return j.fire })
 }
 
+// cronShardTaker takes the due schedules of one shard of the projects.
+type cronShardTaker interface {
+	TakeDueScheduleShard(ctx context.Context, system store.SystemScope, limit, shard, shards int) (store.DueSchedules, error)
+}
+
+func (cs *CronScheduler) batchLimit() int {
+	if cs.batchSize > 0 {
+		return cs.batchSize
+	}
+	return cronBatchSize
+}
+
+// workers is how many fire transactions run at once. A store that cannot take a
+// shard fires one at a time.
+func (cs *CronScheduler) workers() int {
+	if _, ok := cs.store.(cronShardTaker); !ok {
+		return 1
+	}
+	return max(cs.fireWorkers, 1)
+}
+
 // FireDue takes one batch of due schedules and fires them. It returns how many
 // it took.
 func (cs *CronScheduler) FireDue(ctx context.Context) (int, error) {
+	return cs.fireDueShard(ctx, 0, 1)
+}
+
+// fireDueShard is FireDue for the projects of one shard out of shards.
+func (cs *CronScheduler) fireDueShard(ctx context.Context, shard, shards int) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "cron.FireDue")
 	defer span.End()
 
 	batch, err := cs.runScheduleBatch(ctx, func(ctx context.Context) (store.DueSchedules, error) {
-		return cs.store.TakeDueSchedules(ctx, cronLeaderScope, cronBatchSize)
+		if taker, ok := cs.store.(cronShardTaker); ok && shards > 1 {
+			return taker.TakeDueScheduleShard(ctx, cronLeaderScope, cs.batchLimit(), shard, shards)
+		}
+		return cs.store.TakeDueSchedules(ctx, cronLeaderScope, cs.batchLimit())
 	})
 	switch {
 	case err == nil:
@@ -398,14 +426,7 @@ func lockCronAdmission(ctx context.Context, tx store.DBTX, fires []*cronJobFire)
 	if tx == nil {
 		return nil
 	}
-	ids := lo.Uniq(lo.Map(fires, func(f *cronJobFire, _ int) int64 { return cronAdmissionLockID(f.job.ProjectID) }))
-	slices.Sort(ids)
-	var err error
-	if len(ids) == 1 {
-		_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", ids[0])
-	} else {
-		_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(k) FROM unnest($1::bigint[]) AS k", ids)
-	}
+	err := store.LockProjectsAdmission(ctx, tx, lo.Map(fires, func(f *cronJobFire, _ int) string { return f.job.ProjectID }))
 	if err != nil {
 		return fmt.Errorf("acquire cron admission lock: %w", err)
 	}

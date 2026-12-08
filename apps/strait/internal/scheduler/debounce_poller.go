@@ -191,7 +191,7 @@ func (p *DebouncePoller) inFireTx(ctx context.Context, projectID string, fn func
 		return fn(ctx, nil)
 	}
 	return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		if _, err := tx.Exec(txCtx, "SELECT pg_advisory_xact_lock($1)", cronAdmissionLockID(projectID)); err != nil {
+		if err := store.LockProjectAdmission(txCtx, tx, projectID); err != nil {
 			return fmt.Errorf("acquire debounce admission lock: %w", err)
 		}
 		return fn(txCtx, tx)

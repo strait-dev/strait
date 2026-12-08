@@ -138,3 +138,40 @@ func splitAddr(t *testing.T, addr string) (string, uint16) {
 	require.NoError(t, err)
 	return host, uint16(port)
 }
+
+// An admission lock is taken with two integers. PostgreSQL keeps that lock space
+// apart from the one bigint locks live in, so no project's key can ever wait on a
+// leader lock or on a lock keyed on a text hash.
+func TestTRIG044_AdmissionLockSharesNoSpaceWithBigintLocks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	project := "00000000-0000-0000-0000-00000000a001"
+	key := store.ProjectAdmissionLockKey(project)
+	// The single bigint a naive reader of the pair would build.
+	asBigint := int64(key.Class)<<32 | int64(uint32(key.Object))
+
+	holder, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = holder.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, asBigint)
+	require.NoError(t, err)
+
+	other, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = other.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = other.Exec(ctx, `SET LOCAL lock_timeout = '1s'`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	require.NoError(t, store.LockProjectAdmission(ctx, other, project), "the bigint lock does not hold the admission lock")
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
+
+	// Two transactions on one project still exclude each other.
+	third, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = third.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = third.Exec(ctx, `SET LOCAL lock_timeout = '300ms'`)
+	require.NoError(t, err)
+	assert.Error(t, store.LockProjectAdmission(ctx, third, project), "the admission lock excludes a second holder")
+}
