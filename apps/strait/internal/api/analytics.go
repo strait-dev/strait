@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -28,8 +30,11 @@ type PerformanceAnalyticsInput struct {
 	PeriodHours int `query:"period_hours"`
 }
 
+// PerformanceAnalyticsOutput is typed so the OpenAPI document, and the types the
+// dashboard generates from it, name the slowest jobs, the throughput and the health
+// summary.
 type PerformanceAnalyticsOutput struct {
-	Body any
+	Body *store.PerformanceAnalytics
 }
 
 func (s *Server) handleGetPerformanceAnalytics(ctx context.Context, input *PerformanceAnalyticsInput) (*PerformanceAnalyticsOutput, error) {
