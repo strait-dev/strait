@@ -144,6 +144,26 @@ export type paths = {
     patch?: never;
     trace?: never;
   };
+  "/sdk/v1/runs/{runID}/events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a batch of log entries
+     * @description Sends up to 500 log entries from the running job in one request. The run's timeline keeps 10,000 events; the response counts the ones that did not fit.
+     */
+    post: operations["sdk-events"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/sdk/v1/runs/{runID}/fail": {
     parameters: {
       query?: never;
@@ -7571,6 +7591,81 @@ export type components = {
       run_id: string;
       type: string;
     };
+    RunListResponse: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/RunListResponse.json
+       */
+      readonly $schema?: string;
+      data: {
+        /** Format: int64 */
+        attempt: number;
+        batch_id?: string;
+        concurrency_key?: string;
+        continuation_of?: string;
+        /** Format: date-time */
+        created_at: string;
+        created_by?: string;
+        /** Format: date-time */
+        deadline_at?: string;
+        debug_mode: boolean;
+        error?: string;
+        execution_mode?: string;
+        /** Format: date-time */
+        expires_at?: string;
+        failure_reason?: string;
+        /** Format: date-time */
+        finished_at?: string;
+        /** Format: date-time */
+        heartbeat_at?: string;
+        id: string;
+        idempotency_key?: string;
+        is_rollback?: boolean;
+        job_id: string;
+        /** Format: int64 */
+        job_version: number;
+        job_version_id?: string;
+        /** Format: int64 */
+        lineage_depth: number;
+        /** Format: int64 */
+        max_attempts?: number;
+        /** Format: int64 */
+        max_attempts_override?: number;
+        metadata?: {
+          [key: string]: string;
+        };
+        /** Format: date-time */
+        next_retry_at?: string;
+        parent_run_id?: string;
+        /** Format: int64 */
+        priority: number;
+        project_id: string;
+        queue_name?: string;
+        replay_of_run_id?: string;
+        retry_backoff?: string;
+        /** Format: int64 */
+        retry_initial_delay_secs?: number;
+        /** Format: int64 */
+        retry_max_delay_secs?: number;
+        /** Format: int64 */
+        run_timeout_secs_override?: number;
+        /** Format: date-time */
+        scheduled_at?: string;
+        /** Format: date-time */
+        started_at?: string;
+        status: string;
+        tags?: {
+          [key: string]: string;
+        };
+        /** Format: int64 */
+        timeout_secs_override?: number;
+        triggered_by: string;
+        workflow_step_run_id?: string;
+      }[];
+      has_more: boolean;
+      next_cursor?: string;
+    };
     RunOutput: {
       /**
        * Format: uri
@@ -7690,6 +7785,34 @@ export type components = {
       status: string;
       /** @description A per-run budget was passed: the run should stop working. */
       stop: boolean;
+    };
+    SDKEventsRequest: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/SDKEventsRequest.json
+       */
+      readonly $schema?: string;
+      /** @description Events in the order they happened. */
+      events: components["schemas"]["SDKLogRequest"][] | null;
+    };
+    SDKEventsResponse: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/SDKEventsResponse.json
+       */
+      readonly $schema?: string;
+      /**
+       * Format: int64
+       * @description Events written to the run's timeline.
+       */
+      accepted: number;
+      /**
+       * Format: int64
+       * @description Events past the cap of 10,000 events a timeline keeps.
+       */
+      dropped: number;
     };
     SDKFailRequest: {
       /**
@@ -9259,6 +9382,86 @@ export interface operations {
       };
     };
   };
+  "sdk-events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runID: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SDKEventsRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SDKEventsResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   "sdk-fail": {
     parameters: {
       query?: never;
@@ -10567,7 +10770,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PaginatedResponse"];
+          "application/json": components["schemas"]["RunListResponse"];
         };
       };
       /** @description Bad Request */
@@ -22105,7 +22308,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PaginatedResponse"];
+          "application/json": components["schemas"]["RunListResponse"];
         };
       };
       /** @description Bad Request */
@@ -23907,7 +24110,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PaginatedResponse"];
+          "application/json": components["schemas"]["RunListResponse"];
         };
       };
       /** @description Bad Request */
@@ -24293,7 +24496,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PaginatedResponse"];
+          "application/json": components["schemas"]["RunListResponse"];
         };
       };
       /** @description Bad Request */
@@ -24567,7 +24770,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PaginatedResponse"];
+          "application/json": components["schemas"]["RunListResponse"];
         };
       };
       /** @description Bad Request */
@@ -25065,7 +25268,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PaginatedResponse"];
+          "application/json": components["schemas"]["RunListResponse"];
         };
       };
       /** @description Bad Request */
