@@ -369,8 +369,8 @@ type BatchOperationStore interface {
 
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
-	GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
+	GetDeploymentVersionScoped(ctx context.Context, scope ProjectScope, deploymentID string) (*domain.DeploymentVersion, error)
+	ListDeploymentVersionsScoped(ctx context.Context, scope ProjectScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
 	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)

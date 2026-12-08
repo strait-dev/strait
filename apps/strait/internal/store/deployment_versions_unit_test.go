@@ -170,7 +170,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}}
-		got, err := New(db).GetDeploymentVersion(context.Background(), "missing", "project-1")
+		got, err := New(db).GetDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorIs(t, err, ErrDeploymentVersionNotFound)
 		require.Nil(t, got)
 
@@ -178,7 +178,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		db = &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return readErr }}
 		}}
-		got, err = New(db).GetDeploymentVersion(context.Background(), "deployment-1", "project-1")
+		got, err = New(db).GetDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1")
 		require.ErrorIs(t, err, readErr)
 		require.Nil(t, got)
 	})
@@ -232,7 +232,7 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 		cursor := now.Add(time.Minute)
 		db := &mockDBTX{queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 			require.Contains(t, sql, "ORDER BY created_at DESC, id DESC")
-			require.Equal(t, []any{"project-1", "production", cursor, 50}, args)
+			require.Equal(t, []any{unitScopeProjectID, "production", cursor, 50}, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
 					fillDeploymentVersionDest(dest, "deployment-1", domain.DeploymentVersionStatusDraft, now, false)
@@ -241,7 +241,7 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 			}}, nil
 		}}
 
-		got, err := New(db).ListDeploymentVersions(context.Background(), "project-1", "production", 0, &domain.PageCursor{CreatedAt: cursor})
+		got, err := New(db).ListDeploymentVersionsScoped(context.Background(), scopedProject(unitScopeProjectID), "production", 0, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "deployment-1", got[0].ID)
@@ -254,7 +254,7 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 		db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 			return nil, queryErr
 		}}
-		got, err := New(db).ListDeploymentVersions(context.Background(), "project-1", "", 10, nil)
+		got, err := New(db).ListDeploymentVersionsScoped(context.Background(), scopedProject(unitScopeProjectID), "", 10, nil)
 		require.ErrorIs(t, err, queryErr)
 		require.Nil(t, got)
 
@@ -264,7 +264,7 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 				func(...any) error { return scanErr },
 			}}, nil
 		}}
-		got, err = New(db).ListDeploymentVersions(context.Background(), "project-1", "", 10, nil)
+		got, err = New(db).ListDeploymentVersionsScoped(context.Background(), scopedProject(unitScopeProjectID), "", 10, nil)
 		require.ErrorIs(t, err, scanErr)
 		require.Nil(t, got)
 
@@ -272,7 +272,7 @@ func TestListDeploymentVersionsUnit(t *testing.T) {
 		db = &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 			return &mockRows{err: rowsErr}, nil
 		}}
-		got, err = New(db).ListDeploymentVersions(context.Background(), "project-1", "", 10, nil)
+		got, err = New(db).ListDeploymentVersionsScoped(context.Background(), scopedProject(unitScopeProjectID), "", 10, nil)
 		require.ErrorIs(t, err, rowsErr)
 		require.Nil(t, got)
 	})

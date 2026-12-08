@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -155,6 +156,74 @@ func TestScopedAccessReadsHoldTheProject(t *testing.T) {
 			n, err := read.count(owner)
 			require.NoError(t, err)
 			assert.NotZero(t, n)
+		})
+		t.Run("DB-002 another project reads nothing: "+read.name, func(t *testing.T) {
+			n, err := read.count(other)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+		t.Run("DB-013 no scope is refused: "+read.name, func(t *testing.T) {
+			_, err := read.count(store.ProjectScope{})
+			require.ErrorIs(t, err, store.ErrMissingScope)
+		})
+	}
+
+	_, err := testDB.Pool.Exec(ctx, `UPDATE projects SET deleted_at = now() WHERE id = $1`, projectID)
+	require.NoError(t, err)
+	for _, read := range reads {
+		t.Run("DB-004 a soft-deleted project reads nothing: "+read.name, func(t *testing.T) {
+			n, err := read.count(owner)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+	}
+}
+
+// The reads of a project's deployment versions and workflow policy hold the project of the caller.
+func TestScopedDeploymentAndPolicyReadsHoldTheProject(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	projectID := accProject(t, ctx, q)
+	owner := scopedProject(projectID)
+	other := scopedProject(accProject(t, ctx, q))
+
+	deployment := newDeployment(projectID, "production", "node")
+	require.NoError(t, q.CreateDeploymentVersion(ctx, deployment))
+	require.NoError(t, q.UpsertWorkflowPolicy(ctx, &domain.WorkflowPolicy{ProjectID: projectID, MaxFanOut: 4, MaxDepth: 3}))
+
+	reads := []struct {
+		name  string
+		count func(scope store.ProjectScope) (int, error)
+	}{
+		{"GetDeploymentVersionScoped", func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetDeploymentVersionScoped(ctx, scope, deployment.ID)
+			if errors.Is(err, store.ErrDeploymentVersionNotFound) {
+				return 0, nil
+			}
+			if row == nil {
+				return 0, err
+			}
+			return 1, err
+		}},
+		{"ListDeploymentVersionsScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListDeploymentVersionsScoped(ctx, scope, "", 10, nil)
+			return len(rows), err
+		}},
+		{"GetWorkflowPolicyByProjectScoped", func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetWorkflowPolicyByProjectScoped(ctx, scope)
+			if row == nil {
+				return 0, err
+			}
+			return 1, err
+		}},
+	}
+	for _, read := range reads {
+		t.Run("DB-001 the owner reads its rows: "+read.name, func(t *testing.T) {
+			n, err := read.count(owner)
+			require.NoError(t, err)
+			assert.Equal(t, 1, n)
 		})
 		t.Run("DB-002 another project reads nothing: "+read.name, func(t *testing.T) {
 			n, err := read.count(other)

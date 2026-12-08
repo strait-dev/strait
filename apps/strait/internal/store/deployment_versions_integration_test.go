@@ -44,7 +44,7 @@ func TestCreateAndGetDeploymentVersion(t *testing.T) {
 		UpdatedAt.
 		IsZero())
 
-	got, err := q.GetDeploymentVersion(ctx, deployment.ID, deployment.ProjectID)
+	got, err := q.GetDeploymentVersionScoped(ctx, scopedProject(deployment.ProjectID), deployment.ID)
 	require.NoError(t, err)
 	require.Equal(t, deployment.
 		ID, got.
@@ -114,13 +114,13 @@ func TestPromoteDeploymentVersion_SinglePromotedPerEnvironment(t *testing.T) {
 			Status,
 	)
 
-	latest, err := q.GetDeploymentVersion(ctx, dep2.ID, dep2.ProjectID)
+	latest, err := q.GetDeploymentVersionScoped(ctx, scopedProject(dep2.ProjectID), dep2.ID)
 	require.NoError(t, err)
 	require.NotNil(t, latest.
 		PromotedAt,
 	)
 
-	old, err := q.GetDeploymentVersion(ctx, dep1.ID, dep1.ProjectID)
+	old, err := q.GetDeploymentVersionScoped(ctx, scopedProject(dep1.ProjectID), dep1.ID)
 	require.NoError(t, err)
 	require.Nil(t, old.
 		PromotedAt,
@@ -185,7 +185,7 @@ func TestListDeploymentVersions(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	versions, err := q.ListDeploymentVersions(ctx, testutil.ID("project-deploy-list"), "production", 10, nil)
+	versions, err := q.ListDeploymentVersionsScoped(ctx, scopedProject(testutil.ID("project-deploy-list")), "production", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, versions,
 
@@ -193,7 +193,7 @@ func TestListDeploymentVersions(t *testing.T) {
 	require.False(t, versions[0].CreatedAt.
 		Before(versions[1].CreatedAt))
 
-	_, err = q.GetDeploymentVersion(ctx, testutil.ID("missing"), testutil.ID("project-deploy-list"))
+	_, err = q.GetDeploymentVersionScoped(ctx, scopedProject(testutil.ID("project-deploy-list")), testutil.ID("missing"))
 	require.True(t, errors.Is(err, store.
 		ErrDeploymentVersionNotFound,
 	))

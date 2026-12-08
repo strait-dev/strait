@@ -34,7 +34,7 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 		CreatedAt.
 		IsZero())
 
-	got, err := q.GetWorkflowPolicyByProject(ctx, testutil.ID("project-workflow-policy"))
+	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("project-workflow-policy")))
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.EqualValues(t, 10, got.
@@ -118,7 +118,7 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 		updated),
 	)
 
-	got, err := q.GetWorkflowPolicyByProject(ctx, testutil.ID("project-workflow-policy-update"))
+	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("project-workflow-policy-update")))
 	require.NoError(t, err)
 	require.EqualValues(t, 20, got.
 		MaxFanOut,
@@ -134,7 +134,7 @@ func TestGetWorkflowPolicyByProject_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	got, err := q.GetWorkflowPolicyByProject(ctx, testutil.ID("nonexistent-project"))
+	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")))
 	require.NoError(t, err)
 	require.Nil(t, got)
 

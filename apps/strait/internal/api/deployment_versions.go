@@ -118,7 +118,11 @@ func (s *Server) handleListDeploymentVersions(ctx context.Context, input *ListDe
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	versions, err := s.store.ListDeploymentVersions(ctx, projectID, input.Environment, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.store.ListDeploymentVersionsScoped(ctx, scope, input.Environment, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list deployment versions")
 	}

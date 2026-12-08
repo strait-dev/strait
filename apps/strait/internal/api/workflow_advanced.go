@@ -68,7 +68,11 @@ func (s *Server) handleGetWorkflowPolicy(ctx context.Context, input *GetWorkflow
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
-	policy, err := s.store.GetWorkflowPolicyByProject(ctx, input.ProjectID)
+	scope, err := requestProjectScope(input.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get workflow policy")
 	}
