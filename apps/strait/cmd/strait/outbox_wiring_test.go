@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/config"
@@ -83,4 +84,15 @@ func TestForwardWakes(t *testing.T) {
 
 		assert.Equal(t, int32(2), woken.Load())
 	})
+}
+
+// FAILOPEN-RELAY-6: the namespaces the relay writes barriers for are the ones
+// whose staleness is access, each with a barrier that outlives its tier's entries.
+func TestBarrierTTLs(t *testing.T) {
+	got := barrierTTLs(&config.Config{PermissionCacheTTL: 5 * time.Minute, APIKeyCacheTTL: 30 * time.Second})
+	assert.Equal(t, map[string]time.Duration{"permission": 10 * time.Minute, "authn_keys": time.Minute}, got)
+
+	got = barrierTTLs(&config.Config{})
+	assert.GreaterOrEqual(t, got["permission"], time.Minute)
+	assert.GreaterOrEqual(t, got["authn_keys"], time.Minute)
 }

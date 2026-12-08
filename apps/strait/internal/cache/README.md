@@ -61,7 +61,11 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   floor for the key in this process (`floorSet`): it refuses any L2 entry older than the barrier
   until the entry's TTL ends. Other nodes can still serve the old L2 entry until its TTL, so a
   caller that revokes something (an API key) must not report success on that error. A caller that
-  cannot refuse, such as a permission change, logs it.
+  cannot refuse, such as a permission change, logs it, and the outbox relay finishes the job: the
+  change committed a `cache.*` event, and `BarrierWriter` writes the same barrier to L2 for the
+  relay until Redis takes it.
+- `BarrierWriter` writes under the keys a `Tier` over `NewRedisL2` uses, `strait:cache:<namespace>:<key>`.
+  A namespace it was not given a TTL for is skipped.
 - The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
 - `strait_cachebus_flushes_total` counts flushes by reason.

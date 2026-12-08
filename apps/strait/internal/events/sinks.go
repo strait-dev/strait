@@ -33,6 +33,7 @@ const (
 	sinkLogDrain     = "log drain feed"
 	sinkRealtime     = "realtime"
 	sinkCache        = "cache invalidation"
+	sinkBarrier      = "cache barrier"
 	sinkJobStats     = "job stats"
 )
 
@@ -41,6 +42,12 @@ const (
 	runAuditSchema          = "run.audit.v1"
 	runAuditActor           = "system:events"
 	broadcastTimeout        = 2 * time.Second
+	// barrierTimeout bounds one barrier write. A pass holds its transaction open
+	// meanwhile, so it is short, and one failure ends the pass's writes.
+	barrierTimeout = 2 * time.Second
+	// barrierMaxBackoff caps the wait before a barrier is written again: a stale
+	// permission is served until it is, so the wait stays short.
+	barrierMaxBackoff = 15 * time.Second
 	// jobDependencyListLimit is the page size inside the cached dependency list's
 	// key.
 	jobDependencyListLimit = 1000
@@ -420,18 +427,22 @@ type cachePayload struct {
 var cacheKeys = map[string]struct {
 	namespace string
 	key       func(cachePayload) string
+	// clocked is set when the API writes this namespace's barriers with the time
+	// of the change, not the row's cache_version, which a deleted row cannot
+	// advance: the relay's barrier then has to be as new as the clock.
+	clocked bool
 }{
-	"api_key":      {"authn_keys", func(p cachePayload) string { return p.KeyHash }},
-	"project_role": {"permission_project", func(p cachePayload) string { return p.ProjectID }},
-	"member_permission": {"permission", func(p cachePayload) string {
+	"api_key":      {namespace: "authn_keys", key: func(p cachePayload) string { return p.KeyHash }},
+	"project_role": {namespace: "permission_project", key: func(p cachePayload) string { return p.ProjectID }},
+	"member_permission": {namespace: "permission", clocked: true, key: func(p cachePayload) string {
 		if p.ProjectID == "" || p.UserID == "" {
 			return ""
 		}
 		return p.ProjectID + "\x00" + p.UserID
 	}},
-	"project_quota": {"quota", func(p cachePayload) string { return p.ProjectID }},
-	"job":           {"worker_job", func(p cachePayload) string { return p.ID }},
-	"job_dependency": {"api_job_dependencies", func(p cachePayload) string {
+	"project_quota": {namespace: "quota", key: func(p cachePayload) string { return p.ProjectID }},
+	"job":           {namespace: "worker_job", key: func(p cachePayload) string { return p.ID }},
+	"job_dependency": {namespace: "api_job_dependencies", key: func(p cachePayload) string {
 		if p.JobID == "" {
 			return ""
 		}

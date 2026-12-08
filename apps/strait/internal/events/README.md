@@ -44,6 +44,10 @@ Exported interfaces:
   of its own.
 - `Realtime`: `PublishBatch`.
 - `CacheInvalidator`: `PublishInvalidate`.
+- `BarrierWriter`: `WriteBarrier`. The relay calls it for a cache event before it marks the event
+  delivered, so a revoked key or a removed permission is refused by the shared cache. A failed write
+  keeps the event, with a backoff of at most 15 s, and is never given up on; one failure ends the
+  pass's writes.
 - `SLOWaker`: `Wake`. It must not block.
 - `Analytics`: `Insert`, `Healthy`.
 - `LogDrain`: `Enqueue` takes each new Record entry. It must not block.
@@ -63,6 +67,7 @@ a finished run's timeline is paged out to analytics.
 - `Listener`: `store.OutboxListener`. Hypothetical.
 - `Realtime`: the Redis publisher and test recorders. Real.
 - `CacheInvalidator`: the cache bus and test recorders. Real.
+- `BarrierWriter`: `cache.BarrierWriter` and test recorders. Real.
 - `SLOWaker`: the scheduler's SLO evaluator and test recorders. Real.
 - `Analytics`: the ClickHouse exporter and test recorders. Real.
 - `LogDrain`: the SIEM drain in `internal/logdrain` and test recorders. Real.
@@ -211,7 +216,9 @@ entries in the `seq` ranges that `record.appended` events name.
 - The log drain gets an entry only after the pass commits, and only from the chain of the event's
   project. The drain buffers in memory, so a process that dies can lose what it queued.
 - Redis publishes are best effort. A Redis outage must not hold back delivery rows, a client
-  reads current state when it reconnects, and cached values expire.
+  reads current state when it reconnects, and cached values expire. The one exception is the
+  barrier of a cache event for a permission or an API key (`Config.Barrier`): its write is part of
+  the delivery, because the entry it replaces is access that was taken away.
 - Sinks take the project from the event row, never from its payload. A run id does come out of
   the payload, so what is read about a run is used only when the run is in the event's project,
   and an id that is not a UUID is not looked up.
