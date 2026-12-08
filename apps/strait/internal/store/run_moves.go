@@ -27,28 +27,31 @@ func (a *sqlArgs) add(value any) string {
 	return fmt.Sprintf("$%d", len(*a))
 }
 
-// runStatusColumns are the fields a status change may write, by the column they write. The
+// runStatusColumns are the fields a status change may write, by the column they write. A field
+// with no column adds to another: next_retry_before_expiry holds the wake time of next_retry_at
+// at or before the run's expiry while that is ahead, and is for a move of one run. The
 // heartbeat belongs to the attempt, not to the run, so a status change ignores it.
 var runStatusColumns = map[string]string{
-	"attempt":              "attempt",
-	"payload":              "payload",
-	"result":               "result",
-	"error":                "error",
-	"failure_reason":       "failure_reason",
-	"triggered_by":         "triggered_by",
-	"scheduled_at":         "scheduled_at",
-	"started_at":           "started_at",
-	"finished_at":          "finished_at",
-	"heartbeat_at":         "",
-	"next_retry_at":        "next_retry_at",
-	"expires_at":           "expires_at",
-	"execution_trace":      "execution_trace",
-	"workflow_step_run_id": "workflow_step_run_id",
-	"debug_mode":           "debug_mode",
-	"continuation_of":      "continued_from_run_id",
-	"lineage_depth":        "lineage_depth",
-	"priority":             "priority",
-	"metadata":             "metadata",
+	"attempt":                  "attempt",
+	"payload":                  "payload",
+	"result":                   "result",
+	"error":                    "error",
+	"failure_reason":           "failure_reason",
+	"triggered_by":             "triggered_by",
+	"scheduled_at":             "scheduled_at",
+	"started_at":               "started_at",
+	"finished_at":              "finished_at",
+	"heartbeat_at":             "",
+	"next_retry_at":            "next_retry_at",
+	"next_retry_before_expiry": "",
+	"expires_at":               "expires_at",
+	"execution_trace":          "execution_trace",
+	"workflow_step_run_id":     "workflow_step_run_id",
+	"debug_mode":               "debug_mode",
+	"continuation_of":          "continued_from_run_id",
+	"lineage_depth":            "lineage_depth",
+	"priority":                 "priority",
+	"metadata":                 "metadata",
 }
 
 func validateRunStatusFields(fields map[string]any) error {
@@ -136,7 +139,13 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 			if err != nil {
 				return nil, fmt.Errorf("move field %s: %w", key, err)
 			}
-			sets = append(sets, "next_retry_at = now() + "+args.add(delay)+"::interval")
+			due := "now() + " + args.add(delay) + "::interval"
+			if capped, _ := fields["next_retry_before_expiry"].(bool); capped {
+				// The expiry is a time the database stamped, so the wake time is held to it here:
+				// a process that compared the two would compare two clocks.
+				due = "CASE WHEN r.expires_at > now() THEN LEAST(" + due + ", r.expires_at) ELSE " + due + " END"
+			}
+			sets = append(sets, "next_retry_at = "+due)
 			continue
 		}
 		value, err := runStatusValue(key, fields[key])

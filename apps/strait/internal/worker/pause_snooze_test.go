@@ -20,7 +20,6 @@ func TestSnoozeWakeAt(t *testing.T) {
 	tests := []struct {
 		name      string
 		requested *time.Time
-		expires   *time.Time
 		want      time.Duration
 	}{
 		{name: "RUNS-168 a requested time is kept", requested: at(time.Minute), want: time.Minute},
@@ -28,15 +27,42 @@ func TestSnoozeWakeAt(t *testing.T) {
 		{name: "RUNS-169 a past time wakes now", requested: at(-time.Hour)},
 		{name: "RUNS-169 the present wakes now", requested: at(0)},
 		{name: "RUNS-169 a huge delay is capped", requested: at(100 * 365 * 24 * time.Hour), want: maxSnoozeDelay},
-		{name: "a start deadline that falls first wakes the run", requested: at(time.Hour), expires: at(time.Minute), want: time.Minute},
-		{name: "a passed start deadline changes nothing", requested: at(time.Hour), expires: at(-time.Minute), want: time.Hour},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			run := &domain.JobRun{ExpiresAt: tt.expires}
+			assert.Equal(t, now.Add(tt.want), snoozeWakeAt(tt.requested, now))
+		})
+	}
+}
 
-			assert.Equal(t, now.Add(tt.want), snoozeWakeAt(run, tt.requested, now))
+// DUR-095: a run's expiry is a time the database stamped, so a worker whose clock is off must
+// not weigh it against its own wake time. The wake time is the worker's, and the write asks the
+// store to hold it to the expiry.
+func TestSnoozeLeavesTheExpiryToTheStore(t *testing.T) {
+	t.Parallel()
+	for name, expires := range map[string]time.Time{
+		"an expiry an hour ahead of the worker clock":  time.Now().Add(time.Hour),
+		"an expiry an hour behind the worker clock":    time.Now().Add(-time.Hour),
+		"an expiry before the wake time of the worker": time.Now().Add(30 * time.Second),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &mockExecutorStore{}
+			exec := newSnoozeTestExecutor(t, store, 3)
+			run := testRun(2)
+			run.Status = domain.RunStateRunning
+			run.ExpiresAt = &expires
+			wake := time.Now().Add(10 * time.Minute)
+
+			exec.snoozeRun(context.Background(), run, "job bulkhead at capacity", &wake)
+
+			updates := store.statusUpdates()
+			require.Len(t, updates, 1)
+			at, ok := updates[0].fields["next_retry_at"].(*time.Time)
+			require.True(t, ok)
+			assert.WithinDuration(t, wake, *at, time.Second, "the wake time is the one asked for")
+			assert.Equal(t, true, updates[0].fields["next_retry_before_expiry"])
 		})
 	}
 }
