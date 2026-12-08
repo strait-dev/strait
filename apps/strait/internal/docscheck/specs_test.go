@@ -76,6 +76,24 @@ func looksLikeGoName(token string) bool {
 	return inner || (strings.Contains(token, ".") && regexp.MustCompile(`[A-Z]`).MatchString(token))
 }
 
+// modelDeclarations returns the constants, variables and operators the spec of dir declares, so
+// a README that names one of them (a constant such as NoRow) is not read as a reference to code.
+func modelDeclarations(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	names := map[string]bool{}
+	decl := regexp.MustCompile(`(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:==|,|\(|$)`)
+	files, err := filepath.Glob(filepath.Join(dir, "*.tla"))
+	require.NoError(t, err)
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		require.NoError(t, err)
+		for _, m := range decl.FindAllStringSubmatch(string(body), -1) {
+			names[m[1]] = true
+		}
+	}
+	return names
+}
+
 // tableCodeCells returns the second cell of every row of the action table of a spec README.
 func tableCodeCells(readme string) []string {
 	start := specTableHead.FindStringIndex(readme)
@@ -116,6 +134,7 @@ func TestSpecREADMEsNameExistingCode(t *testing.T) {
 			body, err := os.ReadFile(readme)
 			require.NoError(t, err)
 
+			modelNames := modelDeclarations(t, filepath.Dir(readme))
 			var missing []string
 			for _, cell := range tableCodeCells(string(body)) {
 				for _, m := range specCodeFile.FindAllStringSubmatch(cell, -1) {
@@ -125,7 +144,7 @@ func TestSpecREADMEsNameExistingCode(t *testing.T) {
 				}
 				for _, m := range specCodeName.FindAllStringSubmatch(cell, -1) {
 					token := m[1]
-					if !looksLikeGoName(token) {
+					if !looksLikeGoName(token) || modelNames[token] {
 						continue
 					}
 					if _, listed := specNamesNotInCode[token]; listed {
