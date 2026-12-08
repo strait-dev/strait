@@ -153,7 +153,7 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (step_kind, outcome) (rate(strait_workflow_step_progressions_total[$interval]))",
+            "expr": "sum by (step_kind, outcome) (rate(strait_workflow_step_duration_seconds_count[$interval]))",
             "legendFormat": "{{step_kind}} {{outcome}}",
             "datasource": {
               "type": "prometheus",

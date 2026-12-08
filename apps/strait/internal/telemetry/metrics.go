@@ -19,32 +19,31 @@ import (
 )
 
 type Metrics struct {
-	RunTransitions           metric.Int64Counter
-	DequeueDuration          metric.Float64Histogram
-	DispatchDuration         metric.Float64Histogram
-	DispatchErrors           metric.Int64Counter
-	ReaperOperations         metric.Int64Counter
-	ReaperRecordsDeleted     metric.Int64Counter
-	CronTriggers             metric.Int64Counter
-	PollerRunsQueued         metric.Int64Counter
-	WorkflowTriggers         metric.Int64Counter
-	WorkflowStepProgressions metric.Int64Counter
-	QueueDepth               metric.Int64ObservableGauge
-	ExecutionTraceDispatch   metric.Float64Histogram
-	ExecutionTraceQueueWait  metric.Float64Histogram
-	WebhookDeliveriesTotal   metric.Int64Counter
-	WebhookDeliveryDuration  metric.Float64Histogram
-	WebhookDeliveryAttempts  metric.Int64Counter
-	WebhookRetryAttempts     metric.Int64Counter
-	WebhookCircuitBreaker    metric.Int64Gauge
-	EndpointHealthScore      metric.Float64Gauge
-	WebhookPayloadBytes      metric.Int64Histogram
-	AnalyticsQueryDuration   metric.Float64Histogram
-	BulkOperationsTotal      metric.Int64Counter
-	BulkItemsProcessed       metric.Int64Counter
-	ChildCancellationsTotal  metric.Int64Counter
-	LatencyAnomalies         metric.Int64Counter
-	SnoozeTotal              metric.Int64Counter
+	RunTransitions          metric.Int64Counter
+	DequeueDuration         metric.Float64Histogram
+	DispatchDuration        metric.Float64Histogram
+	DispatchErrors          metric.Int64Counter
+	ReaperOperations        metric.Int64Counter
+	ReaperRecordsDeleted    metric.Int64Counter
+	CronTriggers            metric.Int64Counter
+	PollerRunsQueued        metric.Int64Counter
+	WorkflowTriggers        metric.Int64Counter
+	QueueDepth              metric.Int64ObservableGauge
+	ExecutionTraceDispatch  metric.Float64Histogram
+	ExecutionTraceQueueWait metric.Float64Histogram
+	WebhookDeliveriesTotal  metric.Int64Counter
+	WebhookDeliveryDuration metric.Float64Histogram
+	WebhookDeliveryAttempts metric.Int64Counter
+	WebhookRetryAttempts    metric.Int64Counter
+	WebhookCircuitBreaker   metric.Int64Gauge
+	EndpointHealthScore     metric.Float64Gauge
+	WebhookPayloadBytes     metric.Int64Histogram
+	AnalyticsQueryDuration  metric.Float64Histogram
+	BulkOperationsTotal     metric.Int64Counter
+	BulkItemsProcessed      metric.Int64Counter
+	ChildCancellationsTotal metric.Int64Counter
+	LatencyAnomalies        metric.Int64Counter
+	SnoozeTotal             metric.Int64Counter
 
 	// Completion coalescer metrics.
 	CompletionBatchItems    metric.Int64Histogram
@@ -317,15 +316,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create workflow triggers counter: %w", err)
-	}
-
-	workflowStepProgressions, err := meter.Int64Counter(
-		"strait_workflow_step_progressions_total",
-		metric.WithDescription("Total workflow step progressions by step type and status"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create workflow step progressions counter: %w", err)
 	}
 
 	queueDepth, err := meter.Int64ObservableGauge(
@@ -920,7 +910,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		CronTriggers:                 cronTriggers,
 		PollerRunsQueued:             pollerRunsQueued,
 		WorkflowTriggers:             workflowTriggers,
-		WorkflowStepProgressions:     workflowStepProgressions,
 		QueueDepth:                   queueDepth,
 		ExecutionTraceDispatch:       executionTraceDispatch,
 		ExecutionTraceQueueWait:      executionTraceQueueWait,
