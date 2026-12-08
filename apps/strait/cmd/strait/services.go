@@ -655,11 +655,37 @@ func startAPIServer(deps apiServerDeps) {
 	g.Go(func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("shutting down api server")
-		srv.Close()
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer shutdownCancel()
-		return httpServer.Shutdown(shutdownCtx)
+		return shutdownAPIServer(srv, httpServer, apiShutdownTimeout)
 	})
+}
+
+// apiShutdownTimeout bounds how long open requests get to finish.
+const apiShutdownTimeout = 10 * time.Second
+
+// apiLifecycle is what shutting down the API server needs of the API handler.
+type apiLifecycle interface {
+	EndStreams()
+	Close()
+}
+
+// httpShutdowner is the part of *http.Server that stops intake and waits for
+// open requests.
+type httpShutdowner interface {
+	Shutdown(ctx context.Context) error
+}
+
+// shutdownAPIServer stops the API in the order that loses no request's work:
+// open streams are ended so they do not hold the HTTP drain, the HTTP server
+// stops intake and waits for requests in flight, and only then is the handler
+// closed. Closing the handler first would stop the audit drainer, the caches and
+// the background pool under requests that are still running.
+func shutdownAPIServer(srv apiLifecycle, httpServer httpShutdowner, timeout time.Duration) error {
+	srv.EndStreams()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
+	defer shutdownCancel()
+	err := httpServer.Shutdown(shutdownCtx)
+	srv.Close()
+	return err
 }
 
 // buildAuditSIEMDrain returns the forwarder of Record entries to the SIEM

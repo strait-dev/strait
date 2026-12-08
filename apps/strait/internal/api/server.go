@@ -1139,8 +1139,17 @@ func statusReadModelTTL(cfg *config.Config) time.Duration {
 	return 5 * time.Minute
 }
 
+// EndStreams tells every open SSE handler to return. A shutdown calls it first,
+// so that http.Server.Shutdown, which waits for open requests, is not held up by
+// streams that never end on their own.
+func (s *Server) EndStreams() {
+	s.endStreams()
+}
+
 // Close releases resources held by the server (e.g. background goroutines).
-// Call this when shutting down.
+// Call it when shutting down, after http.Server.Shutdown has returned: requests
+// still running emit audit entries and use the caches and the background pool
+// that Close stops.
 func (s *Server) Close() {
 	s.endStreams()
 	if s.permCache != nil {

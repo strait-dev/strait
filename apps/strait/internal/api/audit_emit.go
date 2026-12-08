@@ -269,6 +269,13 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 	}
 }
 
+// auditAsyncStarted reports whether startAuditAsyncDrain has run.
+func (s *Server) auditAsyncStarted() bool {
+	s.auditAsyncMu.RLock()
+	defer s.auditAsyncMu.RUnlock()
+	return s.auditAsyncCh != nil
+}
+
 // drainContext returns the long-lived parent context for per-event drainer
 // operations. Falls back to context.Background() when startAuditAsyncDrain
 // has not been invoked (test paths that bypass NewServer).
@@ -322,14 +329,15 @@ func (s *Server) AuditDrainerQueueCapacity() int64 {
 // stalled DB call could otherwise outlast Server.Close by up to 10s.
 func (s *Server) stopAuditAsyncDrain() {
 	s.auditAsyncStopOnce.Do(func() {
+		// Senders hold the read lock from reading the flag to the end of their
+		// send, so the close below never races a send, and an emit that comes
+		// after it sees the flag.
 		s.auditAsyncMu.Lock()
 		s.auditAsyncStopped = true
-		ch := s.auditAsyncCh
-		s.auditAsyncMu.Unlock()
-		if ch == nil {
-			return
+		if s.auditAsyncCh != nil {
+			close(s.auditAsyncCh)
 		}
-		close(ch)
+		s.auditAsyncMu.Unlock()
 	})
 	s.auditAsyncMu.RLock()
 	done := s.auditAsyncDone
@@ -461,67 +469,41 @@ func (s *Server) auditEventFromContext(
 	}
 }
 
-func (s *Server) enqueueAuditEventAsync(
-	ctx context.Context,
-	ch chan *domain.AuditEvent,
-	stopped bool,
-	ev *domain.AuditEvent,
-) {
+// enqueueAuditEventAsync hands ev to the drainer. The read lock is held from
+// reading the stop flag to the end of the non-blocking send, which is what keeps
+// stopAuditAsyncDrain from closing the channel under a send. Once the drainer
+// has stopped, or while it is saturated, the event is written on the caller's
+// goroutine.
+func (s *Server) enqueueAuditEventAsync(ctx context.Context, ev *domain.AuditEvent) {
 	// Every later try writes this id, so a try that committed without saying so
 	// cannot be written a second time.
 	if ev.ID == "" {
 		ev.ID = uuid.Must(uuid.NewV7()).String()
 	}
-	if stopped {
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "stopped")))
-		}
+
+	s.auditAsyncMu.RLock()
+	ch := s.auditAsyncCh
+	if s.auditAsyncStopped || ch == nil {
+		s.auditAsyncMu.RUnlock()
+		// The drainer is gone, so the event is written here: an audit entry for a
+		// change that already committed must not be lost to the shutdown.
+		s.appendAuditSync(ctx, ev, "stopped")
 		return
 	}
-
 	if len(ch) > cap(ch)*3/4 {
+		s.auditAsyncMu.RUnlock()
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
 				metric.WithAttributes(attribute.String("reason", "backpressure_degraded")))
 		}
-		syncCtx, syncCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		syncErr := record.Append(syncCtx, s.store, ev)
-		syncCancel()
-		outcome := "success"
-		if syncErr != nil {
-			outcome = "failure"
-			slog.Warn("backpressure sync audit write failed", "action", ev.Action, "error", syncErr)
-		} else if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
-			s.metrics.AuditEventsEmitted.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("mode", "sync_fallback")))
-		}
-		if s.metrics != nil && s.metrics.AuditEventsSyncFallback != nil {
-			s.metrics.AuditEventsSyncFallback.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("outcome", outcome)))
-		}
+		s.appendAuditSync(ctx, ev, "backpressure_degraded")
 		return
 	}
-
-	// The channel may be closed between the snapshot above and the send
-	// below if stopAuditAsyncDrain runs concurrently. Recover from the
-	// resulting panic rather than adding a second lock acquisition on the
-	// hot path.
-	defer func() {
-		if r := recover(); r != nil {
-			if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-				s.metrics.AuditEventsDropped.Add(ctx, 1,
-					metric.WithAttributes(attribute.String("reason", "channel_closed")))
-			}
-			slog.Warn("audit async channel closed during send, dropping event",
-				"action", ev.Action,
-				"resource_type", ev.ResourceType,
-				"resource_id", ev.ResourceID)
-		}
-	}()
 	select {
 	case ch <- ev:
+		s.auditAsyncMu.RUnlock()
 	default:
+		s.auditAsyncMu.RUnlock()
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
 				metric.WithAttributes(attribute.String("reason", "buffer_full")))
@@ -530,6 +512,35 @@ func (s *Server) enqueueAuditEventAsync(
 			"action", ev.Action,
 			"resource_type", ev.ResourceType,
 			"resource_id", ev.ResourceID)
+	}
+}
+
+// auditSyncWriteTimeout bounds a write made on the caller's goroutine.
+const auditSyncWriteTimeout = 5 * time.Second
+
+// appendAuditSync appends ev on the caller's goroutine. The write starts from
+// a fresh context, not the request's: the request's carries its transaction,
+// which may be over, and its cancellation, which must not lose the entry.
+// reason names why the drainer was not used.
+func (s *Server) appendAuditSync(ctx context.Context, ev *domain.AuditEvent, reason string) {
+	syncCtx, syncCancel := context.WithTimeout(context.Background(), auditSyncWriteTimeout)
+	syncErr := record.Append(syncCtx, s.store, ev)
+	syncCancel()
+	outcome := "success"
+	if syncErr != nil {
+		outcome = "failure"
+		slog.Warn("sync audit write failed", "reason", reason, "action", ev.Action, "error", syncErr)
+		if reason != "backpressure_degraded" && s.metrics != nil && s.metrics.AuditEventsDropped != nil {
+			s.metrics.AuditEventsDropped.Add(ctx, 1,
+				metric.WithAttributes(attribute.String("reason", reason)))
+		}
+	} else if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
+		s.metrics.AuditEventsEmitted.Add(ctx, 1,
+			metric.WithAttributes(attribute.String("mode", "sync_fallback")))
+	}
+	if s.metrics != nil && s.metrics.AuditEventsSyncFallback != nil {
+		s.metrics.AuditEventsSyncFallback.Add(ctx, 1,
+			metric.WithAttributes(attribute.String("outcome", outcome)))
 	}
 }
 
@@ -556,12 +567,7 @@ func (s *Server) emitAuditEventRawAsync(
 		}
 		return true
 	}
-	s.auditAsyncMu.RLock()
-	ch := s.auditAsyncCh
-	stopped := s.auditAsyncStopped
-	s.auditAsyncMu.RUnlock()
-
-	if ch == nil {
+	if !s.auditAsyncStarted() {
 		return false
 	}
 	actorID, actorType, ok := s.validateActorForEmit(ctx, action)
@@ -569,7 +575,7 @@ func (s *Server) emitAuditEventRawAsync(
 		return true
 	}
 	ev := s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON)
-	s.enqueueAuditEventAsync(ctx, ch, stopped, ev)
+	s.enqueueAuditEventAsync(ctx, ev)
 	return true
 }
 
@@ -589,12 +595,7 @@ func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, 
 		}
 		return
 	}
-	s.auditAsyncMu.RLock()
-	ch := s.auditAsyncCh
-	stopped := s.auditAsyncStopped
-	s.auditAsyncMu.RUnlock()
-
-	if ch == nil {
+	if !s.auditAsyncStarted() {
 		// Async drain not started (e.g. in tests that bypass NewServer).
 		// Fall back to the synchronous path so the event is not lost.
 		s.emitAuditEvent(ctx, action, resourceType, resourceID, details)
@@ -611,5 +612,5 @@ func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, 
 		return
 	}
 	ev := s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON)
-	s.enqueueAuditEventAsync(ctx, ch, stopped, ev)
+	s.enqueueAuditEventAsync(ctx, ev)
 }
