@@ -103,7 +103,10 @@ admin_users = %s
 	port, err := pooler.MappedPort(ctx, "6432/tcp")
 	require.NoError(t, err)
 
-	return upstreamDB, fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", pgbouncerRole, pgbouncerPassword, net.JoinHostPort(host, port.Port()), dbName)
+	pooled := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", pgbouncerRole, pgbouncerPassword, net.JoinHostPort(host, port.Port()), dbName)
+	// The pooler listens before it can reach the database behind it.
+	require.NoError(t, testutil.WaitForPostgres(ctx, pooled))
+	return upstreamDB, pooled
 }
 
 // pgbouncerServerConfig is the server configuration pointed at the pooler.

@@ -25,6 +25,7 @@ import (
 	// Required for golang-migrate file source driver registration.
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -287,6 +288,14 @@ func configurePersistentTestcontainers() error {
 	return errPersistentContainersConfig
 }
 
+// WaitForPostgres returns once connStr answers a ping. A container's port is mapped before the
+// server behind it takes connections, and a pooler listens before it can reach its upstream, so a
+// test that connects as soon as the port is open is reset by the peer now and then. A test that
+// starts a container of its own waits here, on the address it will use, before its first query.
+func WaitForPostgres(ctx context.Context, connStr string) error {
+	return waitForPostgresReady(ctx, connStr)
+}
+
 func waitForPostgresReady(ctx context.Context, connStr string) error {
 	deadline := time.Now().Add(180 * time.Second)
 	var lastErr error
@@ -478,12 +487,28 @@ func isolatedDBName(namespace string) string {
 	return "strait_" + name + "_" + randomHex(6)
 }
 
+// sharedContainerName names the container the packages of one test run share. The name holds
+// the testcontainers session, which is the same for every package of one `go test` invocation and
+// differs between invocations, so that a run never reuses the container of another. A container
+// belongs to the session that created it: when that session ends its reaper removes the container,
+// and a run that had picked it up by name loses its database in the middle of a test ("unexpected
+// postmaster exit", "connection reset by peer"). Two runs on one Docker host overlap whenever one
+// starts within the reaper's delay of another ending. STRAIT_TEST_PERSIST_CONTAINERS=1 turns the
+// reaper off and keeps one container for every run.
 func sharedContainerName(kind string) string {
+	session := ""
+	if os.Getenv("STRAIT_TEST_PERSIST_CONTAINERS") != "1" {
+		session = testcontainers.SessionID()
+	}
+	return containerNameFor(kind, session)
+}
+
+func containerNameFor(kind, session string) string {
 	scope := os.Getenv("STRAIT_TEST_CONTAINER_SCOPE")
 	if scope == "" {
 		scope = moduleRootForScope()
 	}
-	sum := sha256.Sum256([]byte(scope + "\x00" + kind + "\x00" + sharedContainerConfigVersion(kind)))
+	sum := sha256.Sum256([]byte(scope + "\x00" + kind + "\x00" + sharedContainerConfigVersion(kind) + "\x00" + session))
 	return "strait-test-" + kind + "-" + hex.EncodeToString(sum[:])[:12]
 }
 
@@ -601,11 +626,73 @@ func setupRLSTestRole(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
+// CleanTables empties every table the tests write.
+//
+// It runs between tests, so whatever is still writing to the database belongs to the test before:
+// an asynchronous audit event, a worker that has not stopped, a stream that closes late. A
+// TRUNCATE takes its tables one after the other, and a writer that holds a late table and then
+// needs an early one deadlocks with it, with the truncate as the likelier victim. So it first waits
+// for the other sessions of the database to finish what they are doing. A truncate that still
+// loses a deadlock to a write that began after that is run again, which loses nothing: it asserts
+// nothing and the second one starts from the same tables.
 func (tdb *TestDB) CleanTables(ctx context.Context) error {
 	if tdb == nil || tdb.Pool == nil {
 		return nil
 	}
 
+	const attempts = 5
+	var err error
+	for range attempts {
+		if err = tdb.waitForQuietSessions(ctx); err != nil {
+			return err
+		}
+		if err = tdb.truncateAll(ctx); !isDeadlock(err) {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	return tdb.cleanPgQueTables(ctx)
+}
+
+// isDeadlock reports whether err is PostgreSQL's deadlock_detected.
+func isDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
+}
+
+// quietSessionsTimeout bounds the wait for other sessions to finish. A session that is still busy
+// after it is a loop that never stops, and the truncate runs anyway so that its error can name it.
+const quietSessionsTimeout = 10 * time.Second
+
+// waitForQuietSessions returns once no other session of the database is running a statement or
+// holds a transaction open.
+func (tdb *TestDB) waitForQuietSessions(ctx context.Context) error {
+	const busy = `
+		SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid()
+		  AND backend_type = 'client backend'
+		  AND state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')`
+	deadline := time.Now().Add(quietSessionsTimeout)
+	for {
+		var n int
+		if err := tdb.Pool.QueryRow(ctx, busy).Scan(&n); err != nil {
+			return fmt.Errorf("wait for quiet sessions: %w", err)
+		}
+		if n == 0 || time.Now().After(deadline) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for quiet sessions: %w", ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (tdb *TestDB) truncateAll(ctx context.Context) error {
 	// The first three tables are in the order the audit writer locks them. A
 	// write still in flight from the previous test, such as an asynchronous audit
 	// event, then finishes before the truncate holds anything it needs.
@@ -640,11 +727,6 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("clean tables: %w", err)
 	}
-
-	if err := tdb.cleanPgQueTables(ctx); err != nil {
-		return err
-	}
-
 	return nil
 }
 

@@ -1,0 +1,45 @@
+//go:build integration
+
+package testutil_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"strait/internal/testutil"
+
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A write still in flight from the previous test holds some table when the next test cleans.
+// Cleaning must wait for it, not take the tables it needs in an order that deadlocks with it.
+func TestCleanTablesWithAWriterInFlight(t *testing.T) {
+	ctx := context.Background()
+	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "clean-tables")
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Cleanup(context.Background()) })
+
+	t.Run("TOOL-018 a writer that holds a late table and then needs an early one finishes", func(t *testing.T) {
+		tx, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		// The writer holds a table the truncate takes late, and goes on to a table it takes early.
+		_, err = tx.Exec(ctx, `LOCK TABLE job_groups IN ROW EXCLUSIVE MODE`)
+		require.NoError(t, err)
+
+		var cleaned error
+		var wg conc.WaitGroup
+		wg.Go(func() { cleaned = db.CleanTables(ctx) })
+		time.Sleep(300 * time.Millisecond)
+
+		_, writeErr := tx.Exec(ctx, `LOCK TABLE record_heads IN ROW EXCLUSIVE MODE`)
+		require.NoError(t, writeErr, "the writer is not chosen as the victim of a deadlock")
+		require.NoError(t, tx.Commit(ctx))
+		wg.Wait()
+
+		assert.NoError(t, cleaned)
+	})
+}
