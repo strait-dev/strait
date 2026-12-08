@@ -325,3 +325,60 @@ func (f *fakeWorkerRunResultFinalizer) FinalizeWorkerRunResult(_ context.Context
 	}
 	return f.status, nil
 }
+
+// blockingSweepQueries holds one statement of the sweep until its context ends, as a row lock held
+// by a stalled writer does.
+type blockingSweepQueries struct {
+	*fakeSweepQueries
+	blockClaim, blockRecover bool
+}
+
+func (b *blockingSweepQueries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error) {
+	if b.blockClaim {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.fakeSweepQueries.ClaimRecoverableWorkerTaskResults(ctx, cutoff, limit)
+}
+
+func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, workers []store.ActiveWorkerRef) (int64, error) {
+	if b.blockRecover {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	return b.fakeSweepQueries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, workers)
+}
+
+// TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline pins that the claim and the recovery of
+// the sweep wait for the rows another writer holds, so one held row must not stall the sweep loop,
+// and with it the recovery of every other worker's tasks, for as long as the holder lives.
+func TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline(t *testing.T) {
+	prev := sweepStatementTimeout
+	sweepStatementTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { sweepStatementTimeout = prev })
+
+	finalizer := func() WorkerRunResultFinalizer { return nopFinalizer{} }
+	for name, q := range map[string]*blockingSweepQueries{
+		"DUR-329 the result claim":  {fakeSweepQueries: &fakeSweepQueries{}, blockClaim: true},
+		"DUR-329 the task recovery": {fakeSweepQueries: &fakeSweepQueries{}, blockRecover: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() {
+				sweepOnce(context.Background(), NewConnectionRegistry(), q, time.Minute, finalizer, nil)
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the sweep waited on a held row with no deadline")
+			}
+		})
+	}
+}
+
+type nopFinalizer struct{}
+
+func (nopFinalizer) FinalizeWorkerRunResult(context.Context, string, string, string, json.RawMessage) (domain.WorkerTaskStatus, error) {
+	return domain.WorkerTaskStatusFinalizing, nil
+}
