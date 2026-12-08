@@ -126,14 +126,15 @@ type claimedRunBatch struct {
 	capacity int
 }
 
+// newClaimedRunBatch starts empty. A domain.JobRun is several hundred bytes, so
+// sizing the slice by capacity would allocate tens of kilobytes on every poll,
+// including the idle ones that claim nothing. The slice grows with what the
+// queue returns instead.
 func newClaimedRunBatch(capacity int) claimedRunBatch {
 	if capacity < 0 {
 		capacity = 0
 	}
-	return claimedRunBatch{
-		runs:     make([]domain.JobRun, 0, capacity),
-		capacity: capacity,
-	}
+	return claimedRunBatch{capacity: capacity}
 }
 
 func (b *claimedRunBatch) append(runs []domain.JobRun) {

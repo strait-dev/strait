@@ -81,7 +81,7 @@ func (q *PgQueQueue) scanWorkerRoutes(
 	if len(routes) == 1 {
 		return scan(routes[0], n)
 	}
-	claimed := make([]domain.JobRun, 0, n)
+	var claimed []domain.JobRun
 	start := q.nextWorkerRouteStart(len(routes))
 	for i := range routes {
 		if len(claimed) >= n {
@@ -111,7 +111,9 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 		return nil, err
 	}
 
-	claimed := make([]domain.JobRun, 0, n)
+	// Not sized by n: a run is several hundred bytes and most scans of an idle
+	// route claim nothing.
+	var claimed []domain.JobRun
 	emptyAttempts := 0
 	for batchScan := 0; batchScan < pgQueMaxDequeueFillBatches && len(claimed) < n && emptyAttempts < pgQueMaxAttempts; batchScan++ {
 		remaining := n - len(claimed)
