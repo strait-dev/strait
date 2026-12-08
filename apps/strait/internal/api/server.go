@@ -39,6 +39,7 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -668,6 +669,7 @@ type Server struct {
 	maxRequestBodySize         int64
 	poolStatter                PoolStatter
 	analyticsDB                store.DBTX
+	ignoredReadFailures        metric.Int64Counter
 	poolBackpressure           *poolBackpressureSampler
 	permCache                  *permissionCache
 	quotaCache                 *quotaCache
@@ -945,6 +947,9 @@ func NewServer(deps ServerDeps) *Server {
 		version:                    deps.Version,
 		startedAt:                  time.Now(),
 	}
+
+	// The instrument is a no-op when it cannot be made.
+	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total")
 
 	srv.projectStates = newProjectStateCache(func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
 		return srv.store.GetProjectState(ctx, scope)
