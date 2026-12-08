@@ -198,6 +198,26 @@ func TestRelayWake(t *testing.T) {
 		assert.Less(t, time.Since(started), time.Second)
 	})
 
+	t.Run("EVT-016 events committed while a pass runs are published without the poll", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		// A long poll leaves the notification as the only way to be woken, and
+		// the session makes no pass only to confirm that the last one was enough.
+		relay, _ := f.relay(t, func(c *events.Config) { c.PollInterval = time.Minute })
+		f.run(t, relay)
+		f.publish(t, f.event("warm-up"))
+		f.waitPublished(t, time.Minute)
+
+		const events = 200
+		for i := range events {
+			f.publish(t, f.event("stream-"+strconv.Itoa(i)))
+			if i%7 == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}
+
+		f.waitPublished(t, 20*time.Second)
+	})
+
 	t.Run("EVT-017 a lost notification is covered by the poll", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		f.exec(t, `ALTER TABLE event_outbox DISABLE TRIGGER event_outbox_notify`)

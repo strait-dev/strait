@@ -144,7 +144,7 @@ drain after it commits, as it does the entries an event names.
 4. An event that fails keeps `attempts`, `last_error`, and `next_attempt_at` (backoff from 1 s,
    doubling, at most 5 min). After 10 attempts it gets `failed_at` and is not tried again.
 5. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record
-   entries the pass announced are queued on the log drain.
+   entries the pass announced, with those it appended itself, are queued on the log drain.
 6. A separate loop on the leader exports finished runs, workflow runs, workflow steps, event
    waits as they are created, received and timed out, and approval requests and decisions to
    ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
@@ -208,6 +208,10 @@ drain after it commits, as it does the entries an event names.
 - With a log drain, one pass forwards at most a batch's worth of entries (500). A further
   `record.appended` event waits for the next pass, which follows at once. An event that names more
   than that on its own is forwarded whole.
+- A leader's session runs passes while they read a whole batch or set some aside, and stops after
+  the first pass that read less: what committed since sent a notification, which the session
+  reads before it waits, so no pass is made only to find the end. `Drain` has no session and runs
+  until a pass finds nothing.
 - Order holds per aggregate only: an event in backoff holds back later events of its aggregate.
 - Order per aggregate also needs its producers to serialize. `seq` is taken at insert, not at
   commit, so every producer of one aggregate takes a common lock before it publishes and holds it

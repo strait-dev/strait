@@ -1328,7 +1328,7 @@ func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
 		require.NoError(t, relay.drain(context.Background(), 1, func(context.Context) error {
 			kept++
 			return nil
-		}))
+		}, true))
 
 		assert.Equal(t, 3, kept, "the last pass is the one that finds nothing")
 		assert.Equal(t, []int{2, 2, 1}, memory.batches)
@@ -1338,10 +1338,41 @@ func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
 		memory, relay := backlog(t)
 		lost := errors.New("session gone")
 
-		err := relay.drain(context.Background(), 1, func(context.Context) error { return lost })
+		err := relay.drain(context.Background(), 1, func(context.Context) error { return lost }, true)
 
 		require.ErrorIs(t, err, lost)
 		assert.Equal(t, []int{2}, memory.batches)
+	})
+
+	t.Run("EVT-016 a leader's drain ends on the first pass that read less than a batch", func(t *testing.T) {
+		memory, relay := backlog(t)
+		kept := 0
+
+		require.NoError(t, relay.drain(context.Background(), 1, func(context.Context) error {
+			kept++
+			return nil
+		}, false))
+
+		assert.Equal(t, 2, kept, "the pass that read one event of two is the last")
+		assert.Equal(t, []int{2, 2, 1}, memory.batches, "no pass is made only to find the end")
+		assert.Len(t, memory.published, 5)
+	})
+
+	t.Run("EVT-016 a leader's drain goes on while a pass read a whole batch", func(t *testing.T) {
+		memory := newRelayMemory()
+		for seq := range 4 {
+			memory.events = append(memory.events, relayRunEvent(t, seq+1, testutil.ID("relay-keepalive-project"), testutil.ID("relay-keepalive-run"), topicRunStateChanged, "running"))
+		}
+		relay, _ := newTestRelay(t, memory, func(c *Config) { c.BatchSize = 2 })
+
+		passes := 0
+		require.NoError(t, relay.drain(context.Background(), 1, func(context.Context) error {
+			passes++
+			return nil
+		}, false))
+
+		assert.Equal(t, []int{2, 2}, memory.batches)
+		assert.Equal(t, 2, passes, "a full batch may have more behind it, so the drain reads again and finds the end")
 	})
 }
 
