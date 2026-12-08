@@ -77,7 +77,9 @@ func TestAuditGroup_StormKeepsTheChainsValidAndOrdered(t *testing.T) {
 		assert.True(t, verified.Valid, "chain of %s verifies", project)
 		assert.Equal(t, workersPerProject*2, verified.EventsChecked, "chain of %s holds every event once", project)
 
-		events, err := queries.ListAuditEvents(ctx, project, "", "worker", "", 1000, nil, nil, nil, true)
+		scope, err := store.NewProjectScope(project)
+		require.NoError(t, err)
+		events, err := queries.ListAuditEventsScoped(ctx, scope, "", "worker", "", 1000, nil, nil, nil, true)
 		require.NoError(t, err)
 		require.Len(t, events, workersPerProject*2)
 		connectedAt := make(map[string]int64)

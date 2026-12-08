@@ -38,6 +38,7 @@ var compensationWords = regexp.MustCompile(`"(compensating|compensated|compensat
 // row, with the reason. Every other spec that names a run state has to take the move table from
 // RunFSM and check its steps against it.
 var specsWithOwnRunStates = map[string]string{
+	"auditgroup":   "an audit event waiting in the worker plane group commit queue, not runs.state",
 	"db-admission": "an HTTP request waiting in the API admission line, not runs.state",
 	"drain":        "an executor's local view of a ready event, not runs.state",
 	"workflowrun":  "workflow run and step run states of the workflow engine, not runs.state",
