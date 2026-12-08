@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/migrations"
 
 	"github.com/golang-migrate/migrate/v4/database"
@@ -556,6 +557,7 @@ func TestDB073ServerOlderThan18IsRefused(t *testing.T) {
 		require.NoError(t, err)
 		connStr, err := container.ConnectionString(ctx, "sslmode=disable")
 		require.NoError(t, err)
+		require.NoError(t, testutil.WaitForPostgres(ctx, connStr))
 		pool, err := pgxpool.New(ctx, connStr)
 		require.NoError(t, err)
 		t.Cleanup(pool.Close)
