@@ -151,6 +151,9 @@ type workerService struct {
 	// logs batches log line publishes for this node. A nil logPublisher
 	// publishes each line as it arrives.
 	logs *logPublisher
+	// audit commits the worker lifecycle audit events of this node in groups. A nil auditGroup
+	// appends each event on its own.
+	audit *auditGroup
 }
 
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
@@ -1931,6 +1934,15 @@ func enqueueRecoveredWorkerRuns(ctx context.Context, q recoveredRunLoader, ready
 	}
 }
 
+// appendWorkerAudit returns once the event is committed to its project's chain, alone or in a
+// group with the events other streams submitted at the same time.
+func (s *workerService) appendWorkerAudit(ctx context.Context, ev *domain.AuditEvent) error {
+	if s.audit != nil {
+		return s.audit.submit(ctx, ev)
+	}
+	return s.queries.AppendAuditEvents(ctx, ev)
+}
+
 // emitWorkerAudit writes an audit event for a worker lifecycle transition.
 // Failures are logged but do not abort the caller.
 func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, workerID string, details map[string]any) {
@@ -1949,7 +1961,7 @@ func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, 
 		Details:      json.RawMessage(raw),
 		CreatedAt:    time.Now(),
 	}
-	if err := s.queries.AppendAuditEvents(ctx, ev); err != nil {
+	if err := s.appendWorkerAudit(ctx, ev); err != nil {
 		slog.Warn("grpc audit: create event failed",
 			"action", action,
 			"worker_id", workerID,
