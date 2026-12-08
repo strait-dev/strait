@@ -311,7 +311,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | `WEBHOOK_BATCH_ENABLED` | `false` | Enable batch webhook delivery when supported by the target. |
 | `WEBHOOK_MAX_BATCH_SIZE` | `50` | Max webhook events in one batch. |
 | `WEBHOOK_MAX_IDLE_CONNS` | `100` | Max idle webhook HTTP connections. |
-| `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. |
+| `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. Raised to `WEBHOOK_HOST_CONCURRENCY` when lower, so a burst to one endpoint reuses its connections instead of dialing again. |
 
 ## ClickHouse
 

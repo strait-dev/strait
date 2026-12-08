@@ -130,11 +130,13 @@ func WithConcurrency(n int) DeliveryWorkerOption {
 }
 
 // WithHostConcurrency bounds the requests this node keeps open to one endpoint
-// host, so a slow host cannot take every slot.
+// host, so a slow host cannot take every slot. The transport keeps at least that
+// many idle connections to a host, whatever limit it was configured with.
 func WithHostConcurrency(n int) DeliveryWorkerOption {
 	return func(w *DeliveryWorker) {
 		if n > 0 {
 			w.hostConcurrency = n
+			w.rebuildHTTPClient()
 		}
 	}
 }
@@ -253,6 +255,16 @@ func (n *DeliveryWorker) rebuildHTTPClient() {
 	}
 	if n.httpMaxIdleConnsHost > 0 {
 		transport.MaxIdleConnsPerHost = n.httpMaxIdleConnsHost
+	}
+	// The node runs up to hostConcurrency requests at once against one endpoint.
+	// A transport that keeps fewer idle connections to a host closes the rest when
+	// a burst ends and dials them again for the next, paying a TCP and TLS
+	// handshake on every call past the limit.
+	if n.hostConcurrency > transport.MaxIdleConnsPerHost {
+		transport.MaxIdleConnsPerHost = n.hostConcurrency
+	}
+	if transport.MaxIdleConns > 0 && transport.MaxIdleConns < transport.MaxIdleConnsPerHost {
+		transport.MaxIdleConns = transport.MaxIdleConnsPerHost
 	}
 	n.client = &http.Client{
 		Timeout:       n.httpTimeout,
