@@ -4,7 +4,6 @@ package worker_test
 
 import (
 	"context"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -88,7 +87,7 @@ func BenchmarkJobHealthAtCacheBoundary(b *testing.B) {
 		Queue:              newWorkerQueue(b, env),
 		Store:              counter,
 		TxPool:             dbPool,
-		HTTPClient:         http.DefaultClient,
+		HTTPClient:         loopbackHTTPClient(),
 		PollInterval:       time.Hour,
 		HeartbeatInterval:  time.Hour,
 		JobHealthCacheTTL:  ttl,

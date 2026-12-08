@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,7 +121,7 @@ func TestWorkerModePollClaimsAndDispatchesWithWorkerPlane(t *testing.T) {
 		Queue:               q,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		HTTPClient:          &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:          loopbackHTTPClient(),
 		PollInterval:        50 * time.Millisecond,
 		HeartbeatInterval:   50 * time.Millisecond,
 		WebhookMaxAttempts:  1,
@@ -195,7 +194,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 		Queue:               pgQueue,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		HTTPClient:          &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:          loopbackHTTPClient(),
 		PollInterval:        50 * time.Millisecond,
 		HeartbeatInterval:   50 * time.Millisecond,
 		WebhookMaxAttempts:  1,
@@ -270,7 +269,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 		Queue:               q,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		HTTPClient:          &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:          loopbackHTTPClient(),
 		PollInterval:        50 * time.Millisecond,
 		HeartbeatInterval:   50 * time.Millisecond,
 		WebhookMaxAttempts:  1,
