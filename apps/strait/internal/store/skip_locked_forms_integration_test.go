@@ -35,27 +35,27 @@ func TestCostRowsHeldByAnotherTransaction(t *testing.T) {
 		return project.ID, slice, scope
 	}
 
-	t.Run("USE-036 counting goes on a free stripe when the others are held", func(t *testing.T) {
+	t.Run("USE-036 counting goes on a free shard when the others are held", func(t *testing.T) {
 		_, slice, scope := lease(t)
 		holder, err := testDB.Pool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = holder.Rollback(ctx) }()
-		_, err = holder.Exec(ctx, `SELECT stripe FROM usage_lease_stripes WHERE lease_id = $1 AND stripe <> 17 ORDER BY stripe FOR UPDATE`, slice.LeaseID)
+		_, err = holder.Exec(ctx, `SELECT shard FROM usage_lease_shards WHERE lease_id = $1 AND shard <> 17 ORDER BY shard FOR UPDATE`, slice.LeaseID)
 		require.NoError(t, err)
 
 		waitFor, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		spent, err := st.SpendUsageLease(waitFor, scope, slice.LeaseID, 3)
 
-		require.NoError(t, err, "a held stripe made the count wait")
+		require.NoError(t, err, "a held shard made the count wait")
 		assert.True(t, spent)
 		var consumed int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT consumed FROM usage_lease_stripes WHERE lease_id = $1 AND stripe = 17`, slice.LeaseID).Scan(&consumed))
+			`SELECT consumed FROM usage_lease_shards WHERE lease_id = $1 AND shard = 17`, slice.LeaseID).Scan(&consumed))
 		assert.EqualValues(t, 3, consumed)
 	})
 
-	t.Run("USE-036 a flush leaves a held stripe for the next flush", func(t *testing.T) {
+	t.Run("USE-036 a flush leaves a held shard for the next flush", func(t *testing.T) {
 		project, slice, scope := lease(t)
 		for range 2 {
 			spent, err := st.SpendUsageLease(ctx, scope, slice.LeaseID, 1)
@@ -64,11 +64,11 @@ func TestCostRowsHeldByAnotherTransaction(t *testing.T) {
 		}
 		var held int
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT stripe FROM usage_lease_stripes WHERE lease_id = $1 AND consumed > 0 ORDER BY stripe LIMIT 1`, slice.LeaseID).Scan(&held))
+			`SELECT shard FROM usage_lease_shards WHERE lease_id = $1 AND consumed > 0 ORDER BY shard LIMIT 1`, slice.LeaseID).Scan(&held))
 		holder, err := testDB.Pool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = holder.Rollback(ctx) }()
-		_, err = holder.Exec(ctx, `SELECT 1 FROM usage_lease_stripes WHERE lease_id = $1 AND stripe = $2 FOR UPDATE`, slice.LeaseID, held)
+		_, err = holder.Exec(ctx, `SELECT 1 FROM usage_lease_shards WHERE lease_id = $1 AND shard = $2 FOR UPDATE`, slice.LeaseID, held)
 		require.NoError(t, err)
 		daily := func() (n int64) {
 			require.NoError(t, testDB.Pool.QueryRow(ctx,
@@ -79,14 +79,14 @@ func TestCostRowsHeldByAnotherTransaction(t *testing.T) {
 		waitFor, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, err = st.FlushUsageLeases(waitFor, system, []string{slice.LeaseID}, time.Hour)
-		require.NoError(t, err, "a held stripe made the flush wait")
+		require.NoError(t, err, "a held shard made the flush wait")
 		afterFirst := daily()
 		require.NoError(t, holder.Rollback(ctx))
 		_, err = st.FlushUsageLeases(ctx, system, []string{slice.LeaseID}, time.Hour)
 		require.NoError(t, err)
 
 		assert.EqualValues(t, 2, daily(), "everything counted reaches the day once")
-		assert.Less(t, afterFirst, int64(2), "the held stripe waited for the next flush")
+		assert.Less(t, afterFirst, int64(2), "the held shard waited for the next flush")
 	})
 
 	stale := func(t *testing.T) (a, b *domain.JobRun, projectID string) {

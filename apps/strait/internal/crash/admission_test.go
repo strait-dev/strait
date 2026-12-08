@@ -148,14 +148,14 @@ func TestUsageLeaseKilledBetweenCountAndFlush(t *testing.T) {
 	const (
 		runs      = `SELECT count(*) FROM runs WHERE project_id = $1`
 		daily     = `SELECT COALESCE(SUM(amount), 0)::bigint FROM usage_daily WHERE project_id = $1 AND meter = 'runs'`
-		unflushed = `SELECT COALESCE(SUM(s.consumed), 0)::bigint FROM usage_lease_stripes s
+		unflushed = `SELECT COALESCE(SUM(s.consumed), 0)::bigint FROM usage_lease_shards s
 			JOIN usage_leases l ON l.id = s.lease_id WHERE l.project_id = $1`
 		committed = `SELECT (` + daily + `) + (` + unflushed + `)`
 	)
 
 	// held is what leases still grant and have not counted.
 	const held = `SELECT COALESCE(SUM(l.granted - (SELECT COALESCE(SUM(s.consumed), 0)
-		FROM usage_lease_stripes s WHERE s.lease_id = l.id)), 0)::bigint
+		FROM usage_lease_shards s WHERE s.lease_id = l.id)), 0)::bigint
 		FROM usage_leases l WHERE l.project_id = $1`
 
 	sent := 0

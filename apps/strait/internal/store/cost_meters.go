@@ -53,7 +53,7 @@ func NewLeaseUsageRunWrite(ctx context.Context, scope ProjectScope, leaseID stri
 // RunWrite implements RunWrite.
 func (w *UsageRunWrite) RunWrite(bind func(any) string) (expressions, written string) {
 	if w.leaseID != "" {
-		update := spendUsageLeaseSQL(bind(w.projectID), bind(w.leaseID), bind(w.amount), bind(usageLeaseStripes), ", moved")
+		update := spendUsageLeaseSQL(bind(w.projectID), bind(w.leaseID), bind(w.amount), bind(usageLeaseShards), ", moved")
 		return "usage_counted AS (" + update + "\n\tRETURNING 1\n)", "usage_counted"
 	}
 	return "usage_counted AS (\n\tINSERT INTO usage_daily (project_id, day, meter, amount)\n\tSELECT " +

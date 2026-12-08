@@ -16,17 +16,17 @@ import (
 // A usage lease lets one node count against a meter without touching its daily row. The
 // invariants the statements here keep, which specs/usagelease models:
 //
-//   - usage_daily plus the stripes is the committed usage, so a read of both in one
+//   - usage_daily plus the shards is the committed usage, so a read of both in one
 //     statement is exact.
-//   - granted minus the stripes is what a node may still count, so a grant and an exact
+//   - granted minus the shards is what a node may still count, so a grant and an exact
 //     check subtract it from the room a limit has.
-//   - Whatever takes a lease back deletes its stripes, which waits for the transactions
+//   - Whatever takes a lease back deletes its shards, which waits for the transactions
 //     counting into them and makes later spends find nothing.
 //
-// Lease rows are locked before their stripes everywhere.
+// Lease rows are locked before their shards everywhere.
 
-// usageLeaseStripes is how many transactions can count into one lease without waiting.
-const usageLeaseStripes = 64
+// usageLeaseShards is how many transactions can count into one lease without waiting.
+const usageLeaseShards = 64
 
 // usageLeaseLockTimeout bounds how long a grant waits behind exact checks.
 const usageLeaseLockTimeout = "250ms"
@@ -34,21 +34,21 @@ const usageLeaseLockTimeout = "250ms"
 // ErrUsageLeaseBusy is a grant that gave up waiting for the meter's lock.
 var ErrUsageLeaseBusy = errors.New("usage lease: the meter's lock is busy")
 
-// spendUsageLeaseSQL counts on one stripe of a lease: the first no other transaction holds,
+// spendUsageLeaseSQL counts on one shard of a lease: the first no other transaction holds,
 // starting at this connection's own, or its own after a wait when all are held. A lease that
 // is gone matches nothing. The arguments are placeholders, and from adds relations that must
 // also have a row.
-func spendUsageLeaseSQL(projectID, leaseID, amount, stripes, from string) string {
-	own := "pg_backend_pid() % " + stripes + "::int"
+func spendUsageLeaseSQL(projectID, leaseID, amount, shards, from string) string {
+	own := "pg_backend_pid() % " + shards + "::int"
 	return `
-	UPDATE usage_lease_stripes s SET consumed = s.consumed + ` + amount + `
+	UPDATE usage_lease_shards s SET consumed = s.consumed + ` + amount + `
 	FROM usage_leases l` + from + `
 	WHERE l.id = ` + leaseID + ` AND l.project_id = ` + projectID + ` AND s.lease_id = l.id
-		AND s.stripe = COALESCE((
-			SELECT f.stripe FROM usage_lease_stripes f
+		AND s.shard = COALESCE((
+			SELECT f.shard FROM usage_lease_shards f
 			JOIN usage_leases fl ON fl.id = f.lease_id
 			WHERE f.lease_id = ` + leaseID + ` AND fl.project_id = ` + projectID + `
-			ORDER BY f.stripe < ` + own + `, f.stripe
+			ORDER BY f.shard < ` + own + `, f.shard
 			LIMIT 1 FOR UPDATE OF f SKIP LOCKED), ` + own + `)`
 }
 
@@ -60,7 +60,7 @@ func (q *Queries) SpendUsageLease(ctx context.Context, scope ProjectScope, lease
 		return false, fmt.Errorf("spend usage lease: %w", err)
 	}
 	tag, err := q.db.Exec(ctx, spendUsageLeaseSQL("$1", "$2", "$3", "$4", ""),
-		projectID, leaseID, amount, usageLeaseStripes)
+		projectID, leaseID, amount, usageLeaseShards)
 	if err != nil {
 		return false, fmt.Errorf("spend usage lease: %w", err)
 	}
@@ -81,7 +81,7 @@ func (q *Queries) UsageCommitted(ctx context.Context, scope ProjectScope, meter 
 		), held AS (
 			SELECT l.day, COALESCE(l.granted, 0) AS granted, COALESCE(SUM(s.consumed), 0) AS consumed
 			FROM usage_leases l
-			LEFT JOIN usage_lease_stripes s ON s.lease_id = l.id
+			LEFT JOIN usage_lease_shards s ON s.lease_id = l.id
 			WHERE l.project_id = $1 AND l.meter = $2
 				AND l.day >= (SELECT MIN(from_day) FROM w) AND l.day < (SELECT MAX(to_day) FROM w)
 			GROUP BY l.id
@@ -122,7 +122,7 @@ func (q *Queries) ListUsageDaily(ctx context.Context, scope ProjectScope, from, 
 			WHERE project_id = $1 AND day >= $2 AND day < $3
 			UNION ALL
 			SELECT l.day, l.meter, s.consumed FROM usage_leases l
-			JOIN usage_lease_stripes s ON s.lease_id = l.id
+			JOIN usage_lease_shards s ON s.lease_id = l.id
 			WHERE l.project_id = $1 AND l.day >= $2 AND l.day < $3 AND s.consumed > 0
 		) counted
 		GROUP BY day, meter
@@ -158,12 +158,12 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 				INSERT INTO usage_leases (project_id, meter, day, expires_at)
 				VALUES ($1, $2, $3, now() + make_interval(secs => $4))
 				RETURNING id
-			), striped AS (
-				INSERT INTO usage_lease_stripes (lease_id, stripe)
+			), sharded AS (
+				INSERT INTO usage_lease_shards (lease_id, shard)
 				SELECT opened.id, n FROM opened, generate_series(0, $5::int - 1) AS n
 			)
 			SELECT id::text FROM opened`,
-			projectID, string(grant.Meter), grant.Day, grant.TTL.Seconds(), usageLeaseStripes).Scan(&slice.LeaseID)
+			projectID, string(grant.Meter), grant.Day, grant.TTL.Seconds(), usageLeaseShards).Scan(&slice.LeaseID)
 		if err != nil {
 			return slice, fmt.Errorf("open usage lease: %w", err)
 		}
@@ -188,7 +188,7 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 		), held AS (
 			SELECT l.day, GREATEST(COALESCE(l.granted, 0), COALESCE(SUM(s.consumed), 0)) AS n
 			FROM usage_leases l
-			LEFT JOIN usage_lease_stripes s ON s.lease_id = l.id
+			LEFT JOIN usage_lease_shards s ON s.lease_id = l.id
 			WHERE l.project_id = $1 AND l.meter = $2
 				AND l.day >= (SELECT MIN(from_day) FROM w) AND l.day < (SELECT MAX(to_day) FROM w)
 			GROUP BY l.id
@@ -211,14 +211,14 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 			SELECT $1, $2, $11, slice.n, now() + make_interval(secs => $10) FROM slice
 			WHERE NOT EXISTS (SELECT 1 FROM topped)
 			RETURNING id
-		), striped AS (
-			INSERT INTO usage_lease_stripes (lease_id, stripe)
+		), sharded AS (
+			INSERT INTO usage_lease_shards (lease_id, shard)
 			SELECT opened.id, n FROM opened, generate_series(0, $12::int - 1) AS n
 		)
 		SELECT leased.id::text, slice.n
 		FROM (SELECT id FROM topped UNION ALL SELECT id FROM opened) leased, slice`,
 		projectID, string(grant.Meter), froms, tos, limits, stretches,
-		grant.Share, grant.MaxSlice, grant.LeaseID, grant.TTL.Seconds(), grant.Day, usageLeaseStripes)
+		grant.Share, grant.MaxSlice, grant.LeaseID, grant.TTL.Seconds(), grant.Day, usageLeaseShards)
 
 	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
 		if err := drain(results, 2); err != nil {
@@ -241,7 +241,7 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 }
 
 // FlushUsageLeases moves what the leases have counted into usage_daily and renews them for
-// ttl. It returns the leases that still exist. Stripes a transaction holds are left for the
+// ttl. It returns the leases that still exist. Shards a transaction holds are left for the
 // next flush, so a flush never waits for callers.
 func (q *Queries) FlushUsageLeases(ctx context.Context, system SystemScope, leaseIDs []string, ttl time.Duration) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FlushUsageLeases")
@@ -256,13 +256,13 @@ func (q *Queries) FlushUsageLeases(ctx context.Context, system SystemScope, leas
 			WHERE id = ANY($1::uuid[])
 			ORDER BY id FOR NO KEY UPDATE
 		), taken AS (
-			SELECT s.lease_id, s.stripe, s.consumed FROM usage_lease_stripes s
+			SELECT s.lease_id, s.shard, s.consumed FROM usage_lease_shards s
 			JOIN held h ON h.id = s.lease_id
 			WHERE s.consumed > 0
 			FOR UPDATE OF s SKIP LOCKED
 		), zeroed AS (
-			UPDATE usage_lease_stripes s SET consumed = 0
-			FROM taken t WHERE s.lease_id = t.lease_id AND s.stripe = t.stripe
+			UPDATE usage_lease_shards s SET consumed = 0
+			FROM taken t WHERE s.lease_id = t.lease_id AND s.shard = t.shard
 		), counted AS (
 			SELECT lease_id, SUM(consumed) AS n FROM taken GROUP BY lease_id
 		), folded AS (
@@ -299,7 +299,7 @@ const takeBackUsageLeases = `
 	WITH held AS (
 		SELECT id, project_id, day, meter FROM usage_leases %s
 	), gone AS (
-		DELETE FROM usage_lease_stripes s USING held h WHERE s.lease_id = h.id
+		DELETE FROM usage_lease_shards s USING held h WHERE s.lease_id = h.id
 		RETURNING h.project_id, h.day, h.meter, s.consumed
 	), folded AS (
 		INSERT INTO usage_daily (project_id, day, meter, amount)
