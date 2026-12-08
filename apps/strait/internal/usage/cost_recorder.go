@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/google/uuid"
@@ -18,10 +19,10 @@ import (
 const (
 	// HTTPCostPerRunMicrousd is the flat cost recorded for a completed HTTP
 	// execution mode run.
-	HTTPCostPerRunMicrousd int64 = 20
+	HTTPCostPerRunMicrousd = domain.HTTPRunCostMicroUSD
 	// WorkerCostPerRunMicrousd is the flat cost recorded for a completed
 	// worker execution mode run.
-	WorkerCostPerRunMicrousd int64 = 20
+	WorkerCostPerRunMicrousd = domain.WorkerRunCostMicroUSD
 )
 
 // ErrRunIDRequired is returned when a run cost is recorded without a run id.

@@ -62,6 +62,9 @@ func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.J
 	if err != nil && move.ClosedCircuit != "" {
 		e.clearCircuitSuccessSample(endpointKey)
 	}
+	if err == nil && move.CostOwed != nil && move.CostOwed.Settled {
+		e.noteCostSettled(run.ID)
+	}
 	return err
 }
 
