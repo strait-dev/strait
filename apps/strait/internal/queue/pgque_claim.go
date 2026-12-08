@@ -208,7 +208,7 @@ const pgQueParkSQL = `
 	ON CONFLICT (run_id) DO UPDATE SET
 		ready_generation = EXCLUDED.ready_generation, priority = EXCLUDED.priority,
 		queue_name = EXCLUDED.queue_name, payload = EXCLUDED.payload,
-		parked_at = now(), released_at = NULL`
+		gate = NULL, attempt = NULL, parked_at = now(), released_at = NULL`
 
 const pgQueStillQueuedSQL = `
 	SELECT r.id, r.ready_generation,

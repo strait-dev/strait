@@ -459,10 +459,11 @@ func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain
 // other holder of park locks uses.
 const releaseParkedRunsSQL = `
 	WITH RECURSIVE waiting AS (
-		(SELECT definition_id FROM run_parked WHERE released_at IS NULL ORDER BY definition_id LIMIT 1)
+		(SELECT definition_id FROM run_parked WHERE released_at IS NULL AND gate IS NULL
+		 ORDER BY definition_id LIMIT 1)
 		UNION ALL
 		SELECT (SELECT p.definition_id FROM run_parked p
-		        WHERE p.released_at IS NULL AND p.definition_id > w.definition_id
+		        WHERE p.released_at IS NULL AND p.gate IS NULL AND p.definition_id > w.definition_id
 		        ORDER BY p.definition_id LIMIT 1)
 		FROM waiting w
 		WHERE w.definition_id IS NOT NULL

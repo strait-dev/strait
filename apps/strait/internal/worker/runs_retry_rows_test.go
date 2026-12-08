@@ -345,7 +345,7 @@ func (r *countingRunCostRecorder) RecordRunCost(context.Context, string, string,
 func TestRunsGateRequeueRows(t *testing.T) {
 	t.Parallel()
 
-	t.Run("RUNS-173 a run behind an open circuit waits for its wake time without using an attempt", func(t *testing.T) {
+	t.Run("RUNS-173 a run behind an open circuit waits behind the gate without using an attempt", func(t *testing.T) {
 		t.Parallel()
 		var called atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -360,16 +360,36 @@ func TestRunsGateRequeueRows(t *testing.T) {
 		store.canDispatchFn = func(context.Context, string, time.Time) (bool, *time.Time, error) {
 			return false, &retryAt, nil
 		}
-		exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
+		q := &mockExecQueue{}
+		exec := newTestExecutor(t, store, q, time.Hour, server.Client())
 
 		exec.execute(context.Background(), testRun(1))
 
 		assert.EqualValues(t, 0, called.Load(), "the endpoint is not called")
+		assert.Len(t, q.gateParks(), 1)
+		assert.Empty(t, store.statusUpdates(), "the attempt number does not advance")
+	})
+
+	t.Run("RUNS-173 a queue with no gates waits until the circuit's next probe, spending no snooze", func(t *testing.T) {
+		t.Parallel()
+		retryAt := time.Now().UTC().Add(45 * time.Second)
+		store := &mockExecutorStore{}
+		store.getJobFn = func(context.Context, string) (*domain.Job, error) {
+			return testJob("http://example.com/endpoint", 3, 5), nil
+		}
+		store.canDispatchFn = func(context.Context, string, time.Time) (bool, *time.Time, error) {
+			return false, &retryAt, nil
+		}
+		exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, http.DefaultClient)
+		exec.gates = nil
+
+		exec.execute(context.Background(), testRun(1))
+
 		calls := store.statusUpdates()
 		require.Len(t, calls, 1)
 		assert.Equal(t, domain.RunStateWaiting, calls[0].to)
-		_, advanced := calls[0].fields["attempt"]
-		assert.False(t, advanced, "the attempt number does not advance")
+		assert.NotContains(t, calls[0].fields, "attempt")
+		assert.NotContains(t, calls[0].fields, "metadata")
 		scheduled := store.scheduleRetries()
 		require.Len(t, scheduled, 1)
 		assert.True(t, scheduled[0].at.Equal(retryAt), "the run waits for the circuit's reopen time")

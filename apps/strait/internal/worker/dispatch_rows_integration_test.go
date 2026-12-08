@@ -63,6 +63,17 @@ func runStatus(t *testing.T, st *store.Queries, id string) domain.RunStateName {
 	return got.Status
 }
 
+// gateOf returns the gate a parked run is held behind, or "" for a run that is
+// not held behind one.
+func gateOf(t *testing.T, env *testutil.TestEnv, runID string) string {
+	t.Helper()
+	var gate string
+	require.NoError(t, env.DB.Pool.QueryRow(context.Background(), `
+		SELECT COALESCE((SELECT gate FROM run_parked WHERE run_id = $1 AND released_at IS NULL), '')`,
+		runID).Scan(&gate))
+	return gate
+}
+
 func newSingleAttemptJob(t *testing.T, env *testutil.TestEnv, st *store.Queries, projectID, endpoint string) *domain.Job {
 	t.Helper()
 	job := mustCreateJob(t, context.Background(), st, projectID, endpoint)
@@ -105,7 +116,8 @@ func TestDISP123_CircuitStateIsSharedAcrossEngineNodes(t *testing.T) {
 		nodeTwo.ExecuteForTest(ctx, run)
 
 		assert.EqualValues(t, 5, hits.Load(), "node 2 must not call the endpoint")
-		assert.Equal(t, domain.RunStateWaiting, runStatus(t, st, run.ID), "the run waits for the circuit instead of failing")
+		assert.Equal(t, domain.RunStateQueued, runStatus(t, st, run.ID), "the run waits for the circuit instead of failing")
+		assert.Equal(t, key, gateOf(t, env, run.ID))
 	})
 
 	t.Run("DISP-154 a circuit opened for project A does not block project B on the same URL", func(t *testing.T) {
@@ -133,6 +145,7 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 	job := newSingleAttemptJob(t, env, st, testutil.ID("project-recovery"), srv.URL)
 	key := worker.EndpointStateKeyForTest(job.ProjectID, job.EndpointURL)
 	node := newDispatchNode(t, env, srv.Client())
+	var held string
 
 	// Pool exhaustion drove the score down: record failures until it is unhealthy.
 	scorer := worker.NewHealthScorer(st, worker.WithHealthProbeCooldown(time.Minute))
@@ -149,7 +162,9 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 		node.ExecuteForTest(ctx, run)
 
 		assert.Zero(t, hits.Load())
-		assert.Equal(t, domain.RunStateWaiting, runStatus(t, st, run.ID))
+		assert.Equal(t, domain.RunStateQueued, runStatus(t, st, run.ID))
+		assert.Equal(t, key, gateOf(t, env, run.ID))
+		held = run.ID
 	})
 
 	t.Run("strait-v2-plan#14 after the cooldown one probe reaches the endpoint across nodes", func(t *testing.T) {
@@ -176,6 +191,28 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 		assert.True(t, allowed, "the endpoint is open again")
 		assert.Equal(t, before+1, hits.Load(), "the next run is dispatched, not snoozed")
 		assert.Equal(t, domain.RunStateCompleted, runStatus(t, st, run.ID))
+	})
+
+	t.Run("strait-v2-plan#14 DISP-126 the run held during the outage is released and completes", func(t *testing.T) {
+		q := newWorkerQueue(t, env)
+		_, err := q.DequeueN(ctx, 10) // registers this consumer before the release sends
+		require.NoError(t, err)
+		released, err := q.ReleaseGatedRuns(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, released)
+		require.NoError(t, q.ForceTick(ctx, "http"))
+		claimed, err := q.DequeueN(ctx, 10)
+		require.NoError(t, err)
+
+		var found bool
+		for i := range claimed {
+			if claimed[i].ID == held {
+				found = true
+				node.ExecuteForTest(ctx, &claimed[i])
+			}
+		}
+		require.True(t, found, "the released run is claimable")
+		assert.Equal(t, domain.RunStateCompleted, runStatus(t, st, held))
 	})
 }
 

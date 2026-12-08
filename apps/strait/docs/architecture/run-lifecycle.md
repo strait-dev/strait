@@ -148,7 +148,7 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 | `queued` to `running` | The queue claim. |
 | `running` to `paused` or `dead_letter` | A `hold` or `block` [cost budget](#cost-budgets). |
 | `running` to `completed` | The executor, or the SDK `complete` call. |
-| `running` to `queued` | A retry, a restart, no worker free, or the reaper after a lost heartbeat or an expired lease. |
+| `running` to `queued` | A retry, a restart, no worker free, a closed endpoint gate, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
 | `waiting` to `queued` | The event arriving, the last child run it awaits reporting its end through the SDK, or a snoozed run reaching its wake time. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
@@ -182,16 +182,37 @@ A held run keeps its attempt open, so it counts as started even when it was held
 call: the start deadline no longer ends it. While it is held, and after, only the run timeout
 limits it.
 
+## Endpoint gates
+
+An endpoint's gate is its circuit breaker and its health score together. A run the gate refuses
+goes back to `queued` on the same attempt, with the reason in its `error`, and is parked behind
+the gate: `run_parked.gate` holds the project's key for the endpoint. It has no ready event, holds
+no worker and no slot, and costs nothing while it waits, however long the outage.
+
+The ready-run reconciler releases it (`PgQueQueue.ReleaseGatedRuns`):
+
+- While the circuit cools down, nothing.
+- An unhealthy endpoint is owed one call per minute, and a circuit that has seen no success since
+  it failed is owed one call. The reconciler releases the run that has made the fewest calls as
+  that probe, and no second one while the first is unclaimed.
+- Once a call succeeds, the gate is open and every run behind it is released, as far as the job's
+  concurrency limits allow.
+- A gate that no call has touched for five minutes is opened too: its runs no longer call that
+  endpoint. Changing a job's `endpoint_url` releases its runs at once.
+
+A probe is a real call: a probe that fails spends one of that run's attempts. A run that has not
+started still expires at its start deadline. `specs/gatepark` models the gate.
+
 ## Snooze
 
-The executor snoozes a run when the call cannot be made yet: an open circuit breaker, an
-unhealthy endpoint, a full bulkhead, or a setup error that may pass. The run moves to `waiting`
-with its wake time in `next_retry_at`, which is what tells it apart from a run waiting on an event
-or a child. It holds no worker and no concurrency slot, and its attempt number does not change.
-The delayed poller moves it to `queued` at the wake time, so it passes the concurrency limits
-again. One snooze lasts at most 24 hours, and a start deadline that falls first wakes the run so
-it can expire. A run snoozed more than `MAX_SNOOZE_COUNT` times ends `dead_letter` with
-`system_error`.
+The executor snoozes a run when the call cannot be made yet for another reason: a full bulkhead,
+or a setup error that may pass. The run moves to `waiting` with its wake time in `next_retry_at`,
+which is what tells it apart from a run waiting on an event or a child. It holds no worker and no
+concurrency slot, and its attempt number does not change. The delayed poller moves it to `queued`
+at the wake time, so it passes the concurrency limits again. One snooze lasts at most 24 hours,
+and a start deadline that falls first wakes the run so it can expire. A run snoozed for a setup
+error more than `MAX_SNOOZE_COUNT` times ends `dead_letter` with `system_error`. Waiting for a
+full bulkhead is not counted.
 
 ## Cancel
 

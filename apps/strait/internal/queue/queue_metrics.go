@@ -53,6 +53,7 @@ type QueueMetrics struct {
 	ParkedRunsTotal               metric.Int64Counter
 	ParkedRunsSweptTotal          metric.Int64Counter
 	ParkedRuns                    metric.Int64Gauge
+	GateReleasedTotal             metric.Int64Counter
 	PgQueConsumerLag              metric.Int64Gauge
 	ExecutorDrainWakeRequested    metric.Int64Counter
 	ExecutorDrainWakeDelivered    metric.Int64Counter
@@ -282,7 +283,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	}
 	parkedRunsTotal, err := meter.Int64Counter(
 		"strait_queue_runs_parked_total",
-		metric.WithDescription("Runs a claim parked because their job had no room for them"),
+		metric.WithDescription("Runs parked, grouped by what they wait for: a job limit or an endpoint gate"),
 		metric.WithUnit("1"),
 	)
 	if err != nil {
@@ -298,11 +299,19 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	}
 	parkedRuns, err := meter.Int64Gauge(
 		"strait_queue_parked_runs",
-		metric.WithDescription("Queued runs parked until their job has room"),
+		metric.WithDescription("Queued runs parked now, grouped by what they wait for: a job limit or an endpoint gate"),
 		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("parked runs gauge: %w", err)
+	}
+	gateReleasedTotal, err := meter.Int64Counter(
+		"strait_queue_gate_released_total",
+		metric.WithDescription("Runs that left an endpoint gate, as the probe or because the gate opened"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("gate released counter: %w", err)
 	}
 	pgqueConsumerLag, err := meter.Int64Gauge(
 		"strait_queue_pgque_consumer_lag_ticks",
@@ -372,6 +381,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		ParkedRunsTotal:             parkedRunsTotal,
 		ParkedRunsSweptTotal:        parkedRunsSweptTotal,
 		ParkedRuns:                  parkedRuns,
+		GateReleasedTotal:           gateReleasedTotal,
 		PgQueConsumerLag:            pgqueConsumerLag,
 		ExecutorDrainWakeRequested:  executorDrainWakeRequested,
 		ExecutorDrainWakeDelivered:  executorDrainWakeDelivered,

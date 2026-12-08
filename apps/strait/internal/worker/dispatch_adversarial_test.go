@@ -384,9 +384,9 @@ func TestDispatch_NonJSONResponse_Completes(t *testing.T) {
 		found)
 }
 
-// dispatch: circuit breaker open -- should snooze
+// dispatch: circuit breaker open -- the run is parked behind the gate
 
-func TestDispatch_CircuitBreakerOpen_Snoozes(t *testing.T) {
+func TestDispatch_CircuitBreakerOpen_ParksBehindGate(t *testing.T) {
 	t.Parallel()
 
 	retryAt := time.Now().Add(30 * time.Second)
@@ -398,18 +398,25 @@ func TestDispatch_CircuitBreakerOpen_Snoozes(t *testing.T) {
 		return false, &retryAt, nil
 	}
 
-	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, http.DefaultClient)
-	run := testRun(1)
+	for name, parkErr := range map[string]error{
+		"DISP-120 parked": nil,
+		"DISP-120 a run another holder moved is left alone": orcstore.ErrRunConflict,
+		"DISP-120 a locked run is left alone":               orcstore.ErrRunLocked,
+		"DISP-120 a failed park leaves the run claimed":     errors.New("database down"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := &mockExecQueue{parkFn: func() error { return parkErr }}
+			exec := newTestExecutor(t, st, q, time.Hour, http.DefaultClient)
+			run := testRun(1)
+			run.Metadata = map[string]string{"snooze_count": "1000000"}
 
-	exec.execute(context.Background(), run)
+			exec.execute(context.Background(), run)
 
-	calls := st.statusUpdates()
-	require.NotEmpty(t, calls)
-	require.Equal(t,
-		domain.RunStateWaiting,
-		calls[0].to)
-
-	// Should snooze back to queued.
+			require.Len(t, q.gateParks(), 1)
+			require.Empty(t, st.statusUpdates(), "a refusal never ends or snoozes the run")
+		})
+	}
 }
 
 // dispatch: circuit breaker check error -- system failure
@@ -580,13 +587,14 @@ func TestDispatch_BulkheadFull_Snoozes(t *testing.T) {
 	exec.bulkhead.TryAcquire("job-1", 1)
 
 	run := testRun(1)
+	run.Metadata = map[string]string{"snooze_count": "1000000"}
 	exec.execute(context.Background(), run)
 
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
-	require.Equal(t,
-		domain.RunStateWaiting,
-		calls[0].to)
+	require.Equal(t, domain.RunStateWaiting, calls[0].to,
+		"DISP-128 a full bulkhead is a wait, however often the run has waited")
+	require.NotContains(t, calls[0].fields, "metadata", "DISP-128 it spends no snooze budget")
 
 	// Release the slot.
 	exec.bulkhead.Release("job-1", 1)

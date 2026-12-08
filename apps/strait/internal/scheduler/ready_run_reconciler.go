@@ -15,6 +15,9 @@ type ReadyRunRepairer interface {
 	// ReleaseParkedRuns sends the events of parked runs that have room and
 	// were not released by whatever made it.
 	ReleaseParkedRuns(ctx context.Context, perJob int) (int64, error)
+	// ReleaseGatedRuns releases the runs held behind endpoint gates that have
+	// opened, and the probe of each gate that is owed one.
+	ReleaseGatedRuns(ctx context.Context) (int64, error)
 }
 
 // DefaultReadyRunReconcileInterval is how often the reconciler looks for runs
@@ -27,8 +30,8 @@ type ReadyRunRepairer interface {
 // bound can still expire first.
 const DefaultReadyRunReconcileInterval = 10 * time.Second
 
-// ReadyRunReconciler periodically re-emits missing ready events for PgQue and
-// releases parked runs left behind.
+// ReadyRunReconciler periodically re-emits missing ready events for PgQue,
+// releases parked runs left behind and releases runs from endpoint gates.
 type ReadyRunReconciler struct {
 	interval  time.Duration
 	logger    *slog.Logger
@@ -80,5 +83,12 @@ func (r *ReadyRunReconciler) reconcileOnce(ctx context.Context) error {
 	if released > 0 {
 		r.logger.Info("ready run reconciler: released parked runs", "count", released)
 	}
-	return errors.Join(repairErr, releaseErr)
+	gated, gateErr := r.repairer.ReleaseGatedRuns(ctx)
+	if gateErr != nil {
+		gateErr = fmt.Errorf("release gated runs: %w", gateErr)
+	}
+	if gated > 0 {
+		r.logger.Info("ready run reconciler: released runs from endpoint gates", "count", gated)
+	}
+	return errors.Join(repairErr, releaseErr, gateErr)
 }

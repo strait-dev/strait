@@ -89,7 +89,7 @@ export STRAIT_ENV="production"
 | `DEFAULT_JOB_MAX_CONCURRENCY` | `0` | Default per-job concurrency cap. `0` means no default cap. |
 | `DEFAULT_RUN_TTL_SECS` | `0` | Default run TTL in seconds. `0` keeps runs until retention jobs remove them. |
 | `MAX_RESULT_SIZE` | `1048576` | Max bytes accepted for stored run results. |
-| `MAX_SNOOZE_COUNT` | `50` | Max number of delayed requeue operations for one run. |
+| `MAX_SNOOZE_COUNT` | `50` | Max number of times one run is snoozed for a setup error that may pass. Waiting for an endpoint or for job capacity is not counted. |
 | `BATCH_FLUSH_INTERVAL` | `1s` | Interval for flushing buffered batch work. |
 | `MEMORY_PRESSURE_THRESHOLD_PCT` | `0` | Optional memory pressure threshold. `0` disables this guard. |
 

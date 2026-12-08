@@ -155,7 +155,7 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 			q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
 		}
 		claimed = append(claimed, result.Claimed...)
-		recordParkedRuns(ctx, result.Parked)
+		recordParkedRuns(ctx, parkedByLimit, result.Parked)
 		// A run that could not be parked is returned like any other, so it is
 		// redelivered and parked then.
 		q.logBackgroundError(ctx, "park", "pgque park failed", result.ParkErr)
@@ -208,12 +208,19 @@ func (q *PgQueQueue) nackReserved(ctx context.Context, batchID int64, msgIDs []i
 	}
 }
 
-func recordParkedRuns(ctx context.Context, parked int64) {
+// What a parked run waits for, as a metric label: its job's limits, or its
+// endpoint's gate.
+const (
+	parkedByLimit = "limit"
+	parkedByGate  = "gate"
+)
+
+func recordParkedRuns(ctx context.Context, reason string, parked int64) {
 	if parked == 0 {
 		return
 	}
 	if qm, err := Metrics(); err == nil {
-		qm.ParkedRunsTotal.Add(ctx, parked)
+		qm.ParkedRunsTotal.Add(ctx, parked, metric.WithAttributes(attribute.String("reason", reason)))
 	}
 }
 

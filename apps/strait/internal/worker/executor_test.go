@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -419,12 +420,37 @@ type mockDegradedNotifier struct {
 
 func (m *mockDegradedNotifier) Degraded() <-chan struct{} { return m.ch }
 
+// gatePark is one call of mockExecQueue.ParkBehindGate.
+type gatePark struct {
+	runID, gate, reason string
+}
+
 type mockExecQueue struct {
+	parkMu sync.Mutex
+	parks  []gatePark
+	parkFn func() error
+
 	enqueueFn           func(ctx context.Context, run *domain.JobRun) error
 	enqueueExistingFn   func(ctx context.Context, run *domain.JobRun) error
 	dequeueFn           func(ctx context.Context) (*domain.JobRun, error)
 	dequeueNFn          func(ctx context.Context, n int) ([]domain.JobRun, error)
 	dequeueNByProjectFn func(ctx context.Context, n int, projectID string) ([]domain.JobRun, error)
+}
+
+func (m *mockExecQueue) ParkBehindGate(_ context.Context, run *domain.JobRun, gate, reason string) error {
+	m.parkMu.Lock()
+	defer m.parkMu.Unlock()
+	m.parks = append(m.parks, gatePark{runID: run.ID, gate: gate, reason: reason})
+	if m.parkFn == nil {
+		return nil
+	}
+	return m.parkFn()
+}
+
+func (m *mockExecQueue) gateParks() []gatePark {
+	m.parkMu.Lock()
+	defer m.parkMu.Unlock()
+	return slices.Clone(m.parks)
 }
 
 func (m *mockExecQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {

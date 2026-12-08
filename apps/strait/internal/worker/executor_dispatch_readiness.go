@@ -50,7 +50,7 @@ func (e *Executor) acquireHTTPDispatchSlot(
 	bulkheadLimit := httpDispatchConcurrencyLimit(job, prefetch)
 	if !e.tryAcquireBulkheadSlot(job.ID, bulkheadLimit) {
 		bulkheadRetryAt := NextRetryAt(run.Attempt)
-		e.snoozeRun(ctx, run, "job bulkhead at capacity", &bulkheadRetryAt)
+		e.waitRun(ctx, run, "job bulkhead at capacity", &bulkheadRetryAt)
 		return nil, false
 	}
 	return func() {

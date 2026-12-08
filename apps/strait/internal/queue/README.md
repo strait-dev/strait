@@ -73,10 +73,18 @@ limit raised or removed), so it runs in the transaction that made the room, and 
 `ReleaseParkedRuns` as the safety net. It sends the stored ready event to the queue it came
 from. `specs/returnbatch` models it, and `docs/architecture/run-lifecycle.md` states the rules.
 
+A run its endpoint's gate refused is parked too, with `run_parked.gate` set to the endpoint key
+(migration `000028_gated_runs`, `pgque_gate.go`). `ParkBehindGate` moves the run to `queued` and
+parks it in one transaction. Freed slots do not release a gated row; `ReleaseGatedRuns` releases
+one probe, or clears `gate` and hands the rows to `queue_release_parked`. It reads
+`endpoint_circuit_state` and `endpoint_health_scores`, which the executor writes. `specs/gatepark`
+models it.
+
 | Metric | Means |
 |---|---|
-| `strait_queue_runs_parked_total` | Runs claims parked. |
-| `strait_queue_parked_runs` | Runs waiting for room now. |
+| `strait_queue_runs_parked_total` | Runs parked, by `reason`: `limit` or `gate`. |
+| `strait_queue_parked_runs` | Runs parked now, by `reason`. |
+| `strait_queue_gate_released_total` | Runs that left a gate, by `kind`: `probe` or `open`. |
 | `strait_queue_parked_swept_total` | Releases made by the safety net. A steady rate means releases are being missed. |
 
 ### Costs

@@ -8,6 +8,7 @@ import (
 	straitcache "strait/internal/cache"
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
+	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -164,6 +165,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		pool:                     cfg.Pool,
 		concurrencyLimit:         cfg.ConcurrencyLimit,
 		queue:                    cfg.Queue,
+		gates:                    gateParkerOf(cfg.Queue),
 		wake:                     cfg.Wake,
 		store:                    cfg.Store,
 		httpClient:               httpClient,
@@ -211,7 +213,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		healthScorer: NewHealthScorer(
 			cfg.Store,
 			WithHealthSuccessSampleInterval(cfg.EndpointHealthSuccessSampleInterval),
-			WithHealthProbeCooldown(defaultCircuitOpenDuration),
+			WithHealthProbeCooldown(domain.EndpointProbeCooldown),
 		),
 		circuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 		lastCircuitSuccess:           make(map[string]time.Time),

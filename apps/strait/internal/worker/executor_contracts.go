@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/store"
 )
 
@@ -117,4 +118,17 @@ type SecretDecryptor interface {
 
 type ConcurrencyLimitProvider interface {
 	CurrentLimit() int
+}
+
+// GateParker is a queue that holds a run its endpoint's gate refused until the
+// gate lets it through.
+type GateParker interface {
+	ParkBehindGate(ctx context.Context, run *domain.JobRun, gate, reason string) error
+}
+
+var _ GateParker = (*queue.PgQueQueue)(nil)
+
+func gateParkerOf(q queue.Queue) GateParker {
+	gates, _ := q.(GateParker)
+	return gates
 }

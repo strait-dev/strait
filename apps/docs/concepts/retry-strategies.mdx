@@ -98,9 +98,13 @@ When an endpoint fails repeatedly, Strait can pause dispatches to that endpoint 
 
 Circuit breakers are useful when a dependency is down and repeated calls would only create more failures.
 
-A run that Strait cannot call yet, because the circuit is open, the endpoint is unhealthy, or the job is at its concurrency capacity, is snoozed: it shows `waiting` with the wake time in `next_retry_at`, uses no attempt, and returns to the queue at that time. A run snoozed more than `MAX_SNOOZE_COUNT` times (50 by default) ends `dead_letter` with `system_error`.
+While the circuit is open or the endpoint's health score is below the unhealthy threshold, runs for it are held: they stay `queued` with the reason in `error`, use no attempt, and are not called. They wait as long as the outage lasts and are never moved to `dead_letter` for waiting. A run that has not started yet still expires at its start deadline (`expires_at`).
 
-An endpoint whose health score has fallen below the unhealthy threshold is handled the same way. Runs for it wait and retry, and after a cooldown (one minute by default) Strait lets exactly one run through as a probe. When the probe succeeds the endpoint is marked degraded, dispatch resumes at a reduced rate, and the score recovers as further calls succeed. A failure that happens before a request is sent, such as Strait failing to load a secret, does not count against the endpoint.
+About once a minute Strait lets one held run through as a probe. A probe is a real call, so a failed one uses an attempt of that run; the run with the fewest attempts goes first. When a call succeeds, the held runs are released, within the job's concurrency limits. An endpoint that was unhealthy first runs at a reduced rate, and its score recovers as calls succeed.
+
+A run that cannot be called because the job is at its concurrency capacity is snoozed instead: it shows `waiting` with the wake time in `next_retry_at`, uses no attempt, and returns to the queue at that time. The same happens for a setup error that may pass, and a run snoozed for one more than `MAX_SNOOZE_COUNT` times (50 by default) ends `dead_letter` with `system_error`.
+
+A failure that happens before a request is sent, such as Strait failing to load a secret, does not count against the endpoint.
 
 ## Fallback Endpoints
 

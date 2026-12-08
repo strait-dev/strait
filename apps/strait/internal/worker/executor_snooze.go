@@ -80,28 +80,57 @@ func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason str
 		return
 	}
 
-	fields := state.fields()
+	e.moveToWaiting(ctx, run, state.fields(), retryAt)
+}
+
+// waitRun is snoozeRun for a wait that says nothing about the run, such as a
+// full or closed endpoint. It spends no snooze budget, so however long the
+// endpoint takes, a backlog is not ended as a system error. The run still
+// expires at its start deadline.
+func (e *Executor) waitRun(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
+	e.moveToWaiting(ctx, run, map[string]any{
+		"error":       reason,
+		"started_at":  nil,
+		"finished_at": nil,
+	}, retryAt)
+}
+
+func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) {
 	fields["next_retry_at"] = new(snoozeWakeAt(run, retryAt, time.Now()))
-	if err := e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields); err != nil {
-		if errors.Is(err, store.ErrRunLocked) {
-			recordSnoozeSkipped(ctx, string(domain.RunStateRunning), snoozeSkippedReasonLocked)
-			e.logger.Warn("snooze skipped: run row locked by another transaction",
-				"run_id", run.ID, "job_id", run.JobID)
-			return
-		}
-		if errors.Is(err, store.ErrRunConflict) {
-			recordSnoozeSkipped(ctx, string(domain.RunStateRunning), snoozeSkippedReasonConflict)
-			e.logger.Warn("snooze skipped: run no longer in expected state",
-				"run_id", run.ID, "job_id", run.JobID)
-			return
-		}
-		e.logger.Error("failed to snooze run", "run_id", run.ID, "job_id", run.JobID, "error", err)
+	err := e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields)
+	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
+}
+
+// holdAtGate keeps a run whose endpoint's gate is closed until the gate lets it
+// through. It spends no attempt and no snooze budget. A queue that cannot hold
+// runs behind a gate gets a wait until the next probe is due instead.
+func (e *Executor) holdAtGate(ctx context.Context, run *domain.JobRun, gate, reason string, probeAt *time.Time) {
+	if e.gates == nil {
+		e.waitRun(ctx, run, reason, probeAt)
 		return
 	}
+	e.finishSnooze(ctx, run, domain.RunStateQueued, e.gates.ParkBehindGate(ctx, run, gate, reason))
+}
 
-	e.emit(ctx, RunLifecycleEvent{
-		Type: EventSnoozed, Run: run,
-		FromStatus: domain.RunStateRunning, ToStatus: domain.RunStateWaiting,
-		Attempt: run.Attempt,
-	})
+// finishSnooze reports a move of a run that was not called into state to. A
+// failed write leaves the run claimed for stale run recovery.
+func (e *Executor) finishSnooze(ctx context.Context, run *domain.JobRun, to domain.RunStateName, err error) {
+	switch {
+	case err == nil:
+		e.emit(ctx, RunLifecycleEvent{
+			Type: EventSnoozed, Run: run,
+			FromStatus: domain.RunStateRunning, ToStatus: to,
+			Attempt: run.Attempt,
+		})
+	case errors.Is(err, store.ErrRunLocked):
+		recordSnoozeSkipped(ctx, string(domain.RunStateRunning), snoozeSkippedReasonLocked)
+		e.logger.Warn("snooze skipped: run row locked by another transaction",
+			"run_id", run.ID, "job_id", run.JobID)
+	case errors.Is(err, store.ErrRunConflict):
+		recordSnoozeSkipped(ctx, string(domain.RunStateRunning), snoozeSkippedReasonConflict)
+		e.logger.Warn("snooze skipped: run no longer in expected state",
+			"run_id", run.ID, "job_id", run.JobID)
+	default:
+		e.logger.Error("failed to snooze run", "run_id", run.ID, "job_id", run.JobID, "error", err)
+	}
 }

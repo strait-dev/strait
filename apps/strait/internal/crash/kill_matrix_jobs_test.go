@@ -6,13 +6,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"strait/internal/crashpoint"
-	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -600,19 +598,17 @@ func reconcileConditions(ctx context.Context, t *testing.T, s *Stack, runID stri
 }
 
 // TestJobCountersAfterKills runs a kill loop over a concurrency-limited job
-// and a job whose calls always fail into dead_letter, then compares the active
+// and a job whose calls fail into dead_letter, then compares the active
 // slots, the open attempts and the dead_letter depth with the run table.
 func TestJobCountersAfterKills(t *testing.T) {
 	const kills = 40
-	// The endpoint guards stop calling an endpoint that only fails and snooze
-	// its runs, so those runs end by spending their snooze budget. No snooze
-	// waits longer than the endpoint circuit stays open.
-	const snoozeBudget = 5
-	drainBound := recoveryBound + snoozeBudget*dispatch.DefaultCircuitOpenDuration
+	// The doomed runs wait behind their endpoint's gate. Once it recovers, one
+	// is probed when the cooldown ends and the rest follow.
+	drainBound := recoveryBound + 2*domain.EndpointProbeCooldown
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(15*time.Minute))
 	defer cancel()
 
-	armed := map[string]string{crashpoint.EnvVar: "*=0.02", "MAX_SNOOZE_COUNT": strconv.Itoa(snoozeBudget)}
+	armed := map[string]string{crashpoint.EnvVar: "*=0.02"}
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
@@ -625,7 +621,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	require.NoError(t, err)
 	gate := s.NewGate()
 	gate.Fail(true)
-	doomed, err := s.CreateJobWith(ctx, JobSpec{Name: "doomed", MaxAttempts: 2}, JobOptions{EndpointURL: gate.URL()})
+	doomed, err := s.CreateJobWith(ctx, JobSpec{Name: "doomed", MaxAttempts: 1}, JobOptions{EndpointURL: gate.URL()})
 	require.NoError(t, err)
 
 	limitedLoad := s.StartLoad(ctx, LoadConfig{JobID: limited, Rate: 15, KeyPrefix: "limited"})
@@ -637,8 +633,9 @@ func TestJobCountersAfterKills(t *testing.T) {
 	for k, v := range doomedAccepted {
 		accepted[k] = v
 	}
-	// The doomed job's calls always fail into the dead letter queue, and runs of
-	// either job can expire after many lost attempts.
+	// The doomed job's calls failed into the dead letter queue until its gate
+	// closed. Runs of either job can expire after many lost attempts.
+	gate.Fail(false)
 	rep, err := s.WaitFinished(ctx, accepted, drainBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	t.Logf("kill loop: %s", stats)

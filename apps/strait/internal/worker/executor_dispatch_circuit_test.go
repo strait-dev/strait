@@ -24,6 +24,7 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	defer server.Close()
 
 	retryAt := time.Now().UTC().Add(45 * time.Second)
+	q := &mockExecQueue{}
 	store := &mockExecutorStore{}
 	store.getJobFn = func(context.Context, string) (*domain.Job, error) {
 		return testJob(server.URL, 3, 5), nil
@@ -35,7 +36,7 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	exec := NewExecutor(ExecutorConfig{
 		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(2),
-		Queue:             &mockExecQueue{},
+		Queue:             q,
 		Store:             store,
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
@@ -47,22 +48,12 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	exec.execute(context.Background(), run)
 	require.EqualValues(t, 0, called.Load())
 
-	calls := store.statusUpdates()
-	require.Len(t, calls,
-		1)
-	require.False(t,
-		calls[0].from !=
-			domain.RunStateRunning ||
-			calls[0].to != domain.
-				RunStateWaiting,
-	)
-
-	scheduled := store.scheduleRetries()
-	require.Len(t, scheduled,
-		1)
-	require.True(t,
-		scheduled[0].
-			at.Equal(retryAt))
+	require.Equal(t, []gatePark{{
+		runID:  run.ID,
+		gate:   dispatch.EndpointKey("proj-1", server.URL),
+		reason: "endpoint circuit breaker open",
+	}}, q.gateParks(), "DISP-120 the run waits behind the endpoint's gate")
+	require.Empty(t, store.statusUpdates(), "DISP-120 parking is the queue's one move; no snooze is spent")
 }
 
 func TestExecutor_CircuitBreaker_RecordsFailure(t *testing.T) {

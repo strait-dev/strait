@@ -23,6 +23,14 @@ type fakeReadyRunRepairer struct {
 	released     int64
 	releaseErr   error
 	releaseCalls atomic.Int32
+
+	gateErr   error
+	gateCalls atomic.Int32
+}
+
+func (f *fakeReadyRunRepairer) ReleaseGatedRuns(context.Context) (int64, error) {
+	f.gateCalls.Add(1)
+	return 0, f.gateErr
 }
 
 func (f *fakeReadyRunRepairer) ReleaseParkedRuns(context.Context, int) (int64, error) {
@@ -148,4 +156,19 @@ func TestReadyRunReconciler_FirstRepairLandsInsideTheDefaultStartDeadline(t *tes
 		require.LessOrEqual(t, 2*worstCaseRepair, shortestDefaultStartDeadline,
 			"a repair must fit twice inside the shortest default start deadline")
 	})
+}
+
+func TestReadyRunReconciler_ReleasesGatedRunsWhateverElseFails(t *testing.T) {
+	repairer := &fakeReadyRunRepairer{
+		err:        errors.New("repair failed"),
+		releaseErr: errors.New("release failed"),
+		gateErr:    errors.New("gates failed"),
+	}
+	r := NewReadyRunReconciler(repairer, time.Second, 25)
+
+	err := r.reconcileOnce(context.Background())
+
+	require.EqualValues(t, 1, repairer.gateCalls.Load(), "DISP-121 gates are swept after any failure")
+	require.ErrorIs(t, err, repairer.gateErr)
+	require.ErrorIs(t, err, repairer.err)
 }

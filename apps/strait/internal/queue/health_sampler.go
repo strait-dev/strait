@@ -86,12 +86,15 @@ func (h *HealthSampler) SampleOnce(ctx context.Context) {
 }
 
 func (h *HealthSampler) sampleParkedRuns(ctx context.Context) {
-	var parked int64
-	if err := h.db.QueryRow(ctx, `SELECT count(*) FROM run_parked WHERE released_at IS NULL`).Scan(&parked); err != nil {
+	var limit, gate int64
+	if err := h.db.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE gate IS NULL), count(gate)
+		FROM run_parked WHERE released_at IS NULL`).Scan(&limit, &gate); err != nil {
 		h.logger.Debug("queue health sample: parked runs failed", "error", err)
 		return
 	}
-	h.metrics.ParkedRuns.Record(ctx, parked)
+	h.metrics.ParkedRuns.Record(ctx, limit, metric.WithAttributes(attribute.String("reason", parkedByLimit)))
+	h.metrics.ParkedRuns.Record(ctx, gate, metric.WithAttributes(attribute.String("reason", parkedByGate)))
 }
 
 func (h *HealthSampler) samplePartitions(ctx context.Context) {

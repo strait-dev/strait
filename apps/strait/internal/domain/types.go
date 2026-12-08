@@ -746,9 +746,18 @@ type EndpointHealthScore struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+const (
+	// EndpointUnhealthyScore is the health score below which an endpoint's gate
+	// is closed.
+	EndpointUnhealthyScore = 30.0
+	// EndpointProbeCooldown is how often a closed gate lets one call through to
+	// see whether the endpoint has recovered.
+	EndpointProbeCooldown = time.Minute
+)
+
 // HealthLevel returns the health classification for the endpoint.
 func (h *EndpointHealthScore) HealthLevel() string {
-	if h.HealthScore < 30 {
+	if h.HealthScore < EndpointUnhealthyScore {
 		return "unhealthy"
 	} else if h.HealthScore <= 60 {
 		return "degraded"

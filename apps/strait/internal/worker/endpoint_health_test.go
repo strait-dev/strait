@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -52,7 +53,7 @@ func TestDISP126_UnhealthyEndpointWaitsAndRecovers(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	t.Run("DISP-126 a run for an unhealthy endpoint is snoozed with a retry time and sends no call", func(t *testing.T) {
+	t.Run("DISP-126 a run for an unhealthy endpoint is parked behind its gate and sends no call", func(t *testing.T) {
 		t.Parallel()
 		before := hits.Load()
 
@@ -62,18 +63,18 @@ func TestDISP126_UnhealthyEndpointWaitsAndRecovers(t *testing.T) {
 			return unhealthyScore(key), nil
 		}
 		exec := newHealthGuardExecutor(t, store, server.Client())
+		q, ok := exec.queue.(*mockExecQueue)
+		require.True(t, ok)
 
 		run := testRun(1)
 		exec.execute(context.Background(), run)
 
 		assert.Equal(t, before, hits.Load(), "no call may reach an unhealthy endpoint")
-		calls := store.statusUpdates()
-		require.Len(t, calls, 1)
-		assert.Equal(t, domain.RunStateRunning, calls[0].from)
-		assert.Equal(t, domain.RunStateWaiting, calls[0].to)
-		scheduled := store.scheduleRetries()
-		require.Len(t, scheduled, 1)
-		assert.True(t, scheduled[0].at.After(time.Now()), "the snoozed run waits for a retry time")
+		parks := q.gateParks()
+		require.Len(t, parks, 1)
+		assert.Equal(t, dispatch.EndpointKey("proj-1", server.URL), parks[0].gate)
+		assert.Equal(t, "endpoint health score below threshold", parks[0].reason)
+		assert.Empty(t, store.statusUpdates())
 	})
 
 	t.Run("DISP-126 the probe call is admitted, completes the run, and reopens the endpoint", func(t *testing.T) {

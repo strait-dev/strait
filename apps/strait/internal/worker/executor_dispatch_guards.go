@@ -108,7 +108,8 @@ func (e *Executor) checkEndpointGuards(
 		return false
 	}
 	if !prefetch.circuitAllowed {
-		e.snoozeRun(ctx, run, "endpoint circuit breaker open", prefetch.circuitRetryAt)
+		gate := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+		e.holdAtGate(ctx, run, gate, "endpoint circuit breaker open", prefetch.circuitRetryAt)
 		return false
 	}
 	if prefetch.healthErr != nil {
@@ -123,13 +124,14 @@ func (e *Executor) checkEndpointGuards(
 	if prefetch.healthAllowed {
 		return true
 	}
-	healthRetryAt := NextRetryAt(run.Attempt)
 	e.logger.Info(
-		"endpoint unhealthy, snoozing run",
+		"endpoint unhealthy, holding run until its gate opens",
 		"run_id", run.ID,
 		"endpoint", httputil.RedactURLForLog(job.EndpointURL),
 		"health_score", prefetch.healthScore.HealthScore,
 	)
-	e.snoozeRun(ctx, run, "endpoint health score below threshold", &healthRetryAt)
+	probeAt := time.Now().Add(domain.EndpointProbeCooldown)
+	gate := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	e.holdAtGate(ctx, run, gate, "endpoint health score below threshold", &probeAt)
 	return false
 }

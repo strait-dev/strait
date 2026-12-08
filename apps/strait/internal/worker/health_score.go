@@ -15,7 +15,7 @@ const (
 	ewmaAlpha = 0.1
 
 	// Health score thresholds.
-	healthScoreUnhealthy = 30.0
+	healthScoreUnhealthy = domain.EndpointUnhealthyScore
 	healthScoreDegraded  = 60.0
 
 	// Throttle factor: reduce concurrency to 25% for degraded endpoints.

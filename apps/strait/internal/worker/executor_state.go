@@ -18,9 +18,11 @@ import (
 
 // Executor polls the queue and executes job runs via HTTP dispatch.
 type Executor struct {
-	pool                         *Pool
-	concurrencyLimit             ConcurrencyLimitProvider
-	queue                        queue.Queue
+	pool             *Pool
+	concurrencyLimit ConcurrencyLimitProvider
+	queue            queue.Queue
+	// gates is queue when it can hold runs behind an endpoint gate, else nil.
+	gates                        GateParker
 	wake                         <-chan struct{}
 	store                        ExecutorStore
 	completions                  *completionCoalescer // nil without a database pool
