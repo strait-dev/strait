@@ -1,0 +1,71 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/telemetry"
+)
+
+func requestMetricsHarness(tb testing.TB) (*Server, *sdkmetric.ManualReader) {
+	tb.Helper()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	tb.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	meter := provider.Meter("request-metrics-test")
+	duration, err := meter.Float64Histogram("strait_http_request_duration_seconds")
+	require.NoError(tb, err)
+	inflight, err := meter.Int64UpDownCounter("strait_http_inflight_requests")
+	require.NoError(tb, err)
+	return &Server{metrics: &telemetry.Metrics{HTTPRequestDuration: duration, HTTPInflightRequests: inflight}}, reader
+}
+
+// BenchmarkRequestMetrics is the per-request metric middleware with a real SDK
+// meter behind it.
+func BenchmarkRequestMetrics(b *testing.B) {
+	srv, _ := requestMetricsHarness(b)
+	handler := srv.requestMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	rec := &headerOnlyWriter{header: make(http.Header)}
+	b.ReportAllocs()
+	for b.Loop() {
+		handler.ServeHTTP(rec, req)
+	}
+}
+
+// Requests of different statuses land in different series, and an unusual
+// status still records.
+func TestRequestMetricsRecordsEachStatus(t *testing.T) {
+	srv, reader := requestMetricsHarness(t)
+	for _, status := range []int{http.StatusOK, http.StatusOK, http.StatusNotFound, 599, 99, 700} {
+		handler := srv.requestMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		handler.ServeHTTP(&headerOnlyWriter{header: make(http.Header)}, httptest.NewRequest(http.MethodGet, "/", nil))
+	}
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	counts := map[int64]uint64{}
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			histogram, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				continue
+			}
+			for _, point := range histogram.DataPoints {
+				status, _ := point.Attributes.Value("status")
+				counts[status.AsInt64()] += point.Count
+			}
+		}
+	}
+	require.Equal(t, map[int64]uint64{200: 2, 404: 1, 599: 1, 99: 1, 700: 1}, counts)
+}

@@ -13,21 +13,41 @@ const (
 	securityHeaderCrossDomainPolicies = "X-Permitted-Cross-Domain-Policies"
 )
 
+// securityHeaderValues are the headers every response carries, with the
+// canonical key (the form Header.Get and the wire use) and a one element value
+// slice built once. Header.Set would
+// canonicalize each key and allocate a slice per header on every request.
+// Each slice is capped at its length, so Header.Add on a shared value copies
+// before it appends; the value is never written in place.
+var securityHeaderValues = []struct {
+	key    string
+	values []string
+}{
+	{http.CanonicalHeaderKey(securityHeaderXContentTypeOptions), []string{"nosniff"}},
+	{http.CanonicalHeaderKey(securityHeaderXFrameOptions), []string{"DENY"}},
+	{http.CanonicalHeaderKey(securityHeaderXXSSProtection), []string{"0"}},
+	{http.CanonicalHeaderKey(securityHeaderCSP), []string{"default-src 'none'"}},
+	{http.CanonicalHeaderKey(securityHeaderReferrerPolicy), []string{"no-referrer"}},
+	{http.CanonicalHeaderKey(securityHeaderPermissionsPolicy), []string{"camera=(), microphone=(), geolocation=(), payment=()"}},
+	{http.CanonicalHeaderKey(securityHeaderCrossDomainPolicies), []string{"none"}},
+	{http.CanonicalHeaderKey("Cross-Origin-Resource-Policy"), []string{"same-origin"}},
+	{http.CanonicalHeaderKey("Cache-Control"), []string{"no-store"}},
+	{http.CanonicalHeaderKey("Pragma"), []string{"no-cache"}},
+}
+
+var securityHeaderHSTSValues = []string{"max-age=63072000; includeSubDomains"}
+
+var securityHeaderHSTSKey = http.CanonicalHeaderKey(securityHeaderHSTS)
+
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(securityHeaderXContentTypeOptions, "nosniff")
-		w.Header().Set(securityHeaderXFrameOptions, "DENY")
-		w.Header().Set(securityHeaderXXSSProtection, "0")
-		w.Header().Set(securityHeaderCSP, "default-src 'none'")
-		w.Header().Set(securityHeaderReferrerPolicy, "no-referrer")
-		w.Header().Set(securityHeaderPermissionsPolicy, "camera=(), microphone=(), geolocation=(), payment=()")
-		w.Header().Set(securityHeaderCrossDomainPolicies, "none")
-		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Pragma", "no-cache")
+		h := w.Header()
+		for i := range securityHeaderValues {
+			h[securityHeaderValues[i].key] = securityHeaderValues[i].values[:1:1]
+		}
 
 		if s.requestIsHTTPS(r) {
-			w.Header().Set(securityHeaderHSTS, "max-age=63072000; includeSubDomains")
+			h[securityHeaderHSTSKey] = securityHeaderHSTSValues[:1:1]
 		}
 
 		next.ServeHTTP(&serverHeaderStripper{ResponseWriter: w}, r)
