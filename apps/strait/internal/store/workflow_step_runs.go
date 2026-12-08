@@ -315,7 +315,7 @@ func (q *Queries) UpdateStepRunStatusScoped(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateStepRunStatusScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update step run status: %w", err)
 	}
@@ -873,7 +873,7 @@ func (q *Queries) CancelNonTerminalStepRunsScoped(ctx context.Context, scope Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelNonTerminalStepRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("cancel non-terminal step runs: %w", err)
 	}

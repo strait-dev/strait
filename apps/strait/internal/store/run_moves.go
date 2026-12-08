@@ -483,7 +483,7 @@ func (q *Queries) CancelChildRunsByParentIDsScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelChildRunsByParentIDsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("cancel child runs: %w", err)
 	}
@@ -527,7 +527,7 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilterScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("bulk cancel by filter: %w", err)
 	}
@@ -649,7 +649,7 @@ func (q *Queries) CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
 	}
