@@ -6,6 +6,7 @@ EXTENDS Integers
 
 CONSTANTS
     OwedWithResult,     \* the owed row commits with the result
+    SettleWithResult,   \* the ledger row commits with the result, where no budget applies
     SweepAsksRedis,     \* the sweep skips a run whose Redis claim is held
     LedgerKey           \* the ledger refuses a second row of the same run
 
@@ -32,13 +33,16 @@ Init ==
     /\ claim = FALSE
     /\ writer = "idle"
 
-(* The statement that moves the run to its final state. *)
+(* The statement that moves the run to its final state. A run no budget      *)
+(* applies to has its ledger row written by the same statement, under the     *)
+(* key the writer uses, and owes nothing.                                     *)
 SaveResult ==
     /\ ~saved
     /\ writer # "dead"
     /\ saved' = TRUE
-    /\ owed' = OwedWithResult
-    /\ UNCHANGED <<ledger, claim, writer>>
+    /\ owed' = (OwedWithResult /\ ~SettleWithResult)
+    /\ ledger' = IF SettleWithResult THEN 1 ELSE ledger
+    /\ UNCHANGED <<claim, writer>>
 
 (* The owed row written on its own after the result, when it is not part of   *)
 (* the same statement.                                                        *)
