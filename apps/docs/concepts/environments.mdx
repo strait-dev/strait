@@ -127,6 +127,8 @@ A workflow that runs no job, such as one made only of approvals, waits, or sleep
 
 A key outside the environment gets `404`, the same answer as for something that does not exist. A bulk request leaves such runs out.
 
+An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the workflow it holds up. An emitting workflow is in the environment of the jobs it can run. A workflow of project-wide jobs, or of none, wakes only waits of that kind. A workflow whose jobs span environments wakes nothing and is woken by nothing, so that wait ends by its own timeout.
+
 The same key lists and reads only the jobs, job versions, and [batch operations](/concepts/batch-operations) of its environment, and a page of a list is full whenever its environment has enough rows to fill it.
 
 ### What the limit does not cover
@@ -137,7 +139,6 @@ The limit applies to what the key asks for, not to what saved work does later.
 | :--- | :--- |
 | A [chain](/concepts/job-chaining) saved by a project-wide key | It runs when an environment-scoped key triggers its source job, and its target may be in another environment. |
 | [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
-| An `event_emit_key` step | It wakes a matching wait anywhere in the project. |
 
 ## Runs and their run tokens
 

@@ -21,7 +21,14 @@ CONSTANTS
   AtomicTransition,  \* TRUE: finishing a step and starting its children commit together
   CountOnce,         \* TRUE: a step's outcome is counted by its dependents only once
   GuardedWake,       \* TRUE: a timer's effect applies only to a step still waiting
-  SweepRepairs       \* TRUE: the repair sweep finds work whose process died
+  SweepRepairs,      \* TRUE: the repair sweep finds work whose process died
+  EnvScoped          \* TRUE: an event wakes only a wait in the emitter's own environment
+
+\* Two environments. The event wait "c" sits in WaitEnv, the environment of its
+\* workflow's jobs. An event_emit_key step emits from the environment of the
+\* workflow it belongs to, which is either one.
+Envs     == {"e1", "e2"}
+WaitEnv  == "e1"
 
 Steps    == {"a", "b", "c", "d"}
 JobSteps == {"a", "d"}
@@ -52,9 +59,10 @@ VARIABLES
   settles,    \* ghost: how many times a step's outcome was written
   effects,    \* ghost: how many times a wake timer's effect was applied
   failures,   \* budget used
-  crashes     \* budget used
+  crashes,    \* budget used
+  wokenBy     \* ghost: the environment of the emitter that ended the event wait, or "none"
 
-vars == <<status, count, counted, job, callbacks, halfway, timers, dead, fails,
+vars == <<wokenBy, status, count, counted, job, callbacks, halfway, timers, dead, fails,
           starts, settles, effects, failures, crashes>>
 
 Init ==
@@ -72,6 +80,7 @@ Init ==
   /\ effects = [s \in Steps |-> 0]
   /\ failures = 0
   /\ crashes = 0
+  /\ wokenBy = "none"
 
 (***************************************************************************)
 (* The transition of one finished step.                                    *)
@@ -97,7 +106,7 @@ Apply(s, settled, drop) ==
   /\ IF Counts(s)
        THEN /\ count' = [c \in Steps |-> IF NewCount(s, c) > 3 THEN 3 ELSE NewCount(s, c)]
             /\ counted' = [counted EXCEPT ![s] = TRUE]
-       ELSE UNCHANGED <<count, counted>>
+       ELSE UNCHANGED <<wokenBy, count, counted>>
   /\ LET ready == IF Counts(s) THEN Ready(s) ELSE {} IN
        IF AtomicTransition
          THEN /\ status' = Started(ready, settled)
@@ -108,7 +117,7 @@ Apply(s, settled, drop) ==
          ELSE /\ status' = settled
               /\ halfway' = halfway \cup ready
               /\ timers' = timers \ drop
-              /\ UNCHANGED <<job, starts>>
+              /\ UNCHANGED <<wokenBy, job, starts>>
 
 Settled(s) == [status EXCEPT ![s] = "done"]
 SettleGhost(s) ==
@@ -123,7 +132,7 @@ StartHalfway(c) ==
   /\ job' = JobsOf({c})
   /\ timers' = timers \cup WakesOf({c})
   /\ starts' = StartsOf({c})
-  /\ UNCHANGED <<count, counted, callbacks, dead, fails, settles, effects, failures, crashes>>
+  /\ UNCHANGED <<wokenBy, count, counted, callbacks, dead, fails, settles, effects, failures, crashes>>
 
 (***************************************************************************)
 (* What finishes a step.                                                   *)
@@ -134,15 +143,20 @@ FinishJob(s) ==
   /\ job[s] = "queued"
   /\ job' = [job EXCEPT ![s] = "finished"]
   /\ callbacks' = callbacks \cup {s}
-  /\ UNCHANGED <<status, count, counted, halfway, timers, dead, fails, starts, settles,
+  /\ UNCHANGED <<wokenBy, status, count, counted, halfway, timers, dead, fails, starts, settles,
                  effects, failures, crashes>>
 
-\* An event arrives for a waiting step: the API writes the step's outcome, then
-\* calls the transition.
-EventArrives ==
+\* An event_emit_key step of a workflow in environment e finishes, and the wait
+\* "c" is the wait the key names: the API writes the step's outcome, then calls
+\* the transition. With EnvScoped the wait is resolved only when e is its own
+\* environment; otherwise the event is dropped and the wait keeps waiting.
+\* StepCallback.emitEventIfConfigured and emitReachesWait.
+EventArrives(e) ==
   /\ status["c"] = "started"
+  /\ (~EnvScoped \/ e = WaitEnv)
   /\ status' = Settled("c")
   /\ SettleGhost("c")
+  /\ wokenBy' = e
   /\ callbacks' = callbacks \cup {"c"}
   /\ UNCHANGED <<count, counted, job, halfway, timers, dead, fails, starts, effects,
                  failures, crashes>>
@@ -153,7 +167,7 @@ Callback(s) ==
   /\ callbacks' = callbacks \ {s}
   /\ SettleGhost(s)
   /\ Apply(s, Settled(s), {})
-  /\ UNCHANGED <<dead, fails, effects, failures, crashes>>
+  /\ UNCHANGED <<wokenBy, dead, fails, effects, failures, crashes>>
 
 (***************************************************************************)
 (* Timers.                                                                 *)
@@ -166,11 +180,11 @@ FireWake(s) ==
   /\ IF GuardedWake /\ status[s] # "started"
        THEN \* The wait already ended: the row goes and nothing else changes.
             /\ timers' = timers \ {<<"wake", s>>}
-            /\ UNCHANGED <<status, count, counted, job, halfway, starts, settles, effects>>
+            /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, starts, settles, effects>>
        ELSE /\ effects' = [effects EXCEPT ![s] = IF @ < 2 THEN @ + 1 ELSE @]
             /\ settles' = [settles EXCEPT ![s] = IF @ < 2 THEN @ + 1 ELSE @]  \* writes the outcome
             /\ Apply(s, Settled(s), {<<"wake", s>>})
-  /\ UNCHANGED <<callbacks, dead, fails, failures, crashes>>
+  /\ UNCHANGED <<wokenBy, callbacks, dead, fails, failures, crashes>>
 
 \* The leader fires an advance timer: the transition of a step whose outcome is
 \* in the database, read again from the rows.
@@ -180,8 +194,8 @@ FireAdvance(s) ==
        THEN /\ SettleGhost(s)
             /\ Apply(s, Settled(s), {<<"advance", s>>})
        ELSE /\ timers' = timers \ {<<"advance", s>>}
-            /\ UNCHANGED <<status, count, counted, job, halfway, starts, settles>>
-  /\ UNCHANGED <<callbacks, dead, fails, effects, failures, crashes>>
+            /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, starts, settles>>
+  /\ UNCHANGED <<wokenBy, callbacks, dead, fails, effects, failures, crashes>>
 
 (***************************************************************************)
 (* Failures, kills, repair and replay.                                     *)
@@ -203,9 +217,9 @@ FailCallback(s) ==
   /\ failures' = failures + 1
   /\ callbacks' = callbacks \ {s}
   /\ IF <<"advance", s>> \in dead
-       THEN UNCHANGED <<timers, dead, fails>>
+       THEN UNCHANGED <<wokenBy, timers, dead, fails>>
        ELSE Record(<<"advance", s>>, timers)
-  /\ UNCHANGED <<status, count, counted, job, halfway, starts, settles, effects, crashes>>
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, starts, settles, effects, crashes>>
 
 \* A timer's transaction rolls back: the row stays with one more attempt, or
 \* becomes a dead letter.
@@ -214,7 +228,7 @@ FailTimer(k) ==
   /\ failures < MaxFailures
   /\ failures' = failures + 1
   /\ Record(k, timers)
-  /\ UNCHANGED <<status, count, counted, job, callbacks, halfway, starts, settles,
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, starts, settles,
                  effects, crashes>>
 
 \* An engine process is killed: what only it knew is gone.
@@ -223,7 +237,7 @@ CrashAll ==
   /\ crashes' = crashes + 1
   /\ callbacks' = {}
   /\ halfway' = {}
-  /\ UNCHANGED <<status, count, counted, job, timers, dead, fails, starts, settles,
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, timers, dead, fails, starts, settles,
                  effects, failures>>
 
 \* The slow repair sweep: a step with an outcome that no transition counted,
@@ -236,7 +250,7 @@ Sweep(s) ==
   /\ ~counted[s]
   /\ <<"advance", s>> \notin timers \cup dead
   /\ timers' = timers \cup {<<"advance", s>>}
-  /\ UNCHANGED <<status, count, counted, job, callbacks, halfway, dead, fails, starts,
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, dead, fails, starts,
                  settles, effects, failures, crashes>>
 
 \* An operator replays a dead letter.
@@ -245,7 +259,7 @@ Replay(k) ==
   /\ dead' = dead \ {k}
   /\ timers' = timers \cup {k}
   /\ fails' = [fails EXCEPT ![k] = 0]
-  /\ UNCHANGED <<status, count, counted, job, callbacks, halfway, starts, settles,
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, starts, settles,
                  effects, failures, crashes>>
 
 Next ==
@@ -253,7 +267,7 @@ Next ==
   \/ \E s \in Waits : FireWake(s)
   \/ \E c \in Steps : StartHalfway(c)
   \/ \E k \in TimerKeys : FailTimer(k) \/ Replay(k)
-  \/ EventArrives
+  \/ \E e \in Envs : EventArrives(e)
   \/ CrashAll
 
 Fairness ==
@@ -278,6 +292,7 @@ TypeOK ==
   /\ timers \subseteq TimerKeys
   /\ dead \subseteq TimerKeys
   /\ fails \in [TimerKeys -> 0..(MaxRetries + 1)]
+  /\ wokenBy \in Envs \cup {"none"}
 
 ChildStartsOnce == \A s \in Steps : starts[s] <= 1
 
@@ -287,6 +302,10 @@ DependenciesFirst ==
 OutcomeWrittenOnce == \A s \in Steps : settles[s] <= 1
 
 TimerEffectOnce == \A s \in Steps : effects[s] <= 1
+
+\* An event never ends a wait outside the environment of the step that emitted it.
+\* A timer ends a wait without an event, so it leaves wokenBy alone.
+EventStaysInEnvironment == wokenBy \in {"none", WaitEnv}
 
 \* A key is a timer or a dead letter, never both.
 OneHome == timers \cap dead = {}

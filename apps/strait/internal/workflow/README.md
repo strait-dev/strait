@@ -108,6 +108,10 @@ and snapshot id (`definition.go`).
 - A timer's effect and the transition it causes share a transaction, so a sleep or a run timeout
   whose pipeline cannot advance is retried with it and ends as a dead letter with its effect not
   applied. The replay applies both.
+- An `event_emit_key` step wakes a wait only in its own environment (`emitReachesWait`). A
+  workflow has none of its own: it is in the environment of the jobs it can run, listed by
+  `Queries.ListWorkflowEnvironmentIDs`. Anything ambiguous, such as jobs in two environments or a
+  failed lookup, leaves the wait waiting for its own timeout and logs why; it never widens the match.
 - The job dependents cache holds only the answer "nothing depends on this job". A new dependency
   notifies every process, which then releases what waits for that job, so a run answered from the
   cache while the notification was on its way is not left behind.

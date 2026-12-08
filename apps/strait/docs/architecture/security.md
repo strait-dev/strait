@@ -37,7 +37,11 @@ that are accepted:
   and its target may be in another environment.
 - An environment key with `projects:read` reads the usage meters of its whole project.
 
-An `event_emit_key` step resolves a matching wait anywhere in the project.
+An `event_emit_key` step wakes a matching wait only in its own environment. Both sides are
+derived from jobs, as `access.StartTargets` does it: the wait from the run it holds or the
+workflow it holds up (`Queries.ListWorkflowEnvironmentIDs`, `GetRunEnvironmentID`), the emitter
+from its workflow. A side whose environment cannot be told, because its jobs span environments
+or a lookup failed, wakes nothing and is woken by nothing (`StepCallback.emitReachesWait`).
 
 `/v1/deployments` is not limited by environment: an environment key creates, lists,
 finalizes, promotes, and rolls back the versions of any environment of its project. Nothing

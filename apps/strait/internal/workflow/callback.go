@@ -71,6 +71,8 @@ type CallbackStore interface {
 	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	GetEventTriggerByStepRunID(ctx context.Context, stepRunID string) (*domain.EventTrigger, error)
 	GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
+	ListWorkflowEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, workflowID string, version int) ([]string, error)
+	GetRunEnvironmentID(ctx context.Context, scope storepkg.ProjectScope, runID string) (string, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
 	GetWorkflowSnapshot(ctx context.Context, projectID, id string) (*domain.WorkflowSnapshot, error)
@@ -606,6 +608,9 @@ func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domai
 		return
 	}
 	if trigger == nil || trigger.Status != domain.EventTriggerStatusWaiting {
+		return
+	}
+	if !s.emitReachesWait(ctx, wfRun, trigger) {
 		return
 	}
 	if match, err := s.acceptsEmit(trigger, stepRun.Output); err != nil || !match {

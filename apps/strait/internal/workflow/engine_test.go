@@ -1273,6 +1273,22 @@ type mockCallbackStore struct {
 	countIncompleteCompensationRunsFn   func(ctx context.Context, workflowRunID string) (int, error)
 	requeuePausedJobRunsFn              func(ctx context.Context, workflowRunID string) (int64, error)
 	scheduleRetryFn                     func(ctx context.Context, runID string, at time.Time, attempt int) error
+	listWorkflowEnvironmentIDsFn        func(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
+	getRunEnvironmentIDFn               func(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
+}
+
+func (m *mockCallbackStore) ListWorkflowEnvironmentIDs(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error) {
+	if m.listWorkflowEnvironmentIDsFn != nil {
+		return m.listWorkflowEnvironmentIDsFn(ctx, scope, workflowID, version)
+	}
+	return nil, nil
+}
+
+func (m *mockCallbackStore) GetRunEnvironmentID(ctx context.Context, scope store.ProjectScope, runID string) (string, error) {
+	if m.getRunEnvironmentIDFn != nil {
+		return m.getRunEnvironmentIDFn(ctx, scope, runID)
+	}
+	return "", nil
 }
 
 func (m *mockCallbackStore) GetEventTriggerByStepRunID(ctx context.Context, stepRunID string) (*domain.EventTrigger, error) {
