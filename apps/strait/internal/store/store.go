@@ -769,7 +769,23 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 			cancel(lost)
 		}
 	})
+	// A panic in fn must neither leave the watcher pinging a connection that goes
+	// back to the pool, nor leave the lock on that connection: the caller may
+	// recover and ask for the lock again, and a pooled session that still holds it
+	// would keep every other node from leading. Closing the session ends the lock.
+	returned := false
+	defer func() {
+		if returned {
+			return
+		}
+		close(stopWatching)
+		watcher.Wait()
+		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer closeCancel()
+		_ = conn.Conn().Close(closeCtx)
+	}()
 	fnErr := fn(fnCtx)
+	returned = true
 	close(stopWatching)
 	watcher.Wait()
 

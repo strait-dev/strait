@@ -175,3 +175,35 @@ func TestTRIG044_AdmissionLockSharesNoSpaceWithBigintLocks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Error(t, store.LockProjectAdmission(ctx, third, project), "the admission lock excludes a second holder")
 }
+
+// DUR-324: a panic in the leader's work must not leave the lock on a pooled
+// connection. The scheduler restarts a component that panics, so the same
+// process asks for the lock again: it would wait on its own idle session until
+// the pool recycles it.
+func TestDUR324_APanicInTheLeaderReleasesTheLock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool := lockSessionPool(t, ctx, "", 0)
+	leader := store.New(pool)
+	leader.SetLockSessionLiveness(fastLiveness)
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_, _ = leader.RunWithAdvisoryLock(ctx, lockSessionTestID+2, func(context.Context) error {
+			panic("leader work failed")
+		})
+	}()
+	require.Equal(t, "leader work failed", recovered, "the panic still reaches the caller")
+
+	// The same pool, as a restarted component would use it.
+	acquired, err := leader.RunWithAdvisoryLock(ctx, lockSessionTestID+2, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	assert.True(t, acquired, "the lock is free once the leader's work ended, panic or not")
+
+	var held bool
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = $1::bigint & 4294967295)`,
+		lockSessionTestID+2).Scan(&held))
+	assert.False(t, held, "no session keeps the lock")
+}
