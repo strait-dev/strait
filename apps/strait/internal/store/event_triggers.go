@@ -889,12 +889,12 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
 	defer span.End()
 
-	if _, ok := q.db.(TxBeginner); !ok {
-		return fmt.Errorf("receive event and complete step requires transaction support: %w", ErrTransactionUnsupported)
-	}
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("receive event: %w", err)
+	}
+	if _, ok := q.db.(TxBeginner); !ok {
+		return fmt.Errorf("receive event and complete step requires transaction support: %w", ErrTransactionUnsupported)
 	}
 	return q.withTx(ctx, func(txQ *Queries) error {
 		var workflow domain.WorkflowRunStatus
