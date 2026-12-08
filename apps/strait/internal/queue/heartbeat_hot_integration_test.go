@@ -4,7 +4,6 @@ package queue_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -33,68 +32,70 @@ func tableUpdates(t *testing.T, ctx context.Context, conn *pgxpool.Conn, table s
 	return counts
 }
 
-// DB-056: the run tables leave room on each page for the next version of a row,
-// and a heartbeat changes no indexed column, so it can be a HOT update and writes
-// no index entry. It does not write run_slots at all.
-func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
-	ctx := context.Background()
+// claimedAttempts empties the tables and claims count runs, so their attempts
+// sit on pages no update has touched.
+func claimedAttempts(t *testing.T, ctx context.Context, count int) []domain.JobRun {
+	t.Helper()
 	require.NoError(t, testDB.CleanTables(ctx))
-	for _, table := range []string{"runs", "run_attempts", "run_slots", "run_events"} {
-		var options []string
-		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT reloptions FROM pg_class WHERE oid = $1::regclass`, table).Scan(&options))
-		assert.Subset(t, options, []string{"fillfactor=80", "autovacuum_vacuum_scale_factor=0.02"}, table)
-	}
-	// Packages share one Postgres cluster, where another package's open
-	// transaction can stop pages from being pruned. With pages this empty every
-	// version a beat adds fits without pruning, so only an indexed column can
-	// make an update non-HOT.
-	setFillfactor := func(percent int) {
-		for _, table := range []string{"run_attempts", "run_slots"} {
-			_, err := testDB.Pool.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s SET (fillfactor = %d)`, table, percent))
-			require.NoError(t, err)
-		}
-	}
-	setFillfactor(10)
-	t.Cleanup(func() { setFillfactor(80) })
-
 	projectID := testutil.ID("heartbeat-hot-project")
 	job := testutil.MustCreateJob(t, ctx, store.New(testDB.Pool), &testutil.JobOpts{ProjectID: &projectID})
-
-	const running, beats = 300, 5
 	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
-		TickInterval: 10 * time.Millisecond, ConsumerName: "heartbeat-hot-" + newID(), ReceiveWindow: running,
+		TickInterval: 10 * time.Millisecond, ConsumerName: "heartbeat-hot-" + newID(), ReceiveWindow: count,
 	})
-	ids := make([]string, 0, running)
-	for range running {
+	for range count {
 		require.NoError(t, q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID}))
 	}
 	require.NoError(t, q.ForceTick(ctx, "http"))
+	runs := make([]domain.JobRun, 0, count)
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		claimed, err := q.DequeueN(ctx, running-len(ids))
+		claimed, err := q.DequeueN(ctx, count-len(runs))
 		require.NoError(c, err)
-		for _, run := range claimed {
-			ids = append(ids, run.ID)
-		}
-		require.Len(c, ids, running)
+		runs = append(runs, claimed...)
+		require.Len(c, runs, count)
 	}, 10*time.Second, 10*time.Millisecond)
+	return runs
+}
 
-	conn, err := testDB.Pool.Acquire(ctx)
-	require.NoError(t, err)
-	defer conn.Release()
-	st := store.New(conn)
+// DB-056: the run tables leave room on each page for the next version of a row,
+// and no index covers the column a heartbeat writes. run_attempts leaves room for
+// every row on a fresh page, so the first heartbeat is a HOT update that writes no
+// index entry without waiting for the page to be pruned, which another session's
+// open transaction can hold back.
+func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
+	ctx := context.Background()
+	const running = 300
 
-	attemptsBefore := tableUpdates(t, ctx, conn, "run_attempts")
-	slotsBefore := tableUpdates(t, ctx, conn, "run_slots")
-	for range beats {
-		require.NoError(t, st.BatchUpdateHeartbeat(ctx, ids))
-	}
-	attempts := tableUpdates(t, ctx, conn, "run_attempts")
-	slots := tableUpdates(t, ctx, conn, "run_slots")
+	t.Run("DB-056 fill factors", func(t *testing.T) {
+		for table, fillfactor := range map[string]string{
+			"runs": "fillfactor=80", "run_slots": "fillfactor=80", "run_events": "fillfactor=80",
+			"run_attempts": "fillfactor=45",
+		} {
+			var options []string
+			require.NoError(t, testDB.Pool.QueryRow(ctx,
+				`SELECT reloptions FROM pg_class WHERE oid = $1::regclass`, table).Scan(&options))
+			assert.Subset(t, options, []string{fillfactor, "autovacuum_vacuum_scale_factor=0.02"}, table)
+		}
+	})
 
-	updates := attempts.updates - attemptsBefore.updates
-	require.EqualValues(t, running*beats, updates, "each beat updates each attempt once")
-	assert.GreaterOrEqual(t, float64(attempts.hot-attemptsBefore.hot)/float64(updates), 0.95,
-		"a heartbeat must not write an index entry of run_attempts")
-	assert.Zero(t, slots.updates-slotsBefore.updates, "a heartbeat must not write run_slots")
+	t.Run("DB-056 the first heartbeat of an attempt is HOT and writes no slot", func(t *testing.T) {
+		runs := claimedAttempts(t, ctx, running)
+		ids := make([]string, len(runs))
+		for i, run := range runs {
+			ids[i] = run.ID
+		}
+		conn, err := testDB.Pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer conn.Release()
+
+		attemptsBefore := tableUpdates(t, ctx, conn, "run_attempts")
+		slotsBefore := tableUpdates(t, ctx, conn, "run_slots")
+		require.NoError(t, store.New(conn).BatchUpdateHeartbeat(ctx, ids))
+		attempts := tableUpdates(t, ctx, conn, "run_attempts")
+		slots := tableUpdates(t, ctx, conn, "run_slots")
+
+		require.EqualValues(t, running, attempts.updates-attemptsBefore.updates)
+		assert.EqualValues(t, running, attempts.hot-attemptsBefore.hot)
+		assert.Zero(t, slots.updates-slotsBefore.updates, "a heartbeat must not write run_slots")
+	})
+
 }

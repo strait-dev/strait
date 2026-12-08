@@ -112,8 +112,9 @@ that no heartbeat arrived since it judged the run stale.
 A claim stores how long its lease is, not when it ends: the lease is over once the last heartbeat
 is older than that. A heartbeat writes the attempt's heartbeat time and nothing else, and no index
 covers that column, so Postgres can keep the new row version on the same page and write no index
-entry (a HOT update). A slot has no lease: it is freed when its run leaves `running`, which for a
-lost holder is the reaper's move.
+entry (a HOT update). Attempt pages are filled to 45 percent, which leaves the room for it from
+the first heartbeat on. A slot has no lease: it is freed when its run leaves `running`, which for
+a lost holder is the reaper's move.
 
 The code behind an endpoint or a worker is a claim holder too. Its run token carries the attempt
 and the generation, the API refuses a token the run has moved past with `409`, and the statement
