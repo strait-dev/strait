@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 
 	"github.com/samber/lo"
@@ -113,6 +114,7 @@ func (d *dispatcher) fill(ctx, sendCtx context.Context) {
 		span.SetAttributes(attribute.Int("claim.walked", walked))
 	}
 
+	crashpoint.Hit(crashpoint.WebhookAfterClaim)
 	d.worker.syncCircuits(claimCtx, deliveries)
 	for _, unit := range d.worker.deliveryUnits(deliveries) {
 		d.start(sendCtx, unit)

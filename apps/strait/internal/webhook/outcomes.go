@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 )
 
@@ -35,6 +36,7 @@ type outcomeWriter struct {
 // write stores the outcome of a claimed delivery and reports whether the claim
 // still held the row.
 func (w *outcomeWriter) write(ctx context.Context, store batchOutcomeStore, delivery *domain.WebhookDelivery) (bool, error) {
+	crashpoint.Hit(crashpoint.WebhookAfterSend)
 	outcome := &pendingOutcome{delivery: delivery, turn: make(chan bool, 1)}
 
 	w.mu.Lock()

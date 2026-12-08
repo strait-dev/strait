@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -186,6 +187,7 @@ func (w *Worker) processWith(claimCtx, sendCtx context.Context) {
 			return
 		}
 
+		crashpoint.Hit(crashpoint.NotificationAfterClaim)
 		w.dispatchBatch(sendCtx, deliveries)
 	}
 }
@@ -250,6 +252,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 	}
 
 	sendErr := sender.Send(ctx, ch, d)
+	crashpoint.Hit(crashpoint.NotificationAfterSend)
 	d.Attempts++
 
 	if sendErr != nil {
