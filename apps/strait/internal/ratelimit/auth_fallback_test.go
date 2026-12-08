@@ -3,6 +3,8 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,4 +172,178 @@ func BenchmarkAuthFallbackClearEmpty(b *testing.B) {
 			f.clear("auth:fail:api_key:203.0.113.1")
 		}
 	})
+}
+
+// switchHook fails every command while down is set, and passes them on otherwise.
+type switchHook struct{ down *atomic.Bool }
+
+func (switchHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h switchHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if h.down.Load() {
+			return errRedisDown
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h switchHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		if h.down.Load() {
+			return errRedisDown
+		}
+		return next(ctx, cmds)
+	}
+}
+
+// replica is a limiter on a Redis that the test can take away, on a clock it moves.
+type replica struct {
+	*AuthLimiter
+	down *atomic.Bool
+	now  *atomic.Int64
+}
+
+func newReplica(tb testing.TB, mr *miniredis.Miniredis) replica {
+	tb.Helper()
+	down := &atomic.Bool{}
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
+	client.AddHook(switchHook{down: down})
+	tb.Cleanup(func() { _ = client.Close() })
+	limiter := NewAuthLimiter(client, true)
+	now := &atomic.Int64{}
+	now.Store(time.Unix(1_700_000_000, 0).UnixNano())
+	limiter.fallback.now = func() time.Time { return time.Unix(0, now.Load()) }
+	limiter.mergeNow = limiter.fallback.now
+	return replica{AuthLimiter: limiter, down: down, now: now}
+}
+
+func (r replica) advance(d time.Duration) { r.now.Add(int64(d)) }
+
+// outage records n failures for ip while Redis is away.
+func (r replica) outage(ctx context.Context, ip string, n int) {
+	r.down.Store(true)
+	for range n {
+		r.RecordFailure(ctx, ip)
+	}
+	r.down.Store(false)
+}
+
+// FAILOPEN-LOCKOUT-13: a lockout set during an outage holds on every replica
+// once Redis is back.
+func TestAuthLimiter_MergesIntoRedisOnRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const ip = "203.0.113.40"
+
+	t.Run("FAILOPEN-LOCKOUT-13 another replica sees the lockout", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		a, b := newReplica(t, mr), newReplica(t, mr)
+		a.outage(ctx, ip, 10)
+		blocked, _ := b.IsBlocked(ctx, ip)
+		require.False(t, blocked, "before the merge only replica a knows")
+
+		a.advance(2 * time.Second)
+		blocked, _ = a.IsBlocked(ctx, ip) // Redis answers: the merge runs
+		require.True(t, blocked)
+
+		blocked, left := b.IsBlocked(ctx, ip)
+		require.True(t, blocked, "the lockout is in Redis now")
+		assert.InDelta(t, time.Minute.Seconds(), left.Seconds(), 5)
+	})
+
+	t.Run("FAILOPEN-LOCKOUT-14 merging again changes nothing", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		a := newReplica(t, mr)
+		a.outage(ctx, ip, 10)
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, ip)
+		key := authBlockKey(AuthScopeAPIKey, ip)
+		first := mr.TTL(key)
+
+		a.fallback.mu.Lock()
+		for _, e := range a.fallback.entries {
+			e.synced = 0
+		}
+		a.fallback.mu.Unlock()
+		a.fallback.unsynced.Store(true)
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, ip)
+
+		assert.LessOrEqual(t, mr.TTL(key), first, "a second merge does not extend the lockout")
+		assert.Equal(t, "10", mustGet(t, mr, authFailKey(AuthScopeAPIKey, ip)), "nor raise the count")
+	})
+
+	t.Run("FAILOPEN-LOCKOUT-15 a longer lockout in Redis is kept", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		a := newReplica(t, mr)
+		key := authBlockKey(AuthScopeAPIKey, ip)
+		require.NoError(t, mr.Set(key, "1"))
+		mr.SetTTL(key, 15*time.Minute)
+		a.outage(ctx, ip, 10)
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, ip)
+
+		assert.Greater(t, mr.TTL(key), 10*time.Minute)
+	})
+
+	t.Run("FAILOPEN-LOCKOUT-16 a merge that fails is tried again", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		a := newReplica(t, mr)
+		a.outage(ctx, ip, 10)
+		a.down.Store(true)
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, ip)
+		a.down.Store(false)
+		assert.False(t, mr.Exists(authBlockKey(AuthScopeAPIKey, ip)))
+
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, ip)
+		assert.True(t, mr.Exists(authBlockKey(AuthScopeAPIKey, ip)))
+	})
+
+	t.Run("FAILOPEN-LOCKOUT-17 merges are spaced and bounded", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		a := newReplica(t, mr)
+		a.down.Store(true)
+		for i := range authMergeBatch + 5 {
+			ipN := "198.51.100." + strconv.Itoa(i)
+			for range 10 {
+				a.RecordFailure(ctx, ipN)
+			}
+		}
+		a.down.Store(false)
+
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, "unrelated")
+		assert.Len(t, mr.Keys(), 2*authMergeBatch, "one merge sends at most one batch, a count and a lockout each")
+
+		a.IsBlocked(ctx, "unrelated")
+		assert.Len(t, mr.Keys(), 2*authMergeBatch, "a second merge inside the interval does not run")
+
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, "unrelated")
+		assert.Len(t, mr.Keys(), 2*(authMergeBatch+5), "the rest follows")
+	})
+
+	t.Run("FAILOPEN-LOCKOUT-18 with nothing to send, a request makes no extra call", func(t *testing.T) {
+		t.Parallel()
+		mr := miniredis.RunT(t)
+		a := newReplica(t, mr)
+		a.advance(2 * time.Second)
+		a.IsBlocked(ctx, ip)
+		assert.Empty(t, mr.Keys())
+	})
+}
+
+func mustGet(tb testing.TB, mr *miniredis.Miniredis, key string) string {
+	tb.Helper()
+	v, err := mr.Get(key)
+	require.NoError(tb, err)
+	return v
 }

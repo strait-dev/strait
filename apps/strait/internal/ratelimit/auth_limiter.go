@@ -3,6 +3,8 @@ package ratelimit
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"strait/internal/redisadapter"
@@ -53,6 +55,10 @@ type AuthLimiter struct {
 	enabled    bool
 	thresholds []AuthLimiterThreshold
 	fallback   *authFallback
+	// mergeNow is the clock of the merge interval, and lastMerge the time of the
+	// last attempt in nanoseconds.
+	mergeNow  func() time.Time
+	lastMerge atomic.Int64
 }
 
 // NewAuthLimiter creates an AuthLimiter. If client is nil or enabled is false,
@@ -64,6 +70,7 @@ func NewAuthLimiter(client *redis.Client, enabled bool) *AuthLimiter {
 		enabled:    enabled,
 		thresholds: DefaultAuthThresholds,
 		fallback:   newAuthFallback(),
+		mergeNow:   time.Now,
 	}
 }
 
@@ -101,8 +108,10 @@ func (a *AuthLimiter) RecordFailureScoped(ctx context.Context, ip, scope string)
 			recordAuthLockoutFallback(ctx, authFallbackRecord)
 			a.fallback.record(authFailKey(scope, ip), authFailWindow())
 			a.fallback.block(authFailKey(scope, ip), threshold.Lockout)
+			return
 		}
 	}
+	a.mergeIfDue(ctx)
 }
 
 // recordLocal counts a failure in process because Redis could not take it.
@@ -135,8 +144,14 @@ func (a *AuthLimiter) IsBlockedScoped(ctx context.Context, ip, scope string) (bo
 		}
 		return false, 0
 	}
+	a.mergeIfDue(ctx)
 	if ttl > 0 {
 		return true, ttl
+	}
+	// A lockout set here that Redis does not hold yet, because the merge is not
+	// due or failed, still applies.
+	if left := a.fallback.blockedFor(authFailKey(scope, ip)); left > 0 {
+		return true, left
 	}
 	return false, 0
 }
@@ -186,4 +201,68 @@ func normalizeAuthScope(scope string) string {
 // BlockedError returns a formatted error message for locked-out IPs.
 func BlockedError(retryAfter time.Duration) string {
 	return fmt.Sprintf("too many failed authentication attempts; retry after %s", retryAfter.Truncate(time.Second))
+}
+
+// authMergeBatch is the most entries one merge sends, and authMergeInterval the
+// least time between two attempts.
+const (
+	authMergeBatch    = 100
+	authMergeInterval = time.Second
+	authMergeTimeout  = 250 * time.Millisecond
+)
+
+// authMergeScript raises a count and a lockout in Redis to what a replica holds
+// and never lowers either, so merging the same entry again, or after another
+// replica merged its own, changes nothing: it takes the larger value and the
+// longer remaining time.
+var authMergeScript = redis.NewScript(`
+local failures = tonumber(redis.call('GET', KEYS[1]) or '0')
+local n = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+if window > 0 and failures < n then
+  redis.call('SET', KEYS[1], n, 'PX', window)
+end
+local block = tonumber(ARGV[3])
+if block > 0 and redis.call('PTTL', KEYS[2]) < block then
+  redis.call('SET', KEYS[2], '1', 'PX', block)
+end
+return 1
+`)
+
+// mergeIfDue sends what this replica counted and locked out during an outage to
+// Redis, so a lockout set here holds on every replica. It runs after a command
+// that Redis answered, at most once an interval, sends at most authMergeBatch
+// entries with the lockouts first, and leaves an entry unsent when the merge
+// fails, so the next one tries again. With nothing to send it costs one atomic
+// load.
+func (a *AuthLimiter) mergeIfDue(ctx context.Context) {
+	if !a.fallback.unsynced.Load() {
+		return
+	}
+	now := a.mergeNow().UnixNano()
+	last := a.lastMerge.Load()
+	if now-last < int64(authMergeInterval) || !a.lastMerge.CompareAndSwap(last, now) {
+		return
+	}
+	items := a.fallback.mergeableEntries(authMergeBatch)
+	if len(items) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(redisadapter.With(ctx, redisadapter.AuthLockout), authMergeTimeout)
+	defer cancel()
+	_, err := a.client.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for _, item := range items {
+			failKey := item.key
+			blockKey := authBlockKeyPrefix + strings.TrimPrefix(failKey, authFailKeyPrefix)
+			authMergeScript.Eval(ctx, p, []string{failKey, blockKey},
+				item.failures, item.windowLeft.Milliseconds(), item.blockedLeft.Milliseconds())
+		}
+		return nil
+	})
+	if err != nil {
+		recordAuthLockoutMerge(ctx, authMergeFailed)
+		return
+	}
+	a.fallback.markMerged(items)
+	recordAuthLockoutMerge(ctx, authMergeSent)
 }
