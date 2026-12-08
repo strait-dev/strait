@@ -26,67 +26,69 @@ type activeRunReadMock struct {
 	tokenAttempt int
 }
 
+var _ activeRunMutationStore = (*activeRunReadMock)(nil)
+
 func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
 	return fakeRunTokenState(m.tokenStatus, m.tokenAttempt, "proj-1", nil)
 }
 
-func (m *activeRunReadMock) EnsureRunActiveForAttempt(context.Context, string, int) error {
+func (m *activeRunReadMock) EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) InsertEventForActiveRun(context.Context, *domain.RunEvent, int) error {
+func (m *activeRunReadMock) InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateRunMetadataForActiveRun(context.Context, string, map[string]string, int) error {
+func (m *activeRunReadMock) UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateHeartbeatForActiveRun(context.Context, string, int) error {
+func (m *activeRunReadMock) UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) CreateRunCheckpointForActiveRun(context.Context, *domain.RunCheckpoint, int) error {
+func (m *activeRunReadMock) CreateRunCheckpointForActiveRun(context.Context, store.ProjectScope, *domain.RunCheckpoint, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpsertRunStateForActiveRun(context.Context, *domain.RunState, int) error {
+func (m *activeRunReadMock) UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) GetRunStateForActiveRun(context.Context, string, string, int) (*domain.RunState, error) {
+func (m *activeRunReadMock) GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) ListRunStateForActiveRun(context.Context, string, int) ([]domain.RunState, error) {
+func (m *activeRunReadMock) ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) DeleteRunStateForActiveRun(context.Context, string, string, int) error {
+func (m *activeRunReadMock) DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpsertRunOutputForActiveRun(context.Context, *domain.RunOutput, int) error {
+func (m *activeRunReadMock) UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpsertJobMemoryWithQuotaForActiveRun(context.Context, string, *domain.JobMemory, int, int, int) error {
+func (m *activeRunReadMock) UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) GetJobMemoryForActiveRun(context.Context, string, string, string, int) (*domain.JobMemory, error) {
+func (m *activeRunReadMock) GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error) {
+func (m *activeRunReadMock) ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error {
+func (m *activeRunReadMock) DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error {
+func (m *activeRunReadMock) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }
 
@@ -94,7 +96,7 @@ func (m *activeRunReadMock) CreateRunIterationForActiveRun(context.Context, *dom
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
+func (m *activeRunReadMock) UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 

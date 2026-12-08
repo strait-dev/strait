@@ -408,7 +408,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 
 			return nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -1199,7 +1199,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 
 			return nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			canceledRunStatus = to
 			return nil
 		},

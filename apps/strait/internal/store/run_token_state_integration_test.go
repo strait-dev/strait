@@ -98,7 +98,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 	require.Equal(t, store.RunTokenState{
 		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID,
 	}, got)
-	require.NoError(t, q.EnsureRunActiveForAttempt(ctx, run.
+	require.NoError(t, q.EnsureRunActiveForAttempt(ctx, scopedProject(projectID), run.
 		ID, 2))
 
 }

@@ -1745,36 +1745,36 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	))
 
 	event := &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Level: "info", Message: "active event", Data: []byte(`{"ok":true}`)}
-	require.NoError(t, q.InsertEventForActiveRun(ctx, event,
+	require.NoError(t, q.InsertEventForActiveRun(ctx, scopedProject(job.ProjectID), event,
 		activeRun.Attempt,
 	))
 	require.False(t, event.
 		CreatedAt.
 		IsZero())
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
-		activeRun.ID,
+		scopedProject(job.ProjectID), activeRun.ID,
 		map[string]string{"sdk": "active"}, activeRun.
 			Attempt))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
-		activeRun.ID,
+		scopedProject(job.ProjectID), activeRun.ID,
 		map[string]string{"sdk": "active-v2",
 			"phase": "two"},
 		activeRun.
 			Attempt))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
-		activeRun.ID,
+		scopedProject(job.ProjectID), activeRun.ID,
 		map[string]string{"sdk": "active-v2",
 			"phase": "two"},
 		activeRun.
 			Attempt))
 	require.NoError(t, q.UpdateHeartbeatForActiveRun(ctx,
-		activeRun.ID, activeRun.
+		scopedProject(job.ProjectID), activeRun.ID, activeRun.
 			Attempt,
 	))
 
 	checkpoint := &domain.RunCheckpoint{RunID: activeRun.ID, Source: "sdk", State: json.RawMessage(`{"cursor":1}`)}
 	require.NoError(t, q.CreateRunCheckpointForActiveRun(
-		ctx, checkpoint,
+		ctx, scopedProject(job.ProjectID), checkpoint,
 		activeRun.
 			Attempt,
 	))
@@ -1784,7 +1784,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	state := &domain.RunState{RunID: activeRun.ID, StateKey: "cursor", Value: json.RawMessage(`{"step":1}`)}
 	require.NoError(t, q.UpsertRunStateForActiveRun(ctx,
-		state, activeRun.
+		scopedProject(job.ProjectID), state, activeRun.
 			Attempt))
 
 	initialStateUpdatedAt := state.UpdatedAt
@@ -1802,7 +1802,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	sameState := &domain.RunState{RunID: activeRun.ID, StateKey: "cursor", Value: json.RawMessage(`{"step":1}`)}
 	require.NoError(t, q.UpsertRunStateForActiveRun(ctx,
-		sameState, activeRun.
+		scopedProject(job.ProjectID), sameState, activeRun.
 			Attempt,
 	))
 
@@ -1829,7 +1829,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	output := &domain.RunOutput{RunID: activeRun.ID, OutputKey: "final", Value: json.RawMessage(`{"ok":true}`)}
 	require.NoError(t, q.UpsertRunOutputForActiveRun(ctx,
-		output, activeRun.
+		scopedProject(job.ProjectID), output, activeRun.
 			Attempt),
 	)
 
@@ -1849,7 +1849,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	sameOutput := &domain.RunOutput{RunID: activeRun.ID, OutputKey: "final", Value: json.RawMessage(`{"ok":true}`)}
 	require.NoError(t, q.UpsertRunOutputForActiveRun(ctx,
-		sameOutput, activeRun.
+		scopedProject(job.ProjectID), sameOutput, activeRun.
 			Attempt,
 	))
 
@@ -1877,7 +1877,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		Equal(initialOutputCreatedAt))
 
 	resourceSnapshot := &domain.RunResourceSnapshot{RunID: activeRun.ID, CPUPercent: 10, MemoryMB: 128}
-	require.NoError(t, q.CreateRunResourceSnapshotForActiveRun(ctx, resourceSnapshot,
+	require.NoError(t, q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(job.ProjectID), resourceSnapshot,
 
 		activeRun.
 			Attempt,
@@ -1890,7 +1890,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	))
 
 	memory := &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "cursor", Value: json.RawMessage(`{"step":1}`), SizeBytes: len(`{"step":1}`)}
-	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, activeRun.
+	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), activeRun.
 		ID, memory,
 		1024,
 		1024,
@@ -1913,7 +1913,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		Scan(&memoryXminBeforeNoop))
 
 	sameMemory := &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "cursor", Value: json.RawMessage(`{"step":1}`), SizeBytes: len(`{"step":1}`)}
-	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, activeRun.
+	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), activeRun.
 		ID, sameMemory,
 
 		1024,
@@ -1939,12 +1939,12 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		memoryXminAfterNoop,
 	)
 	require.NoError(t, q.DeleteRunStateForActiveRun(ctx,
-		activeRun.ID, "cursor",
+		scopedProject(job.ProjectID), activeRun.ID, "cursor",
 		activeRun.
 			Attempt,
 	))
 	require.NoError(t, q.DeleteJobMemoryForActiveRun(ctx,
-		activeRun.ID, activeRun.
+		scopedProject(job.ProjectID), activeRun.ID, activeRun.
 			JobID,
 		"cursor",
 
@@ -1994,17 +1994,17 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		HeartbeatAt,
 	)
 
-	if err := q.InsertEventForActiveRun(ctx, &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Message: "stale"}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.InsertEventForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Message: "stale"}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"InsertEventForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
 	}
-	if err := q.EnsureRunActiveForAttempt(ctx, activeRun.ID, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.EnsureRunActiveForAttempt(ctx, scopedProject(job.ProjectID), activeRun.ID, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"EnsureRunActiveForAttempt(stale attempt) error = %v, want ErrRunConflict", err)
 	}
-	if err := q.CreateRunResourceSnapshotForActiveRun(ctx, &domain.RunResourceSnapshot{RunID: activeRun.ID}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunResourceSnapshot{RunID: activeRun.ID}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"CreateRunResourceSnapshotForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
@@ -2014,7 +2014,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 			"CreateRunIterationForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
 	}
-	if err := q.UpsertJobMemoryWithQuotaForActiveRun(ctx, activeRun.ID, &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "stale", Value: json.RawMessage(`true`), SizeBytes: 4}, 1024, 1024, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), activeRun.ID, &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "stale", Value: json.RawMessage(`true`), SizeBytes: 4}, 1024, 1024, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"UpsertJobMemoryWithQuotaForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
@@ -2039,20 +2039,20 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		map[string]any{"finished_at": time.Now()}))
 
 	for _, err := range map[string]error{
-		"event":        q.InsertEventForActiveRun(ctx, &domain.RunEvent{RunID: terminalRun.ID, Type: domain.EventLog, Message: "late"}, terminalRun.Attempt),
-		"metadata":     q.UpdateRunMetadataForActiveRun(ctx, terminalRun.ID, map[string]string{"late": "true"}, terminalRun.Attempt),
-		"heartbeat":    q.UpdateHeartbeatForActiveRun(ctx, terminalRun.ID, terminalRun.Attempt),
-		"checkpoint":   q.CreateRunCheckpointForActiveRun(ctx, &domain.RunCheckpoint{RunID: terminalRun.ID, State: json.RawMessage(`{"late":true}`)}, terminalRun.Attempt),
-		"state":        q.UpsertRunStateForActiveRun(ctx, &domain.RunState{RunID: terminalRun.ID, StateKey: "late", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
-		"output":       q.UpsertRunOutputForActiveRun(ctx, &domain.RunOutput{RunID: terminalRun.ID, OutputKey: "final", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
-		"delete-state": q.DeleteRunStateForActiveRun(ctx, terminalRun.ID, "late", terminalRun.Attempt),
-		"memory": q.UpsertJobMemoryWithQuotaForActiveRun(ctx, terminalRun.ID, &domain.JobMemory{
+		"event":        q.InsertEventForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunEvent{RunID: terminalRun.ID, Type: domain.EventLog, Message: "late"}, terminalRun.Attempt),
+		"metadata":     q.UpdateRunMetadataForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, map[string]string{"late": "true"}, terminalRun.Attempt),
+		"heartbeat":    q.UpdateHeartbeatForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.Attempt),
+		"checkpoint":   q.CreateRunCheckpointForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunCheckpoint{RunID: terminalRun.ID, State: json.RawMessage(`{"late":true}`)}, terminalRun.Attempt),
+		"state":        q.UpsertRunStateForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunState{RunID: terminalRun.ID, StateKey: "late", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
+		"output":       q.UpsertRunOutputForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunOutput{RunID: terminalRun.ID, OutputKey: "final", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
+		"delete-state": q.DeleteRunStateForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, "late", terminalRun.Attempt),
+		"memory": q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, &domain.JobMemory{
 			JobID: terminalRun.JobID, ProjectID: terminalRun.ProjectID, MemoryKey: "late", Value: json.RawMessage(`true`), SizeBytes: 4,
 		}, 1024, 1024, terminalRun.Attempt),
-		"delete-memory":     q.DeleteJobMemoryForActiveRun(ctx, terminalRun.ID, terminalRun.JobID, "late", terminalRun.Attempt),
-		"resource-snapshot": q.CreateRunResourceSnapshotForActiveRun(ctx, &domain.RunResourceSnapshot{RunID: terminalRun.ID}, terminalRun.Attempt),
+		"delete-memory":     q.DeleteJobMemoryForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.JobID, "late", terminalRun.Attempt),
+		"resource-snapshot": q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunResourceSnapshot{RunID: terminalRun.ID}, terminalRun.Attempt),
 		"iteration":         q.CreateRunIterationForActiveRun(ctx, &domain.RunIteration{RunID: terminalRun.ID, Iteration: 1}, terminalRun.Attempt),
-		"ensure":            q.EnsureRunActiveForAttempt(ctx, terminalRun.ID, terminalRun.Attempt),
+		"ensure":            q.EnsureRunActiveForAttempt(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.Attempt),
 	} {
 		require.True(t, errors.Is(err, store.
 			ErrRunConflict,
@@ -2239,7 +2239,7 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 				Source: "sdk",
 				State:  json.RawMessage(`{"cursor":` + strconv.Itoa(i) + `}`),
 			}
-			errs <- q.CreateRunCheckpointForActiveRun(ctx, checkpoint, run.Attempt)
+			errs <- q.CreateRunCheckpointForActiveRun(ctx, scopedProject(job.ProjectID), checkpoint, run.Attempt)
 		}(i)
 	}
 	wg.Wait()

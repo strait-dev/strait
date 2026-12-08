@@ -1097,7 +1097,7 @@ func TestHandleCancelRun_Success(t *testing.T) {
 				Status:    domain.RunStateCanceled,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			assert.Equal(
 				t, domain.RunStateCanceled,
 				to,

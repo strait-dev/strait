@@ -391,72 +391,74 @@ type checkpointActiveRunMock struct {
 	created *domain.RunCheckpoint
 }
 
+var _ activeRunMutationStore = (*checkpointActiveRunMock)(nil)
+
 func (m *checkpointActiveRunMock) GetRunTokenState(context.Context, string) (store.RunTokenState, error) {
 	return fakeRunTokenState(domain.RunStateRunning, 1, "proj-1", nil)
 }
 
-func (m *checkpointActiveRunMock) EnsureRunActiveForAttempt(context.Context, string, int) error {
+func (m *checkpointActiveRunMock) EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) InsertEventForActiveRun(context.Context, *domain.RunEvent, int) error {
+func (m *checkpointActiveRunMock) InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) UpdateRunMetadataForActiveRun(context.Context, string, map[string]string, int) error {
+func (m *checkpointActiveRunMock) UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) UpdateHeartbeatForActiveRun(context.Context, string, int) error {
+func (m *checkpointActiveRunMock) UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) CreateRunCheckpointForActiveRun(_ context.Context, checkpoint *domain.RunCheckpoint, _ int) error {
+func (m *checkpointActiveRunMock) CreateRunCheckpointForActiveRun(_ context.Context, _ store.ProjectScope, checkpoint *domain.RunCheckpoint, _ int) error {
 	m.created = checkpoint
 	return nil
 }
 
-func (m *checkpointActiveRunMock) UpsertRunStateForActiveRun(context.Context, *domain.RunState, int) error {
+func (m *checkpointActiveRunMock) UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) GetRunStateForActiveRun(context.Context, string, string, int) (*domain.RunState, error) {
+func (m *checkpointActiveRunMock) GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) ListRunStateForActiveRun(context.Context, string, int) ([]domain.RunState, error) {
+func (m *checkpointActiveRunMock) ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) DeleteRunStateForActiveRun(context.Context, string, string, int) error {
+func (m *checkpointActiveRunMock) DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) UpsertRunOutputForActiveRun(context.Context, *domain.RunOutput, int) error {
+func (m *checkpointActiveRunMock) UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) UpsertJobMemoryWithQuotaForActiveRun(context.Context, string, *domain.JobMemory, int, int, int) error {
+func (m *checkpointActiveRunMock) UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) GetJobMemoryForActiveRun(context.Context, string, string, string, int) (*domain.JobMemory, error) {
+func (m *checkpointActiveRunMock) GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error) {
+func (m *checkpointActiveRunMock) ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error {
+func (m *checkpointActiveRunMock) DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error {
+func (m *checkpointActiveRunMock) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *checkpointActiveRunMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
+func (m *checkpointActiveRunMock) UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 
@@ -568,7 +570,7 @@ func TestHandleSDKComplete_Success(t *testing.T) {
 			}
 			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-123", id)
 			require.False(t, from != domain.
@@ -609,7 +611,7 @@ func TestHandleSDKComplete_WithResult(t *testing.T) {
 			}
 			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted, Result: json.RawMessage(`{"ok":true}`)}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStateName, _ domain.RunStateName, fields map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, fields map[string]any) error {
 			result, ok := fields["result"].(json.RawMessage)
 			require.True(
 				t, ok)
@@ -653,7 +655,7 @@ func TestHandleSDKComplete_Conflict(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -680,7 +682,7 @@ func TestHandleSDKFail_Success(t *testing.T) {
 			}
 			return &domain.JobRun{ID: id, Status: domain.RunStateFailed, Error: "boom"}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from, to domain.RunStateName, fields map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from, to domain.RunStateName, fields map[string]any) error {
 			updateCalled.Store(true)
 			require.False(t, from != domain.
 				RunStateRunning ||
@@ -743,7 +745,7 @@ func TestHandleSDKFail_Conflict(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}

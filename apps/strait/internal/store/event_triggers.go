@@ -868,7 +868,7 @@ func (q *Queries) ResumeFromReceivedWait(ctx context.Context, triggerID, runID s
 // requeueWaitingRun is the one resume edge from waiting to queued, so it skips the move table and
 // keeps the compare-and-set. It runs inside the caller's transaction.
 func (q *Queries) requeueWaitingRun(ctx context.Context, runID string, payload json.RawMessage) error {
-	moved, err := q.moveRun(ctx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil)
+	moved, err := q.moveRun(ctx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("requeue run: %w", err)
 	}

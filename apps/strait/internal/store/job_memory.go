@@ -136,10 +136,17 @@ func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobM
 	})
 }
 
-func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, runID string, mem *domain.JobMemory, maxPerKey, maxPerJob, attempt int) error {
+func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scope ProjectScope, runID string, mem *domain.JobMemory, maxPerKey, maxPerJob, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemoryWithQuotaForActiveRun")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("upsert active job memory with quota: %w", err)
+	}
+	if mem.ProjectID != projectID {
+		return fmt.Errorf("upsert active job memory with quota: project_id: %w", ErrScopeMismatch)
+	}
 	if maxPerKey > 0 && mem.SizeBytes > maxPerKey {
 		return &JobMemoryQuotaError{Kind: jobMemoryQuotaKindPerKey, Max: maxPerKey}
 	}
@@ -158,9 +165,10 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, runI
 			  AND jr.definition_id = $2
 			  AND jr.attempt = $3
 			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 4)+`
-			FOR UPDATE OF jr`, runID, mem.JobID, attempt, runClaimParam(ctx, runID)).Scan(&active); err != nil {
+			  AND `+runOfProject("jr", 5)+`
+			FOR UPDATE OF jr`, runID, mem.JobID, attempt, runClaimParam(ctx, runID), projectID).Scan(&active); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
+				return txQ.refusedRunTokenWrite(ctx, scope, runID, attempt)
 			}
 			return fmt.Errorf("verify active run for job memory: %w", err)
 		}
@@ -221,48 +229,24 @@ func (q *Queries) GetJobMemory(ctx context.Context, jobID, key string) (*domain.
 // GetJobMemoryForActiveRun returns a memory row only if the supplied run is
 // active for the given attempt. The job-memory table is keyed on job_id, so
 // we additionally cross-check that the run identifies the same job.
-func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, runID, jobID, key string, attempt int) (*domain.JobMemory, error) {
+func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, scope ProjectScope, runID, jobID, key string, attempt int) (*domain.JobMemory, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobMemoryForActiveRun")
 	defer span.End()
 
-	var active bool
-	if err := q.db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM runs jr
-			WHERE jr.id = $1
-			  AND jr.attempt = $2
-			  AND jr.definition_id = $3
-			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 4)+`
-		)`, runID, attempt, jobID, runClaimParam(ctx, runID)).Scan(&active); err != nil {
-		return nil, fmt.Errorf("check run active for attempt: %w", err)
-	}
-	if !active {
-		return nil, fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
+	if err := q.requireRunHeld(ctx, scope, runID, jobID, attempt); err != nil {
+		return nil, err
 	}
 	return q.GetJobMemory(ctx, jobID, key)
 }
 
 // ListJobMemoryForActiveRun mirrors ListJobMemory but rejects callers whose
 // run/attempt is no longer active.
-func (q *Queries) ListJobMemoryForActiveRun(ctx context.Context, runID, jobID string, attempt int) ([]domain.JobMemory, error) {
+func (q *Queries) ListJobMemoryForActiveRun(ctx context.Context, scope ProjectScope, runID, jobID string, attempt int) ([]domain.JobMemory, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobMemoryForActiveRun")
 	defer span.End()
 
-	var active bool
-	if err := q.db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM runs jr
-			WHERE jr.id = $1
-			  AND jr.attempt = $2
-			  AND jr.definition_id = $3
-			  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 4)+`
-		)`, runID, attempt, jobID, runClaimParam(ctx, runID)).Scan(&active); err != nil {
-		return nil, fmt.Errorf("check run active for attempt: %w", err)
-	}
-	if !active {
-		return nil, fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
+	if err := q.requireRunHeld(ctx, scope, runID, jobID, attempt); err != nil {
+		return nil, err
 	}
 	return q.ListJobMemory(ctx, jobID)
 }
@@ -310,9 +294,14 @@ func (q *Queries) DeleteJobMemory(ctx context.Context, jobID, key string) error 
 	return nil
 }
 
-func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, runID, jobID, key string, attempt int) error {
+func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, scope ProjectScope, runID, jobID, key string, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobMemoryForActiveRun")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete active job memory: %w", err)
+	}
 
 	var active bool
 	query := `
@@ -323,21 +312,23 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, runID, jobID,
 			  AND jr.definition_id = $2
 			  AND jr.attempt = $4
 			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 5) + `
+			  AND ` + runOfProject("jr", 6) + `
 			FOR UPDATE OF jr
 		),
 		deleted AS (
 			DELETE FROM job_memory
 			WHERE job_id = $2
 			  AND memory_key = $3
+			  AND project_id = $6
 			  AND EXISTS (SELECT 1 FROM active_run)
 			RETURNING 1
 		)
 		SELECT EXISTS (SELECT 1 FROM active_run)`
-	if err := q.db.QueryRow(ctx, query, runID, jobID, key, attempt, runClaimParam(ctx, runID)).Scan(&active); err != nil {
+	if err := q.db.QueryRow(ctx, query, runID, jobID, key, attempt, runClaimParam(ctx, runID), projectID).Scan(&active); err != nil {
 		return fmt.Errorf("delete active job memory: %w", err)
 	}
 	if !active {
-		return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, runID, attempt)
+		return q.refusedRunTokenWrite(ctx, scope, runID, attempt)
 	}
 	return nil
 }

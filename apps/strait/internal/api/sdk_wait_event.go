@@ -87,7 +87,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 // the project has room for another wait.
 func (s *Server) openSDKWait(ctx context.Context, run *domain.JobRun, wait *domain.EventTrigger) error {
 	return s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
-		err := s.store.UpdateRunStatus(txCtx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil)
+		err := s.store.UpdateRunStatusScoped(txCtx, runTokenScope(ctx), run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil)
 		if err != nil {
 			return fmt.Errorf("move run to waiting: %w", err)
 		}

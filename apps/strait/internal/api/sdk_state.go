@@ -33,7 +33,7 @@ func (s *Server) handleSDKSetState(ctx context.Context, input *SDKSetStateInput)
 	state := &domain.RunState{RunID: input.RunID, StateKey: req.Key, Value: req.Value}
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpsertRunStateForActiveRun(ctx, state, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpsertRunStateForActiveRun(ctx, runTokenScope(ctx), state, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.UpsertRunState(ctx, state)
 	}
@@ -58,7 +58,7 @@ func (s *Server) handleSDKGetState(ctx context.Context, input *SDKGetStateInput)
 		err   error
 	)
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		state, err = guardedStore.GetRunStateForActiveRun(ctx, input.RunID, input.Key, runTokenAttemptFromContext(ctx))
+		state, err = guardedStore.GetRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, input.Key, runTokenAttemptFromContext(ctx))
 	} else {
 		state, err = s.store.GetRunState(ctx, input.RunID, input.Key)
 	}
@@ -82,7 +82,7 @@ func (s *Server) handleSDKListState(ctx context.Context, input *SDKRunIDInput) (
 		err   error
 	)
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		items, err = guardedStore.ListRunStateForActiveRun(ctx, input.RunID, runTokenAttemptFromContext(ctx))
+		items, err = guardedStore.ListRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
 	} else {
 		items, err = s.store.ListRunState(ctx, input.RunID)
 	}
@@ -103,7 +103,7 @@ type SDKDeleteStateInput struct {
 func (s *Server) handleSDKDeleteState(ctx context.Context, input *SDKDeleteStateInput) (*struct{}, error) {
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.DeleteRunStateForActiveRun(ctx, input.RunID, input.Key, runTokenAttemptFromContext(ctx))
+		err = guardedStore.DeleteRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, input.Key, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.DeleteRunState(ctx, input.RunID, input.Key)
 	}

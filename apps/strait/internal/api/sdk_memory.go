@@ -60,7 +60,7 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 	}
 	mem := &domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: key, Value: req.Value, SizeBytes: len(req.Value), TTLExpiresAt: ttlExpiresAt}
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpsertJobMemoryWithQuotaForActiveRun(ctx, input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
 	}
@@ -101,7 +101,7 @@ func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInpu
 	}
 	var mem *domain.JobMemory
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		mem, err = guardedStore.GetJobMemoryForActiveRun(ctx, input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
+		mem, err = guardedStore.GetJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	} else {
 		mem, err = s.store.GetJobMemory(ctx, run.JobID, input.Key)
 	}
@@ -129,7 +129,7 @@ func (s *Server) handleSDKListMemory(ctx context.Context, input *SDKRunIDInput) 
 	}
 	var items []domain.JobMemory
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		items, err = guardedStore.ListJobMemoryForActiveRun(ctx, input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
+		items, err = guardedStore.ListJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
 	} else {
 		items, err = s.store.ListJobMemory(ctx, run.JobID)
 	}
@@ -157,7 +157,7 @@ func (s *Server) handleSDKDeleteMemory(ctx context.Context, input *SDKDeleteMemo
 	}
 	var deleteErr error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		deleteErr = guardedStore.DeleteJobMemoryForActiveRun(ctx, input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
+		deleteErr = guardedStore.DeleteJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	} else {
 		deleteErr = s.store.DeleteJobMemory(ctx, run.JobID, input.Key)
 	}

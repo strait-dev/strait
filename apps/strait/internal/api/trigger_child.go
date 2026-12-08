@@ -82,7 +82,7 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 				return err
 			}
 			if child.wait != nil && child.parent.Status == domain.RunStateRunning {
-				err := s.store.UpdateRunStatus(txCtx, child.parent.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{})
+				err := s.store.UpdateRunStatusScoped(txCtx, parentScope, child.parent.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{})
 				if err != nil {
 					return fmt.Errorf("move parent run to waiting: %w", err)
 				}

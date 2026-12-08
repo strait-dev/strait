@@ -172,10 +172,10 @@ func TestUpsertJobMemoryWithQuotaEarlyFailuresUnit(t *testing.T) {
 		t.Parallel()
 
 		q := New(&mockDBTX{})
-		err := q.UpsertJobMemoryWithQuotaForActiveRun(context.Background(), "run-1", &domain.JobMemory{SizeBytes: 6}, 5, 100, 1)
+		err := q.UpsertJobMemoryWithQuotaForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", &domain.JobMemory{ProjectID: unitScopeProjectID, SizeBytes: 6}, 5, 100, 1)
 		require.ErrorIs(t, err, ErrJobMemoryPerKeyLimitExceeded)
 
-		err = q.UpsertJobMemoryWithQuotaForActiveRun(context.Background(), "run-1", &domain.JobMemory{SizeBytes: 5}, 5, 100, 1)
+		err = q.UpsertJobMemoryWithQuotaForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", &domain.JobMemory{ProjectID: unitScopeProjectID, SizeBytes: 5}, 5, 100, 1)
 		require.ErrorContains(t, err, "db does not support transactions")
 	})
 }
@@ -398,14 +398,14 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 	t.Run("maps missing active run to conflict", func(t *testing.T) {
 		t.Parallel()
 
-		tx := &jobMemoryTx{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		tx := &jobMemoryTx{queryFn: unitRunInScope("run-1"), queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}}
 
 		err := New(&jobMemoryTxBeginner{tx: tx}).UpsertJobMemoryWithQuotaForActiveRun(
 			context.Background(),
-			"run-1",
-			&domain.JobMemory{JobID: "job-1", ProjectID: "project-1", MemoryKey: "state", SizeBytes: 1},
+			scopedProject(unitScopeProjectID), "run-1",
+			&domain.JobMemory{JobID: "job-1", ProjectID: unitScopeProjectID, MemoryKey: "state", SizeBytes: 1},
 			1,
 			10,
 			2,
@@ -424,7 +424,7 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
 			case strings.Contains(sql, "FROM runs"):
-				require.Equal(t, []any{"run-1", "job-1", 2, (*int64)(nil)}, args)
+				require.Equal(t, []any{"run-1", "job-1", 2, (*int64)(nil), unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*bool)) = true
 					return nil
@@ -448,10 +448,10 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 				return &mockRow{}
 			}
 		}
-		mem := &domain.JobMemory{JobID: "job-1", ProjectID: "project-1", MemoryKey: "state", SizeBytes: 5}
+		mem := &domain.JobMemory{JobID: "job-1", ProjectID: unitScopeProjectID, MemoryKey: "state", SizeBytes: 5}
 
 		err := New(&jobMemoryTxBeginner{tx: tx}).UpsertJobMemoryWithQuotaForActiveRun(
-			context.Background(), "run-1", mem, 5, 10, 2,
+			context.Background(), scopedProject(unitScopeProjectID), "run-1", mem, 5, 10, 2,
 		)
 		require.NoError(t, err)
 		require.True(t, tx.committed)
@@ -468,8 +468,8 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 
 		err := New(&jobMemoryTxBeginner{tx: tx}).UpsertJobMemoryWithQuotaForActiveRun(
 			context.Background(),
-			"run-1",
-			&domain.JobMemory{JobID: "job-1", ProjectID: "project-1", MemoryKey: "state", SizeBytes: 1},
+			scopedProject(unitScopeProjectID), "run-1",
+			&domain.JobMemory{JobID: "job-1", ProjectID: unitScopeProjectID, MemoryKey: "state", SizeBytes: 1},
 			1,
 			10,
 			2,
@@ -537,14 +537,14 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 	t.Run("get rejects inactive run attempts", func(t *testing.T) {
 		t.Parallel()
 
-		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		db := &mockDBTX{queryFn: unitRunInScope("run-1"), queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
 				*(dest[0].(*bool)) = false
 				return nil
 			}}
 		}}
 
-		got, err := New(db).GetJobMemoryForActiveRun(context.Background(), "run-1", "job-1", "state", 2)
+		got, err := New(db).GetJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", "state", 2)
 		require.ErrorIs(t, err, ErrRunConflict)
 		require.Nil(t, got)
 	})
@@ -557,7 +557,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 			return &mockRow{scanFn: func(...any) error { return checkErr }}
 		}}
 
-		got, err := New(db).GetJobMemoryForActiveRun(context.Background(), "run-1", "job-1", "state", 2)
+		got, err := New(db).GetJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", "state", 2)
 		require.ErrorIs(t, err, checkErr)
 		require.Nil(t, got)
 		require.ErrorContains(t, err, "check run active for attempt")
@@ -572,7 +572,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 			calls++
 			if calls == 1 {
 				require.Contains(t, sql, "SELECT EXISTS")
-				require.Equal(t, []any{"run-1", 2, "job-1", (*int64)(nil)}, args)
+				require.Equal(t, []any{"run-1", 2, "job-1", (*int64)(nil), unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*bool)) = true
 					return nil
@@ -586,7 +586,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 			}}
 		}}
 
-		got, err := New(db).GetJobMemoryForActiveRun(context.Background(), "run-1", "job-1", "state", 2)
+		got, err := New(db).GetJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", "state", 2)
 		require.NoError(t, err)
 		require.Equal(t, "mem-1", got.ID)
 		require.Equal(t, 2, calls)
@@ -595,14 +595,14 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 	t.Run("list rejects inactive run attempts", func(t *testing.T) {
 		t.Parallel()
 
-		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		db := &mockDBTX{queryFn: unitRunInScope("run-1"), queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
 				*(dest[0].(*bool)) = false
 				return nil
 			}}
 		}}
 
-		got, err := New(db).ListJobMemoryForActiveRun(context.Background(), "run-1", "job-1", 2)
+		got, err := New(db).ListJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", 2)
 		require.ErrorIs(t, err, ErrRunConflict)
 		require.Nil(t, got)
 	})
@@ -630,7 +630,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListJobMemoryForActiveRun(context.Background(), "run-1", "job-1", 2)
+		got, err := New(db).ListJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", 2)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "alpha", got[0].MemoryKey)
@@ -744,16 +744,16 @@ func TestDeleteJobMemoryForActiveRunUnit(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				db := &mockDBTX{queryFn: unitRunInScope("run-1"), queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 					require.Contains(t, sql, "DELETE FROM job_memory")
-					require.Equal(t, []any{"run-1", "job-1", "state", 3, (*int64)(nil)}, args)
+					require.Equal(t, []any{"run-1", "job-1", "state", 3, (*int64)(nil), unitScopeProjectID}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
 						*(dest[0].(*bool)) = tt.active
 						return nil
 					}}
 				}}
 
-				err := New(db).DeleteJobMemoryForActiveRun(context.Background(), "run-1", "job-1", "state", 3)
+				err := New(db).DeleteJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", "state", 3)
 				if tt.wantErr == nil {
 					require.NoError(t, err)
 					return
@@ -772,7 +772,7 @@ func TestDeleteJobMemoryForActiveRunUnit(t *testing.T) {
 			return &mockRow{scanFn: func(...any) error { return deleteErr }}
 		}}
 
-		err := New(db).DeleteJobMemoryForActiveRun(context.Background(), "run-1", "job-1", "state", 3)
+		err := New(db).DeleteJobMemoryForActiveRun(context.Background(), scopedProject(unitScopeProjectID), "run-1", "job-1", "state", 3)
 		require.ErrorIs(t, err, deleteErr)
 		require.ErrorContains(t, err, "delete active job memory")
 	})

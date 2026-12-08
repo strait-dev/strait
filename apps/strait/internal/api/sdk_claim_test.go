@@ -76,7 +76,7 @@ func TestSDKCallsFromASupersededClaim(t *testing.T) {
 			srv.ServeHTTP(w, r)
 			assert.Equal(t, http.StatusConflict, w.Code, "%s %s: %s", rt.Method, rt.Route, w.Body.String())
 		}
-		assert.Empty(t, ms.UpdateRunStatusCalls())
+		assert.Empty(t, ms.UpdateRunStatusScopedCalls())
 		assert.Empty(t, ms.GetRunCalls())
 	})
 

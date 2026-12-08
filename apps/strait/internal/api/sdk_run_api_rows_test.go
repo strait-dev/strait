@@ -174,7 +174,7 @@ func newStatefulRunStore() *statefulRunStore {
 		defer s.mu.Unlock()
 		return &domain.JobRun{ID: id, Status: s.status, ProjectID: "proj-1", Attempt: 1}, nil
 	}
-	s.UpdateRunStatusFunc = func(_ context.Context, _ string, from, to domain.RunStateName, _ map[string]any) error {
+	s.UpdateRunStatusScopedFunc = func(_ context.Context, _ store.TenantScope, _ string, from, to domain.RunStateName, _ map[string]any) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.status != from {
@@ -237,7 +237,7 @@ func TestSDKCompleteAndFail(t *testing.T) {
 				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 					return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 				},
-				UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 					return store.ErrRunConflict
 				},
 			}
@@ -366,7 +366,7 @@ func TestSDKWaitForEvent(t *testing.T) {
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 			},
-			UpdateRunStatusFunc: func(_ context.Context, _ string, f, tt domain.RunStateName, _ map[string]any) error {
+			UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, f, tt domain.RunStateName, _ map[string]any) error {
 				from, to = f, tt
 				return nil
 			},
@@ -396,7 +396,7 @@ func TestSDKWaitForEvent(t *testing.T) {
 				require.Fail(t, "an over-limit timeout must not create a trigger")
 				return nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				require.Fail(t, "an over-limit timeout must not park the run")
 				return nil
 			},
@@ -416,7 +416,7 @@ func TestSDKWaitForEvent(t *testing.T) {
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 			},
-			UpdateRunStatusFunc: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
 				return nil
 			},
 			CreateEventTriggerFunc: func(context.Context, *domain.EventTrigger) error { return nil },

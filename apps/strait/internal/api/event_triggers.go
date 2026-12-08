@@ -402,7 +402,11 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		}
 	case domain.EventSourceJobRun:
 		if trigger.JobRunID != "" {
-			if runErr := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
+			scope, scopeErr := requestProjectScope(trigger.ProjectID)
+			if scopeErr != nil {
+				return nil, scopeErr
+			}
+			if runErr := s.store.UpdateRunStatusScoped(ctx, scope, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
 				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, "error", runErr)
 			}
 		}

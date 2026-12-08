@@ -33,7 +33,7 @@ func (s *Server) handleSDKOutput(ctx context.Context, input *SDKOutputInput) (*S
 	output := &domain.RunOutput{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, OutputKey: req.OutputKey, Schema: req.Schema, Value: req.Value}
 	var err error
 	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpsertRunOutputForActiveRun(ctx, output, runTokenAttemptFromContext(ctx))
+		err = guardedStore.UpsertRunOutputForActiveRun(ctx, runTokenScope(ctx), output, runTokenAttemptFromContext(ctx))
 	} else {
 		err = s.store.UpsertRunOutput(ctx, output)
 	}

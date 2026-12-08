@@ -216,7 +216,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
@@ -553,7 +553,7 @@ func TestConcurrentMixedOperations(t *testing.T) {
 			}
 			return &domain.JobRun{ID: id, Status: st}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _, to domain.RunStateName, _ map[string]any) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if _, ok := runs[id]; ok {

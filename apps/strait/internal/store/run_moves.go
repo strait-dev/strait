@@ -166,7 +166,7 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 
 // moveRun applies one compare-and-set move. It reports false when the run is not in the state,
 // attempt or claim the caller saw.
-func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int) (bool, error) {
+func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int, within *runTenant) (bool, error) {
 	var args sqlArgs
 	where := []string{"r.id = " + args.add(id), "r.state = " + args.add(from)}
 	if attempt != nil {
@@ -174,6 +174,11 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	}
 	if generation, ok := runClaimGeneration(ctx, id); ok {
 		where = append(where, "r.ready_generation = "+args.add(generation))
+	}
+	if within != nil {
+		project, environment := args.add(within.projectID), args.add(within.environmentID)
+		where = append(where, "r.project_id = "+project, liveProject(project),
+			"("+environment+"::text = '' OR r.environment_id = NULLIF("+environment+"::text, '')::uuid)")
 	}
 	var with []string
 	// Locking the open attempt orders this move after a heartbeat in flight, which then no
@@ -227,7 +232,7 @@ func runAlreadyMoved(held int64, current, to domain.RunStateName, fields map[str
 	return !wrote || written == attempt
 }
 
-func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, within *runTenant) error {
 	if err := validateRunStatusFields(fields); err != nil {
 		return err
 	}
@@ -235,12 +240,15 @@ func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domai
 		return err
 	}
 
-	moved, err := q.moveRun(ctx, id, from, to, fields, nil)
+	moved, err := q.moveRun(ctx, id, from, to, fields, nil, within)
 	if err != nil {
 		return err
 	}
 	if moved {
 		return nil
+	}
+	if err := q.requireRunInTenant(ctx, id, within); err != nil {
+		return err
 	}
 
 	current, attempt, generation, err := q.currentRunMutableState(ctx, id)
@@ -259,7 +267,7 @@ func (q *Queries) UpdateRunStatus(ctx context.Context, id string, from, to domai
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatus")
 	defer span.End()
 
-	return q.updateRunStatus(ctx, id, from, to, fields)
+	return q.updateRunStatus(ctx, id, from, to, fields, nil)
 }
 
 // UpdateRunStatusReturningOld is UpdateRunStatus that returns the state the run left.
@@ -267,7 +275,7 @@ func (q *Queries) UpdateRunStatusReturningOld(ctx context.Context, id string, fr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatus")
 	defer span.End()
 
-	if err := q.updateRunStatus(ctx, id, from, to, fields); err != nil {
+	if err := q.updateRunStatus(ctx, id, from, to, fields, nil); err != nil {
 		return "", err
 	}
 	return from, nil
@@ -282,6 +290,23 @@ func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, fr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRun")
 	defer span.End()
 
+	return q.updateRunStatusForAttempt(ctx, id, from, to, fields, attempt, nil)
+}
+
+// UpdateRunStatusForActiveRunScoped is UpdateRunStatusForActiveRun for a run of the project; a run
+// outside it is ErrRunNotFound.
+func (q *Queries) UpdateRunStatusForActiveRunScoped(ctx context.Context, scope ProjectScope, id string, from, to domain.RunStateName, fields map[string]any, attempt int) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRunScoped")
+	defer span.End()
+
+	within, err := bindRunTenant(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
+	return q.updateRunStatusForAttempt(ctx, id, from, to, fields, attempt, within)
+}
+
+func (q *Queries) updateRunStatusForAttempt(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt int, within *runTenant) error {
 	if err := validateRunStatusFields(fields); err != nil {
 		return err
 	}
@@ -289,12 +314,16 @@ func (q *Queries) UpdateRunStatusForActiveRun(ctx context.Context, id string, fr
 		return err
 	}
 
-	moved, err := q.moveRun(ctx, id, from, to, fields, &attempt)
+	moved, err := q.moveRun(ctx, id, from, to, fields, &attempt, within)
 	if err != nil {
 		return err
 	}
 	if moved {
 		return nil
+	}
+
+	if err := q.requireRunInTenant(ctx, id, within); err != nil {
+		return err
 	}
 
 	current, currentAttempt, generation, err := q.currentRunMutableState(ctx, id)
@@ -698,11 +727,11 @@ func (q *Queries) UpdateHeartbeat(ctx context.Context, id string) error {
 
 // UpdateHeartbeatForActiveRun is UpdateHeartbeat for the holder of one attempt of a running or
 // waiting run.
-func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, attempt int) error {
+func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, scope ProjectScope, id string, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateHeartbeatForActiveRun")
 	defer span.End()
 
-	if err := q.EnsureRunActiveForAttempt(ctx, id, attempt); err != nil {
+	if err := q.EnsureRunActiveForAttempt(ctx, scope, id, attempt); err != nil {
 		return err
 	}
 	// Zero beats whichever claim is open. A caller that holds one beats only its
@@ -717,7 +746,7 @@ func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, id string, at
 	}
 	// A waiting holder has no open attempt to beat. Anyone else who beat nothing
 	// lost the run after the check above and must be told.
-	return q.EnsureRunActiveForAttempt(ctx, id, attempt)
+	return q.EnsureRunActiveForAttempt(ctx, scope, id, attempt)
 }
 
 // BatchUpdateHeartbeat records a heartbeat for each of the runs. A run whose claim in ctx has
@@ -761,9 +790,14 @@ func (q *Queries) UpdateRunMetadata(ctx context.Context, id string, annotations 
 
 // UpdateRunMetadataForActiveRun is UpdateRunMetadata for the holder of one attempt of a running
 // or waiting run.
-func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, id string, annotations map[string]string, attempt int) error {
+func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, scope ProjectScope, id string, annotations map[string]string, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunMetadataForActiveRun")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update active run metadata: %w", err)
+	}
 
 	encoded, err := json.Marshal(annotations)
 	if err != nil {
@@ -772,13 +806,13 @@ func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, id string, 
 
 	tag, err := q.db.Exec(ctx, `
 		UPDATE runs SET metadata = metadata || $1::jsonb
-		WHERE id = $2 AND attempt = $3 AND state IN ('running', 'waiting') AND `+runHeldClaim("runs", 4),
-		encoded, id, attempt, runClaimParam(ctx, id))
+		WHERE id = $2 AND attempt = $3 AND state IN ('running', 'waiting') AND `+runHeldClaim("runs", 4)+` AND `+runOfProject("runs", 5),
+		encoded, id, attempt, runClaimParam(ctx, id), projectID)
 	if err != nil {
 		return fmt.Errorf("update active run metadata: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, id, attempt)
+		return q.refusedRunTokenWrite(ctx, scope, id, attempt)
 	}
 	return nil
 }
