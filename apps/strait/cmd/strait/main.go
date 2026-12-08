@@ -400,6 +400,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startWebhookWorker(g, cfg, eventNotifier)
 	startNotificationWorker(g, cfg, paths.background.queries, metrics)
 	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
+	startRunCostSweep(g, cfg.Mode, usage.NewRunCostRecorder(usage.NewCostPGStore(pools.background), nil, slog.Default()))
 	startLogDrainWorker(g, cfg, paths.background.queries, metrics)
 	logPostgresSettings(ctx, paths.background.queries)
 	startDBWatchdog(g, cfg, pools.background)

@@ -85,6 +85,41 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 			map[string]any{"result": json.RawMessage(`{"ok":true}`)})
 	}
 
+	t.Run("USE-056 a final move carries the debt of the run's cost, at the rate of its mode", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			mode domain.ExecutionMode
+			want orcstore.RunCostOwed
+		}{
+			{mode: domain.ExecutionModeHTTP, want: orcstore.RunCostOwed{}},
+			{mode: domain.ExecutionModeWorker, want: orcstore.RunCostOwed{WorkerMode: true}},
+		} {
+			run, job, completions := batchedRun()
+			job.ExecutionMode = tc.mode
+			exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
+			exec.runCostRecorder = &fakeRunCostRecorder{}
+
+			require.NoError(t, complete(exec, context.Background(), run, job))
+
+			moves := completions.written()
+			require.Len(t, moves, 1, tc.mode)
+			require.NotNil(t, moves[0].CostOwed, tc.mode)
+			assert.Equal(t, tc.want, *moves[0].CostOwed, tc.mode)
+		}
+	})
+
+	t.Run("USE-056 a move owes nothing when no recorder is set", func(t *testing.T) {
+		t.Parallel()
+		run, job, completions := batchedRun()
+		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
+
+		require.NoError(t, complete(exec, context.Background(), run, job))
+
+		moves := completions.written()
+		require.Len(t, moves, 1)
+		assert.Nil(t, moves[0].CostOwed)
+	})
+
 	t.Run("EVT-121 EVT-136 the move carries the claim, the job webhook and the endpoint circuit", func(t *testing.T) {
 		t.Parallel()
 		run, job, completions := batchedRun()

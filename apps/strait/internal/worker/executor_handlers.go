@@ -43,6 +43,7 @@ func (e *Executor) handleSuccessWithStats(
 		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result})
 		return false
 	}
+	e.recordTerminalRunCost(ctx, job, run)
 	e.recordSuccessfulDispatchSignals(ctx, job, transition)
 
 	e.logger.Info(

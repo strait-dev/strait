@@ -266,22 +266,10 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		job.ExecutionMode = domain.ExecutionModeWorker
 		r := run()
 
-		exec.recordWorkerModeCost(context.Background(), r, job)
+		exec.recordTerminalRunCost(context.Background(), job, r)
 		exec.costRecordWG.Wait()
 
 		assert.Equal(t, []recordedRunCost{{projectID: "proj-w", runID: r.ID, workerMode: true}}, rec.snapshot())
-	})
-
-	t.Run("USE-014 a worker mode job is not costed on the http completion path", func(t *testing.T) {
-		rec := &fakeRunCostRecorder{}
-		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) { c.RunCostRecorder = rec })
-		job := testJob("", 1, 5)
-		job.ExecutionMode = domain.ExecutionModeWorker
-
-		exec.recordHTTPRunCost(context.Background(), job, run())
-		exec.costRecordWG.Wait()
-
-		assert.Empty(t, rec.snapshot())
 	})
 
 	t.Run("USE-013 a recorder failure is logged and does not fail the caller", func(t *testing.T) {

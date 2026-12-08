@@ -49,6 +49,7 @@ func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.J
 		Fields:     completion.fields,
 		Claim:      store.RunClaim(ctx, run.ID),
 		Deliveries: deliveries,
+		CostOwed:   e.costOwedBy(job),
 	}
 	if completion.to == domain.RunStateDeadLetter {
 		move.DeadLetterLimits = e.deadLetterTrim()

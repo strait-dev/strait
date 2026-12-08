@@ -40,6 +40,26 @@ type RunMove struct {
 	// DeadLetterLimits, on a move into dead_letter, hides the oldest dead letters past the limits
 	// in the transaction of the move. A batch trims to the first limits one of its moves carries.
 	DeadLetterLimits DLQLimits
+	// CostOwed, when set, writes the run's debt of cost in the statement that moves it, so that
+	// a process killed before it writes the cost leaves the debt for the sweep.
+	CostOwed *RunCostOwed
+}
+
+// RunCostOwed is the cost a finished run owes. WorkerMode selects the worker rate.
+type RunCostOwed struct {
+	WorkerMode bool
+}
+
+// runCostOwedMode is the text of a move's debt in the batch input: empty for none.
+func runCostOwedMode(owed *RunCostOwed) string {
+	switch {
+	case owed == nil:
+		return ""
+	case owed.WorkerMode:
+		return "worker"
+	default:
+		return "http"
+	}
 }
 
 // RunSilence is the last heartbeat a mover saw before it decided the holder was gone. The move
@@ -251,7 +271,7 @@ const (
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, execution_trace jsonb,
-		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
+		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, owed text)
 )`
 
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
@@ -300,6 +320,15 @@ func runDeliveryInsert(number int, source string) string {
 )`
 }
 
+// runCostOwedInsert writes the debt of the moves that owe a cost and happened.
+const runCostOwedInsert = `run_owed AS (
+	INSERT INTO run_cost_owed (run_id, project_id, worker_mode)
+	SELECT m.id, m.project_id, c.owed = 'worker'
+	FROM candidates c JOIN moved m ON m.id = c.id
+	WHERE c.owed <> ''
+	ON CONFLICT (run_id) DO NOTHING
+)`
+
 // The circuit rows are written in key order so that concurrent batches cannot deadlock on them.
 func runCircuitClose(source string) string {
 	return `run_circuits AS (
@@ -317,6 +346,7 @@ var runBatchStatement = fencedMoveRunsSQL(
 	runBatchSilence,
 	runBatchSet,
 	",\n"+runDeliveryInsert(2, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id")+
+		",\n"+runCostOwedInsert+
 		",\n"+runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''")+
 		"\nSELECT c.ord FROM candidates c JOIN moved m ON m.id = c.id",
 	runBatchInput,
@@ -403,6 +433,7 @@ type runMoveJSON struct {
 	ToQueued      bool            `json:"to_queued"`
 	Releases      bool            `json:"releases"`
 	Circuit       string          `json:"circuit,omitempty"`
+	Owed          string          `json:"owed,omitempty"`
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
@@ -419,7 +450,7 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 			NextRetryIn: row.nextRetryIn, Trace: row.trace,
 			ToFinal: move.To.IsFinal(), ToRunning: move.To == domain.RunStateRunning,
 			ToQueued: move.To == domain.RunStateQueued, Releases: releasesRunClaim(move.To),
-			Circuit: move.ClosedCircuit,
+			Circuit: move.ClosedCircuit, Owed: runCostOwedMode(move.CostOwed),
 		}
 		if move.Silence != nil {
 			input[i].CheckSilence, input[i].LastBeat = true, move.Silence.LastBeat

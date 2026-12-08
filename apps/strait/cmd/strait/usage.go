@@ -120,6 +120,36 @@ func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets
 	})
 }
 
+// runCostSweepInterval is how often finished runs whose cost was not recorded are looked for.
+const runCostSweepInterval = 30 * time.Second
+
+// startRunCostSweep records the cost of runs that finished while the process that moved them
+// died before it wrote the cost, until ctx ends. It runs on the nodes that execute runs;
+// several may run it at once.
+func startRunCostSweep(g *pool.ContextPool, mode string, recorder *usage.RunCostRecorder) {
+	if recorder == nil || (mode != "worker" && mode != "all") {
+		return
+	}
+	g.Go(func(ctx context.Context) error {
+		ticker := time.NewTicker(runCostSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				recorded, err := recorder.SweepOwed(ctx)
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("recording owed run costs failed", "recorded", recorded, "error", err)
+				}
+				if recorded > 0 {
+					slog.Info("recorded the cost of runs that finished without it", "runs", recorded)
+				}
+			}
+		}
+	})
+}
+
 // The helpers below return nil interfaces when usage is not wired, so the API sees a
 // nil seam instead of a typed nil that would pass its nil check.
 

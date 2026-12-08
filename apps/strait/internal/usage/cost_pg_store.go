@@ -65,6 +65,11 @@ func (s *CostPGStore) UpsertCostRecord(ctx context.Context, rec *CostRecord) err
 	return upsertCostRecord(ctx, s.pool, rec)
 }
 
+// ListOwedRunCosts lists the finished runs whose cost has been owed for longer than grace.
+func (s *CostPGStore) ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, limit int) ([]store.OwedRunCost, error) {
+	return store.New(s.pool).ListOwedRunCosts(ctx, system, grace, limit)
+}
+
 // RecordCostEvent records a run's cost once for idempotencyKey, with its meter, its
 // reservation settled, and the budgets it used up announced.
 func (s *CostPGStore) RecordCostEvent(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error) {
