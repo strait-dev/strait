@@ -79,13 +79,22 @@ func PlanPools(cfg *config.Config) PoolPlan {
 	}
 
 	plan := PoolPlan{API: PoolAPI, Dispatch: PoolDispatch, Background: PoolBackground, Analytics: PoolAnalytics}
-	api := poolShare{class: PoolAPI, percent: 40, configured: cfg.DBAPIMaxConns}
-	dispatch := poolShare{class: PoolDispatch, percent: 30, configured: cfg.DBDispatchMaxConns}
-	background := poolShare{class: PoolBackground, percent: 20, configured: cfg.DBBackgroundMaxConns}
-	analytics := poolShare{class: PoolAnalytics, percent: 10, configured: cfg.DBAnalyticsMaxConns}
+	// Requests are what a node holds connections for under load: a trigger keeps
+	// one from its first statement to its commit. An api node runs no scheduler
+	// and executes no runs, so its other pools only serve the worker plane and
+	// background samplers. A node that runs every path keeps half for requests.
+	apiPercent, dispatchPercent, backgroundPercent, analyticsPercent := int32(50), int32(25), int32(15), int32(10)
+	if cfg.Mode == "api" {
+		apiPercent, dispatchPercent, backgroundPercent, analyticsPercent = 70, 10, 10, 10
+	}
+	api := poolShare{class: PoolAPI, percent: apiPercent, configured: cfg.DBAPIMaxConns}
+	dispatch := poolShare{class: PoolDispatch, percent: dispatchPercent, configured: cfg.DBDispatchMaxConns}
+	background := poolShare{class: PoolBackground, percent: backgroundPercent, configured: cfg.DBBackgroundMaxConns}
+	analytics := poolShare{class: PoolAnalytics, percent: analyticsPercent, configured: cfg.DBAnalyticsMaxConns}
 
 	shares := []poolShare{api, dispatch, background, analytics}
 	if cfg.Mode == "worker" {
+		dispatch.percent, background.percent = 60, 40
 		shares = []poolShare{dispatch, background}
 		plan.API, plan.Analytics = PoolBackground, PoolBackground
 	}
