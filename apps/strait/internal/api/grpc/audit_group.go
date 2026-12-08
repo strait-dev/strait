@@ -26,7 +26,8 @@ const (
 	auditGroupShutdownBudget = 10 * time.Second
 )
 
-// auditAppender is what the group commit writes through.
+// auditAppender is what the group commit writes through. internal/record is not importable from
+// the gRPC package, and its Append is a call of this method.
 type auditAppender interface {
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }
@@ -39,10 +40,14 @@ type auditAppender interface {
 // that holds its entry has committed, exactly as when it appended on its own, so a stream is
 // connected only after its entry is stored and no acknowledged entry is lost to a crash.
 //
-// There is no timer: an event that arrives while no commit is running is committed at once, and
-// events that arrive during a commit go out together in the next one, so an idle node adds no
-// delay and a storm batches by itself. Events keep the order they joined the queue, which is the
-// order they are appended in within every project. specs/auditgroup models it.
+// The batch bound is the API's audit drainer's (internal/api/audit_emit.go), and so is the append:
+// both are record.Append, which is a call of store.Queries.AppendAuditEvents. The drainer lingers 20 ms for more events because it appends
+// events that are already queued in memory and nobody waits on. Here a stream waits for its
+// entry, so a linger would add to every connect; there is no timer instead. An event that arrives
+// while no commit is running is committed at once, and events that arrive during a commit go out
+// together in the next one, so an idle node adds no delay and a storm batches by itself. Events
+// keep the order they joined the queue, which is the order they are appended in within every
+// project. specs/auditgroup models it.
 type auditGroup struct {
 	appender auditAppender
 
