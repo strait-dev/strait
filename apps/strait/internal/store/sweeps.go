@@ -207,7 +207,7 @@ func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 }
 
 var sweepRunSideTables = []string{
-	"run_checkpoints", "run_child_waits", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state",
+	"run_chains", "run_checkpoints", "run_child_waits", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state",
 	"run_timeline_counts", "worker_tasks",
 }
 

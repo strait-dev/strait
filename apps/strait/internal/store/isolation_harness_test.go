@@ -127,6 +127,7 @@ var isolationUnscoped = map[string]string{
 	"run_attempts":           "run moves",
 	"run_slots":              "run moves",
 	"run_parked":             "claims and releases",
+	"run_chains":             "chain relay",
 	"enqueue_outbox_history": "outbox archiver",
 
 	// Written for one project and read by the event relay, which works across

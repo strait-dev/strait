@@ -240,6 +240,7 @@ func RunMoveEffects(lease string) string {
 		runAttemptCloseEffect,
 		runAttemptOpenEffect(lease, "now()"),
 		runWaitCloseEffect,
+		runChainEffect,
 	}, ",")
 }
 
