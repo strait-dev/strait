@@ -13,7 +13,7 @@ this file covers who makes each move.
 | `queued` | open | Claimable, or waiting for its retry time. |
 | `running` | open | Claimed by an engine process, which is calling customer code. |
 | `waiting` | open | Held on an event or on child runs, or snoozed until a wake time. |
-| `paused` | open | Held by an operator. |
+| `paused` | open | Held by an operator, or by a [cost budget](#cost-budgets). |
 | `completed` | final | The work succeeded. |
 | `failed` | final, failure | The work failed and the run was not dead-lettered. |
 | `timed_out` | final, failure | The run timeout passed, or an awaited event did not arrive in time. |
@@ -145,13 +145,14 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 |---|---|
 | `scheduled` to `queued` | The delayed poller, when the run is due. |
 | `queued` to `running` | The queue claim. |
+| `running` to `paused` or `dead_letter` | A `hold` or `block` [cost budget](#cost-budgets). |
 | `running` to `completed` | The executor, or the SDK `complete` call. |
 | `running` to `queued` | A retry, a restart, no worker free, or the reaper after a lost heartbeat or an expired lease. |
 | `running` to `waiting` | The SDK `wait-for-event` call, `spawn` with `await_completion`, or a snooze. |
 | `waiting` to `queued` | The event arriving, the last child run it awaits reporting its end through the SDK, or a snoozed run reaching its wake time. |
 | `waiting` to `timed_out` | The reaper, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The reaper, or the executor whose call the run timeout cut short. |
-| `running` to `paused`, `paused` to `queued` | The pause and resume calls. |
+| `running` to `paused`, `paused` to `queued` | The pause and resume calls. A budget hold ends as [below](#cost-budgets). |
 | `scheduled` or `queued` to `expired` | The reaper, for a run that has not started. |
 | any open state to `canceled` | A cancel call. |
 
@@ -159,6 +160,26 @@ A `paused` run is unfinished: it keeps its idempotency key, a cancel of its job'
 it, and its job cannot be deleted.
 
 SDK `complete` and `fail` on a `waiting` run answer `409`: the run has to be running again first.
+
+## Cost budgets
+
+A claimed run is checked against its project, job and organization budgets before it is called
+(`usage.Budgets.Admit`). A running run that reports its cost is checked again against its per-run
+budgets (`ReportRunCost`). A `warn` budget never stops a run. A `block` budget ends it
+`dead_letter` with `non_retryable`. A `hold` budget moves it to `paused` and records why in
+`cost_holds`, in one transaction; the attempt is suspended and none is spent. When the check fails
+and a budget that could stop the run applies, the run is not called: it is queued again after a
+growing delay, spending no attempt.
+
+A held run is queued again when a person approves it
+(`POST /v1/cost-holds/{runID}/approve`), or when its budgets have room again: a limit raised, a
+budget removed, or a new period. The server looks every 15 seconds in `worker` and `all` modes.
+Budgets that block still apply at the next claim. The resume call also queues a held run, but
+passes no budget, so the next claim can hold it again.
+
+A held run keeps its attempt open, so it counts as started even when it was held before its first
+call: the start deadline no longer ends it. While it is held, and after, only the run timeout
+limits it.
 
 ## Snooze
 
@@ -221,7 +242,7 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 | `unreachable` | The target could not be reached, or no worker was available. | Yes |
 | `crash` | The attempt's heartbeat was lost, or a worker reported the task abandoned. | Yes |
 | `system_error` | Strait could not run the attempt. | See below |
-| `non_retryable` | The target answered with a `3xx` or another `4xx`, or the outbound address guard refused it. | Never |
+| `non_retryable` | The target answered with a `3xx` or another `4xx`, the outbound address guard refused it, or a `block` cost budget stopped it. | Never |
 | `code_changed` | The code a waiting run would resume no longer matches. No path records it today. | Never |
 
 `failure_reason` is also the label on `strait_dispatch_attempts_total`, a filter on
