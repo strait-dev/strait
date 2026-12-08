@@ -148,7 +148,7 @@ func (i *infra) snapshot(ctx context.Context, db string) (dbSnap, error) {
 	if err := i.admin.QueryRow(ctx, statementMarker+`
 		SELECT COALESCE(sum(s.calls), 0)::bigint
 		FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
-		WHERE d.datname = $1 AND s.query NOT LIKE '%sysbench%'`, db).Scan(&snap.Statements); err != nil {
+		WHERE d.datname = $1 AND s.query NOT LIKE '%sysbench%' AND s.query NOT LIKE '%loaddiag%'`, db).Scan(&snap.Statements); err != nil {
 		return snap, fmt.Errorf("statements: %w", err)
 	}
 	cpu, err := containerCPU(ctx, postgresName)
