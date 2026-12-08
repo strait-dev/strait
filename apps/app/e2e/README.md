@@ -150,6 +150,20 @@ job dispatch and webhook delivery can call the loopback test server.
 6. Prefer `TestDataFactory` for backend resources so cleanup is registered with the test
 7. Clean up seeded data in `test.afterAll`
 8. Add `data-testid` attributes to components as needed
+9. Assert every step. Never branch on `locator.isVisible()`, `isHidden()`,
+   `isEnabled()`, `isDisabled()`, `isEditable()` or `count()`: they answer for
+   this instant and do not wait, so the branch silently skips the steps a test
+   means to run. Use `await expect(locator).toBeVisible()` instead.
+   `scripts/e2e-conditional-skips.ts` finds these, and
+   `scripts/__tests__/e2e-conditional-skips.test.ts` fails `bun run test` when
+   a spec uses one. A genuinely conditional check carries the comment
+   `// e2e-allow-conditional: <reason>` on the line above.
+10. The server renders pages before React attaches its handlers, so a click,
+    fill or check made too early does nothing. Use the helpers in
+    `support/navigation.ts` (`clickUntilVisible`, `checkUntilChecked`,
+    `fillUntil`) or an `expect(async () => { ... }).toPass()` block that repeats
+    the action until its effect is visible. Do not add fixed waits.
+
 ## Test structure
 
 ```
