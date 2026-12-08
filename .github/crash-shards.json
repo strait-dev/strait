@@ -1,7 +1,7 @@
 [
   {
     "name": "core",
-    "run": "^(TestHarness|TestKillVictimCounting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests)$"
+    "run": "^(TestHarness|TestKillVictimCounting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests|TestServerStatementsAllHaveAScope)$"
   },
   {
     "name": "jobs-slow",
