@@ -44,6 +44,7 @@ var (
 	ErrAuditEventNotFound               = errors.New("audit event not found")
 	ErrRunNotFound                      = errors.New("run not found")
 	ErrRunConflict                      = errors.New("run status update conflict")
+	ErrStepNotWaiting                   = errors.New("workflow step is not waiting for an event")
 	ErrRunLocked                        = errors.New("run row locked by another transaction")
 	ErrOutboxRowNotFound                = errors.New("outbox row not found")
 	ErrOutboxRowConflict                = errors.New("outbox row conflict")
@@ -352,6 +353,7 @@ type EventTriggerStore interface {
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time, limit int) (int64, error)
 	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time) (int64, error)
+	ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
 	ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
 	SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error
 	BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)

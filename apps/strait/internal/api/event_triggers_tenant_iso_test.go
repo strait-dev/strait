@@ -137,8 +137,7 @@ func TestTenantIso_EventTrigger_Send_WorkflowStepRequiresWorkflowTrigger(t *test
 
 func TestTenantIso_EventTrigger_Send_WorkflowTriggerAllowsWorkflowStep(t *testing.T) {
 	t.Parallel()
-	var statusUpdated bool
-	var stepUpdated bool
+	var completedStep string
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: failIfUnscopedLookupUsed(t),
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, _, _ string) (*domain.EventTrigger, error) {
@@ -148,33 +147,15 @@ func TestTenantIso_EventTrigger_Send_WorkflowTriggerAllowsWorkflowStep(t *testin
 			trigger.WorkflowStepRunID = "wsr-1"
 			return trigger, nil
 		},
-		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
-			statusUpdated = true
-			require.False(t, from != domain.
-				EventTriggerStatusWaiting ||
-				status !=
-					domain.
-						EventTriggerStatusReceived,
-			)
-
-			return nil
-		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
-			stepUpdated = true
-			require.False(t, id != "wsr-1" ||
-				status !=
-					domain.StepCompleted,
-			)
-
+		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, _ string, _ json.RawMessage, _ time.Time, stepRunID string) error {
+			completedStep = stepRunID
 			return nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	_, err := srv.handleSendEvent(eventTriggerAPIKeyCtx(domain.ScopeWorkflowsTrigger), &SendEventInput{EventKey: "user.signup"})
 	require.NoError(t, err)
-	require.False(t, !statusUpdated ||
-		!stepUpdated,
-	)
+	require.Equal(t, "wsr-1", completedStep)
 }
 
 func TestTenantIso_EventTrigger_Get_EmptyProjectCtx_Rejected(t *testing.T) {

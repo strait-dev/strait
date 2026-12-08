@@ -170,7 +170,7 @@ Every error response follows the same shape:
 |`not_found`|404|The requested resource or route does not exist.|
 |`method_not_allowed`|405|The route exists but not for this method. The `Allow` header lists the methods it accepts.|
 |`conflict`|409|Idempotency key conflict: a run with this key already exists.|
-|`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`).|
+|`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`, `send_event`).|
 |`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
 |`rate_limited`|429|Too many requests. Wait and retry.|
 |`enqueue_throttled`|429|Per-job or per-project enqueue throttle exceeded. Retry with backoff.|

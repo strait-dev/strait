@@ -733,6 +733,9 @@ var _ APIStore = &APIStoreMock{}
 //			QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
 //				panic("mock out the QueueStats method")
 //			},
+//			ReceiveEventAndCompleteStepFunc: func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
+//				panic("mock out the ReceiveEventAndCompleteStep method")
+//			},
 //			ReceiveEventAndRequeueRunFunc: func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
 //				panic("mock out the ReceiveEventAndRequeueRun method")
 //			},
@@ -1645,6 +1648,9 @@ type APIStoreMock struct {
 
 	// QueueStatsFunc mocks the QueueStats method.
 	QueueStatsFunc func(ctx context.Context) (*store.QueueStats, error)
+
+	// ReceiveEventAndCompleteStepFunc mocks the ReceiveEventAndCompleteStep method.
+	ReceiveEventAndCompleteStepFunc func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
 
 	// ReceiveEventAndRequeueRunFunc mocks the ReceiveEventAndRequeueRun method.
 	ReceiveEventAndRequeueRunFunc func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
@@ -4090,6 +4096,21 @@ type APIStoreMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 		}
+		// ReceiveEventAndCompleteStep holds details about calls to the ReceiveEventAndCompleteStep method.
+		ReceiveEventAndCompleteStep []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// TriggerID is the triggerID argument value.
+			TriggerID string
+			// Payload is the payload argument value.
+			Payload json.RawMessage
+			// ReceivedAt is the receivedAt argument value.
+			ReceivedAt time.Time
+			// StepRunID is the stepRunID argument value.
+			StepRunID string
+		}
 		// ReceiveEventAndRequeueRun holds details about calls to the ReceiveEventAndRequeueRun method.
 		ReceiveEventAndRequeueRun []struct {
 			// Ctx is the ctx argument value.
@@ -4967,6 +4988,7 @@ type APIStoreMock struct {
 	lockProvisionProject                            sync.RWMutex
 	lockPurgeDLQRun                                 sync.RWMutex
 	lockQueueStats                                  sync.RWMutex
+	lockReceiveEventAndCompleteStep                 sync.RWMutex
 	lockReceiveEventAndRequeueRun                   sync.RWMutex
 	lockRemoveMemberRole                            sync.RWMutex
 	lockRemoveOrgMember                             sync.RWMutex
@@ -15572,6 +15594,61 @@ func (mock *APIStoreMock) QueueStatsCalls() []struct {
 	mock.lockQueueStats.RLock()
 	calls = mock.calls.QueueStats
 	mock.lockQueueStats.RUnlock()
+	return calls
+}
+
+// ReceiveEventAndCompleteStep calls ReceiveEventAndCompleteStepFunc.
+func (mock *APIStoreMock) ReceiveEventAndCompleteStep(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
+	callInfo := struct {
+		Ctx        context.Context
+		Scope      store.TenantScope
+		TriggerID  string
+		Payload    json.RawMessage
+		ReceivedAt time.Time
+		StepRunID  string
+	}{
+		Ctx:        ctx,
+		Scope:      scope,
+		TriggerID:  triggerID,
+		Payload:    payload,
+		ReceivedAt: receivedAt,
+		StepRunID:  stepRunID,
+	}
+	mock.lockReceiveEventAndCompleteStep.Lock()
+	mock.calls.ReceiveEventAndCompleteStep = append(mock.calls.ReceiveEventAndCompleteStep, callInfo)
+	mock.lockReceiveEventAndCompleteStep.Unlock()
+	if mock.ReceiveEventAndCompleteStepFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.ReceiveEventAndCompleteStepFunc(ctx, scope, triggerID, payload, receivedAt, stepRunID)
+}
+
+// ReceiveEventAndCompleteStepCalls gets all the calls that were made to ReceiveEventAndCompleteStep.
+// Check the length with:
+//
+//	len(mockedAPIStore.ReceiveEventAndCompleteStepCalls())
+func (mock *APIStoreMock) ReceiveEventAndCompleteStepCalls() []struct {
+	Ctx        context.Context
+	Scope      store.TenantScope
+	TriggerID  string
+	Payload    json.RawMessage
+	ReceivedAt time.Time
+	StepRunID  string
+} {
+	var calls []struct {
+		Ctx        context.Context
+		Scope      store.TenantScope
+		TriggerID  string
+		Payload    json.RawMessage
+		ReceivedAt time.Time
+		StepRunID  string
+	}
+	mock.lockReceiveEventAndCompleteStep.RLock()
+	calls = mock.calls.ReceiveEventAndCompleteStep
+	mock.lockReceiveEventAndCompleteStep.RUnlock()
 	return calls
 }
 
