@@ -275,6 +275,49 @@ func (q *Queries) AdvanceLogDrain(
 	return tag.RowsAffected() > 0, nil
 }
 
+// maxDeadRunIDs bounds the run ids one audit entry names; run_count says how
+// many there were.
+const maxDeadRunIDs = 100
+
+// RecordLogDrainDead appends an entry to the project's audit record that the
+// drain gave up on runs: which drain, which runs (the first maxDeadRunIDs), and
+// why. The worker calls it before AdvanceLogDrain passes them, so a cursor
+// never passes a run that nobody was told about. A call repeated after a lost
+// lease records the entry twice.
+func (q *Queries) RecordLogDrainDead(
+	ctx context.Context, system SystemScope, claim domain.LogDrainClaim, dead domain.LogDrainDead,
+) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordLogDrainDead")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return fmt.Errorf("record log drain dead: %w", err)
+	}
+	details, err := json.Marshal(map[string]any{
+		"run_count":   len(dead.RunIDs),
+		"run_ids":     dead.RunIDs[:min(len(dead.RunIDs), maxDeadRunIDs)],
+		"reason":      dead.Reason,
+		"status_code": dead.StatusCode,
+		"event_count": dead.Events,
+		"drain_name":  claim.Drain.Name,
+	})
+	if err != nil {
+		return fmt.Errorf("encode log drain dead details: %w", err)
+	}
+	if err := q.AppendAuditEvents(ctx, &domain.AuditEvent{
+		ProjectID:    claim.Drain.ProjectID,
+		ActorID:      "system",
+		ActorType:    "system",
+		Action:       domain.AuditActionLogDrainRunsDropped,
+		ResourceType: "log_drain",
+		ResourceID:   claim.Drain.ID,
+		Details:      details,
+	}); err != nil {
+		return fmt.Errorf("record log drain dead: %w", err)
+	}
+	return nil
+}
+
 // DeferLogDrain gives the lease back without moving the cursor. It reports
 // false, and writes nothing, when the claim no longer holds the lease.
 func (q *Queries) DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) (bool, error) {

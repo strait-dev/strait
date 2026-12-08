@@ -155,6 +155,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionLogDrainCreated:                 {"name": "datadog", "drain_type": "datadog", "endpoint_host": "logs.datadoghq.com"},
 	domain.AuditActionLogDrainUpdated:                 {"changed_fields": []string{"endpoint_url"}, "endpoint_host": "logs2.datadoghq.com"},
 	domain.AuditActionLogDrainDeleted:                 nil,
+	domain.AuditActionLogDrainRunsDropped:             {"run_count": 1, "reason": "endpoint_refused", "run_ids": []string{"run-1"}},
 	domain.AuditActionNotificationChannelCreated:      {"name": "#alerts", "channel_type": "slack"},
 	domain.AuditActionNotificationChannelUpdated:      {"name": "#alerts", "channel_type": "slack"},
 	domain.AuditActionNotificationChannelDeleted:      nil,

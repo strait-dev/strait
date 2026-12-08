@@ -58,7 +58,9 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
 4. On success the cursor moves to the end of the batch. A failure keeps the cursor and the batch,
    and the drain waits: 1 s, doubling to 5 minutes. A `400`, `413`, or `422` halves the batch until
    the refused run is alone; that run, or a batch answered with another permanent status, is
-   counted dead and passed.
+   given up on: `RecordLogDrainDead` appends a `log_drain.runs_dropped` entry to the project's
+   audit record, then the cursor passes it. If the entry cannot be written the batch is deferred
+   with the usual backoff, so no run is passed unrecorded.
 5. Every minute each node removes the feed rows every drain of the project has passed and those
    older than 7 days. It lists again a drain that has a fed row past both marks, which happens to a
    drain created while a relay pass ran, then sets `fed_seq = last_seq` on drains whose remaining
@@ -67,7 +69,8 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
 
 ## Invariants and gotchas
 
-- The cursor moves only after the endpoint accepted the batch or it was counted dead.
+- The cursor moves only after the endpoint accepted the batch or the give-up was recorded in the
+  audit record. A give-up repeated after a lost lease records twice.
 - A batch sent again holds the same events, so its `Idempotency-Key` is the same.
 - A cursor over `event_outbox.seq` would skip rows: that number is taken before commit. The feed has
   its own, written by one relay pass at a time.
@@ -77,7 +80,9 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
 - A new drain receives runs fed after it was created. A disabled drain keeps its cursor, and feed
   rows are written while the project has any drain.
 - A `500` is retried like other server errors for about an hour (20 attempts) before the batch is
-  halved, so an outage gives nothing up quickly. `502`, `503`, `504`, `408`, `429`, and transport
+  halved, so an outage gives nothing up quickly. An outage that answers only `500` still gives up
+  every run in turn; each give-up is an audit entry and
+  counts in `strait_log_drain_runs_given_up_total`. `502`, `503`, `504`, `408`, `429`, and transport
   errors are never given up on; the 7 day retention is their limit.
 - A run is read only when it belongs to the drain's project.
 - Errors and logs never carry a drain's credentials or the query of its URL. Redirects are not

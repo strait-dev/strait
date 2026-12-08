@@ -67,6 +67,9 @@ type DrainStore interface {
 	PinLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, upTo int64) (bool, error)
 	AdvanceLogDrain(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) (bool, error)
 	DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) (bool, error)
+	// RecordLogDrainDead tells the project, in its audit record, that the drain
+	// gave up on runs.
+	RecordLogDrainDead(ctx context.Context, system store.SystemScope, claim domain.LogDrainClaim, dead domain.LogDrainDead) error
 	SweepLogDrainFeed(ctx context.Context, system store.SystemScope, retention time.Duration, limit int) (domain.LogDrainSweep, error)
 }
 
@@ -362,18 +365,39 @@ func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch d
 		drainMetrics().batches.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "split")))
 		w.postpone(ctx, claim, retry)
 	case permanent || stuck:
-		// The endpoint refused the events in a way a repeat cannot fix. They are
-		// settled as dead, and the counter and this line are what an operator sees.
-		slog.Error("log drain worker: run marked dead, endpoint refused the events",
-			append(attrs, "run_id", batch.events[0].RunID,
-				"run_count", len(lo.UniqBy(batch.events, func(e domain.RunEvent) string { return e.RunID })))...)
+		// The endpoint refused the events in a way a repeat cannot fix, or kept
+		// answering a lone run with a server error. The runs are given up on:
+		// the project's audit record, the counters and this line say so, and the
+		// cursor passes them only once the record is written.
+		runIDs := lo.Uniq(lo.Map(batch.events, func(e domain.RunEvent, _ int) string { return e.RunID }))
+		dead := domain.LogDrainDead{RunIDs: runIDs, Reason: domain.LogDrainDeadRefused, StatusCode: status, Events: len(batch.events)}
+		if stuck {
+			dead.Reason = domain.LogDrainDeadServerError
+		}
+		slog.Error("log drain worker: run marked dead, endpoint will not take the events",
+			append(attrs, "run_id", runIDs[0], "run_count", len(runIDs), "reason", dead.Reason)...)
+		if err := w.recordDead(ctx, claim, dead); err != nil {
+			slog.Error("log drain worker: record runs given up on, trying again", "drain_id", claim.Drain.ID, "error", err)
+			w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures)})
+			return
+		}
 		w.count(ctx, "dead", len(batch.events))
+		drainMetrics().deadRuns.Add(context.WithoutCancel(ctx), int64(len(runIDs)),
+			metric.WithAttributes(attribute.String("reason", dead.Reason)))
 		w.advance(ctx, claim, batch.upTo, 0)
 	default:
 		slog.Error("log drain worker: drain events", append(attrs, "attempt", failures)...)
 		w.count(ctx, "error", len(batch.events))
 		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures)})
 	}
+}
+
+// recordDead writes the give-up to the project's audit record, even while the
+// worker stops.
+func (w *Worker) recordDead(ctx context.Context, claim domain.LogDrainClaim, dead domain.LogDrainDead) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	return w.store.RecordLogDrainDead(ctx, drainScope, claim, dead)
 }
 
 // retryDelay doubles from retryBase up to retryCap.

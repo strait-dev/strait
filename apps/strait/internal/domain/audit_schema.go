@@ -541,6 +541,11 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionLogDrainDeleted: {
 		Description: "Log drain deleted.",
 	},
+	AuditActionLogDrainRunsDropped: {
+		Required:    []string{"run_count", "reason"},
+		Forbidden:   []string{"endpoint_url", "auth_config", "auth_token"},
+		Description: "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused or server_error_outlasted_retries.",
+	},
 
 	// Notification channels.
 	AuditActionNotificationChannelCreated: {

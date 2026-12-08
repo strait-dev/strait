@@ -1998,6 +1998,38 @@
         "bearer"
       ]
     },
+    "log_drain.runs_dropped": {
+      "type": "object",
+      "description": "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused or server_error_outlasted_retries.",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "required"
+        },
+        "run_count": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["run_count", "reason"],
+      "x-forbidden-keys": [
+        "endpoint_url",
+        "auth_config",
+        "auth_token",
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "log_drain.updated": {
       "type": "object",
       "description": "Log drain updated.",
