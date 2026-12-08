@@ -141,6 +141,9 @@ func TestRunLockOrder(t *testing.T) {
 		{name: "a reaper batch", write: func(t *testing.T, low, high *domain.JobRun, lowClaim, highClaim int64) func() error {
 			return moveAll(ctx, heap, silentRequeue(t, ctx, high, highClaim), silentRequeue(t, ctx, low, lowClaim))
 		}},
+		{name: "a heartbeat batch", write: func(_ *testing.T, low, high *domain.JobRun, _, _ int64) func() error {
+			return func() error { return heap.BatchUpdateHeartbeat(ctx, []string{high.ID, low.ID}) }
+		}},
 		{name: "a bulk cancel", write: func(_ *testing.T, low, high *domain.JobRun, _, _ int64) func() error {
 			return func() error {
 				_, err := heap.BulkCancelRuns(ctx, []string{high.ID, low.ID}, time.Now(), "stop")
