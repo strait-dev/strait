@@ -25,11 +25,16 @@ import (
 // The server, signed in as the application role, reaches tenant rows only by
 // naming a project or by asking for the platform scope. Every tenant table holds
 // a row of a second project, so a statement with no scope meets one and trips.
-// With one pool for every path, all platform work has to ask. With a pool per
+// With one pool for every path, all platform work has to ask. The pool is one
+// short of the size that splits: every leader loop holds a connection for its
+// advisory lock, so a smaller one leaves nothing for statements. With a pool per
 // path, the dispatch and background pools carry the scope from the connection.
 func TestServerStatementsAllHaveAScope(t *testing.T) {
 	for _, pools := range []struct{ name, maxConns string }{
-		{name: "one pool for every path", maxConns: "12"},
+		// One short of the size that splits the pool. Each leader loop holds a
+		// connection for its advisory lock, so a smaller pool has none left for
+		// statements.
+		{name: "one pool for every path", maxConns: "15"},
 		{name: "a pool per path", maxConns: "20"},
 	} {
 		t.Run("DB-025 with "+pools.name, func(t *testing.T) { sweepServerStatements(t, pools.maxConns) })
