@@ -11,7 +11,7 @@ import (
 )
 
 // StepReopen is one step run to take back to pending, with the dependencies it has counted once
-// its dependencies that stay as they are are taken into account.
+// the dependencies that keep their state are taken into account.
 type StepReopen struct {
 	StepRunID     string
 	DepsCompleted int

@@ -342,7 +342,7 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 	return s.finishSteps(ctx, []finishedStep{s.jobStepEnd(wc, run, stepRun)})
 }
 
-// jobStepEnd is the end of the step stepRun that the job run run executed. It
+// jobStepEnd is the end of the step stepRun, executed by the job run run. It
 // applies the output transform of the step and moves stepRun to its final state
 // in memory.
 func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain.WorkflowStepRun) finishedStep {
