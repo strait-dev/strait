@@ -7,4 +7,3 @@
 
 internal/store/workers.go 1 P4 worker task claim
 internal/store/workflow_progression_events.go 3 P5 pipeline progression claim
-internal/store/audit_deadletter.go 1 G audit dead letter drain
