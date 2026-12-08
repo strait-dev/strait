@@ -20,6 +20,15 @@ const (
 	UsageMeterReportedCost UsageMeter = "reported_cost"
 )
 
+// The flat cost, in microusd, that a run records when it reaches a final state: one rate for
+// a run that calls an HTTP endpoint and one for a run a connected worker executes. The cost
+// of a run is written by the statement that moves it when no budget can apply to it, and by the
+// cost recorder when one can.
+const (
+	HTTPRunCostMicroUSD   int64 = 20
+	WorkerRunCostMicroUSD int64 = 20
+)
+
 var usageMeters = []UsageMeter{
 	UsageMeterRuns, UsageMeterTurns, UsageMeterActions, UsageMeterComputeCost, UsageMeterTokenCost, UsageMeterReportedCost,
 }

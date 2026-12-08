@@ -71,6 +71,7 @@ type Executor struct {
 	runAdmission                 RunAdmission
 	runCostRecorder              RunCostRecorder
 	costRecordWG                 conc.WaitGroup // tracks in-flight run cost records
+	costSettled                  sync.Map       // run id to struct{}: the move that finished the run wrote its cost
 	deadLetterCap                *deadletter.Cap
 	secretDecryptor              SecretDecryptor
 	stop                         chan struct{}

@@ -91,8 +91,8 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 			mode domain.ExecutionMode
 			want orcstore.RunCostOwed
 		}{
-			{mode: domain.ExecutionModeHTTP, want: orcstore.RunCostOwed{}},
-			{mode: domain.ExecutionModeWorker, want: orcstore.RunCostOwed{WorkerMode: true}},
+			{mode: domain.ExecutionModeHTTP, want: orcstore.RunCostOwed{AmountMicroUSD: domain.HTTPRunCostMicroUSD}},
+			{mode: domain.ExecutionModeWorker, want: orcstore.RunCostOwed{WorkerMode: true, AmountMicroUSD: domain.WorkerRunCostMicroUSD}},
 		} {
 			run, job, completions := batchedRun()
 			job.ExecutionMode = tc.mode
@@ -105,6 +105,29 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 			require.Len(t, moves, 1, tc.mode)
 			require.NotNil(t, moves[0].CostOwed, tc.mode)
 			assert.Equal(t, tc.want, *moves[0].CostOwed, tc.mode)
+		}
+	})
+
+	t.Run("USE-057 a move that wrote the cost leaves nothing for the recorder, and one that did not does", func(t *testing.T) {
+		t.Parallel()
+		for _, settled := range []bool{true, false} {
+			run, job, completions := batchedRun()
+			completions.settlesCost = settled
+			rec := &fakeRunCostRecorder{}
+			exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
+			exec.runCostRecorder = rec
+
+			require.NoError(t, complete(exec, context.Background(), run, job))
+			exec.recordTerminalRunCost(context.Background(), job, run)
+			exec.costRecordWG.Wait()
+
+			if settled {
+				assert.Empty(t, rec.snapshot(), "the cost is written")
+			} else {
+				assert.Len(t, rec.snapshot(), 1, "the debt is the recorder's")
+			}
+			_, left := exec.costSettled.Load(run.ID)
+			assert.False(t, left, "the note is consumed")
 		}
 	})
 
@@ -523,8 +546,11 @@ func newCompletionTestExecutor(t *testing.T, s *mockExecutorStore, completions *
 type fakeCompletionStore struct {
 	batchErr error
 	rowErr   error
-	holdBusy chan struct{} // holds the write of the run named busyRun
-	holding  atomic.Bool
+	// settlesCost makes the store answer a move that owes a cost as the statement does when it
+	// writes the cost with the move.
+	settlesCost bool
+	holdBusy    chan struct{} // holds the write of the run named busyRun
+	holding     atomic.Bool
 
 	mu    sync.Mutex
 	moves []orcstore.RunMove
@@ -541,6 +567,13 @@ func (f *fakeCompletionStore) MoveRuns(_ context.Context, moves []orcstore.RunMo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.moves = append(f.moves, moves...)
+	if f.settlesCost {
+		for i := range moves {
+			if moves[i].CostOwed != nil {
+				moves[i].CostOwed.Settled = true
+			}
+		}
+	}
 	results := make([]error, len(moves))
 	for i := range results {
 		results[i] = f.rowErr

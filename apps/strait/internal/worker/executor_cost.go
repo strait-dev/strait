@@ -19,14 +19,24 @@ type RunCostRecorder interface {
 // stops, and the debt the final move left is recorded by the sweep.
 const runCostTimeout = 30 * time.Second
 
-// costOwedBy returns the debt a run's final move writes with it: the run owes its cost from the
-// moment the move commits, so a process killed before it records the cost leaves the debt for
-// the sweep (usage.RunCostRecorder.SweepOwed). It is nil when no recorder is set.
+// costOwedBy returns the cost a run's final move writes with it. A run no budget applies to has
+// its cost written by the move itself; any other owes it from the moment the move commits, so a
+// process killed before it records the cost leaves the debt for the sweep
+// (usage.RunCostRecorder.SweepOwed). It is nil when no recorder is set.
 func (e *Executor) costOwedBy(job *domain.Job) *store.RunCostOwed {
 	if e.runCostRecorder == nil || job == nil {
 		return nil
 	}
-	return &store.RunCostOwed{WorkerMode: job.ExecutionMode == domain.ExecutionModeWorker}
+	if job.ExecutionMode == domain.ExecutionModeWorker {
+		return &store.RunCostOwed{WorkerMode: true, AmountMicroUSD: domain.WorkerRunCostMicroUSD}
+	}
+	return &store.RunCostOwed{AmountMicroUSD: domain.HTTPRunCostMicroUSD}
+}
+
+// noteCostSettled remembers that the move which finished the run wrote its cost, so the
+// recorder that follows the move has nothing to write.
+func (e *Executor) noteCostSettled(runID string) {
+	e.costSettled.Store(runID, struct{}{})
 }
 
 // recordTerminalRunCost records the cost of a run whose final move committed, off the
@@ -35,6 +45,9 @@ func (e *Executor) costOwedBy(job *domain.Job) *store.RunCostOwed {
 // records it clears the debt the move left.
 func (e *Executor) recordTerminalRunCost(ctx context.Context, job *domain.Job, run *domain.JobRun) {
 	if e.runCostRecorder == nil || job == nil || run == nil {
+		return
+	}
+	if _, settled := e.costSettled.LoadAndDelete(run.ID); settled {
 		return
 	}
 	// The write outlives the call that finished the run, so it keeps none of that call's

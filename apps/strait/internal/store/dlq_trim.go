@@ -99,7 +99,7 @@ func deadLetterEntrants(rows []runMoveRow) ([]string, DLQLimits) {
 
 // moveRunsAndTrim runs the batch statement and the trim of the runs it dead-letters as one
 // transaction. An error means neither happened.
-func (q *Queries) moveRunsAndTrim(ctx context.Context, args []any, letters []string, limits DLQLimits, moved []bool) (int, error) {
+func (q *Queries) moveRunsAndTrim(ctx context.Context, args []any, letters []string, limits DLQLimits, out *moveOutcomes) (int, error) {
 	batch := &pgx.Batch{}
 	batch.Queue(runBatchStatement, args...)
 	batch.Queue(dlqTrimLockSQL, letters)
@@ -109,7 +109,7 @@ func (q *Queries) moveRunsAndTrim(ctx context.Context, args []any, letters []str
 	var hidden int64
 	// The transaction commits when the batch closes, so its error is the commit's.
 	err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) (err error) {
-		count, hidden, err = readMoveAndTrim(results, moved)
+		count, hidden, err = readMoveAndTrim(results, out)
 		return err
 	})
 	if err != nil {
@@ -203,12 +203,12 @@ func (q *Queries) trimDeadLetters(ctx context.Context, letters []string, limits 
 	return nil
 }
 
-func readMoveAndTrim(results pgx.BatchResults, moved []bool) (count int, hidden int64, err error) {
+func readMoveAndTrim(results pgx.BatchResults, out *moveOutcomes) (count int, hidden int64, err error) {
 	cursor, err := results.Query()
 	if err != nil {
 		return 0, 0, fmt.Errorf("batch move: %w", err)
 	}
-	if count, err = readMovedRows(cursor, moved); err != nil {
+	if count, err = readMovedRows(cursor, out); err != nil {
 		return 0, 0, err
 	}
 	if _, err := results.Exec(); err != nil {
