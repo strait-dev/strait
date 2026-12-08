@@ -101,9 +101,9 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	require.NotEmpty(t, sub.ID)
 	require.Equal(t, now, sub.CreatedAt)
 	require.Equal(t, 1, insertCalls)
-	require.Len(t, execs, 2)
-	require.Contains(t, execs[0], "set_config('app.platform_scope', 'on', true)")
-	require.Contains(t, execs[1], "set_config('app.platform_scope', $2, true)")
+	// Outside a transaction the platform scope travels in the context, so no
+	// statement of its own sets it.
+	require.Empty(t, execs)
 
 	limitDB := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 		return pgconn.NewCommandTag("SELECT 1"), nil
@@ -187,46 +187,17 @@ func TestWebhookSubscriptionDuplicateAndLockErrorsUnit(t *testing.T) {
 	require.Contains(t, err.Error(), "lock webhook endpoint limit")
 }
 
-func TestWebhookSubscriptionOrgCountRestoreErrorJoinsOriginalUnit(t *testing.T) {
+func TestWebhookSubscriptionOrgCountErrorUnit(t *testing.T) {
 	t.Parallel()
 
 	countErr := errors.New("count failed")
-	restoreErr := errors.New("restore failed")
-	var queryRows int
-	db := &mockDBTX{}
-	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
-		queryRows++
-		switch {
-		case strings.Contains(sql, "current_setting"):
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*string), *dest[1].(*string) = "project-ctx", ""
-				return nil
-			}}
-		case strings.Contains(sql, "COUNT(*)"):
-			return &mockRow{scanFn: func(...any) error { return countErr }}
-		default:
-			require.Failf(t, "unexpected query", "%s", sql)
-			return &mockRow{}
-		}
-	}
-	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-		switch {
-		case strings.Contains(sql, "set_config('app.platform_scope', 'on', true)"):
-			require.Empty(t, args)
-			return pgconn.NewCommandTag("SELECT 1"), nil
-		case strings.Contains(sql, "set_config('app.platform_scope', $2, true)"):
-			require.Equal(t, []any{"project-ctx", ""}, args)
-			return pgconn.CommandTag{}, restoreErr
-		default:
-			require.Failf(t, "unexpected exec", "%s", sql)
-			return pgconn.CommandTag{}, nil
-		}
-	}
+	db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		return &mockRow{scanFn: func(...any) error { return countErr }}
+	}}
 
 	_, err := New(db).countWebhookSubscriptionsByOrgIgnoringProjectRLS(context.Background(), "org-1")
 	require.ErrorIs(t, err, countErr)
-	require.ErrorIs(t, err, restoreErr)
-	require.Equal(t, 2, queryRows)
+	require.Contains(t, err.Error(), "count webhook subscriptions by org")
 }
 
 func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
@@ -423,4 +394,32 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 			tt.run(t)
 		})
 	}
+}
+
+// A transaction that could not be put back under its project must say so next
+// to the error of the work it did in the platform scope.
+func TestInPlatformScopeJoinsTheRestoreErrorUnit(t *testing.T) {
+	t.Parallel()
+
+	workErr := errors.New("work failed")
+	restoreErr := errors.New("restore failed")
+	db := &mockDBTX{}
+	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+		require.Contains(t, sql, "current_setting")
+		return &mockRow{scanFn: func(dest ...any) error {
+			*dest[0].(*string), *dest[1].(*string) = "project-ctx", ""
+			return nil
+		}}
+	}
+	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "set_config('app.platform_scope', $2, true)") {
+			require.Equal(t, []any{"project-ctx", ""}, args)
+			return pgconn.CommandTag{}, restoreErr
+		}
+		return pgconn.NewCommandTag("SELECT 1"), nil
+	}
+
+	err := New(db).inPlatformScope(context.Background(), func() error { return workErr })
+	require.ErrorIs(t, err, workErr)
+	require.ErrorIs(t, err, restoreErr)
 }

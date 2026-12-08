@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -114,4 +115,32 @@ func TestMembershipChangesCommit(t *testing.T) {
 		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 		assert.Zero(t, assignments())
 	})
+}
+
+// The organization lists answer for every project of the organization, also to
+// a request that names one project: a read held to that project would list only
+// its rows and say nothing of the rest.
+func TestOrganizationListsSpanItsProjects(t *testing.T) {
+	ctx := context.Background()
+	api := newAppRoleAPI(t)
+
+	orgID := uuid.Must(uuid.NewV7()).String()
+	projects := []string{testutil.ID("org-lists-a"), testutil.ID("org-lists-b")}
+	jobs := make([]string, 0, len(projects))
+	for _, id := range projects {
+		require.NoError(t, api.admin.CreateProject(ctx, &domain.Project{ID: id, OrgID: orgID, Name: id}))
+		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &id})
+		testutil.MustCreateRun(t, ctx, api.admin, job, nil)
+		jobs = append(jobs, job.ID)
+	}
+
+	for _, list := range []string{"jobs", "runs"} {
+		t.Run("ACC-128 the organization's "+list+" span its projects", func(t *testing.T) {
+			rec := api.internal(http.MethodGet, "/v1/organizations/"+orgID+"/"+list, projects[0], "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			for _, id := range projects {
+				assert.Contains(t, rec.Body.String(), id)
+			}
+		})
+	}
 }

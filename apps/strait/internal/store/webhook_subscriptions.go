@@ -167,7 +167,7 @@ func (q *Queries) acquireWebhookEndpointLimitLock(ctx context.Context, orgID str
 }
 
 func (q *Queries) countWebhookSubscriptionsByOrgIgnoringProjectRLS(ctx context.Context, orgID string) (count int, err error) {
-	err = q.inPlatformScope(ctx, func() error {
+	err = q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
 		return q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM webhook_subscriptions ws

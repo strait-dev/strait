@@ -8,13 +8,16 @@ import (
 )
 
 // CountCronJobsByOrg counts scheduled jobs and workflows with a non-empty cron
-// expression across all projects belonging to the given org.
+// expression across all projects belonging to the given org. The count spans
+// them whatever project the caller is held to: a limit that saw only the
+// caller's project could be taken again by each of the others.
 func (q *Queries) CountCronJobsByOrg(ctx context.Context, orgID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountCronJobsByOrg")
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx, `
+	err := q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(ctx, `
 		WITH active_projects AS (
 			SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL
 		)
@@ -22,6 +25,7 @@ func (q *Queries) CountCronJobsByOrg(ctx context.Context, orgID string) (int, er
 			(SELECT COUNT(*) FROM jobs WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '') +
 			(SELECT COUNT(*) FROM workflows WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '')
 	`, orgID).Scan(&count)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("count cron schedules by org: %w", err)
 	}
@@ -34,11 +38,13 @@ func (q *Queries) CountEnvironmentsByOrg(ctx context.Context, orgID string) (int
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx, `
+	err := q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM environments
 		WHERE project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 	`, orgID).Scan(&count)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("count environments by org: %w", err)
 	}
@@ -183,11 +189,13 @@ func (q *Queries) CountLogDrainsByOrg(ctx context.Context, orgID string) (int, e
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx, `
+	err := q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM log_drains
 		WHERE project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 	`, orgID).Scan(&count)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("count log drains by org: %w", err)
 	}

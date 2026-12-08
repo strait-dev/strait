@@ -133,6 +133,12 @@ a transaction, because a change would not reach the next statement. `store.Conte
 widens one read of an organization, such as its API key list, after the caller's access has been
 checked.
 
+What adds up an organization asks for the `organization` platform reason through
+`acrossOrganization`, whatever project the request is held to: the counts behind the limits on
+environments, log drains, cron schedules and webhook subscriptions, and the organization lists of
+runs and jobs. A count held to the caller's project would let each project take the limit again.
+The statement filters to the organization's projects itself.
+
 `platformAccess` in `internal/store/scoped_access_test.go` lists every function that asks for the
 platform scope, and the test fails when one is added or removed. `internal/crash/scope_test.go`
 runs the server as the application role, with one pool and with the policies armed to raise on a

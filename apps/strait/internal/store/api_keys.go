@@ -468,22 +468,26 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cu
 	query += fmt.Sprintf(" ORDER BY r.created_at DESC LIMIT $%d", param)
 	args = append(args, limit)
 
-	rows, err := q.db.Query(ctx, query, args...)
+	runs := make([]domain.JobRun, 0, 8)
+	err = q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
+		rows, err := q.db.Query(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			run, scanErr := dbscan.ScanRun(rows)
+			if scanErr != nil {
+				return fmt.Errorf("list runs by org scan: %w", scanErr)
+			}
+			runs = append(runs, *run)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list runs by org: %w", err)
 	}
-	defer rows.Close()
-
-	runs := make([]domain.JobRun, 0, 8)
-	for rows.Next() {
-		run, scanErr := dbscan.ScanRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list runs by org scan: %w", scanErr)
-		}
-		runs = append(runs, *run)
-	}
-
-	return runs, rows.Err()
+	return runs, nil
 }
 
 func (q *Queries) ListJobsByOrg(ctx context.Context, org OrgScope, limit int, cursor *time.Time) ([]domain.Job, error) {
@@ -517,22 +521,26 @@ func (q *Queries) ListJobsByOrg(ctx context.Context, org OrgScope, limit int, cu
 	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
 	args = append(args, limit)
 
-	rows, err := q.db.Query(ctx, query, args...)
+	jobs := make([]domain.Job, 0, 8)
+	err = q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
+		rows, err := q.db.Query(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			job, scanErr := scanJob(rows)
+			if scanErr != nil {
+				return fmt.Errorf("list jobs by org scan: %w", scanErr)
+			}
+			jobs = append(jobs, *job)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list jobs by org: %w", err)
 	}
-	defer rows.Close()
-
-	jobs := make([]domain.Job, 0, 8)
-	for rows.Next() {
-		job, scanErr := scanJob(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list jobs by org scan: %w", scanErr)
-		}
-		jobs = append(jobs, *job)
-	}
-
-	return jobs, rows.Err()
+	return jobs, nil
 }
 
 func (q *Queries) MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error {
