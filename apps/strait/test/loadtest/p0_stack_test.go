@@ -390,9 +390,15 @@ type attackResult struct {
 // each request is the start of the trigger to start latency.
 func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attackResult {
 	t.Helper()
+	return s.attackPath(t, "/v1/jobs/"+jobID+"/trigger", load)
+}
+
+// attackPath is attackTriggers for any trigger route that answers with the new run's id.
+func (s *p0Stack) attackPath(t *testing.T, path string, load p0Load) attackResult {
+	t.Helper()
 	targeter := vegeta.NewStaticTargeter(vegeta.Target{
 		Method: http.MethodPost,
-		URL:    s.URL + "/v1/jobs/" + jobID + "/trigger",
+		URL:    s.URL + path,
 		Body:   []byte(p0TriggerBody),
 		Header: http.Header{
 			"Content-Type":      []string{"application/json"},
