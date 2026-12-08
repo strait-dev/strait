@@ -270,7 +270,9 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 const costSweepBatch = 500
 
 // DeleteStaleCostReservations removes reservations that no longer count, and reports how
-// many. Rows another transaction is working on are left for the next sweep.
+// many. A batch that meets a row another transaction is working on stops there and is left for
+// the next sweep: the sweep never waits, because a wait could invert the lock order of the
+// paths that settle and reserve.
 func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system SystemScope, grace time.Duration) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteStaleCostReservations")
 	defer span.End()
@@ -289,13 +291,17 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 			WITH stale AS (
 				SELECT r.run_id FROM cost_reservations r
 				WHERE NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
-				FOR UPDATE OF r SKIP LOCKED
+				FOR UPDATE OF r NOWAIT
 				LIMIT $2
 			)
 			DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
 				grace.Seconds(), costSweepBatch)
 			return err
 		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			return deleted, nil
+		}
 		if err != nil {
 			return deleted, fmt.Errorf("delete stale cost reservations: %w", err)
 		}
