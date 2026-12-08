@@ -29,6 +29,19 @@ const (
 	// costCounterCovers is true when counter c holds the window of a. A node whose clock is a
 	// little behind meets the next window's counter and uses it.
 	costCounterCovers = `c.timezone = a.timezone AND c.window_from >= a.window_from AND c.window_from <= a.window_to`
+
+	// costCounterShards adds, as sh, what has been counted into the shards of counter c since
+	// the counter row was seeded. The row itself does not change between seedings, so a cost
+	// that is counted does not lock it.
+	costCounterShards = `LEFT JOIN LATERAL (
+		SELECT COALESCE(SUM(s.spent_microusd), 0) AS spent, COALESCE(SUM(s.reserved_microusd), 0) AS reserved
+		FROM cost_budget_counter_shards s WHERE s.budget_id = c.budget_id) sh ON true`
+
+	// costCounterSpent and costCounterReserved are what counter c, joined with costCounterShards,
+	// has counted. A shard holds a change that may be negative, so the sum is clamped as the
+	// counter always was. They are null when there is no counter.
+	costCounterSpent    = `LEAST(GREATEST(c.spent_microusd + sh.spent, 0), 9223372036854775807)::bigint`
+	costCounterReserved = `LEAST(GREATEST(c.reserved_microusd + sh.reserved, 0), 9223372036854775807)::bigint`
 )
 
 type batchSender interface {
@@ -93,10 +106,16 @@ func costWindows(budgets []domain.CostBudgetWindow) costWindowColumns {
 }
 
 // ReserveCostBudgets writes the claim's reservation if no budget of the admission is breached,
-// in one round trip: it locks the counter rows, organization first, and decides and writes in
-// one statement. A budget is breached once it has used its limit, or when the estimate no
-// longer fits in what is left. Budgets the run was approved to pass are not checked unless they
-// block. On a pool the call is its own transaction.
+// in one round trip: it takes the admission lock of each budget, organization first, and decides
+// and writes in one statement. A budget is breached once it has used its limit, or when the
+// estimate no longer fits in what is left. Budgets the run was approved to pass are not checked
+// unless they block. On a pool the call is its own transaction.
+//
+// The admission lock is held until the transaction ends, so claims on one budget decide one at a
+// time and each sees the reservations of the claims before it. Counting a cost does not take it:
+// a cost that is being recorded changes what the budget has used only by moving a run's
+// reservation into what it spent, so a claim that decides without it counts the reservation
+// that is about to be settled and is never more generous than the settled state would be.
 func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, admission domain.CostAdmission) (domain.CostAdmissionCheck, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveCostBudgets")
 	defer span.End()
@@ -112,10 +131,12 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 	batch.Queue(lockRunCost, projectID, res.RunID)
 	batch.Queue(lockRunReservation, projectID, res.RunID)
 	batch.Queue(`
-		SELECT c.budget_id FROM cost_budget_counters c JOIN cost_budgets b ON b.id = c.budget_id
-		WHERE b.id = ANY($2::uuid[]) AND `+costBudgetOwned+`
-		ORDER BY (b.scope_kind <> 'organization'), b.id
-		FOR UPDATE OF c`, projectID, columns.ids)
+		SELECT pg_advisory_xact_lock(hashtextextended('cost_admit:' || o.id::text, 0))
+		FROM (
+			SELECT b.id FROM cost_budgets b
+			WHERE b.id = ANY($2::uuid[]) AND `+costBudgetOwned+`
+			ORDER BY (b.scope_kind <> 'organization'), b.id
+		) o`, projectID, columns.ids)
 	batch.Queue(`
 		WITH own AS (
 			SELECT COALESCE(SUM(amount_microusd), 0) AS amount FROM cost_reservations
@@ -129,14 +150,15 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 			       CASE WHEN a.per_run THEN (
 			           SELECT COALESCE(SUM(e.compute_cost_microusd), 0) FROM billing_cost_events e
 			           WHERE e.project_id = $1::uuid AND e.run_id = $2::uuid
-			       ) ELSE COALESCE(c.spent_microusd, 0) END AS spent,
+			       ) ELSE COALESCE(`+costCounterSpent+`, 0) END AS spent,
 			       CASE WHEN a.per_run THEN 0
-			            ELSE GREATEST(COALESCE(c.reserved_microusd, 0) - own.amount, 0) END AS reserved
+			            ELSE GREATEST(COALESCE(`+costCounterReserved+`, 0) - own.amount, 0) END AS reserved
 			FROM unnest($3::uuid[], $4::bigint[], $5::text[], $6::boolean[], $7::timestamptz[], $8::timestamptz[], $9::text[])
 			     AS a(budget_id, limit_microusd, on_breach, per_run, window_from, window_to, timezone)
 			JOIN cost_budgets b ON b.id = a.budget_id AND `+costBudgetOwned+`
 			CROSS JOIN own
 			LEFT JOIN cost_budget_counters c ON c.budget_id = a.budget_id
+			`+costCounterShards+`
 			WHERE a.on_breach = 'block' OR a.budget_id NOT IN (SELECT budget_id FROM approved)
 		), written AS (
 			INSERT INTO cost_reservations AS r (run_id, project_id, job_id, claim_generation, amount_microusd)
@@ -238,32 +260,58 @@ func (q *Queries) ReadCostBudgetCounters(ctx context.Context, scope ProjectScope
 		return nil, fmt.Errorf("read cost budget counters: %w", err)
 	}
 	columns := costWindows(budgets)
-	rows, err := q.db.Query(ctx, `
-		SELECT c.budget_id::text, c.spent_microusd, c.reserved_microusd
-		FROM unnest($2::uuid[], $3::timestamptz[], $4::timestamptz[], $5::text[])
-		     AS a(budget_id, window_from, window_to, timezone)
-		JOIN cost_budgets b ON b.id = a.budget_id AND `+costBudgetOwned+`
-		JOIN cost_budget_counters c ON c.budget_id = a.budget_id AND `+costCounterCovers,
+	rows, err := q.db.Query(ctx, readCostCountersSQL,
 		projectID, columns.ids, columns.froms, columns.tos, columns.timezones)
 	if err != nil {
 		return nil, fmt.Errorf("read cost budget counters: %w", err)
 	}
 	defer rows.Close()
-	counters := make(map[string]domain.CostUse, len(budgets))
+	counters, err := scanCostCounters(rows, len(budgets))
+	if err != nil {
+		return nil, fmt.Errorf("read cost budget counters: %w", err)
+	}
+	return counters, nil
+}
+
+// readCostCountersSQL reads the counters that cover the windows in $3 to $5 of the budgets in $2,
+// what each has counted into its shards included.
+const readCostCountersSQL = `
+	SELECT c.budget_id::text, ` + costCounterSpent + `, ` + costCounterReserved + `
+	FROM unnest($2::uuid[], $3::timestamptz[], $4::timestamptz[], $5::text[])
+	     AS a(budget_id, window_from, window_to, timezone)
+	JOIN cost_budgets b ON b.id = a.budget_id AND ` + costBudgetOwned + `
+	JOIN cost_budget_counters c ON c.budget_id = a.budget_id AND ` + costCounterCovers + `
+	` + costCounterShards
+
+// queueCostCounters adds the read of the counters of the windows to a batch.
+func queueCostCounters(batch *pgx.Batch, projectID string, budgets []domain.CostBudgetWindow) {
+	columns := costWindows(budgets)
+	batch.Queue(readCostCountersSQL, projectID, columns.ids, columns.froms, columns.tos, columns.timezones)
+}
+
+// collectCostCounters reads the result of a statement queued by queueCostCounters.
+func collectCostCounters(results pgx.BatchResults, budgets int) (map[string]domain.CostUse, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCostCounters(rows, budgets)
+}
+
+func scanCostCounters(rows pgx.Rows, budgets int) (map[string]domain.CostUse, error) {
+	counters := make(map[string]domain.CostUse, budgets)
 	for rows.Next() {
 		var (
 			id  string
 			use domain.CostUse
 		)
 		if err := rows.Scan(&id, &use.SpentMicroUSD, &use.ReservedMicroUSD); err != nil {
-			return nil, fmt.Errorf("read cost budget counters: %w", err)
+			return nil, err
 		}
 		counters[id] = use
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read cost budget counters: %w", err)
-	}
-	return counters, nil
+	return counters, rows.Err()
 }
 
 // ExpireCostReservations deletes the reservations of the project, or of its organization,

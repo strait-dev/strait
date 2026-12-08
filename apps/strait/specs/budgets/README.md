@@ -34,9 +34,9 @@ organization, or the project when it has none) and the run's lock before it touc
 | Action | Code |
 |---|---|
 | `Claim` | the queue claim (`internal/queue/pgque_claim.go`). |
-| `AdmitDecide` | `usage.Budgets.Admit` (`internal/usage/budget_admission.go`): `store.Queries.ReserveCostBudgets` locks the counter rows, organization first, and adds the reservation only if every budget has room, in one transaction. On a refusal, one transaction expires the rows that no longer count (`store.Queries.ExpireCostReservations`), asks again, and holds the run (`paused`, `store.Queries.OpenCostHold`) or reports the block. |
+| `AdmitDecide` | `usage.Budgets.Admit` (`internal/usage/budget_admission.go`): `store.Queries.ReserveCostBudgets` takes each budget's admission lock, organization first, and adds the reservation only if every budget has room (the counter row plus its shards), in one transaction. On a refusal, one transaction expires the rows that no longer count (`store.Queries.ExpireCostReservations`), asks again, and holds the run (`paused`, `store.Queries.OpenCostHold`) or reports the block. |
 | `AdmitFail` | a database error in `usage.Budgets.Admit`: `worker.Executor.deferRun` queues the run again with a delay, and a failed requeue leaves it claimed for the reaper. |
-| `Settle` | `store.Queries.SettleCost`: the ledger row (one per run), the meter, `spent` on the counter rows and the reservation delete in one transaction. The triggers `billing_cost_events_count_insert` and `cost_reservations_count_delete` move the amounts on the counters. |
+| `Settle` | `store.Queries.SettleCost`: the ledger row (one per run), the meter, `spent` on the counter and the reservation delete in one transaction. The triggers `billing_cost_events_count_insert` and `cost_reservations_count_delete` add the amounts to the budget's shard row for the connection; the counter is the counter row plus its shards (migration `000059`). |
 | `Finish`, `Cancel` | the run's final move (`internal/worker`, `internal/api`). |
 | `Die`, `Lose`, `StraySettle` | the process dying between the reservation and the cost write, the reaper requeueing a run whose holder died or went silent, and the silent holder recording the cost later. |
 | `Lapse` | `usage.BudgetCostGrace` passing after a run ended. |
@@ -70,9 +70,15 @@ reseed.
 
 - A finished run's reservation counts for a grace period (`usage.BudgetCostGrace`). The model
   assumes a cost write that is coming lands inside it.
-- The model has one budget. With an organization and a project budget, one statement locks both
-  counter rows, organization first, before any write, and one statement writes both or neither. The
-  lock order is not modeled.
+- The model has one budget. With an organization and a project budget, one statement takes both
+  admission locks, organization first, before any write, and one statement writes both or neither.
+  The lock order is not modeled.
+- The counter is one number here. In the code it is the counter row plus the sum of the budget's
+  shard rows (migration `000059`), which a statement reads as one snapshot, so a claim that holds
+  the admission lock sees every reservation and cost committed before it. A cost that used up a
+  budget reads its counters before the costs that commit beside it, so announcing the breach can
+  wait for the next cost; the model announces nothing. `internal/usage/budget_counters_integration_test.go`
+  holds the claims and the settles of one budget against its limit with the real rows.
 - The model has one window. A new window starts from its own ledger rows; reservations still
   count against it until they settle or expire.
 - The model has no time: a run queued again after a failed check may be claimed at once. The

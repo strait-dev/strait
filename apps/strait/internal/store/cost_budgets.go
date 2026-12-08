@@ -126,6 +126,12 @@ func (q *Queries) DeleteCostBudget(ctx context.Context, scope ProjectScope, id s
 		return fmt.Errorf("delete cost budget: %w", err)
 	}
 	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		// A budget goes with its counter and the shards of it that costs are counting into, so
+		// it goes when no cost is being counted: costs hold the owner's seed lock shared.
+		if _, err := q.db.Exec(ctx,
+			`SELECT pg_advisory_xact_lock(cost_budget_seed_key(cost_budget_owner($1::uuid)))`, projectID); err != nil {
+			return err
+		}
 		tag, err := q.db.Exec(ctx, `DELETE FROM cost_budgets WHERE project_id = $1 AND id = $2`, projectID, id)
 		if err != nil {
 			return err
@@ -191,7 +197,12 @@ func (q *Queries) DeleteOrgCostBudget(ctx context.Context, scope OrgScope, id st
 	if _, err := bindOrgScope(scope); err != nil {
 		return fmt.Errorf("delete organization cost budget: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `DELETE FROM cost_budgets WHERE org_id = org_id_of($1) AND id = $2`, scope.OrgID(), id)
+	// The owner's seed lock is taken in the statement, so that the budget goes with its counter
+	// and shards when no cost is being counted into them: costs hold it shared.
+	tag, err := q.db.Exec(ctx, `
+		WITH locked AS MATERIALIZED (SELECT pg_advisory_xact_lock(cost_budget_seed_key(org_id_of($1))))
+		DELETE FROM cost_budgets WHERE org_id = org_id_of($1) AND id = $2 AND EXISTS (SELECT 1 FROM locked)`,
+		scope.OrgID(), id)
 	if err != nil {
 		return fmt.Errorf("delete organization cost budget: %w", err)
 	}
@@ -236,6 +247,50 @@ func (q *Queries) GetOrgCostTimezone(ctx context.Context, scope OrgScope) (strin
 		return "", fmt.Errorf("get organization timezone: %w", err)
 	}
 	return timezone, nil
+}
+
+// CostBudgetsForRun returns the job of one of the project's runs, "" when there is no such run,
+// and every budget that applies to a run of that job, as CostBudgetsForJob does. It reads the
+// run's job inside the statement that selects the budgets, so one round trip answers both.
+func (q *Queries) CostBudgetsForRun(ctx context.Context, scope ProjectScope, runID string) (string, domain.CostBudgetSet, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CostBudgetsForRun")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return "", domain.CostBudgetSet{}, fmt.Errorf("cost budgets for run: %w", err)
+	}
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT `+costBudgetColumns+` FROM cost_budgets b WHERE
+		(b.project_id = $1 AND (b.scope_kind = 'project' OR (b.scope_kind = 'job' AND b.scope_id = (
+			SELECT u.definition_id FROM runs u WHERE u.project_id = $1 AND u.id = NULLIF($2, '')::uuid))))
+		OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1)
+		ORDER BY b.id`, projectID, runID)
+	batch.Queue(`
+		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, ''),
+		       COALESCE((SELECT u.definition_id::text FROM runs u WHERE u.project_id = $1 AND u.id = NULLIF($2, '')::uuid), '')
+		FROM (SELECT $1::uuid AS id) me
+		LEFT JOIN projects p ON p.id = me.id
+		LEFT JOIN project_settings s ON s.project_id = me.id
+		LEFT JOIN organizations o ON o.id = p.org_id`, projectID, runID)
+	var (
+		set   domain.CostBudgetSet
+		jobID string
+	)
+	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+		rows, err := results.Query()
+		if err != nil {
+			return err
+		}
+		if set.Budgets, err = collectCostBudgets(rows); err != nil {
+			return err
+		}
+		return results.QueryRow().Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone, &jobID)
+	})
+	if err != nil {
+		return "", domain.CostBudgetSet{}, fmt.Errorf("cost budgets for run: %w", err)
+	}
+	return jobID, set, nil
 }
 
 // CostBudgetsForJob returns every budget that applies to a run of the job: the project's,
