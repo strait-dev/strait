@@ -12,8 +12,6 @@ pub/sub. `api`, `api/grpc`, `cache`, `events` and `worker` publish and subscribe
   messages.
 - `RedisPublisher`: the production adapter. `Subscribe` returns once Redis has confirmed the
   subscription, and fails when it cannot be established.
-- `ResilientPublisher`: wraps a publisher and returns a closed subscription when the wrapped one
-  fails. Production does not use it.
 
 A closed `Ch` is not a message. A subscriber whose state depends on seeing every message must act on
 both gap signals.
