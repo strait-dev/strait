@@ -243,25 +243,7 @@ func (s *Server) receiveWorkflowStepEventTrigger(
 	if err != nil {
 		return err
 	}
-	err = s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UpdateEventTriggerStatusFromScoped(
-			ctx,
-			scope,
-			trigger.ID,
-			domain.EventTriggerStatusWaiting,
-			domain.EventTriggerStatusReceived,
-			payload,
-			&now,
-			"",
-		); err != nil {
-			return fmt.Errorf("update event trigger status: %w", err)
-		}
-		return txStore.UpdateStepRunStatus(ctx, trigger.WorkflowStepRunID, domain.StepCompleted, map[string]any{
-			"output":      payload,
-			"finished_at": now,
-		})
-	})
-	if err != nil {
+	if err := s.store.ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.WorkflowStepRunID); err != nil {
 		return receiveEventAPIError(err, "failed to receive event")
 	}
 
@@ -313,10 +295,25 @@ func markEventTriggerReceived(trigger *domain.EventTrigger, payload json.RawMess
 }
 
 func receiveEventAPIError(err error, fallback string) error {
-	if errors.Is(err, store.ErrEventTriggerConflict) {
+	var notWaiting *store.RunNotWaitingError
+	switch {
+	case errors.Is(err, store.ErrEventTriggerConflict):
 		return huma.Error409Conflict("event trigger is not in waiting state")
+	case errors.As(err, &notWaiting):
+		return invalidRunState(notWaiting.State, runOperationSendEvent)
+	case errors.Is(err, store.ErrRunConflict):
+		return huma.Error409Conflict("run is not waiting for this event")
+	case errors.Is(err, store.ErrStepNotWaiting):
+		return huma.Error409Conflict(store.ErrStepNotWaiting.Error())
+	default:
+		return huma.Error500InternalServerError(fallback)
 	}
-	return huma.Error500InternalServerError(fallback)
+}
+
+// eventNoLongerExpected reports that a wait, or what it holds, moved on before the event reached it.
+func eventNoLongerExpected(err error) bool {
+	return errors.Is(err, store.ErrEventTriggerConflict) || errors.Is(err, store.ErrRunConflict) ||
+		errors.Is(err, store.ErrStepNotWaiting)
 }
 
 // resumeEventSource tells a workflow that one of its steps received its event. A job run's wait is
@@ -681,10 +678,10 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
 }
 
-// receiveEventTriggers delivers payload to each wait and returns those it received, in order. A
-// job run's wait is received in the transaction that queues its run, as a single send does, so a
-// run that cannot resume keeps its wait. The other waits are marked together and their sources
-// resumed after.
+// receiveEventTriggers delivers payload to each wait and returns those it received, in order. The
+// wait of a job run or a workflow step is received in the transaction that moves what it holds, as a
+// single send does, so one that cannot move keeps its wait. Waits that hold nothing are marked
+// together.
 func (s *Server) receiveEventTriggers(
 	ctx context.Context,
 	scope store.TenantScope,
@@ -697,21 +694,28 @@ func (s *Server) receiveEventTriggers(
 	var others []string
 	for i := range triggers {
 		trigger := &triggers[i]
-		if trigger.SourceType != domain.EventSourceJobRun || trigger.JobRunID == "" {
+		var err error
+		switch {
+		case trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != "":
+			err = s.store.ReceiveEventAndRequeueRun(ctx, scope, trigger.ID, payload, now, trigger.JobRunID)
+		case trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != "":
+			err = s.store.ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.WorkflowStepRunID)
+		default:
 			others = append(others, trigger.ID)
 			continue
 		}
-		err := s.store.ReceiveEventAndRequeueRun(ctx, scope, trigger.ID, payload, now, trigger.JobRunID)
 		if err != nil {
-			// A conflict means the wait closed or the run moved since the list.
-			if !errors.Is(err, store.ErrEventTriggerConflict) {
-				slog.Error("failed to receive event by prefix", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)
+			if !eventNoLongerExpected(err) {
+				slog.Error("failed to receive event by prefix", "trigger_id", trigger.ID, "source_type", trigger.SourceType, "error", err)
 			}
 			continue
 		}
 		received[trigger.ID] = true
 		if err := s.store.SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
 			slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, "error", err)
+		}
+		if trigger.SourceType != domain.EventSourceJobRun {
+			continue
 		}
 		if err := s.enqueueExistingReadyRun(ctx, trigger.JobRunID); err != nil {
 			slog.Error("failed to enqueue resumed run", "trigger_id", trigger.ID, "job_run_id", trigger.JobRunID, "error", err)

@@ -853,13 +853,78 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, scope TenantSco
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
-		if _, _, err := txQ.lockRun(ctx, jobRunID); err != nil {
+		state, found, err := txQ.lockRun(ctx, jobRunID)
+		if err != nil {
 			return err
 		}
 		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)
 		}
+		if found && state != domain.RunStateWaiting {
+			return &RunNotWaitingError{State: state}
+		}
 		return txQ.requeueWaitingRun(ctx, jobRunID, payload, within)
+	})
+}
+
+// RunNotWaitingError reports an event sent to a run that has left its wait. It unwraps to
+// ErrRunConflict.
+type RunNotWaitingError struct {
+	State domain.RunStateName
+}
+
+func (e *RunNotWaitingError) Error() string {
+	return fmt.Sprintf("run is %s, not waiting", e.State)
+}
+
+func (e *RunNotWaitingError) Unwrap() error { return ErrRunConflict }
+
+// ReceiveEventAndCompleteStep marks the event wait of a workflow step received and completes the
+// step with the payload, in one transaction under the workflow run's row lock, which the paths that
+// advance a workflow take before they write its steps and waits. It writes nothing and returns
+// ErrEventTriggerConflict when the wait has closed, or ErrStepNotWaiting when the step or its
+// workflow run has finished.
+func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); !ok {
+		return fmt.Errorf("receive event and complete step requires transaction support: %w", ErrTransactionUnsupported)
+	}
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("receive event: %w", err)
+	}
+	return q.withTx(ctx, func(txQ *Queries) error {
+		var workflow domain.WorkflowRunStatus
+		err := txQ.db.QueryRow(ctx, `
+			SELECT w.status FROM workflow_runs w
+			WHERE w.id = (SELECT workflow_run_id FROM workflow_step_runs WHERE id = $1)
+			  AND w.project_id = $2
+			FOR NO KEY UPDATE`, stepRunID, projectID).Scan(&workflow)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStepNotWaiting
+		}
+		if err != nil {
+			return fmt.Errorf("lock workflow run: %w", err)
+		}
+		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
+			return fmt.Errorf("update trigger status: %w", err)
+		}
+		if workflow.IsTerminal() {
+			return ErrStepNotWaiting
+		}
+		completed, err := txQ.db.Exec(ctx, `
+			UPDATE workflow_step_runs SET status = 'completed', output = $2, finished_at = $3
+			WHERE id = $1 AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`,
+			stepRunID, dbscan.NilIfEmptyRawMessage(payload), receivedAt)
+		if err != nil {
+			return fmt.Errorf("complete waiting step: %w", err)
+		}
+		if completed.RowsAffected() == 0 {
+			return ErrStepNotWaiting
+		}
+		return nil
 	})
 }
 

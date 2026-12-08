@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,7 +126,6 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 func TestHandleSendEvent_Success(t *testing.T) {
 	t.Parallel()
 
-	var updatedStatus string
 	var updatedPayload json.RawMessage
 	getTrigger := func(_ context.Context, key string) (*domain.EventTrigger, error) {
 		if key == "aml-check:app-123" {
@@ -147,17 +147,9 @@ func TestHandleSendEvent_Success(t *testing.T) {
 		GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, key, _ string) (*domain.EventTrigger, error) {
 			return getTrigger(ctx, key)
 		},
-		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, payload json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			updatedStatus = status
+		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, _ string, payload json.RawMessage, _ time.Time, stepRunID string) error {
+			assert.Equal(t, "sr-1", stepRunID)
 			updatedPayload = payload
-			return nil
-		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -175,9 +167,7 @@ func TestHandleSendEvent_Success(t *testing.T) {
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK,
 		rr.Code)
-	require.Equal(t, domain.EventTriggerStatusReceived,
-
-		updatedStatus)
+	assert.Contains(t, rr.Body.String(), `"status":"received"`)
 
 	var result map[string]any
 	require.NoError(t, json.Unmarshal(updatedPayload,
@@ -440,7 +430,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 	t.Parallel()
 
 	var callbackCalled bool
-	var stepRunStatusUpdatedDirectly bool
+	var completedStep string
 
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
@@ -454,16 +444,9 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 				Status:            domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			return nil
-		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
-			stepRunStatusUpdatedDirectly = true
+		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, triggerID string, _ json.RawMessage, _ time.Time, stepRunID string) error {
+			assert.Equal(t, "evt-1", triggerID)
+			completedStep = stepRunID
 			return nil
 		},
 	}
@@ -489,12 +472,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 	require.True(
 		t, callbackCalled,
 	)
-	require.True(
-		t, stepRunStatusUpdatedDirectly,
-	)
-
-	// With runInTx, both trigger and step status are updated atomically
-	// by the handler (even in pass-through mode without a real TxPool).
+	require.Equal(t, "sr-1", completedStep)
 }
 
 func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
