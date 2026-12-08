@@ -196,3 +196,52 @@ func TestClaimedTableWritersLockInIDOrder(t *testing.T) {
 	sort.Strings(stale)
 	assert.Empty(t, stale, "listed writers that no longer write their table: remove them or fix their name")
 }
+
+// claimedPurgeTables are the tables of writesClaimedTable that the project purge
+// deletes from, and the key each is locked by.
+var claimedPurgeTables = map[string][]string{
+	"webhook_deliveries":      {"id"},
+	"notification_deliveries": {"id"},
+	"log_drain_cursors":       {"project_id", "drain_id"},
+	"worker_tasks":            {"id"},
+}
+
+// The purge builds its statements from a table name, which the scan of string
+// literals above cannot see. A step that purges a claimed table must say so with
+// purgeOrdered, whose statement locks in key order.
+func TestProjectPurgeLocksClaimedTablesInKeyOrder(t *testing.T) {
+	t.Parallel()
+
+	file, err := parser.ParseFile(token.NewFileSet(), "project_purge.go", nil, 0)
+	require.NoError(t, err)
+
+	steps := map[string]string{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		fn, ok := call.Fun.(*ast.Ident)
+		if !ok || !strings.HasPrefix(fn.Name, "purge") {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		table, err := strconv.Unquote(lit.Value)
+		require.NoError(t, err)
+		steps[table] = fn.Name
+		return true
+	})
+
+	for table, key := range claimedPurgeTables {
+		assert.Equal(t, "purgeOrdered", steps[table],
+			"the purge deletes %s, which claims lease rows of, and must lock them in key order", table)
+		query := purgeOrderedQuery(table, key...)
+		assert.True(t, locksInIDOrder(query), "the purge statement for %s does not lock in key order:\n%s", table, query)
+		for _, k := range key {
+			assert.Contains(t, query, "t."+k+" = p."+k, "%s is part of the key the purge locks %s by", k, table)
+		}
+	}
+}
