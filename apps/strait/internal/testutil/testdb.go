@@ -692,38 +692,106 @@ func (tdb *TestDB) waitForQuietSessions(ctx context.Context) error {
 	}
 }
 
+// cleanedTables are the tables CleanTables empties, in the order TRUNCATE takes them. The first
+// three are in the order the audit writer locks them. A write still in flight from the previous
+// test, such as an asynchronous audit event, then finishes before the truncate holds anything it
+// needs. A table that migrations seed, such as the relay fence and the migration versions, is not
+// listed: CleanTables must leave it as migrations made it.
+var cleanedTables = []string{
+	"record_heads",
+	"audit_signing_keys",
+	"record_entries",
+	"resource_policies",
+	"project_member_roles",
+	"project_roles",
+	"known_actors",
+	"workflow_run_labels",
+	"workflow_step_approvals",
+	"workflow_progression_events",
+	"workflow_step_runs",
+	"workflow_runs",
+	"workflow_version_steps",
+	"workflow_versions",
+	"workflow_steps",
+	"workflows",
+	"webhook_deliveries",
+	"webhook_subscriptions",
+	"notification_deliveries",
+	"notification_channels",
+	"job_run_stats",
+	"api_keys",
+	"cli_device_codes",
+	"job_versions",
+	"run_events",
+	"event_triggers",
+	"record_checkpoints",
+	"record_legal_holds",
+	"audit_events_deadletter",
+	"tag_policies",
+	"event_subscriptions",
+	"event_sources",
+	"events",
+	"trigger_keys",
+	"log_drains",
+	"batch_operations",
+	"worker_tasks",
+	"workers",
+	"runs",
+	"run_attempts",
+	"run_slots",
+	"run_parked",
+	"run_chains",
+	"secrets",
+	"connections",
+	"job_dependencies",
+	"jobs",
+	"job_groups",
+	"environments",
+	"endpoint_circuit_state",
+	"project_settings",
+	"project_tombstones",
+	"organizations",
+	"org_members",
+	"org_former_members",
+	"run_checkpoints",
+	"run_outputs",
+	"projects",
+	"usage_daily",
+	"usage_leases",
+	"billing_cost_events",
+	"cost_budgets",
+	"cost_stats_hourly",
+	"outbox_claims",
+	"outbox_batches",
+	"enqueue_outbox",
+	"enqueue_outbox_history",
+	"project_rate_limits",
+	"strait_pgque_routes",
+	"query_plan_baselines",
+	"event_outbox",
+	"event_export_dead",
+	"log_drain_feed",
+	"schedules",
+	"anomaly_settings",
+	"cache_namespace_versions",
+	"deployment_versions",
+	"endpoint_health_scores",
+	"idempotency_keys",
+	"job_cost_estimates",
+	"job_memory",
+	"job_stats_hourly",
+	"revoked_sessions",
+	"run_child_waits",
+	"run_iterations",
+	"run_resource_snapshots",
+	"run_state",
+	"run_timeline_counts",
+	"strait_pgque_ready_events",
+	"workflow_policies",
+}
+
 func (tdb *TestDB) truncateAll(ctx context.Context) error {
-	// The first three tables are in the order the audit writer locks them. A
-	// write still in flight from the previous test, such as an asynchronous audit
-	// event, then finishes before the truncate holds anything it needs.
-	_, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE
-		record_heads, audit_signing_keys, record_entries,
-		resource_policies, project_member_roles, project_roles,
-		known_actors,
-		workflow_run_labels, workflow_step_approvals,
-		workflow_progression_events,
-		workflow_step_runs, workflow_runs, workflow_version_steps,
-		workflow_versions, workflow_steps, workflows,
-		webhook_deliveries, webhook_subscriptions,
-		notification_deliveries, notification_channels,
-		job_run_stats,
-		api_keys, cli_device_codes, job_versions, run_events,
-		event_triggers, record_checkpoints, record_legal_holds,
-		audit_events_deadletter, tag_policies,
-		event_subscriptions, event_sources, events, trigger_keys, log_drains, batch_operations,
-		worker_tasks, workers,
-		runs, run_attempts, run_slots, run_parked, run_chains, secrets, connections, job_dependencies, jobs, job_groups,
-		environments, endpoint_circuit_state, project_settings, project_tombstones,
-		organizations, org_members, org_former_members,
-		run_checkpoints, run_outputs,
-		projects, usage_daily, usage_leases, billing_cost_events, cost_budgets, cost_stats_hourly,
-		outbox_claims, outbox_batches, enqueue_outbox,
-		enqueue_outbox_history, project_rate_limits,
-		strait_pgque_routes,
-		query_plan_baselines,
-		event_outbox, event_export_dead, log_drain_feed,
-		schedules
-		CASCADE`)
+	_, err := tdb.Pool.Exec(ctx, "TRUNCATE TABLE "+strings.Join(cleanedTables, ", ")+" CASCADE")
 	if err != nil {
 		return fmt.Errorf("clean tables: %w", err)
 	}
@@ -762,6 +830,22 @@ func (tdb *TestDB) cleanPgQueTables(ctx context.Context) error {
 
 	if _, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE `+strings.Join(tables, ", ")+` CASCADE`); err != nil {
 		return fmt.Errorf("clean pgque tables: %w", err)
+	}
+	return tdb.resetConsumers(ctx)
+}
+
+// resetConsumers puts every consumer where a consumer registered now would stand: at the newest
+// tick of its queue, with no batch open. The events a consumer was reading are gone with the
+// truncate above, so a consumer that kept its position and its open batch would read nothing
+// until it finished a batch that no longer exists. A test that names its consumer after itself
+// meets that consumer again when it is repeated.
+func (tdb *TestDB) resetConsumers(ctx context.Context) error {
+	if _, err := tdb.Pool.Exec(ctx, `
+		UPDATE pgque.subscription s
+		SET sub_last_tick = latest.tick_id, sub_next_tick = NULL, sub_batch = NULL, sub_active = now()
+		FROM (SELECT tick_queue, max(tick_id) AS tick_id FROM pgque.tick GROUP BY tick_queue) latest
+		WHERE latest.tick_queue = s.sub_queue AND s.sub_last_tick IS NOT NULL`); err != nil {
+		return fmt.Errorf("reset pgque consumers: %w", err)
 	}
 	return nil
 }

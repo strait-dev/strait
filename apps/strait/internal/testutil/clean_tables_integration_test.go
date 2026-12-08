@@ -43,3 +43,45 @@ func TestCleanTablesWithAWriterInFlight(t *testing.T) {
 		assert.NoError(t, cleaned)
 	})
 }
+
+// A consumer that was reading when the test ended still has its batch open, and the events of that
+// batch are gone once the tables are cleaned. The next test that uses the same consumer name must
+// read the events it sends, not the batch that no longer exists.
+func TestCleanTablesResetsConsumers(t *testing.T) {
+	ctx := context.Background()
+	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "clean-consumers")
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Cleanup(context.Background()) })
+
+	t.Run("TOOL-020 a consumer with an open batch reads the events sent after cleaning", func(t *testing.T) {
+		exec := func(query string, args ...any) {
+			t.Helper()
+			_, err := db.Pool.Exec(ctx, query, args...)
+			require.NoError(t, err, query)
+		}
+		exec(`SELECT pgque.create_queue('clean_probe')`)
+		exec(`SELECT pgque.register_consumer('clean_probe', 'c')`)
+		exec(`SELECT pgque.send('clean_probe', 't', 'before'::text)`)
+		exec(`SELECT pgque.force_next_tick('clean_probe')`)
+		exec(`SELECT pgque.ticker('clean_probe')`)
+		var opened int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM pgque.receive('clean_probe', 'c', 10)`).Scan(&opened))
+		require.Equal(t, 1, opened, "the first test leaves its batch open")
+
+		require.NoError(t, db.CleanTables(ctx))
+
+		exec(`SELECT pgque.send('clean_probe', 't', 'after'::text)`)
+		exec(`SELECT pgque.force_next_tick('clean_probe')`)
+		exec(`SELECT pgque.ticker('clean_probe')`)
+		var payloads []string
+		rows, err := db.Pool.Query(ctx, `SELECT payload FROM pgque.receive('clean_probe', 'c', 10)`)
+		require.NoError(t, err)
+		for rows.Next() {
+			var payload string
+			require.NoError(t, rows.Scan(&payload))
+			payloads = append(payloads, payload)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []string{"after"}, payloads)
+	})
+}

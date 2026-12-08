@@ -62,7 +62,7 @@ Environment the helpers read:
 
 | Variable | Effect |
 |---|---|
-| `STRAIT_TEST_PERSIST_CONTAINERS=1` | keep the shared containers between runs (turns Ryuk off) |
+| `STRAIT_TEST_PERSIST_CONTAINERS=1` | keep the shared containers between runs: Ryuk is off and a container is reused by its fixed name. Without it each `go test` run names its containers after its own session, so a run never reuses a container Ryuk is about to remove |
 | `STRAIT_TEST_FRESH_CONTAINER=1` | one container per setup call, the slow path |
 | `STRAIT_TEST_DB_MAX_CONNS` | pool size per test database; CI uses 4 |
 | `STRAIT_TEST_TIMING=1` | log how long each setup step took |
@@ -112,8 +112,15 @@ What a flake has turned out to be here, in order of how often:
 - A name two tests share: a project, a job slug, a Redis key. Give each test its own.
 - A cleanup that names a large value. A finished test stays reachable from its parent, and the
   cleanup it ran stays in the slice that held it, so `t.Cleanup(srv.Close)` kept every closed
-  `api.Server` alive for the whole package. Use `closeAfterTest` in `internal/api`, or close over
+  `api.Server` alive for the whole package. Use `closeOnCleanup` in `internal/api`, or close over
   nothing that is large.
+- A table `CleanTables` does not empty. A test that counts rows passes alone and fails when it is
+  repeated in one process. Every table is in `cleanedTables` (`internal/testutil/testdb.go`) or
+  reached from one by a foreign key, unless a migration seeds it, and
+  `TestCleanTablesCoversEveryTable` fails when a new table is neither: add it to the list.
+- A queue consumer that outlives its test. `CleanTables` truncates the PgQue event tables, so it
+  also moves every consumer to the newest tick of its queue with no batch open. A consumer named
+  after its test would otherwise wait for a batch whose events are gone.
 - A container that is not ready when the first connection arrives. Wait for a ping on the
   connection string a test will use, not only for the port (`testutil.WaitForPostgres`).
 
