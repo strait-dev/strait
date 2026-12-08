@@ -31,6 +31,7 @@ which function or statement each action stands for.
 | [logdrainpending](logdrainpending/README.md) | which log drains a claim reads: the fed mark beside the cursor, and the sweep that clears it |
 | [webhooks](webhooks/README.md) | webhook delivery claims: leases, the per-host bulkhead and outcomes written together |
 | [webhookclaim](webhookclaim/README.md) | which hosts one node claims webhook deliveries from: the window, the bounded host walk and reserved slots |
+| [rowclaim](rowclaim/README.md) | how nodes lease rows without SKIP LOCKED: a lock-free read, key-ordered locks, a check after the lock |
 | [webhookbreaker](webhookbreaker/README.md) | one endpoint's circuit breaker on several nodes, with half-open probes |
 | [debounce](debounce/README.md) | a debounce key's pending row: triggers, the poller and the sweep |
 | [purge](purge/README.md) | the purge of a deleted project against a revive, a run insert and a crash, and the delete of its Record |

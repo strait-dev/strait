@@ -31,8 +31,8 @@ everystate -workers auto -config specs/webhookclaim/WebhookClaim.cfg specs/webho
 happening and that every start position keeps being drawn, which a uniform random start gives with
 probability 1. No request has to finish.
 
-Left out: ages inside a host's backlog, leases, several nodes (`SKIP LOCKED` only makes a claim
-shorter), and a window that spans several hosts, which the claim treats like one.
+Left out: ages inside a host's backlog, leases, several nodes (how they lease rows without
+skipping locked ones is [rowclaim](../rowclaim/README.md)), and a window that spans several hosts, which the claim treats like one.
 
 ## What each action stands for
 
