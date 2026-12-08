@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/redisadapter"
+
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 )
@@ -203,6 +205,10 @@ func (m *MemoryCache) Delete(_ context.Context, keys ...string) error {
 }
 
 // RedisCache is the shared CacheBackend, so every API process sees one count.
+//
+// Its commands carry redisadapter.Cache: requests wait for them and nothing but a
+// reload depends on them. Delete too, because a count that stays wrong expires
+// with its ttl and never decides admission.
 type RedisCache struct {
 	rdb redis.Cmdable
 }
@@ -223,7 +229,7 @@ return false
 
 // Get returns the cached count.
 func (r *RedisCache) Get(ctx context.Context, key string) (int64, bool, error) {
-	raw, err := r.rdb.Get(ctx, key).Result()
+	raw, err := r.rdb.Get(redisadapter.With(ctx, redisadapter.Cache), key).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return 0, false, nil
@@ -240,7 +246,7 @@ func (r *RedisCache) Get(ctx context.Context, key string) (int64, bool, error) {
 
 // Set stores value with a ttl.
 func (r *RedisCache) Set(ctx context.Context, key string, value int64, ttl time.Duration) error {
-	if err := r.rdb.Set(ctx, key, value, ttl).Err(); err != nil {
+	if err := r.rdb.Set(redisadapter.With(ctx, redisadapter.Cache), key, value, ttl).Err(); err != nil {
 		return fmt.Errorf("redis set %s: %w", key, err)
 	}
 	return nil
@@ -248,7 +254,7 @@ func (r *RedisCache) Set(ctx context.Context, key string, value int64, ttl time.
 
 // AddIfPresent adds delta to an existing key.
 func (r *RedisCache) AddIfPresent(ctx context.Context, key string, delta int64) error {
-	err := addIfPresent.Run(ctx, r.rdb, []string{key}, delta).Err()
+	err := addIfPresent.Run(redisadapter.With(ctx, redisadapter.Cache), r.rdb, []string{key}, delta).Err()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("redis add %s: %w", key, err)
 	}
@@ -260,7 +266,7 @@ func (r *RedisCache) Delete(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	if err := r.rdb.Del(ctx, keys...).Err(); err != nil {
+	if err := r.rdb.Del(redisadapter.With(ctx, redisadapter.Cache), keys...).Err(); err != nil {
 		return fmt.Errorf("redis del: %w", err)
 	}
 	return nil

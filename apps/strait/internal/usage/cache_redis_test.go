@@ -2,8 +2,11 @@ package usage
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
+
+	"strait/internal/redisadapter"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -84,4 +87,59 @@ func TestRedisCache(t *testing.T) {
 		v, _ = b.Used(ctx, "p1", MeterRuns, w, func(context.Context) (int64, error) { return 99, nil })
 		assert.EqualValues(t, 3, v)
 	})
+}
+
+// deadlineRecorder notes how long each command was given. It sits inside the
+// adapter hook, so it sees the deadline the adapter put on the command.
+type deadlineRecorder struct {
+	mu    sync.Mutex
+	given map[string]time.Duration
+}
+
+func (r *deadlineRecorder) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (r *deadlineRecorder) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+func (r *deadlineRecorder) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if deadline, ok := ctx.Deadline(); ok {
+			r.mu.Lock()
+			r.given[cmd.Name()] = time.Until(deadline)
+			r.mu.Unlock()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+// The count cache only makes reads cheaper, and a request waits for it, so every
+// command it sends has the short call deadline.
+func TestREST184_UsageCountCommandsHaveTheCallDeadline(t *testing.T) {
+	t.Parallel()
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr(), ContextTimeoutEnabled: true})
+	t.Cleanup(func() { _ = client.Close() })
+	recorder := &deadlineRecorder{given: map[string]time.Duration{}}
+	client.AddHook(redisadapter.New(redisadapter.Config{
+		CallTimeout:        time.Minute,
+		GuardedCallTimeout: time.Hour,
+		PatientCallTimeout: time.Hour,
+	}))
+	client.AddHook(recorder)
+	cache := NewRedisCache(client)
+	ctx := t.Context()
+
+	require.NoError(t, cache.Set(ctx, "k", 5, time.Minute))
+	_, _, err := cache.Get(ctx, "k")
+	require.NoError(t, err)
+	require.NoError(t, cache.AddIfPresent(ctx, "k", 1))
+	require.NoError(t, cache.Delete(ctx, "k"))
+
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	for _, command := range []string{"get", "set", "evalsha", "del"} {
+		require.Contains(t, recorder.given, command)
+		assert.LessOrEqual(t, recorder.given[command], time.Minute, command)
+	}
 }
