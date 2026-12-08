@@ -78,7 +78,7 @@ func (q *Queries) InsertEventForActiveRun(ctx context.Context, scope ProjectScop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEventForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("insert active run event: %w", err)
 	}

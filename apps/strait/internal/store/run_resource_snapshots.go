@@ -47,7 +47,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRunResourceSnapshotForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create active run resource snapshot: %w", err)
 	}

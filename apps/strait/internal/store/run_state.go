@@ -58,7 +58,7 @@ func (q *Queries) UpsertRunStateForActiveRun(ctx context.Context, scope ProjectS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertRunStateForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("upsert active run state: %w", err)
 	}
@@ -262,7 +262,7 @@ func (q *Queries) DeleteRunStateForActiveRun(ctx context.Context, scope ProjectS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRunStateForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete active run state: %w", err)
 	}

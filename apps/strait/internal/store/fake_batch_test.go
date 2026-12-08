@@ -59,3 +59,7 @@ func (t *idempotencyDeleteErrTx) SendBatch(ctx context.Context, batch *pgx.Batch
 func (t *fuzzCaptureTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	return fakeBatch(ctx, t, batch)
 }
+
+func (tx *eventTriggerTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, tx, batch)
+}

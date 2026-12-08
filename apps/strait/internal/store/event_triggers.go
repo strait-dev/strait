@@ -252,7 +252,7 @@ func (q *Queries) UpdateEventTriggerStatusFromScoped(
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventTriggerStatusFromScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update event trigger status: %w", err)
 	}
@@ -316,7 +316,7 @@ func (q *Queries) SetEventTriggerSentBy(ctx context.Context, scope TenantScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetEventTriggerSentBy")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("set event trigger sent_by: %w", err)
 	}
@@ -584,7 +584,7 @@ func (q *Queries) CancelEventTriggersByWorkflowRunScoped(ctx context.Context, sc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
 	}
@@ -718,7 +718,7 @@ func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Contex
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEventTriggersFinishedBeforeForProject")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return 0, fmt.Errorf("delete old project event triggers: %w", err)
 	}
@@ -844,6 +844,10 @@ func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, scope TenantSco
 		return fmt.Errorf("receive event: %w", err)
 	}
 	within, err := bindRunTenant(ctx, project)
+	if err != nil {
+		return fmt.Errorf("receive event: %w", err)
+	}
+	q, _, _, err = q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("receive event: %w", err)
 	}
@@ -1043,6 +1047,11 @@ func (q *Queries) BatchReceiveEventTriggers(ctx context.Context, scope TenantSco
 
 	if len(triggerIDs) == 0 {
 		return nil, nil
+	}
+
+	q, _, _, bindErr := q.forWrite(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("receive event triggers: %w", bindErr)
 	}
 
 	do := func(txQ *Queries) ([]string, error) {

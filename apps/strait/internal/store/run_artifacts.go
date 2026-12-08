@@ -40,7 +40,7 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, scope Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRunCheckpointForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create active run checkpoint: %w", err)
 	}
@@ -242,7 +242,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope Project
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertRunOutputForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("upsert active run output: %w", err)
 	}

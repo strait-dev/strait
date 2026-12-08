@@ -140,7 +140,7 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemoryWithQuotaForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("upsert active job memory with quota: %w", err)
 	}
@@ -298,7 +298,7 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, scope Project
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobMemoryForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete active job memory: %w", err)
 	}

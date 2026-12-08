@@ -64,7 +64,9 @@ func (tx *jobMemoryTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.C
 	return 0, nil
 }
 
-func (tx *jobMemoryTx) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults { return nil }
+func (tx *jobMemoryTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, tx, batch)
+}
 
 func (tx *jobMemoryTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects{} }
 

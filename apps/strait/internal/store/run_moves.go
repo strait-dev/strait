@@ -301,6 +301,10 @@ func (q *Queries) UpdateRunStatusForActiveRunScoped(ctx context.Context, scope P
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRunScoped")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update run status: %w", err)
+	}
 	within, err := bindRunTenant(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update run status: %w", err)
@@ -760,6 +764,10 @@ func (q *Queries) UpdateHeartbeatForActiveRun(ctx context.Context, scope Project
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateHeartbeatForActiveRun")
 	defer span.End()
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update active run heartbeat: %w", err)
+	}
 	if err := q.EnsureRunActiveForAttempt(ctx, scope, id, attempt); err != nil {
 		return err
 	}
@@ -823,7 +831,7 @@ func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, scope Proje
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunMetadataForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("update active run metadata: %w", err)
 	}
