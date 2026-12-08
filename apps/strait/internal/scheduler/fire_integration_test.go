@@ -407,3 +407,25 @@ func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
 		}, states(t))
 	})
 }
+
+// The schedule row is locked while a pass plans a fire and moves in the same
+// transaction as the run, so a leader whose clock runs behind finds nothing due
+// and cannot fire an older time over the run of a newer one.
+func TestTRIG032_LaggingLeaderCannotCancelTheRunOfANewerFire(t *testing.T) {
+	ctx := context.Background()
+	f := newTrigCronFixture(t, ctx)
+	f.setOverlapPolicy(t, ctx, domain.OverlapPolicyCancelRunning)
+	minute := f.currentMinute(t)
+	f.makeAllDue(t, ctx)
+
+	fireDue(t, f.scheduler(ctx, f.pq, minute.Add(time.Second)))
+	require.Equal(t, 1, f.runsFor(t, ctx, minute))
+	require.Equal(t, 1, f.activeRuns(t, ctx))
+
+	taken, err := f.scheduler(ctx, f.pq, minute.Add(-2*time.Minute)).FireDue(ctx)
+
+	require.NoError(t, err)
+	assert.Zero(t, taken, "the schedule moved with the run, so it is not due")
+	assert.Equal(t, 1, f.activeRuns(t, ctx))
+	assert.Equal(t, 1, f.runsFor(t, ctx, minute))
+}

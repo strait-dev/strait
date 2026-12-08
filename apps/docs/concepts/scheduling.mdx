@@ -122,6 +122,8 @@ Use `cron_overlap_policy` to choose what happens when a scheduled job fires whil
 
 Strait decides the scheduled runs of a project one batch at a time, so two scheduled times that fire together cannot both pass `skip`.
 
+`cancel_running` cancels every unfinished run of the job, whatever started it: an earlier scheduled run, but also a run triggered through the API, a replay or a retry that is still active. A scheduled fire never cancels the run of a later scheduled time, because a schedule moves to its next time in the same transaction that creates the run of the fire, so one scheduler cannot fire an earlier time after a later one has run. Runs that were canceled are listed with the reason `canceled by cron overlap policy: cancel_running`.
+
 ```json
 {
   "cron": "*/5 * * * *",
