@@ -39,8 +39,8 @@ import (
 // STRAIT_API_LOAD_SIZES (default "18,20,28,34,50") are the pool sizes to compare.
 // STRAIT_API_LOAD_CLIENTS (default 200) is the number of closed-loop clients, so a size of 2x
 // or 5x the default is an overload of that factor. STRAIT_API_LOAD_ROUNDS (default 3),
-// STRAIT_API_LOAD_NETS (default "near,far") and STRAIT_API_LOAD_OPS (default "trigger,read")
-// narrow the run. STRAIT_API_LOAD_MAX_WAIT_MS sets DB_BACKPRESSURE_MAX_WAIT (default 75); 0
+// STRAIT_API_LOAD_NETS (default "near,far") and STRAIT_API_LOAD_OPS (default "trigger,read";
+// "direct" is a trigger of a project with no run limit) narrow the run. STRAIT_API_LOAD_MAX_WAIT_MS sets DB_BACKPRESSURE_MAX_WAIT (default 75); 0
 // sheds a full pool at once, as before the wait existed. STRAIT_API_LOAD_GATE=off turns the
 // admission control off, to show what the database does without it.
 // Clients are closed loops that wait 50ms after a 429 before they send the next request.
@@ -90,8 +90,10 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 
 	ctx := context.Background()
 	logger, output := slog.Default(), log.Writer()
-	slog.SetDefault(slog.New(slog.DiscardHandler))
-	log.SetOutput(io.Discard)
+	if os.Getenv("STRAIT_API_LOAD_LOGS") == "" {
+		slog.SetDefault(slog.New(slog.DiscardHandler))
+		log.SetOutput(io.Discard)
+	}
 	t.Cleanup(func() {
 		slog.SetDefault(logger)
 		log.SetOutput(output)
@@ -115,6 +117,16 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 		require.NoError(t, err)
 		job := testutil.MustCreateJob(t, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 		targets[i] = target{projectID: projectID, jobID: job.ID}
+	}
+
+	// The projects of the "direct" op have no run limit, so their triggers take the direct path of
+	// the admission guard, which holds no transaction of its own.
+	directTargets := make([]target, 20)
+	for i := range directTargets {
+		projectID := testutil.ID("pool-load-direct-" + strconv.Itoa(i))
+		require.NoError(t, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-pool-load", Name: projectID}))
+		job := testutil.MustCreateJob(t, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
+		directTargets[i] = target{projectID: projectID, jobID: job.ID}
 	}
 
 	direct, err := pgxpool.ParseConfig(db.ConnStr)
@@ -177,6 +189,10 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 	}
 	trigger := func(srv *Server, n int) int {
 		to := targets[n%len(targets)]
+		return request(srv, http.MethodPost, "/v1/jobs/"+to.jobID+"/trigger", to.projectID, `{"payload":{"n":1}}`)
+	}
+	triggerDirect := func(srv *Server, n int) int {
+		to := directTargets[n%len(directTargets)]
 		return request(srv, http.MethodPost, "/v1/jobs/"+to.jobID+"/trigger", to.projectID, `{"payload":{"n":1}}`)
 	}
 	read := func(srv *Server, n int) int {
@@ -259,7 +275,7 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 			for _, op := range []struct {
 				name string
 				do   func(*Server, int) int
-			}{{"trigger", trigger}, {"read", read}} {
+			}{{"trigger", trigger}, {"read", read}, {"direct", triggerDirect}} {
 				if !wanted("STRAIT_API_LOAD_OPS", op.name, "trigger,read") {
 					continue
 				}

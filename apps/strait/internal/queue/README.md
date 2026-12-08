@@ -106,6 +106,12 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 
 ## Invariants and gotchas
 
+- `Enqueue` and `EnqueueBatch` store the runs in the transaction on the context when there is
+  one, as an API request has, inside a savepoint that a refusal rolls back, and in a transaction
+  of their own otherwise. A second transaction would hold another pool connection while the first
+  waits for it, and a pool full of requests in that state serves none of them. The run is then
+  visible only when the caller commits. `TestTriggerHoldsOneConnection` and
+  `TestPgQue_EnqueueUsesTheTransactionOnItsContext` hold it.
 - An event whose run left the generation it names is stale and is dropped with the batch.
 - The first run of a route sets the route up on a pool connection of its own, once per process.
   Inside a transaction, set it up before the transaction begins (`PrepareRouteForJob`):
