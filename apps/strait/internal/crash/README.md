@@ -261,6 +261,9 @@ for the outbox, and `TRIG` for schedules.
   dead_letter with reason crash (DUR-061, RUNS-269). `dashboard_latency_test.go`: commit to live
   update p99 under steady writes (EVT-204, LOAD-008). `bar_inventory_test.go`: each P3 crash bar
   names a test that exists. `kill_schedule_test.go`: the schedule of `RunScheduledKills`.
+- `gate_start_window_test.go`: runs held behind an open endpoint circuit. A run with the default
+  start window expires, a run with a window of its own survives the outage and a probe lost to a
+  kill (DISP-120). The job crash bars set `barStartWindow` for this reason.
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
   all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
   signature through the job cache.
