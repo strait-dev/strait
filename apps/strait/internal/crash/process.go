@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -82,6 +83,7 @@ type Process struct {
 	starts   int
 	hits     map[crashpoint.Point]int
 	logTail  []string
+	logFile  *os.File
 	refused  []string
 	extraEnv map[string]string
 	// selfKilled is set when the current incarnation wrote a crashpoint hit
@@ -256,6 +258,29 @@ func (p *Process) Start(ctx context.Context) error {
 	return nil
 }
 
+// LogDirEnv names a directory that receives every line each process logs, in one file per
+// process, across restarts, so a failed long run can be read past the last lines the harness keeps.
+const LogDirEnv = "STRAIT_CRASH_LOG_DIR"
+
+// writeLogFile appends line to the process's file under LogDirEnv. The caller holds p.mu.
+func (p *Process) writeLogFile(line string) {
+	dir := os.Getenv(LogDirEnv)
+	if dir == "" {
+		return
+	}
+	if p.logFile == nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return
+		}
+		f, err := os.OpenFile(filepath.Join(dir, p.spec.Name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return
+		}
+		p.logFile = f
+	}
+	_, _ = p.logFile.WriteString(line + "\n")
+}
+
 func (p *Process) scanLogs(r io.Reader, markReady func()) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -263,6 +288,7 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 		line := sc.Text()
 		p.mu.Lock()
 		p.logTail = append(p.logTail, line)
+		p.writeLogFile(line)
 		if len(p.logTail) > logTailLines {
 			p.logTail = p.logTail[len(p.logTail)-logTailLines:]
 		}

@@ -121,13 +121,19 @@ func watchUnstartedRuns(ctx context.Context, t *testing.T, s *Stack, limit time.
 				return
 			case <-tick.C:
 			}
-			var waiting int
+			var waiting, noMarker, staleMarker, parked int
 			var oldest float64
 			err := s.DB.QueryRow(wctx, `
-				SELECT count(*), COALESCE(max(EXTRACT(EPOCH FROM now() - created_at)), 0)
-				FROM runs
-				WHERE project_id = $1 AND state IN ('queued', 'scheduled')
-				  AND created_at < now() - make_interval(secs => $2)`, s.ProjectID(), limit.Seconds()).Scan(&waiting, &oldest)
+				SELECT count(*), COALESCE(max(EXTRACT(EPOCH FROM now() - r.created_at)), 0),
+				       count(*) FILTER (WHERE emit.run_id IS NULL),
+				       count(*) FILTER (WHERE emit.emitted_at < now() - interval '20 seconds'),
+				       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM run_parked p WHERE p.run_id = r.id AND p.released_at IS NULL))
+				FROM runs r
+				LEFT JOIN strait_pgque_ready_events emit ON emit.run_id = r.id AND emit.ready_generation = r.ready_generation
+				WHERE r.project_id = $1 AND r.state IN ('queued', 'scheduled')
+				  AND r.created_at < now() - make_interval(secs => $2)
+				  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())`, s.ProjectID(), limit.Seconds()).
+				Scan(&waiting, &oldest, &noMarker, &staleMarker, &parked)
 			if err != nil || waiting == 0 {
 				continue
 			}
@@ -135,7 +141,8 @@ func watchUnstartedRuns(ctx context.Context, t *testing.T, s *Stack, limit time.
 			for _, p := range s.Processes() {
 				up = append(up, fmt.Sprintf("%s=%t", p.Name(), p.Running()))
 			}
-			t.Logf("stall: %d runs unstarted for over %s, oldest %.0fs; processes %v", waiting, limit, oldest, up)
+			t.Logf("stall %s: %d runs unstarted for over %s, oldest %.0fs (no ready marker %d, marker older than 20s %d, parked %d); processes %v",
+				time.Now().UTC().Format("15:04:05"), waiting, limit, oldest, noMarker, staleMarker, parked, up)
 		}
 	}()
 	return func() {
