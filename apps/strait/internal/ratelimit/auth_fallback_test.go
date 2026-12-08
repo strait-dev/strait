@@ -347,3 +347,33 @@ func mustGet(tb testing.TB, mr *miniredis.Miniredis, key string) string {
 	require.NoError(tb, err)
 	return v
 }
+
+// TestDUR333_AFullTableDoesNotScanItselfForEveryNewAddress pins that the process-local lockout
+// table, once full, makes room without walking all of it under its mutex for each new address.
+// Source addresses are chosen by the client, and the same mutex answers the lockout check of every
+// authenticated request while Redis is away, so a flood of new addresses used to cost each of
+// those requests a scan of the whole table.
+func TestDUR333_AFullTableDoesNotScanItselfForEveryNewAddress(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	f := newAuthFallback()
+	f.now = func() time.Time { return now }
+
+	for i := range maxAuthFallbackEntries {
+		f.record("fill-"+strconv.Itoa(i), 15*time.Minute)
+	}
+	f.mu.Lock()
+	scansBefore := f.fullScans
+	f.mu.Unlock()
+
+	const flood = 1_000
+	for i := range flood {
+		f.record("flood-"+strconv.Itoa(i), 15*time.Minute)
+	}
+
+	f.mu.Lock()
+	scans := f.fullScans - scansBefore
+	size := len(f.entries)
+	f.mu.Unlock()
+	assert.LessOrEqual(t, scans, 2, "DUR-333 the table walked itself %d times for %d new addresses", scans, flood)
+	assert.LessOrEqual(t, size, maxAuthFallbackEntries, "DUR-333 the table stays bounded")
+}
