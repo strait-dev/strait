@@ -6214,6 +6214,7 @@ export type components = {
       drain_type: string;
       enabled?: boolean;
       endpoint_url: string;
+      /** @description Levels to send: debug, info, warn or error, in any case. Empty sends every level. */
       level_filter?: string[] | null;
       name: string;
       project_id: string;
@@ -8233,6 +8234,7 @@ export type components = {
       auth_type?: string;
       enabled?: boolean;
       endpoint_url?: string;
+      /** @description Levels to send: debug, info, warn or error, in any case. Replaces the filter; empty sends every level. */
       level_filter?: string[] | null;
       name?: string;
     };
