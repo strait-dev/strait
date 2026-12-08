@@ -20,8 +20,10 @@ import (
 //     statement is exact.
 //   - granted minus the shards is what a node may still count, so a grant and an exact
 //     check subtract it from the room a limit has.
-//   - Whatever takes a lease back deletes its shards, which waits for the transactions
-//     counting into them and makes later spends find nothing.
+//   - Whatever takes a lease back or flushes it waits for the transactions counting into the
+//     shards, which are short, and a take back deletes the shards, which makes later spends
+//     find nothing.
+//   - A spend counts on the shard of its connection and never looks for another.
 //
 // Lease rows are locked before their shards everywhere.
 
@@ -34,22 +36,16 @@ const usageLeaseLockTimeout = "250ms"
 // ErrUsageLeaseBusy is a grant that gave up waiting for the meter's lock.
 var ErrUsageLeaseBusy = errors.New("usage lease: the meter's lock is busy")
 
-// spendUsageLeaseSQL counts on one shard of a lease: the first no other transaction holds,
-// starting at this connection's own, or its own after a wait when all are held. A lease that
-// is gone matches nothing. The arguments are placeholders, and from adds relations that must
-// also have a row.
+// spendUsageLeaseSQL counts on the shard of the connection running it: a connection runs one
+// transaction at a time, so it never waits for itself, and two connections wait for each other
+// only when their process ids share a shard. A lease that is gone matches nothing. The
+// arguments are placeholders, and from adds relations that must also have a row.
 func spendUsageLeaseSQL(projectID, leaseID, amount, shards, from string) string {
-	own := "pg_backend_pid() % " + shards + "::int"
 	return `
 	UPDATE usage_lease_shards s SET consumed = s.consumed + ` + amount + `
 	FROM usage_leases l` + from + `
 	WHERE l.id = ` + leaseID + ` AND l.project_id = ` + projectID + ` AND s.lease_id = l.id
-		AND s.shard = COALESCE((
-			SELECT f.shard FROM usage_lease_shards f
-			JOIN usage_leases fl ON fl.id = f.lease_id
-			WHERE f.lease_id = ` + leaseID + ` AND fl.project_id = ` + projectID + `
-			ORDER BY f.shard < ` + own + `, f.shard
-			LIMIT 1 FOR UPDATE OF f SKIP LOCKED), ` + own + `)`
+		AND s.shard = pg_backend_pid() % ` + shards + `::int`
 }
 
 // SpendUsageLease counts amount on the project's lease in the caller's transaction. It
@@ -241,8 +237,8 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 }
 
 // FlushUsageLeases moves what the leases have counted into usage_daily and renews them for
-// ttl. It returns the leases that still exist. Shards a transaction holds are left for the
-// next flush, so a flush never waits for callers.
+// ttl. It returns the leases that still exist. A shard a transaction is counting into is
+// waited for, as a take back waits, so everything counted before the flush reaches the day.
 func (q *Queries) FlushUsageLeases(ctx context.Context, system SystemScope, leaseIDs []string, ttl time.Duration) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FlushUsageLeases")
 	defer span.End()
@@ -259,7 +255,8 @@ func (q *Queries) FlushUsageLeases(ctx context.Context, system SystemScope, leas
 			SELECT s.lease_id, s.shard, s.consumed FROM usage_lease_shards s
 			JOIN held h ON h.id = s.lease_id
 			WHERE s.consumed > 0
-			FOR UPDATE OF s SKIP LOCKED
+			ORDER BY s.lease_id, s.shard
+			FOR UPDATE OF s
 		), zeroed AS (
 			UPDATE usage_lease_shards s SET consumed = 0
 			FROM taken t WHERE s.lease_id = t.lease_id AND s.shard = t.shard

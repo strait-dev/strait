@@ -164,7 +164,7 @@ Migrations `000008_usage`, `000023_cost_budget_counters`, and `000024_usage_leas
 | Table | Holds |
 |---|---|
 | `usage_daily` | one total per `project_id, day, meter`, kept as up to 16 rows (`shard`), one per connection shard, so that completions of one project do not wait for one row: add the rows of a key to read its total, which every read here does; Strait's run price is `compute_cost`, cost a run reports about itself is `reported_cost` (never priced), in microusd |
-| `usage_leases`, `usage_lease_shards` | the slices nodes hold: what each may still count against the limit, and what it has counted and not yet flushed, spread over 64 rows so concurrent transactions do not wait for each other |
+| `usage_leases`, `usage_lease_shards` | the slices nodes hold: what each may still count against the limit, and what it has counted and not yet flushed, spread over 64 rows; a transaction counts on the row of its connection and never looks for another, so only two connections that share a row wait for each other |
 | `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it. Its `compute_cost_microusd` column is the amount of any row; `execution_mode` `reported` marks a run's own report |
 | `cost_budgets` | one budget per owner, scope, and period |
 | `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |

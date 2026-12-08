@@ -4,6 +4,3 @@
 #
 # "owner" is the work item or phase that removes the uses. The list only
 # shrinks: lower or remove a line when its uses go away. No new line is added.
-
-internal/store/cost_leases.go 2 P3-13 not a work claim: counting picks a free shard and a flush leaves held shards, so neither waits for callers
-internal/store/cost_counters.go 1 P3-13 not a work claim: a reservation cleanup in the admission transaction must not wait on rows another path holds

@@ -267,8 +267,9 @@ func (q *Queries) ReadCostBudgetCounters(ctx context.Context, scope ProjectScope
 }
 
 // ExpireCostReservations deletes the reservations of the project, or of its organization,
-// that no longer count, so that a refusal does not rest on them. Rows another transaction is
-// working on are skipped.
+// that no longer count, so that a refusal does not rest on them. It never waits: when another
+// transaction is working on a reservation that no longer counts, nothing is deleted, and the
+// next call or the sweep takes it.
 func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope, organization bool, exceptRunID string, grace time.Duration) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ExpireCostReservations")
 	defer span.End()
@@ -279,7 +280,11 @@ func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope
 	}
 	var tag pgconn.CommandTag
 	expire := func(ctx context.Context, q *Queries) error {
-		tag, err = q.db.Exec(ctx, `
+		// A savepoint, so that a reservation another transaction holds fails this statement
+		// alone and not the caller's transaction.
+		err := q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+			var err error
+			tag, err = q.db.Exec(ctx, `
 		WITH stale AS (
 			SELECT r.run_id FROM cost_reservations r
 			WHERE r.project_id IN (
@@ -290,10 +295,18 @@ func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope
 			)
 			  AND r.run_id IS DISTINCT FROM NULLIF($4, '')::uuid
 			  AND NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
-			FOR UPDATE OF r SKIP LOCKED
+			ORDER BY r.run_id
+			FOR UPDATE OF r NOWAIT
 		)
 		DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
-			grace.Seconds(), projectID, organization, exceptRunID)
+				grace.Seconds(), projectID, organization, exceptRunID)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			tag = pgconn.CommandTag{}
+			return nil
+		}
 		return err
 	}
 	// A sibling project's run decides whether its reservation still counts.
