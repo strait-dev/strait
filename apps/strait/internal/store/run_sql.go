@@ -379,13 +379,20 @@ const runInsertColumns = `id, project_id, environment_id, definition_id, version
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
 
+// runInsertState is the state a run is created in. A run made to follow its schedule ($39) is
+// scheduled while its scheduled time is ahead of the database clock and queued when it is not;
+// any other run keeps the state it names ($6). The process that makes the run does not decide:
+// its clock may be off, and the sweep that promotes a scheduled run reads the database's.
+const runInsertState = `(CASE WHEN NOT $39::boolean THEN $6::text
+		WHEN $31::timestamptz > now() THEN 'scheduled' ELSE 'queued' END)`
+
 // A run is pinned to one version of its job: the one it names, or the one the job's canary picks
 // for it, or the current one. The attempt limit and the run timeout are that version's, read from
 // the job for the current version, and so are the queue and execution mode of a run that did not
 // name its version. The run timeout counts from the time the run is due. A job of another
 // project, or a version the job does not have, matches no row.
 const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESCE(v.version_id, $4::uuid), v.version,
-	$6::text, $7::text, $8::int,
+	` + runInsertState + `, $7::text, $8::int,
 	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1),
 	CASE WHEN v.version = j.version OR $38::int IS NULL THEN $10::text ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text) END,
 	$11::int, $12::text,
@@ -396,7 +403,7 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 		(SELECT o.root_run_id FROM runs o WHERE o.id = $23::uuid AND o.project_id = $2::uuid)),
 	$22::uuid, $23::uuid, $24::uuid, $25::int, $26::text, $27::text, $28::uuid, $29::boolean,
 	$30::text, $31::timestamptz,
-	CASE WHEN $6::text = 'queued' THEN now() END,
+	CASE WHEN ` + runInsertState + ` = 'queued' THEN now() END,
 	$32::timestamptz, $33::timestamptz, GREATEST($31::timestamptz, now()) + $34::interval, now() + $35::interval,
 	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($37::int, 0),
 		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0))`
@@ -471,7 +478,7 @@ func buildRunInsertSQL(hasIdempotencyKey, spawnedChild bool) string {
 		"\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
 		runInsertEffects() +
 		"\nSELECT m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at," +
-		" m.queue_name, m.execution_mode FROM moved m"
+		" m.queue_name, m.execution_mode, m.state FROM moved m"
 }
 
 // runInsertStatements holds the four texts of the run insert, each built on first use. The text
@@ -503,7 +510,8 @@ func runInsertSQL(hasIdempotencyKey, spawnedChild bool) string {
 
 // PrepareRunInsert fills the defaults of run (id, attempt, trigger, mode, queue and state) and
 // returns the statement that creates it. A run with no state is queued, or scheduled when its
-// scheduled time is ahead.
+// scheduled time is ahead of the database clock; the statement decides, and ScanInsertedRun
+// sets run.Status to the state it gave.
 func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if run.ID == "" {
 		run.ID = uuid.Must(uuid.NewV7()).String()
@@ -514,11 +522,12 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if run.TriggeredBy == "" {
 		run.TriggeredBy = domain.TriggerManual
 	}
-	if run.Status == "" || run.Status == domain.RunStateQueued {
+	// A run with no state, or asked to be queued, follows its schedule: the statement gives it
+	// the state the database clock says and ScanInsertedRun reads it back. Until then the run
+	// reads queued, which is only the guess of a caller that has not seen the row.
+	followsSchedule := run.Status == "" || run.Status == domain.RunStateQueued
+	if followsSchedule {
 		run.Status = domain.RunStateQueued
-		if run.ScheduledAt != nil && run.ScheduledAt.After(time.Now()) {
-			run.Status = domain.RunStateScheduled
-		}
 	}
 	mode := run.ExecutionMode
 	if mode == "" {
@@ -588,17 +597,18 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			run.HeartbeatAt,
 			run.RunTimeoutSecsOverride,
 			canaryBucket,
+			followsSchedule,
 		},
 	}, nil
 }
 
-// ScanInsertedRun reads the row of a RunInsert statement into run: the creation time and what
-// the statement pinned, which are the job version, the attempt budget, the run deadline, the
-// queue and the execution mode.
+// ScanInsertedRun reads the row of a RunInsert statement into run: the creation time, the state
+// the statement gave the run, and what it pinned, which are the job version, the attempt budget,
+// the run deadline, the queue and the execution mode.
 func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
 	var queueName string
 	if err := row.Scan(&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
-		&queueName, &run.ExecutionMode); err != nil {
+		&queueName, &run.ExecutionMode, &run.Status); err != nil {
 		return err
 	}
 	// A worker run's ready event is routed by the queue of the version it is

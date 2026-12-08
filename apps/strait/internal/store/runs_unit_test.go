@@ -101,6 +101,8 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*time.Time)) = createdAt
+					// The database decides the state of a run that follows its schedule.
+					*(dest[7].(*domain.RunStateName)) = domain.RunStateScheduled
 					return nil
 				}}
 			},
@@ -120,10 +122,11 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Equal(t, 1, run.Attempt)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
-		require.Len(t, args, 38)
+		require.Len(t, args, 39)
 		require.Equal(t, run.ID, args[0])
 		require.Nil(t, args[3], "job version id")
-		require.Equal(t, domain.RunStateScheduled, args[5])
+		require.Equal(t, domain.RunStateQueued, args[5], "the run goes in asking to follow its schedule")
+		require.Equal(t, true, args[38], "the statement decides the state by the database clock")
 		require.Nil(t, args[6], "failure reason")
 		require.Equal(t, 1, args[7])
 		require.Equal(t, defaultJobQueueName, args[9])

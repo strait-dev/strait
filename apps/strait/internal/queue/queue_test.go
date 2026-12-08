@@ -329,12 +329,13 @@ func TestEnqueue_PreservesExistingValues(t *testing.T) {
 func TestEnqueue_DelayedStatus(t *testing.T) {
 	t.Parallel()
 	db := &mockDBTX{
-		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+		queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
 					if tp, ok := dest[0].(*time.Time); ok {
 						*tp = time.Now()
 					}
+					assignInsertedState(dest, args)
 					return nil
 				},
 			}

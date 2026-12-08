@@ -36,7 +36,7 @@ func (m *mockBatchDB) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResult
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.batches = append(m.batches, b)
-	return &mockInsertResults{scanErr: m.scanErr, closeErr: m.closeErr}
+	return &mockInsertResults{batch: b, scanErr: m.scanErr, closeErr: m.closeErr}
 }
 
 // insertArgs returns the arguments of the run inserts of the only batch sent.
@@ -51,6 +51,8 @@ func (m *mockBatchDB) insertArgs(t *testing.T) [][]any {
 }
 
 type mockInsertResults struct {
+	batch    *pgx.Batch
+	read     int
 	scanErr  error
 	closeErr error
 }
@@ -58,6 +60,11 @@ type mockInsertResults struct {
 func (r *mockInsertResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
 func (r *mockInsertResults) Query() (pgx.Rows, error)         { return nil, nil }
 func (r *mockInsertResults) QueryRow() pgx.Row {
+	var args []any
+	if r.batch != nil && r.read < len(r.batch.QueuedQueries) {
+		args = r.batch.QueuedQueries[r.read].Arguments
+	}
+	r.read++
 	return &mockRow{scanFn: func(dest ...any) error {
 		if r.scanErr != nil {
 			return r.scanErr
@@ -65,6 +72,7 @@ func (r *mockInsertResults) QueryRow() pgx.Row {
 		if createdAt, ok := dest[0].(*time.Time); ok {
 			*createdAt = time.Now()
 		}
+		assignInsertedState(dest, args)
 		return nil
 	}}
 }

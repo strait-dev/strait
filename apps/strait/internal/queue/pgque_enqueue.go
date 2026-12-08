@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,7 +30,7 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 		if err := q.admitRuns(ctx, q.db, []*domain.JobRun{run}); err != nil {
 			return err
 		}
-		if ready {
+		if run.Status == domain.RunStateQueued {
 			if err := q.sendFreshReadyEvent(ctx, q.db, run); err != nil {
 				return err
 			}
@@ -78,14 +77,16 @@ func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain
 }
 
 func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
-	ready := normalizePgQueEnqueueStatus(run)
+	normalizePgQueEnqueueStatus(run)
 	if err := q.runWriter.EnqueueInTx(ctx, tx, run); err != nil {
 		return err
 	}
 	if err := q.admitRuns(ctx, tx, []*domain.JobRun{run}); err != nil {
 		return err
 	}
-	if !ready {
+	// The insert gave the run its state by the database clock; the guess made before it only
+	// chose whether to set up the route first.
+	if run.Status != domain.RunStateQueued {
 		return nil
 	}
 	crashpoint.Hit(crashpoint.QueueBeforeReadyEvent)
@@ -185,6 +186,10 @@ func (q *PgQueQueue) enqueueBatchOnTx(ctx context.Context, tx store.DBTX, runs [
 	return inserted, nil
 }
 
+// normalizePgQueEnqueueStatus guesses, by the clock of this process, whether run will be queued,
+// so a caller can set up the route it needs before it holds a transaction. It is a guess: the
+// insert gives the run the state the database clock says, and a caller that sends a ready event
+// reads run.Status after the insert.
 func normalizePgQueEnqueueStatus(run *domain.JobRun) bool {
 	if run == nil {
 		return false
@@ -192,7 +197,7 @@ func normalizePgQueEnqueueStatus(run *domain.JobRun) bool {
 	if run.Status != "" && run.Status != domain.RunStateQueued {
 		return false
 	}
-	if run.ScheduledAt != nil && run.ScheduledAt.After(time.Now()) {
+	if run.ScheduledAt != nil && run.ScheduledAt.After(store.ProcessNow()) {
 		run.Status = domain.RunStateScheduled
 		return false
 	}

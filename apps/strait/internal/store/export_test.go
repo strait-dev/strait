@@ -1,9 +1,6 @@
 package store
 
-import (
-	"context"
-	"time"
-)
+import "context"
 
 // SetAuditEventPostInsertHookForTest installs a hook invoked after a Record
 // entry is written and before its transaction commits. Returning an error rolls
@@ -24,13 +21,4 @@ func RefuseNestedLeaderLockQuietly(t interface{ Cleanup(func()) }) {
 	was := panicOnNestedLeaderLock
 	panicOnNestedLeaderLock = func() bool { return false }
 	t.Cleanup(func() { panicOnNestedLeaderLock = was })
-}
-
-// UseProcessClockForTest makes the store read the clock of this process from
-// now for the rest of the test, as a process whose clock is off does.
-// Tests that use it must not run in parallel.
-func UseProcessClockForTest(t interface{ Cleanup(func()) }, now func() time.Time) {
-	was := processNow
-	processNow = now
-	t.Cleanup(func() { processNow = was })
 }
