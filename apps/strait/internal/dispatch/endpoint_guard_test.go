@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -61,5 +62,40 @@ func TestGuardCache(t *testing.T) {
 
 		_, ok := cache.Get("e", now)
 		assert.False(t, ok)
+	})
+}
+
+// TestDUR332_TheGuardCacheKeepsAtMostAFixedNumberOfEndpoints pins that the cache cannot grow with
+// the endpoints a node has ever called. An entry used to leave only when the same endpoint was read
+// again after it expired, so an endpoint called once stayed for the life of the process, and
+// endpoints are chosen by tenants.
+func TestDUR332_TheGuardCacheKeepsAtMostAFixedNumberOfEndpoints(t *testing.T) {
+	cache := NewGuardCache(time.Second)
+	allowed := GuardState{CircuitAllowed: true, HealthAllowed: true}
+	now := time.Unix(1_000, 0)
+
+	for wave := range 3 {
+		for i := range maxGuardCacheEntries {
+			cache.SetAllowed(fmt.Sprintf("endpoint-%d-%d", wave, i), now, allowed)
+		}
+		now = now.Add(2 * time.Second) // every entry of the wave has expired
+	}
+	cache.mu.Lock()
+	size := len(cache.entries)
+	cache.mu.Unlock()
+	if size > maxGuardCacheEntries {
+		t.Fatalf("DUR-332 the cache holds %d endpoints, want at most %d", size, maxGuardCacheEntries)
+	}
+
+	t.Run("DUR-332 a full cache of live entries refuses a new one instead of growing", func(t *testing.T) {
+		live := NewGuardCache(time.Hour)
+		for i := range maxGuardCacheEntries + 50 {
+			live.SetAllowed(fmt.Sprintf("live-%d", i), now, allowed)
+		}
+		live.mu.Lock()
+		defer live.mu.Unlock()
+		if len(live.entries) > maxGuardCacheEntries {
+			t.Fatalf("DUR-332 the cache holds %d live endpoints, want at most %d", len(live.entries), maxGuardCacheEntries)
+		}
 	})
 }
