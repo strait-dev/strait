@@ -239,11 +239,11 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
 		testcontainers.WithCmd(PostgresCommand()...),
-		testcontainers.WithReuseByName(sharedContainerName("postgres")),
 		testcontainers.WithWaitStrategy(
 			wait.ForMappedPort("5432/tcp").
 				WithStartupTimeout(180*time.Second),
 		),
+		sharedContainerReuse("postgres"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("start shared postgres container: %w", err)
@@ -259,6 +259,18 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 
 	sharedPostgresVal = &sharedPostgres{Container: container, ConnStr: connStr}
 	return sharedPostgresVal, nil
+}
+
+// sharedContainerReuse is the option that makes a shared container the one a later process finds by
+// name. Ryuk removes a container about ten seconds after the process that created it exits, so a
+// process that found it then would lose its database in the middle of its run. A process reuses
+// the container only when persistence has turned Ryuk off; otherwise it starts its own, which Ryuk
+// removes when that process is done.
+func sharedContainerReuse(kind string) testcontainers.ContainerCustomizer {
+	if os.Getenv("STRAIT_TEST_PERSIST_CONTAINERS") != "1" {
+		return testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { return nil })
+	}
+	return testcontainers.WithReuseByName(sharedContainerName(kind))
 }
 
 func configurePersistentTestcontainers() error {

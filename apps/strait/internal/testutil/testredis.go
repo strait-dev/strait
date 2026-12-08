@@ -137,12 +137,12 @@ func getSharedRedis(ctx context.Context) (*sharedRedis, error) {
 
 	container, err := tcredis.Run(ctx, "redis:8-alpine",
 		testcontainers.WithCmdArgs("--databases", "4096"),
-		testcontainers.WithReuseByName(sharedContainerName("redis")),
 		testcontainers.WithWaitStrategy(
 			wait.ForListeningPort("6379/tcp").
 				SkipInternalCheck().
 				WithStartupTimeout(60*time.Second),
 		),
+		sharedContainerReuse("redis"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("start shared redis container: %w", err)
