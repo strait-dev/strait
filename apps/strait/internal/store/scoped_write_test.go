@@ -352,6 +352,8 @@ func TestBindPlan(t *testing.T) {
 		{"DB-025 a transaction of the project binds nothing", projectBinding{db: scoped, projectID: mine}, inTx(mine, true), nil, nil},
 		{"DB-025 a transaction of another project names the project and puts its own back", projectBinding{db: scoped, projectID: mine}, inTx(other, true),
 			[]string{bindProjectSQL}, []string{bindProjectSQL}},
+		{"DB-025 a transaction of no project names the project and puts none back", projectBinding{db: scoped, projectID: mine}, inTx("", true),
+			[]string{bindProjectSQL}, []string{bindProjectSQL}},
 		{"DB-025 a transaction that knows no project saves, binds and restores", projectBinding{db: scoped, projectID: mine}, inTx("", false),
 			[]string{saveProjectSQL, bindProjectSQL}, []string{restoreProjectSQL}},
 		{"DB-025 a record in a transaction that knows no project binds only if the session is free", projectBinding{db: scoped, projectID: mine, soft: true}, inTx("", false),
@@ -374,6 +376,15 @@ func TestBindPlan(t *testing.T) {
 			assert.Equal(t, tc.after, after)
 		})
 	}
+
+	t.Run("DB-025 a transaction of no project puts back the empty project", func(t *testing.T) {
+		t.Parallel()
+		before, after := projectBinding{db: scoped, projectID: mine}.plan(ContextWithTx(ctx, TxScopedTo(&batchCaptureTx{}, "")))
+		require.Len(t, before, 1)
+		assert.Equal(t, []any{mine}, before[0].Arguments)
+		require.Len(t, after, 1)
+		assert.Equal(t, []any{""}, after[0].Arguments)
+	})
 
 	t.Run("DB-025 a transaction follows a project set through it", func(t *testing.T) {
 		t.Parallel()

@@ -225,7 +225,15 @@ func (p *ScopedPool) Begin(ctx context.Context) (pgx.Tx, error) {
 func (p *ScopedPool) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
 	pool, scope := p.route(ctx)
 	if scope == nil {
-		return pool.BeginTx(ctx, opts)
+		tx, err := pool.BeginTx(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		// A session that is given no scope names no project: its settings last for a
+		// transaction, and nothing here sets one. Saying so lets a write bound to a
+		// project put back '' after it without first reading and saving what the
+		// session named.
+		return TxScopedTo(tx, ""), nil
 	}
 	var batch pgx.Batch
 	batch.BeginTx(opts)

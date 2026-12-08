@@ -193,6 +193,19 @@ func TestScopedPoolRunsStatementsUnderTheContextScope(t *testing.T) {
 			assert.Zero(t, count(t, ctx), "the connection keeps no scope")
 		})
 
+		t.Run("DB-025 a transaction begun with no scope knows it names no project with "+mode.name, func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+
+			project, known := store.TxProject(tx)
+			assert.True(t, known)
+			assert.Empty(t, project)
+			var session string
+			require.NoError(t, tx.QueryRow(ctx, "SELECT COALESCE(current_setting('app.current_project_id', true), '')").Scan(&session))
+			assert.Empty(t, session, "what the transaction knows is what the session names")
+		})
+
 		t.Run("DB-025 a scoped statement cannot write another project with "+mode.name, func(t *testing.T) {
 			_, err := pool.Exec(asA, "UPDATE jobs SET project_id = $1", projB)
 			require.ErrorContains(t, err, "row-level security")
