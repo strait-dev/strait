@@ -23,13 +23,13 @@ type gatedStore struct {
 	err     error
 }
 
-func (s *gatedStore) ask(ctx context.Context, _ int) (int, int, time.Duration, error) {
+func (s *gatedStore) ask(ctx context.Context, _ int, _ int64) (leaseReply, error) {
 	s.calls.Add(1)
 	<-s.release
 	if ctx.Err() != nil {
-		return 0, 0, 0, ctx.Err()
+		return leaseReply{}, ctx.Err()
 	}
-	return s.granted, 1000, time.Minute, s.err
+	return leaseReply{granted: s.granted, left: 1000, ttl: time.Minute}, s.err
 }
 
 type outcomes struct {
@@ -56,29 +56,61 @@ func TestREST176_ASliceIsTimedFromBeforeItWasAsked(t *testing.T) {
 	now := time.Unix(0, 0)
 	l := newLeases(func() time.Time { return now })
 	calls := 0
-	// The reply takes 40s of the window's 60s to arrive.
-	ask := func(context.Context, int) (int, int, time.Duration, error) {
+	// The reply takes 400ms of the window's 600ms to arrive.
+	ask := func(context.Context, int, int64) (leaseReply, error) {
 		calls++
-		now = now.Add(40 * time.Second)
-		return 10, 0, time.Minute, nil
+		now = now.Add(400 * time.Millisecond)
+		return leaseReply{granted: 10, ttl: 600 * time.Millisecond, window: 1}, nil
 	}
-	first, err := l.take(t.Context(), "key", 10, time.Minute, ask)
+	first, err := l.take(t.Context(), "key", 10, 600*time.Millisecond, ask)
 	require.NoError(t, err)
 	require.True(t, first.Allowed)
 
 	t.Run("REST-176 the slice is spent while its window lasts", func(t *testing.T) {
-		result, err := l.take(t.Context(), "key", 10, time.Minute, ask)
+		result, err := l.take(t.Context(), "key", 10, 600*time.Millisecond, ask)
 		require.NoError(t, err)
 		assert.True(t, result.Allowed)
 		assert.Equal(t, 1, calls)
 	})
 
 	t.Run("REST-176 and not after it, even though the reply arrived late", func(t *testing.T) {
-		now = time.Unix(60, 0)
-		_, err := l.take(t.Context(), "key", 10, time.Minute, ask)
+		now = time.Unix(0, 0).Add(600 * time.Millisecond)
+		_, err := l.take(t.Context(), "key", 10, 600*time.Millisecond, ask)
 		require.NoError(t, err)
 		assert.Equal(t, 2, calls)
 	})
+}
+
+// A confirmation is not a new slice: it names the window held and does not make
+// the next slice larger.
+func TestREST186_AConfirmationAsksForTheWindowHeld(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(0, 0)
+	l := newLeases(func() time.Time { return now })
+	type call struct {
+		want    int
+		holding int64
+	}
+	var calls []call
+	ask := func(_ context.Context, want int, holding int64) (leaseReply, error) {
+		calls = append(calls, call{want: want, holding: holding})
+		if holding != 0 {
+			return leaseReply{left: 100, ttl: time.Minute, window: holding, kept: true}, nil
+		}
+		return leaseReply{granted: want + 1, left: 100, ttl: time.Minute, window: 7}, nil
+	}
+	take := func() {
+		result, err := l.take(t.Context(), "key", 200, time.Minute, ask)
+		require.NoError(t, err)
+		require.True(t, result.Allowed)
+	}
+
+	take() // leases 2 and spends 1
+	now = now.Add(confirmEvery)
+	take() // confirms, and spends the other
+	take() // the slice is empty again
+
+	assert.Equal(t, []call{{want: 1}, {want: 1, holding: 7}, {want: 2}}, calls)
 }
 
 func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
@@ -164,7 +196,9 @@ func TestREST165_TheNumberOfLeasesHeldIsBounded(t *testing.T) {
 	t.Parallel()
 	l := newLeases(time.Now)
 	l.maxKeys = 10
-	ask := func(context.Context, int) (int, int, time.Duration, error) { return 1, 100, time.Minute, nil }
+	ask := func(context.Context, int, int64) (leaseReply, error) {
+		return leaseReply{granted: 1, left: 100, ttl: time.Minute}, nil
+	}
 	for i := range 100 {
 		_, err := l.take(t.Context(), strconv.Itoa(i), 100, time.Minute, ask)
 		require.NoError(t, err)

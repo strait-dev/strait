@@ -43,14 +43,21 @@ Redis keys only. No tables. Metrics: `strait_ratelimit_leases_total{outcome}` an
 3. A slice starts at one request and doubles each time it runs out in the same window, up to a
    tenth of what is left and at most 1000. One call per key is in flight; other requests of that key
    wait for it. A window with nothing left is refused from memory until it ends.
-4. On error the method applies its policy.
+4. A node that has held a slice for a second asks Redis again before it spends more of it. While
+   the slice's window is still the open one nothing more is counted; otherwise the slice is dropped
+   and a new one leased. A window is named by the expiry time of its key.
+5. On error the method applies its policy.
 
 ## Invariants and gotchas
 
 - Redis counts a slice before any of it is used, and a node spends it only until the window ends,
   timed from before the call was sent. So a window admits at most the limit while Redis keeps the
-  key, and at most one extra slice per node if Redis loses it. The model is
-  [specs/ratelease](../../specs/ratelease/README.md).
+  key. The model is [specs/ratelease](../../specs/ratelease/README.md).
+- A key can end early: Redis loses it, or its clock jumps forward. No node can tell without asking,
+  so for up to a second more a node may spend its slice of the old window: at most one extra slice
+  per node. A slice that cannot be confirmed is not spent.
+- A key that gets less than one request a second on a node is therefore a round trip per request.
+- The script needs `PEXPIRETIME` and `PEXPIRE ... NX` (Redis 7).
 - A slice a node does not use is not given back, so with several nodes a request can be refused
   short of the limit.
 - A sensitive limit must not be leased: a slice would keep admitting after Redis stopped answering.
@@ -63,9 +70,10 @@ Redis keys only. No tables. Metrics: `strait_ratelimit_leases_total{outcome}` an
 ## Testing
 
 `local_test.go` drives the local windows with a fake clock (`REST-165`). `lease_test.go` and
-`lease_redis_test.go` cover the slices (`REST-174` to `REST-179`). The integration tests run the
-scripts against a real Redis and hold `BenchmarkGeneralRateLimit`. `internal/api` covers the failure policies (`REST-113`,
-`REST-163`).
+`lease_redis_test.go` cover the slices (`REST-174` to `REST-179`), and `lease_confirm_test.go`
+the confirmations (`REST-185` to `REST-187`). The integration tests run the scripts against a real
+Redis and hold `BenchmarkGeneralRateLimit`. `internal/api` covers the failure policies
+(`REST-113`, `REST-163`).
 
 ## Changing it
 

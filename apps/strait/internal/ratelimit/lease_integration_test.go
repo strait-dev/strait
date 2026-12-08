@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/ratelimit"
 )
@@ -75,6 +76,39 @@ func TestIntegration_REST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 
 	assert.Equal(t, int64(2000), admitted.Load(), "REST-175: three nodes share one limit")
 	assert.Less(t, sent.Load(), int64(500), "REST-175: round trips for 4800 requests")
+}
+
+// Redis keeps one expiry time for the whole life of a key, which is how a node
+// tells that the window of its slice is still the open one.
+func TestIntegration_REST185_RedisNamesTheWindowOfASlice(t *testing.T) {
+	t.Parallel()
+	const limit = 1000
+	admin := redis.NewClient(testRedis.Options())
+	t.Cleanup(func() { _ = admin.Close() })
+	key := uniqueKeys() + "named"
+	first, trips := countingLimiter(t)
+	for range 300 {
+		require.True(t, first.AllowOrLocal(t.Context(), key, limit, time.Minute).Allowed)
+	}
+	leased, err := admin.Get(t.Context(), key).Int()
+	require.NoError(t, err)
+	require.Greater(t, leased, 320, "the node holds a slice")
+
+	// Poll slowly enough that the slice outlasts the confirmation.
+	sent := trips.n.Load()
+	require.Eventually(t, func() bool {
+		return first.AllowOrLocal(t.Context(), key, limit, time.Minute).Allowed && trips.n.Load() > sent
+	}, 10*time.Second, 200*time.Millisecond)
+	after, err := admin.Get(t.Context(), key).Int()
+	require.NoError(t, err)
+	assert.Equal(t, leased, after, "REST-186: a confirmed slice counts nothing more")
+
+	// The window ends early and the one that follows is used up.
+	require.NoError(t, admin.Del(t.Context(), key).Err())
+	require.NoError(t, admin.Set(t.Context(), key, limit, time.Minute).Err())
+	assert.Eventually(t, func() bool {
+		return !first.AllowOrLocal(t.Context(), key, limit, time.Minute).Allowed
+	}, 3*time.Second, 200*time.Millisecond, "REST-185: the slice of the old window is dropped")
 }
 
 // BenchmarkGeneralRateLimit is the Redis cost of the project limit per request.
