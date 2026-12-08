@@ -389,13 +389,22 @@ const pgLockNotAvailable = "55P03"
 // runs in id order and attempt_locks then their open attempts in run id order, before anything
 // writes, so writers that hold several runs cannot deadlock (specs/lockorder). result selects from
 // moved. before holds the CTEs that candidates reads.
+//
+// candidates may select runs that are still queued, so a claim can commit while the statement waits
+// for a run's lock. The statement then moves the run the claim made running, and the slot and the
+// attempt the claim wrote are not in the snapshot it reads them from: runLateClaimEffect frees them.
 func moveRunsSQL(candidates, set, result string, before ...string) string {
-	return fencedMoveRunsSQL(candidates, "TRUE", set, result, before...)
+	return buildMoveRunsSQL(candidates, "TRUE", set, result, runLateClaimEffect, before...)
 }
 
 // fencedMoveRunsSQL is moveRunsSQL with a condition on candidates c that is judged once the
-// attempts are locked: attempt_locks holds the run id and the latest heartbeat of each.
+// attempts are locked: attempt_locks holds the run id and the latest heartbeat of each. Its callers
+// move runs that are running, which no claim can take.
 func fencedMoveRunsSQL(candidates, fence, set, result string, before ...string) string {
+	return buildMoveRunsSQL(candidates, fence, set, result, "", before...)
+}
+
+func buildMoveRunsSQL(candidates, fence, set, result, late string, before ...string) string {
 	var leading strings.Builder
 	for _, cte := range before {
 		leading.WriteString(cte + ",\n")
@@ -405,8 +414,22 @@ func fencedMoveRunsSQL(candidates, fence, set, result string, before ...string) 
 		",\nmoved AS (\n\tUPDATE runs r SET " + set +
 		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
 		"\n\tRETURNING old.state AS from_state, r.*\n)" +
-		RunMoveEffects(RunNoLease) + "\n" + result
+		RunMoveEffects(RunNoLease) + late + "\n" + result
 }
+
+// runLateClaimEffect frees what a claim wrote while the statement waited for the run's lock, from a
+// fresh snapshot (release_late_claims). The row it writes is the one statement of the CTE every run
+// of the statement reaches, whether or not there was a claim to free; it is written only for a run
+// that had one.
+const runLateClaimEffect = `,
+late_claims AS (
+	INSERT INTO run_events (run_id, type, level, message)
+	SELECT l, 'claim_released', 'warn', 'a claim that committed while the run was moved was released'
+	FROM release_late_claims(
+		(SELECT array_agg(m.id) FROM changed m WHERE m.state <> 'running'),
+		(SELECT array_agg(s.run_id) FROM run_slots s WHERE s.run_id IN (SELECT id FROM changed)),
+		(SELECT array_agg(t.run_id) FROM attempt_locks t)) AS l
+)`
 
 const runAttemptLocks = `attempt_locks AS (
 	SELECT a.run_id, a.heartbeat_at FROM run_attempts a

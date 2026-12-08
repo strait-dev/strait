@@ -23,7 +23,7 @@ npx everystate -config specs/lockorder/LockOrderBrokenLone.cfg specs/lockorder/L
 
 | Actor | Code |
 |---|---|
-| `set` | `moveRunsSQL` (`internal/store/run_moves.go`): `candidates` locks the runs by id, `attempt_locks` their open attempts by run id, and only then does anything write. `Queries.MoveRuns` and the bulk cancels are built on it. |
+| `set` | `moveRunsSQL` (`internal/store/run_moves.go`): `candidates` locks the runs by id, `attempt_locks` their open attempts by run id, and only then does anything write. `Queries.MoveRuns` and the bulk cancels are built on it. `release_late_claims` then locks the open attempts a claim wrote while the statement waited for a run lock, by run id, under the run locks the statement already holds; no other writer takes an attempt lock without its run, so the second round adds no order the model lacks. |
 | `silent` | the silence fence of `Queries.MoveRuns` (`internal/store/run_move_batch.go`) and of the single move (`moveRun`): the run first, then the attempt whose heartbeat the move compares. |
 | `beat` | `Queries.BatchUpdateHeartbeat` (`internal/store/run_moves.go`) with more than one run. |
 | `lone` | `beatRuns` with one run: a plain update of its open attempt (`runHeartbeatOneSQL`), which holds that one row and waits for no other. |
