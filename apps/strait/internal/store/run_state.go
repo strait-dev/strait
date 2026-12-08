@@ -198,6 +198,38 @@ func (q *Queries) ListRunState(ctx context.Context, runID string) ([]domain.RunS
 	return items, rows.Err()
 }
 
+// ListRunStateScoped is ListRunState for a run of the project. A run of another project lists
+// nothing.
+func (q *Queries) ListRunStateScoped(ctx context.Context, scope ProjectScope, runID string) ([]domain.RunState, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunStateScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list run state: %w", err)
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT rs.run_id, rs.state_key, rs.value, rs.updated_at
+		FROM run_state rs
+		JOIN runs r ON r.id = rs.run_id
+		WHERE rs.run_id = $1 AND `+runOfProject("r", 2)+`
+		ORDER BY rs.state_key ASC LIMIT 10000`, runID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list run state: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.RunState, 0, 16)
+	for rows.Next() {
+		var s domain.RunState
+		if err := rows.Scan(&s.RunID, &s.StateKey, &s.Value, &s.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("list run state scan: %w", err)
+		}
+		items = append(items, s)
+	}
+	return items, rows.Err()
+}
+
 // ListRunStateForActiveRun returns all state rows for the run only when the
 // run is active for the supplied attempt. SDK readers should prefer this
 // over the unscoped ListRunState so terminal/retried tokens cannot fan-out

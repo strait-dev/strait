@@ -247,7 +247,7 @@ connections, job groups, idempotency keys, organization members, the organizatio
 and jobs, and the event relay's outbox queries, which run under a
 `SystemScope` except where they write or look up rows of one project. A request's writes to
 jobs, runs, workflow runs, their step runs, event triggers and API keys are scoped too, and a run
-token's calls are held to the project of the token's run. A request that has a project reads a
+token's calls are held to the project of the token's run: the API's store has only the fenced forms of those calls, so a handler has no unfenced call to fall back to. A request that has a project reads a
 run, job, workflow, workflow run or webhook subscription by id inside that project, and a key
 bound to one environment reads runs and jobs of that environment; an internal-secret request that
 named no project reads by id, and writes under the project of the row it has checked. The reads

@@ -59,11 +59,7 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 		ttlExpiresAt = &t
 	}
 	mem := &domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: key, Value: req.Value, SizeBytes: len(req.Value), TTLExpiresAt: ttlExpiresAt}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
-	}
+	err = s.store.UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrRunConflict), errors.Is(err, store.ErrRunNotFound):
@@ -99,12 +95,7 @@ func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInpu
 	if run == nil {
 		return nil, huma.Error404NotFound("run not found")
 	}
-	var mem *domain.JobMemory
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		mem, err = guardedStore.GetJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
-	} else {
-		mem, err = s.store.GetJobMemory(ctx, run.JobID, input.Key)
-	}
+	mem, err := s.store.GetJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -127,12 +118,7 @@ func (s *Server) handleSDKListMemory(ctx context.Context, input *SDKRunIDInput) 
 		}
 		return nil, huma.Error500InternalServerError("failed to get run")
 	}
-	var items []domain.JobMemory
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		items, err = guardedStore.ListJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
-	} else {
-		items, err = s.store.ListJobMemory(ctx, run.JobID)
-	}
+	items, err := s.store.ListJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -155,12 +141,7 @@ func (s *Server) handleSDKDeleteMemory(ctx context.Context, input *SDKDeleteMemo
 		}
 		return nil, huma.Error500InternalServerError("failed to get run")
 	}
-	var deleteErr error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		deleteErr = guardedStore.DeleteJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
-	} else {
-		deleteErr = s.store.DeleteJobMemory(ctx, run.JobID, input.Key)
-	}
+	deleteErr := s.store.DeleteJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	if deleteErr != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, deleteErr); sdkErr != nil {
 			return nil, sdkErr
