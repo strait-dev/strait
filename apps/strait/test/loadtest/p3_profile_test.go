@@ -17,12 +17,16 @@ package loadtest
 // PERF_PROFILE_SECONDS (load duration, default 30).
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +74,7 @@ func TestP3HotPathProfile(t *testing.T) {
 		cpuDone <- stack.saveProfile(filepath.Join(dir, "cpu.pprof"), fmt.Sprintf("profile?seconds=%d", cpuSeconds))
 	}()
 
+	before := readDatabaseCounters(t)
 	res := stack.attackTriggers(t, jobID, load)
 	require.NoError(t, <-cpuDone)
 	if res.FirstError != nil {
@@ -82,6 +87,7 @@ func TestP3HotPathProfile(t *testing.T) {
 
 	latencies, notStarted := stack.startLatencies(res.Samples, 30*time.Second)
 	start := summarize(latencies)
+	logDatabaseWork(t, before, readDatabaseCounters(t), res.Requests-res.Failures)
 	t.Logf("PERF-PROFILE rate=%d/s duration=%s triggers=%d failures=%d codes=%v not_started=%d api_p50=%s api_p99=%s start %s",
 		rate, load.Duration, res.Requests, res.Failures, res.Codes, notStarted,
 		res.APILatency.P50.Round(time.Microsecond), res.APILatency.P99.Round(time.Microsecond), start)
@@ -113,4 +119,58 @@ func (s *p0Stack) saveProfile(path, endpoint string) error {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+// databaseCounters is what Postgres has counted since its statistics reset.
+type databaseCounters struct {
+	transactions int64
+	tables       map[string]int64
+}
+
+func readDatabaseCounters(t *testing.T) databaseCounters {
+	t.Helper()
+	ctx := context.Background()
+	var counters databaseCounters
+	require.NoError(t, testEnv.DB.Pool.QueryRow(ctx,
+		`SELECT xact_commit + xact_rollback FROM pg_stat_database WHERE datname = current_database()`,
+	).Scan(&counters.transactions))
+	rows, err := testEnv.DB.Pool.Query(ctx,
+		`SELECT relname, n_tup_ins + n_tup_upd + n_tup_del FROM pg_stat_user_tables`)
+	require.NoError(t, err)
+	defer rows.Close()
+	counters.tables = map[string]int64{}
+	for rows.Next() {
+		var name string
+		var writes int64
+		require.NoError(t, rows.Scan(&name, &writes))
+		counters.tables[name] = writes
+	}
+	require.NoError(t, rows.Err())
+	return counters
+}
+
+// logDatabaseWork logs the transactions and the rows written per run, by table,
+// for the tables that took at least a tenth of a row per run.
+func logDatabaseWork(t *testing.T, before, after databaseCounters, runs int) {
+	t.Helper()
+	if runs <= 0 {
+		return
+	}
+	type tableWrites struct {
+		name   string
+		writes float64
+	}
+	var tables []tableWrites
+	for name, writes := range after.tables {
+		if perRun := float64(writes-before.tables[name]) / float64(runs); perRun >= 0.1 {
+			tables = append(tables, tableWrites{name: name, writes: perRun})
+		}
+	}
+	slices.SortFunc(tables, func(a, b tableWrites) int { return cmp.Compare(b.writes, a.writes) })
+	var report strings.Builder
+	for _, table := range tables {
+		fmt.Fprintf(&report, " %s=%.2f", table.name, table.writes)
+	}
+	t.Logf("PERF-DB transactions_per_run=%.2f rows_written_per_run by table:%s",
+		float64(after.transactions-before.transactions)/float64(runs), report.String())
 }

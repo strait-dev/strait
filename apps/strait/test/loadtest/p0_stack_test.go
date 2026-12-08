@@ -374,11 +374,11 @@ type triggerSample struct {
 
 // attackResult is the outcome of one open-loop trigger load.
 type attackResult struct {
-	Load       p0Load
-	Samples    []triggerSample
-	Requests   int
-	Failures   int
-	Codes      map[string]int
+	Load     p0Load
+	Samples  []triggerSample
+	Requests int
+	Failures int
+	Codes    map[string]int
 	// FirstError is the body of the first reply that was not a success.
 	FirstError []byte
 	APILatency vegeta.LatencyMetrics
