@@ -28,6 +28,7 @@ var leaderLocks = map[string]int64{
 	"anomalyMonitorLockID":             anomalyMonitorLockID,
 	"batchAdvisoryLockID":              batchAdvisoryLockID,
 	"debounceAdvisoryLockID":           debounceAdvisoryLockID,
+	"dependencyReleaseLockID":          dependencyReleaseLockID,
 	"dlqAgeOutAdvisoryLockID":          dlqAgeOutAdvisoryLockID,
 	"indexMaintainerAdvisoryLockID":    indexMaintainerAdvisoryLockID,
 	"partitionEnsurerAdvisoryLockID":   partitionEnsurerAdvisoryLockID,

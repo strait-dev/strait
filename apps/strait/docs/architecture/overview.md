@@ -71,7 +71,7 @@ and queue samplers.
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
-missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
+missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, the dependency-release sweep queues held runs whose job dependencies are met (`dependency_release.go`), and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
 Schedules are fired by one worker, the holder of the schedule lock
 (`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
 to look at it; triggers on `jobs` and `workflows` keep the rows. The leader takes due rows in
