@@ -284,8 +284,8 @@ func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store
 			return err
 		}
 	}
-	for _, id := range subjects[store.TimerRunDeadline] {
-		if err := d.timeOutRun(ctx, q, id, fired); err != nil {
+	if ids := subjects[store.TimerRunDeadline]; len(ids) > 0 {
+		if err := d.timeOutRuns(ctx, q, ids, fired); err != nil {
 			return err
 		}
 	}
@@ -352,35 +352,53 @@ func (d *TimerDriver) expireCostGate(ctx context.Context, q *store.Queries, time
 	return nil
 }
 
-// timeOutRun ends a run whose run timeout passed, wherever it waits: queued
-// between attempts, running, waiting or paused.
-func (d *TimerDriver) timeOutRun(ctx context.Context, q *store.Queries, runID string, fired *firedTimers) error {
-	run, err := q.GetRun(ctx, runID)
-	if errors.Is(err, store.ErrRunNotFound) {
+// timeOutRuns ends the runs whose run timeout passed, wherever they wait: queued
+// between attempts, running, waiting or paused. A run that leaves the state read
+// here fails the batch, so its timer stays and finds it again.
+func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []string, fired *firedTimers) error {
+	runs, err := q.GetRunsByIDs(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("load runs past their timeout: %w", err)
+	}
+	now := time.Now()
+	var moves []store.RunMove
+	var parents []string
+	var ending []*domain.JobRun
+	for _, id := range ids {
+		run, ok := runs[id]
+		if !ok {
+			continue
+		}
+		switch run.Status {
+		case domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStatePaused:
+		default:
+			continue
+		}
+		moves = append(moves, store.RunMove{
+			RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
+			Fields: map[string]any{"finished_at": now, "next_retry_at": nil, "error": "run timeout exceeded"},
+		})
+		parents = append(parents, run.ID)
+		ending = append(ending, run)
+	}
+	if len(moves) == 0 {
 		return nil
+	}
+	results, err := q.MoveRuns(ctx, moves)
+	if err == nil {
+		err = errors.Join(results...)
 	}
 	if err != nil {
-		return fmt.Errorf("load run past its timeout: %w", err)
+		return fmt.Errorf("time out runs: %w", err)
 	}
-	switch run.Status {
-	case domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStatePaused:
-	default:
-		return nil
+	if _, err := q.CancelDescendantsOfRuns(ctx, parents, now, "parent run timed out"); err != nil {
+		return fmt.Errorf("cancel children of timed out runs: %w", err)
 	}
-	from, now := run.Status, time.Now()
-	if err := q.UpdateRunStatus(ctx, run.ID, from, domain.RunStateTimedOut, map[string]any{
-		"finished_at":   now,
-		"next_retry_at": nil,
-		"error":         "run timeout exceeded",
-	}); err != nil {
-		return fmt.Errorf("time out run: %w", err)
+	for _, run := range ending {
+		d.logger.Warn("run timed out", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status)
+		run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
+		fired.runs = append(fired.runs, *run)
 	}
-	if _, err := q.CancelRunDescendants(ctx, run.ID, now, "parent run timed out"); err != nil {
-		return fmt.Errorf("cancel children of a timed out run: %w", err)
-	}
-	run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
-	fired.runs = append(fired.runs, *run)
-	d.logger.Warn("run timed out", "run_id", run.ID, "job_id", run.JobID, "from_status", from)
 	return nil
 }
 

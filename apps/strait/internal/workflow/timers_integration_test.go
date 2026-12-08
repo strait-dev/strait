@@ -326,6 +326,74 @@ func TestTimerDriver(t *testing.T) {
 		})
 	}
 
+	t.Run("RUNS-127 runs past their run timeout end in a fixed number of round trips", func(t *testing.T) {
+		trips := func(count int) int64 {
+			s := newTimerStack(t)
+			counter := &testutil.RoundTrips{ScopedOnly: true}
+			pool, err := s.db.TracedPool(ctx, counter)
+			require.NoError(t, err)
+			t.Cleanup(pool.Close)
+			job, err := s.queries.GetJob(ctx, s.jobID)
+			require.NoError(t, err)
+			status := domain.RunStateRunning
+			ids := make([]string, count)
+			for i := range ids {
+				ids[i] = testutil.MustCreateRun(t, ctx, s.queries, job, &testutil.RunOpts{Status: &status}).ID
+			}
+			_, err = s.db.Pool.Exec(ctx, `
+				INSERT INTO timers (kind, subject_id, project_id, fire_at)
+				SELECT 'run_deadline', id, $2, now() FROM unnest($1::text[]) AS id`, ids, s.project)
+			require.NoError(t, err)
+			driver := workflow.NewTimerDriver(store.New(pool), s.callback, "", slog.New(slog.DiscardHandler))
+
+			taken, err := driver.FireDue(counter.Scope(ctx))
+
+			require.NoError(t, err)
+			require.Equal(t, count, taken)
+			var timedOut int
+			require.NoError(t, s.db.Pool.QueryRow(ctx,
+				`SELECT count(*) FROM runs WHERE id = ANY($1::uuid[]) AND state = 'timed_out'`, ids).Scan(&timedOut))
+			require.Equal(t, count, timedOut)
+			return counter.Count()
+		}
+
+		assert.Equal(t, trips(6), trips(40))
+	})
+
+	t.Run("RUNS-127 a run claimed while its timeout fires still times out", func(t *testing.T) {
+		s := newTimerStack(t)
+		job, err := s.queries.GetJob(ctx, s.jobID)
+		require.NoError(t, err)
+		status := domain.RunStateQueued
+		id := testutil.MustCreateRun(t, ctx, s.queries, job, &testutil.RunOpts{Status: &status}).ID
+		_, err = s.db.Pool.Exec(ctx,
+			`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', $1, $2, now())`, id, s.project)
+		require.NoError(t, err)
+		claim, err := s.db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = claim.Rollback(ctx) }()
+		_, err = claim.Exec(ctx, `UPDATE runs SET state = 'running', started_at = now() WHERE id = $1`, id)
+		require.NoError(t, err)
+		var fired error
+		var wg conc.WaitGroup
+		wg.Go(func() { _, fired = s.driver.FireDue(ctx) })
+		require.Eventually(t, func() bool {
+			var blocked bool
+			err := s.db.Pool.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&blocked)
+			return err == nil && blocked
+		}, 10*time.Second, 10*time.Millisecond)
+		require.NoError(t, claim.Commit(ctx))
+		wg.Wait()
+
+		require.NoError(t, fired)
+		run, err := s.queries.GetRun(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateTimedOut, run.Status)
+		assert.Empty(t, s.timers(t)[store.TimerRunDeadline])
+	})
+
 	t.Run("PIPE-196 a second firing for a sleep that ended releases nothing", func(t *testing.T) {
 		s := newTimerStack(t)
 		run := s.run(t,
