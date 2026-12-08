@@ -349,7 +349,7 @@ func (q *Queries) GetWebhookDelivery(ctx context.Context, projectID, id string) 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, ErrWebhookDeliveryNotFound
 		}
 		return nil, fmt.Errorf("get webhook delivery: %w", err)
 	}
@@ -379,12 +379,27 @@ func (q *Queries) RetryWebhookDelivery(ctx context.Context, scope ProjectScope, 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, now, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("webhook delivery not retriable")
+			return nil, q.refusedDeliveryRetry(ctx, projectID, id)
 		}
 		return nil, fmt.Errorf("retry webhook delivery: %w", err)
 	}
 
 	return d, nil
+}
+
+// refusedDeliveryRetry names why a retry matched no row: the delivery is outside
+// the project, or it is in it and not retriable.
+func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, id string) error {
+	var found int
+	err := q.db.QueryRow(ctx, `SELECT 1 FROM webhook_deliveries WHERE id = $1 AND project_id = $2
+		AND `+liveProject("$2"), id, projectID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrWebhookDeliveryNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("retry webhook delivery: %w", err)
+	}
+	return ErrWebhookDeliveryNotRetriable
 }
 
 func (q *Queries) ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error) {
@@ -703,7 +718,7 @@ func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id strin
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, newID, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, ErrWebhookDeliveryNotFound
 		}
 		return nil, fmt.Errorf("replay webhook delivery: %w", err)
 	}

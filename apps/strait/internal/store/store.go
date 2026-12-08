@@ -59,6 +59,9 @@ var (
 	ErrLogDrainLimitExceeded            = errors.New("log drain limit exceeded")
 	ErrJobMemoryPerKeyLimitExceeded     = errors.New("job memory per-key limit exceeded")
 	ErrJobMemoryPerJobLimitExceeded     = errors.New("job memory per-job limit exceeded")
+	ErrWebhookDeliveryNotFound          = errors.New("webhook delivery not found")
+	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
+	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
 )
 
 type DBTX interface {

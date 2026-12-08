@@ -50,7 +50,7 @@ func TestScopedJobWritesHoldTheScope(t *testing.T) {
 			if env, ok := outsider.scope.(store.Scope); ok {
 				stolen.EnvironmentID = env.EnvironmentID()
 			}
-			require.ErrorIs(t, q.UpdateJob(ctx, outsider.scope, &stolen), store.ErrJobVersionConflict)
+			require.ErrorIs(t, q.UpdateJob(ctx, outsider.scope, &stolen), store.ErrJobNotFound)
 			assert.Equal(t, job.Name, read(t).Name)
 		})
 

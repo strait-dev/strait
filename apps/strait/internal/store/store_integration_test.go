@@ -3087,9 +3087,9 @@ func TestJobDependency_CRUD(t *testing.T) {
 	require.Len(t, emptyDeps,
 
 		0)
-	require.NoError(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
+	require.ErrorIs(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		newID(),
-	))
+	), store.ErrJobDependencyNotFound)
 
 }
 

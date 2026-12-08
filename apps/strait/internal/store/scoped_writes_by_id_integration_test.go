@@ -39,12 +39,7 @@ func TestScopedWritesByIDHoldTheProject(t *testing.T) {
 		t.Helper()
 		before := rowText(t, table, id)
 		require.NotEmpty(t, before)
-		err := write(other)
-		if notFound != nil {
-			require.ErrorIs(t, err, notFound)
-		} else {
-			require.NoError(t, err)
-		}
+		require.ErrorIs(t, write(other), notFound)
 		assert.Equal(t, before, rowText(t, table, id))
 	}
 
@@ -84,7 +79,7 @@ func TestScopedWritesByIDHoldTheProject(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, dep.ID, got.ID)
 
-		refused(t, "job_dependencies", dep.ID, nil, func(s store.ProjectScope) error {
+		refused(t, "job_dependencies", dep.ID, store.ErrJobDependencyNotFound, func(s store.ProjectScope) error {
 			return q.DeleteJobDependency(ctx, s, dep.ID)
 		})
 		require.NoError(t, q.DeleteJobDependency(ctx, owner, dep.ID))
@@ -119,12 +114,14 @@ func TestScopedWritesByIDHoldTheProject(t *testing.T) {
 
 		before := rowText(t, "webhook_deliveries", delivery.ID)
 		_, err := q.RetryWebhookDelivery(ctx, other, delivery.ID)
-		require.Error(t, err)
+		require.ErrorIs(t, err, store.ErrWebhookDeliveryNotFound)
 		assert.Equal(t, before, rowText(t, "webhook_deliveries", delivery.ID))
 
 		retried, err := q.RetryWebhookDelivery(ctx, owner, delivery.ID)
 		require.NoError(t, err)
 		assert.Equal(t, delivery.ID, retried.ID)
+		_, err = q.RetryWebhookDelivery(ctx, owner, delivery.ID)
+		require.ErrorIs(t, err, store.ErrWebhookDeliveryNotRetriable, "a pending delivery is in scope but cannot be retried")
 	})
 
 	t.Run("DB-008 change a run", func(t *testing.T) {
