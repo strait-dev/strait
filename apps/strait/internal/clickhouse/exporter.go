@@ -146,6 +146,11 @@ type BillingEventRecord struct {
 }
 
 const (
+	// defaultFlushTimeout bounds one periodic insert; defaultFinalFlushTimeout
+	// bounds the last one, which Stop and the shutdown wait for.
+	defaultFlushTimeout      = 15 * time.Second
+	defaultFinalFlushTimeout = 10 * time.Second
+
 	// maxFlushRetries is the maximum number of consecutive flush failures before
 	// a batch is dropped to prevent unbounded growth.
 	maxFlushRetries = 2
@@ -190,6 +195,10 @@ type Exporter struct {
 	stopOnce        sync.Once
 	stopCh          chan struct{}
 	done            chan struct{}
+
+	// flushTimeout and finalFlushTimeout override the defaults when set.
+	flushTimeout      time.Duration
+	finalFlushTimeout time.Duration
 }
 
 // NewExporter creates a new async exporter. Returns nil if client is nil or disabled.
@@ -305,10 +314,10 @@ func (e *Exporter) Start(ctx context.Context) {
 			case <-ticker.C:
 				e.flush(ctx)
 			case <-e.stopCh:
-				e.flush(ctx) // Final flush.
+				e.flushWithin(ctx, e.finalFlushTimeoutOrDefault())
 				return
 			case <-ctx.Done():
-				e.flush(context.Background()) // Use background ctx for final flush.
+				e.flushWithin(context.WithoutCancel(ctx), e.finalFlushTimeoutOrDefault())
 				return
 			}
 		}
@@ -329,7 +338,26 @@ func (e *Exporter) Stop() {
 	<-e.done
 }
 
+// flush sends the buffered records within the periodic flush timeout.
 func (e *Exporter) flush(ctx context.Context) {
+	timeout := e.flushTimeout
+	if timeout <= 0 {
+		timeout = defaultFlushTimeout
+	}
+	e.flushWithin(ctx, timeout)
+}
+
+func (e *Exporter) finalFlushTimeoutOrDefault() time.Duration {
+	if e.finalFlushTimeout > 0 {
+		return e.finalFlushTimeout
+	}
+	return defaultFinalFlushTimeout
+}
+
+// flushWithin sends the buffered records and gives the insert at most timeout.
+// ClickHouse is never required for correctness, so a stalled server must cost
+// this loop one timeout and must never hold Stop, and so the shutdown, open.
+func (e *Exporter) flushWithin(ctx context.Context, timeout time.Duration) {
 	e.logDropped()
 
 	e.mu.Lock()
@@ -343,7 +371,9 @@ func (e *Exporter) flush(ctx context.Context) {
 	}
 
 	batch := taken.records()
-	if err := e.insertBatch(ctx, batch); err != nil {
+	flushCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := e.insertBatch(flushCtx, batch); err != nil {
 		e.logger.Error("clickhouse exporter flush failed", "count", len(batch), "error", err)
 		if e.metrics != nil && e.metrics.FlushFailures != nil {
 			e.metrics.FlushFailures.Add(ctx, 1)
