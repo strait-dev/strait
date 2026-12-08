@@ -44,7 +44,7 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
    the same statement sets `fed_seq` on the cursor row of each drain of that project, creating the
    row if the drain has none.
 2. When woken by a committed feed, when a send of its own ends, and every interval, a node claims
-   up to 10 drains that are behind their feed (`fed_seq > last_seq`, read through
+   up to 25 drains that are behind their feed (`fed_seq > last_seq`, read through
    `idx_log_drain_cursors_behind`), the longest unserved first. The claim leases the cursor for 2
    minutes and stores where the batch ends: at most 100 runs. Its cost follows the drains behind,
    not the drains that exist. The claim picks its drains without a lock, locks them in key
