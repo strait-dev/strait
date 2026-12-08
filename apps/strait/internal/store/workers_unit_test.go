@@ -380,7 +380,8 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 		cutoff := now.Add(-time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FOR UPDATE OF wt SKIP LOCKED")
+				require.Contains(t, sql, "FOR UPDATE OF wt")
+				require.NotContains(t, sql, "SKIP LOCKED")
 				require.Equal(t, []any{"result_received", cutoff, 100, "finalizing"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerTaskScanFn(now, true)}}, nil
 			},

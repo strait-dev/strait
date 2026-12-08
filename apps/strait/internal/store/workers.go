@@ -209,6 +209,8 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 // selects (id, run_id) of the tasks. A running run with attempts left goes back to the queue with
 // the attempt spent; one on its last attempt keeps running with no open task, and the reaper ends
 // it. reason is the placeholder of the error recorded on the run. It returns the number of tasks.
+// The tasks are locked in id order before they are failed, the order every claim of worker tasks
+// uses, so two statements that hold several of them cannot wait on each other.
 func requeueLostWorkerRunsSQL(openTasks, reason string) string {
 	return `
 WITH open_tasks AS (` + openTasks + `),
@@ -229,9 +231,14 @@ moved AS (
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*
 )` + RunMoveEffects(RunNoLease) + `,
+locked_tasks AS MATERIALIZED (
+	SELECT l.id
+	FROM (SELECT id FROM open_tasks ORDER BY id) o
+	CROSS JOIN LATERAL (SELECT wt.id FROM worker_tasks wt WHERE wt.id = o.id FOR UPDATE OF wt) l
+),
 failed_tasks AS (
 	UPDATE worker_tasks SET status = 'failed', finished_at = now()
-	WHERE id IN (SELECT id FROM open_tasks)
+	WHERE id IN (SELECT id FROM locked_tasks)
 	RETURNING id
 )
 SELECT count(*) FROM failed_tasks`
@@ -522,6 +529,12 @@ func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
 // ClaimRecoverableWorkerTaskResults claims durable worker results that reached
 // the stream boundary but were never finalized, usually because the API process
 // crashed after the handoff.
+//
+// Sweeps on several nodes may pick the same tasks without a lock. Each locks
+// its picks in id order, checks them again once the lock is held, and moves
+// only the ones still waiting to finalizing (specs/rowclaim). The update adds
+// no checks of its own: the locks last until it ends, and extra conditions
+// push the planner off the primary key.
 func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimRecoverableWorkerTaskResults")
 	defer span.End()
@@ -530,7 +543,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		limit = 100
 	}
 	rows, err := q.db.Query(ctx,
-		`WITH target AS (
+		`WITH picked AS MATERIALIZED (
 			SELECT wt.id
 			FROM worker_tasks wt
 			JOIN runs jr ON jr.id = wt.run_id
@@ -541,7 +554,20 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 			  AND jr.state = 'running'
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
-			FOR UPDATE OF wt SKIP LOCKED
+		),
+		target AS MATERIALIZED (
+			SELECT l.id
+			FROM (SELECT id FROM picked ORDER BY id) p
+			CROSS JOIN LATERAL (
+				SELECT wt.id
+				FROM worker_tasks wt
+				WHERE wt.id = p.id
+				  AND wt.status = $1
+				  AND wt.result_status IS NOT NULL
+				  AND wt.result_received_at IS NOT NULL
+				  AND wt.result_received_at < $2
+				FOR UPDATE OF wt
+			) l
 		)
 		UPDATE worker_tasks wt
 		SET status = $4

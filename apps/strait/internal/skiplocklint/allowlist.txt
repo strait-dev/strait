@@ -5,5 +5,4 @@
 # "owner" is the work item or phase that removes the uses. The list only
 # shrinks: lower or remove a line when its uses go away. No new line is added.
 
-internal/store/workers.go 1 P4 worker task claim
 internal/store/workflow_progression_events.go 3 P5 pipeline progression claim
