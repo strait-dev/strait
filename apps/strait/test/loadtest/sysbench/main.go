@@ -52,11 +52,27 @@ func main() {
 	list := flag.Bool("list", false, "list the scenarios")
 	overrides := envFlag{}
 	flag.Var(overrides, "env", "server setting as KEY=VALUE for every run, repeatable; wins over the scenario's own, such as DB_MAX_CONNS=100")
+	capacity := flag.Bool("capacity", false, "run the capacity matrix: each area as a step load on every binary")
+	areasFlag := flag.String("areas", "all", "capacity areas, comma separated, or all")
+	configs := flag.String("configs", "default,pool200", "capacity configurations: default, and pool200 for the areas that have a tuned row")
+	capReport := flag.String("capacity-report", "", "render the capacity cells of -out into this directory as capacity.md and capacity.json")
+	memoryGB := flag.Int("memory-gb", 8, "memory of the box, written into the capacity report")
+	var commits binaryFlag
+	flag.Var(&commits, "commit", "label=commit of a binary, written into the capacity report, repeatable")
 	flag.Parse()
 
 	if *list {
 		for _, s := range allScenarios() {
 			fmt.Printf("%-12s %s\n", s.Name, s.Title)
+		}
+		for _, a := range allAreas() {
+			fmt.Printf("%-16s capacity: %s\n", a.Name, a.Title)
+		}
+		return
+	}
+	if *capReport != "" {
+		if err := renderCapacity(*out, *capReport, parseBinaries(commits), *memoryGB); err != nil {
+			log.Fatal(err)
 		}
 		return
 	}
@@ -72,6 +88,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides}
+	if *capacity {
+		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := runAll(ctx, bins, *only, *rounds, *out, sc); err != nil {
 		log.Fatal(err)
 	}

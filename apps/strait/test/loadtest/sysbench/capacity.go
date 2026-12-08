@@ -1,0 +1,500 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"strait/test/loadtest/diag"
+)
+
+// The capacity matrix runs each area of the engine on every binary as a step
+// load: the offered load rises one step at a time on one server until a step
+// breaks the objective, and the last step that held is the area's maximum
+// sustainable load. A cell is one area on one binary at one configuration, on a
+// fresh database.
+
+const (
+	// sloStartP99 is the p99 trigger to start a step must stay under.
+	sloStartP99 = time.Second
+	// sloMaxShed is the share of 429 answers a step may carry.
+	sloMaxShed = 0.01
+	// defaultBurstBudget is how long a burst may take to finish when the area
+	// does not name its own.
+	defaultBurstBudget = 30 * time.Second
+	// stepHold is how long a rate step offers its load.
+	stepHold = 20 * time.Second
+	// stepDrain bounds the wait for a step's runs to start and finish.
+	stepDrain = 25 * time.Second
+	// cellTimeout bounds one cell.
+	cellTimeout = 10 * time.Minute
+)
+
+// loadKind says what holding the objective means for an area.
+type loadKind string
+
+const (
+	// kindRate offers a steady load; a step holds when its p99 start stays under
+	// the objective and everything it accepted finishes.
+	kindRate loadKind = "rate"
+	// kindBurst offers a batch at once; a step holds when the whole batch
+	// finishes within the area's budget.
+	kindBurst loadKind = "burst"
+)
+
+// area is one row of the capacity report.
+type area struct {
+	Name  string
+	Title string
+	// Unit names what Load counts, per second for a rate area.
+	Unit  string
+	Kind  loadKind
+	Steps []float64
+	// Hold overrides stepHold.
+	Hold time.Duration
+	// Budget is how long a burst may take; zero means defaultBurstBudget.
+	Budget time.Duration
+	// Tuned also runs the area with DB_MAX_CONNS=200.
+	Tuned bool
+	// AlwaysLast runs the largest step even after a step broke, for areas whose
+	// largest step is a figure the report must carry.
+	AlwaysLast bool
+	// Warmup offers the first step's load once, unrecorded, before the steps.
+	Warmup bool
+	// Env is extra server settings.
+	Env map[string]string
+	// GRPC starts the server's worker stream listener on a free port, which the
+	// cell reads from grpcAddr.
+	GRPC bool
+	// KeepBodies makes the endpoint keep request bodies, which workflow areas read.
+	KeepBodies bool
+	// Needs returns why the binary cannot run the area, or "".
+	Needs func(label string) string
+	// Setup builds the area on a fresh server and returns its step function.
+	Setup func(ctx context.Context, c *cell) (stepFunc, error)
+}
+
+// stepFunc offers one step of load and returns what it measured.
+type stepFunc func(ctx context.Context, load float64, hold time.Duration) (stepOut, error)
+
+// cost is the database and CPU cost of one unit of work.
+type cost struct {
+	Units          int     `json:"units"`
+	Statements     float64 `json:"statements"`
+	Commits        float64 `json:"commits"`
+	WALBytes       float64 `json:"wal_bytes"`
+	PostgresCPUMs  float64 `json:"postgres_cpu_ms"`
+	ServerCPUMs    float64 `json:"server_cpu_ms"`
+	PostgresCPUPct float64 `json:"postgres_cpu_pct_of_one_core"`
+	ServerCPUPct   float64 `json:"server_cpu_pct_of_one_core"`
+	PeakConns      int     `json:"peak_connections"`
+}
+
+// stepOut is one step of a cell.
+type stepOut struct {
+	Load float64 `json:"load"`
+	Held bool    `json:"held"`
+	// Why names the objective a broken step missed.
+	Why       string         `json:"why,omitempty"`
+	Offered   int            `json:"offered"`
+	Accepted  int            `json:"accepted"`
+	Codes     map[string]int `json:"codes,omitempty"`
+	ErrorRate float64        `json:"error_rate"`
+	ShedRate  float64        `json:"shed_rate"`
+	// Latencies holds the area's named samples; "start" is the one the objective
+	// reads, "handoff" is a step's wait behind the one it depends on.
+	Latencies  map[string]latency `json:"latencies,omitempty"`
+	Units      int                `json:"units"`
+	Completed  int                `json:"completed"`
+	Unfinished int                `json:"unfinished"`
+	// UnitsPerSec is completed runs per second from the first offer to the last
+	// completion.
+	UnitsPerSec  float64            `json:"units_per_sec"`
+	DrainSecs    float64            `json:"drain_secs"`
+	Values       map[string]float64 `json:"values,omitempty"`
+	Cost         cost               `json:"cost"`
+	OpenCircuits int                `json:"open_circuits"`
+	Notes        []string           `json:"notes,omitempty"`
+}
+
+func (s *stepOut) lat(name string, sample []time.Duration) {
+	if s.Latencies == nil {
+		s.Latencies = map[string]latency{}
+	}
+	s.Latencies[name] = summarize(sample)
+}
+
+func (s *stepOut) val(name string, v float64) {
+	if s.Values == nil {
+		s.Values = map[string]float64{}
+	}
+	s.Values[name] = v
+}
+
+func (s *stepOut) notef(format string, args ...any) {
+	s.Notes = append(s.Notes, fmt.Sprintf(format, args...))
+}
+
+// applyCodes fills the error and shed rates from the answer codes of the offers.
+func (s *stepOut) applyCodes(codes map[string]int, requests int) {
+	s.Codes = codes
+	s.Offered = requests
+	ok := codes["200"] + codes["201"] + codes["202"] + codes["204"]
+	s.ShedRate = ratio(codes["429"], requests) / 100
+	s.ErrorRate = ratio(requests-ok-codes["429"], requests) / 100
+}
+
+// judge decides whether the step held the objective of its area.
+func (s *stepOut) judge(a area) {
+	var why []string
+	if s.ErrorRate > 0 {
+		why = append(why, fmt.Sprintf("errors %.2f%%", s.ErrorRate*100))
+	}
+	if s.ShedRate > sloMaxShed {
+		why = append(why, fmt.Sprintf("shed %.1f%%", s.ShedRate*100))
+	}
+	if s.Unfinished > 0 {
+		why = append(why, fmt.Sprintf("%d of %d units unfinished", s.Unfinished, s.Units))
+	}
+	objective := func(name string) {
+		if p99 := s.Latencies[name].P99; p99 > millis(sloStartP99) {
+			why = append(why, fmt.Sprintf("%s p99 %.0f ms", name, p99))
+		}
+	}
+	switch a.Kind {
+	case kindRate:
+		for _, name := range []string{"start", "handoff", "delivery", "read"} {
+			objective(name)
+		}
+	case kindBurst:
+		objective("stream")
+		budget := a.Budget
+		if budget == 0 {
+			budget = defaultBurstBudget
+		}
+		if s.DrainSecs > budget.Seconds() {
+			why = append(why, fmt.Sprintf("took %.0f s of a %.0f s budget", s.DrainSecs, budget.Seconds()))
+		}
+	}
+	s.Held = len(why) == 0
+	s.Why = strings.Join(why, "; ")
+}
+
+// cellResult is one area on one binary at one configuration.
+type cellResult struct {
+	Area    string    `json:"area"`
+	Title   string    `json:"title"`
+	Unit    string    `json:"unit"`
+	Kind    string    `json:"kind"`
+	Binary  string    `json:"binary"`
+	Config  string    `json:"config"`
+	VCPU    int       `json:"vcpu"`
+	Skipped string    `json:"skipped,omitempty"`
+	Invalid string    `json:"invalid,omitempty"`
+	Failed  string    `json:"failed,omitempty"`
+	Steps   []stepOut `json:"steps,omitempty"`
+	// MaxLoad is the load of the last step that held, zero when none did.
+	MaxLoad float64 `json:"max_load"`
+	// MaxUnitsPerSec is the completed runs per second of that step.
+	MaxUnitsPerSec float64 `json:"max_units_per_sec"`
+	// Common is the first step, the load every binary is read at.
+	Common   *stepOut `json:"common,omitempty"`
+	WallSecs float64  `json:"wall_secs"`
+	// Values are figures of the cell's setup, such as how long the streams took
+	// to connect.
+	Values map[string]float64 `json:"values,omitempty"`
+}
+
+// cell is what an area's setup runs in.
+type cell struct {
+	e      *env
+	bin    namedBinary
+	config string
+	// scratch holds the fresh counters of the window a step measures.
+	circuits func(ctx context.Context) (int, error)
+	// grpcAddr is where the server's worker streams listen, when the area asked.
+	grpcAddr string
+	// cleanup runs, last first, when the cell ends.
+	cleanup []func()
+	// values are figures of the setup the report carries with the cell.
+	values map[string]float64
+}
+
+// isV1 reports whether the binary is the pre-v2 baseline.
+func isV1(label string) bool { return label == "master" }
+
+// window measures the resource cost of what a step runs between its start and
+// the returned end function. units is how many runs the window created.
+func (c *cell) window(ctx context.Context) (end func(units int) cost, err error) {
+	if err := c.e.begin(ctx); err != nil {
+		return nil, err
+	}
+	return func(units int) cost {
+		res := &result{}
+		if err := c.e.end(ctx, res, units); err != nil {
+			log.Printf("capacity: close the cost window: %v", err)
+		}
+		return cost{
+			Units:          units,
+			Statements:     res.StatementsPerRun,
+			Commits:        res.CommitsPerRun,
+			WALBytes:       res.WALBytesPerRun,
+			PostgresCPUMs:  res.PostgresCPUPerRun,
+			ServerCPUMs:    res.ServerCPUPerRun,
+			PostgresCPUPct: res.PostgresCPUPct,
+			ServerCPUPct:   res.ServerCPUPct,
+			PeakConns:      res.PeakConnections,
+		}
+	}, nil
+}
+
+// runCell runs one area on one binary at one configuration.
+func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config string, logDir string, sc scale) *cellResult {
+	cr := &cellResult{
+		Area: a.Name, Title: a.Title, Unit: a.Unit, Kind: string(a.Kind),
+		Binary: bin.Label, Config: config, VCPU: vcpu(),
+	}
+	if a.Needs != nil {
+		if why := a.Needs(bin.Label); why != "" {
+			cr.Skipped = why
+			return cr
+		}
+	}
+	started := time.Now()
+	defer func() { cr.WallSecs = time.Since(started).Seconds() }()
+
+	cellCtx, cancel := context.WithTimeout(ctx, cellTimeout)
+	defer cancel()
+	database := fmt.Sprintf("cap_%s_%s_%s", strings.ReplaceAll(a.Name, "-", "_"), strings.ReplaceAll(bin.Label, "-", "_"), config)
+	if err := in.freshDatabase(cellCtx, database); err != nil {
+		cr.Failed = err.Error()
+		return cr
+	}
+	ep, err := startEndpoint(a.KeepBodies)
+	if err != nil {
+		cr.Failed = err.Error()
+		return cr
+	}
+	e := &env{infra: in, endpoint: ep, database: database, scale: sc}
+	e.diagEnv, e.diagOn = diag.FromEnv()
+	e.diagLabel = fmt.Sprintf("%s__%s__%s", a.Name, bin.Label, config)
+	defer e.stop(context.WithoutCancel(ctx))
+	sequin, err := startFakeSequin()
+	if err != nil {
+		cr.Failed = err.Error()
+		return cr
+	}
+	defer sequin.close()
+	settings := mergeSettings(sequin.settings(), a.Env, e.diagEnv.ServerSettings())
+	if config == "pool200" {
+		settings["DB_MAX_CONNS"] = "200"
+	}
+	for k, v := range sc.Env {
+		settings[k] = v
+	}
+	grpcAddr := ""
+	if a.GRPC {
+		port, err := freePort()
+		if err != nil {
+			cr.Failed = err.Error()
+			return cr
+		}
+		settings["GRPC_PORT"] = strconv.Itoa(port)
+		grpcAddr = fmt.Sprintf("127.0.0.1:%d", port)
+	}
+	srv, err := startServer(cellCtx, bin.Path, bin.Label, database, logDir, settings)
+	if err != nil {
+		cr.Failed = err.Error()
+		return cr
+	}
+	e.server = srv
+	e.client = newClient(srv.URL, 512)
+	c := &cell{e: e, bin: bin, config: config, grpcAddr: grpcAddr, values: map[string]float64{}}
+	c.circuits = c.openCircuits
+	defer func() {
+		for i := len(c.cleanup) - 1; i >= 0; i-- {
+			c.cleanup[i]()
+		}
+	}()
+
+	step, err := a.Setup(cellCtx, c)
+	if err != nil {
+		cr.Failed = fmt.Sprintf("setup: %v", err)
+		return cr
+	}
+	hold := a.Hold
+	if hold == 0 {
+		hold = stepHold
+	}
+	hold = sc.dur(hold)
+	if a.Warmup {
+		// The first requests of a fresh server meet cold pools and caches; a
+		// short unrecorded load at the first step's rate gets them out of the
+		// way of the measured steps.
+		if _, err := step(cellCtx, a.Steps[0], min(hold, 6*time.Second)); err != nil {
+			log.Printf("capacity: %s on %s warm-up: %v", a.Name, bin.Label, err)
+		}
+	}
+	for i, load := range a.Steps {
+		if cellCtx.Err() != nil {
+			cr.Failed = fmt.Sprintf("cell timed out after %s", cellTimeout)
+			break
+		}
+		last := i == len(a.Steps)-1
+		if len(cr.Steps) > 0 && !cr.Steps[len(cr.Steps)-1].Held && !(a.AlwaysLast && last) {
+			break
+		}
+		log.Printf("capacity: %s on %s (%s) step %g %s", a.Name, bin.Label, config, load, a.Unit)
+		out, err := step(cellCtx, load, hold)
+		out.Load = load
+		if err != nil {
+			out.notef("step failed: %v", err)
+			out.Held, out.Why = false, "step failed: "+err.Error()
+			cr.Steps = append(cr.Steps, out)
+			if cellCtx.Err() == nil && ctx.Err() == nil {
+				continue
+			}
+			break
+		}
+		n, cerr := c.circuits(cellCtx)
+		if cerr != nil {
+			out.notef("circuit state not read: %v", cerr)
+		}
+		out.OpenCircuits = n
+		out.judge(a)
+		if n > 0 {
+			cr.Invalid = fmt.Sprintf("%d endpoint circuits were open after step %g", n, load)
+		}
+		cr.Steps = append(cr.Steps, out)
+		log.Printf("capacity: %s on %s (%s) step %g: held=%v %s", a.Name, bin.Label, config, load, out.Held, out.Why)
+		if cr.Invalid != "" {
+			break
+		}
+	}
+	cr.Values = c.values
+	cr.finish()
+	return cr
+}
+
+// finish fills the figures the report reads from the steps.
+func (cr *cellResult) finish() {
+	if len(cr.Steps) > 0 {
+		first := cr.Steps[0]
+		cr.Common = &first
+	}
+	for _, s := range cr.Steps {
+		if s.Held && s.Load >= cr.MaxLoad {
+			cr.MaxLoad = s.Load
+			cr.MaxUnitsPerSec = s.UnitsPerSec
+		}
+	}
+}
+
+// capacityFile is what a capacity run writes next to its cells.
+type capacityFile struct {
+	GeneratedAt string        `json:"generated_at"`
+	VCPU        int           `json:"vcpu"`
+	Binaries    []binaryInfo  `json:"binaries"`
+	Cells       []*cellResult `json:"cells"`
+}
+
+type binaryInfo struct {
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
+// runCapacity runs the areas on every binary and configuration, one fresh
+// database per cell, alternating the binaries' order from area to area.
+func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir string, sc scale) error {
+	areas, err := selectAreas(only)
+	if err != nil {
+		return err
+	}
+	bins := parseBinaries(rawBins)
+	if err := os.MkdirAll(filepath.Join(outDir, "cells"), 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", outDir, err)
+	}
+	logDir := filepath.Join(outDir, "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", logDir, err)
+	}
+	in, err := startInfra(ctx)
+	if err != nil {
+		return err
+	}
+	defer in.close(context.WithoutCancel(ctx))
+
+	wanted := strings.Split(configs, ",")
+	for idx, a := range areas {
+		for _, config := range wanted {
+			config = strings.TrimSpace(config)
+			if config == "pool200" && !a.Tuned {
+				continue
+			}
+			for _, bin := range order(bins, 1, idx) {
+				if ctx.Err() != nil {
+					return fmt.Errorf("interrupted: %w", ctx.Err())
+				}
+				cr := runCell(ctx, in, a, bin, config, logDir, sc)
+				if err := writeCell(outDir, cr); err != nil {
+					return err
+				}
+				log.Printf("capacity: %s on %s (%s): max %g %s, %.0f runs/s%s", a.Name, bin.Label, config,
+					cr.MaxLoad, a.Unit, cr.MaxUnitsPerSec, cellNote(cr))
+			}
+		}
+	}
+	return nil
+}
+
+func cellNote(cr *cellResult) string {
+	switch {
+	case cr.Skipped != "":
+		return " (skipped: " + cr.Skipped + ")"
+	case cr.Invalid != "":
+		return " (INVALID: " + cr.Invalid + ")"
+	case cr.Failed != "":
+		return " (failed: " + cr.Failed + ")"
+	}
+	return ""
+}
+
+func writeCell(dir string, cr *cellResult) error {
+	data, err := json.MarshalIndent(cr, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal cell: %w", err)
+	}
+	name := fmt.Sprintf("%s__%s__%s.json", cr.Area, cr.Binary, cr.Config)
+	if err := os.WriteFile(filepath.Join(dir, "cells", name), append(data, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	return nil
+}
+
+func selectAreas(only string) ([]area, error) {
+	all := allAreas()
+	if only == "all" {
+		return all, nil
+	}
+	var picked []area
+	for _, name := range strings.Split(only, ",") {
+		name = strings.TrimSpace(name)
+		found := false
+		for _, a := range all {
+			if a.Name == name {
+				picked = append(picked, a)
+				found = true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("unknown area %q", name)
+		}
+	}
+	return picked, nil
+}

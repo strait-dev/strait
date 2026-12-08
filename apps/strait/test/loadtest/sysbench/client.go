@@ -127,6 +127,12 @@ type jobSpec struct {
 	MaxConcurrency int
 	Cron           string
 	TimeoutSecs    int
+	// ExecutionMode is "worker" for a job that streams to a gRPC worker, and
+	// Queue is the queue that worker serves.
+	ExecutionMode string
+	Queue         string
+	// OnComplete is the slug of the job to trigger when this one completes.
+	OnComplete string
 }
 
 func (j jobSpec) body() map[string]any {
@@ -142,6 +148,14 @@ func (j jobSpec) body() map[string]any {
 		"execution_mode": "http",
 		"max_attempts":   1,
 		"timeout_secs":   timeout,
+	}
+	if j.ExecutionMode == "worker" {
+		body["execution_mode"] = "worker"
+		body["queue_name"] = j.Queue
+		delete(body, "endpoint_url")
+	}
+	if j.OnComplete != "" {
+		body["on_complete_trigger_job"] = j.OnComplete
 	}
 	if j.MaxConcurrency > 0 {
 		body["max_concurrency"] = j.MaxConcurrency
@@ -205,9 +219,13 @@ func (c *client) triggerJob(ctx context.Context, project, jobID string) (string,
 // workflowStep is one step of a workflow a scenario builds.
 type workflowStep struct {
 	Ref       string   `json:"step_ref"`
-	JobID     string   `json:"job_id"`
+	JobID     string   `json:"job_id,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty"`
 	Payload   any      `json:"payload,omitempty"`
+	// StepType, EventKey and EventTimeoutSecs describe a wait_for_event step.
+	StepType         string `json:"step_type,omitempty"`
+	EventKey         string `json:"event_key,omitempty"`
+	EventTimeoutSecs int    `json:"event_timeout_secs,omitempty"`
 }
 
 func (c *client) createWorkflow(ctx context.Context, project, name string, parallel int, steps []workflowStep) (string, error) {
@@ -238,4 +256,20 @@ func (c *client) triggerWorkflow(ctx context.Context, project, workflowID string
 		return "", err
 	}
 	return run.ID, nil
+}
+
+// createAPIKey creates a project key that carries every scope and returns its secret.
+func (c *client) createAPIKey(ctx context.Context, project, name string) (string, error) {
+	var key struct {
+		Key string `json:"key"`
+	}
+	if _, err := c.do(ctx, http.MethodPost, "/v1/api-keys/", project, map[string]any{
+		"project_id": project, "name": name, "scopes": []string{"*"}, "expires_in_days": 1,
+	}, &key); err != nil {
+		return "", err
+	}
+	if key.Key == "" {
+		return "", fmt.Errorf("create api key %s: no key in the answer", name)
+	}
+	return key.Key, nil
 }
