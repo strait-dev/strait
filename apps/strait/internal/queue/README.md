@@ -179,9 +179,12 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - `project_rate_limits` has no index on `updated_at`, and its pages are filled to 50 percent: a take
   rewrites the one row of a project, and an index on any column it sets would make every take write a
   new entry. `SampleAvailableTokens` sorts the rows (one per project) once per sample instead.
+- Several processes set up the same route at the first trigger. Every step of `ensureRoute`
+  must succeed when another process got there first. A consumer name is unique across every
+  queue, so registration locks the consumer name, not the queue name.
 - `specs/claim` models the claim, the acknowledgement, and the retry release.
   `specs/returnbatch` models parking, release and returning the rest of a batch, with a lost
-  return and a crash.
+  return and a crash. `specs/queueroute` models the route setup.
 
 ## Testing
 

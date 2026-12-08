@@ -799,6 +799,9 @@ func (tdb *TestDB) truncateAll(ctx context.Context) error {
 	return nil
 }
 
+// pgqueTruncateChunk is how many queue tables one truncate statement names.
+const pgqueTruncateChunk = 50
+
 func (tdb *TestDB) cleanPgQueTables(ctx context.Context) error {
 	rows, err := tdb.Pool.Query(ctx, `
 		SELECT tablename
@@ -829,8 +832,12 @@ func (tdb *TestDB) cleanPgQueTables(ctx context.Context) error {
 		return nil
 	}
 
-	if _, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE `+strings.Join(tables, ", ")+` CASCADE`); err != nil {
-		return fmt.Errorf("clean pgque tables: %w", err)
+	// A truncate locks every table it names, so a database that has seen many queues would run
+	// out of shared lock memory in one statement.
+	for chunk := range slices.Chunk(tables, pgqueTruncateChunk) {
+		if _, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE `+strings.Join(chunk, ", ")+` CASCADE`); err != nil {
+			return fmt.Errorf("clean pgque tables: %w", err)
+		}
 	}
 	return tdb.resetConsumers(ctx)
 }

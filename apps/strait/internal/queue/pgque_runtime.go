@@ -157,11 +157,15 @@ func (q *PgQueQueue) ensureCachedRouteKeyOnce(
 	return nil
 }
 
+// ensureRoute creates what a route needs. Several processes run it for the same route at once,
+// so every step must succeed when another one got there first (specs/queueroute).
 func (q *PgQueQueue) ensureRoute(ctx context.Context, db store.DBTX, routeKey, queueName string) error {
+	// No conflict target: the queue name is unique too and follows from the key, and a
+	// concurrent insert of the same row can be caught by either index.
 	if _, err := db.Exec(ctx, `
 		INSERT INTO strait_pgque_routes (route_key, queue_name)
 		VALUES ($1, $2)
-		ON CONFLICT (route_key) DO NOTHING`, routeKey, queueName); err != nil {
+		ON CONFLICT DO NOTHING`, routeKey, queueName); err != nil {
 		return fmt.Errorf("pgque route upsert: %w", err)
 	}
 	q.invalidateWorkerRouteCache(routeKey)

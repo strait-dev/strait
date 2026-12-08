@@ -143,8 +143,16 @@ func (c pgQueClient) setQueueConfig(ctx context.Context, queueName, key, value s
 	return nil
 }
 
+// registerConsumer subscribes the consumer to the queue. pgque.register_consumer looks for the
+// consumer and then inserts it, and a consumer name is unique across every queue, so the lock
+// that makes concurrent first registrations wait is keyed by the consumer name, not the queue.
+// It ends with the statement's transaction.
 func (c pgQueClient) registerConsumer(ctx context.Context, queueName string) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.register_consumer($1, $2)`, queueName, c.consumerName); err != nil {
+	if _, err := c.db.Exec(ctx, `
+		WITH guard AS MATERIALIZED (
+			SELECT pg_advisory_xact_lock(hashtextextended('strait.pgque.register_consumer:' || $2::text, 0))
+		)
+		SELECT pgque.register_consumer($1, $2) FROM guard`, queueName, c.consumerName); err != nil {
 		return fmt.Errorf("pgque register consumer %s: %w", queueName, err)
 	}
 	return nil
