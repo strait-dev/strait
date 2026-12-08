@@ -4,11 +4,9 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"os"
-	"sync/atomic"
 	"testing"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -20,18 +18,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// losesRunningWrite fails the write that marks a step running once, as a database that fails
-// over right after the job run was enqueued does.
-type losesRunningWrite struct {
-	*store.Queries
-	lost atomic.Bool
-}
-
-func (s *losesRunningWrite) UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error {
-	if status == domain.StepRunning && s.lost.CompareAndSwap(false, true) {
-		return errors.New("update step run status: unexpected EOF")
+// refuseRunningWrite makes the write that marks a step run running fail until the returned
+// function is called, as a database that fails over right after the job run was enqueued does.
+func refuseRunningWrite(t *testing.T, db *testutil.TestDB) func() {
+	t.Helper()
+	ctx := context.Background()
+	_, err := db.Pool.Exec(ctx, `
+		CREATE FUNCTION test_refuse_running() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'running write lost'; END $$`)
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_running BEFORE UPDATE ON workflow_step_runs
+		FOR EACH ROW WHEN (NEW.status = 'running') EXECUTE FUNCTION test_refuse_running()`)
+	require.NoError(t, err)
+	allow := func() {
+		_, err := db.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_running() CASCADE`)
+		assert.NoError(t, err)
 	}
-	return s.Queries.UpdateStepRunStatus(ctx, id, status, fields)
+	t.Cleanup(allow)
+	return allow
 }
 
 // TestIntegration_StepStartAfterLostRunningWrite pins that a step whose start lost the write that
@@ -55,16 +59,18 @@ func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
 	require.NoError(t, queries.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
 
 	t.Run("DUR-032 a step that lost its running write starts one job run", func(t *testing.T) {
-		starter := NewWorkflowEngine(&losesRunningWrite{Queries: queries}, pgq, slog.Default())
-		_, err := starter.TriggerWorkflow(ctx, wf.ID, project, nil, "manual", nil, nil)
+		allow := refuseRunningWrite(t, db)
+		_, err := NewWorkflowEngine(queries, pgq, slog.Default()).TriggerWorkflow(ctx, wf.ID, project, nil, "manual", nil, nil)
 		require.Error(t, err, "the starter saw the lost write")
 
 		var stepRunID, workflowRunID string
 		require.NoError(t, db.Pool.QueryRow(ctx,
 			`SELECT id, workflow_run_id FROM workflow_step_runs ORDER BY created_at DESC LIMIT 1`).Scan(&stepRunID, &workflowRunID))
-		// The claim the first starter took has lapsed by the time another caller takes the step up.
-		_, err = db.Pool.Exec(ctx, `UPDATE workflow_step_runs SET started_at = now() - interval '1 minute' WHERE id = $1`, stepRunID)
-		require.NoError(t, err)
+		allow()
+		// The lost write rolled the start back, so the step run is still unstarted for the next caller.
+		var startedAt *time.Time
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT started_at FROM workflow_step_runs WHERE id = $1`, stepRunID).Scan(&startedAt))
+		require.Nil(t, startedAt, "the failed start left the step run unstarted")
 
 		stepRun := loadStepRun(t, ctx, queries, workflowRunID)
 		wfRun, err := queries.GetWorkflowRun(ctx, workflowRunID)
@@ -75,13 +81,8 @@ func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
 
 		var jobRuns int
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE workflow_step_run_id = $1`, stepRunID).Scan(&jobRuns))
-		// Starting a step is Perf 3's step advancement: the enqueue and the running write are two
-		// transactions, so the lapsed claim lets a second caller enqueue again. Until that
-		// lands the miss is logged and asserted under the strict switch the crash tests use.
-		if os.Getenv("STRAIT_CRASH_STRICT") != "1" {
-			t.Logf("known miss (DUR-032): %d job runs started for one step run; set STRAIT_CRASH_STRICT=1 to assert it", jobRuns)
-			return
-		}
+		// The enqueue and the running write are one transaction, so the lost write took the first
+		// job run with it and the second caller's enqueue is the only one.
 		assert.Equal(t, 1, jobRuns, "job runs started for one step run")
 	})
 }
