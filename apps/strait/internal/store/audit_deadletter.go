@@ -624,14 +624,27 @@ func (q *Queries) DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, c
 
 func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context, tx pgx.Tx, cutoff time.Time, maxAgeDays int) (map[string]int64, error) {
 	const batchLimit = 1000
+	// The oldest rows are read without a lock, locked in key order and checked
+	// again: a row another reaper or an operator took in between is left out, and
+	// two reapers never wait on each other in a cycle. The model is specs/rowclaim.
 	rows, err := tx.Query(ctx, `
-		SELECT id, project_id
-		FROM audit_events_deadletter
-		WHERE created_at >= TIMESTAMPTZ '2000-01-01'
-		  AND created_at < $1
-		ORDER BY created_at ASC
-		LIMIT $2
-		FOR UPDATE SKIP LOCKED
+		WITH picked AS MATERIALIZED (
+			SELECT id
+			FROM audit_events_deadletter
+			WHERE created_at >= TIMESTAMPTZ '2000-01-01'
+			  AND created_at < $1
+			ORDER BY created_at ASC
+			LIMIT $2
+		)
+		SELECT l.id, l.project_id
+		FROM (SELECT id FROM picked ORDER BY id) p
+		CROSS JOIN LATERAL (
+			SELECT d.id, d.project_id FROM audit_events_deadletter d
+			WHERE d.id = p.id
+			  AND d.created_at >= TIMESTAMPTZ '2000-01-01'
+			  AND d.created_at < $1
+			FOR UPDATE OF d
+		) l
 	`, cutoff, batchLimit)
 	if err != nil {
 		return nil, fmt.Errorf("delete audit deadletter older than with audit: select rows: %w", err)
