@@ -24,12 +24,20 @@ import (
 	"strait/internal/usage"
 )
 
-// TestTriggerHoldsOneConnection locks in that a trigger holds one connection of the pool from its
-// first statement to its commit. A trigger that took a second connection for its enqueue while it
-// held the request transaction's would let N triggers on a pool of N each wait for a connection
-// that only another of them could give back.
-func TestTriggerHoldsOneConnection(t *testing.T) {
-	const poolSize = 4
+// triggerRig is a server over a pool of a given size and a trigger helper for one job.
+type triggerRig struct {
+	db        *testutil.TestDB
+	projectID string
+	trigger   func(key string) int
+}
+
+// triggerBucket is the token bucket of the project: its size and the lease a process takes from it.
+type triggerBucket struct{ maxTokens, lease int }
+
+// newTriggerRig serves one project with one job on a pool of poolSize connections. A nil bucket
+// leaves the project without one.
+func newTriggerRig(t *testing.T, poolSize int32, bucket *triggerBucket) triggerRig {
+	t.Helper()
 	ctx := context.Background()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "api-one-connection")
 	require.NoError(t, err)
@@ -50,11 +58,18 @@ func TestTriggerHoldsOneConnection(t *testing.T) {
 	t.Cleanup(pool.Close)
 	meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool})
 	require.NoError(t, err)
+	var writerOpts []queue.PostgresRunWriterOption
+	if bucket != nil {
+		bp := queue.NewBackpressure(pool, queue.BackpressureConfig{
+			DefaultMaxTokens: bucket.maxTokens, DefaultRefillPerSec: 0, LocalLeaseSize: bucket.lease,
+		}, true)
+		writerOpts = append(writerOpts, queue.WithBackpressureController(bp))
+	}
 	srv := NewServer(ServerDeps{
 		// The gate is off: this is what the pool does without it.
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, DBBackpressureDisabled: true},
 		Store:  store.NewWithContextRouting(pool),
-		Queue: queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
+		Queue: queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool, writerOpts...), queue.PgQueConfig{
 			TickInterval:  10 * time.Millisecond,
 			ConsumerName:  "one-connection-" + uuid.Must(uuid.NewV7()).String(),
 			ReceiveWindow: 100,
@@ -76,6 +91,18 @@ func TestTriggerHoldsOneConnection(t *testing.T) {
 		srv.ServeHTTP(rec, req)
 		return rec.Code
 	}
+	return triggerRig{db: db, projectID: projectID, trigger: trigger}
+}
+
+// TestTriggerHoldsOneConnection locks in that a trigger holds one connection of the pool from its
+// first statement to its commit. A trigger that took a second connection for its enqueue while it
+// held the request transaction's would let N triggers on a pool of N each wait for a connection
+// that only another of them could give back.
+func TestTriggerHoldsOneConnection(t *testing.T) {
+	const poolSize = 4
+	ctx := context.Background()
+	rig := newTriggerRig(t, poolSize, nil)
+	db, projectID, trigger := rig.db, rig.projectID, rig.trigger
 	// The first trigger sets the queue route up.
 	require.Equal(t, http.StatusCreated, trigger(""))
 
@@ -117,5 +144,26 @@ func TestTriggerHoldsOneConnection(t *testing.T) {
 		require.NoError(t, db.Pool.QueryRow(ctx,
 			`SELECT count(*) FROM runs WHERE project_id = $1 AND idempotency_key = 'one-connection-key'`, projectID).Scan(&runs))
 		assert.Equal(t, 1, runs)
+	})
+}
+
+// TestTriggersOfOneProjectShareTheBucketLease locks in that triggers on request transactions take
+// their token bucket lease once for many runs. A bucket row upserted by every trigger and locked
+// until each request commits would let one project's triggers run one at a time.
+func TestTriggersOfOneProjectShareTheBucketLease(t *testing.T) {
+	const maxTokens, lease = 100, 10
+	ctx := context.Background()
+	rig := newTriggerRig(t, 4, &triggerBucket{maxTokens: maxTokens, lease: lease})
+	// The first trigger sets the queue route up and takes the first lease.
+	require.Equal(t, http.StatusCreated, rig.trigger(""))
+
+	t.Run("RUNS-297 triggers spend a lease instead of asking the bucket each time", func(t *testing.T) {
+		for range lease + lease/2 - 1 {
+			require.Equal(t, http.StatusCreated, rig.trigger(""))
+		}
+		var tokens float64
+		require.NoError(t, rig.db.Pool.QueryRow(ctx,
+			`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, rig.projectID).Scan(&tokens))
+		assert.InDelta(t, maxTokens-2*lease, tokens, 0.5, "one and a half leases of triggers took two leases from the bucket, not one token each")
 	})
 }

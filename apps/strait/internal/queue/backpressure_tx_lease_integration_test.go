@@ -93,3 +93,64 @@ func TestIntegration_DUR320_ACommittedEnqueueFillsTheLease(t *testing.T) {
 		`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID).Scan(&tokens))
 	assert.InDelta(t, 90, tokens, 0.5, "five runs took one lease of ten from the bucket, not five separate statements")
 }
+
+// DUR-320: an enqueue on a request transaction takes its lease once the request
+// commits, so triggers of one project do not each lock the bucket row until
+// their own commit. A request that rolls back leaves the bucket as it was.
+func TestIntegration_DUR320_AnEnqueueOnAHeldTransactionFillsTheLeaseAtCommit(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+
+	projectID := newID()
+	job := mustCreateJob(t, ctx, st, projectID)
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens:    100,
+		DefaultRefillPerSec: 0,
+		LocalLeaseSize:      10,
+	}, true)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool, queue.WithBackpressureController(bp)),
+		queue.PgQueConfig{TickInterval: 10 * time.Millisecond, ConsumerName: "dur320c-" + newID()})
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
+
+	bucket := func() float64 {
+		var tokens float64
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID).Scan(&tokens))
+		return tokens
+	}
+	// request is one request: a transaction of its own that reports how it ended.
+	request := func(commit bool) {
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		var onCommit, onRollback []func()
+		reqCtx := queue.WithTxEnd(store.ContextWithTx(ctx, tx), func(afterCommit, afterRollback func()) bool {
+			onCommit, onRollback = append(onCommit, afterCommit), append(onRollback, afterRollback)
+			return true
+		})
+		require.NoError(t, q.Enqueue(reqCtx, acceptedRun(job, "")))
+		end, hooks := tx.Rollback, onRollback
+		if commit {
+			end, hooks = tx.Commit, onCommit
+		}
+		require.NoError(t, end(ctx))
+		for _, hook := range hooks {
+			hook()
+		}
+	}
+
+	t.Run("DUR-320 committed requests take one lease of ten from the bucket", func(t *testing.T) {
+		for range 5 {
+			request(true)
+		}
+		assert.InDelta(t, 90, bucket(), 0.5, "five runs took one lease, not five separate tokens")
+	})
+
+	t.Run("DUR-320 a request that rolls back returns its tokens and keeps no lease", func(t *testing.T) {
+		before := bucket()
+		for range 3 {
+			request(false)
+		}
+		assert.InDelta(t, before, bucket(), 0.5, "the rolled back requests changed nothing in the bucket")
+	})
+}

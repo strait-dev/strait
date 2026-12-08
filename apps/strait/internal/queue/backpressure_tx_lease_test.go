@@ -144,3 +144,99 @@ func TestDUR320_ATransactionThatRollsBackNeverFillsTheLocalLease(t *testing.T) {
 		assert.Equal(t, []int{10}, ledger.statements(), "the waiter spent a leased token and asked the bucket for nothing")
 	})
 }
+
+// txEnds stands for the owner of a caller transaction: it keeps what an enqueue registers and
+// reports the end of the transaction.
+type txEnds struct {
+	mu       sync.Mutex
+	commits  []func()
+	rollback []func()
+}
+
+func (e *txEnds) register(afterCommit, afterRollback func()) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.commits = append(e.commits, afterCommit)
+	e.rollback = append(e.rollback, afterRollback)
+	return true
+}
+
+func (e *txEnds) commit() {
+	for _, fn := range e.commits {
+		fn()
+	}
+}
+
+func (e *txEnds) rollBack() {
+	for _, fn := range e.rollback {
+		fn()
+	}
+}
+
+func TestDUR320_AnEnqueueOnAHeldTransactionKeepsTheLeaseWhenItCommits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DUR-320 a lease taken on a held transaction is credited at its commit", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ends := &txEnds{}
+		ctx, stored := leasesOnHeldTx(WithTxEnd(context.Background(), ends.register))
+
+		require.NoError(t, b.consumeForRun(ctx, ledger.db(), "proj"))
+		stored(true)
+		assert.Zero(t, b.leasedTokens("proj"), "the transaction has not committed")
+
+		ends.commit()
+		assert.Equal(t, 9, b.leasedTokens("proj"))
+		require.NoError(t, b.consumeForRun(context.Background(), ledger.db(), "proj"))
+		assert.Equal(t, []int{10}, ledger.statements(), "the next run spends the lease and asks the bucket for nothing")
+	})
+
+	t.Run("DUR-320 a held transaction that rolls back credits nothing", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ends := &txEnds{}
+		ctx, stored := leasesOnHeldTx(WithTxEnd(context.Background(), ends.register))
+
+		require.NoError(t, b.consumeForRun(ctx, ledger.db(), "proj"))
+		stored(true)
+		ends.rollBack()
+		ends.commit()
+
+		assert.Zero(t, b.leasedTokens("proj"), "the bucket got the tokens back, so memory keeps none")
+	})
+
+	t.Run("DUR-320 an enqueue the savepoint rolled back credits nothing even if the transaction commits", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ends := &txEnds{}
+		ctx, stored := leasesOnHeldTx(WithTxEnd(context.Background(), ends.register))
+
+		require.NoError(t, b.consumeForRun(ctx, ledger.db(), "proj"))
+		stored(false)
+		ends.commit()
+
+		assert.Zero(t, b.leasedTokens("proj"))
+		b.mu.Lock()
+		_, inFlight := b.leaseRefills["proj"]
+		b.mu.Unlock()
+		assert.False(t, inFlight, "the refill ends at once, so a waiting trigger refills for itself")
+	})
+
+	t.Run("DUR-320 a transaction that cannot report its end takes one token per run", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ctx, stored := leasesOnHeldTx(context.Background())
+
+		require.NoError(t, b.consumeForRun(ctx, ledger.db(), "proj"))
+		require.NoError(t, b.consumeForRun(ctx, ledger.db(), "proj"))
+		stored(true)
+
+		assert.Equal(t, []int{1, 1}, ledger.statements())
+		assert.Zero(t, b.leasedTokens("proj"))
+	})
+}

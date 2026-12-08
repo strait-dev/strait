@@ -157,7 +157,11 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   behind its refill waits for that commit. A transaction the caller owns (`EnqueueInTx`,
   `TryConsumeInTx`, `TryConsumeNInTx`) spends a lease that is there and otherwise takes exactly one
   token, never filling the lease, because its rollback would hand the tokens back to the bucket
-  while the lease kept them.
+  while the lease kept them. A caller that reports how its transaction ends (`WithTxEnd`, which
+  the API's request transaction does) has its enqueue fill the lease at that commit instead: one
+  upsert of the bucket row per lease, not per run. Without it every trigger of a project upserts
+  the one bucket row and holds its lock until the request commits, which runs a hot project's
+  triggers one at a time. A refused enqueue settles at once with nothing credited.
 - `specs/claim` models the claim, the acknowledgement, and the retry release.
   `specs/returnbatch` models parking, release and returning the rest of a batch, with a lost
   return and a crash.
