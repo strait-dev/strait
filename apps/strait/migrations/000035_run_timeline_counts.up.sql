@@ -8,12 +8,3 @@ CREATE TABLE run_timeline_counts (
     CONSTRAINT run_timeline_counts_pkey PRIMARY KEY (run_id)
 )
 WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
-
-INSERT INTO run_timeline_counts (run_id, events, dropped)
-SELECT id, timeline_events, timeline_dropped FROM runs WHERE timeline_events > 0;
-
--- runs.timeline_events and runs.timeline_dropped are no longer read or written; a later
--- migration drops them. Every update of a run is now a change to it.
-CREATE OR REPLACE TRIGGER trg_runs_touch BEFORE UPDATE ON runs
-    FOR EACH ROW
-    EXECUTE FUNCTION touch_run_updated_at();

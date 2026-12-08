@@ -512,9 +512,6 @@ CREATE TABLE runs (
     -- Names the claim: every requeue raises it, a ready event carries it, and every write by the
     -- holder of a claim must match it.
     ready_generation bigint DEFAULT 1 NOT NULL,
-    -- Timeline rows written and dropped once the per-run cap is reached.
-    timeline_events integer DEFAULT 0 NOT NULL,
-    timeline_dropped integer DEFAULT 0 NOT NULL,
     CONSTRAINT runs_pkey PRIMARY KEY (id),
     CONSTRAINT runs_kind_check CHECK ((kind = ANY (ARRAY['job'::text, 'workflow'::text, 'pipeline'::text, 'agent'::text, 'external'::text]))),
     CONSTRAINT runs_definition_check CHECK (((kind = 'external'::text) OR (definition_id IS NOT NULL))),
@@ -655,12 +652,8 @@ BEGIN
 END;
 $$;
 
--- Counting a timeline event is not a change to the run: leaving updated_at alone keeps a run that
--- logs a lot from rewriting its indexes on every line.
 CREATE TRIGGER trg_runs_touch BEFORE UPDATE ON runs
     FOR EACH ROW
-    WHEN (OLD.state IS DISTINCT FROM NEW.state
-          OR (OLD.timeline_events = NEW.timeline_events AND OLD.timeline_dropped = NEW.timeline_dropped))
     EXECUTE FUNCTION touch_run_updated_at();
 
 -- Tells the writing session that its transaction owes idle executors a wake. The transaction
