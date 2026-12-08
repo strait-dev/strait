@@ -53,6 +53,9 @@ type Server struct {
 	deadLetterCap   *deadletter.Cap
 	gs              *grpc.Server
 	version         string
+	// background replaces the database sync and sweep loops that Serve runs;
+	// tests use it to hold a loop open.
+	background []func(context.Context)
 }
 
 // ConnectionLimit is the worker connection limit seam. The server calls
@@ -289,29 +292,50 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	slog.Info("grpc server listening", "addr", addr)
 
-	var bgWG conc.WaitGroup
-	bgWG.Go(func() { runDBSync(ctx, s.registry, s.queries, s.cfg.WorkerDBSyncInterval) })
-	bgWG.Go(func() {
-		runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
-	})
+	// Serve returns only after everything it started has ended, so the caller can
+	// close the database and Redis behind it. The context is ended on every
+	// return, which also ends the loops and the stop watcher when Serve fails on
+	// its own.
+	ctx, cancel := context.WithCancel(ctx)
+	var bgWG, shutdownWG conc.WaitGroup
+	defer bgWG.Wait()
+	defer shutdownWG.Wait()
+	defer cancel()
 
-	var shutdownWG conc.WaitGroup
+	loops := s.background
+	if loops == nil {
+		loops = []func(context.Context){
+			func(ctx context.Context) {
+				runDBSync(ctx, s.registry, s.queries, s.cfg.WorkerDBSyncInterval)
+			},
+			func(ctx context.Context) {
+				runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
+			},
+		}
+	}
+	for _, loop := range loops {
+		bgWG.Go(func() { loop(ctx) })
+	}
+
 	shutdownWG.Go(func() {
 		<-ctx.Done()
 		slog.Info("grpc server shutting down")
-		stopped := make(chan struct{})
 		var stopWG conc.WaitGroup
+		stopped := make(chan struct{})
 		stopWG.Go(func() {
 			s.gs.GracefulStop()
 			close(stopped)
 		})
+		timer := time.NewTimer(grpcGracefulStopTimeout)
+		defer timer.Stop()
 		select {
 		case <-stopped:
 			slog.Info("grpc server stopped gracefully")
-		case <-time.After(30 * time.Second):
+		case <-timer.C:
 			slog.Warn("grpc graceful stop timed out; forcing stop")
 			s.gs.Stop()
 		}
+		stopWG.Wait()
 	})
 
 	// A context cancelled right after start can reach GracefulStop before
@@ -321,6 +345,10 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	return nil
 }
+
+// grpcGracefulStopTimeout is how long open streams get to end before the server
+// closes them.
+const grpcGracefulStopTimeout = 30 * time.Second
 
 func (s *Server) runResultFinalizer() WorkerRunResultFinalizer {
 	v := s.runFinalizer.Load()
