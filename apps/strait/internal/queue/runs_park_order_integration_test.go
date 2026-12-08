@@ -92,8 +92,10 @@ func TestRunsReleaseWaitsForAClaimDeletingAParkedRow(t *testing.T) {
 
 	var finishErr error
 	var wg conc.WaitGroup
-	wg.Go(func() { finishErr = set.st.UpdateRunStatus(ctx, running, domain.RunStateRunning, domain.RunStateCompleted,
-		map[string]any{"finished_at": time.Now()}) })
+	wg.Go(func() {
+		finishErr = set.st.UpdateRunStatus(ctx, running, domain.RunStateRunning, domain.RunStateCompleted,
+			map[string]any{"finished_at": time.Now()})
+	})
 	require.Eventually(t, func() bool {
 		var waiting bool
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `
