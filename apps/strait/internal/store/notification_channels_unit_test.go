@@ -420,7 +420,7 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 
 	tx := &notificationDeliveryTx{fakeTx: &fakeTx{}}
 	tx.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-		require.Contains(t, sql, "FOR UPDATE SKIP LOCKED")
+		require.Contains(t, sql, "FOR UPDATE OF n")
 		require.Equal(t, 10, args[0])
 		require.NotEmpty(t, args[1])
 		require.IsType(t, time.Time{}, args[2])

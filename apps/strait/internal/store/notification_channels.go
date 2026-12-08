@@ -373,8 +373,11 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit 
 	claimToken := uuid.Must(uuid.NewV7()).String()
 	leaseExpiry := time.Now().UTC().Add(leaseDuration)
 
+	// The oldest due rows are read without a lock, locked in key order and
+	// checked again, so a row another node took in between is left out and no
+	// two claims wait on each other in a cycle. The model is specs/rowclaim.
 	query := `
-		WITH claimable AS (
+		WITH picked AS MATERIALIZED (
 			SELECT id
 			FROM notification_deliveries
 			WHERE (
@@ -386,8 +389,17 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit 
 				AND lease_expires_at <= NOW()
 			)
 			ORDER BY created_at ASC
-			FOR UPDATE SKIP LOCKED
 			LIMIT $1
+		), claimable AS MATERIALIZED (
+			SELECT l.id
+			FROM (SELECT id FROM picked ORDER BY id) p
+			CROSS JOIN LATERAL (
+				SELECT n.id FROM notification_deliveries n
+				WHERE n.id = p.id
+				  AND ((n.status = 'pending' AND (n.next_retry_at IS NULL OR n.next_retry_at <= NOW()))
+				    OR (n.status = 'processing' AND n.lease_expires_at IS NOT NULL AND n.lease_expires_at <= NOW()))
+				FOR UPDATE OF n
+			) l
 		)
 		UPDATE notification_deliveries d
 		SET status = 'processing',
@@ -396,6 +408,8 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit 
 		    updated_at = NOW()
 		FROM claimable
 		WHERE d.id = claimable.id
+		  AND ((d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= NOW()))
+		    OR (d.status = 'processing' AND d.lease_expires_at IS NOT NULL AND d.lease_expires_at <= NOW()))
 		RETURNING d.id, d.channel_id, d.project_id, d.event_type, d.payload, d.status, d.attempts, d.max_attempts,
 		          d.last_error, d.next_retry_at, d.delivered_at, d.claim_token, d.lease_expires_at, d.created_at, d.updated_at`
 
