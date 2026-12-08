@@ -333,7 +333,8 @@ type Config struct {
 	DebouncePollerInterval time.Duration `env:"DEBOUNCE_POLLER_INTERVAL" default:"1s"`
 	// CronFireWorkers is how many schedule fire transactions the schedule leader
 	// runs at once. Each owns the projects of one shard, and holds one
-	// background pool connection while it fires. Zero fires one at a time.
+	// background pool connection while it fires, so the scheduler lowers the
+	// count to half of that pool at start. Zero fires one at a time.
 	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"4"`
 	BatchFlushInterval    time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
 	WebhookRequireTLS     bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`

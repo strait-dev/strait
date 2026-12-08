@@ -56,7 +56,7 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 	sched := &Scheduler{
 		cron: NewCronScheduler(s, q, wfTrigger).
 			WithDefaultRunTTLSecs(cfg.DefaultRunTTLSecs).
-			WithFireWorkers(cfg.CronFireWorkers).
+			WithFireWorkers(cronFireWorkers(cfg)).
 			WithWorkflowCallback(wfCallback),
 		poller: delayedPollerForQueue(s, q, cfg.PollerInterval),
 		reaper: NewReaper(s, cfg.ReaperInterval, cfg.StaleThreshold, cfg.RunRetentionShort, cfg.RunRetentionLong, true, wfCallback).
