@@ -87,6 +87,14 @@ type CacheInvalidator interface {
 	PublishInvalidate(ctx context.Context, namespace, key string, version int64) error
 }
 
+// BarrierWriter writes the barrier that makes the shared cache refuse the entry
+// an event made stale. It returns nil for a namespace it holds nothing for, and
+// an error only when the barrier is not in place: the relay then keeps the event
+// and writes it again, because a node that reads the old entry keeps serving it.
+type BarrierWriter interface {
+	WriteBarrier(ctx context.Context, namespace, key string, version int64) error
+}
+
 // SLOWaker asks for an early evaluation of a job's objectives. It must not block.
 type SLOWaker interface {
 	Wake(jobID string)

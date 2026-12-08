@@ -350,6 +350,9 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	if deps.cacheBus != nil {
 		relayCfg.Cache = deps.cacheBus
 	}
+	if deps.redisClient != nil {
+		relayCfg.Barrier = straitcache.NewBarrierWriter(deps.redisClient, barrierTTLs(cfg))
+	}
 	if deps.sloEvaluator != nil {
 		relayCfg.SLO = deps.sloEvaluator
 	}
@@ -360,6 +363,20 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 		relayCfg.Drain = deps.auditDrain
 	}
 	return events.NewRelay(relayCfg)
+}
+
+// barrierTTLs are the namespaces whose staleness is a risk to access, each with
+// a barrier lifetime past the TTL of the tier that holds its entries. The tiers
+// are in internal/api, which falls back to the same defaults.
+func barrierTTLs(cfg *config.Config) map[string]time.Duration {
+	permission := cfg.PermissionCacheTTL
+	if permission <= 0 {
+		permission = 30 * time.Second
+	}
+	return map[string]time.Duration{
+		"permission": max(2*permission, time.Minute),
+		"authn_keys": max(2*cfg.APIKeyCacheTTL, time.Minute),
+	}
 }
 
 // listenURL is where the sessions that listen for wakes connect: the relay's and

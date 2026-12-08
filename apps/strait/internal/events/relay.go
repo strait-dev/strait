@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -57,8 +58,12 @@ type Config struct {
 	// Dial opens the relay's own session. It must reach PostgreSQL directly.
 	Dial func(ctx context.Context) (Listener, error)
 
-	Realtime  Realtime
-	Cache     CacheInvalidator
+	Realtime Realtime
+	Cache    CacheInvalidator
+	// Barrier writes the barriers of the cache events whose staleness is a risk
+	// to access: a removed permission, a revoked key. A nil Barrier leaves them to
+	// the best-effort Cache message.
+	Barrier   BarrierWriter
 	SLO       SLOWaker
 	Analytics Analytics
 	Drain     LogDrain
@@ -357,11 +362,15 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (hand
 
 	done := handled{delivered: make([]*batchEvent, 0, len(events))}
 	blocked := make(map[aggregateKey]bool)
+	barrierDown := false
 	for _, e := range events {
 		if blocked[e.aggregate()] {
 			continue
 		}
 		err := e.err
+		if err == nil {
+			err = r.writeBarrier(ctx, e.event, &barrierDown)
+		}
 		switch {
 		case apart && err == nil && e.writes():
 			err = writeApart(ctx, tx, e)
@@ -383,6 +392,34 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (hand
 	}
 	return done, nil
 }
+
+// writeBarrier puts the barrier of a cache event into the shared cache. Once one
+// write in a pass has failed, the rest of the pass does not try: Redis is down
+// for all of them, and each try would hold the pass's transaction for a timeout.
+func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, down *bool) error {
+	if r.cfg.Barrier == nil {
+		return nil
+	}
+	namespace, key, version, ok := invalidation(event)
+	if !ok {
+		return nil
+	}
+	if *down {
+		return &sinkError{sink: sinkBarrier, err: errBarrierSkipped}
+	}
+	ctx, cancel := context.WithTimeout(ctx, barrierTimeout)
+	defer cancel()
+	if aggregate, _ := strings.CutPrefix(event.Topic, cacheTopicPrefix); cacheKeys[aggregate].clocked {
+		version = max(version, time.Now().UnixNano())
+	}
+	if err := r.cfg.Barrier.WriteBarrier(ctx, namespace, key, version); err != nil {
+		*down = true
+		return &sinkError{sink: sinkBarrier, err: err}
+	}
+	return nil
+}
+
+var errBarrierSkipped = errors.New("an earlier barrier in the pass failed")
 
 // writeRows writes what the events call for, one statement per table. The Record
 // append comes last: it locks the head of each chain it adds to until the pass
@@ -468,6 +505,17 @@ func (r *Relay) failure(ctx context.Context, event store.OutboxEvent, cause erro
 	var failed *sinkError
 	if errors.As(cause, &failed) {
 		recordSinkError(ctx, failed.sink)
+	}
+	if failed != nil && failed.sink == sinkBarrier {
+		// A barrier is never given up on: the entry it is for stays readable until
+		// it is written, and the change is already committed, so writing it again
+		// is safe.
+		next := time.Now().Add(min(backoff(outcome.Attempts), barrierMaxBackoff))
+		outcome.NextAttemptAt = &next
+		r.cfg.Logger.Error("cache barrier not written; the stale entry stays readable until it is",
+			"event_id", event.ID, "topic", event.Topic, "project_id", event.ProjectID,
+			"attempts", outcome.Attempts, "error", outcome.Error)
+		return outcome
 	}
 	if deadletter.Exhausted(outcome.Attempts, r.cfg.MaxAttempts) {
 		outcome.Failed = true

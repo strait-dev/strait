@@ -5,6 +5,8 @@ package events_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -636,4 +638,63 @@ func TestRelayFailureOnPostgres(t *testing.T) {
 		assert.EqualValues(t, 1, backlog.Pending)
 		assert.GreaterOrEqual(t, backlog.OldestAge, 2*time.Minute)
 	})
+}
+
+// flakyBarrier is a BarrierWriter that refuses while down is set.
+type flakyBarrier struct {
+	mu      sync.Mutex
+	down    bool
+	written []string
+}
+
+func (b *flakyBarrier) WriteBarrier(_ context.Context, namespace, key string, version int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.down {
+		return errors.New("redis refused the write")
+	}
+	b.written = append(b.written, fmt.Sprintf("%s/%s@%d", namespace, key, version))
+	return nil
+}
+
+func (b *flakyBarrier) set(down bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.down = down
+}
+
+func (b *flakyBarrier) writes() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.written...)
+}
+
+// FAILOPEN-RELAY-9: removing a member commits an outbox row in the same
+// statement, and the relay writes the barrier from it once Redis takes writes,
+// however long that is.
+func TestRelayWritesBarrierForRemovedMember(t *testing.T) {
+	f := newOutboxFixture(t)
+	roleID := uuid.Must(uuid.NewV7()).String()
+	f.exec(t, `INSERT INTO project_roles (id, project_id, name) VALUES ($1, $2, 'viewer')`, roleID, f.project)
+	f.exec(t, `INSERT INTO project_member_roles (project_id, user_id, role_id) VALUES ($1, 'user-1', $2)`, f.project, roleID)
+	f.clearOutbox(t)
+
+	require.NoError(t, f.queries.RemoveMemberRole(f.ctx, f.project, "user-1"))
+	require.Equal(t, 1, f.count(t, `SELECT count(*) FROM event_outbox WHERE topic = 'cache.member_permission'`),
+		"the removal and its event commit together")
+
+	barrier := &flakyBarrier{down: true}
+	relay, _ := f.relay(t, func(c *events.Config) { c.Barrier = barrier })
+
+	require.NoError(t, relay.Drain(f.ctx))
+	require.Equal(t, 1, f.pending(t), "the row stays pending while Redis refuses the write")
+	assert.Empty(t, barrier.writes())
+
+	barrier.set(false)
+	f.exec(t, `UPDATE event_outbox SET next_attempt_at = now() - interval '1 second' WHERE published_at IS NULL`)
+	require.NoError(t, relay.Drain(f.ctx))
+
+	assert.Zero(t, f.pending(t))
+	require.Len(t, barrier.writes(), 1)
+	assert.Contains(t, barrier.writes()[0], "permission/"+f.project+"\x00user-1@")
 }

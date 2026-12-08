@@ -206,8 +206,9 @@ func (c *permissionCache) InvalidateWithVersionContext(ctx context.Context, proj
 		cacheVersionBarrier(version),
 		c.bus,
 	); err != nil {
-		// This process refuses the old entry (the tier keeps a floor), but another
-		// replica may serve it from the shared cache until its TTL ends.
+		// This process refuses the old entry (the tier keeps a floor). Another
+		// replica may serve it from the shared cache until the outbox relay writes
+		// the barrier of the change's cache event, or the TTL ends.
 		slog.Error("permission cache: invalidation incomplete",
 			"project_id", projectID,
 			"user_id", userID,
