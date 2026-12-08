@@ -266,12 +266,12 @@ func (q *Queries) FlushUsageLeases(ctx context.Context, system SystemScope, leas
 		), counted AS (
 			SELECT lease_id, SUM(consumed) AS n FROM taken GROUP BY lease_id
 		), folded AS (
-			INSERT INTO usage_daily (project_id, day, meter, amount)
-			SELECT h.project_id, h.day, h.meter, LEAST(SUM(c.n), 9223372036854775807)::bigint
+			INSERT INTO usage_daily (project_id, day, meter, shard, amount)
+			SELECT h.project_id, h.day, h.meter, `+usageDailyShard+`, LEAST(SUM(c.n), 9223372036854775807)::bigint
 			FROM held h JOIN counted c ON c.lease_id = h.id
 			GROUP BY h.project_id, h.day, h.meter
 			ORDER BY h.project_id, h.day, h.meter
-			ON CONFLICT (project_id, day, meter) DO UPDATE SET
+			ON CONFLICT (project_id, day, meter, shard) DO UPDATE SET
 				amount = LEAST(usage_daily.amount::numeric + EXCLUDED.amount, 9223372036854775807)::bigint,
 				updated_at = NOW()
 		), renewed AS (
@@ -302,13 +302,13 @@ const takeBackUsageLeases = `
 		DELETE FROM usage_lease_shards s USING held h WHERE s.lease_id = h.id
 		RETURNING h.project_id, h.day, h.meter, s.consumed
 	), folded AS (
-		INSERT INTO usage_daily (project_id, day, meter, amount)
-		SELECT project_id, day, meter, LEAST(SUM(consumed), 9223372036854775807)::bigint
+		INSERT INTO usage_daily (project_id, day, meter, shard, amount)
+		SELECT project_id, day, meter, ` + usageDailyShard + `, LEAST(SUM(consumed), 9223372036854775807)::bigint
 		FROM gone
 		GROUP BY project_id, day, meter
 		HAVING SUM(consumed) > 0
 		ORDER BY project_id, day, meter
-		ON CONFLICT (project_id, day, meter) DO UPDATE SET
+		ON CONFLICT (project_id, day, meter, shard) DO UPDATE SET
 			amount = LEAST(usage_daily.amount::numeric + EXCLUDED.amount, 9223372036854775807)::bigint,
 			updated_at = NOW()
 	)

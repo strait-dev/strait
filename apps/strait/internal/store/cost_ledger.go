@@ -196,69 +196,61 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 	}
 	var recorded bool
 	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		// One batch, so the project is named once for all of it. The statements that only
+		// delete come first and the ledger row and the meters last: a meter's row is locked
+		// until the transaction ends, and the shorter that is the less it holds the
+		// transactions that count on the same shard.
 		batch := &pgx.Batch{}
-		locks := 0
+		before := 0
 		if charge.RunID != "" {
 			batch.Queue(lockRunCost, projectID, charge.RunID)
 			batch.Queue(lockRunReservation, projectID, charge.RunID)
-			locks = 2
+			before += 2
 		}
-		batch.Queue(`
-			INSERT INTO billing_cost_events (
-				idempotency_key, org_id, project_id, period_date, execution_mode,
-				compute_cost_microusd, created_at, run_id, job_id
-			) VALUES (
-				$1,
-				COALESCE(NULLIF($2, ''), (SELECT org_ref_of(p.org_id) FROM projects p WHERE p.id = $3::uuid), ''),
-				$3::uuid, $4, $5, $6, $7, NULLIF($8, '')::uuid,
-				(SELECT u.definition_id FROM runs u WHERE u.id = NULLIF($8, '')::uuid AND u.project_id = $3::uuid))
-			ON CONFLICT (idempotency_key) DO NOTHING`,
-			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
-			charge.AmountMicroUSD, charge.At, charge.RunID)
 		// The run's debt of this cost goes with its ledger row, whether this call wrote the
 		// row or found it written, so no sweep records it again.
-		settlesDebt := charge.RunID != "" && charge.Key == RunCostKey(charge.RunID)
-		if settlesDebt {
+		if charge.RunID != "" && charge.Key == RunCostKey(charge.RunID) {
 			batch.Queue(`DELETE FROM run_cost_owed WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
+			before++
 		}
-		var tag pgconn.CommandTag
-		if err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
-			if err := drain(results, locks); err != nil {
+		if charge.RunID != "" && !charge.KeepReservation {
+			batch.Queue(`DELETE FROM cost_reservations WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
+			before++
+		}
+		// The meters are counted from the row the statement wrote, so a charge found already
+		// recorded counts nothing. A meter named twice counts once, with the two amounts
+		// added: two rows of one key would make the upsert fail.
+		batch.Queue(`
+			WITH written AS (
+				INSERT INTO billing_cost_events (
+					idempotency_key, org_id, project_id, period_date, execution_mode,
+					compute_cost_microusd, created_at, run_id, job_id
+				) VALUES (
+					$1,
+					COALESCE(NULLIF($2, ''), (SELECT org_ref_of(p.org_id) FROM projects p WHERE p.id = $3::uuid), ''),
+					$3::uuid, $4, $5, $6, $7, NULLIF($8, '')::uuid,
+					(SELECT u.definition_id FROM runs u WHERE u.id = NULLIF($8, '')::uuid AND u.project_id = $3::uuid))
+				ON CONFLICT (idempotency_key) DO NOTHING
+				RETURNING 1
+			), metered AS (
+				INSERT INTO usage_daily (project_id, day, meter, shard, amount)
+				SELECT $3::uuid, $4::date, m.meter, `+usageDailyShard+`,
+					LEAST(SUM(m.amount::numeric), 9223372036854775807)::bigint
+				FROM written, (VALUES ($9::text, $6::bigint), ($10::text, $11::bigint)) AS m(meter, amount)
+				WHERE m.amount > 0
+				GROUP BY m.meter
+				ORDER BY m.meter`+addToUsageDay+`
+			)
+			SELECT EXISTS (SELECT 1 FROM written)`,
+			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
+			charge.AmountMicroUSD, charge.At, charge.RunID,
+			string(cmp.Or(charge.Meter, domain.UsageMeterComputeCost)), string(domain.UsageMeterTokenCost), charge.TokenMicroUSD)
+		return q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+			if err := drain(results, before); err != nil {
 				return err
 			}
-			var err error
-			tag, err = results.Exec()
-			if err != nil || !settlesDebt {
-				return err
-			}
-			_, err = results.Exec()
-			return err
-		}); err != nil {
-			return err
-		}
-		recorded = tag.RowsAffected() > 0
-		if recorded {
-			amountMeter := cmp.Or(charge.Meter, domain.UsageMeterComputeCost)
-			for _, meter := range []struct {
-				name   domain.UsageMeter
-				amount int64
-			}{
-				{name: amountMeter, amount: charge.AmountMicroUSD},
-				{name: domain.UsageMeterTokenCost, amount: charge.TokenMicroUSD},
-			} {
-				if meter.amount <= 0 {
-					continue
-				}
-				if err := q.AddUsageMeter(ctx, scope, meter.name, charge.At, meter.amount); err != nil {
-					return err
-				}
-			}
-		}
-		if charge.RunID == "" || charge.KeepReservation {
-			return nil
-		}
-		_, err = q.db.Exec(ctx, `DELETE FROM cost_reservations WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
-		return err
+			return results.QueryRow().Scan(&recorded)
+		})
 	})
 	if err != nil {
 		return false, fmt.Errorf("settle cost: %w", err)
