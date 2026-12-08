@@ -146,7 +146,7 @@ transactions, rows and WAL bytes per run). The row counts are inserts plus updat
 | Trigger | The audit entry of the trigger, appended by the API drainer in its own transaction | `record_entries` 1, `record_heads` 1 (updated), `record.appended` 0.6 (batched) | The Record chain is written outside the request, in batches. | Batched by the drainer and by the chain allocation work. |
 | Claim and start | One statement moves `queued` to `running` and opens the attempt, takes the slot, writes the timeline event and the count, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1, `run_slots` 1, `run_events` 1, `run_timeline_counts` 1 (inserted), `event_outbox` 1 | A claim is the start: there is no separate start move. | Done. |
 | Queue | PgQue receive, acknowledge and tick transactions, shared by the batch they carry | about 4 transactions per run, no run row | The queue is its own log. | Not here. |
-| Complete | The executor's batch statement moves `running` to `completed` and closes the attempt, frees the slot, writes the timeline event and the count, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1 (updated), `run_slots` 1 (deleted), `run_events` 1, `run_timeline_counts` 1 (updated, HOT), `event_outbox` 1 | Runs that finish together share one statement. | Done. |
+| Complete | The executor's batch statement moves `running` to `completed` and closes the attempt, frees the slot, writes the timeline event and the count, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1 (updated, HOT), `run_slots` 1 (deleted), `run_events` 1, `run_timeline_counts` 1 (updated, HOT), `event_outbox` 1 | Runs that finish together share one statement. | Done. |
 | Relay | One pass reads the batch and writes its sink rows, the run's audit entries in one append (which writes no `record.appended` event of its own), `job_run_stats`, and one mark of every event | `event_outbox` 1 update per event, `record_entries` 2, `record_heads` 1, `job_run_stats` 1 (HOT) | Every event is written once and marked once. | A pass after a burst that read less than a batch is not repeated. |
 
 One run costs three outbox events of its own (`run.created` and two `run.state_changed`), plus a share
@@ -156,6 +156,48 @@ The `run_timeline_counts` row is the one table here that the moves could drop. I
 events exact between moves and logged events (the logged ones lock the run and do not write it), and
 counting the moves on `runs` instead would make the check at the cap read two counters from different
 snapshots, so it is left as it is.
+
+### What an index costs a run
+
+A table that a run updates twice writes a new row version and an entry in every index each time,
+unless the update is HOT, and an update is HOT only when no index names a column it changes. This
+includes a column in the predicate of a partial index. So an index is kept only for a query that reads
+it, and the reader is named in the migration that drops one. The table says what the plain HTTP path wrote
+before and what it writes now.
+
+| Table | Before | Now | What was dropped and why |
+|---|---|---|---|
+| `run_attempts` | close of an attempt non-HOT, an entry in each of its 2 live indexes | HOT | `idx_run_attempts_open` had no reader (every reader reaches an open attempt through the unique key on run and attempt number) and its predicate named `outcome`. |
+| `record_entries` | an entry in 7 indexes | 6 | `record_entries_project_kind_seq`: no query filters the Record by kind. |
+| `project_rate_limits` | a take from a bucket non-HOT | HOT, page filled to 50 percent | `idx_project_rate_limits_updated_at_desc`: its one reader is the gauge sampler, which reads a table of one row per project every 15 seconds and now sorts them. |
+
+The worker path drops two indexes of `worker_tasks`, which every task writes once and updates twice
+(`idx_worker_tasks_assignment` is served by the primary key, `idx_worker_tasks_project_worker` by the
+worker index, because a worker id is global). The workflow path drops `idx_step_runs_workflow_run_status`:
+every status filter names the workflow run, whose few step runs the unique key on `(workflow_run_id,
+step_ref)` finds, and without it finishing a step run is HOT. `idx_workflow_step_runs_workflow_step_id`
+is kept although the load never scans it: it is the index behind the foreign key to `workflow_steps`,
+and deleting a step would scan every step run without it.
+
+### Worker and workflow paths
+
+The same harness runs a job answered by a gRPC worker (`WRITES_PATH=worker`) and a three-step linear
+workflow of job steps (`WRITES_PATH=workflow`, one run is one workflow run), at 50 and 15 starts per
+second. Counts are per run, and per workflow run for the third; the earlier value is first.
+
+| Path | Transactions | Rows | WAL bytes | Index entries |
+|---|---|---|---|---|
+| Plain HTTP | 17.7 then 17.5 | 30.6 then 30.5 | 15.8 KiB then 15.1 KiB | 72.3 then 64.2 |
+| Worker | 24.2 then 24.3 | 35.3 then 35.3 | 19.2 KiB then 17.8 KiB | 90.4 then 76.1 |
+| Workflow, 3 steps | 112 then 113 | 139 then 139 | 66.1 KiB then 63.0 KiB | 296.8 then 268.0 |
+
+The worker path adds `worker_tasks` (1 insert and 2 non-HOT updates: the result is stored, then the task
+is finished) and about 6 more transactions per run than the plain path for the task and its result.
+The workflow path adds per step a `workflow_step_runs` row (1 insert and 3.6 updates: the start claim, the
+move to running, the dependency count of a dependent, and the finish), three progression tables
+(`workflow_progression_events`, `_claims`, `_processed`: one insert each, and the claim deleted) and 7
+outbox events in place of 3. The outbox and the Record dominate the WAL on every path, and the relay and
+the chain allocation own them.
 
 ## The claim
 
