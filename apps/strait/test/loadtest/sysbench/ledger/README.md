@@ -19,6 +19,7 @@ what each run measured and what to trust in it.
 | 2026-12-08 | `ac094a3c8` | `950e5aa80` (v2-local) | 4 vCPU, 8 GB sandbox; Postgres 18 and Redis 8 in Docker on the same host | [report](2026-12-08/report.md) |
 | 2026-12-08, 200 connections | `ac094a3c8` | `950e5aa80` (v2-old), `280f54ffd` (v2-new, one connection trigger), `798bf1640` (v2-head) | same host | [report](2026-12-08-pool200/report.md) |
 | 2026-12-08, sharded usage rows | `7250b0541` (v2-local) | `9f77c1ddc` (v2-p3-perf-admission-3) | same host | the section below; raw files not kept |
+| 2026-12-09, budget counter shards | `304f87829` (v2-local) | `df73d0b92` (v2-p3-perf-admission-4) | same host | raw files in [2026-12-09](2026-12-09) and [2026-12-09-rerun](2026-12-09-rerun); the section below |
 
 ## Method that applies to every run
 
@@ -99,6 +100,44 @@ scenarios run 300 triggers per second against one project and one job for 120 se
   ns/op (unlimited 625.8 us to 580.1 us, quota 2.446 ms to 2.546 ms, trigger transaction
   1.574 ms to 1.631 ms, all with p above 0.1). Round trips per trigger 7.014 to 7.000 and
   statements 8.014 to 8.000 on the unlimited path, `set_config` 1.0 on both.
+
+## 2026-12-09, budget counter shards: what to trust
+
+Compares v2-local `304f87829` (label `base`) with `df73d0b92` (label `new`): budget counters
+split into 16 shard rows with an admission gate, and the cost write folded into data-modifying
+statements (4 round trips per cost). Scenario `a-http-fast-300`, 300 triggers per second against
+one project and one job for 120 seconds. Each batch starts with a throwaway round 1 that is
+excluded from every figure below; the order of the two builds alternates within the batch.
+The first batch is `2026-12-09` (rounds 2 to 4 measured), the second is `2026-12-09-rerun`
+(rounds 2 and 3 measured). Both directories keep the throwaway round.
+
+| Build | Measured start p99, ms, in the order run | Median of the five |
+|---|---|---|
+| `base` | 66, 62, 518, 2126, 19499 | 518 |
+| `new` | 63, 15037, 134, 64, 62 | 64 |
+
+- Typical start p99 is 62 to 66 ms on both builds. Each build also produced rounds with a stall
+  of many seconds: `base` 2126 ms and 19499 ms, `new` 15037 ms. In a stalled round the p50 and
+  p99 of trigger to start move together (`base` round 3 of the rerun reads p50 3620 ms), the
+  trigger API p99 stays low, no run is lost, and the 429 rate is 0, so the server accepted work
+  the whole time and started it late. The server logs of the stalled round show nothing beyond
+  the usual startup warnings. The cause is not found; the stall is not specific to the new
+  build, and five rounds each cannot rank the two builds on it. The 1049 ms read of the earlier
+  ledger entry was one such cold or stalled round, not a regression of the sharded rows.
+- Read the stall rate (2 of 5 rounds on `base`, 1 of 5 on `new`), not the median of five, and
+  do not quote either median as a latency figure.
+- Statements per run fall from 53 to 54 on `base` to 43 to 46 on `new`, WAL per run by about 7
+  percent, Postgres CPU per run by about 25 percent on the unstalled rounds. Completions per
+  second are equal at the offered rate.
+- `BenchmarkRunCost` (`internal/usage`, 64 callers on one project, fsync on, `-benchtime 4000x`,
+  budget counter seeded): with a budget 609 to 869 costs/s before and a median of 1,905 after
+  (one run at 1,519; shard rows alone, before the statement fold, about 1,500). Without a budget
+  about 1,800 before and a median of 2,215 after. Round trips per cost fall from 8 to 4 without
+  a budget and from 9 to 4 with one; statements from 14 to 7 and from 15 to 8. The box is
+  CPU bound and noisy, within about 20 percent from run to run.
+- Cause of the earlier budgeted regression, from the wait events sampled during the benchmark:
+  44 backends waiting on `Lock/transactionid` and 17 on `Lock/tuple`, all on the one
+  `cost_budget_counters` row that the budget trigger updated for every cost.
 
 ## Plan-repo rows this run informs
 
