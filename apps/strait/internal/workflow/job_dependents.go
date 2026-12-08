@@ -121,6 +121,6 @@ func (s *StepCallback) hearJobDependencies(ctx context.Context, sessionURL strin
 		s.jobDependents.forget(jobID)
 		// A run of jobID may have ended while the notification was on its way and
 		// been answered from the cache, so release what waits for it now.
-		s.releaseDependents(ctx, jobID, true)
+		s.releaseDependents(ctx, jobID)
 	}
 }

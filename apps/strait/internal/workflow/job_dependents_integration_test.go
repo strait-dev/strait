@@ -103,6 +103,24 @@ func TestJobDependentsCache(t *testing.T) {
 		assert.Positive(t, s.queriesFor(t, done), "the job has a dependent now, so it is looked up again")
 	})
 
+	t.Run("PIPE-096 a callback sharing the cache is answered by the same listener", func(t *testing.T) {
+		s := newDependentsStack(t)
+		counter := &testutil.RoundTrips{ScopedOnly: true}
+		pool, err := s.db.TracedPool(ctx, counter)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		sharer := workflow.NewStepCallback(store.New(pool), s.engine, slog.New(slog.DiscardHandler)).
+			ShareJobDependentsCache(s.cached)
+		run := s.finishedRun(t, testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project}))
+
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			counter.Reset()
+			require.NoError(t, sharer.OnJobRunTerminal(counter.Scope(ctx), run))
+			assert.Zero(c, counter.Count())
+		}, 10*time.Second, 20*time.Millisecond)
+		assert.Zero(t, s.queriesFor(t, run), "what one callback learns answers the other")
+	})
+
 	t.Run("PIPE-096 without a listener every finished run is looked up", func(t *testing.T) {
 		s := newTimerStack(t)
 		counter := &testutil.RoundTrips{ScopedOnly: true}

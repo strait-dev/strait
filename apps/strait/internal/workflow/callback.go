@@ -697,12 +697,11 @@ func (s *StepCallback) tryReleaseDependencyRuns(ctx context.Context, run *domain
 	if run == nil || !run.Status.IsFinal() {
 		return
 	}
-	s.releaseDependents(ctx, run.JobID, false)
+	s.releaseDependents(ctx, run.JobID)
 }
 
-// releaseDependents queues the runs that wait only for jobID. unstartedOnly
-// leaves out runs that have executed, which wait for something else.
-func (s *StepCallback) releaseDependents(ctx context.Context, jobID string, unstartedOnly bool) {
+// releaseDependents queues the runs that wait only for jobID.
+func (s *StepCallback) releaseDependents(ctx context.Context, jobID string) {
 	none, generation := s.jobDependents.lookup(jobID)
 	if none {
 		return
@@ -735,9 +734,6 @@ func (s *StepCallback) releaseDependents(ctx context.Context, jobID string, unst
 
 	for i := range waitingRuns {
 		candidate := &waitingRuns[i]
-		if unstartedOnly && candidate.StartedAt != nil {
-			continue
-		}
 		satisfied, checkErr := s.store.AreJobDependenciesSatisfied(ctx, candidate)
 		if checkErr != nil {
 			s.logger.Error("dependency release: dependency check failed", "run_id", candidate.ID, "error", checkErr)
