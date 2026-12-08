@@ -18,6 +18,7 @@ what each run measured and what to trust in it.
 |---|---|---|---|---|
 | 2026-12-08 | `ac094a3c8` | `950e5aa80` (v2-local) | 4 vCPU, 8 GB sandbox; Postgres 18 and Redis 8 in Docker on the same host | [report](2026-12-08/report.md) |
 | 2026-12-08, 200 connections | `ac094a3c8` | `950e5aa80` (v2-old), `280f54ffd` (v2-new, one connection trigger), `798bf1640` (v2-head) | same host | [report](2026-12-08-pool200/report.md) |
+| 2026-12-08, sharded usage rows | `7250b0541` (v2-local) | `9f77c1ddc` (v2-p3-perf-admission-3) | same host | the section below; raw files not kept |
 
 ## Method that applies to every run
 
@@ -67,6 +68,37 @@ what each run measured and what to trust in it.
 - The `a-http-fast-300-pool200` scenario uses one project and one job, which is what exposes a
   per project row lock. `b-tenants-300-pool200` and `b-tenants-pool200` spread the same load
   over 10 projects with a concurrency limit of 5 per job.
+
+## 2026-12-08, sharded usage rows: what to trust
+
+Compares v2-local `7250b0541` (label `base`) with `9f77c1ddc` (label `new`), the build that
+spreads `usage_daily` over shard rows, folds the cost transaction to one `set_config`, and
+drops `SKIP LOCKED` from the cost and lease paths. Two rounds, the order alternating. Both
+scenarios run 300 triggers per second against one project and one job for 120 seconds.
+
+| Scenario | base runs/s | base start p99 | new runs/s | new start p99 |
+|---|---|---|---|---|
+| `a-http-fast-300` | 298.9 | 127 ms (62 to 193) | 297.7 | 1049 ms (67 to 2030) |
+| `a-http-fast-300-pool200` | 297.7 | 71 ms | 298.9 | 67 ms |
+
+- The 2030 ms start p99 is round 1 of `a-http-fast-300` on `new`, the first run of the whole
+  batch, and it ran first in its round. Round 2 of the same scenario reads 67 ms on `new`
+  against 62 ms on `base`. The median of two rounds shows a regression that the second round
+  does not reproduce; treat the cold first run as a warm up artifact, and rerun with a
+  throwaway first round before reading the start p99 of this scenario.
+- Statements per run fall by about 10 percent (61.1 to 55.1, and 58.1 to 52.1 at 200
+  connections), WAL per run by 2 and 13 percent, Postgres CPU per run by 6 and 3 percent.
+  Completions per second are equal because the offered rate is below what either build
+  completes; this scenario does not show the `usage_daily` row ceiling, `BenchmarkRunCost` does.
+- `BenchmarkRunCost` (`internal/usage`, 64 callers on one project, fsync on, four runs each):
+  without a budget 935 to 1061 costs/s before and 1814 to 1879 after, round trips per cost 10
+  to 8, statements 20 to 14, `set_config` calls 6 to 1. With a budget 843 to 944 costs/s before
+  and 609 to 869 after at 10 round trips, 20 to 16 statements, 6 to 1 `set_config`: the budget
+  case did not improve, and the budget counter row is the likely next serial point.
+- `BenchmarkTrigger` (`internal/api`, six runs each, benchstat): no significant change in
+  ns/op (unlimited 625.8 us to 580.1 us, quota 2.446 ms to 2.546 ms, trigger transaction
+  1.574 ms to 1.631 ms, all with p above 0.1). Round trips per trigger 7.014 to 7.000 and
+  statements 8.014 to 8.000 on the unlimited path, `set_config` 1.0 on both.
 
 ## Plan-repo rows this run informs
 
