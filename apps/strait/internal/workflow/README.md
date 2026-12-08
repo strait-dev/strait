@@ -110,6 +110,11 @@ and snapshot id (`definition.go`).
   a transition: it reports job runs still unreported 10 s after they ended, and gives other stalled
   steps a `step_advance` timer after 30 s. A kill inside a transition undoes all of it, so this is
   how such a step finishes.
+- The statement that ends the job run of a step (`store.RunMoveEffects`, `runStepAdvanceEffect`) also
+  gives the step a `step_advance` timer due `StepAdvanceGrace` (5 s) later, and the transition that
+  moves the step deletes it (`ResolveStepRuns`). A process killed between the run's end and the
+  transition leaves the timer, so the next timer leader moves the step without waiting for the
+  sweep. Runs outside a pipeline write nothing.
 - A step with a `step_advance` timer or dead letter belongs to that row. The sweep leaves it alone,
   so the retry count is not reset behind the driver's back.
 - A timer's effect and the transition it causes share a transaction, so a sleep or a run timeout

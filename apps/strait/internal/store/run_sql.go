@@ -228,6 +228,26 @@ run_child_started AS (
 		started_children = c.started_children + EXCLUDED.started_children
 )`
 
+// StepAdvanceGrace is how long after a pipeline step's job run ends its step_advance timer comes
+// due. The process that ended the run moves the step itself a moment after the commit and takes
+// the timer away with that move; the timer is for a process killed in between.
+const StepAdvanceGrace = "5 seconds"
+
+// runStepAdvanceEffect gives the step of a pipeline job run that ended a step_advance timer, in
+// the statement that ends the run. A step already past its dead letter is left to the replay.
+const runStepAdvanceEffect = `
+run_step_advance AS (
+	INSERT INTO timers (kind, subject_id, project_id, fire_at)
+	SELECT 'step_advance', m.workflow_step_run_id::text, m.project_id, now() + interval '` + StepAdvanceGrace + `'
+	FROM changed m
+	WHERE m.workflow_step_run_id IS NOT NULL
+	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
+	  AND NOT EXISTS (
+		SELECT 1 FROM workflow_dead_letters d
+		WHERE d.kind = 'step_advance' AND d.subject_id = m.workflow_step_run_id::text)
+	ON CONFLICT (kind, subject_id) DO NOTHING
+)`
+
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
 // SQL interval expression for the lease of a run that moves into running, or RunNoLease.
 func RunMoveEffects(lease string) string {
@@ -241,6 +261,7 @@ func RunMoveEffects(lease string) string {
 		runAttemptOpenEffect(lease, "now()"),
 		runWaitCloseEffect,
 		runChainEffect,
+		runStepAdvanceEffect,
 	}, ",")
 }
 

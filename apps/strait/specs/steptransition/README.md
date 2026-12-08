@@ -33,7 +33,7 @@ npx everystate -workers auto -config specs/steptransition/StepTransitionBroken.c
 | `FireWake` | the timer driver (`internal/workflow`) fires a `sleep`, `event_timeout` or `approval_timeout` row: delete, outcome and transition in one transaction. |
 | `FireAdvance` | the timer driver fires a `step_advance` row: the transition again, from the rows as they are now. |
 | `FailTimer` | a timer's transaction rolls back: the row gets one more attempt and a later due time, or becomes a `workflow_dead_letters` row. |
-| `Sweep` | the reaper's repair pass: a step with an outcome no transition counted gets a `step_advance` timer. A job run that ended unreported is reported again at once, and a failure of that report records the timer. |
+| `Sweep` | the reaper's repair pass: a step with an outcome no transition counted gets a `step_advance` timer. A job run that ended unreported is reported again at once, and a failure of that report records the timer. The statement that ends a job run also writes that timer (`runStepAdvanceEffect`), which is the same repair reached in `StepAdvanceGrace` instead of the sweep's grace. |
 | `Replay` | `POST /v1/workflow-dead-letters/{id}/replay`: the dead letter becomes a due timer again. |
 | `CrashAll` | the environment: a killed process forgets the callbacks it had not committed. |
 | `StartHalfway` | only the broken model: starting a child in a statement of its own. |

@@ -245,6 +245,10 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 			WHERE s.id = i.id AND s.workflow_run_id = i.run_id AND s.status = i.from_status AND NOT s.advanced
 			RETURNING s.workflow_run_id AS run_id, s.id
 		),
+		cleared AS (
+			DELETE FROM timers t USING done d
+			WHERE t.kind = 'step_advance' AND t.subject_id = d.id::text
+		),
 		counts AS (
 			SELECT d.run_id, e.ref, count(*)::integer AS n
 			FROM unnest($8::uuid[], $9::text[]) AS e(parent_id, ref)
