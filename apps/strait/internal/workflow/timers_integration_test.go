@@ -196,6 +196,28 @@ func TestTimerDriver(t *testing.T) {
 		assert.Zero(t, waiting)
 	})
 
+	t.Run("APPR-009 an approval with no timeout keeps waiting when its shadow event trigger comes due", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, domain.WorkflowStep{
+			StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,
+			ApprovalApprovers: []string{"user:reviewer"},
+		})
+		assert.Empty(t, s.timers(t)[store.TimerApprovalTimeout], "the approval row has no expiry, so no timer ends it")
+
+		// The shadow event trigger carries the default event timeout. The approval row says it
+		// waits without end, so the trigger coming due must not fail the step.
+		s.fire(t, store.TimerEventTimeout)
+
+		step := s.step(t, run.ID, "ok")
+		assert.Equal(t, domain.StepWaiting, step.Status)
+		assert.Empty(t, step.Error)
+		assert.Equal(t, domain.WfStatusRunning, s.status(t, run.ID))
+		var pending int
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM workflow_step_approvals WHERE workflow_run_id = $1 AND status = 'pending'`, run.ID).Scan(&pending))
+		assert.Equal(t, 1, pending)
+	})
+
 	t.Run("PIPE-141 a pipeline run past its timeout ends timed_out with its open steps canceled", func(t *testing.T) {
 		s := newTimerStack(t)
 		wf := testutil.MustCreateWorkflow(t, ctx, s.queries, &testutil.WorkflowOpts{ProjectID: &s.project})

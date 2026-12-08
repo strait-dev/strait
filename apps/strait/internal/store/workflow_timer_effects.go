@@ -45,8 +45,9 @@ func (q *Queries) FinishSleeps(ctx context.Context, triggerIDs []string) ([]doma
 // TimeOutEventWaits times out the given event triggers that still wait, and fails
 // the pipeline steps behind them. It returns the triggers it timed out.
 //
-// The trigger that shadows an approval with a timeout of its own is left to
-// TimeOutApprovals: both come due at the same instant, and the approval decides.
+// The trigger that shadows a pending approval is left to the approval: the approval row says
+// whether it expires. One with a timeout comes due at the same instant and TimeOutApprovals
+// decides; one without waits until a person decides, however old the trigger is.
 func (q *Queries) TimeOutEventWaits(ctx context.Context, triggerIDs []string) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TimeOutEventWaits")
 	defer span.End()
@@ -58,7 +59,7 @@ func (q *Queries) TimeOutEventWaits(ctx context.Context, triggerIDs []string) ([
 			  AND NOT (t.id LIKE 'evt:approval:%' AND EXISTS (
 				SELECT 1 FROM workflow_step_approvals a
 				WHERE a.workflow_step_run_id = t.workflow_step_run_id
-				  AND a.status = 'pending' AND a.expires_at IS NOT NULL))
+				  AND a.status = 'pending'))
 			RETURNING *
 		),
 		steps AS (
