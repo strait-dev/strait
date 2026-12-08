@@ -190,6 +190,25 @@ func TestStrongPermissionCache_BarrierRejectsStaleUpdate(t *testing.T) {
 	require.Contains(t, got, domain.ScopeJobsWrite)
 }
 
+// A revocation outranks whatever row version the shared cache holds, or the
+// revoked permissions would be served until they expire.
+func TestPermissionCache_RevocationOutranksCachedRowVersion(t *testing.T) {
+	t.Parallel()
+
+	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "node-a"})
+	deps, cleanup := newTestRedisCacheDeps(t, registry)
+	defer cleanup()
+	s := &Server{permCache: newPermissionCache(time.Minute, deps)}
+	s.permCache.SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, 1000)
+
+	t.Run("PROJ-040 access changes at once for a peer too", func(t *testing.T) {
+		s.invalidatePermissionCacheForUser(t.Context(), "proj", "user")
+
+		_, ok := newPermissionCache(time.Minute, deps).Get("proj", "user")
+		assert.False(t, ok)
+	})
+}
+
 func TestPermissionCache_ProjectInvalidationClearsRedisL2(t *testing.T) {
 	t.Parallel()
 

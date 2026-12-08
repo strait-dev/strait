@@ -223,31 +223,14 @@ func (s *Server) invalidatePermissionCacheForUsers(projectID string, userIDs []s
 	}
 }
 
-type cacheNamespaceVersionBumper interface {
-	BumpCacheNamespaceVersion(ctx context.Context, namespace, cacheKey string) (int64, error)
-}
-
-type cacheNamespaceVersionGetter interface {
-	GetCacheNamespaceVersion(ctx context.Context, namespace, cacheKey string) (int64, error)
-}
-
+// invalidatePermissionCacheForUser bars every cached copy of a user's
+// permissions. The cache keeps the higher of two versions, so the barrier is a
+// timestamp, which outranks any row version a cache holds.
 func (s *Server) invalidatePermissionCacheForUser(ctx context.Context, projectID, userID string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	version := time.Now().UnixNano()
-	key := projectID + "\x00" + userID
-	if bumper, ok := s.store.(cacheNamespaceVersionBumper); ok {
-		if bumped, err := bumper.BumpCacheNamespaceVersion(ctx, permissionCacheNamespace, key); err == nil && bumped > 0 {
-			version = bumped
-		} else if err != nil {
-			slog.Warn("permission cache version bump failed; using time barrier",
-				"project_id", projectID,
-				"user_id", userID,
-				"error", err)
-		}
-	}
-	s.permCache.InvalidateWithVersionContext(ctx, projectID, userID, version)
+	s.permCache.InvalidateWithVersionContext(ctx, projectID, userID, time.Now().UnixNano())
 }
 
 type createRoleRequest struct {
