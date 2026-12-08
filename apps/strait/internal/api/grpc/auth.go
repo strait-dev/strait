@@ -59,7 +59,12 @@ func queryAPIKeyResolver(q *store.Queries) apiKeyResolver {
 	if q == nil {
 		return nil
 	}
-	return apiKeyResolverFunc(q.GetAPIKeyByHash)
+	// The project a key belongs to is not known until the key is found, so the
+	// lookup names the credential reason. Every statement after it runs under
+	// the project the key resolved to (see withAPIKeyContext).
+	return apiKeyResolverFunc(func(ctx context.Context, keyHash string) (*domain.APIKey, error) {
+		return q.GetAPIKeyByHash(store.PlatformContext(ctx, store.PlatformCredential), keyHash)
+	})
 }
 
 func resolveAPIKeyFromContextWithLimit(ctx context.Context, q *store.Queries, limiter grpcAuthLimiter) (*domain.APIKey, error) {
@@ -200,6 +205,13 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}
 
+	// A session is scoped to the project of its key. A key that names none
+	// has no scope to bind, so it is refused rather than left unscoped.
+	if apiKey.ProjectID == "" {
+		slog.Warn("grpc worker auth rejected", "reason", "no_project", "api_key_id", apiKey.ID)
+		return status.Error(codes.Unauthenticated, "invalid api key")
+	}
+
 	// Worker connection requires the workers:connect scope.
 	if !apiKeyAllowsWorkerConnections(apiKey) {
 		return status.Error(codes.PermissionDenied, "api key does not allow worker connections")
@@ -221,8 +233,11 @@ func hashGRPCAPIKey(key string) string {
 	return crypto.HashAPIKey(key)
 }
 
-// withAPIKeyContext enriches ctx with the resolved API key's project and org IDs.
+// withAPIKeyContext enriches ctx with the resolved API key's project and org IDs
+// and scopes every statement run under it to that project: a worker session
+// reaches the rows of the project its credential grants and no others.
 func withAPIKeyContext(ctx context.Context, apiKey *domain.APIKey) context.Context {
+	ctx = store.ProjectScopedContext(ctx, apiKey.ProjectID)
 	ctx = context.WithValue(ctx, grpcCtxProjectIDKey, apiKey.ProjectID)
 	ctx = context.WithValue(ctx, grpcCtxAPIKeyIDKey, apiKey.ID)
 	ctx = context.WithValue(ctx, grpcCtxAPIKeyKey, apiKey)

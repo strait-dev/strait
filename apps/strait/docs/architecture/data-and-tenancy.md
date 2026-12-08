@@ -121,9 +121,16 @@ Where a statement that spans projects runs:
   organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
   request with neither reaches no tenant row.
 - Background work spans projects: the executor, the scheduler's loops and sweeps, the workflow
-  processor, the event relay, webhook, notification and log drain delivery, the audit writer, the
-  worker gRPC plane, startup checks and health and metric samples. Work for one known project inside
-  them names it where that is possible.
+  processor, the event relay, webhook, notification and log drain delivery, the audit writer,
+  startup checks and health and metric samples. Work for one known project inside them names it
+  where that is possible.
+- A worker session on the gRPC plane runs under the project of its API key. The key is looked up
+  under the `credential` reason, because the project is what the lookup finds, and every statement
+  after it (registering, leases, the reads and writes behind a result, the disconnect cleanup) runs
+  under that project, so a session reaches no row of another project even where a statement names
+  a run or a task by id alone. A key that names no project opens no session. Only the server's own
+  sweeps of connected workers keep the `worker_stream` platform reason. `TestIntegration_WorkerPlane_ProjectScopedSession`
+  runs a whole session as the application role with no platform pool.
 - Looking up an API key or a run token spans projects, because the project is what the lookup finds.
 
 ### Reads and writes of a request
