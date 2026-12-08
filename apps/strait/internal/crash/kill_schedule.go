@@ -131,6 +131,10 @@ type scheduledLoop struct {
 	stats   KillStats
 	hits    map[*Process]map[crashpoint.Point]int
 	restart func(*Process) error
+	// schedule holds the self-kills the loop is working through, and next is
+	// the index of the one that is armed.
+	schedule []pointKill
+	next     int
 }
 
 func newScheduledLoop(ctx context.Context, plan ScheduledKillPlan) *scheduledLoop {
@@ -171,7 +175,9 @@ func newScheduledLoop(ctx context.Context, plan ScheduledKillPlan) *scheduledLoo
 				l.stats.Restarts++
 				return nil
 			}
-			if ctx.Err() != nil {
+			// A start that ended at its kill point is not retried here: the
+			// caller counts it and arms the next step.
+			if ctx.Err() != nil || p.SelfKilled() {
 				break
 			}
 		}
@@ -192,39 +198,33 @@ func (l *scheduledLoop) run() (KillStats, error) {
 	for i, p := range l.plan.Targets {
 		names[i] = p.Name()
 	}
-	// Each point kill is followed by at most one arming kill, so this many
-	// scheduled steps are enough to reach the kill count.
-	schedule := killSchedule(names, l.plan.Points, l.plan.BlockLen, l.plan.Kills)
+	// Each step is one kill point self-kill, so Kills steps are enough.
+	l.schedule = killSchedule(names, l.plan.Points, l.plan.BlockLen, l.plan.Kills)
 
 	var armed *Process
 	sincePoint := 0
-	for i := 0; !l.done(); i++ {
+	for !l.done() {
 		if err := l.ctx.Err(); err != nil {
 			return l.stats, fmt.Errorf("kill loop stopped after %d kills: %w", l.stats.Total, err)
 		}
-		if i >= len(schedule) {
+		if l.next >= len(l.schedule) {
 			// No point to arm: kill at random times only.
 			if err := l.randomKill(nil); err != nil {
 				return l.stats, err
 			}
 			continue
 		}
-		step := schedule[i]
+		step := l.schedule[l.next]
 		target := l.byName[step.Target]
 
-		// A new block: disarm the previous target, then arm this one by a
-		// SIGKILL and a restart with the point armed.
+		// A new block: arm its target by a SIGKILL and a restart with the point
+		// armed.
 		if armed != target {
-			if armed != nil {
-				armed.UnsetEnv(crashpoint.EnvVar)
-			}
-			if err := l.arm(target, step.Point); err != nil {
+			var err error
+			if armed, err = l.arm(target); err != nil {
 				return l.stats, err
 			}
-			armed = target
-			if l.done() {
-				break
-			}
+			continue
 		}
 		if err := l.waitFire(target, step); err != nil {
 			return l.stats, err
@@ -233,16 +233,10 @@ func (l *scheduledLoop) run() (KillStats, error) {
 		if l.done() {
 			break
 		}
-
 		// Restart with the next point of the block armed, or disarmed when the
 		// block is over.
-		if i+1 < len(schedule) && schedule[i+1].Target == step.Target {
-			target.SetEnv(crashpoint.EnvVar, string(schedule[i+1].Point)+"=1")
-		} else {
-			target.UnsetEnv(crashpoint.EnvVar)
-			armed = nil
-		}
-		if err := l.restart(target); err != nil {
+		var err error
+		if armed, err = l.startFor(target); err != nil {
 			return l.stats, err
 		}
 		if l.plan.RandomEvery > 0 && sincePoint%l.plan.RandomEvery == 0 {
@@ -269,19 +263,54 @@ func (l *scheduledLoop) run() (KillStats, error) {
 	return l.stats, nil
 }
 
-// arm kills the target at a random time and starts it with the point armed at
-// probability 1. The kill counts as a harness kill.
-func (l *scheduledLoop) arm(p *Process, point crashpoint.Point) error {
+// arm kills the target at a random time and starts it with the point of the
+// next step armed at probability 1. The kill counts as a harness kill. It
+// returns the target when a point is still armed in it.
+func (l *scheduledLoop) arm(p *Process) (*Process, error) {
 	if err := sleepCtx(l.ctx, l.gap()); err != nil {
-		return fmt.Errorf("kill loop stopped after %d kills: %w", l.stats.Total, err)
+		return nil, fmt.Errorf("kill loop stopped after %d kills: %w", l.stats.Total, err)
 	}
-	p.SetEnv(crashpoint.EnvVar, string(point)+"=1")
 	if p.Running() {
 		if err := killVictim(p, &l.stats); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return l.restart(p)
+	return l.startFor(p)
+}
+
+// startFor starts p with the point of the next step armed when that step is its
+// own, and disarmed otherwise. A target under load can reach its point before it
+// is ready: that start ends in the kill point, which counts as the step's
+// self-kill, and the next step starts it again.
+func (l *scheduledLoop) startFor(p *Process) (*Process, error) {
+	for !l.done() {
+		var armed *Process
+		if l.next < len(l.schedule) && l.schedule[l.next].Target == p.Name() {
+			p.SetEnv(crashpoint.EnvVar, string(l.schedule[l.next].Point)+"=1")
+			armed = p
+		} else {
+			p.UnsetEnv(crashpoint.EnvVar)
+		}
+		err := l.restart(p)
+		switch {
+		case err == nil:
+			return armed, nil
+		case armed != nil && p.SelfKilled():
+			l.countSelfKill()
+		default:
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// countSelfKill counts the kill point the last incarnation of a target died at
+// and moves to the next step.
+func (l *scheduledLoop) countSelfKill() {
+	l.stats.Crashpoint++
+	l.stats.Total = l.stats.Harness + l.stats.Crashpoint
+	l.next++
+	l.collectHits()
 }
 
 // waitFire waits until the armed target kills itself at the scheduled point.
@@ -298,12 +327,10 @@ func (l *scheduledLoop) waitFire(p *Process, step pointKill) error {
 	if !p.SelfKilled() {
 		l.stats.Unexpected++
 		l.stats.Total = l.stats.Harness + l.stats.Crashpoint
-		// The process is armed again from the next scheduled step.
+		// The process is armed again with the same step.
 		return l.restart(p)
 	}
-	l.stats.Crashpoint++
-	l.stats.Total = l.stats.Harness + l.stats.Crashpoint
-	l.collectHits()
+	l.countSelfKill()
 	return nil
 }
 
