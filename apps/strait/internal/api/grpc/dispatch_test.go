@@ -41,6 +41,7 @@ type fakeWorkerDispatchQueries struct {
 	updateErr             error
 	tasks                 []*domain.WorkerTask
 	statusUpdates         []workerTaskStatusUpdate
+	markCalls             int
 }
 
 func newFakeWorkerDispatchQueries() *fakeWorkerDispatchQueries {
@@ -61,6 +62,7 @@ func (f *fakeWorkerDispatchQueries) CreateWorkerTask(_ context.Context, task *do
 func (f *fakeWorkerDispatchQueries) MarkWorkerTaskResultReceived(_ context.Context, _ string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.markCalls++
 	if f.markResultReceivedErr != nil {
 		return false, f.markResultReceivedErr
 	}
