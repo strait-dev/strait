@@ -1,4 +1,4 @@
-# Shared run state machine
+# Shared state machines
 
 `RunFSM.tla` holds the move table of a run once, for every model that moves a run.
 
@@ -19,7 +19,7 @@ uses `LiftedStep`. The narrower the set, the closer the check.
 | Check | Where | Fails when |
 |---|---|---|
 | `TestSpecsRunFSMMatchesDomain` | `internal/domain/specs_runfsm_test.go` | `RunMoves` or `RunStates` differs from `runMoves` and `runStates` in `internal/domain/run_state.go`, in either direction |
-| `TestSpecsUseOneRunFSM` | the same file | a spec writes a move between two run states itself, names a run state without extending `RunFSM`, extends it without `RunMovesLegal` or without checking it in its main configuration, or links a module other than `RunFSM` |
+| `TestSpecsUseOneRunFSM` | the same file | a spec writes a move between two run states itself, names a run state without extending `RunFSM`, extends it without `RunMovesLegal` or without checking it in its main configuration, or links a module that is not a shared module of `common/` |
 | `TestSpecREADMEsNameExistingCode` | `internal/docscheck/specs_test.go` | a Go file or Go name in the second column of a spec's "What each action stands for" table no longer exists under `internal/` or `cmd/` |
 
 A spec that quotes `scheduled`, `queued`, `paused`, `timed_out`, `expired` or `dead_letter` has to
@@ -35,6 +35,32 @@ Change `runMoves` in `internal/domain/run_state.go`, `testdata/run_state_moves.m
 `RunFSM.tla` together. `go test ./internal/domain/` names the move that differs, then `make specs`
 shows which models the new move opens.
 
-Not covered: the failure-reason rule of `CheckRunFailureReason` (only `failed` and `dead_letter`
-carry a reason), which `Runs.tla` checks as `ReasonOnlyOnFailure` without a derived link; the
-workflow run and step state machines, which no model moves.
+Not covered: the job-run states of a workflow step and the move tables of anything that is not a
+run, a workflow run, a step run or a journal step.
+
+## The workflow modules
+
+| Module | Holds | Go code |
+|---|---|---|
+| `WorkflowFSM.tla` | `WfStates`, `WfMoves`, `TerminalWfStates`, `WfStep(s, t)` | `validWorkflowTransitions`, `ValidateWorkflowTransition`, `WorkflowRunStatus.IsTerminal` in `internal/domain/workflow_fsm.go` |
+| `StepRunFSM.tla` | `SRStates`, `SRMoves`, `FinalSRStates`, `SRStep(s, t)` | `validStepTransitions`, `ValidateStepTransition` in the same file |
+| `StepFSM.tla` | `StepStates`, `StepMoves`, `JournalStep(s, t)` | `stepMoves` in `internal/domain/step_state.go` |
+
+A spec links the module it uses, defines `WfMovesLegal`, `StepMovesLegal` or `JournalMovesLegal`
+over its variable, and lists it under `PROPERTIES` in its main configuration.
+`TestSpecsWorkflowFSMsMatchDomain` derives each table from the Go code (and checks the switch of
+`ValidateWorkflowTransition` and `ValidateStepTransition` against it), and `TestSpecsUseOneRunFSM`
+fails a spec that links one of these modules without checking its steps, or that names a
+compensation state without extending `WorkflowFSM`. [workflowrun](../workflowrun/README.md) is the
+model that uses them.
+
+## The failure-reason rule
+
+`FailureReason.tla` holds the reasons and the states that carry one, once: `FailureReasons`,
+`RunReasonStates` (failed and dead_letter), `DeadLetterOnlyReasons` (code_changed),
+`StepReasonStates` (failed), and the rules `RunReasonOK(s, r)` and `StepReasonOK(s, r)`.
+`Runs.tla` extends it and checks `ReasonRule`. `TestSpecsFailureReasonMatchesDomain`
+(`internal/domain/specs_failurereason_test.go`) compares the sets with `FailureReasons`, checks
+`CheckRunFailureReason` and `CheckStepFailureReason` against the module for every state and every
+reason, and compares the sets with the three CHECK constraints of `runs` in migration
+`000004_runs.up.sql`, so a reason added to the code, the module or the table alone fails the test.

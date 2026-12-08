@@ -9,7 +9,7 @@
 (* 0 once the generation has moved on without a claim. kept holds earlier  *)
 (* claims that still match the generation, which only a mutation produces. *)
 (***************************************************************************)
-EXTENDS Integers, FiniteSets, RunFSM
+EXTENDS Integers, FiniteSets, RunFSM, FailureReason
 
 CONSTANTS
     MaxAttempts,    \* jobs.max_attempts
@@ -56,7 +56,7 @@ vars == <<run, hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 Executors == 1..MaxClaims
 Open == OpenRunStates
 Final == FinalRunStates
-Reasons == {"none", "job_error", "crash", "non_retryable", "system_error"}
+Reasons == {"none"} \cup FailureReasons
 
 \* The states a run ends in when its attempts are spent or a retry cannot help:
 \* dead_letter, or failed when the dead-letter queue is full (deadletter.Cap.Target,
@@ -554,8 +554,8 @@ TypeOK ==
     /\ task.ex \in 0..MaxClaims /\ task.att \in 0..MaxAttempts
     /\ reaper.pc \in {"idle", "listed", "requeue", "crash"}
 
-\* The CHECK constraint: only failed and dead_letter carry a reason.
-ReasonOnlyOnFailure == (reason # "none") <=> (st \in {"failed", "dead_letter"})
+\* The CHECK constraints of the runs table, from the shared FailureReason module.
+ReasonRule == RunReasonOK(st, reason)
 
 OneFinalWrite == finalWrites <= 1
 
