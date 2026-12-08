@@ -305,6 +305,16 @@ In CI:
 The numbers describe the machine they ran on: compare a change against a run on the same
 runner type, never against a number in a doc.
 
+## Measurements that are not checks
+
+`TestHeartbeatFlushCost` (`internal/queue`) reports what one heartbeat flush of N running runs
+writes: WAL bytes and records, full page images, rows updated, and latency, then the WAL per second
+and statements per second at a heartbeat interval of 5 s and of 10 s. It skips unless asked:
+
+```bash
+STRAIT_HEARTBEAT_COST=1000,10000 go test -tags integration -run TestHeartbeatFlushCost -v ./internal/queue/
+```
+
 ## Benchmarks
 
 `Benchmark*` functions sit next to the code they measure. Compare before and after with

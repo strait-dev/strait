@@ -193,7 +193,25 @@ network leaves behind is a separate, bounded wait: see `specs/leader-failover`.
 Times that decide when a run is due, retried, or expired come from the database clock. A caller
 that computes `time.Now().Add(delay)` hands the store a time on its own clock, and the store
 writes `now() + delay` (`store/db_clock.go`), so a process whose clock is an hour slow retries and
-expires runs on the same schedule as one that is on time (DUR-095).
+expires runs on the same schedule as one that is on time (DUR-095). Two more decisions follow the
+same rule:
+
+- A run created with no state, or asked to be queued, is `scheduled` while its scheduled time is
+  ahead of the database clock and `queued` when it is not. The insert decides
+  (`runInsertState`) and `ScanInsertedRun` reads the state back into `run.Status`; the queue
+  sends the ready event by that state, not by a guess of its own. A caller that names another state
+  keeps it.
+- A snooze wakes the run at the time it asks for or at the run's expiry, whichever comes first.
+  The expiry is a time the database stamped, so the move carries `next_retry_before_expiry` and
+  the statement holds the wake time to `expires_at` itself.
+
+A heartbeat costs one statement for all the runs a process holds each `HEARTBEAT_INTERVAL`, and
+about 150 bytes of WAL per run (a lock record and a HOT update, no full page images). At 5 s that
+is 28 KB/s of WAL for 1,000 running runs and 296 KB/s for 10,000, against 5 KB of WAL to create
+and claim a run; at 10 s it is half of that. The statement takes 5 ms at 1,000 runs and 40 to
+56 ms at 10,000. Of the 150 bytes, 56 are the ordered lock that keeps two batches that hold
+several attempts from waiting on each other (`specs/lockorder`), so the batch cannot drop it.
+`TestHeartbeatFlushCost` measures it (`docs/testing.md`).
 
 The code behind an endpoint or a worker is a claim holder too. Its run token carries the attempt
 and the generation, the API refuses a token the run has moved past with `409`, and the statement
