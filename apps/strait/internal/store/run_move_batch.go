@@ -230,8 +230,6 @@ func runMoveTime(key string, value any) (*time.Time, error) {
 	}
 }
 
-// A silent row locks the open attempt before the run, which orders the move after a heartbeat in
-// flight; the run then no longer matches the heartbeat the mover saw.
 const (
 	runBatchInput = `input AS (
 	SELECT * FROM unnest(
@@ -244,21 +242,17 @@ const (
 	       to_running, to_queued, releases, circuit)
 )`
 
-	runBatchSilent = `silent AS (
-	SELECT a.run_id FROM run_attempts a
-	JOIN input i ON i.run_id = a.run_id
-	WHERE i.check_silence AND a.outcome IS NULL AND a.heartbeat_at IS NOT DISTINCT FROM i.last_beat
-	ORDER BY a.run_id
-	FOR UPDATE OF a
-)`
-
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
 	JOIN input i ON i.run_id = r.id
 	WHERE r.state = i.from_state
 	  AND (i.claim = 0 OR r.ready_generation = i.claim)
-	  AND (NOT i.check_silence OR r.id IN (SELECT run_id FROM silent))
 	ORDER BY r.id
 	FOR UPDATE OF r`
+
+	// A silent row moves only while its open attempt still holds the heartbeat the mover saw. The
+	// attempt lock orders the move after a heartbeat in flight.
+	runBatchSilence = `(NOT c.check_silence OR EXISTS (
+		SELECT 1 FROM attempt_locks a WHERE a.run_id = c.id AND a.heartbeat_at IS NOT DISTINCT FROM c.last_beat))`
 
 	// The SET list says for a row of values what runStatusSets says for one move.
 	runBatchSet = `state = c.to_state,
@@ -309,13 +303,14 @@ func runCircuitClose(source string) string {
 )`
 }
 
-var runBatchStatement = moveRunsSQL(
+var runBatchStatement = fencedMoveRunsSQL(
 	runBatchCandidates,
+	runBatchSilence,
 	runBatchSet,
 	",\n"+runDeliveryInsert(22, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id")+
 		",\n"+runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''")+
 		"\nSELECT c.ord FROM candidates c JOIN moved m ON m.id = c.id",
-	runBatchInput, runBatchSilent,
+	runBatchInput,
 )
 
 // runRepeatStatement writes the side rows of moves that had already happened. A delivery that is
