@@ -14,6 +14,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1405,4 +1406,61 @@ func TestPgQue_MaxConcurrencyEnforced(t *testing.T) {
 
 		1)
 
+}
+
+// TestPgQue_EnqueueUsesTheTransactionOnItsContext covers a caller that holds a transaction, as an API
+// request does: the run is stored in that transaction, not in one of its own that would hold a second
+// connection, so it commits and rolls back with the caller's.
+func TestPgQue_EnqueueUsesTheTransactionOnItsContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-held-tx"))
+	q := mustPgQueQueue(t)
+	// The first enqueue sets the route up, which no transaction waits for.
+	require.NoError(t, q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}))
+
+	runCount := func(id string) int {
+		var count int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE id = $1`, id).Scan(&count))
+		return count
+	}
+
+	t.Run("RUNS-296 the run is not visible before the caller commits", func(t *testing.T) {
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+		require.NoError(t, q.Enqueue(store.ContextWithTx(ctx, tx), run))
+		assert.Zero(t, runCount(run.ID), "the run committed on a connection of its own")
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, 1, runCount(run.ID))
+	})
+
+	t.Run("RUNS-296 the run goes with a caller that rolls back", func(t *testing.T) {
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+		require.NoError(t, q.Enqueue(store.ContextWithTx(ctx, tx), run))
+		require.NoError(t, tx.Rollback(ctx))
+		assert.Zero(t, runCount(run.ID))
+	})
+
+	t.Run("RUNS-296 a refused enqueue leaves the caller's transaction usable and writes nothing", func(t *testing.T) {
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		refused := &domain.JobRun{ID: newID(), JobID: newID(), ProjectID: job.ProjectID, IdempotencyKey: "held-tx-refused"}
+		require.Error(t, q.Enqueue(store.ContextWithTx(ctx, tx), refused))
+
+		var one int
+		require.NoError(t, tx.QueryRow(ctx, `SELECT 1`).Scan(&one), "the transaction is still usable")
+		var claimed int
+		require.NoError(t, tx.QueryRow(ctx,
+			`SELECT count(*) FROM runs WHERE project_id = $1 AND idempotency_key = 'held-tx-refused'`, job.ProjectID).Scan(&claimed))
+		assert.Zero(t, claimed)
+
+		accepted := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+		require.NoError(t, q.Enqueue(store.ContextWithTx(ctx, tx), accepted), "the next enqueue of the transaction works")
+	})
 }

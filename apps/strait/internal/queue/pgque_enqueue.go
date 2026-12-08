@@ -6,12 +6,22 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
 
+// Enqueue stores the run and sends its ready event in one transaction. A caller
+// that already holds a transaction on ctx, as an API request does, gets the
+// run in that transaction: a second one would hold another connection of the
+// pool while the first waits for it, and a pool full of requests in that state
+// serves none of them.
 func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
+	if tx, held := store.TxFromContext(ctx); held {
+		return q.enqueueOnHeldTx(ctx, tx, run)
+	}
 	ready := normalizePgQueEnqueueStatus(run)
 	beginner, ok := q.db.(store.TxBeginner)
 	if !ok {
@@ -55,6 +65,18 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	return nil
 }
 
+// enqueueOnHeldTx is Enqueue on the transaction of the caller. A savepoint keeps
+// a refused enqueue from leaving the key it claimed or the run it stored in a
+// transaction that goes on, as the transaction of its own did.
+func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain.JobRun) error {
+	if err := q.ensureRunRoutesInTx(ctx, tx, []*domain.JobRun{run}); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+		return q.EnqueueInTx(ctx, savepoint, run)
+	})
+}
+
 func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
 	ready := normalizePgQueEnqueueStatus(run)
 	if err := q.runWriter.EnqueueInTx(ctx, tx, run); err != nil {
@@ -73,6 +95,15 @@ func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (int64, error) {
 	if len(runs) == 0 {
 		return 0, nil
+	}
+	if tx, held := store.TxFromContext(ctx); held {
+		var inserted int64
+		err := pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+			var err error
+			inserted, err = q.EnqueueBatchInTx(ctx, savepoint, runs)
+			return err
+		})
+		return inserted, err
 	}
 	normalizePgQueEnqueueStatuses(runs)
 	if err := q.ensureRunRoutesCached(ctx, runs); err != nil {
