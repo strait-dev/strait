@@ -34,6 +34,8 @@ type DegradedNotifier interface {
 }
 
 type QueueNotifier struct {
+	// setupTimeout overrides notifySetupTimeout when set.
+	setupTimeout  time.Duration
 	databaseURL   string
 	channel       string
 	wake          chan struct{}
@@ -67,6 +69,13 @@ type queueNotifyConn interface {
 	WaitForNotification(context.Context) (*pgconn.Notification, error)
 	Close(context.Context) error
 }
+
+const (
+	// notifySetupTimeout bounds connecting and issuing LISTEN.
+	notifySetupTimeout = 15 * time.Second
+	// notifyCloseTimeout bounds the goodbye to a connection that is being dropped.
+	notifyCloseTimeout = 2 * time.Second
+)
 
 type queueNotifyConnector func(context.Context, string) (queueNotifyConn, error)
 
@@ -251,6 +260,14 @@ func (n *QueueNotifier) backoffDelay(attempt int) time.Duration {
 	return time.Duration(base * jitter)
 }
 
+// setupDeadline is how long connecting and LISTEN get.
+func (n *QueueNotifier) setupDeadline() time.Duration {
+	if n.setupTimeout > 0 {
+		return n.setupTimeout
+	}
+	return notifySetupTimeout
+}
+
 // listenLoop connects to Postgres and listens for notifications. It returns
 // a boolean indicating whether the connection was successfully established
 // (true) and the error that caused the loop to exit.
@@ -259,16 +276,25 @@ func (n *QueueNotifier) listenLoop(ctx context.Context) (connected bool, err err
 	if connect == nil {
 		connect = defaultQueueNotifyConnector
 	}
-	conn, err := connect(ctx, n.databaseURL)
+	// A server that accepts the connection and then goes quiet must not park the
+	// notifier before its first wake: connecting and listening get a deadline.
+	setupCtx, cancelSetup := context.WithTimeout(ctx, n.setupDeadline())
+	defer cancelSetup()
+	conn, err := connect(setupCtx, n.databaseURL)
 	if err != nil {
 		return false, fmt.Errorf("connect notifier: %w", err)
 	}
-	defer conn.Close(context.Background())
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), notifyCloseTimeout)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}()
 
 	listenSQL := fmt.Sprintf("LISTEN %s", n.channel)
-	if _, err := conn.Exec(ctx, listenSQL); err != nil {
+	if _, err := conn.Exec(setupCtx, listenSQL); err != nil {
 		return false, fmt.Errorf("listen on %s: %w", n.channel, err)
 	}
+	cancelSetup()
 
 	n.markListenConnected()
 	n.logger.Info("queue notifier listening", "channel", n.channel)
