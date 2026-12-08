@@ -183,6 +183,12 @@ func (b *Backpressure) tryConsumeWithLocalLease(ctx context.Context, db store.DB
 			return ctx.Err()
 		case <-refill.done:
 			if refill.err != nil {
+				// The leader's own context ending says nothing about this
+				// caller: refill again instead of failing with the leader's
+				// cancellation.
+				if isContextError(refill.err) && ctx.Err() == nil {
+					continue
+				}
 				return refill.err
 			}
 		}
@@ -211,10 +217,12 @@ func (b *Backpressure) finishLocalLeaseRefill(ctx context.Context, db store.DBTX
 	leaseSize := b.localLeaseSize()
 	granted := leaseSize
 	err := b.tryConsumeNOnDB(ctx, db, projectID, leaseSize)
-	if err != nil && leaseSize > 1 {
+	if errors.Is(err, ErrEnqueueThrottled) && leaseSize > 1 {
 		// Explicit project buckets may be smaller than the default bucket.
 		// Fall back to a strict one-token consume instead of rejecting useful
-		// capacity just because the configured lease is too large.
+		// capacity just because the configured lease is too large. Only a
+		// throttle falls back: a database or context error would fail the
+		// one-token consume the same way.
 		granted = 1
 		err = b.tryConsumeNOnDB(ctx, db, projectID, 1)
 	}
@@ -229,6 +237,10 @@ func (b *Backpressure) finishLocalLeaseRefill(ctx context.Context, db store.DBTX
 	b.mu.Unlock()
 
 	return err
+}
+
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (b *Backpressure) localLeaseSize() int {
