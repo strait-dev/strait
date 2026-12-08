@@ -58,6 +58,20 @@ func scheduledSelfKills(s *Stack, points map[string][]crashpoint.Point, selfKill
 	return out
 }
 
+// barStartWindowSecs is the start deadline the jobs of the P3 crash bars set. Without one a run
+// gets its job's attempt timeout plus 60 s, 90 s here, and a run waiting behind an endpoint gate
+// outlives that: the test endpoint fails one call in ten, 5 failures in a row open the circuit,
+// the circuit cools for a minute, and a probe lost to a kill is not repeated for another minute.
+// The default window is shorter than two such cycles, so runs that were never started would end
+// expired, which D18 does not count as finished. TestRunsHeldByAnOpenCircuitAndTheirStartWindow
+// holds the behavior.
+const barStartWindowSecs = 3600
+
+// barStartWindow is the job option that sets the start deadline of a crash bar.
+func barStartWindow() JobOptions {
+	return JobOptions{Fields: map[string]any{"run_ttl_secs": barStartWindowSecs}}
+}
+
 // crashFinish is how a run may end in the P3 job crash bar (plan decision D18).
 type crashFinish struct {
 	ID            string
@@ -74,7 +88,7 @@ type crashFinish struct {
 // unfinishedByD18 returns the runs of a project that did not finish the way D18
 // asks: a run counts as finished only when it ends completed, or ends
 // dead_letter with reason crash after kills spent its attempts. An expired run
-// counts only when the test set a start deadline, and no test of the bar does.
+// counts only after a start deadline the test set, and the bars set one of an hour.
 func unfinishedByD18(ctx context.Context, s *Stack) ([]crashFinish, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT r.id, r.state, COALESCE(r.failure_reason, ''), r.attempt, COALESCE(j.max_attempts, 0),
@@ -141,6 +155,17 @@ func watchUnstartedRuns(ctx context.Context, t *testing.T, s *Stack, limit time.
 			for _, p := range s.Processes() {
 				up = append(up, fmt.Sprintf("%s=%t", p.Name(), p.Running()))
 			}
+			var gated, jobStopped, slots, jobLimit int
+			var circuit, health string
+			_ = s.DB.QueryRow(wctx, `
+				SELECT (SELECT count(*) FROM run_parked WHERE released_at IS NULL AND gate IS NOT NULL),
+				       (SELECT count(*) FROM jobs WHERE project_id = $1 AND (NOT enabled OR paused)),
+				       (SELECT count(*) FROM run_slots WHERE project_id = $1),
+				       COALESCE((SELECT max(max_concurrency) FROM jobs WHERE project_id = $1), 0),
+				       COALESCE((SELECT string_agg(state || '/' || consecutive_failures || '/' || COALESCE(half_open_until::text, '-'), ',') FROM endpoint_circuit_state), ''),
+				       COALESCE((SELECT string_agg(round(health_score::numeric, 1)::text || '@' || updated_at::text, ',') FROM endpoint_health_scores), '')`, s.ProjectID()).
+				Scan(&gated, &jobStopped, &slots, &jobLimit, &circuit, &health)
+			t.Logf("stall detail: gated %d, jobs stopped %d, slots held %d, job max_concurrency %d, circuit [%s], health [%s]", gated, jobStopped, slots, jobLimit, circuit, health)
 			t.Logf("stall %s: %d runs unstarted for over %s, oldest %.0fs (no ready marker %d, marker older than 20s %d, parked %d); processes %v",
 				time.Now().UTC().Format("15:04:05"), waiting, limit, oldest, noMarker, staleMarker, parked, up)
 		}
@@ -175,7 +200,7 @@ func TestP3BarJobKills(t *testing.T) {
 		Processes: DefaultProcesses(),
 		Endpoint:  EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
-	jobID, err := s.CreateJob(ctx, JobSpec{Name: "p3-bar"})
+	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "p3-bar"}, barStartWindow())
 	require.NoError(t, err)
 
 	load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 20})
@@ -224,25 +249,9 @@ func TestP3BarJobKills(t *testing.T) {
 	t.Run("DUR-001 D18 a run is completed, or dead_letter with reason crash after its attempts were spent", func(t *testing.T) {
 		unfinished, err := unfinishedByD18(ctx, s)
 		require.NoError(t, err)
-		// A run that no worker started within the default start window (job timeout plus 60 s)
-		// ends expired, and no test of this bar sets a start deadline. Under 1,000 kills this
-		// happened on v2-local 12c978cc6 in 2 of 3 runs (1 run, then 1,200 runs created in one
-		// stretch of the load) and never on 214f807c2 in 3 runs: a stall of the run path that
-		// kills do not explain, owner P3 runs and queue lane, not filed yet. Strict mode asserts it.
-		var expired, other []crashFinish
-		for _, f := range unfinished {
-			if f.State == domain.RunStateExpired {
-				expired = append(expired, f)
-			} else {
-				other = append(other, f)
-			}
-		}
-		assert.Empty(t, other, "runs that D18 does not count as finished")
-		if len(expired) > 0 && knownMiss(t, "unfiled: runs stay queued past the start window under kills; owner P3 runs and queue lane") {
-			assert.Empty(t, expired, "runs that expired without a start deadline: no worker started them in time")
-		} else if len(expired) > 0 {
-			t.Logf("%d runs expired without a start deadline, first %+v", len(expired), expired[0])
-		}
+		// A run ends expired only after a start deadline the test set. The job of this bar sets
+		// one of an hour (barStartWindow), so an expired run here is a run that nothing started.
+		assert.Empty(t, unfinished, "runs that D18 does not count as finished")
 	})
 
 	t.Run("DUR-002 no key had two effects while the endpoint honored the key", func(t *testing.T) {

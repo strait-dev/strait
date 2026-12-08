@@ -38,7 +38,7 @@ func TestRunsEngineKilledAtRandomPoints(t *testing.T) {
 		Processes: engineProcesses(),
 		Endpoint:  EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
-	jobID, err := s.CreateJob(ctx, JobSpec{Name: "engine-kill"})
+	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "engine-kill"}, barStartWindow())
 	require.NoError(t, err)
 
 	points := map[string][]crashpoint.Point{
