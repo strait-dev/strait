@@ -259,7 +259,7 @@ limits it.
 An endpoint's gate is its circuit breaker and its health score together. A run the gate refuses
 goes back to `queued` on the same attempt, with the reason in its `error`, and is parked behind
 the gate: `run_parked.gate` holds the project's key for the endpoint. It has no ready event, holds
-no worker and no slot, and costs nothing while it waits, however long the outage.
+no worker and no slot, and costs nothing while it waits, however long the outage, until its start deadline.
 
 The ready-run reconciler releases it (`PgQueQueue.ReleaseGatedRuns`):
 
@@ -273,7 +273,11 @@ The ready-run reconciler releases it (`PgQueQueue.ReleaseGatedRuns`):
   endpoint. Changing a job's `endpoint_url` releases its runs at once.
 
 A probe is a real call: a probe that fails spends one of that run's attempts. A run that has not
-started still expires at its start deadline. `specs/gatepark` models the gate.
+started still expires at its start deadline, and the default one (the job's attempt timeout plus
+60 seconds) is shorter than two probe cycles: the circuit cools for a minute, and a probe lost to a
+crash is not repeated for another minute. A job whose runs must outlive an endpoint outage sets
+`run_ttl_secs`, or its triggers `ttl_secs`. `specs/gatepark` models the gate and leaves start
+deadlines out.
 
 ## Snooze
 

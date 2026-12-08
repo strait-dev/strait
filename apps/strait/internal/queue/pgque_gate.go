@@ -16,8 +16,9 @@ import (
 )
 
 // A run its endpoint's gate refused is parked behind that gate (run_parked.gate)
-// instead of being snoozed, so an outage costs a queued backlog nothing, however
-// long it lasts. specs/gatepark models it.
+// instead of being snoozed, so an outage costs a queued backlog no attempt, however
+// long it lasts. A run that has not started still expires at its start deadline.
+// specs/gatepark models it.
 
 const (
 	// gateOpenBatch is how many runs one transaction takes out from behind an
