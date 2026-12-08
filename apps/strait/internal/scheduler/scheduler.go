@@ -40,6 +40,7 @@ type Scheduler struct {
 	partitionEnsurer         *PartitionEnsurer
 	partitionReclaimer       *PartitionReclaimer
 	dlqAgeOut                *DLQAgeOut
+	dependencyRelease        *DependencyRelease
 	outboxFlusher            *OutboxFlusher
 	outboxArchiver           *OutboxArchiver
 	sloEvaluator             *SLOEvaluator

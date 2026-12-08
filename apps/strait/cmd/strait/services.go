@@ -1237,6 +1237,11 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 				Logger:     slog.Default(),
 			}).WithAdvisoryLocker(queries),
 		),
+		scheduler.WithDependencyRelease(
+			scheduler.NewDependencyRelease(queries, scheduler.DependencyReleaseConfig{
+				Logger: slog.Default(),
+			}).WithAdvisoryLocker(queries),
+		),
 		scheduler.WithOutboxFlusher(
 			scheduler.NewOutboxFlusher(db, deps.queue, scheduler.OutboxFlusherConfig{
 				Interval:  time.Second,

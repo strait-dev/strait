@@ -12,7 +12,7 @@ this file covers who makes each move.
 | `scheduled` | open | Due at `scheduled_at`, not yet claimable. |
 | `queued` | open | Claimable, or waiting for its retry time. |
 | `running` | open | Claimed by an engine process, which is calling customer code. |
-| `waiting` | open | Held on an event or on child runs, or snoozed until a wake time. |
+| `waiting` | open | Held on an event or on child runs, held on the job's dependencies, or snoozed until a wake time. |
 | `paused` | open | Held by an operator, or by a [cost budget](#cost-budgets). |
 | `completed` | final | The work succeeded. |
 | `failed` | final, failure | The work failed and the run was not dead-lettered. |
@@ -80,7 +80,12 @@ event waits of the run and clears its retry time, and records the chain of a run
 opened for children it spawned, so an expired one cannot end a run that has resumed. A sent event
 marks its wait and queues the run in one transaction. As a backstop, the reaper queues a waiting run
 whose event arrived but never resumed it, only while the run is still on the start that opened that
-wait (`store.ResumeFromReceivedWait`). An event wait that expires is marked `timed_out` in the
+wait (`store.ResumeFromReceivedWait`). A run created while its job's dependencies are unmet is stored
+`waiting` and never started, with no wake time. The process that ends the dependency's run queues
+it after its commit (`workflow.StepCallback.OnJobRunTerminal`); a dependency-release sweep under one
+leader lock repairs what that pass loses, whether the process stopped before it, the run was
+inserted after it listed, or more than 1000 older held runs hid it (`scheduler.DependencyRelease`,
+every 5 seconds, `store.ListHeldRuns`). An event wait that expires is marked `timed_out` in the
 transaction that ends the run it holds (`store.TimeOutEventWait`), so a crash leaves both for the
 next pass. Every transaction that writes both a run and one of its waits locks the run's row
 first. A move that changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one

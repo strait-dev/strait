@@ -58,7 +58,7 @@ which function or statement each action stands for.
 | [admission](admission/README.md) | the last free place of a project run quota, wanted by schedule fires and API triggers: one lock order for both |
 | [cron-shards](cron-shards/README.md) | schedule fire workers that own disjoint projects: no quota overrun, no double fire, no waiting for another worker, no deadlock |
 | [leader-failover](leader-failover/README.md) | a singleton loop whose lock session dies silently: the holder stops within a bound and a standby takes over within another |
-| [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, and the window of the list |
+| [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [job-chain](job-chain/README.md) | a run that chains to another job: the pending-chain row written with the ending move, a crash before the start, the relay, and one start per key |
 | [common](common/README.md) | not a model: the run state machine that every model of a run takes from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
@@ -136,14 +136,15 @@ Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
 | retention | the dead-letter replay requeued the run in place; the code creates a new run without the key | `InPlaceReplay` mutation only; the main model has no replay of the first run |
 | claim, gatepark, moves, returnbatch, budgets, spawn-wait, child-resume | a private idea of which run moves are legal | `RunMovesLegal` from `RunFSM` |
 | child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeBrokenNoTell.cfg`; the code now ends the child and resumes its parent in one statement |
-| depwait (new) | nothing modelled the release of runs held on dependencies | three findings, below |
+| depwait (new) | nothing modelled the release of runs held on dependencies | three findings, repaired by the sweep (round 2) |
 
-Findings in the code, each with a `Finding` configuration that fails today, except the one marked fixed:
+Findings in the code, each with a `Finding` configuration that fails today, except the ones marked fixed:
 
-1. `DepWaitFindingCrash.cfg`, `DepWaitFindingTriggerRace.cfg`, `DepWaitFindingListLimit.cfg`: a run
-   held on dependencies can wait for ever. The release is one post-commit call
-   (`tryReleaseDependencyRuns`, `internal/workflow/callback.go`) with a list of 1000, and no loop
-   repairs it. Not fixed here: the file belongs to the workflow step work.
+1. Fixed in round 2. A run held on dependencies could wait for ever: the release was one
+   post-commit call (`tryReleaseDependencyRuns`, `internal/workflow/callback.go`) with a list of
+   1000, and no loop repaired it. `DependencyRelease` (`internal/scheduler/dependency_release.go`)
+   now pages every held run under one leader lock. `DepWait.cfg` and the three single-cause
+   configurations pass; the `DepWaitBrokenNoSweep*.cfg` mutations fail. The callback is untouched.
 2. `ChildResumeFindingNoTell.cfg`: a child that ended through the executor, the worker plane or the
    reaper did not resume a parent that awaited it; only the SDK handlers called `tellParent`.
    Fixed: the statement that moves a child into a final state resumes its parent

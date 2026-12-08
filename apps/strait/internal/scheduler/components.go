@@ -93,6 +93,12 @@ func (s *Scheduler) components() []schedulerComponent {
 			run:  s.dlqAgeOut.Run,
 		})
 	}
+	if s.dependencyRelease != nil {
+		components = append(components, schedulerComponent{
+			name: "dependency_release",
+			run:  s.dependencyRelease.Run,
+		})
+	}
 	if s.outboxFlusher != nil {
 		components = append(components, schedulerComponent{
 			name: "outbox_flusher",
