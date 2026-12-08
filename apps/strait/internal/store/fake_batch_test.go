@@ -38,8 +38,25 @@ func (r *fakeBatchResults) Exec() (pgconn.CommandTag, error) {
 
 func (r *fakeBatchResults) Query() (pgx.Rows, error) {
 	query := r.next()
-	return r.db.Query(r.ctx, query.SQL, query.Arguments...)
+	rows, err := r.db.Query(r.ctx, query.SQL, query.Arguments...)
+	if rows == nil {
+		// pgx hands back rows to close even when the statement failed.
+		return noRows{err: err}, err
+	}
+	return rows, err
 }
+
+// noRows stands for the rows of a statement that sent none.
+type noRows struct {
+	pgx.Rows
+	err error
+}
+
+func (noRows) Close()                                       {}
+func (r noRows) Err() error                                 { return r.err }
+func (noRows) Next() bool                                   { return false }
+func (noRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (noRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
 
 func (r *fakeBatchResults) QueryRow() pgx.Row {
 	query := r.next()
@@ -62,4 +79,44 @@ func (t *fuzzCaptureTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.Bat
 
 func (tx *eventTriggerTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	return fakeBatch(ctx, tx, batch)
+}
+
+func (f *fakeDBTXForSigningKeyCache) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, f, batch)
+}
+
+func (f *fakeDBTXForBootstrap) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, f, batch)
+}
+
+func (t *outboxRetryTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *auditDeadletterTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *apiKeyTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *auditKeyRotationFakeDB) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *fuzzCaptureDB) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *fuzzCaptureTxBeginner) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *idempotencyDeleteErrBeginner) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
+}
+
+func (t *fakeTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return fakeBatch(ctx, t, batch)
 }

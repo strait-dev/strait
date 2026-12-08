@@ -123,6 +123,7 @@ func (q *Queries) ListEventSources(ctx context.Context, projectID string) ([]dom
 }
 
 func (q *Queries) UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventSource")
 	defer span.End()
 
@@ -164,6 +165,7 @@ func (q *Queries) UpdateEventSource(ctx context.Context, sourceID, projectID str
 }
 
 func (q *Queries) DeleteEventSource(ctx context.Context, sourceID, projectID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEventSource")
 	defer span.End()
 

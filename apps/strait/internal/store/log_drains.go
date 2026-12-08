@@ -214,6 +214,7 @@ func (q *Queries) ListLogDrains(ctx context.Context, projectID string) ([]domain
 }
 
 func (q *Queries) UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateLogDrain")
 	defer span.End()
 
@@ -283,6 +284,7 @@ func (q *Queries) sealLogDrainAuthValue(v any) (any, error) {
 }
 
 func (q *Queries) DeleteLogDrain(ctx context.Context, drainID, projectID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteLogDrain")
 	defer span.End()
 

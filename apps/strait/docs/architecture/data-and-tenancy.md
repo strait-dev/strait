@@ -171,8 +171,13 @@ A write that takes a project scope names that project itself. `forWrite` in
 back, so it costs no round trip. It holds whatever the context says, which is how an organization
 key or the internal secret acts on a sibling of the project its request transaction names, and a
 write cannot be sent without it: a database that cannot batch is refused. `TestScopedWritesBind`
-fails for a scoped method that writes without it. A write that takes a plain project id string
-gets its scope from the context, as above.
+fails for a scoped method that writes without it. A write that takes its project as a plain
+`projectID` string binds it the same way with `q.boundTo(projectID)`, and the same test fails for one
+that does not. A method may stay unbound only if it appears in `takesProjectUnbound` in
+`internal/store/scoped_write_test.go` with the reason (a device code, a sweep that spans projects,
+the cron fire claim that joins its caller's transaction), or run on the binding of a caller listed in
+`boundByCaller`, whose callers the test checks. A write that carries its project in a struct, such
+as a worker or a run, is not covered by that test and gets its scope from the context.
 
 ### The application role
 

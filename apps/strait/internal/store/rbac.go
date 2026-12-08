@@ -260,6 +260,7 @@ func (q *Queries) GetMemberRole(ctx context.Context, projectID, userID string) (
 // RemoveMemberRole ends a member's role in a project. It is ErrLastAdmin for
 // the project's only admin.
 func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RemoveMemberRole")
 	defer span.End()
 
@@ -457,6 +458,7 @@ func (q *Queries) GetResourcePolicies(ctx context.Context, projectID, resourceTy
 }
 
 func (q *Queries) DeleteResourcePolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteResourcePolicy")
 	defer span.End()
 
@@ -561,6 +563,7 @@ func (q *Queries) ListTagPolicies(ctx context.Context, projectID, resourceType, 
 }
 
 func (q *Queries) DeleteTagPolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteTagPolicy")
 	defer span.End()
 
@@ -664,6 +667,7 @@ func scanProjectRole(scanner scanTarget) (*domain.ProjectRole, error) {
 
 // SeedProjectSystemRoles idempotently creates the 4 system roles for a project.
 func (q *Queries) SeedProjectSystemRoles(ctx context.Context, projectID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SeedProjectSystemRoles")
 	defer span.End()
 

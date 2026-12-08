@@ -15,6 +15,7 @@ var ErrLastAdmin = errors.New("project would be left with no admin")
 // one project's members and roles take turns, so two of them cannot each remove
 // "the other" admin.
 func (q *Queries) keepOneAdmin(ctx context.Context, projectID string, change func(ctx context.Context, q *Queries) error) error {
+	q = q.boundTo(projectID)
 	return q.atomically(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "project_admins:"+projectID); err != nil {
 			return fmt.Errorf("lock project admins: %w", err)

@@ -254,6 +254,7 @@ func (q *Queries) VerifyAuditChain(ctx context.Context, projectID string) (*doma
 // checkpoint at the end of a valid one. The checkpoint lets a later call find
 // entries removed from the end.
 func (q *Queries) VerifyAuditChainIncremental(ctx context.Context, projectID string) (*domain.AuditChainVerification, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.VerifyAuditChainIncremental")
 	defer span.End()
 

@@ -453,6 +453,7 @@ type outboxRowState struct {
 // RetryQuarantinedOutbox clones a quarantined row into a fresh, claimable
 // outbox row while preserving the original row as immutable audit history.
 func (q *Queries) RetryQuarantinedOutbox(ctx context.Context, projectID, id string) (*OutboxRow, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryQuarantinedOutbox")
 	defer span.End()
 
@@ -536,6 +537,7 @@ func (q *Queries) RetryQuarantinedOutbox(ctx context.Context, projectID, id stri
 // PurgeQuarantinedOutbox hard-deletes one quarantined row and returns the
 // deleted snapshot for auditing.
 func (q *Queries) PurgeQuarantinedOutbox(ctx context.Context, projectID, id string) (*QuarantinedOutboxRow, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeQuarantinedOutbox")
 	defer span.End()
 

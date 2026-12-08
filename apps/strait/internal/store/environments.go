@@ -198,6 +198,7 @@ func (q *Queries) sealVariables(ctx context.Context, projectID string, env *doma
 }
 
 func (q *Queries) writeVariables(ctx context.Context, projectID, environmentID string, variables []sealedVariable) error {
+	q = q.boundTo(projectID)
 	for _, v := range variables {
 		if _, err := q.db.Exec(ctx, `
 			INSERT INTO secrets (id, project_id, environment_id, scope_kind, name, value_sealed, key_version)

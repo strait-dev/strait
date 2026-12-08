@@ -111,6 +111,7 @@ func (q *Queries) openAuditSigningKey(ciphertext []byte, projectID string, epoch
 // row so the forensic trail of who triggered the rotation survives even
 // if the corresponding audit.key_rotated chain event is lost.
 func (q *Queries) storeAuditSigningKey(ctx context.Context, projectID string, epoch int, key []byte, actorID string) error {
+	q = q.boundTo(projectID)
 	envelopeKey, err := q.secretKey()
 	if err != nil {
 		return fmt.Errorf("store audit signing key: envelope key: %w", err)
@@ -181,6 +182,7 @@ func decryptAuditKey(ciphertext, envelopeKey []byte) ([]byte, error) {
 // of their own epoch. The head lock orders rotations with appends, so one
 // transaction changes the epoch at a time.
 func (q *Queries) RotateAuditSigningKey(ctx context.Context, projectID, actorID string) (int, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RotateAuditSigningKey")
 	defer span.End()
 

@@ -75,3 +75,62 @@ func TestScopedWriteBindsItsProject(t *testing.T) {
 		})
 	}
 }
+
+// A write that names its project as a plain id binds that project the way a
+// write under a scope does: inside a transaction held to a sibling, and from a
+// context with no scope, and it reaches only the rows of the project it names.
+func TestWriteByProjectIDBindsItsProject(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	owner := mustStore(t)
+
+	register := func(t *testing.T, projectID, workerID string) {
+		t.Helper()
+		require.NoError(t, owner.RegisterWorker(ctx, &domain.Worker{
+			ID: workerID, ProjectID: projectID, QueueName: "default", Hostname: "host", Version: "1.0",
+			Status: domain.WorkerStatusActive,
+		}))
+	}
+	status := func(t *testing.T, projectID, workerID string) string {
+		t.Helper()
+		var got string
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT status FROM workers WHERE id = $1 AND project_id = $2`, workerID, projectID).Scan(&got))
+		return got
+	}
+
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+		app := appRolePool(t, ctx, mode, nil)
+		q := store.NewWithContextRouting(store.NewScopedPool(app, app, false))
+		offline := string(domain.WorkerStatusOffline)
+
+		t.Run("DB-025 in a transaction held to a sibling "+mode.String(), func(t *testing.T) {
+			sibling, target, workerID := newID(), newID(), "bound-"+newID()
+			register(t, target, workerID)
+			require.NoError(t, q.WithTx(store.ProjectScopedContext(ctx, sibling), func(txCtx context.Context, tx store.DBTX) error {
+				require.NoError(t, q.SetWorkerStatus(txCtx, workerID, target, domain.WorkerStatusOffline))
+
+				var bound string
+				require.NoError(t, tx.QueryRow(txCtx, `SELECT current_setting('app.current_project_id')`).Scan(&bound))
+				assert.Equal(t, sibling, bound, "the caller's project is back")
+				return nil
+			}))
+			assert.Equal(t, offline, status(t, target, workerID))
+		})
+
+		t.Run("DB-025 with no scope on the context "+mode.String(), func(t *testing.T) {
+			target, workerID := newID(), "bound-"+newID()
+			register(t, target, workerID)
+			require.NoError(t, q.SetWorkerStatus(ctx, workerID, target, domain.WorkerStatusOffline))
+			assert.Equal(t, offline, status(t, target, workerID))
+		})
+
+		t.Run("DB-025 a row of another project stays out of reach "+mode.String(), func(t *testing.T) {
+			theirs, mine, workerID := newID(), newID(), "bound-"+newID()
+			register(t, theirs, workerID)
+			require.NoError(t, q.SetWorkerStatus(ctx, workerID, mine, domain.WorkerStatusOffline))
+			assert.Equal(t, string(domain.WorkerStatusActive), status(t, theirs, workerID),
+				"naming a project binds that project, so another project's row is not reached")
+		})
+	}
+}

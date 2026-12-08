@@ -52,6 +52,7 @@ func collectCostBudgets(rows pgx.Rows) ([]domain.CostBudget, error) {
 // touchProjectSettings moves the settings version, so the cached quota that carries the
 // project's daily budget is read again.
 func (q *Queries) touchProjectSettings(ctx context.Context, projectID string) error {
+	q = q.boundTo(projectID)
 	_, err := q.db.Exec(ctx, `
 		INSERT INTO project_settings (project_id) VALUES ($1)
 		ON CONFLICT (project_id) DO UPDATE SET updated_at = now()`, projectID)

@@ -254,6 +254,7 @@ func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID str
 // nothing is appended, and the returned event keeps that id instead of
 // newEventID.
 func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID, newEventID string) (*domain.AuditEvent, bool, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayAuditEventDeadletter")
 	defer span.End()
 
@@ -353,6 +354,7 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 // both id and project_id so a caller with a cross-tenant id cannot
 // accidentally (or maliciously) remove another project's DLQ row.
 func (q *Queries) DeleteAuditEventDeadletter(ctx context.Context, id, projectID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteAuditEventDeadletter")
 	defer span.End()
 
@@ -383,6 +385,7 @@ func auditDeadletterReplayIDsValid(id, projectID, newEventID string) bool {
 // deliberately inside the same transaction as the delete so an operator cannot
 // permanently discard DLQ evidence without a durable self-audit record.
 func (q *Queries) DropAuditEventDeadletterWithAudit(ctx context.Context, id, projectID string, auditEvent *domain.AuditEvent) (bool, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DropAuditEventDeadletterWithAudit")
 	defer span.End()
 
