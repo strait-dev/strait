@@ -3,15 +3,27 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // chainTimeout bounds starting what a finished run chains to.
 const chainTimeout = 30 * time.Second
+
+// ErrChainRefused marks a start that was refused for good: a limit, the state of the job, or a job
+// that no longer exists. The chain is not tried again. Any other error from a start may pass.
+var ErrChainRefused = errors.New("chain refused")
+
+// ChainLedger holds the record a run that ended keeps of the chain it still owes. The move that ends
+// the run writes the record, so a chain that never started is found again.
+type ChainLedger interface {
+	FinishRunChain(ctx context.Context, scope store.TenantScope, runID string) error
+}
 
 // OnCompleteTrigger handles triggering a workflow or job when a job run completes.
 type OnCompleteTrigger struct {
@@ -19,6 +31,7 @@ type OnCompleteTrigger struct {
 	workflowTrigger WorkflowTriggerer
 	jobLookup       JobLookup
 	jobEnqueuer     JobEnqueuer
+	ledger          ChainLedger
 	logger          *slog.Logger
 }
 
@@ -36,29 +49,63 @@ func NewOnCompleteTrigger(lookup WorkflowLookup, trigger WorkflowTriggerer, jobL
 	}
 }
 
-// MaybeTrigger checks if the job has on_complete trigger configured
-// and triggers the downstream workflow or job if the run completed successfully.
-func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) {
-	if run == nil || job == nil {
+// WithLedger makes the trigger delete the record of a chain once it has started the chain or has
+// found it needs none. Without a ledger it deletes nothing.
+func (t *OnCompleteTrigger) WithLedger(ledger ChainLedger) *OnCompleteTrigger {
+	t.ledger = ledger
+	return t
+}
+
+// finish deletes the record of the chain of a run whose chain is done. A failed delete leaves the
+// record to the relay, which finds that the chain has started and deletes it.
+func (t *OnCompleteTrigger) finish(ctx context.Context, run *domain.JobRun) {
+	if t.ledger == nil || run == nil || run.ProjectID == "" {
 		return
 	}
-	if run.Status != domain.RunStateCompleted {
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
 		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
+	defer cancel()
+	if err := t.ledger.FinishRunChain(ctx, scope, run.ID); err != nil {
+		t.logger.Warn("chain record not deleted", "run_id", run.ID, "error", err)
+	}
+}
+
+// MaybeTrigger checks if the job has on_complete trigger configured
+// and triggers the downstream workflow or job if the run completed successfully. A chain that could
+// not start is left to the chain relay, which starts it from the run's record.
+func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) {
+	if err := t.TriggerOnComplete(ctx, run, job, result); err == nil {
+		t.finish(ctx, run)
+	}
+}
+
+// TriggerOnComplete is MaybeTrigger that reports whether the chain is done. It returns nil when
+// every target started, was refused for good, or the run chains to nothing, and an error when a start
+// may succeed if tried again. A target that started is not started again by a second call.
+func (t *OnCompleteTrigger) TriggerOnComplete(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) error {
+	if run == nil || job == nil {
+		return nil
+	}
+	if run.Status != domain.RunStateCompleted {
+		return nil
 	}
 
 	hasWorkflow := job.OnCompleteTriggerWorkflow != ""
 	hasJob := job.OnCompleteTriggerJob != ""
 	if !hasWorkflow && !hasJob {
-		return
+		return nil
 	}
 
 	// The run has already ended, so a drain that cancels ctx must not drop what
 	// it chains to.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
 	defer cancel()
-	depth, ok := t.nextChainDepth(ctx, run, job)
-	if !ok {
-		return
+	depth, err := t.nextChainDepth(ctx, run, job)
+	if err != nil {
+		return stoppedChain(err)
 	}
 
 	payload := result
@@ -75,36 +122,46 @@ func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun
 		}
 	}
 
+	var workflowErr, jobErr error
 	if hasWorkflow {
-		t.triggerWorkflow(ctx, run, job, payload, job.OnCompleteTriggerWorkflow, domain.TriggerJobCompletion, depth)
+		workflowErr = t.triggerWorkflow(ctx, run, job, payload, job.OnCompleteTriggerWorkflow, domain.TriggerJobCompletion, depth)
 	}
 	if hasJob {
-		t.triggerJob(ctx, run, job, payload, job.OnCompleteTriggerJob, domain.TriggerJobChain, depth)
+		jobErr = t.triggerJob(ctx, run, job, payload, job.OnCompleteTriggerJob, domain.TriggerJobChain, depth)
 	}
+	return errors.Join(workflowErr, jobErr)
 }
 
 // MaybeTriggerOnFailure checks if the job has on_failure trigger configured
 // and triggers the downstream workflow or job when the run reaches a terminal failure state.
 func (t *OnCompleteTrigger) MaybeTriggerOnFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, errMsg string) {
+	if err := t.TriggerOnFailure(ctx, run, job, errMsg); err == nil {
+		t.finish(ctx, run)
+	}
+}
+
+// TriggerOnFailure is MaybeTriggerOnFailure that reports whether the chain is done, as
+// TriggerOnComplete does.
+func (t *OnCompleteTrigger) TriggerOnFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, errMsg string) error {
 	if run == nil || job == nil {
-		return
+		return nil
 	}
 
 	hasWorkflow := job.OnFailureTriggerWorkflow != ""
 	hasJob := job.OnFailureTriggerJob != ""
 	if !hasWorkflow && !hasJob {
-		return
+		return nil
 	}
 
 	if !isTerminalFailureStatus(run.Status) {
-		return
+		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
 	defer cancel()
-	depth, ok := t.nextChainDepth(ctx, run, job)
-	if !ok {
-		return
+	depth, err := t.nextChainDepth(ctx, run, job)
+	if err != nil {
+		return stoppedChain(err)
 	}
 
 	failurePayload, _ := marshalOnFailurePayload(job, run, errMsg)
@@ -123,12 +180,14 @@ func (t *OnCompleteTrigger) MaybeTriggerOnFailure(ctx context.Context, run *doma
 		}
 	}
 
+	var workflowErr, jobErr error
 	if hasWorkflow {
-		t.triggerWorkflow(ctx, run, job, payload, job.OnFailureTriggerWorkflow, domain.TriggerJobFailure, depth)
+		workflowErr = t.triggerWorkflow(ctx, run, job, payload, job.OnFailureTriggerWorkflow, domain.TriggerJobFailure, depth)
 	}
 	if hasJob {
-		t.triggerJob(ctx, run, job, payload, job.OnFailureTriggerJob, domain.TriggerJobFailure, depth)
+		jobErr = t.triggerJob(ctx, run, job, payload, job.OnFailureTriggerJob, domain.TriggerJobFailure, depth)
 	}
+	return errors.Join(workflowErr, jobErr)
 }
 
 func isTerminalFailureStatus(status domain.RunStateName) bool {

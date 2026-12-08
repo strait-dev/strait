@@ -45,15 +45,29 @@ func (c *ChainingCallback) chain(ctx context.Context, ended *domain.JobRun) erro
 	if ended == nil {
 		return nil
 	}
+	return c.ChainRun(ctx, ended.ID)
+}
+
+// ChainRun starts what the run with this id chains to, from the run as it is stored. It returns nil
+// once the chain is done: started, refused for good, or owed to nothing, and then it deletes the run's
+// record of the chain. It returns an error when a start may succeed if tried again, and leaves the
+// record. A start claims a key per ended run, so calling it again for a run whose chain started
+// starts nothing more.
+func (c *ChainingCallback) ChainRun(ctx context.Context, runID string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
 	defer cancel()
 
 	// The stored run has the result and the error that the chained run is given.
-	run, err := c.runs.GetRun(ctx, ended.ID)
+	run, err := c.runs.GetRun(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("chain finished run: %w", err)
 	}
-	if run == nil || (run.Status != domain.RunStateCompleted && !run.Status.IsFailure()) {
+	if run == nil {
+		// The record of a run that is gone is deleted by the relay's claim.
+		return nil
+	}
+	if run.Status != domain.RunStateCompleted && !run.Status.IsFailure() {
+		c.trigger.finish(ctx, run)
 		return nil
 	}
 	job, err := c.runs.GetJob(ctx, run.JobID)
@@ -67,9 +81,13 @@ func (c *ChainingCallback) chain(ctx context.Context, ended *domain.JobRun) erro
 		}
 	}
 	if run.Status == domain.RunStateCompleted {
-		c.trigger.MaybeTrigger(ctx, run, job, run.Result)
-		return nil
+		err = c.trigger.TriggerOnComplete(ctx, run, job, run.Result)
+	} else {
+		err = c.trigger.TriggerOnFailure(ctx, run, job, run.Error)
 	}
-	c.trigger.MaybeTriggerOnFailure(ctx, run, job, run.Error)
+	if err != nil {
+		return err
+	}
+	c.trigger.finish(ctx, run)
 	return nil
 }

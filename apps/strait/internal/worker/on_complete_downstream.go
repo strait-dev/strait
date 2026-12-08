@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -38,9 +39,29 @@ type JobEnqueuer interface {
 	Enqueue(ctx context.Context, run *domain.JobRun) error
 }
 
-func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) {
+// errChainStopped marks a chain that goes no further, for a reason that a later try would not change:
+// the project's depth limit.
+var errChainStopped = errors.New("chain stopped")
+
+// stoppedChain turns the reason a chain stopped for good into a finished chain, and leaves any other
+// error to be tried again.
+func stoppedChain(err error) error {
+	if errors.Is(err, errChainStopped) {
+		return nil
+	}
+	return err
+}
+
+// refusedForGood reports whether a start was refused in a way a later try would not change.
+func refusedForGood(err error) bool {
+	return errors.Is(err, ErrChainRefused) ||
+		errors.Is(err, store.ErrJobNotFound) ||
+		errors.Is(err, store.ErrWorkflowNotFound)
+}
+
+func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
 	if t.workflowLookup == nil || t.workflowTrigger == nil {
-		return
+		return nil
 	}
 
 	workflow, err := t.workflowLookup.GetWorkflowBySlug(ctx, job.ProjectID, slug)
@@ -52,7 +73,10 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 			"trigger_type", triggeredBy,
 			"error", err,
 		)
-		return
+		if refusedForGood(err) {
+			return nil
+		}
+		return fmt.Errorf("look up chained workflow: %w", err)
 	}
 
 	wfRun, triggerErr := t.workflowTrigger.TriggerWorkflow(
@@ -76,7 +100,10 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 			"trigger_type", triggeredBy,
 			"error", triggerErr,
 		)
-		return
+		if refusedForGood(triggerErr) {
+			return nil
+		}
+		return fmt.Errorf("start chained workflow: %w", triggerErr)
 	}
 
 	t.logger.Info("chained workflow triggered",
@@ -86,17 +113,18 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 		"workflow_run_id", wfRun.ID,
 		"trigger_type", triggeredBy,
 	)
+	return nil
 }
 
-func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) {
+func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
 	if t.jobLookup == nil || t.jobEnqueuer == nil {
-		return
+		return nil
 	}
 
 	project, err := store.NewProjectScope(job.ProjectID)
 	if err != nil {
 		t.logger.Warn("chained job not looked up", "job_id", job.ID, "run_id", run.ID, "error", err)
-		return
+		return nil
 	}
 	targetJob, err := t.jobLookup.GetJobBySlug(ctx, project, slug)
 	if err != nil {
@@ -107,17 +135,24 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 			"trigger_type", triggeredBy,
 			"error", err,
 		)
-		return
+		if refusedForGood(err) {
+			return nil
+		}
+		return fmt.Errorf("look up chained job: %w", err)
 	}
 
-	if targetJob.EnvironmentArchived() || !t.projectRunnable(ctx, job.ProjectID) {
+	runnable, err := t.projectRunnable(ctx, job.ProjectID)
+	if err != nil {
+		return err
+	}
+	if targetJob.EnvironmentArchived() || !runnable {
 		t.logger.Info("chained job skipped: project or environment does not accept runs",
 			"job_id", job.ID,
 			"run_id", run.ID,
 			"target_job_id", targetJob.ID,
 			"trigger_type", triggeredBy,
 		)
-		return
+		return nil
 	}
 
 	downstreamRun := &domain.JobRun{
@@ -141,7 +176,10 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 			"trigger_type", triggeredBy,
 			"error", enqueueErr,
 		)
-		return
+		if refusedForGood(enqueueErr) {
+			return nil
+		}
+		return fmt.Errorf("start chained job: %w", enqueueErr)
 	}
 
 	t.logger.Info("chained job triggered",
@@ -152,19 +190,21 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		"trigger_type", triggeredBy,
 		"lineage_depth", downstreamRun.LineageDepth,
 	)
+	return nil
 }
 
-// nextChainDepth is the depth of what run chains to. ok is false when the
-// project's limit is reached or cannot be checked, and nothing is chained then.
-func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobRun, job *domain.Job) (next int, ok bool) {
-	maxDepth, ok := t.maxLineageDepth(ctx, job.ProjectID)
-	if !ok {
-		return 0, false
+// nextChainDepth is the depth of what run chains to. It returns errChainStopped when the project's
+// limit is reached, and another error when the limit or the depth cannot be read: nothing is chained
+// then, and a later try may succeed.
+func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobRun, job *domain.Job) (int, error) {
+	maxDepth, err := t.maxLineageDepth(ctx, job.ProjectID)
+	if err != nil {
+		return 0, err
 	}
 	depth, err := t.chainDepth(ctx, run)
 	if err != nil {
 		t.logger.Warn("chaining skipped: lineage depth check failed", "job_id", job.ID, "run_id", run.ID, "error", err)
-		return 0, false
+		return 0, err
 	}
 	if depth >= maxDepth {
 		t.logger.Warn("job chain depth limit reached, skipping downstream trigger",
@@ -173,9 +213,9 @@ func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobR
 			"lineage_depth", depth,
 			"max_depth", maxDepth,
 		)
-		return 0, false
+		return 0, errChainStopped
 	}
-	return depth + 1, true
+	return depth + 1, nil
 }
 
 // workflowLineageLookup is the part of the job lookup that finds the workflow
@@ -222,23 +262,23 @@ type projectSettingsLookup interface {
 	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
 }
 
-// maxLineageDepth is how deep a chain of the project may go. ok is false when it
+// maxLineageDepth is how deep a chain of the project may go. It returns an error when the setting
 // cannot be read, and nothing is chained then.
-func (t *OnCompleteTrigger) maxLineageDepth(ctx context.Context, projectID string) (depth int, ok bool) {
+func (t *OnCompleteTrigger) maxLineageDepth(ctx context.Context, projectID string) (int, error) {
 	lookup, known := t.jobLookup.(projectSettingsLookup)
 	if !known {
-		return domain.DefaultMaxLineageDepth, true
+		return domain.DefaultMaxLineageDepth, nil
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return 0, false
+		return 0, fmt.Errorf("%w: project scope: %w", errChainStopped, err)
 	}
 	settings, err := lookup.GetProjectSettings(ctx, scope)
 	if err != nil {
 		t.logger.Warn("chained job: project settings check failed", "project_id", projectID, "error", err)
-		return 0, false
+		return 0, fmt.Errorf("read project settings: %w", err)
 	}
-	return settings.MaxLineageDepth, true
+	return settings.MaxLineageDepth, nil
 }
 
 // projectRunnableLookup is the part of the job lookup that knows whether a
@@ -247,19 +287,22 @@ type projectRunnableLookup interface {
 	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
 }
 
-func (t *OnCompleteTrigger) projectRunnable(ctx context.Context, projectID string) bool {
+// projectRunnable reports whether the project accepts new runs. It returns an error when that
+// cannot be read, and nothing is chained then.
+func (t *OnCompleteTrigger) projectRunnable(ctx context.Context, projectID string) (bool, error) {
 	lookup, ok := t.jobLookup.(projectRunnableLookup)
 	if !ok {
-		return true
+		return true, nil
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return false
+		//nolint:nilerr // a project id that cannot name a scope never will, so the chain is refused for good
+		return false, nil
 	}
 	runnable, err := lookup.IsProjectRunnable(ctx, scope)
 	if err != nil {
 		t.logger.Warn("chained job: project state check failed", "project_id", projectID, "error", err)
-		return false
+		return false, fmt.Errorf("check project state: %w", err)
 	}
-	return runnable
+	return runnable, nil
 }
