@@ -1,6 +1,6 @@
 # crashpoint
 
-Named kill points on the run, trigger, requeue, recovery, wait timeout, and schedule fire paths.
+Named kill points on the run, trigger, requeue, recovery, wait timeout, schedule fire, and delivery paths.
 The worker, the queue, the API, the scheduler, and the store call `Hit(point)` at each point; the
 crash harness in `internal/crash` arms points to kill a process there.
 
@@ -36,6 +36,12 @@ crash harness in `internal/crash` arms points to kill a process there.
 | `StoreBeforeWaitedRunTimeout` | `store.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
 | `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
 | `SchedulerBeforeFireCommit` | `scheduler.before_fire_commit` | inside the schedule fire transaction: fires claimed and runs written, not committed |
+| `WebhookAfterClaim` | `webhook.after_claim` | a claim leased webhook deliveries, no request started |
+| `WebhookAfterSend` | `webhook.after_send` | a webhook attempt got its answer or error, outcome not written |
+| `NotificationAfterClaim` | `notification.after_claim` | a claim leased notification deliveries, none sent |
+| `NotificationAfterSend` | `notification.after_send` | a notification was sent, outcome not written |
+| `LogDrainAfterClaim` | `logdrain.after_claim` | a claim leased a log drain, batch not read |
+| `LogDrainAfterSend` | `logdrain.after_send` | a log drain batch was sent, cursor not moved |
 
 - `Parse(spec) (map[Point]float64, error)` (crash build): reads the spec. Entries are comma separated `name=probability`
   with probability in [0, 1]; a bare name means 1; `*` sets every point; a later entry
@@ -54,7 +60,8 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
 `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
-fire transaction), and `internal/store` (the timeout of an event wait). Read by `internal/crash`
+fire transaction), and `internal/store` (the timeout of an event wait), and `internal/webhook`, `internal/notification` and
+`internal/logdrain` (the claim and the outcome of a delivery). Read by `internal/crash`
 for the names and the hit marker.
 Imports only the standard library.
 

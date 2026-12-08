@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -242,6 +243,7 @@ type drainBatch struct {
 func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "logdrain.Deliver")
 	defer span.End()
+	crashpoint.Hit(crashpoint.LogDrainAfterClaim)
 	w.reportUnknownLevels(ctx, claim.Drain)
 
 	batch, err := w.read(ctx, claim)
@@ -262,6 +264,7 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	err = w.service.DrainRunEvents(sendCtx, &claim.Drain, batch.events)
+	crashpoint.Hit(crashpoint.LogDrainAfterSend)
 	w.settle(ctx, claim, batch, err)
 }
 

@@ -98,6 +98,30 @@ const (
 	SchedulerBeforeFireCommit Point = "scheduler.before_fire_commit"
 )
 
+// Kill points on the delivery paths. A claim leases rows for a fixed time and the
+// outcome write gives the lease back, so a kill between the two leaves the rows
+// to the next claim after the lease expires.
+const (
+	// WebhookAfterClaim fires after a webhook delivery claim leased rows and
+	// before any request for them starts.
+	WebhookAfterClaim Point = "webhook.after_claim"
+	// WebhookAfterSend fires after a webhook attempt got its answer, or its
+	// error, and before the outcome is written. The endpoint has seen the request.
+	WebhookAfterSend Point = "webhook.after_send"
+	// NotificationAfterClaim fires after a claim leased notification deliveries
+	// and before any is sent.
+	NotificationAfterClaim Point = "notification.after_claim"
+	// NotificationAfterSend fires after a notification was sent and before its
+	// outcome is written.
+	NotificationAfterSend Point = "notification.after_send"
+	// LogDrainAfterClaim fires after a claim leased a log drain and before its
+	// batch is read.
+	LogDrainAfterClaim Point = "logdrain.after_claim"
+	// LogDrainAfterSend fires after a log drain batch was sent and before its
+	// cursor moves.
+	LogDrainAfterSend Point = "logdrain.after_send"
+)
+
 // Names returns every kill point, in run path order.
 func Names() []Point {
 	return []Point{
@@ -119,5 +143,11 @@ func Names() []Point {
 		StoreBeforeWaitedRunTimeout,
 		SchedulerAfterScheduleAdvance,
 		SchedulerBeforeFireCommit,
+		WebhookAfterClaim,
+		WebhookAfterSend,
+		NotificationAfterClaim,
+		NotificationAfterSend,
+		LogDrainAfterClaim,
+		LogDrainAfterSend,
 	}
 }
