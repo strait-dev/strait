@@ -466,3 +466,35 @@ func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 	// applied per-event (would wedge indefinitely under any parent ctx
 	// longer than the bound).
 }
+
+// TestDUR328_TheDeadletterRetentionDeleteHasADeadline pins that the retention delete locks the rows
+// it drops and waits for the ones another writer holds, so a held row must not stall the reaper
+// pass for as long as the holder lives.
+func TestDUR328_TheDeadletterRetentionDeleteHasADeadline(t *testing.T) {
+	prev := auditDLQRetentionTimeout
+	auditDLQRetentionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { auditDLQRetentionTimeout = prev })
+
+	fake := &fakeAuditReclaimerStore{}
+	fake.deleteAgedWithAuditFn = func(ctx context.Context, _ time.Time, _ int) (map[string]int64, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, nil
+		}
+	}
+	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).WithAuditDLQMaxAgeDays(30)
+
+	done := make(chan struct{})
+	go func() {
+		r.reapDeadletter(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("DUR-328 the retention delete waited on a held row with no deadline of its own")
+	}
+	require.EqualValues(t, 1, fake.deleteAgedHits.Load())
+}

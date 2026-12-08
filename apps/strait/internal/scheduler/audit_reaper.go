@@ -24,6 +24,11 @@ const defaultAuditDLQReclaimBatch = 200
 // through each per-event child context.
 var auditDLQPerEventReclaimTimeout = 10 * time.Second
 
+// auditDLQRetentionTimeout bounds the retention delete of one reaper pass. The delete locks the
+// rows it drops in id order and waits for a row another writer holds, so a holder that stalls
+// would otherwise hold the whole maintenance cycle. The rows stay for the next pass.
+var auditDLQRetentionTimeout = time.Minute
+
 // RecordRetention trims the oldest Record entries past each project's
 // retention and returns how many it removed.
 type RecordRetention interface {
@@ -164,7 +169,9 @@ func (r *Reaper) reapDeadletter(ctx context.Context) {
 		r.recordOperation(ctx, "audit_dlq_retention", "error")
 		return
 	}
-	dropped, err := retentionStore.DeleteAuditDeadletterOlderThanWithAudit(ctx, cutoff, r.auditDLQMaxAgeDays)
+	deleteCtx, cancel := context.WithTimeout(ctx, auditDLQRetentionTimeout)
+	defer cancel()
+	dropped, err := retentionStore.DeleteAuditDeadletterOlderThanWithAudit(deleteCtx, cutoff, r.auditDLQMaxAgeDays)
 	if err != nil {
 		r.logger.Error("failed to drop aged audit deadletter rows", "error", err)
 		r.recordOperation(ctx, "audit_dlq_retention", "error")
