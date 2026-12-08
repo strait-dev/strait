@@ -150,7 +150,7 @@ func isolationCostStats(t *testing.T, ctx context.Context, q *store.Queries, own
 	require.NoError(t, err)
 	return isolationRow{
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			points, err := q.GetCostTrends(ctx, scope.ProjectID(), hour.Add(-48*time.Hour), hour.Add(time.Hour))
+			points, err := q.GetCostTrendsScoped(ctx, scope, hour.Add(-48*time.Hour), hour.Add(time.Hour))
 			return len(points) > 0, err
 		},
 		where: `project_id = $1`,

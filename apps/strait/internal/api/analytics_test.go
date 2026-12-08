@@ -28,7 +28,7 @@ func TestHandleGetPerformanceAnalytics_Success(t *testing.T) {
 	}
 	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, ms, &mockQueue{})
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/analytics/performance", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/analytics/performance", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 }
@@ -47,7 +47,7 @@ func TestHandleGetPerformanceAnalytics_CustomPeriod(t *testing.T) {
 	}
 	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, ms, &mockQueue{})
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/analytics/performance?period_hours=72", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/analytics/performance?period_hours=72", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 }

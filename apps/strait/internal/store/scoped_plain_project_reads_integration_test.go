@@ -246,3 +246,91 @@ func TestScopedDeploymentAndPolicyReadsHoldTheProject(t *testing.T) {
 		})
 	}
 }
+
+// The analytics, cost and approval reads hold the project of the caller: another project reads
+// none of the rows, a call without a scope is refused, and a soft-deleted project reads none.
+func TestScopedAnalyticsReadsHoldTheProject(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	projectID := accProject(t, ctx, q)
+	owner := scopedProject(projectID)
+	other := scopedProject(accProject(t, ctx, q))
+
+	mustCreateJob(t, ctx, q, projectID)
+	hour := time.Now().UTC().Truncate(time.Hour)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO cost_stats_hourly (project_id, hour, compute_cost_microusd, run_count)
+		VALUES ($1, $2, 20, 1)`, projectID, hour)
+	require.NoError(t, err)
+
+	from, to := hour.Add(-48*time.Hour), hour.Add(time.Hour)
+	reads := []struct {
+		name  string
+		owned bool
+		count func(scope store.ProjectScope) (int, error)
+	}{
+		{"GetPerformanceAnalyticsScoped", true, func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetPerformanceAnalyticsScoped(ctx, scope, 24)
+			if row == nil {
+				return 0, err
+			}
+			return row.HealthSummary.TotalJobs, err
+		}},
+		{"GetCostTrendsScoped", true, func(scope store.ProjectScope) (int, error) {
+			rows, err := q.GetCostTrendsScoped(ctx, scope, from, to)
+			return len(rows), err
+		}},
+		{"GetCostAnalyticsScoped", true, func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetCostAnalyticsScoped(ctx, scope, from, to)
+			if row == nil {
+				return 0, err
+			}
+			return int(row.RunCount), err
+		}},
+		{"GetTopCostsScoped", false, func(scope store.ProjectScope) (int, error) {
+			rows, err := q.GetTopCostsScoped(ctx, scope, from, to, 10)
+			return len(rows), err
+		}},
+		{"GetCostOutliersScoped", false, func(scope store.ProjectScope) (int, error) {
+			rows, err := q.GetCostOutliersScoped(ctx, scope, from, to, 2)
+			return len(rows), err
+		}},
+		{"GetApprovalStatsScoped", false, func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetApprovalStatsScoped(ctx, scope, from, to)
+			if row == nil {
+				return 0, err
+			}
+			return int(row.TotalRequested), err
+		}},
+	}
+	for _, read := range reads {
+		if read.owned {
+			t.Run("DB-001 the owner reads its rows: "+read.name, func(t *testing.T) {
+				n, err := read.count(owner)
+				require.NoError(t, err)
+				assert.Positive(t, n)
+			})
+		}
+		t.Run("DB-002 another project reads nothing: "+read.name, func(t *testing.T) {
+			n, err := read.count(other)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+		t.Run("DB-013 no scope is refused: "+read.name, func(t *testing.T) {
+			_, err := read.count(store.ProjectScope{})
+			require.ErrorIs(t, err, store.ErrMissingScope)
+		})
+	}
+
+	_, err = testDB.Pool.Exec(ctx, `UPDATE projects SET deleted_at = now() WHERE id = $1`, projectID)
+	require.NoError(t, err)
+	for _, read := range reads {
+		t.Run("DB-004 a soft-deleted project reads nothing: "+read.name, func(t *testing.T) {
+			n, err := read.count(owner)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+	}
+}

@@ -308,13 +308,13 @@ func TestBudgetsPostgres(t *testing.T) {
 
 		q := store.New(testDB.Pool)
 		for name, window := range map[string]time.Duration{"a day": 24 * time.Hour, "longer": 48 * time.Hour} {
-			analytics, err := q.GetCostAnalytics(ctx, f.project, hour.Add(time.Hour-window), hour.Add(time.Hour))
+			analytics, err := q.GetCostAnalyticsScoped(ctx, testutil.AccessProjectScope(f.project), hour.Add(time.Hour-window), hour.Add(time.Hour))
 			require.NoError(t, err)
 			assert.EqualValues(t, 300, analytics.ReportedCostMicrousd, name)
 			assert.Equal(t, usage.HTTPCostPerRunMicrousd, analytics.TotalSpendMicrousd, name)
 		}
 		for name, window := range map[string]time.Duration{"hourly": 24 * time.Hour, "daily": 48 * time.Hour} {
-			trends, err := q.GetCostTrends(ctx, f.project, hour.Add(time.Hour-window), hour.Add(time.Hour))
+			trends, err := q.GetCostTrendsScoped(ctx, testutil.AccessProjectScope(f.project), hour.Add(time.Hour-window), hour.Add(time.Hour))
 			require.NoError(t, err)
 			var reportedInTrend, spendInTrend int64
 			for _, point := range trends {

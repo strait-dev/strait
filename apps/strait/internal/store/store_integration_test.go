@@ -9380,7 +9380,7 @@ func TestGetPerformanceAnalytics(t *testing.T) {
 		}
 	}
 
-	analytics, err := q.GetPerformanceAnalytics(ctx, projectID, 24)
+	analytics, err := q.GetPerformanceAnalyticsScoped(ctx, scopedProject(projectID), 24)
 	require.NoError(t, err)
 	require.False(t, analytics.
 		Throughput.

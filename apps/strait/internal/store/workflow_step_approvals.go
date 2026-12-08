@@ -251,9 +251,16 @@ type ApprovalStats struct {
 	AvgApprovalTimeSecs float64 `json:"avg_approval_time_secs"`
 }
 
-func (q *Queries) GetApprovalStats(ctx context.Context, projectID string, from, to time.Time) (*ApprovalStats, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApprovalStats")
+// GetApprovalStatsScoped counts the approvals of the project's workflow runs requested in the
+// window. A soft-deleted project counts none.
+func (q *Queries) GetApprovalStatsScoped(ctx context.Context, scope ProjectScope, from, to time.Time) (*ApprovalStats, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApprovalStatsScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get approval stats: %w", err)
+	}
 
 	query := `
 		SELECT
@@ -265,12 +272,12 @@ func (q *Queries) GetApprovalStats(ctx context.Context, projectID string, from, 
 				FILTER (WHERE a.status = 'approved' AND a.approved_at IS NOT NULL), 0) AS avg_approval_time_secs
 		FROM workflow_step_approvals a
 		JOIN workflow_runs wr ON a.workflow_run_id = wr.id
-		WHERE wr.project_id = $1
+		WHERE wr.project_id = $1 AND ` + liveProject("$1") + `
 		  AND a.requested_at >= $2
 		  AND a.requested_at < $3`
 
 	var stats ApprovalStats
-	err := q.db.QueryRow(ctx, query, projectID, from, to).Scan(
+	err = q.db.QueryRow(ctx, query, projectID, from, to).Scan(
 		&stats.TotalRequested,
 		&stats.TotalApproved,
 		&stats.TotalTimedOut,

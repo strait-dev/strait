@@ -96,9 +96,26 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 	return nil
 }
 
-func (q *Queries) GetPerformanceAnalytics(ctx context.Context, projectID string, periodHours int) (*PerformanceAnalytics, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPerformanceAnalytics")
+// GetPerformanceAnalyticsScoped reports how the project's runs performed over the period. A
+// soft-deleted project reports none.
+func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope ProjectScope, periodHours int) (*PerformanceAnalytics, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPerformanceAnalyticsScoped")
 	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get performance analytics: %w", err)
+	}
+	live, err := q.getProjectIsLive(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("get performance analytics: %w", err)
+	}
+	if !live {
+		return &PerformanceAnalytics{
+			SlowestJobs: make([]JobPerformance, 0),
+			Throughput:  ThroughputStats{PeriodHours: periodHours},
+		}, nil
+	}
 
 	// Use materialized path for ranges > 24 hours.
 	if periodHours > 24 {

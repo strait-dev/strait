@@ -177,6 +177,16 @@ func liveProject(param string) string {
 	return `NOT EXISTS (SELECT 1 FROM projects gone WHERE gone.id = ` + param + ` AND gone.deleted_at IS NOT NULL)`
 }
 
+// getProjectIsLive says whether the project is not soft-deleted. A read that spans many statements asks
+// once, where a read of one statement holds liveProject in it.
+func (q *Queries) getProjectIsLive(ctx context.Context, projectID string) (bool, error) {
+	var live bool
+	if err := q.db.QueryRow(ctx, `SELECT `+liveProject("$1"), projectID).Scan(&live); err != nil {
+		return false, fmt.Errorf("check project is live: %w", err)
+	}
+	return live, nil
+}
+
 // OrgScope is the live projects of one organization, for reads that span them.
 // It is resolved only after the caller's right to read the organization has
 // been checked.
