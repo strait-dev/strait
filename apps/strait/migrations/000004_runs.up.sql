@@ -581,7 +581,8 @@ CREATE INDEX idx_runs_batch ON runs (batch_id) WHERE batch_id IS NOT NULL;
 -- One try at running a run. A row is open (outcome NULL) while a claim holds the run. A claim's
 -- lease is over when heartbeat_at is more than lease_duration old; the lost-worker reaper reads
 -- both from the open rows. No expiry is stored and no index covers either column, so a heartbeat
--- stays a HOT update.
+-- stays a HOT update. Fill factor 45 leaves each page room for a second version of every row on
+-- it, so the first heartbeats of fresh attempts are HOT too, without waiting for pruning.
 CREATE TABLE run_attempts (
     id uuid DEFAULT uuidv7() NOT NULL,
     run_id uuid NOT NULL,
@@ -604,9 +605,11 @@ CREATE TABLE run_attempts (
     CONSTRAINT run_attempts_run_attempt_key UNIQUE (run_id, attempt_number),
     CONSTRAINT run_attempts_outcome_check CHECK ((outcome = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'canceled'::text])))
 )
-WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
+WITH (fillfactor=45, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
 
--- The open attempts, which are as many as the runs being executed.
+-- The open attempts, which are as many as the runs being executed. Ending an attempt changes
+-- outcome, so that update writes the indexes. The index stays for the lost-worker reaper, which
+-- would otherwise reach each running run's attempt one lookup at a time.
 -- tenant-index: queue-scan
 CREATE INDEX idx_run_attempts_open ON run_attempts (run_id) WHERE outcome IS NULL;
 
