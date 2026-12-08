@@ -28,6 +28,12 @@ gRPC worker plane.
   round trip, not two. A failure counted after the check stays until its window ends, where the
   `DEL` would have erased it. `strait_auth_lockout_reset_total{outcome}` counts the `DEL`s sent and
   skipped.
+  The reads of `CheckScoped` can ride in a pipeline the caller sends with other reads:
+  `Pipeline` returns it with a context that names the lockout's Redis use, so every command in
+  it has the lockout's deadline and breaker, `QueueCheck` adds the two reads, and
+  `QueuedCheck.Resolve` answers from them as `CheckScoped` does, including the fallback when the
+  pipeline failed. The API key path uses this to read the lockout, the key and the quota in one
+  round trip (`docs/cache-strong-consistency.md`).
 
 A disabled limiter, or one with no client, admits everything.
 
