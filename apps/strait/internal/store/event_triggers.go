@@ -866,8 +866,9 @@ func (e *RunNotWaitingError) Unwrap() error { return ErrRunConflict }
 // ReceiveEventAndCompleteStep marks the event wait of a workflow step received and completes the
 // step with the payload, in one transaction under the workflow run's row lock, which the paths that
 // advance a workflow take before they write its steps and waits. It writes nothing and returns
-// ErrEventTriggerConflict when the wait has closed, or ErrStepNotWaiting when the step or its
-// workflow run has finished.
+// ErrEventTriggerConflict when the wait has closed, ErrStepNotWaiting when the step or its workflow
+// run has finished, or ErrStepAwaitsApproval for a step an approval has not let through: approving
+// takes a permission and an identity that sending an event does not.
 func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
 	defer span.End()
@@ -881,16 +882,22 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 	}
 	return q.withTx(ctx, func(txQ *Queries) error {
 		var workflow domain.WorkflowRunStatus
+		var gated bool
 		err := txQ.db.QueryRow(ctx, `
-			SELECT w.status FROM workflow_runs w
+			SELECT w.status, EXISTS (
+				SELECT 1 FROM workflow_step_approvals a WHERE a.workflow_step_run_id = $1 AND a.status <> 'approved')
+			FROM workflow_runs w
 			WHERE w.id = (SELECT workflow_run_id FROM workflow_step_runs WHERE id = $1)
 			  AND w.project_id = $2
-			FOR NO KEY UPDATE`, stepRunID, projectID).Scan(&workflow)
+			FOR NO KEY UPDATE OF w`, stepRunID, projectID).Scan(&workflow, &gated)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStepNotWaiting
 		}
 		if err != nil {
 			return fmt.Errorf("lock workflow run: %w", err)
+		}
+		if gated {
+			return ErrStepAwaitsApproval
 		}
 		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)

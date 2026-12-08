@@ -305,6 +305,8 @@ func receiveEventAPIError(err error, fallback string) error {
 		return huma.Error409Conflict("run is not waiting for this event")
 	case errors.Is(err, store.ErrStepNotWaiting):
 		return huma.Error409Conflict(store.ErrStepNotWaiting.Error())
+	case errors.Is(err, store.ErrStepAwaitsApproval):
+		return huma.Error409Conflict(store.ErrStepAwaitsApproval.Error())
 	default:
 		return huma.Error500InternalServerError(fallback)
 	}
@@ -313,7 +315,7 @@ func receiveEventAPIError(err error, fallback string) error {
 // eventNoLongerExpected reports that a wait, or what it holds, moved on before the event reached it.
 func eventNoLongerExpected(err error) bool {
 	return errors.Is(err, store.ErrEventTriggerConflict) || errors.Is(err, store.ErrRunConflict) ||
-		errors.Is(err, store.ErrStepNotWaiting)
+		errors.Is(err, store.ErrStepNotWaiting) || errors.Is(err, store.ErrStepAwaitsApproval)
 }
 
 // resumeEventSource tells a workflow that one of its steps received its event. A job run's wait is
