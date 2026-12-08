@@ -108,14 +108,17 @@ func (c *apiKeyCache) Set(ctx context.Context, key *domain.APIKey) {
 }
 
 func (c *apiKeyCache) Invalidate(ctx context.Context, keyHash string) {
-	c.InvalidateWithVersion(ctx, keyHash, time.Now().UnixNano())
+	_ = c.InvalidateWithVersion(ctx, keyHash, time.Now().UnixNano())
 }
 
-func (c *apiKeyCache) InvalidateWithVersion(ctx context.Context, keyHash string, version int64) {
+// InvalidateWithVersion drops the cached key behind a revocation or rotation.
+// It returns an error when the shared cache may still hold the old entry, so the
+// caller does not report the change as complete.
+func (c *apiKeyCache) InvalidateWithVersion(ctx context.Context, keyHash string, version int64) error {
 	if !c.cacheEnabled() || keyHash == "" {
-		return
+		return nil
 	}
-	_ = c.tier.StrongInvalidate(
+	return c.tier.StrongInvalidate(
 		ctx,
 		strongCachePolicy(apiKeyAuthCacheNamespace),
 		keyHash,

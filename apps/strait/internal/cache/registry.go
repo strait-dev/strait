@@ -234,7 +234,8 @@ func (h UpdatingStringTierHandler[V]) FlushLocal() { h.Tier.FlushLocal() }
 
 func (h UpdatingStringTierHandler[V]) InvalidateCacheKey(ctx context.Context, key string, version int64) {
 	if h.Tier != nil {
-		h.Tier.applyBarrier(ctx, key, version)
+		// A bus message cannot be refused: the tier keeps its floor and counts the failure.
+		_ = h.Tier.applyBarrier(ctx, key, version)
 	}
 }
 
@@ -263,7 +264,8 @@ func (h TierHandler[K, V]) InvalidateCacheKey(ctx context.Context, key string, v
 	}
 	parsed, ok := h.Parse(key)
 	if ok {
-		h.Tier.applyBarrier(ctx, parsed, version)
+		// A bus message cannot be refused: the tier keeps its floor and counts the failure.
+		_ = h.Tier.applyBarrier(ctx, parsed, version)
 	}
 }
 

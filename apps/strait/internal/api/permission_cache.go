@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"reflect"
 	"sync"
 	"time"
@@ -197,14 +198,22 @@ func (c *permissionCache) InvalidateWithVersionContext(ctx context.Context, proj
 		ctx = cacheMetricsContext
 	}
 	key := c.key(projectID, userID)
-	_ = c.inner.StrongInvalidate(
+	if err := c.inner.StrongInvalidate(
 		ctx,
 		strongCachePolicy(permissionCacheNamespace),
 		key,
 		key,
 		cacheVersionBarrier(version),
 		c.bus,
-	)
+	); err != nil {
+		// This process refuses the old entry (the tier keeps a floor), but another
+		// replica may serve it from the shared cache until its TTL ends.
+		slog.Error("permission cache: invalidation incomplete",
+			"project_id", projectID,
+			"user_id", userID,
+			"error", err,
+		)
+	}
 	c.untrackProjectKey(ctx, projectID, key)
 }
 

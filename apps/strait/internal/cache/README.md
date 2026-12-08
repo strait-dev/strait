@@ -55,8 +55,13 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   the lost message replaced. Anything that writes the L1 from a load goes through `storeLoaded`.
 - The same race against a single invalidation is not covered: such a value stays until its TTL.
   `specs/redisadapter` shows the order of steps.
-- While Redis is unreachable, a node serves its L1 until the TTL, and an invalidation that could
-  not be written leaves the L2 entry until its TTL.
+- While Redis is unreachable, a node serves its L1 until the TTL.
+- A barrier that cannot be written is retried once, then replaced by deleting the L2 entry. When
+  that fails too, `InvalidateThrough` and `StrongInvalidate` return the error and the tier keeps a
+  floor for the key in this process (`floorSet`): it refuses any L2 entry older than the barrier
+  until the entry's TTL ends. Other nodes can still serve the old L2 entry until its TTL, so a
+  caller that revokes something (an API key) must not report success on that error. A caller that
+  cannot refuse, such as a permission change, logs it.
 - The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
 - `strait_cachebus_flushes_total` counts flushes by reason.

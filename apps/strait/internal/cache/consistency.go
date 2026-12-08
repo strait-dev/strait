@@ -96,11 +96,11 @@ func (t *Tier[K, V]) InvalidateThrough(
 	if t == nil {
 		return nil
 	}
-	t.applyBarrier(ctx, key, version)
+	barrierErr := t.applyBarrier(ctx, key, version)
 	if cacheBusPublishConfigured(bus, namespace, busKey) {
-		return bus.PublishInvalidate(ctx, namespace, busKey, version)
+		return errors.Join(barrierErr, bus.PublishInvalidate(ctx, namespace, busKey, version))
 	}
-	return nil
+	return barrierErr
 }
 
 func cacheBusPublishConfigured(bus *Bus, namespace, busKey string) bool {
@@ -156,6 +156,7 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 	loader VersionedLoadFunc[K, V],
 ) (cacheEntry[V], error) {
 	since := t.flushes.Load()
+	minVersion = max(minVersion, t.floors.get(key))
 	if !t.disableL2 && t.l2 != nil {
 		entry, err := t.l2.Get(ctx, key)
 		if err == nil && entry.Barrier {

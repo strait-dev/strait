@@ -141,7 +141,7 @@ func TestAPIKeyCache_InvalidateForcesReload(t *testing.T) {
 
 			"Get() first error = %v", err)
 	}
-	cache.InvalidateWithVersion(t.Context(), "hash-1", 2)
+	require.NoError(t, cache.InvalidateWithVersion(t.Context(), "hash-1", 2))
 	loader = func(_ context.Context, _ string) (*domain.APIKey, error) {
 		loads.Add(1)
 		return &domain.APIKey{ID: "key", KeyHash: "hash-1", CacheVersion: 3}, nil
@@ -163,7 +163,7 @@ func TestStrongAPIKeyCache_BarrierAllowsNegativeDBConfirmation(t *testing.T) {
 	cache := newAPIKeyCache(time.Minute, deps)
 
 	cache.Set(t.Context(), &domain.APIKey{ID: "key-1", ProjectID: "proj-1", KeyHash: "hash-1", CacheVersion: 4})
-	cache.InvalidateWithVersion(t.Context(), "hash-1", 5)
+	require.NoError(t, cache.InvalidateWithVersion(t.Context(), "hash-1", 5))
 
 	var loads atomic.Int64
 	got, err := cache.Get(t.Context(), "hash-1", func(context.Context, string) (*domain.APIKey, error) {

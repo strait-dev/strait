@@ -982,3 +982,42 @@ func TestOrgScopedKey_RevokeWorks(t *testing.T) {
 	require.Equal(t, "key-org-1",
 		revokedID)
 }
+
+// FAILOPEN-REVOKE-1: a revocation whose cache entry cannot be cleared must not
+// answer success, and a retry finishes the job.
+func TestHandleRevokeAPIKey_CacheNotClearedAnswersUnavailableUntilRetried(t *testing.T) {
+	t.Parallel()
+
+	client, proxy := faultyRedis(t)
+	var revokedAt *time.Time
+	revokeCalls := 0
+	ms := &APIStoreMock{
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
+			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test", KeyHash: "hash-1", CacheVersion: 4, RevokedAt: revokedAt}, nil
+		},
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
+			revokeCalls++
+			now := time.Now()
+			revokedAt = &now
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	srv.apiKeyCache = newAPIKeyCache(time.Minute, apiCacheDeps{Redis: client})
+	t.Cleanup(srv.apiKeyCache.Stop)
+
+	revoke := func() int {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
+		return w.Code
+	}
+
+	proxy.Refuse()
+	require.Equal(t, http.StatusServiceUnavailable, revoke(),
+		"the key is revoked in the database but its cache entry may still be served")
+	require.Equal(t, 1, revokeCalls)
+
+	proxy.Heal()
+	require.Equal(t, http.StatusOK, revoke(), "a retry clears the cache entry and succeeds")
+	require.Equal(t, 1, revokeCalls, "the retry does not revoke again")
+}
