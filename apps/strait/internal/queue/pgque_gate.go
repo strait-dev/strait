@@ -126,7 +126,9 @@ const gateVerdictsSQL = `
 	WHERE g.gate IS NOT NULL`
 
 // gateProbeSQL releases the run behind gate $1 that has made the fewest calls,
-// unless a probe released less than $2 seconds ago is still unclaimed.
+// unless a probe released less than $2 seconds ago is still unclaimed. Only the
+// leader of the gate release runs it, and no claim touches a gated row, so the
+// row lock waits for nobody for long.
 var gateProbeSQL = `
 	WITH probe AS (
 		SELECT p.run_id
@@ -143,7 +145,7 @@ var gateProbeSQL = `
 		  )
 		ORDER BY p.attempt, p.priority DESC, p.run_created_at, p.run_id
 		LIMIT 1
-		FOR UPDATE OF p SKIP LOCKED
+		FOR UPDATE OF p
 	),
 	released AS (
 		UPDATE run_parked p SET released_at = now()
@@ -167,7 +169,7 @@ const gateOpenSQL = `
 		WHERE gate = $1 AND released_at IS NULL AND parked_at <= $3
 		ORDER BY attempt, priority DESC, run_created_at, run_id
 		LIMIT $2
-		FOR UPDATE SKIP LOCKED
+		FOR UPDATE
 	),
 	opened AS (
 		UPDATE run_parked p SET gate = NULL

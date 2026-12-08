@@ -76,3 +76,40 @@ func TestRunsSlotsOfTwoJobsFreedInOppositeOrders(t *testing.T) {
 	assert.EqualValues(t, 1, released)
 	assert.Len(t, low.claimAll(t), 4, "RUNS-185 every freed slot is taken by a parked run")
 }
+
+// A release that meets a parked row a claim is deleting waits for the claim to
+// commit and then finds the row gone. It does not skip rows by their locks.
+func TestRunsReleaseWaitsForAClaimDeletingAParkedRow(t *testing.T) {
+	set, running, parked := parkBehindOneSlot(t, "park-delete", 0, 0)
+	ctx := set.ctx
+	require.Len(t, parked, 2)
+
+	claim, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = claim.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = claim.Exec(ctx, `DELETE FROM run_parked WHERE run_id = $1`, parked[0])
+	require.NoError(t, err)
+
+	var finishErr error
+	var wg conc.WaitGroup
+	wg.Go(func() { finishErr = set.st.UpdateRunStatus(ctx, running, domain.RunStateRunning, domain.RunStateCompleted,
+		map[string]any{"finished_at": time.Now()}) })
+	require.Eventually(t, func() bool {
+		var waiting bool
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			               WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting))
+		return waiting
+	}, 10*time.Second, 10*time.Millisecond, "RUNS-185 the release did not wait for the claim")
+	require.NoError(t, claim.Commit(ctx))
+	wg.Wait()
+	require.NoError(t, finishErr)
+
+	waiting, released := set.parkedRuns(t)
+	assert.Equal(t, []string{parked[1]}, waiting, "RUNS-185 the run the claim took is not released again")
+	assert.Empty(t, released)
+
+	sent, err := set.q.ReleaseParkedRuns(ctx, 100)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sent, "the reconciler gives the freed slot to the next run")
+}

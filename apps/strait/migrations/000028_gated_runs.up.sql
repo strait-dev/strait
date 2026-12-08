@@ -155,14 +155,15 @@ BEGIN
         RETURN 0;
     END IF;
 
-    -- A row a claim is deleting is skipped: that claim may be about to wait for the lock held here.
+    -- A row a claim is deleting is waited for, and is gone when the wait ends: the claim commits
+    -- without waiting for anything this transaction holds.
     FOR v_queue IN
         WITH locked AS (
             SELECT p.run_id
             FROM run_parked p
             WHERE p.run_id = ANY(v_chosen) AND p.released_at IS NULL
             ORDER BY p.run_id
-            FOR UPDATE SKIP LOCKED
+            FOR UPDATE
         ),
         released AS (
             UPDATE run_parked p SET released_at = now()
