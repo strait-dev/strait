@@ -147,13 +147,19 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 	return stored, nil
 }
 
-// ListAuditEvents returns the project's entries that match the filters, newest
-// first unless ascending is set. cursor names the last entry of the page before.
-func (q *Queries) ListAuditEvents(ctx context.Context, projectID, actorID, resourceType, resourceID string, limit int, cursor *domain.PageCursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEvents")
+// ListAuditEventsScoped returns the entries of the project that match the filters, newest first
+// unless ascending is set. cursor names the last entry of the page before. A soft-deleted project
+// lists none.
+func (q *Queries) ListAuditEventsScoped(ctx context.Context, scope ProjectScope, actorID, resourceType, resourceID string, limit int, cursor *domain.PageCursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEventsScoped")
 	defer span.End()
 
-	query := `SELECT ` + recordEntryColumns + ` FROM record_entries e WHERE e.project_id = $1::uuid`
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list audit events: %w", err)
+	}
+
+	query := `SELECT ` + recordEntryColumns + ` FROM record_entries e WHERE e.project_id = $1::uuid AND ` + liveProject("$1")
 	args := sqlArgs{auditProjectKey(projectID)}
 	filter := func(clause string, value any) {
 		args = append(args, value)

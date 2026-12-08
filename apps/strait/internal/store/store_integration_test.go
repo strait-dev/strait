@@ -6750,7 +6750,7 @@ func TestListProjectRoles(t *testing.T) {
 
 	}
 
-	roles, err := q.ListProjectRoles(ctx, testutil.ID("proj-list-roles"), 100, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(testutil.ID("proj-list-roles")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, 3)
 
@@ -6818,7 +6818,7 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m2))
 
-	got, err := q.GetMemberRole(ctx, testutil.ID("proj-assign"), "user-1")
+	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-assign")), "user-1")
 	require.NoError(t, err)
 	require.Equal(t, role2.
 		ID,
@@ -6848,7 +6848,7 @@ func TestGetUserPermissions(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	perms, err := q.GetUserPermissions(ctx, testutil.ID("proj-perms"), "user-perms")
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-perms")), "user-perms")
 	require.NoError(t, err)
 	require.Len(t, perms, 3)
 
@@ -6875,7 +6875,7 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	perms, version, err := q.GetUserPermissionsWithVersion(ctx, testutil.ID("proj-perms-version"), "user-perms-version")
+	perms, version, err := q.GetUserPermissionsWithVersionScoped(ctx, scopedProject(testutil.ID("proj-perms-version")), "user-perms-version")
 	require.NoError(t, err)
 	require.False(t, len(perms) != 1 ||
 		perms[0] != "jobs:read",
@@ -6887,7 +6887,7 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 	require.NoError(t, q.UpdateProjectRole(ctx,
 		scopedProject(role.ProjectID), role))
 
-	perms, updatedVersion, err := q.GetUserPermissionsWithVersion(ctx, testutil.ID("proj-perms-version"), "user-perms-version")
+	perms, updatedVersion, err := q.GetUserPermissionsWithVersionScoped(ctx, scopedProject(testutil.ID("proj-perms-version")), "user-perms-version")
 	require.NoError(t, err)
 	require.Len(t, perms, 2)
 	require.False(t, updatedVersion <=
@@ -6901,7 +6901,7 @@ func TestGetUserPermissions_NoRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	perms, err := q.GetUserPermissions(ctx, testutil.ID("proj-no-role"), "unknown-user")
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-no-role")), "unknown-user")
 	require.NoError(t, err)
 	require.Nil(t, perms)
 
@@ -7002,7 +7002,7 @@ func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		member))
 
-	perms, err := q.GetUserPermissions(ctx, localProjectID, member.UserID)
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(localProjectID), member.UserID)
 	require.NoError(t, err)
 	require.True(t, slices.
 		Contains(perms,
@@ -7033,13 +7033,13 @@ func TestResourcePolicy_CRUD(t *testing.T) {
 
 		p.ID)
 
-	actions, err := q.GetResourcePolicies(ctx, testutil.ID("proj-policy"), "job", testutil.ID("job-123"), "user-pol")
+	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), "user-pol")
 	require.NoError(t, err)
 	require.Len(t, actions,
 
 		2)
 
-	policies, err := q.ListResourcePolicies(ctx, testutil.ID("proj-policy"), "job", testutil.ID("job-123"), 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, policies,
 
@@ -7051,7 +7051,7 @@ func TestResourcePolicy_CRUD(t *testing.T) {
 			"DeleteResourcePolicy() error = %v", err)
 	}
 
-	actions2, err := q.GetResourcePolicies(ctx, testutil.ID("proj-policy"), "job", testutil.ID("job-123"), "user-pol")
+	actions2, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), "user-pol")
 	require.NoError(t, err)
 	require.Nil(t, actions2)
 
@@ -7369,7 +7369,7 @@ func TestListProjectMembers(t *testing.T) {
 
 	}
 
-	members, err := q.ListProjectMembers(ctx, testutil.ID("proj-list-members"), 100, nil)
+	members, err := q.ListProjectMembersScoped(ctx, scopedProject(testutil.ID("proj-list-members")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, members,
 
@@ -7521,7 +7521,7 @@ func TestGetMemberRole_Exists(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	got, err := q.GetMemberRole(ctx, testutil.ID("proj-get-member"), "user-get-member")
+	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-get-member")), "user-get-member")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, role.ID,
@@ -7541,7 +7541,7 @@ func TestGetMemberRole_NotExists(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	got, err := q.GetMemberRole(ctx, testutil.ID("proj-nonexistent"), "user-nonexistent")
+	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-nonexistent")), "user-nonexistent")
 	require.NoError(t, err)
 	require.Nil(t, got)
 
@@ -7574,7 +7574,7 @@ func TestCreateResourcePolicy_Upsert(t *testing.T) {
 		ctx, p2))
 
 	// Read back — should be updated.
-	actions, err := q.GetResourcePolicies(ctx, testutil.ID("proj-rp-upsert"), "job", testutil.ID("job-1"), "user-1")
+	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-upsert")), "job", testutil.ID("job-1"), "user-1")
 	require.NoError(t, err)
 	require.Len(t, actions,
 
@@ -7600,14 +7600,14 @@ func TestResourcePolicy_ProjectScopedLookupAndDelete(t *testing.T) {
 
 	}
 
-	a, err := q.ListResourcePolicies(ctx, testutil.ID("proj-rp-scope-a"), "job", testutil.ID("shared-job"), 10, nil)
+	a, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-scope-a")), "job", testutil.ID("shared-job"), 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(a) !=
 		1 || a[0].ProjectID !=
 		testutil.ID("proj-rp-scope-a"),
 	)
 
-	bActions, err := q.GetResourcePolicies(ctx, testutil.ID("proj-rp-scope-b"), "job", testutil.ID("shared-job"), "shared-user")
+	bActions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-scope-b")), "job", testutil.ID("shared-job"), "shared-user")
 	require.NoError(t, err)
 	require.True(t, slices.
 		Contains(bActions,
@@ -7632,7 +7632,7 @@ func TestListResourcePolicies_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	policies, err := q.ListResourcePolicies(ctx, testutil.ID("proj-empty"), "job", testutil.ID("nonexistent"), 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-empty")), "job", testutil.ID("nonexistent"), 50, nil)
 	require.NoError(t, err)
 	require.NotNil(t, policies)
 	require.Len(t, policies,
@@ -7659,7 +7659,7 @@ func TestListResourcePolicies_MultipleUsers(t *testing.T) {
 
 	}
 
-	policies, err := q.ListResourcePolicies(ctx, testutil.ID("proj-rp-multi"), "workflow", testutil.ID("wf-1"), 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-multi")), "workflow", testutil.ID("wf-1"), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, policies,
 
@@ -7682,7 +7682,7 @@ func TestGetResourcePolicies_WrongUser(t *testing.T) {
 	require.NoError(t, q.CreateResourcePolicy(
 		ctx, p))
 
-	actions, err := q.GetResourcePolicies(ctx, testutil.ID("proj-rp-wrong"), "job", testutil.ID("job-1"), "user-b")
+	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-wrong")), "job", testutil.ID("job-1"), "user-b")
 	require.NoError(t, err)
 	require.Nil(t, actions)
 
@@ -7693,7 +7693,7 @@ func TestListProjectRoles_EmptyProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	roles, err := q.ListProjectRoles(ctx, testutil.ID("proj-no-roles"), 100, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(testutil.ID("proj-no-roles")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, 0)
 
@@ -7720,7 +7720,7 @@ func TestGetUserPermissions_WildcardRole(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	perms, err := q.GetUserPermissions(ctx, testutil.ID("proj-perm-wildcard"), "user-wildcard")
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-perm-wildcard")), "user-wildcard")
 	require.NoError(t, err)
 	require.False(t, len(perms) != 1 ||
 		perms[0] != "*")
@@ -8476,7 +8476,7 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 			"set created_at ev3 error = %v", err)
 	}
 
-	allDesc, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, nil, nil, false)
+	allDesc, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, allDesc,
 
@@ -8488,7 +8488,7 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 			ev1.ID,
 	)
 
-	allAsc, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, nil, nil, true)
+	allAsc, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, nil, nil, true)
 	require.NoError(t, err)
 	require.Len(t, allAsc,
 		3,
@@ -8500,13 +8500,13 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 		ev3.
 			ID)
 
-	actorA, err := q.ListAuditEvents(ctx, projectID, "actor-a", "", "", 10, nil, nil, nil, false)
+	actorA, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "actor-a", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, actorA,
 		2,
 	)
 
-	resource, err := q.ListAuditEvents(ctx, projectID, "", "job", testutil.ID("job-2"), 10, nil, nil, nil, false)
+	resource, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "job", testutil.ID("job-2"), 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.False(t, len(resource) !=
 		1 || resource[0].ID !=
@@ -8543,12 +8543,12 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 		}
 	}
 
-	page1, err := q.ListAuditEvents(ctx, projectID, "", "", "", 2, nil, nil, nil, false)
+	page1, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 2, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListAuditEvents(ctx, projectID, "", "", "", 2, &domain.PageCursor{CreatedAt: cursor}, nil, nil, false)
+	page2, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 2, &domain.PageCursor{CreatedAt: cursor}, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, page2, 2)
 
@@ -8563,7 +8563,7 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 
 	from := base.Add(2 * time.Minute)
 	to := base.Add(3 * time.Minute)
-	ranged, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, &from, &to, true)
+	ranged, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, &from, &to, true)
 	require.NoError(t, err)
 	require.Len(t, ranged,
 		2,
@@ -8596,12 +8596,12 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	require.NoError(t, q.CreateTagPolicy(ctx,
 		p2))
 
-	list, err := q.ListTagPolicies(ctx, projectID, "job", userID, 10, nil)
+	list, err := q.ListTagPoliciesScoped(ctx, scopedProject(projectID), "job", userID, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 
 	cursor := list[len(list)-1].CreatedAt
-	next, err := q.ListTagPolicies(ctx, projectID, "job", userID, 10, &domain.PageCursor{CreatedAt: cursor})
+	next, err := q.ListTagPoliciesScoped(ctx, scopedProject(projectID), "job", userID, 10, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, next, 0)
 
@@ -8661,7 +8661,7 @@ func TestTagPolicy_GetActions(t *testing.T) {
 	}
 
 	tags := map[string]string{"team": "payments", "env": "prod"}
-	actions, err := q.GetTagPolicyActions(ctx, projectID, "job", userID, tags)
+	actions, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", userID, tags)
 	require.NoError(t, err)
 	require.Len(t, actions,
 
@@ -8675,7 +8675,7 @@ func TestTagPolicy_GetActions(t *testing.T) {
 	}
 	require.Len(t, want, 0)
 
-	none, err := q.GetTagPolicyActions(ctx, projectID, "job", userID, map[string]string{"team": "core"})
+	none, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", userID, map[string]string{"team": "core"})
 	require.NoError(t, err)
 	require.Nil(t, none)
 
@@ -8690,7 +8690,7 @@ func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
 	require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 	require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 
-	roles, err := q.ListProjectRoles(ctx, projectID, 50, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, len(domain.
 		SystemRolePermissions,

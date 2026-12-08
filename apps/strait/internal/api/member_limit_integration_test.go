@@ -49,7 +49,7 @@ func TestIntegration_MemberLimit_SerializesAssignments(t *testing.T) {
 	_, err = db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "member limit project")
 	require.NoError(t, err)
 	require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
-	roles, err := q.ListProjectRoles(ctx, projectID, 10, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, roles)
 	roleID := roles[0].ID

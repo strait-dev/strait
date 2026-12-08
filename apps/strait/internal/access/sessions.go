@@ -116,7 +116,7 @@ func (v SessionVerifier) Verify(ctx context.Context, token string) (Session, err
 type SessionStore interface {
 	IsSessionRevoked(ctx context.Context, sessionID string) (bool, error)
 	GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
-	GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error)
+	GetMemberRoleScoped(ctx context.Context, scope store.ProjectScope, userID string) (*domain.ProjectMemberRole, error)
 }
 
 var _ SessionStore = (*store.Queries)(nil)
@@ -188,7 +188,7 @@ func (a SessionAuthenticator) admit(ctx context.Context, session Session, projec
 	if membership.OrgID != "" && membership.Role == "" {
 		return Actor{}, deny(ErrForbidden, noProjectAccess)
 	}
-	member, err := a.Store.GetMemberRole(ctx, projectID, session.UserID)
+	member, err := a.Store.GetMemberRoleScoped(ctx, scope, session.UserID)
 	if err != nil {
 		return Actor{}, denyCause(ErrUnavailable, "failed to check project access", err)
 	}

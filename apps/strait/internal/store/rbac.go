@@ -87,14 +87,19 @@ func (q *Queries) GetProjectRole(ctx context.Context, scope ProjectScope, id str
 	return role, nil
 }
 
-func (q *Queries) ListProjectRoles(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectRoles")
+func (q *Queries) ListProjectRolesScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectRolesScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list project roles: %w", bindErr)
+	}
 
 	query := `
 		SELECT id, project_id, name, description, permissions, parent_role_id, is_system, created_at, updated_at
 		FROM project_roles
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
@@ -232,14 +237,19 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 	})
 }
 
-func (q *Queries) GetMemberRole(ctx context.Context, projectID, userID string) (*domain.ProjectMemberRole, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetMemberRole")
+func (q *Queries) GetMemberRoleScoped(ctx context.Context, scope ProjectScope, userID string) (*domain.ProjectMemberRole, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetMemberRoleScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("get member role: %w", bindErr)
+	}
 
 	query := `
 		SELECT id, project_id, user_id, role_id, granted_by, created_at
 		FROM project_member_roles
-		WHERE project_id = $1 AND user_id = $2`
+		WHERE project_id = $1 AND ` + liveProject("$1") + ` AND user_id = $2`
 
 	var m domain.ProjectMemberRole
 	var grantedBy *string
@@ -279,14 +289,19 @@ func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string
 	})
 }
 
-func (q *Queries) ListProjectMembers(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectMembers")
+func (q *Queries) ListProjectMembersScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectMembersScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list project members: %w", bindErr)
+	}
 
 	query := `
 		SELECT id, project_id, user_id, role_id, granted_by, created_at
 		FROM project_member_roles
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
@@ -335,24 +350,29 @@ func (q *Queries) UserHasProjectAccess(ctx context.Context, userID, projectID st
 // GetUserPermissions returns the role-based permissions for a user in a project.
 // Returns nil if the user has no role assigned. Resource-level policies are
 // queried separately via GetResourcePolicies.
-func (q *Queries) GetUserPermissions(ctx context.Context, projectID, userID string) ([]string, error) {
-	permissions, _, err := q.GetUserPermissionsWithVersion(ctx, projectID, userID)
+func (q *Queries) GetUserPermissionsScoped(ctx context.Context, scope ProjectScope, userID string) ([]string, error) {
+	permissions, _, err := q.GetUserPermissionsWithVersionScoped(ctx, scope, userID)
 	return permissions, err
 }
 
 // GetUserPermissionsWithVersion returns role-based permissions with a
 // monotonic version derived from the member-role row and inherited roles read
 // by the same SQL statement.
-func (q *Queries) GetUserPermissionsWithVersion(ctx context.Context, projectID, userID string) ([]string, int64, error) {
+func (q *Queries) GetUserPermissionsWithVersionScoped(ctx context.Context, scope ProjectScope, userID string) ([]string, int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetUserPermissions")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, 0, fmt.Errorf("get user permissions: %w", bindErr)
+	}
 
 	query := `
 		WITH RECURSIVE role_tree AS (
 			SELECT pr.id, pr.project_id, pr.parent_role_id, pr.permissions, pr.cache_version, 1 AS depth
 			FROM project_member_roles pmr
 			JOIN project_roles pr ON pr.id = pmr.role_id AND pr.project_id = pmr.project_id
-			WHERE pmr.project_id = $1 AND pmr.user_id = $2
+			WHERE pmr.project_id = $1 AND ` + liveProject("$1") + ` AND pmr.user_id = $2
 			UNION ALL
 			SELECT parent.id, parent.project_id, parent.parent_role_id, parent.permissions, parent.cache_version, rt.depth + 1
 			FROM project_roles parent
@@ -439,14 +459,19 @@ func (q *Queries) CreateResourcePolicy(ctx context.Context, p *domain.ResourcePo
 	return nil
 }
 
-func (q *Queries) GetResourcePolicies(ctx context.Context, projectID, resourceType, resourceID, userID string) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetResourcePolicies")
+func (q *Queries) GetResourcePoliciesScoped(ctx context.Context, scope ProjectScope, resourceType, resourceID, userID string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetResourcePoliciesScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("get resource policies: %w", bindErr)
+	}
 
 	query := `
 		SELECT actions
 		FROM resource_policies
-		WHERE project_id = $1 AND resource_type = $2 AND resource_id = $3 AND user_id = $4`
+		WHERE project_id = $1 AND ` + liveProject("$1") + ` AND resource_type = $2 AND resource_id = $3 AND user_id = $4`
 
 	var actions []string
 	err := q.db.QueryRow(ctx, query, projectID, resourceType, resourceID, userID).Scan(&actions)
@@ -476,14 +501,19 @@ func (q *Queries) DeleteResourcePolicy(ctx context.Context, projectID, id string
 	return deletedProjectID, userID, nil
 }
 
-func (q *Queries) ListResourcePolicies(ctx context.Context, projectID, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListResourcePolicies")
+func (q *Queries) ListResourcePoliciesScoped(ctx context.Context, scope ProjectScope, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListResourcePoliciesScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list resource policies: %w", bindErr)
+	}
 
 	query := `
 		SELECT id, project_id, resource_type, resource_id, user_id, actions, created_at
 		FROM resource_policies
-		WHERE project_id = $1 AND resource_type = $2 AND resource_id = $3`
+		WHERE project_id = $1 AND ` + liveProject("$1") + ` AND resource_type = $2 AND resource_id = $3`
 	args := sqlArgs{projectID, resourceType, resourceID}
 
 	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
@@ -527,14 +557,19 @@ func (q *Queries) CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) erro
 	return nil
 }
 
-func (q *Queries) ListTagPolicies(ctx context.Context, projectID, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListTagPolicies")
+func (q *Queries) ListTagPoliciesScoped(ctx context.Context, scope ProjectScope, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListTagPoliciesScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list tag policies: %w", bindErr)
+	}
 
 	query := `
 		SELECT id, project_id, resource_type, user_id, tag_key, tag_value, actions, created_at
 		FROM tag_policies
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 	args := sqlArgs{projectID}
 	if resourceType != "" {
 		query += " AND resource_type = " + args.add(resourceType)
@@ -582,14 +617,19 @@ func (q *Queries) DeleteTagPolicy(ctx context.Context, projectID, id string) (de
 	return deletedProjectID, userID, nil
 }
 
-func (q *Queries) GetTagPolicyActions(ctx context.Context, projectID, resourceType, userID string, tags map[string]string) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTagPolicyActions")
+func (q *Queries) GetTagPolicyActionsScoped(ctx context.Context, scope ProjectScope, resourceType, userID string, tags map[string]string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTagPolicyActionsScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(ctx, scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("get tag policy actions: %w", bindErr)
+	}
 
 	query := `
 		SELECT tag_key, tag_value, actions
 		FROM tag_policies
-		WHERE project_id = $1 AND resource_type = $2 AND user_id = $3`
+		WHERE project_id = $1 AND ` + liveProject("$1") + ` AND resource_type = $2 AND user_id = $3`
 	rows, err := q.db.Query(ctx, query, projectID, resourceType, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get tag policy actions: %w", err)

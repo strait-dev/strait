@@ -385,7 +385,7 @@ func isolationProjectRole(t *testing.T, ctx context.Context, q *store.Queries, o
 			return isolationSeen(err, store.ErrRoleNotFound)
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListProjectRoles(ctx, scope.ProjectID(), 10, nil)
+			listed, err := q.ListProjectRolesScoped(ctx, scopedProject(scope.ProjectID()), 10, nil)
 			return slices.ContainsFunc(listed, func(r domain.ProjectRole) bool { return r.ID == role.ID }), err
 		},
 		update: func(ctx context.Context, scope store.ProjectScope) error {
@@ -407,11 +407,11 @@ func isolationMemberRole(t *testing.T, ctx context.Context, q *store.Queries, ow
 	require.NoError(t, q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: owner.ProjectID(), UserID: userID, RoleID: role.ID}))
 	return isolationRow{
 		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			held, err := q.GetUserPermissions(ctx, scope.ProjectID(), userID)
+			held, err := q.GetUserPermissionsScoped(ctx, scopedProject(scope.ProjectID()), userID)
 			return len(held) > 0, err
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListProjectMembers(ctx, scope.ProjectID(), 10, nil)
+			listed, err := q.ListProjectMembersScoped(ctx, scopedProject(scope.ProjectID()), 10, nil)
 			return slices.ContainsFunc(listed, func(m domain.ProjectMemberRole) bool { return m.UserID == userID }), err
 		},
 		// Another project cannot hand out this project's role.
@@ -439,11 +439,11 @@ func isolationResourcePolicy(t *testing.T, ctx context.Context, q *store.Queries
 	require.NoError(t, q.CreateResourcePolicy(ctx, policy))
 	return isolationRow{
 		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			actions, err := q.GetResourcePolicies(ctx, scope.ProjectID(), policy.ResourceType, policy.ResourceID, policy.UserID)
+			actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(scope.ProjectID()), policy.ResourceType, policy.ResourceID, policy.UserID)
 			return len(actions) > 0, err
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListResourcePolicies(ctx, scope.ProjectID(), policy.ResourceType, policy.ResourceID, 10, nil)
+			listed, err := q.ListResourcePoliciesScoped(ctx, scopedProject(scope.ProjectID()), policy.ResourceType, policy.ResourceID, 10, nil)
 			return slices.ContainsFunc(listed, func(p domain.ResourcePolicy) bool { return p.ID == policy.ID }), err
 		},
 		remove: func(ctx context.Context, scope store.ProjectScope) error {
@@ -464,11 +464,11 @@ func isolationTagPolicy(t *testing.T, ctx context.Context, q *store.Queries, own
 	require.NoError(t, q.CreateTagPolicy(ctx, policy))
 	return isolationRow{
 		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			actions, err := q.GetTagPolicyActions(ctx, scope.ProjectID(), policy.ResourceType, policy.UserID, map[string]string{"team": "isolated"})
+			actions, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(scope.ProjectID()), policy.ResourceType, policy.UserID, map[string]string{"team": "isolated"})
 			return len(actions) > 0, err
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListTagPolicies(ctx, scope.ProjectID(), policy.ResourceType, policy.UserID, 10, nil)
+			listed, err := q.ListTagPoliciesScoped(ctx, scopedProject(scope.ProjectID()), policy.ResourceType, policy.UserID, 10, nil)
 			return slices.ContainsFunc(listed, func(p domain.TagPolicy) bool { return p.ID == policy.ID }), err
 		},
 		remove: func(ctx context.Context, scope store.ProjectScope) error {
@@ -642,7 +642,7 @@ func isolationRecordEntry(t *testing.T, ctx context.Context, _ *store.Queries, o
 			return isolationSeen(err, store.ErrAuditEventNotFound)
 		},
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListAuditEvents(ctx, scope.ProjectID(), "", "", "", 10, nil, nil, nil, true)
+			listed, err := q.ListAuditEventsScoped(ctx, scopedProject(scope.ProjectID()), "", "", "", 10, nil, nil, nil, true)
 			return slices.ContainsFunc(listed, func(e domain.AuditEvent) bool { return e.ID == id }), err
 		},
 		remove: func(ctx context.Context, scope store.ProjectScope) error {

@@ -27,7 +27,11 @@ func (s *Server) validateCallerCanGrantPermissions(ctx context.Context, requeste
 	if actor.Kind == access.KindUser {
 		held = nil
 		if actor.ProjectID != "" && actor.ID != "" {
-			perms, err := s.store.GetUserPermissions(ctx, actor.ProjectID, actor.ID)
+			scope, err := store.NewProjectScope(actor.ProjectID)
+			var perms []string
+			if err == nil {
+				perms, err = s.store.GetUserPermissionsScoped(ctx, scope, actor.ID)
+			}
 			if err != nil {
 				slog.Warn("failed to load caller permissions for escalation check", "error", err)
 				return huma.Error403Forbidden("unable to verify caller permissions")
@@ -160,12 +164,16 @@ func usersWithAffectedRoles(ctx context.Context, s *Server, projectID string, af
 }
 
 func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectRole, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	var (
 		out    []domain.ProjectRole
 		cursor *domain.PageCursor
 	)
 	for {
-		roles, err := s.store.ListProjectRoles(ctx, projectID, maxPageLimit+1, cursor)
+		roles, err := s.store.ListProjectRolesScoped(ctx, scope, maxPageLimit+1, cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -190,12 +198,16 @@ func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, project
 }
 
 func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectMemberRole, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	var (
 		out    []domain.ProjectMemberRole
 		cursor *domain.PageCursor
 	)
 	for {
-		members, err := s.store.ListProjectMembers(ctx, projectID, maxPageLimit+1, cursor)
+		members, err := s.store.ListProjectMembersScoped(ctx, scope, maxPageLimit+1, cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -375,7 +387,11 @@ func (s *Server) handleListRoles(ctx context.Context, input *ListRolesInput) (*L
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	roles, err := s.store.ListProjectRoles(ctx, projectID, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := s.store.ListProjectRolesScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list roles")
 	}
@@ -737,7 +753,11 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 // failed member lookup refuses the assignment instead of skipping the limit.
 func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
 	if s.resourceLimit != nil {
-		existing, err := s.store.GetMemberRole(ctx, m.ProjectID, m.UserID)
+		scope, err := requestProjectScope(m.ProjectID)
+		if err != nil {
+			return err
+		}
+		existing, err := s.store.GetMemberRoleScoped(ctx, scope, m.UserID)
 		if err != nil {
 			slog.Error("member limit check could not read the current member", "project_id", m.ProjectID, "error", err)
 			return huma.Error500InternalServerError("limit check failed")
@@ -770,7 +790,11 @@ func (s *Server) handleListMembers(ctx context.Context, input *ListMembersInput)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	members, err := s.store.ListProjectMembers(ctx, projectID, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.store.ListProjectMembersScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list members")
 	}
@@ -784,7 +808,11 @@ type RemoveMemberInput struct {
 func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInput) (*struct{}, error) {
 	userID := input.UserID
 	projectID := projectIDFromContext(ctx)
-	memberRole, _ := s.store.GetMemberRole(ctx, projectID, userID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	memberRole, _ := s.store.GetMemberRoleScoped(ctx, scope, userID)
 	if err := s.roles().Remove(ctx, projectID, userID); err != nil {
 		if errors.Is(err, access.ErrLastAdmin) {
 			return nil, huma.Error409Conflict(access.LastAdminReason)
@@ -818,7 +846,11 @@ func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesIn
 	if err := s.store.SeedProjectSystemRoles(ctx, projectID); err != nil {
 		return nil, huma.Error500InternalServerError("failed to seed system roles")
 	}
-	roles, err := s.store.ListProjectRoles(ctx, projectID, 100, nil)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := s.store.ListProjectRolesScoped(ctx, scope, 100, nil)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list roles after seeding")
 	}
@@ -888,7 +920,11 @@ func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListReso
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	policies, err := s.store.ListResourcePolicies(ctx, projectIDFromContext(ctx), input.ResourceType, input.ResourceID, limit+1, cursor)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	policies, err := s.store.ListResourcePoliciesScoped(ctx, scope, input.ResourceType, input.ResourceID, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list resource policies")
 	}
@@ -971,7 +1007,11 @@ func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPolici
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	policies, err := s.store.ListTagPolicies(ctx, projectID, input.ResourceType, input.UserID, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	policies, err := s.store.ListTagPoliciesScoped(ctx, scope, input.ResourceType, input.UserID, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list tag policies")
 	}
@@ -1056,7 +1096,11 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 	if to.Sub(*from) > maxListWindow {
 		return nil, huma.Error400BadRequest("time window must not exceed 90 days")
 	}
-	events, err := s.store.ListAuditEvents(ctx, projectID, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.store.ListAuditEventsScoped(ctx, scope, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list audit events")
 	}

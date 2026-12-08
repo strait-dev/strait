@@ -25,8 +25,8 @@ var secSQLAllowlists = []string{"allowedColumns"}
 // the caller cannot choose: a domain status constant, a fixed ASC or DESC, or
 // an identifier quoted by pgx.
 var secSQLConstantOnly = map[string]string{
-	"ListAuditEvents": "ORDER BY direction is the literal ASC or DESC chosen from a bool",
-	"QueueStats":      "every status is a domain status constant",
+	"ListAuditEventsScoped": "ORDER BY direction is the literal ASC or DESC chosen from a bool",
+	"QueueStats":            "every status is a domain status constant",
 }
 
 // TestSecuritySQLInterpolation scans every statement the store builds with a

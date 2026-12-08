@@ -38,7 +38,7 @@ func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, newEpoch)
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1000, nil, nil, nil, true)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 1000, nil, nil, nil, true)
 	require.NoError(t, err)
 
 	var anchors []domain.AuditEvent

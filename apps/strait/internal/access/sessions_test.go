@@ -32,7 +32,7 @@ func (s sessionStore) GetOrgMembership(context.Context, store.ProjectScope, stri
 	return s.membership, nil
 }
 
-func (s sessionStore) GetMemberRole(context.Context, string, string) (*domain.ProjectMemberRole, error) {
+func (s sessionStore) GetMemberRoleScoped(context.Context, store.ProjectScope, string) (*domain.ProjectMemberRole, error) {
 	return s.role, nil
 }
 

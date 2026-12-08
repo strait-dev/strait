@@ -916,7 +916,7 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 	require.False(t, ev.CreatedAt.
 		IsZero())
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, nil, nil, false)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, events,
 		1,
@@ -952,21 +952,21 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 	}
 
 	// Filter by actor.
-	byActor, err := q.ListAuditEvents(ctx, projectID, "user-1", "", "", 10, nil, nil, nil, false)
+	byActor, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "user-1", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, byActor,
 
 		2)
 
 	// Filter by resource type.
-	byResource, err := q.ListAuditEvents(ctx, projectID, "", "job", "", 10, nil, nil, nil, false)
+	byResource, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "job", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, byResource,
 
 		2)
 
 	// Filter by both actor and resource type.
-	byBoth, err := q.ListAuditEvents(ctx, projectID, "user-1", "job", "", 10, nil, nil, nil, false)
+	byBoth, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "user-1", "job", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, byBoth,
 		1,
@@ -1082,7 +1082,7 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 	}
 	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1, nil, nil, nil, false)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 1, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, events,
 		1,
@@ -1117,7 +1117,7 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 	}
 	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1, nil, nil, nil, false)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 1, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, events,
 		1,
