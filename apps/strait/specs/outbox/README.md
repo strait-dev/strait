@@ -137,7 +137,9 @@ Line numbers are at the commit above.
 More than two aggregates and batches larger than the events at hand; a delivery that cannot be
 built in memory, which waits like one that cannot be written; the log drain's bound on a pass; the
 500-event batch and the
-keepalive between batches; cache invalidations and SLO wakes (both best effort); partitions and
+keepalive between batches; the leader's session ending its drain after a pass that read less than a
+batch (the wake notification and the poll bring the next pass; the model lets a pass run whenever
+an event is due, which covers any such pacing); cache invalidations and SLO wakes (both best effort); partitions and
 pruning (`maintain` is not fenced; its statements are safe to repeat); `Event.ID` repeats;
 `Relay.Drain` and `Relay.ExportPending`, which take the fence without the lock (no caller in
 `cmd/strait` reaches it); what the sinks put in their rows, so ClickHouse can hold a row twice
