@@ -1046,7 +1046,7 @@ func TestRelayPassSpacingDefaults(t *testing.T) {
 		set  time.Duration
 		want time.Duration
 	}{
-		"EVT-016 unset spaces the passes of a busy relay by 20 ms": {set: 0, want: 20 * time.Millisecond},
+		"EVT-016 unset spaces the passes of a busy relay by 35 ms": {set: 0, want: 35 * time.Millisecond},
 		"EVT-016 a value is kept":                                  {set: 5 * time.Millisecond, want: 5 * time.Millisecond},
 		"EVT-016 a negative value turns the spacing off":           {set: -time.Second, want: 0},
 	} {

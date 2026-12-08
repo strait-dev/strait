@@ -36,7 +36,7 @@ const (
 	// takes a batch. It is also the most it adds to the delivery of an event that
 	// commits while the relay is busy; an event that commits after the relay has been
 	// idle this long is picked up at once.
-	defaultPassSpacing = 20 * time.Millisecond
+	defaultPassSpacing = 35 * time.Millisecond
 	// defaultExportInterval spaces the analytics inserts, so the store takes a
 	// few larger batches and not many small ones.
 	defaultExportInterval = 2 * time.Second
