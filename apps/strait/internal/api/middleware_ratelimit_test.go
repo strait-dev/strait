@@ -243,6 +243,42 @@ func TestREST163_SensitiveLimitsStayClosedWithoutRedis(t *testing.T) {
 			require.Equal(t, http.StatusServiceUnavailable, rr.Code)
 		}
 	})
+
+	const secret = "profiling-secret-for-test"
+	profile := func(handler http.Handler) int {
+		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", http.NoBody)
+		req.Header.Set("X-Internal-Secret", secret)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	cfg := &config.Config{ProfilingEnabled: true, ProfilingSecret: secret}
+
+	t.Run("REST-163 profiling on the API listener answers 503", func(t *testing.T) {
+		t.Parallel()
+		client, proxy := faultyRedis(t)
+		s := &Server{
+			config:      cfg,
+			rateLimiter: ratelimit.NewRedisRateLimiter(client, true),
+			authLimiter: ratelimit.NewAuthLimiter(client, true),
+		}
+		handler := s.profilingAuth(served)
+		require.Equal(t, http.StatusOK, profile(handler))
+		proxy.Refuse()
+
+		for range 2 * redisadapter.DefaultFailures {
+			require.Equal(t, http.StatusServiceUnavailable, profile(handler))
+		}
+	})
+
+	t.Run("REST-163 the management listener keeps serving profiles", func(t *testing.T) {
+		t.Parallel()
+		client, proxy := faultyRedis(t)
+		handler := NewProfilingHandler(ProfilingHandlerDeps{Config: cfg, RedisClient: client})
+		proxy.Refuse()
+
+		require.Equal(t, http.StatusOK, profile(handler))
+	})
 }
 
 // faultyRedis is a client wired as the server wires it, behind a proxy the test
