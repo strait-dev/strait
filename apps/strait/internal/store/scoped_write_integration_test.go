@@ -134,3 +134,45 @@ func TestWriteByProjectIDBindsItsProject(t *testing.T) {
 		})
 	}
 }
+
+// A write of a record binds the project the record names, from a context that
+// names none, and is turned back by a context that names another.
+func TestWriteOfRecordBindsItsProject(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+		app := appRolePool(t, ctx, mode, nil)
+		q := store.NewWithContextRouting(store.NewScopedPool(app, app, false))
+		worker := func(projectID string) *domain.Worker {
+			return &domain.Worker{ID: "rec-" + newID(), ProjectID: projectID, QueueName: "default", Hostname: "h", Version: "1", Status: domain.WorkerStatusActive}
+		}
+		exists := func(t *testing.T, w *domain.Worker) bool {
+			t.Helper()
+			var n int
+			require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM workers WHERE id = $1 AND project_id = $2`, w.ID, w.ProjectID).Scan(&n))
+			return n == 1
+		}
+
+		t.Run("DB-025 from a context that names no project "+mode.String(), func(t *testing.T) {
+			w := worker(newID())
+			require.NoError(t, q.RegisterWorker(ctx, w))
+			assert.True(t, exists(t, w))
+		})
+		t.Run("DB-025 from the platform scope "+mode.String(), func(t *testing.T) {
+			w := worker(newID())
+			require.NoError(t, q.RegisterWorker(store.PlatformContext(ctx, store.PlatformExecutor), w))
+			assert.True(t, exists(t, w))
+		})
+		t.Run("DB-025 a context that names another project turns the record back "+mode.String(), func(t *testing.T) {
+			w := worker(newID())
+			require.ErrorIs(t, q.RegisterWorker(store.ProjectScopedContext(ctx, newID()), w), store.ErrScopeMismatch)
+			assert.False(t, exists(t, w))
+		})
+		t.Run("DB-025 its own project writes "+mode.String(), func(t *testing.T) {
+			w := worker(newID())
+			require.NoError(t, q.RegisterWorker(store.ProjectScopedContext(ctx, w.ProjectID), w))
+			assert.True(t, exists(t, w))
+		})
+	}
+}

@@ -136,6 +136,10 @@ func NewScopedPool(own, platform *pgxpool.Pool, platformSessions bool) *ScopedPo
 
 const (
 	setProjectSQL = "SELECT set_config('app.current_project_id', $1, true)"
+	// restoreScopeSQL puts back the project and the platform scope a transaction
+	// had before it entered the platform scope.
+	restoreScopeSQL = `SELECT set_config('app.current_project_id', $1, true),
+		set_config('app.platform_scope', $2, true)`
 	// enterPlatformSQL lets one transaction reach every project.
 	enterPlatformSQL = `SELECT set_config('app.platform_scope', 'on', true),
 		set_config('app.current_project_id', '', true)`
@@ -161,6 +165,10 @@ func (p *ScopedPool) route(ctx context.Context) (*pgxpool.Pool, *pgx.QueuedQuery
 		return p.own, nil
 	}
 }
+
+// appliesContextScope reports that each statement runs under the scope its
+// context names.
+func (p *ScopedPool) appliesContextScope() bool { return true }
 
 // Exec implements DBTX.
 func (p *ScopedPool) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
@@ -227,7 +235,9 @@ func (p *ScopedPool) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, e
 	if err := results.Close(); err != nil {
 		return nil, errors.Join(fmt.Errorf("begin scoped transaction: %w", err), tx.Rollback(ctx))
 	}
-	return tx, nil
+	// The session names the project the context names, or none at all for work
+	// that spans projects.
+	return TxScopedTo(tx, scopeFrom(ctx).project), nil
 }
 
 // SendBatch sends the batch on the pool ctx picks. A scoped batch runs in the
@@ -420,8 +430,7 @@ func (q *Queries) inPlatformScope(ctx context.Context, fn func() error) (err err
 		return err
 	}
 	defer func() {
-		if _, restoreErr := q.db.Exec(ctx, `SELECT set_config('app.current_project_id', $1, true),
-			set_config('app.platform_scope', $2, true)`, project, platform); restoreErr != nil {
+		if _, restoreErr := q.db.Exec(ctx, restoreScopeSQL, project, platform); restoreErr != nil {
 			err = errors.Join(err, fmt.Errorf("restore transaction scope: %w", restoreErr))
 		}
 	}()

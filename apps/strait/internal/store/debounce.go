@@ -14,6 +14,7 @@ import (
 )
 
 func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error {
+	q = q.forRecord(ctx, d.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertDebouncePending")
 	defer span.End()
 
@@ -174,6 +175,7 @@ func (q *Queries) RescheduleDebouncePending(ctx context.Context, id string, oldF
 }
 
 func (q *Queries) InsertDebouncePendingIfAbsent(ctx context.Context, d *domain.DebouncePending) (bool, error) {
+	q = q.forRecord(ctx, d.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertDebouncePendingIfAbsent")
 	defer span.End()
 

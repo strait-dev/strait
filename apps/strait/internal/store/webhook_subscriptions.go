@@ -15,6 +15,7 @@ import (
 )
 
 func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
+	q = q.forRecord(ctx, sub.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWebhookSubscription")
 	defer span.End()
 
@@ -64,6 +65,7 @@ func (q *Queries) CreateWebhookSubscriptionWithOrgLimit(ctx context.Context, sub
 // creation for active webhook endpoints across the org and subscriptions within
 // the target project.
 func (q *Queries) CreateWebhookSubscriptionWithLimits(ctx context.Context, sub *domain.WebhookSubscription, orgID string, maxEndpoints, maxProjectSubscriptions int) error {
+	q = q.forRecord(ctx, sub.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWebhookSubscriptionWithOrgLimit")
 	defer span.End()
 

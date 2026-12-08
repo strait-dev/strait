@@ -21,6 +21,9 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 	if err := q.requireCurrentProjectContext(ctx, w.ProjectID); err != nil {
 		return fmt.Errorf("create workflow: %w", err)
 	}
+	// The check above reads the project the transaction was held to, so it runs
+	// before the write binds the record's own.
+	q = q.forRecord(ctx, w.ProjectID)
 	if w.ID == "" {
 		w.ID = uuid.Must(uuid.NewV7()).String()
 	}

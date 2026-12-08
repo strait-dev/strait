@@ -79,6 +79,7 @@ func scanDeploymentVersion(scanner dbscan.Scanner) (*domain.DeploymentVersion, e
 }
 
 func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error {
+	q = q.forRecord(ctx, deployment.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateDeploymentVersion")
 	defer span.End()
 

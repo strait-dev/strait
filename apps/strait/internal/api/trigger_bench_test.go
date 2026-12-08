@@ -17,12 +17,16 @@ import (
 	"strait/internal/usage"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
 
 // BenchmarkTrigger triggers one run through the request transaction, the project
-// quota guard, the run insert, usage metering and the PgQue enqueue. rt/op counts
-// the request's own statements, not the audit drainer's.
+// quota guard, the run insert, usage metering and the PgQue enqueue, as the
+// application role behind the scoped pool, the way a deployment runs. rt/op counts
+// the request's round trips, stmt/op its statements and set_config/op those that
+// name a project or restore one; the audit drainer's are left out.
 func BenchmarkTrigger(b *testing.B) {
 	ctx := context.Background()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "api-trigger-bench")
@@ -38,21 +42,30 @@ func BenchmarkTrigger(b *testing.B) {
 	job := testutil.MustCreateJob(b, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 
 	counter := &testutil.RoundTrips{ScopedOnly: true}
-	pool, err := db.TracedPool(ctx, counter)
+	traced, err := db.TracedPool(ctx, counter)
+	require.NoError(b, err)
+	b.Cleanup(traced.Close)
+	appConfig := traced.Config()
+	appConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET ROLE strait_app")
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, appConfig)
 	require.NoError(b, err)
 	b.Cleanup(pool.Close)
+	scoped := store.NewScopedPool(pool, pool, false)
 	meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool})
 	require.NoError(b, err)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
-		Store:  store.NewWithContextRouting(pool),
+		Store:  store.NewWithContextRouting(scoped),
 		Queue: queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
 			TickInterval:  10 * time.Millisecond,
 			ConsumerName:  "api-trigger-bench-" + uuid.Must(uuid.NewV7()).String(),
 			ReceiveWindow: 100,
 			RunAdmission:  queue.UsageRunAdmission(meters),
 		}),
-		TxPool: pool,
+		TxPool: scoped,
 	})
 	b.Cleanup(srv.Close)
 
@@ -63,7 +76,8 @@ func BenchmarkTrigger(b *testing.B) {
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	reqCtx := context.WithValue(counter.Scope(ctx), ctxProjectIDKey, projectID)
+	reqCtx := store.ProjectScopedContext(counter.Scope(ctx), projectID)
+	reqCtx = context.WithValue(reqCtx, ctxProjectIDKey, projectID)
 	reqCtx = context.WithValue(reqCtx, ctxActorTypeKey, "api_key")
 	reqCtx = context.WithValue(reqCtx, ctxActorIDKey, "apikey:trigger-bench")
 	trigger := func() {

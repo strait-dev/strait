@@ -30,6 +30,7 @@ var (
 const maxRoleInheritanceDepth = 32
 
 func (q *Queries) CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error {
+	q = q.forRecord(ctx, role.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateProjectRole")
 	defer span.End()
 
@@ -200,6 +201,7 @@ func (q *Queries) UpdateProjectRole(ctx context.Context, scope ProjectScope, rol
 // On conflict, the existing role is updated. Note: created_at is not
 // updated on reassignment; the table lacks an updated_at column.
 func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberRole) error {
+	q = q.forRecord(ctx, m.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AssignMemberRole")
 	defer span.End()
 
@@ -415,6 +417,7 @@ func (q *Queries) ensureParentRoleInProject(ctx context.Context, parentRoleID, p
 }
 
 func (q *Queries) CreateResourcePolicy(ctx context.Context, p *domain.ResourcePolicy) error {
+	q = q.forRecord(ctx, p.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateResourcePolicy")
 	defer span.End()
 
@@ -505,6 +508,7 @@ func (q *Queries) ListResourcePolicies(ctx context.Context, projectID, resourceT
 }
 
 func (q *Queries) CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) error {
+	q = q.forRecord(ctx, p.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateTagPolicy")
 	defer span.End()
 

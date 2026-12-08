@@ -15,6 +15,7 @@ import (
 )
 
 func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error {
+	q = q.forRecord(ctx, ch.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateNotificationChannel")
 	defer span.End()
 
@@ -60,6 +61,7 @@ func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.Noti
 // CreateNotificationChannelWithProjectLimit serializes project-scoped channel
 // quota enforcement with row creation.
 func (q *Queries) CreateNotificationChannelWithProjectLimit(ctx context.Context, ch *domain.NotificationChannel, maxChannels int) error {
+	q = q.forRecord(ctx, ch.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateNotificationChannelWithProjectLimit")
 	defer span.End()
 
@@ -240,6 +242,7 @@ func (q *Queries) ListEnabledNotificationChannelsByProjectIDs(ctx context.Contex
 }
 
 func (q *Queries) UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error {
+	q = q.forRecord(ctx, ch.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateNotificationChannel")
 	defer span.End()
 
@@ -291,6 +294,7 @@ func (q *Queries) DeleteNotificationChannel(ctx context.Context, id, projectID s
 }
 
 func (q *Queries) CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error {
+	q = q.forRecord(ctx, d.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateNotificationDelivery")
 	defer span.End()
 

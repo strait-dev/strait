@@ -24,6 +24,7 @@ func sloRetentionHours(defaultDaysParam string) string {
 }
 
 func (q *Queries) CreateJobSLO(ctx context.Context, slo *domain.JobSLO) error {
+	q = q.forRecord(ctx, slo.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobSLO")
 	defer span.End()
 

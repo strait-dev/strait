@@ -22,6 +22,7 @@ import (
 const cronFireRunIndex = "idx_workflow_runs_cron_fire_key"
 
 func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
+	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRun")
 	defer span.End()
 
@@ -489,6 +490,7 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 // the count and the insert are made under one lock, so two callers cannot both
 // take the last place.
 func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error {
+	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRunBootstrap")
 	defer span.End()
 

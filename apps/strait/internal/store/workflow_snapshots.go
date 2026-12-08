@@ -22,6 +22,7 @@ func (q *Queries) GetOrCreateWorkflowSnapshot(
 	wf *domain.Workflow,
 	steps []domain.WorkflowStep,
 ) (*domain.WorkflowSnapshot, error) {
+	q = q.forRecord(ctx, wf.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetOrCreateWorkflowSnapshot")
 	defer span.End()
 

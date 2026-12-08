@@ -30,7 +30,7 @@ func (r *fakeBatchResults) next() *pgx.QueuedQuery {
 func (r *fakeBatchResults) Exec() (pgconn.CommandTag, error) {
 	query := r.next()
 	switch query.SQL {
-	case saveProjectSQL, setProjectSQL, restoreProjectSQL:
+	case saveProjectSQL, bindProjectSQL, bindFreeProjectSQL, restoreProjectSQL:
 		return pgconn.CommandTag{}, nil
 	}
 	return r.db.Exec(r.ctx, query.SQL, query.Arguments...)

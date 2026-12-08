@@ -168,7 +168,13 @@ password: any session may set either setting.
 A write that takes a project scope names that project itself. `forWrite` in
 `internal/store/scoped_write.go` sends each of its statements in one batch that sets
 `app.current_project_id` to the scope's project, runs the statement and puts the caller's setting
-back, so it costs no round trip. It holds whatever the context says, which is how an organization
+back, so it costs no round trip. It adds only what the session lacks: a request transaction (begun
+by the scoped pool or marked with `store.TxScopedTo`, which the transaction follows through
+`SetProjectContext` and the platform scope) already names the project, so a write for it sends
+nothing extra; a transaction of another project names the project and puts its own back; a
+transaction that knows nothing saves, binds and restores; a statement outside a transaction names
+the project and needs no restore, since its batch is its own transaction. A trigger runs 16
+statements and 3 `set_config` calls, 1 of them naming the project. It holds whatever the context says, which is how an organization
 key or the internal secret acts on a sibling of the project its request transaction names, and a
 write cannot be sent without it: a database that cannot batch is refused. `TestScopedWritesBind`
 fails for a scoped method that writes without it. A write that takes its project as a plain
@@ -176,8 +182,16 @@ fails for a scoped method that writes without it. A write that takes its project
 that does not. A method may stay unbound only if it appears in `takesProjectUnbound` in
 `internal/store/scoped_write_test.go` with the reason (a device code, a sweep that spans projects,
 the cron fire claim that joins its caller's transaction), or run on the binding of a caller listed in
-`boundByCaller`, whose callers the test checks. A write that carries its project in a struct, such
-as a worker or a run, is not covered by that test and gets its scope from the context.
+`boundByCaller`, whose callers the test checks.
+
+A write that carries its project in a struct, such as a worker, a job, a run or a delivery, binds
+it with `q.forRecord(ctx, record.ProjectID)`, and the same test fails for one that does not. The
+record is data, not authority, so `forRecord` compares it with the project the context names: a
+context that names another project refuses the write with `ErrScopeMismatch` before the database
+sees it, and a context that names none (or the platform) binds the record's project. Without that
+comparison the policy's `WITH CHECK` would only repeat what the record says. An empty project is
+left alone. A write by id that carries no project, such as a status update, still gets its scope
+from the context.
 
 ### The application role
 

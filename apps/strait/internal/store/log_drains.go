@@ -81,6 +81,7 @@ func (q *Queries) openLogDrainAuthConfig(stored []byte) (map[string]string, erro
 }
 
 func (q *Queries) CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error {
+	q = q.forRecord(ctx, drain.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateLogDrain")
 	defer span.End()
 

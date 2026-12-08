@@ -19,7 +19,7 @@ import (
 var (
 	writeSQL = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE\s+[a-z_]+(\s+(AS\s+)?[a-z]+)?\s+SET|DELETE\s+FROM|FOR\s+(NO\s+KEY\s+)?UPDATE)\b`)
 	// readName is how a method that only reads is named.
-	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|Stream(Jobs|Workflows|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkEnvironmentParent|checkSecretJob|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues)|seal(Value|Variables)|hiddenValueHasher|chainVariables|CronFireKept|CronWorkflowRunExists|acquireWebhookProjectLimitLock)`)
+	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|Stream(Jobs|Workflows|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkEnvironmentParent|checkSecretJob|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronWorkflowRunExists|acquireWebhookProjectLimitLock)`)
 	// bindsItself sets its scope in a transaction of its own: both purges remove
 	// the rows of a project that no longer reads as live.
 	bindsItself = []string{"forWrite", "PurgeProjectBatch", "PurgeRecordBatch"}
@@ -36,6 +36,9 @@ var (
 		"createRunCheckpointLocked":   "runs in the transaction of CreateRunCheckpoint, which carries no project when the run token already fixed the run, and of the attempt variant, which binds",
 		"SetProjectContext":           "is the primitive that names a project for the rest of a transaction, for callers that begin one themselves",
 		"boundTo":                     "is the binding",
+		"forRecord":                   "is the binding of a record's project",
+		"AnnounceProjectDelete":       "appends to the platform chain under a SystemScope; the project it names is the one deleted, not a tenant to write as",
+		"insertRecordEntry":           "is the Record writer, which appends the entries of many projects in one batch under the audit platform reason",
 	}
 	// boundByCaller are the helpers that write or lock on the transaction or the
 	// bound queries of their caller. TestScopedWritesBind requires every caller to
@@ -43,6 +46,7 @@ var (
 	boundByCaller = []string{
 		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock",
 		"dropAuditEventDeadletterWithAuditTx", "replayAuditEventDeadletterTx",
+		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takeWorkflowRunPlace",
 	}
 )
 
@@ -96,9 +100,27 @@ func TestScopedWritesBind(t *testing.T) {
 					}
 				}
 			}
-			if receiver, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || scope == "" ||
+			// A write may instead carry its project in a struct it is given, a
+			// worker or a run or a delivery: any parameter whose ProjectID the
+			// method reads.
+			structs := projectStructs(fn)
+			if receiver, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || scope == "" && len(structs) == 0 ||
 				receiver.X.(*ast.Ident).Name != "Queries" {
 				continue
+			}
+			var carries func(expr ast.Expr) bool
+			carries = func(expr ast.Expr) bool {
+				switch e := expr.(type) {
+				case *ast.Ident:
+					return e.Name == scope && scope != "" || slices.Contains(structs, e.Name)
+				case *ast.SelectorExpr:
+					ident, ok := e.X.(*ast.Ident)
+					return ok && slices.Contains(structs, ident.Name) && e.Sel.Name == "ProjectID"
+				case *ast.CallExpr:
+					// chain.ProjectID()
+					return carries(e.Fun)
+				}
+				return false
 			}
 			var m method
 			ast.Inspect(fn.Body, func(node ast.Node) bool {
@@ -110,11 +132,8 @@ func TestScopedWritesBind(t *testing.T) {
 					if !ok {
 						return true
 					}
-					m.binds = m.binds || selector.Sel.Name == "forWrite" || selector.Sel.Name == "boundTo" && boundToScope(n, scope)
-					if slices.ContainsFunc(n.Args, func(arg ast.Expr) bool {
-						ident, ok := arg.(*ast.Ident)
-						return ok && ident.Name == scope
-					}) {
+					m.binds = m.binds || selector.Sel.Name == "forWrite" || (selector.Sel.Name == "boundTo" || selector.Sel.Name == "forRecord") && len(n.Args) > 0 && carries(n.Args[len(n.Args)-1])
+					if slices.ContainsFunc(n.Args, carries) {
 						m.passesScopeTo = append(m.passesScopeTo, selector.Sel.Name)
 					}
 				}
@@ -176,17 +195,37 @@ func TestScopedWritesBind(t *testing.T) {
 
 // scopeBinds says whether a method calls the primitives that name a project.
 func scopeBinds(called []string) bool {
-	return slices.Contains(called, "forWrite") || slices.Contains(called, "boundTo")
+	return slices.Contains(called, "forWrite") || slices.Contains(called, "boundTo") || slices.Contains(called, "forRecord")
 }
 
-// boundToScope says whether a call of boundTo binds the project the method was
-// given, and no other.
-func boundToScope(call *ast.CallExpr, scope string) bool {
-	if len(call.Args) != 1 {
-		return false
+// projectStructs returns the parameters of fn, other than the context, whose
+// ProjectID the body reads.
+func projectStructs(fn *ast.FuncDecl) []string {
+	var params []string
+	for _, param := range fn.Type.Params.List {
+		switch typ := param.Type.(type) {
+		case *ast.StarExpr, *ast.SelectorExpr:
+		case *ast.Ident:
+			if typ.Name == "string" || typ.Name == "int" || typ.Name == "bool" || typ.Name == "any" {
+				continue
+			}
+		default:
+			continue
+		}
+		for _, name := range param.Names {
+			params = append(params, name.Name)
+		}
 	}
-	ident, ok := call.Args[0].(*ast.Ident)
-	return ok && ident.Name == scope
+	var found []string
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
+		if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "ProjectID" {
+			if ident, ok := selector.X.(*ast.Ident); ok && slices.Contains(params, ident.Name) && !slices.Contains(found, ident.Name) {
+				found = append(found, ident.Name)
+			}
+		}
+		return true
+	})
+	return found
 }
 
 // A bound transaction puts the project around a caller's batch, and refuses a
@@ -209,7 +248,7 @@ func TestBoundTransaction(t *testing.T) {
 		for _, query := range inner.sent {
 			sent = append(sent, query.SQL)
 		}
-		assert.Equal(t, []string{saveProjectSQL, setProjectSQL, "SELECT 1", "SELECT 2", restoreProjectSQL}, sent)
+		assert.Equal(t, []string{saveProjectSQL, bindProjectSQL, "SELECT 1", "SELECT 2", restoreProjectSQL}, sent)
 		assert.Equal(t, []any{unitScopeProjectID}, inner.sent[1].Arguments)
 		assert.Equal(t, 2, batch.Len(), "the caller's batch is not changed")
 	})
@@ -230,3 +269,138 @@ func (t *batchCaptureTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.Ba
 	t.sent = batch.QueuedQueries
 	return fakeBatch(ctx, &t.fakeTx, batch)
 }
+
+// A record names its project in a struct, which is data and not authority: a
+// context that names another project turns the write back, one that names none
+// gets the record's project bound, and a record with no project is not touched.
+func TestForRecord(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DB-025 a context that names another project refuses the write before any statement", func(t *testing.T) {
+		t.Parallel()
+		inner := &batchCaptureTx{}
+		q := New(inner).forRecord(ProjectScopedContext(context.Background(), "proj-a"), "proj-b")
+		_, err := q.db.Exec(context.Background(), "UPDATE workers SET status = 'x'")
+		require.ErrorIs(t, err, ErrScopeMismatch)
+		assert.Empty(t, inner.sent)
+		_, err = q.db.(TxBeginner).Begin(context.Background())
+		require.ErrorIs(t, err, ErrScopeMismatch)
+		require.ErrorIs(t, q.db.QueryRow(context.Background(), "SELECT 1").Scan(), ErrScopeMismatch)
+	})
+	t.Run("DB-025 the same project, no scope and a platform reason bind the record's project", func(t *testing.T) {
+		t.Parallel()
+		for name, ctx := range map[string]context.Context{
+			"same project":    ProjectScopedContext(context.Background(), "proj-b"),
+			"no scope":        context.Background(),
+			"platform reason": PlatformContext(context.Background(), PlatformExecutor),
+		} {
+			inner := &batchCaptureTx{}
+			q := New(inner).forRecord(ctx, "proj-b")
+			_, err := q.db.Exec(ctx, "UPDATE workers SET status = 'x'")
+			require.NoError(t, err, name)
+			require.Len(t, inner.sent, 4, name)
+			assert.Equal(t, []any{"proj-b"}, inner.sent[1].Arguments, name)
+		}
+	})
+	t.Run("DB-025 a record with no project is left as it is", func(t *testing.T) {
+		t.Parallel()
+		inner := &batchCaptureTx{}
+		q := New(inner)
+		assert.Same(t, q, q.forRecord(ProjectScopedContext(context.Background(), "proj-a"), ""))
+	})
+}
+
+// planSQL returns the statements a bind adds around one statement.
+func planSQL(binding projectBinding, ctx context.Context) (before, after []string) {
+	pre, post := binding.plan(ctx)
+	for _, query := range pre {
+		before = append(before, query.SQL)
+	}
+	for _, query := range post {
+		after = append(after, query.SQL)
+	}
+	return before, after
+}
+
+// A bind adds only what the session does not already say.
+func TestBindPlan(t *testing.T) {
+	t.Parallel()
+	const mine, other = "proj-mine", "proj-other"
+	ctx := context.Background()
+	scoped := &ctxAwareDBTX{pool: &ScopedPool{}}
+	named := ProjectScopedContext(ctx, mine)
+	inTx := func(session string, known bool) context.Context {
+		tx := pgx.Tx(&batchCaptureTx{})
+		if known {
+			tx = TxScopedTo(tx, session)
+		}
+		return ContextWithTx(ctx, tx)
+	}
+
+	cases := []struct {
+		name    string
+		binding projectBinding
+		ctx     context.Context
+		before  []string
+		after   []string
+	}{
+		{"DB-025 a transaction of the project binds nothing", projectBinding{db: scoped, projectID: mine}, inTx(mine, true), nil, nil},
+		{"DB-025 a transaction of another project names the project and puts its own back", projectBinding{db: scoped, projectID: mine}, inTx(other, true),
+			[]string{bindProjectSQL}, []string{bindProjectSQL}},
+		{"DB-025 a transaction that knows no project saves, binds and restores", projectBinding{db: scoped, projectID: mine}, inTx("", false),
+			[]string{saveProjectSQL, bindProjectSQL}, []string{restoreProjectSQL}},
+		{"DB-025 a record in a transaction that knows no project binds only if the session is free", projectBinding{db: scoped, projectID: mine, soft: true}, inTx("", false),
+			[]string{saveProjectSQL, bindFreeProjectSQL}, []string{restoreProjectSQL}},
+		{"DB-025 a record leaves a transaction of another project to the policy", projectBinding{db: scoped, projectID: mine, soft: true}, inTx(other, true), nil, nil},
+		{"DB-025 a record binds a transaction of no project", projectBinding{db: scoped, projectID: mine, soft: true}, inTx("", true),
+			[]string{bindProjectSQL}, []string{bindProjectSQL}},
+		{"DB-025 a pool that scopes the context binds nothing for its project", projectBinding{db: scoped, projectID: mine}, named, nil, nil},
+		{"DB-025 a pool binds a project the context does not name, with nothing to put back", projectBinding{db: scoped, projectID: mine}, ProjectScopedContext(ctx, other),
+			[]string{bindProjectSQL}, nil},
+		{"DB-025 a pool with no scope binds the project", projectBinding{db: scoped, projectID: mine}, ctx, []string{bindProjectSQL}, nil},
+		{"DB-025 a pool that does not scope the context binds even its project", projectBinding{db: &ctxAwareDBTX{pool: &batchCaptureTx{}}, projectID: mine}, named,
+			[]string{bindProjectSQL}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			before, after := planSQL(tc.binding, tc.ctx)
+			assert.Equal(t, tc.before, before)
+			assert.Equal(t, tc.after, after)
+		})
+	}
+
+	t.Run("DB-025 a transaction follows a project set through it", func(t *testing.T) {
+		t.Parallel()
+		tx := TxScopedTo(&batchCaptureTx{}, mine)
+		_, err := tx.Exec(ctx, setProjectContextSQL, other)
+		require.NoError(t, err)
+		project, known := TxProject(tx)
+		assert.True(t, known)
+		assert.Equal(t, other, project)
+
+		_, err = tx.Exec(ctx, enterPlatformSQL)
+		require.NoError(t, err)
+		_, known = TxProject(tx)
+		assert.False(t, known, "a transaction that entered the platform scope names no project it can vouch for")
+	})
+	t.Run("DB-025 a rolled back savepoint forgets the project", func(t *testing.T) {
+		t.Parallel()
+		parent := &batchCaptureTx{}
+		parent.beginFn = func(context.Context) (pgx.Tx, error) { return rolledBackTx{}, nil }
+		tx := TxScopedTo(parent, mine)
+		nested, err := tx.Begin(ctx)
+		require.NoError(t, err)
+		project, known := TxProject(nested)
+		assert.True(t, known)
+		assert.Equal(t, mine, project)
+		require.NoError(t, nested.Rollback(ctx))
+		_, known = TxProject(tx)
+		assert.False(t, known)
+	})
+}
+
+// rolledBackTx is a savepoint that can be rolled back.
+type rolledBackTx struct{ pgx.Tx }
+
+func (rolledBackTx) Rollback(context.Context) error { return nil }

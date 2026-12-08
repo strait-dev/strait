@@ -62,6 +62,7 @@ var apiKeyTouchSize atomic.Int64
 var apiKeyTouchSweeping atomic.Bool
 
 func (q *Queries) CreateAPIKey(ctx context.Context, key *domain.APIKey) error {
+	q = q.forRecord(ctx, key.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateAPIKey")
 	defer span.End()
 
