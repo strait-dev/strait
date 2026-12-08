@@ -397,14 +397,15 @@ const runInsertState = `(CASE WHEN NOT $39::boolean THEN $6::text
 // A run is pinned to one version of its job: the one it names, or the one the job's canary picks
 // for it, or the current one. The attempt limit and the run timeout are that version's, read from
 // the job for the current version, and so are the queue and execution mode of a run that did not
-// name its version. The run timeout counts from the time the run is due. A job of another
+// name its version. A run that names no queue or execution mode, such as a pipeline step's, takes
+// the job's. The run timeout counts from the time the run is due. A job of another
 // project, or a version the job does not have, matches no row.
 const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESCE(v.version_id, $4::uuid), v.version,
 	` + runInsertState + `, $7::text, $8::int,
 	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1),
-	CASE WHEN v.version = j.version OR $38::int IS NULL THEN $10::text ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text) END,
+	CASE WHEN v.version = j.version OR $38::int IS NULL THEN COALESCE($10::text, j.queue_name) ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text, j.queue_name) END,
 	$11::int, $12::text,
-	CASE WHEN v.version = j.version OR $38::int IS NULL THEN $13::text ELSE COALESCE(NULLIF(v.execution_mode, ''), $13::text) END,
+	CASE WHEN v.version = j.version OR $38::int IS NULL THEN COALESCE($13::text, j.execution_mode) ELSE COALESCE(NULLIF(v.execution_mode, ''), $13::text, j.execution_mode) END,
 	$14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
 	$19::boolean, $20::jsonb, $21::uuid,
 	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid,
@@ -537,10 +538,6 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if followsSchedule {
 		run.Status = domain.RunStateQueued
 	}
-	mode := run.ExecutionMode
-	if mode == "" {
-		mode = domain.ExecutionModeHTTP
-	}
 	tags, err := marshalRunObject("tags", run.Tags)
 	if err != nil {
 		return RunInsert{}, err
@@ -576,10 +573,10 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			dbscan.NilIfEmptyString(string(run.FailureReason)),
 			run.Attempt,
 			run.MaxAttemptsOverride,
-			runQueueNameOrDefault(run.QueueName),
+			dbscan.NilIfEmptyString(run.QueueName),
 			run.Priority,
 			dbscan.NilIfEmptyString(run.ConcurrencyKey),
-			string(mode),
+			dbscan.NilIfEmptyString(string(run.ExecutionMode)),
 			dbscan.NilIfEmptyRawMessage(run.Payload),
 			dbscan.NilIfEmptyRawMessage(run.Result),
 			dbscan.NilIfEmptyString(run.Error),
@@ -681,13 +678,6 @@ func marshalRunObject(name string, object map[string]string) ([]byte, error) {
 		return nil, fmt.Errorf("marshal %s: %w", name, err)
 	}
 	return encoded, nil
-}
-
-func runQueueNameOrDefault(queueName string) string {
-	if queueName == "" {
-		return defaultJobQueueName
-	}
-	return queueName
 }
 
 // runDeleteSQL deletes the runs doomed selects, with every row that hangs off them, and

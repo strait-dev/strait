@@ -28,6 +28,7 @@ type timerStack struct {
 	project string
 	jobID   string
 
+	queue       *queue.PgQueQueue
 	callback    *workflow.StepCallback
 	maxParallel int
 }
@@ -44,6 +45,7 @@ func newTimerStack(t *testing.T) *timerStack {
 
 	logger := slog.New(slog.DiscardHandler)
 	q := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{ConsumerName: "timers"})
+	s.queue = q
 	engine, callback := newWorkflowStack(s.queries, q, logger)
 	s.engine, s.callback = engine, callback
 	s.driver = workflow.NewTimerDriver(s.queries, callback, db.Pool.Config().ConnString(), logger)
