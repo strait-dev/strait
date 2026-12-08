@@ -76,6 +76,11 @@ How the API sets it depends on the method:
   that statement only, so a pooled connection never keeps a project. A statement that opens a
   transaction under the scope sets the project on it.
 
+A read has no transaction for a failed statement to abort, so the scope remembers the failure
+(`ReadScope.Failure`). A handler that answers success anyway gets a 500, or a 429 when the
+failure is worth a retry, and `strait_api_ignored_read_failures_total` counts it. A missing row
+is not a failure, and an error answer the handler chose is kept.
+
 Under a read scope `SetProjectContext` and `ClearProjectContext` return `ErrReadScopeFixed`
 outside a transaction, because a change would not reach the next statement.
 `store.ContextAcrossProjects` widens a scope for one read of an organization, such as its API key

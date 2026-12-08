@@ -1262,11 +1262,36 @@ func (s *Server) serveProjectRead(w http.ResponseWriter, r *http.Request, next h
 		respondDatabaseAdmission429(w, r)
 		return
 	}
+	// A success built over a failed statement may be missing what it read. An
+	// error answer is the handler's own and stands.
+	if err := reads.Failure(); err != nil && bw.status < http.StatusBadRequest {
+		s.refuseFailedRead(w, r, projectID, err)
+		return
+	}
 	if err := bw.Err(); err != nil {
 		respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
 	bw.FlushTo(w)
+}
+
+// refuseFailedRead answers a read whose handler reported success although a
+// statement of it failed. That is a bug in the handler, so it is logged and
+// counted.
+func (s *Server) refuseFailedRead(w http.ResponseWriter, r *http.Request, projectID string, err error) {
+	ctx := r.Context()
+	if s.ignoredReadFailures != nil {
+		s.ignoredReadFailures.Add(ctx, 1)
+	}
+	if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
+		slog.InfoContext(ctx, "retryable read: ignored statement failure",
+			"project_id", projectID, "path", r.URL.Path, "error", err)
+		respondDatabaseAdmission429(w, r)
+		return
+	}
+	slog.ErrorContext(ctx, "read answered success over a failed statement",
+		"project_id", projectID, "path", r.URL.Path, "error", err)
+	respondError(w, r, http.StatusInternalServerError, "failed to read")
 }
 
 type txCompletionHooks struct {

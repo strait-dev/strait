@@ -25,12 +25,20 @@ var ErrReadScopeFixed = errors.New("the project of a read scope changes only ins
 
 const setProjectContextSQL = `SELECT set_config('app.current_project_id', $1, true)`
 
+type readOutcome struct {
+	saturated atomic.Bool
+	// failure is the first statement that failed.
+	failure atomic.Pointer[error]
+}
+
 // ReadScope is what one request's reads share.
 type ReadScope struct {
 	// projectID is "" only in the scope ContextAcrossProjects returns.
 	projectID      string
 	acquireTimeout time.Duration
-	saturated      *atomic.Bool
+	// outcome is what happened to the request's statements. Copies of a scope
+	// share it.
+	outcome *readOutcome
 	// from, when set, is the pool the reads run on instead of the one the
 	// Queries was built on.
 	from DBTX
@@ -46,7 +54,28 @@ func (s *ReadScope) on(pool DBTX) DBTX {
 
 // Saturated reports whether a statement of the request got no connection within
 // the acquire budget.
-func (s *ReadScope) Saturated() bool { return s.saturated.Load() }
+func (s *ReadScope) Saturated() bool { return s.outcome.saturated.Load() }
+
+// Failure returns the error of the first statement of the request that failed,
+// or nil. A row that is not there is not a failure, and neither is a statement
+// of a transaction the caller rolled back. There is no request transaction for
+// a failure to abort, so whoever answers the request asks here.
+func (s *ReadScope) Failure() error {
+	if err := s.outcome.failure.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// record keeps err for Failure and returns it.
+func (s *ReadScope) record(err error) error {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// A copy, so that a statement that succeeds allocates nothing here.
+		failed := err
+		s.outcome.failure.CompareAndSwap(nil, &failed)
+	}
+	return err
+}
 
 type readScopeKey struct{}
 
@@ -55,7 +84,7 @@ type readScopeKey struct{}
 // acquireTimeout for a connection. A transaction on the context takes
 // precedence over the scope.
 func ContextWithReadScope(ctx context.Context, projectID string, acquireTimeout time.Duration) (context.Context, *ReadScope) {
-	scope := &ReadScope{projectID: projectID, acquireTimeout: acquireTimeout, saturated: &atomic.Bool{}}
+	scope := &ReadScope{projectID: projectID, acquireTimeout: acquireTimeout, outcome: &readOutcome{}}
 	return context.WithValue(ctx, readScopeKey{}, scope), scope
 }
 
@@ -111,7 +140,7 @@ func (s *ReadScope) withinAcquireBudget(ctx context.Context, take func(context.C
 	defer cancel()
 	err := take(acquireCtx)
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		s.saturated.Store(true)
+		s.outcome.saturated.Store(true)
 	}
 	return err
 }
@@ -127,14 +156,14 @@ type scopedStatement struct {
 func (s *ReadScope) send(ctx context.Context, pool DBTX, sql string, args []any) (*scopedStatement, error) {
 	acquirer, ok := pool.(connAcquirer)
 	if !ok {
-		return nil, fmt.Errorf("scoped read: %T lends no connection", pool)
+		return nil, s.record(fmt.Errorf("scoped read: %T lends no connection", pool))
 	}
 	var conn *pgxpool.Conn
 	if err := s.withinAcquireBudget(ctx, func(ctx context.Context) (err error) {
 		conn, err = acquirer.Acquire(ctx)
 		return err
 	}); err != nil {
-		return nil, fmt.Errorf("scoped read: acquire connection: %w", err)
+		return nil, s.record(fmt.Errorf("scoped read: acquire connection: %w", err))
 	}
 
 	batch := &pgx.Batch{}
@@ -144,7 +173,7 @@ func (s *ReadScope) send(ctx context.Context, pool DBTX, sql string, args []any)
 	if _, err := statement.results.Exec(); err != nil {
 		// The first error of the batch is the one to report.
 		_ = statement.finish()
-		return nil, err
+		return nil, s.record(err)
 	}
 	return statement, nil
 }
@@ -166,7 +195,7 @@ func (s *ReadScope) exec(ctx context.Context, pool DBTX, sql string, args []any)
 	if finishErr := statement.finish(); err == nil {
 		err = finishErr
 	}
-	return tag, err
+	return tag, s.record(err)
 }
 
 func (s *ReadScope) query(ctx context.Context, pool DBTX, sql string, args []any) (pgx.Rows, error) {
@@ -177,9 +206,9 @@ func (s *ReadScope) query(ctx context.Context, pool DBTX, sql string, args []any
 	rows, err := statement.results.Query()
 	if err != nil {
 		_ = statement.finish()
-		return nil, err
+		return nil, s.record(err)
 	}
-	return &scopedRows{Rows: rows, statement: statement}, nil
+	return &scopedRows{Rows: rows, statement: statement, scope: s}, nil
 }
 
 func (s *ReadScope) queryRow(ctx context.Context, pool DBTX, sql string, args []any) pgx.Row {
@@ -187,7 +216,7 @@ func (s *ReadScope) queryRow(ctx context.Context, pool DBTX, sql string, args []
 	if err != nil {
 		return scopedRow{err: err}
 	}
-	return scopedRow{statement: statement, row: statement.results.QueryRow()}
+	return scopedRow{statement: statement, row: statement.results.QueryRow(), scope: s}
 }
 
 // begin opens a transaction held to the scope's project, for a read that needs
@@ -198,19 +227,31 @@ func (s *ReadScope) begin(ctx context.Context, begin func(context.Context) (pgx.
 		tx, err = begin(ctx)
 		return err
 	}); err != nil {
-		return nil, err
+		return nil, s.record(err)
 	}
 	if _, err := tx.Exec(ctx, setProjectContextSQL, s.projectID); err != nil {
 		rollbackTx(ctx, tx)
-		return nil, fmt.Errorf("set project context: %w", err)
+		return nil, s.record(fmt.Errorf("set project context: %w", err))
 	}
-	return tx, nil
+	return scopedTx{Tx: tx, scope: s}, nil
+}
+
+// scopedTx records a commit that failed. A statement that failed inside the
+// transaction makes its commit fail, so nothing else of it needs watching.
+type scopedTx struct {
+	pgx.Tx
+	scope *ReadScope
+}
+
+func (t scopedTx) Commit(ctx context.Context) error {
+	return t.scope.record(t.Tx.Commit(ctx))
 }
 
 // scopedRows returns the connection once the rows are read or closed.
 type scopedRows struct {
 	pgx.Rows
 	statement *scopedStatement
+	scope     *ReadScope
 	finishErr error
 }
 
@@ -229,6 +270,7 @@ func (r *scopedRows) Close() {
 	r.Rows.Close()
 	r.finishErr = r.statement.finish()
 	r.statement = nil
+	_ = r.scope.record(r.Err())
 }
 
 func (r *scopedRows) Err() error {
@@ -242,6 +284,7 @@ func (r *scopedRows) Err() error {
 type scopedRow struct {
 	statement *scopedStatement
 	row       pgx.Row
+	scope     *ReadScope
 	err       error
 }
 
@@ -253,5 +296,5 @@ func (r scopedRow) Scan(dest ...any) error {
 	if finishErr := r.statement.finish(); err == nil {
 		err = finishErr
 	}
-	return err
+	return r.scope.record(err)
 }

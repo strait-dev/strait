@@ -134,3 +134,87 @@ func TestProjectReadsWithoutATransaction(t *testing.T) {
 		assert.NotEmpty(t, rec.Header().Get("Retry-After"))
 	})
 }
+
+// A read has no transaction whose commit would fail, so a handler that drops a
+// statement's error could answer success with part of the data missing.
+func TestProjectReadFailsWhenAStatementFailed(t *testing.T) {
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+	require.NoError(t, db.CleanTables(ctx))
+
+	pool, err := pgxpool.New(ctx, db.ConnStr)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	routed := store.NewWithContextRouting(pool)
+	projectID := testutil.ID("project-read-failure")
+
+	// ignoresFailure answers 200 although its read failed.
+	ignoresFailure := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = routed.GetJob(r.Context(), "not-a-uuid")
+		respondJSON(w, http.StatusOK, map[string]string{"half": "a response"})
+	}
+	cases := []struct {
+		name       string
+		handler    http.HandlerFunc
+		shed       bool
+		wantStatus int
+		wantBody   bool
+	}{
+		{name: "REST-184 a success built over a failed statement is a 500", handler: ignoresFailure, wantStatus: http.StatusInternalServerError},
+		{
+			name: "REST-184 a retryable failure asks the caller to retry",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				gone, cancel := context.WithCancel(r.Context())
+				cancel()
+				_, _ = routed.GetJob(gone, testutil.ID("any-job"))
+				respondJSON(w, http.StatusOK, map[string]string{"half": "a response"})
+			},
+			shed:       true,
+			wantStatus: http.StatusTooManyRequests,
+		},
+		{
+			name: "REST-185 the handler's own error answer is kept",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = routed.GetJob(r.Context(), "not-a-uuid")
+				respondError(w, r, http.StatusNotFound, "half a response")
+			},
+			wantStatus: http.StatusNotFound,
+			wantBody:   true,
+		},
+		{
+			name: "REST-185 a row that is not there is not a failure",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = routed.GetJob(r.Context(), testutil.ID("no-such-job"))
+				respondJSON(w, http.StatusOK, map[string]string{"half": "a response"})
+			},
+			wantStatus: http.StatusOK,
+			wantBody:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(ServerDeps{
+				Config: &config.Config{
+					InternalSecret:         "test-secret-value",
+					JWTSigningKey:          testJWTSigningKey,
+					DBBackpressureDisabled: !tc.shed,
+				},
+				Store:  routed,
+				Queue:  newTriggerLimitPgQueQueue(t, db),
+				TxPool: pool,
+			})
+			t.Cleanup(srv.Close)
+
+			req := httptest.NewRequestWithContext(context.WithValue(ctx, ctxProjectIDKey, projectID), http.MethodGet, "/v1/any", nil)
+			rec := httptest.NewRecorder()
+			srv.rlsTxMiddleware(tc.handler).ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.wantStatus, rec.Code, rec.Body.String())
+			if tc.wantBody {
+				assert.Contains(t, rec.Body.String(), "a response")
+			} else {
+				assert.NotContains(t, rec.Body.String(), "a response")
+			}
+		})
+	}
+}
