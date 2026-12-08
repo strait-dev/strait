@@ -64,7 +64,7 @@ lock session liveness of `store.RunWithAdvisoryLock`: a leader whose session die
 `LeaderNoticesWithin` and a standby takes the lock. A pass reads at most 5 pages of 200 held runs
 from where the last pass stopped, so a backlog of any size is read through in
 `backlog / 1000` passes and then again from the start. The partial index `idx_runs_held`
-(migration `000039_held_runs_index`) keeps a page cheap. A release the sweep makes is logged at
+(migration `000040_held_runs_index`) keeps a page cheap. A release the sweep makes is logged at
 warn level and counted in `strait_scheduler_swept_total{loop="dependency_release",kind="held_run"}`:
 a steady count means the callback's pass is losing runs.
 
