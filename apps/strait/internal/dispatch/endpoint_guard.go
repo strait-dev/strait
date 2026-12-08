@@ -9,6 +9,12 @@ import (
 	"strait/internal/domain"
 )
 
+// Defaults for the endpoint circuit the worker keeps in the database, keyed by EndpointKey.
+const (
+	DefaultCircuitFailureThreshold = 5
+	DefaultCircuitOpenDuration     = time.Minute
+)
+
 // EndpointKey is the key of an endpoint's circuit and health state. It is scoped
 // by project so one tenant's failures never open another's circuit, and it
 // hashes the URL so tokens in it are not stored.

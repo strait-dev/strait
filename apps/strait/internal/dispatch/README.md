@@ -12,7 +12,7 @@ state.
 - `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
   a context the primary call has not spent.
 - `Target` has one method, `Send`. `HTTPTarget`, `WorkerTarget` and `FakeTarget` implement it.
-- `EndpointKey`, `GuardCache` and `CircuitBreaker` hold the state of the guards on an endpoint.
+- `EndpointKey` and `GuardCache` hold the state of the guards on an endpoint. The circuit itself is a database row the worker keeps, with the defaults `DefaultCircuitFailureThreshold` and `DefaultCircuitOpenDuration`.
 - `NewHTTPClient` builds the only client that may call a customer endpoint.
 
 Errors, tested with `errors.Is` and `errors.As`:
