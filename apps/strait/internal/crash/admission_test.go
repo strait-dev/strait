@@ -29,7 +29,8 @@ type budgetBooks struct {
 func readBudgetBooks(ctx context.Context, t require.TestingT, s *Stack, budgetID string) budgetBooks {
 	var b budgetBooks
 	require.NoError(t, s.DB.QueryRow(ctx, `
-		SELECT c.spent_microusd, c.reserved_microusd,
+		SELECT c.spent_microusd + COALESCE((SELECT SUM(spent_microusd) FROM cost_budget_counter_shards WHERE budget_id = c.budget_id), 0)::bigint,
+			c.reserved_microusd + COALESCE((SELECT SUM(reserved_microusd) FROM cost_budget_counter_shards WHERE budget_id = c.budget_id), 0)::bigint,
 			(SELECT COALESCE(SUM(compute_cost_microusd), 0) FROM billing_cost_events WHERE project_id = $2),
 			(SELECT COALESCE(SUM(amount_microusd), 0) FROM cost_reservations WHERE project_id = $2)
 		FROM cost_budget_counters c WHERE c.budget_id = $1`, budgetID, s.ProjectID()).

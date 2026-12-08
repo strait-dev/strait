@@ -158,7 +158,7 @@ them in.
 
 ## Data
 
-Migrations `000008_usage`, `000023_cost_budget_counters`, and `000024_usage_leases`. The queries live in
+Migrations `000008_usage`, `000023_cost_budget_counters`, `000024_usage_leases`, and `000059_cost_budget_counter_shards`. The queries live in
 `store/cost_*.go` and take a scope.
 
 | Table | Holds |
@@ -168,7 +168,8 @@ Migrations `000008_usage`, `000023_cost_budget_counters`, and `000024_usage_leas
 | `billing_cost_events` | the cost ledger: one row per charge key, which makes a repeat do nothing; budgets sum it. Its `compute_cost_microusd` column is the amount of any row; `execution_mode` `reported` marks a run's own report |
 | `cost_budgets` | one budget per owner, scope, and period |
 | `cost_reservations` | what each claimed run is expected to cost until its cost is recorded |
-| `cost_budget_counters` | per day or month budget, what its current window has spent and what is reserved against it |
+| `cost_budget_counters` | per day or month budget, what its current window had spent and had reserved against it when it was seeded |
+| `cost_budget_counter_shards` | per budget and shard (up to 16), the changes counted since: add them to the counter row for what the window has spent and what is reserved |
 | `cost_holds` | why a run is paused, and which budgets a person approved it to pass |
 | `cost_budget_breaches` | which budget was announced for which period and limit |
 
@@ -294,16 +295,29 @@ decided one at a time in the database. `specs/usagelease` models the protocol.
   fails the check rather than falling back to UTC.
 - A budget is breached once what it has used reaches the limit, so a limit of zero blocks every
   run. A per-run budget reported against mid-run is breached once the run's spend passes it.
-- A day or month budget is decided from its counter row, never by summing the ledger. A claim
-  that no budget stops is one conditional write on those rows, locked organization first, so
-  claims against one budget take turns only for that write. What claimed runs have reserved
-  counts. Spend passes a limit by less than one run's cost, except when a person approves a held
-  run or a claim holder that lost its run still records the cost of its call. The model is in
+- A day or month budget is decided from its counter, never by summing the ledger. What a budget
+  has used is the counter row plus the sum of its rows in `cost_budget_counter_shards` (migration
+  `000059_cost_budget_counter_shards`), clamped at zero. A claim that no budget stops is one
+  conditional write, made under a lock of its own per budget (`cost_admit:`, taken organization
+  first) that no cost ever takes, so claims against one budget take turns only for that write and
+  every claim sees every reservation committed before it. What claimed runs have reserved counts.
+  Spend passes a limit by less than one run's cost, except when a person approves a held run or a
+  claim holder that lost its run still records the cost of its call. The model is in
   `specs/budgets`.
 - Triggers on `billing_cost_events` and `cost_reservations` keep the counters, so a deleted run,
-  a purge, and any other writer count. The ledger is the record: a counter may be deleted at any
-  time and is seeded again from it at the next claim. Every writer holds the budget owner's seed
-  lock shared and seeding holds it exclusive, so a seed made while costs arrive misses none.
+  a purge, and any other writer count. They add to the shard row `mod(pg_backend_pid(), 16)` of
+  each budget and never read one back, so two costs wait for each other only when their
+  connections share a shard. A shard row holds a change, which may be negative: a reservation
+  deleted on another connection than the one that wrote it leaves a negative reserved on one
+  shard and a positive on the other. The counter row changes only when it is seeded. The ledger
+  is the record: a counter may be deleted at any time and is seeded again from it at the next
+  claim, and seeding drops the budget's shards. Every writer holds the budget owner's seed lock
+  shared, and seeding and deleting a budget hold it exclusive, so a seed made while costs arrive
+  misses none and no shard is written for a counter that is going.
+- A cost that used up a budget is announced from the counters that the cost was counted into, read
+  after the write in the same transaction. Two costs that pass a limit together on different
+  shards may each read a total under it, so the announcement can wait for the next cost; the
+  claims that follow are refused on the sum either way.
 - A counter covers one window. The first claim of a new day or month, or after a timezone change
   or a new budget, seeds it by summing that window of the ledger once. Reads of what a budget has
   spent (`ListProjectBudgets`, `ProjectMonth`, the cost reads) sum the ledger, not the counter.

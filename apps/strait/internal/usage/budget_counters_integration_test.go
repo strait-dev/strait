@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,10 +28,34 @@ type counterRow struct {
 func counter(t *testing.T, budgetID string) counterRow {
 	t.Helper()
 	var row counterRow
-	require.NoError(t, testDB.Pool.QueryRow(t.Context(),
-		`SELECT spent_microusd, reserved_microusd FROM cost_budget_counters WHERE budget_id = $1`, budgetID,
+	require.NoError(t, testDB.Pool.QueryRow(t.Context(), `
+		SELECT c.spent_microusd + COALESCE(s.spent, 0), c.reserved_microusd + COALESCE(s.reserved, 0)
+		FROM cost_budget_counters c
+		LEFT JOIN LATERAL (
+			SELECT SUM(spent_microusd)::bigint AS spent, SUM(reserved_microusd)::bigint AS reserved
+			FROM cost_budget_counter_shards WHERE budget_id = c.budget_id) s ON true
+		WHERE c.budget_id = $1`, budgetID,
 	).Scan(&row.spent, &row.reserved))
 	return row
+}
+
+// dropCounter removes a budget's counter, and with it the shards, the way a seeding replaces
+// them: with the owner's seed lock held exclusive, which every cost holds shared while it counts.
+func dropCounter(ctx context.Context, budgetID string) error {
+	tx, err := testDB.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(cost_budget_seed_key(COALESCE(b.org_id, cost_budget_owner(b.project_id))))
+		FROM cost_budgets b WHERE b.id = $1`, budgetID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM cost_budget_counters WHERE budget_id = $1`, budgetID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // assertCountersMatchLedger is the reconcile check: the ledger and the reservation rows are
@@ -38,7 +63,7 @@ func counter(t *testing.T, budgetID string) counterRow {
 func assertCountersMatchLedger(t *testing.T) {
 	t.Helper()
 	rows, err := testDB.Pool.Query(t.Context(), `
-		SELECT c.budget_id::text, c.spent_microusd, c.reserved_microusd,
+		SELECT c.budget_id::text, c.spent_microusd + COALESCE(sh.spent, 0), c.reserved_microusd + COALESCE(sh.reserved, 0),
 		       COALESCE((SELECT SUM(e.compute_cost_microusd) FROM billing_cost_events e
 		                 JOIN projects p ON p.id = e.project_id
 		                 WHERE (p.id = b.project_id OR p.org_id = b.org_id)
@@ -48,7 +73,10 @@ func assertCountersMatchLedger(t *testing.T) {
 		                 JOIN projects p ON p.id = r.project_id
 		                 WHERE (p.id = b.project_id OR p.org_id = b.org_id)
 		                   AND (b.scope_kind <> 'job' OR r.job_id = b.scope_id)), 0)::bigint
-		FROM cost_budget_counters c JOIN cost_budgets b ON b.id = c.budget_id`)
+		FROM cost_budget_counters c JOIN cost_budgets b ON b.id = c.budget_id
+		LEFT JOIN LATERAL (
+			SELECT SUM(spent_microusd)::bigint AS spent, SUM(reserved_microusd)::bigint AS reserved
+			FROM cost_budget_counter_shards WHERE budget_id = c.budget_id) sh ON true`)
 	require.NoError(t, err)
 	defer rows.Close()
 	checked := 0
@@ -68,13 +96,20 @@ func assertCountersMatchLedger(t *testing.T) {
 // settleRunPrice records the run's own price, as the worker does when a call ends.
 func settleRunPrice(ctx context.Context, t *testing.T, claim usage.RunClaim, amount int64) {
 	t.Helper()
+	require.NoError(t, settleRunPriceErr(ctx, claim, amount))
+}
+
+// settleRunPriceErr is settleRunPrice for a goroutine, which cannot stop its test.
+func settleRunPriceErr(ctx context.Context, claim usage.RunClaim, amount int64) error {
 	scope, err := store.NewProjectScope(claim.ProjectID)
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	_, err = store.New(testDB.Pool).SettleCost(ctx, scope, domain.CostCharge{
 		Key: "strait:cost_recorded:" + claim.RunID, RunID: claim.RunID, ExecutionMode: "http",
 		AmountMicroUSD: amount, At: time.Now(),
 	})
-	require.NoError(t, err)
+	return err
 }
 
 // requeue takes the claim away from its holder, as the reaper does.
@@ -156,6 +191,133 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		assert.Equal(t, counterRow{reserved: 3 * price}, counter(t, org.ID))
 		assert.LessOrEqual(t, counter(t, own.ID).reserved, int64(3*price))
 		assertCountersMatchLedger(t)
+	})
+
+	t.Run("USE-056 USE-129 admissions racing settles never let spent and reserved pass a block limit", func(t *testing.T) {
+		const room = 6
+		f := newBudgetFixture(t)
+		budget := f.projectBudget(t, domain.CostPeriodDay, room*price, domain.CostBudgetBlock)
+		budgets := newPGBudgets()
+		claims := make([]usage.RunClaim, 31)
+		for i := range claims {
+			claims[i] = f.claim(t)
+		}
+
+		// A reader of the counter that runs the whole time: what the shards and the counter row
+		// hold together is what admission checks, so it must never be seen past the limit.
+		stop := make(chan struct{})
+		var over atomic.Int64
+		var observer conc.WaitGroup
+		observer.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				var spent, reserved int64
+				err := testDB.Pool.QueryRow(ctx, `
+					SELECT c.spent_microusd + COALESCE(s.spent, 0), c.reserved_microusd + COALESCE(s.reserved, 0)
+					FROM cost_budget_counters c
+					LEFT JOIN LATERAL (
+						SELECT SUM(spent_microusd)::bigint AS spent, SUM(reserved_microusd)::bigint AS reserved
+						FROM cost_budget_counter_shards WHERE budget_id = c.budget_id) s ON true
+					WHERE c.budget_id = $1`, budget.ID).Scan(&spent, &reserved)
+				switch {
+				case errors.Is(err, pgx.ErrNoRows):
+					// The first claim has not seeded the counter yet.
+				case err != nil || spent+reserved > room*price:
+					over.Add(1)
+				}
+			}
+		})
+
+		// Every claim asks for room while the claims that got it settle: the settle turns a
+		// reservation into spend, so it frees nothing and never makes room for another claim.
+		var admitted, refused atomic.Int64
+		var wg conc.WaitGroup
+		for _, claim := range claims {
+			wg.Go(func() {
+				switch err := budgets.Admit(ctx, claim); {
+				case err == nil:
+					admitted.Add(1)
+					assert.NoError(t, settleRunPriceErr(ctx, claim, price))
+				case errors.Is(err, usage.ErrBudgetExhausted):
+					refused.Add(1)
+				default:
+					assert.NoError(t, err)
+				}
+			})
+		}
+		wg.Wait()
+		close(stop)
+		observer.Wait()
+
+		assert.EqualValues(t, 0, over.Load(), "the counter was seen past the limit, or could not be read")
+		assert.EqualValues(t, room, admitted.Load())
+		assert.EqualValues(t, len(claims)-room, refused.Load())
+		assert.Equal(t, counterRow{spent: room * price}, counter(t, budget.ID))
+		assertCountersMatchLedger(t)
+	})
+
+	t.Run("USE-063 concurrent settles of one budget leave its shards summing to the ledger", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		budget := f.projectBudget(t, domain.CostPeriodMonth, 1000*price, domain.CostBudgetBlock)
+		budgets := newPGBudgets()
+		claims := make([]usage.RunClaim, 40)
+		for i := range claims {
+			claims[i] = f.claim(t)
+			require.NoError(t, budgets.Admit(ctx, claims[i]))
+		}
+		costs := usage.NewCostPGStore(testDB.Pool)
+
+		var wg conc.WaitGroup
+		for _, claim := range claims {
+			wg.Go(func() {
+				recorded, err := costs.RecordCostEvent(ctx, &usage.CostRecord{
+					ProjectID: claim.ProjectID, RunID: claim.RunID, ComputeCostMicro: price, CreatedAt: time.Now(),
+				}, "strait:cost_recorded:"+claim.RunID, "http")
+				assert.NoError(t, err)
+				assert.True(t, recorded)
+			})
+		}
+		wg.Wait()
+
+		assert.Equal(t, counterRow{spent: int64(len(claims)) * price}, counter(t, budget.ID))
+		assertCountersMatchLedger(t)
+	})
+
+	t.Run("USE-063 a budget deleted while its costs are counted fails none of them", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		budget := f.projectBudget(t, domain.CostPeriodMonth, 1000*price, domain.CostBudgetBlock)
+		budgets := newPGBudgets()
+		claims := make([]usage.RunClaim, 24)
+		for i := range claims {
+			claims[i] = f.claim(t)
+			require.NoError(t, budgets.Admit(ctx, claims[i]))
+		}
+		costs := usage.NewCostPGStore(testDB.Pool)
+
+		var wg conc.WaitGroup
+		for i, claim := range claims {
+			wg.Go(func() {
+				if i == len(claims)/2 {
+					assert.NoError(t, store.New(testDB.Pool).DeleteCostBudget(ctx, f.scope, budget.ID))
+				}
+				_, err := costs.RecordCostEvent(ctx, &usage.CostRecord{
+					ProjectID: claim.ProjectID, RunID: claim.RunID, ComputeCostMicro: price, CreatedAt: time.Now(),
+				}, "strait:cost_recorded:"+claim.RunID, "http")
+				assert.NoError(t, err)
+			})
+		}
+		wg.Wait()
+
+		var counters, shards int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT (SELECT COUNT(*) FROM cost_budget_counters WHERE budget_id = $1),
+			       (SELECT COUNT(*) FROM cost_budget_counter_shards WHERE budget_id = $1)`, budget.ID).Scan(&counters, &shards))
+		assert.Zero(t, counters)
+		assert.Zero(t, shards, "no shard outlives its budget")
 	})
 
 	t.Run("USE-063 a counter of an earlier window is seeded again from the ledger", func(t *testing.T) {
@@ -243,8 +405,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 				if i%12 == 0 {
 					// A dropped counter is seeded again while costs are still being written. Two
 					// drops stay within the seeds one claim allows itself.
-					_, err := testDB.Pool.Exec(ctx, `DELETE FROM cost_budget_counters WHERE budget_id = $1`, org.ID)
-					assert.NoError(t, err)
+					assert.NoError(t, dropCounter(ctx, org.ID))
 				}
 				if i%7 == 0 {
 					_, err := budgets.ReleaseHeld(ctx)

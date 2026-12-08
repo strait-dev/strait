@@ -49,7 +49,8 @@ no refusal.
 **A run is dispatched.** The executor's `RunAdmission` seam calls `usage.Budgets.Admit` with
 the claimed run before the call. A run with no budget passes without a write. Otherwise one
 statement checks what each budget has used (recorded cost plus what other claimed runs have
-reserved) on the budget's counter row in `cost_budget_counters`, and reserves the run's expected
+reserved) on the budget's counter (the row in `cost_budget_counters` plus the sum of its rows in
+`cost_budget_counter_shards`), under a per-budget lock that only claims take, and reserves the run's expected
 cost if no budget is breached. Only a breached budget opens a transaction, which expires the
 reservations that no longer count, checks again, and decides:
 
@@ -65,8 +66,9 @@ debt row in `run_cost_owed`. The executor's `RunCostRecorder` seam then writes t
 (`usage.RunCostRecorder`), and a sweep on every node that executes runs writes it for a debt that
 a killed process left, so a kill between the result and the cost loses nothing. One transaction adds the ledger row in `billing_cost_events`, adds
 to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and announces each
-budget that the cost used up. Triggers add each ledger row and reservation to the counters in the
-same transaction; a counter is filled from the ledger, by the time of each row, when its day or
+budget that the cost used up. Triggers add each ledger row and reservation to the budget's
+shard row for the writing connection in the same transaction, so costs of one project do not wait
+for one counter row; a counter is filled from the ledger, by the time of each row, when its day or
 month begins. The ledger stays the record. The organization
 cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
 `/v1/analytics/costs` and its trends sum `cost_stats_hourly`. Reported cost is a separate field
