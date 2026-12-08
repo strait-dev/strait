@@ -16,6 +16,7 @@ import (
 	"strait/internal/testutil"
 	"strait/internal/workflow"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +52,25 @@ func newStepBench(b *testing.B) *stepBench {
 	q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "step-bench"})
 	logger := slog.New(slog.DiscardHandler)
 	h.engine, h.callback = newWorkflowStack(queries, q, logger)
+	h.warmDependentsCache(b)
 	return h
+}
+
+// warmDependentsCache runs the job dependency listener the server runs, and ends
+// one step so that the job is known to have no dependents. Without it every end
+// of a run reads the dependents of its job, which a server does not.
+func (h *stepBench) warmDependentsCache(b *testing.B) {
+	b.Helper()
+	h.callback.WithJobDependentsCache()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg conc.WaitGroup
+	wg.Go(func() { h.callback.ListenForJobDependencies(ctx, h.db.Pool.Config().ConnString()) })
+	b.Cleanup(func() { cancel(); wg.Wait() })
+	time.Sleep(500 * time.Millisecond)
+
+	workflowID := h.define(b, []string{"warm"}, nil)
+	runID := h.trigger(b, workflowID)
+	h.finish(b, h.endJobRun(b, runID, "warm"))
 }
 
 // define creates a pipeline of job steps. deps maps each step ref to the refs it
@@ -130,6 +149,23 @@ func chainRefs(n int) ([]string, map[string][]string) {
 	return refs, deps
 }
 
+// tally adds up what the counter saw over many handoffs.
+type tally struct{ trips, statements, commits int64 }
+
+func (h *stepBench) take(t *tally) {
+	t.trips += h.counter.Count()
+	t.statements += h.counter.Statements()
+	t.commits += h.counter.Commits()
+}
+
+func (t tally) report(b *testing.B, handoffs int, unit string) {
+	b.Helper()
+	n := float64(handoffs)
+	b.ReportMetric(float64(t.trips)/n, "rt/"+unit)
+	b.ReportMetric(float64(t.statements)/n, "stmt/"+unit)
+	b.ReportMetric(float64(t.commits)/n, "commit/"+unit)
+}
+
 // BenchmarkStepChain finishes every step of a 200-step chain.
 func BenchmarkStepChain(b *testing.B) {
 	const steps = 200
@@ -138,17 +174,18 @@ func BenchmarkStepChain(b *testing.B) {
 	workflowID := h.define(b, refs, deps)
 
 	var spent time.Duration
-	var trips int64
+	var total tally
 	for b.Loop() {
 		runID := h.trigger(b, workflowID)
-		h.counter.Reset()
 		for _, ref := range refs {
-			spent += h.finish(b, h.endJobRun(b, runID, ref))
+			run := h.endJobRun(b, runID, ref)
+			h.counter.Reset()
+			spent += h.finish(b, run)
+			h.take(&total)
 		}
-		trips += h.counter.Count()
 		h.requireCompleted(b, runID)
 	}
-	b.ReportMetric(float64(trips)/float64(b.N*steps), "rt/step")
+	total.report(b, b.N*steps, "step")
 	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N*steps), "ms/step")
 }
 
@@ -170,13 +207,13 @@ func BenchmarkStepFanOut(b *testing.B) {
 	workflowID := h.define(b, refs, deps)
 
 	var rootTime, childTime time.Duration
-	var rootTrips, childTrips int64
+	var rootTotal, childTotal tally
 	for b.Loop() {
 		runID := h.trigger(b, workflowID)
 		root := h.endJobRun(b, runID, "root")
 		h.counter.Reset()
 		rootTime += h.finish(b, root)
-		rootTrips += h.counter.Count()
+		h.take(&rootTotal)
 
 		// The default resource class lets 50 steps of a run be running, so each
 		// child's end also starts the next one.
@@ -184,15 +221,40 @@ func BenchmarkStepFanOut(b *testing.B) {
 			run := h.endJobRun(b, runID, ref)
 			h.counter.Reset()
 			childTime += h.finish(b, run)
-			childTrips += h.counter.Count()
+			h.take(&childTotal)
 		}
 		h.finish(b, h.endJobRun(b, runID, "join"))
 		h.requireCompleted(b, runID)
 	}
-	b.ReportMetric(float64(rootTrips)/float64(b.N), "rt/fanout")
+	rootTotal.report(b, b.N, "fanout")
 	b.ReportMetric(float64(rootTime.Microseconds())/1000/float64(b.N), "ms/fanout")
-	b.ReportMetric(float64(childTrips)/float64(b.N*width), "rt/child")
+	childTotal.report(b, b.N*width, "child")
 	b.ReportMetric(float64(childTime.Microseconds())/1000/float64(b.N*width), "ms/child")
+}
+
+// BenchmarkStepDiamond finishes the four steps of a diamond: a root, two
+// branches and a join that needs both.
+func BenchmarkStepDiamond(b *testing.B) {
+	h := newStepBench(b)
+	refs := []string{"root", "left", "right", "join"}
+	workflowID := h.define(b, refs, map[string][]string{
+		"left": {"root"}, "right": {"root"}, "join": {"left", "right"},
+	})
+
+	var spent time.Duration
+	var total tally
+	for b.Loop() {
+		runID := h.trigger(b, workflowID)
+		for _, ref := range refs {
+			run := h.endJobRun(b, runID, ref)
+			h.counter.Reset()
+			spent += h.finish(b, run)
+			h.take(&total)
+		}
+		h.requireCompleted(b, runID)
+	}
+	total.report(b, b.N*len(refs), "step")
+	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N*len(refs)), "ms/step")
 }
 
 // BenchmarkStepLatency is the time from a step's end to its child's job run

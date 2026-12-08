@@ -284,10 +284,29 @@ type runBatchQueue interface {
 	EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error
 }
 
+// stepStartQueue creates a job run on the transition's transaction together with
+// the write that marks its step running.
+type stepStartQueue interface {
+	EnqueueStarting(ctx context.Context, run *domain.JobRun, start *store.StepStartWrite) error
+}
+
 // startJobSteps creates the job runs and marks their steps running. Inside a
 // transition both happen or neither does.
 func (e *WorkflowEngine) startJobSteps(ctx context.Context, starts []jobStepStart) error {
 	if len(starts) == 0 {
+		return nil
+	}
+	now := time.Now()
+	if one, ok := e.queue.(stepStartQueue); ok && len(starts) == 1 {
+		// One step starts in the statement that creates its run.
+		write := &store.StepStartWrite{StepRunID: starts[0].stepRun.ID, StartedAt: now}
+		if err := one.EnqueueStarting(ctx, starts[0].run, write); err != nil {
+			return fmt.Errorf("enqueue step job run: %w", err)
+		}
+		if !write.Started() {
+			return fmt.Errorf("set step runs running: start step runs: %w", store.ErrStepRunStarted)
+		}
+		e.markStarted(ctx, starts, now)
 		return nil
 	}
 	if batch, ok := e.queue.(runBatchQueue); ok {
@@ -306,7 +325,6 @@ func (e *WorkflowEngine) startJobSteps(ctx context.Context, starts []jobStepStar
 		}
 	}
 
-	now := time.Now()
 	stepRunIDs := make([]string, len(starts))
 	jobRunIDs := make([]string, len(starts))
 	for i := range starts {
@@ -315,6 +333,12 @@ func (e *WorkflowEngine) startJobSteps(ctx context.Context, starts []jobStepStar
 	if err := e.store.StartStepRuns(ctx, stepRunIDs, jobRunIDs, now); err != nil {
 		return fmt.Errorf("set step runs running: %w", err)
 	}
+	e.markStarted(ctx, starts, now)
+	return nil
+}
+
+// markStarted mirrors in memory what the database holds once the steps are running.
+func (e *WorkflowEngine) markStarted(ctx context.Context, starts []jobStepStart, now time.Time) {
 	for i := range starts {
 		start := &starts[i]
 		e.afterTransition(ctx, start.stepRun.Status, domain.StepRunning)
@@ -330,7 +354,6 @@ func (e *WorkflowEngine) startJobSteps(ctx context.Context, starts []jobStepStar
 			"job_run_id":      start.run.ID,
 		})
 	}
-	return nil
 }
 
 // attempt runs a write whose failure must not fail the transition around it.

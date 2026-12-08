@@ -69,6 +69,12 @@ func (b boundQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	return b.queue.EnqueueInTx(queue.DeferRouteSetup(ctx), b.tx, run)
 }
 
+// EnqueueStarting creates the job run of a step and marks the step running in
+// the same statement.
+func (b boundQueue) EnqueueStarting(ctx context.Context, run *domain.JobRun, start *storepkg.StepStartWrite) error {
+	return b.queue.EnqueueInTx(queue.WithRunWrites(queue.DeferRouteSetup(ctx), start), b.tx, run)
+}
+
 func (b boundQueue) EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error {
 	return b.queue.EnqueueThrottledBatchInTx(queue.DeferRouteSetup(ctx), b.tx, runs)
 }

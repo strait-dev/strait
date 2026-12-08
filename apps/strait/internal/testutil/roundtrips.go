@@ -29,6 +29,7 @@ type RoundTrips struct {
 	// and setConfigs those that call set_config.
 	statements int64
 	setConfigs int64
+	commits    int64
 	// locked holds the connections whose transaction ran LockStatement.
 	locked    map[*pgx.Conn]time.Time
 	lockTrips int64
@@ -56,7 +57,7 @@ func (r *RoundTrips) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.trips, r.lockTrips, r.lockTime, r.locked = 0, 0, 0, nil
-	r.statements, r.setConfigs = 0, 0
+	r.statements, r.setConfigs, r.commits = 0, 0, 0
 }
 
 // Statements returns the statements counted since the last Reset: one per
@@ -68,6 +69,14 @@ func (r *RoundTrips) Statements() int64 {
 	return r.statements
 }
 
+// Commits returns how many of the counted statements are a COMMIT, which is how
+// many transactions committed.
+func (r *RoundTrips) Commits() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.commits
+}
+
 // SetConfigs returns how many of the counted statements call set_config.
 func (r *RoundTrips) SetConfigs() int64 {
 	r.mu.Lock()
@@ -77,6 +86,9 @@ func (r *RoundTrips) SetConfigs() int64 {
 
 func (r *RoundTrips) countStatement(sql string) {
 	r.statements++
+	if strings.EqualFold(strings.TrimSpace(sql), "commit") {
+		r.commits++
+	}
 	if strings.Contains(sql, "set_config(") {
 		r.setConfigs++
 	}
@@ -108,6 +120,7 @@ func (r *RoundTrips) Report(b *testing.B, ops int) {
 	b.ReportMetric(float64(r.Count())/float64(ops), "rt/op")
 	b.ReportMetric(float64(r.Statements())/float64(ops), "stmt/op")
 	b.ReportMetric(float64(r.SetConfigs())/float64(ops), "set_config/op")
+	b.ReportMetric(float64(r.Commits())/float64(ops), "commit/op")
 	if r.LockStatement == "" {
 		return
 	}
