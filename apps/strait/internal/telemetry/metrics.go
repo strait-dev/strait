@@ -85,6 +85,12 @@ type Metrics struct {
 	DBPoolAcquiredConns metric.Int64ObservableGauge
 	DBPoolMaxConns      metric.Int64ObservableGauge
 	DBBackpressureShed  metric.Int64Counter
+	// DBAdmissionWait is the time a request spent in line for a database slot,
+	// labeled by class (read|write) and outcome (admitted|shed).
+	DBAdmissionWait metric.Float64Histogram
+	// DBAdmissionQueueDepth is the number of requests in line ahead of a request
+	// that had to wait, labeled by class.
+	DBAdmissionQueueDepth metric.Int64Histogram
 
 	// HTTP request metrics (otelchi only generates traces, not metrics).
 	HTTPRequestDuration  metric.Float64Histogram
@@ -684,6 +690,24 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create DB backpressure shed counter: %w", err)
 	}
+	dbAdmissionWait, err := meter.Float64Histogram(
+		"strait_db_admission_wait_seconds",
+		metric.WithDescription("Time a request waited for a database admission slot, labeled by class and outcome"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1, 2),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create DB admission wait histogram: %w", err)
+	}
+	dbAdmissionQueueDepth, err := meter.Int64Histogram(
+		"strait_db_admission_queue_items",
+		metric.WithDescription("Requests in line ahead of one that had to wait for a database admission slot, labeled by class"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create DB admission queue depth histogram: %w", err)
+	}
 
 	httpRequestDuration, _ := meter.Float64Histogram(
 		"strait_http_request_duration_seconds",
@@ -941,6 +965,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		DBPoolAcquiredConns:          dbPoolAcquired,
 		DBPoolMaxConns:               dbPoolMax,
 		DBBackpressureShed:           dbBackpressureShed,
+		DBAdmissionWait:              dbAdmissionWait,
+		DBAdmissionQueueDepth:        dbAdmissionQueueDepth,
 		HTTPRequestDuration:          httpRequestDuration,
 		HTTPInflightRequests:         httpInflightRequests,
 		PprofRequests:                pprofRequests,

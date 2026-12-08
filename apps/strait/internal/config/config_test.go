@@ -58,6 +58,8 @@ func TestLoad_Defaults(t *testing.T) {
 		{"DBBackpressureSampleInterval", cfg.DBBackpressureSampleInterval, 100 * time.Millisecond},
 		{"DBBackpressureAcquireWaitThreshold", cfg.DBBackpressureAcquireWaitThreshold, 50 * time.Millisecond},
 		{"DBBackpressureOccupancyThreshold", cfg.DBBackpressureOccupancyThreshold, 0.90},
+		{"DBBackpressureReadOccupancyThreshold", cfg.DBBackpressureReadOccupancyThreshold, 0.85},
+		{"DBBackpressureMaxWait", cfg.DBBackpressureMaxWait, 75 * time.Millisecond},
 		{"RateLimitRequests", cfg.RateLimitRequests, 100},
 		{"DefaultAPIKeyRateLimit", cfg.DefaultAPIKeyRateLimit, 0},
 		{"RateLimitWindow", cfg.RateLimitWindow, time.Minute},
@@ -278,6 +280,8 @@ func TestLoad_OverrideDefaults(t *testing.T) {
 	t.Setenv("DB_BACKPRESSURE_SAMPLE_INTERVAL", "250ms")
 	t.Setenv("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD", "200ms")
 	t.Setenv("DB_BACKPRESSURE_OCCUPANCY_THRESHOLD", "0.98")
+	t.Setenv("DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD", "0.7")
+	t.Setenv("DB_BACKPRESSURE_MAX_WAIT", "120ms")
 	t.Setenv("ENDPOINT_GUARD_CACHE_TTL", "3s")
 	t.Setenv("ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL", "5s")
 	t.Setenv("ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL", "7s")
@@ -302,6 +306,8 @@ func TestLoad_OverrideDefaults(t *testing.T) {
 	require.Equal(t, 250*time.Millisecond, cfg.DBBackpressureSampleInterval)
 	require.Equal(t, 200*time.Millisecond, cfg.DBBackpressureAcquireWaitThreshold)
 	require.InDelta(t, 0.98, cfg.DBBackpressureOccupancyThreshold, 0.0001)
+	require.InDelta(t, 0.7, cfg.DBBackpressureReadOccupancyThreshold, 0.0001)
+	require.Equal(t, 120*time.Millisecond, cfg.DBBackpressureMaxWait)
 	require.Equal(t, 3*time.Second, cfg.EndpointGuardCacheTTL)
 	require.Equal(t, 5*time.Second, cfg.EndpointHealthSuccessSampleInterval)
 	require.Equal(t, 7*time.Second, cfg.EndpointCircuitSuccessSampleInterval)
@@ -374,6 +380,34 @@ func TestLoad_BackpressureValidation(t *testing.T) {
 				"DB_BACKPRESSURE_OCCUPANCY_THRESHOLD": "1.1",
 			},
 			errorSub: "DB_BACKPRESSURE_OCCUPANCY_THRESHOLD must be > 0 and <= 1",
+		},
+		{
+			name: "rejects zero db read occupancy threshold",
+			env: map[string]string{
+				"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD": "0",
+			},
+			errorSub: "DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD must be > 0 and <= 1",
+		},
+		{
+			name: "rejects high db read occupancy threshold",
+			env: map[string]string{
+				"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD": "1.5",
+			},
+			errorSub: "DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD must be > 0 and <= 1",
+		},
+		{
+			name: "rejects negative db backpressure max wait",
+			env: map[string]string{
+				"DB_BACKPRESSURE_MAX_WAIT": "-1ms",
+			},
+			errorSub: "DB_BACKPRESSURE_MAX_WAIT must be between 0 and 2s",
+		},
+		{
+			name: "rejects db backpressure max wait over two seconds",
+			env: map[string]string{
+				"DB_BACKPRESSURE_MAX_WAIT": "3s",
+			},
+			errorSub: "DB_BACKPRESSURE_MAX_WAIT must be between 0 and 2s",
 		},
 	}
 

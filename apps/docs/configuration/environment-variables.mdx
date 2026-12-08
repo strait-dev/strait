@@ -175,7 +175,9 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `DB_BACKPRESSURE_DISABLED` | `false` | Disable API database admission backpressure. Use only for controlled capacity tests or when an upstream limiter protects Postgres. |
 | `DB_BACKPRESSURE_SAMPLE_INTERVAL` | `100ms` | Interval for sampling Postgres pool acquire-wait pressure. |
 | `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average connection acquire wait that starts database admission shedding. |
-| `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Pool occupancy ratio that starts database admission shedding. |
+| `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Share of the database pool that write requests (POST, PUT, PATCH, DELETE) may occupy. A write over the share waits in line for `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. |
+| `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` | `0.85` | Share of the database pool that read requests (GET, HEAD, OPTIONS) may occupy. Lower than the write share so reads are shed first. |
+| `DB_BACKPRESSURE_MAX_WAIT` | `75ms` | Longest a request waits in line for a database slot before it is shed. `0` sheds a request that finds the pool full at once. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
 
 ## Security
 
