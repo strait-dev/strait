@@ -16,7 +16,9 @@ everystate -config specs/child-counter/ChildCounter.cfg specs/child-counter/Chil
 2. A parent that waited for children is never left waiting for nothing, crash or not.
 3. A child queues its parent only when no other child is awaited and no event wait is open.
 4. The end of a child, a spawn and a move of the parent cannot deadlock on the counter, the
-   parent row and the wait.
+   parent row and the wait. The statement that ends a child locks the counter before the child it
+   moves and the parent row, as the spawn does, and does so before it writes
+   (`runChildEndCounters`, `runChildEndLocks`).
 
 ## What each action stands for
 
@@ -53,7 +55,9 @@ however many siblings it has.
 
 Three children and a parent that changes claim at most five times. One parent: a child that has
 children of its own is a parent of its own counter, and nothing is modelled across two levels. A
-bulk statement that moves a parent and its child together is not modelled. The expiry or
+bulk statement that moves a parent and its child together is the subject of `specs/lockorder`
+(`EndLocksParentFirst`): the end of a child takes the counter first, and a bulk statement the
+parent and the runs it moves together, by run id, so that none waits for a bulk move of both. The expiry or
 cancellation of one child's wait moves the parent in the code, which `OtherResume` stands for. Row
 level security is left out: an end made in a request scoped to the child's project, such as a
 cancel through the public API, cannot move a parent in another project, which then waits until its

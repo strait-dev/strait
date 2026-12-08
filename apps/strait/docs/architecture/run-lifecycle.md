@@ -111,7 +111,9 @@ statement, so every path that ends a run resumes the parent and a crash leaves n
 A child nobody awaits changes nothing, and a parent that also waits for an event stays waiting.
 Only direct children count. The end of an awaited child locks the counter, then the parent row,
 then the wait; a spawn takes the first two in the same order, and a move of the parent the last
-two. A spawn or continuation reads the number started from the row it locks and holds it to
+two. The statement that ends the child takes the counter before the child it moves, and a bulk
+statement also the parent row with the runs it moves in id order, so a bulk move of a parent and
+its child cannot wait for it (`runChildEndCounters`, `runChildEndLocks`, `specs/lockorder`). A spawn or continuation reads the number started from the row it locks and holds it to
 `max_child_runs`.
 
 Closing the waits of a run reads only the open waits of the run that moved, through the partial

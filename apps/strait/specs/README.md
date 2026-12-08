@@ -14,7 +14,7 @@ which function or statement each action stands for.
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
 | [parkorder](parkorder/README.md) | park locks taken by transactions that free slots of several jobs, one statement at a time |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
-| [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch and single moves |
+| [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch, single moves, the end of an awaited child and the spawn counter |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
@@ -174,6 +174,13 @@ Findings 4 to 6 are in the workflow engine and are reported, not fixed here.
    row, so an outage that answers only 500 passes every run it was asked for. The code writes the
    `log_drain.runs_dropped` entry first and the docs say so; the model now shows the loss and the
    entry.
+8. `LockOrderBrokenChildEnd.cfg`: the statement that ends a child its parent awaits locked the child
+   as a row it moves, then the counter and the parent inside `end_awaited_child`, outside the id
+   order of the bulk moves. A bulk cancel of the parent and the child, with the parent first,
+   deadlocked with it (RUNS-269, `TestEndOfAwaitedChildAndBulkMoveOfBothInOppositeOrders`, which
+   failed on the code as it stood). Fixed in round 2: a statement that ends a child locks the counters of the
+   awaited parents first (`runChildEndCounters`), and a set move also the moved rows and those
+   parents together by id (`runChildEndLocks`), before the statement writes.
 
 Read against the code and found in step: sharedconsumer, parkorder, wait-lock-order, webhookbreaker,
 connlease, job-stats, leader-failover, request-keys, the flush of usagelease and the upsert of
