@@ -6750,6 +6750,18 @@ export type components = {
        */
       status: string;
     };
+    HealthSummary: {
+      /** Format: int64 */
+      active_jobs: number;
+      /** Format: double */
+      avg_duration_secs: number;
+      /** Format: int64 */
+      queue_depth: number;
+      /** Format: double */
+      success_rate: number;
+      /** Format: int64 */
+      total_jobs: number;
+    };
     InboundEventOutcome: {
       reason?: string;
       /** @enum {string} */
@@ -6845,7 +6857,8 @@ export type components = {
       /** Format: int64 */
       version: number;
       version_id?: string;
-      version_policy?: string;
+      /** @enum {string} */
+      version_policy?: "pin" | "latest" | "minor";
       webhook_url?: string;
     };
     JobDependency: {
@@ -6936,6 +6949,18 @@ export type components = {
       updated_at: string;
       value: unknown;
     };
+    JobPerformance: {
+      /** Format: double */
+      avg_duration_secs: number;
+      /** Format: int64 */
+      failed_runs: number;
+      job_id: string;
+      job_slug: string;
+      /** Format: double */
+      p95_duration_secs: number;
+      /** Format: int64 */
+      total_runs: number;
+    };
     JobRun: {
       /**
        * Format: uri
@@ -6959,7 +6984,14 @@ export type components = {
       execution_trace?: components["schemas"]["ExecutionTrace"];
       /** Format: date-time */
       expires_at?: string;
-      failure_reason?: string;
+      /** @enum {string} */
+      failure_reason?:
+        | "job_error"
+        | "system_error"
+        | "crash"
+        | "non_retryable"
+        | "unreachable"
+        | "code_changed";
       /** Format: date-time */
       finished_at?: string;
       /** Format: date-time */
@@ -7001,7 +7033,19 @@ export type components = {
       scheduled_at?: string;
       /** Format: date-time */
       started_at?: string;
-      status: string;
+      /** @enum {string} */
+      status:
+        | "scheduled"
+        | "queued"
+        | "running"
+        | "waiting"
+        | "paused"
+        | "completed"
+        | "failed"
+        | "timed_out"
+        | "expired"
+        | "canceled"
+        | "dead_letter";
       tags?: {
         [key: string]: string;
       };
@@ -7257,6 +7301,17 @@ export type components = {
        */
       readonly $schema?: string;
       reason?: string;
+    };
+    PerformanceAnalytics: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/PerformanceAnalytics.json
+       */
+      readonly $schema?: string;
+      health_summary: components["schemas"]["HealthSummary"];
+      slowest_jobs: components["schemas"]["JobPerformance"][] | null;
+      throughput: components["schemas"]["ThroughputStats"];
     };
     Project: {
       /**
@@ -7614,7 +7669,14 @@ export type components = {
         execution_mode?: string;
         /** Format: date-time */
         expires_at?: string;
-        failure_reason?: string;
+        /** @enum {string} */
+        failure_reason?:
+          | "job_error"
+          | "system_error"
+          | "crash"
+          | "non_retryable"
+          | "unreachable"
+          | "code_changed";
         /** Format: date-time */
         finished_at?: string;
         /** Format: date-time */
@@ -7654,7 +7716,19 @@ export type components = {
         scheduled_at?: string;
         /** Format: date-time */
         started_at?: string;
-        status: string;
+        /** @enum {string} */
+        status:
+          | "scheduled"
+          | "queued"
+          | "running"
+          | "waiting"
+          | "paused"
+          | "completed"
+          | "failed"
+          | "timed_out"
+          | "expired"
+          | "canceled"
+          | "dead_letter";
         tags?: {
           [key: string]: string;
         };
@@ -8073,6 +8147,18 @@ export type components = {
       readonly $schema?: string;
       secret?: string;
       url: string;
+    };
+    ThroughputStats: {
+      /** Format: int64 */
+      canceled: number;
+      /** Format: int64 */
+      completed: number;
+      /** Format: int64 */
+      failed: number;
+      /** Format: int64 */
+      period_hours: number;
+      /** Format: int64 */
+      timed_out: number;
     };
     TimelineResponse: {
       /**
@@ -8514,7 +8600,8 @@ export type components = {
       /** Format: int64 */
       version: number;
       version_id?: string;
-      version_policy?: string;
+      /** @enum {string} */
+      version_policy?: "pin" | "latest" | "minor";
     };
     UpsertWorkflowPolicyRequest: {
       /**
@@ -8756,7 +8843,8 @@ export type components = {
       /** Format: int64 */
       version: number;
       version_id?: string;
-      version_policy?: string;
+      /** @enum {string} */
+      version_policy?: "pin" | "latest" | "minor";
     };
     WorkflowRun: {
       /**
@@ -8785,7 +8873,18 @@ export type components = {
       retry_of_run_id?: string;
       /** Format: date-time */
       started_at?: string;
-      status: string;
+      /** @enum {string} */
+      status:
+        | "pending"
+        | "running"
+        | "paused"
+        | "completed"
+        | "failed"
+        | "timed_out"
+        | "canceled"
+        | "compensating"
+        | "compensated"
+        | "compensation_failed";
       tags?: {
         [key: string]: string;
       };
@@ -8842,7 +8941,13 @@ export type components = {
       sleep_duration_secs?: number;
       stage_notifications?: unknown;
       step_ref: string;
-      step_type?: string;
+      /** @enum {string} */
+      step_type?:
+        | "job"
+        | "approval"
+        | "sub_workflow"
+        | "wait_for_event"
+        | "sleep";
       sub_workflow_id?: string;
       /** Format: int64 */
       timeout_secs_override?: number;
@@ -12473,7 +12578,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": unknown;
+          "application/json": components["schemas"]["PerformanceAnalytics"];
         };
       };
       /** @description Bad Request */

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"strait/internal/domain"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -415,4 +417,88 @@ func TestOpenAPISchema_NamesTheQueueStats(t *testing.T) {
 		}
 		assert.ElementsMatch(t, []string{"queued", "running", "scheduled"}, properties)
 	})
+}
+
+// TestOpenAPISchema_NamesTheValuesTheDashboardReads holds the enums in the document
+// to the Go constants, so the types the dashboard generates from the document list
+// every state and every reason, and a new constant fails here until the tag follows.
+func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"responses"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
+
+	enumOf := func(schema, property string) []string {
+		return spec.Components.Schemas[schema].Properties[property].Enum
+	}
+
+	t.Run("REST-148 a run's state is an enum of the eleven states", func(t *testing.T) {
+		assert.ElementsMatch(t, enumNames(domain.RunStates()...), enumOf("JobRun", "status"))
+	})
+
+	t.Run("REST-148 a run's failure reason is an enum of the reasons", func(t *testing.T) {
+		assert.ElementsMatch(t, enumNames(domain.FailureReasons()...), enumOf("JobRun", "failure_reason"))
+	})
+
+	t.Run("REST-148 a workflow run's status is an enum", func(t *testing.T) {
+		assert.ElementsMatch(t, enumNames(
+			domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
+			domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled, domain.WfStatusCompensating,
+			domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
+		), enumOf("WorkflowRun", "status"))
+	})
+
+	t.Run("REST-148 a workflow step's type is an enum", func(t *testing.T) {
+		assert.ElementsMatch(t, enumNames(
+			domain.WorkflowStepTypeJob, domain.WorkflowStepTypeApproval, domain.WorkflowStepTypeSubWorkflow,
+			domain.WorkflowStepTypeWaitForEvent, domain.WorkflowStepTypeSleep,
+		), enumOf("WorkflowStep", "step_type"))
+	})
+
+	t.Run("REST-148 a version policy is an enum", func(t *testing.T) {
+		want := enumNames(domain.VersionPolicyPin, domain.VersionPolicyLatest, domain.VersionPolicyMinor)
+		assert.ElementsMatch(t, want, enumOf("Job", "version_policy"))
+		assert.ElementsMatch(t, want, enumOf("WorkflowResponse", "version_policy"))
+	})
+
+	t.Run("REST-148 the performance analytics response is a named schema", func(t *testing.T) {
+		ref := spec.Paths["/v1/analytics/performance"]["get"].Responses["200"].Content["application/json"].Schema.Ref
+		require.NotEmpty(t, ref, "the performance analytics response has no schema")
+		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+		for _, property := range []string{"slowest_jobs", "throughput", "health_summary"} {
+			_, ok := schema.Properties[property]
+			assert.True(t, ok, "missing %s", property)
+		}
+	})
+}
+
+// enumNames is the wire names of a list of string constants of one type.
+func enumNames[T ~string](values ...T) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		out = append(out, string(v))
+	}
+	return out
 }

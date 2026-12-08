@@ -286,7 +286,7 @@ type Job struct {
 	DefaultRunMetadata        map[string]string `json:"default_run_metadata,omitempty"`
 	Version                   int               `json:"version"`
 	VersionID                 string            `json:"version_id,omitempty"`
-	VersionPolicy             VersionPolicy     `json:"version_policy,omitempty"`
+	VersionPolicy             VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
 	BackwardsCompatible       bool              `json:"backwards_compatible,omitempty"`
 	CronOverlapPolicy         CronOverlapPolicy `json:"cron_overlap_policy,omitempty"`
 	ResultSchema              json.RawMessage   `json:"result_schema,omitempty"`
@@ -437,13 +437,13 @@ type JobRun struct {
 	Tags      map[string]string `json:"tags,omitempty"`
 	// Status is omitted only by a value built without one, which no read from
 	// the database does; the empty state cannot be encoded.
-	Status            RunStateName      `json:"status,omitempty" required:"true"`
+	Status            RunStateName      `json:"status,omitempty" required:"true" enum:"scheduled,queued,running,waiting,paused,completed,failed,timed_out,expired,canceled,dead_letter"`
 	Attempt           int               `json:"attempt"`
 	Payload           json.RawMessage   `json:"payload,omitempty"`
 	Result            json.RawMessage   `json:"result,omitempty"`
 	Metadata          map[string]string `json:"metadata,omitempty"`
 	Error             string            `json:"error,omitempty"`
-	FailureReason     FailureReason     `json:"failure_reason,omitempty"`
+	FailureReason     FailureReason     `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
 	TriggeredBy       string            `json:"triggered_by"`
 	ScheduledAt       *time.Time        `json:"scheduled_at,omitempty"`
 	StartedAt         *time.Time        `json:"started_at,omitempty"`
@@ -1276,7 +1276,7 @@ type Workflow struct {
 	CronTimezone        string            `json:"cron_timezone,omitempty"`
 	SkipIfRunning       bool              `json:"skip_if_running,omitempty"`
 	VersionID           string            `json:"version_id,omitempty"`
-	VersionPolicy       VersionPolicy     `json:"version_policy,omitempty"`
+	VersionPolicy       VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
 	BackwardsCompatible bool              `json:"backwards_compatible,omitempty"`
 	CreatedBy           string            `json:"created_by,omitempty"`
 	UpdatedBy           string            `json:"updated_by,omitempty"`
@@ -1294,7 +1294,7 @@ type WorkflowStep struct {
 	Condition                 json.RawMessage    `json:"condition,omitempty"`
 	OnFailure                 FailurePolicy      `json:"on_failure"`
 	Payload                   json.RawMessage    `json:"payload,omitempty"`
-	StepType                  WorkflowStepType   `json:"step_type,omitempty"`
+	StepType                  WorkflowStepType   `json:"step_type,omitempty" enum:"job,approval,sub_workflow,wait_for_event,sleep"`
 	ApprovalTimeoutSecs       int                `json:"approval_timeout_secs,omitempty"`
 	ApprovalApprovers         []string           `json:"approval_approvers,omitempty"`
 	RetryMaxAttempts          int                `json:"retry_max_attempts,omitempty"`
@@ -1432,7 +1432,7 @@ type WorkflowRun struct {
 	WorkflowID           string            `json:"workflow_id"`
 	ProjectID            string            `json:"project_id"`
 	Tags                 map[string]string `json:"tags,omitempty"`
-	Status               WorkflowRunStatus `json:"status"`
+	Status               WorkflowRunStatus `json:"status" enum:"pending,running,paused,completed,failed,timed_out,canceled,compensating,compensated,compensation_failed"`
 	TriggeredBy          string            `json:"triggered_by"`
 	WorkflowVersion      int               `json:"workflow_version"`
 	MaxParallelSteps     int               `json:"max_parallel_steps,omitempty"`
