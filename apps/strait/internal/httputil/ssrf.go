@@ -77,6 +77,35 @@ var blockedHosts = []string{
 // lookupHost is the DNS resolver function, replaceable in tests.
 var lookupHost = net.LookupHost
 
+// dnsLookupTimeout is the longest the guard waits for one answer from DNS, however long the
+// request that needs it is willing to wait.
+const dnsLookupTimeout = 10 * time.Second
+
+// lookupHostContext resolves host and returns when ctx ends or dnsLookupTimeout passes, whichever
+// is first. net.LookupHost takes no context, so a name server that never answers would hold the
+// caller for the resolver's own timeouts after its request was canceled. The lookup goroutine
+// itself ends when the resolver gives up, and its buffered answer is dropped.
+func lookupHostContext(ctx context.Context, host string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
+	defer cancel()
+	type answer struct {
+		addrs []string
+		err   error
+	}
+	answered := make(chan answer, 1)
+	lookup := lookupHost
+	go func() {
+		addrs, err := lookup(host)
+		answered <- answer{addrs: addrs, err: err}
+	}()
+	select {
+	case a := <-answered:
+		return a.addrs, a.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // SetLookupHostForTest replaces the DNS resolver used by ValidateExternalURL.
 // It returns a restore function that must be called to reset the original resolver.
 // This is intended for use in tests outside the httputil package.
@@ -131,7 +160,7 @@ func safeDialContext(
 			}
 			return dial(ctx, network, net.JoinHostPort(ip.String(), port))
 		}
-		addrs, lookupErr := lookupHost(host)
+		addrs, lookupErr := lookupHostContext(ctx, host)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("ssrf: DNS lookup failed")
 		}
@@ -264,6 +293,7 @@ func newExternalTransport(
 	return &http.Transport{
 		DialContext:         safeDialContext(allowPrivate, dial),
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 10 * time.Second,
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 10,
 		IdleConnTimeout:     90 * time.Second,
