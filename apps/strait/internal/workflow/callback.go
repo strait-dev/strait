@@ -20,7 +20,7 @@ type StepCallback struct {
 	engine     *WorkflowEngine
 	logger     *slog.Logger
 	metrics    *telemetry.Metrics
-	stepsCache *workflowStepsVersionCache
+	stepsCache *DefinitionCache
 }
 
 type CallbackStore interface {
@@ -154,8 +154,9 @@ func (s *StepCallback) loadStepDefinitions(ctx context.Context, wfRun *domain.Wo
 	return steps, nil
 }
 
-func (s *StepCallback) WithDefinitionCaches(cfg WorkflowDefinitionCacheConfig) *StepCallback {
-	s.stepsCache = newWorkflowStepsVersionCache(cfg)
+// WithDefinitionCache makes the callback read workflow versions through cache.
+func (s *StepCallback) WithDefinitionCache(cache *DefinitionCache) *StepCallback {
+	s.stepsCache = cache
 	return s
 }
 
@@ -171,7 +172,7 @@ func (s *StepCallback) listStepsByWorkflowVersion(ctx context.Context, workflowI
 	if s.stepsCache == nil {
 		return loader(ctx, key)
 	}
-	return s.stepsCache.Load(ctx, key, loader)
+	return s.stepsCache.load(ctx, key, loader)
 }
 
 func (s *StepCallback) WithMetrics(m *telemetry.Metrics) *StepCallback {

@@ -31,7 +31,7 @@ type WorkflowEngine struct {
 	maxNestingDepth int
 	metrics         *telemetry.Metrics
 	runInTx         func(ctx context.Context, fn func(s EngineStore) error) error
-	stepsCache      *workflowStepsVersionCache
+	stepsCache      *DefinitionCache
 }
 
 type EngineStore interface {
@@ -107,8 +107,9 @@ func (e *WorkflowEngine) WithMetrics(m *telemetry.Metrics) *WorkflowEngine {
 	return e
 }
 
-func (e *WorkflowEngine) WithDefinitionCaches(cfg WorkflowDefinitionCacheConfig) *WorkflowEngine {
-	e.stepsCache = newWorkflowStepsVersionCache(cfg)
+// WithDefinitionCache makes the engine read workflow versions through cache.
+func (e *WorkflowEngine) WithDefinitionCache(cache *DefinitionCache) *WorkflowEngine {
+	e.stepsCache = cache
 	return e
 }
 
@@ -180,7 +181,7 @@ func (e *WorkflowEngine) listStepsByWorkflowVersion(ctx context.Context, workflo
 	if e.stepsCache == nil {
 		return loader(ctx, key)
 	}
-	return e.stepsCache.Load(ctx, key, loader)
+	return e.stepsCache.load(ctx, key, loader)
 }
 
 func (e *WorkflowEngine) triggerWorkflowInternal(

@@ -23,18 +23,22 @@ type workflowStepsVersionKey struct {
 	Version    int
 }
 
-type workflowStepsVersionCache struct {
+// DefinitionCache holds the steps of workflow versions. A version never changes, so the
+// engines and callbacks of a process share one, whatever store each of them reads.
+type DefinitionCache struct {
 	tier *straitcache.Tier[workflowStepsVersionKey, []domain.WorkflowStep]
 }
 
-func newWorkflowStepsVersionCache(cfg WorkflowDefinitionCacheConfig) *workflowStepsVersionCache {
+// NewDefinitionCache returns a cache, or nil, which caches nothing, when cfg keeps no
+// version.
+func NewDefinitionCache(cfg WorkflowDefinitionCacheConfig) *DefinitionCache {
 	if cfg.VersionTTL <= 0 {
 		return nil
 	}
 	l2 := newWorkflowStepsVersionL2(cfg.Redis)
 	tierConfig := workflowStepsVersionTierConfig(cfg.VersionTTL, l2)
 	tier := straitcache.NewTier[workflowStepsVersionKey, []domain.WorkflowStep](tierConfig)
-	return &workflowStepsVersionCache{tier: tier}
+	return &DefinitionCache{tier: tier}
 }
 
 func workflowStepsVersionTierConfig(
@@ -94,7 +98,7 @@ func workflowStepsVersionKeyString(key workflowStepsVersionKey) string {
 	return string(out)
 }
 
-func (c *workflowStepsVersionCache) Load(
+func (c *DefinitionCache) load(
 	ctx context.Context,
 	key workflowStepsVersionKey,
 	loader straitcache.LoadFunc[workflowStepsVersionKey, []domain.WorkflowStep],

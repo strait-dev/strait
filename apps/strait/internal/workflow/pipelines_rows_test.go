@@ -354,7 +354,7 @@ func TestPipelineDefinitionCache(t *testing.T) {
 				storeReads.Add(1)
 				return steps, nil
 			},
-		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCaches(cacheCfg)
+		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCache(NewDefinitionCache(cacheCfg))
 
 		first, err := engine.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
 		require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestPipelineDefinitionCache(t *testing.T) {
 				otherReads.Add(1)
 				return nil, errors.New("must be served by the shared layer")
 			},
-		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCaches(cacheCfg)
+		}, &mockEngineQueue{}, slog.Default()).WithDefinitionCache(NewDefinitionCache(cacheCfg))
 		shared, err := other.listStepsByWorkflowVersion(t.Context(), "wf-1", 2)
 		require.NoError(t, err)
 		assert.Zero(t, otherReads.Load(), "another process reads the version through the shared layer")
