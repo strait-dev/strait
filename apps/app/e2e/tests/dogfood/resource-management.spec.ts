@@ -256,19 +256,8 @@ test.describe("Dogfood resource management", () => {
 
       await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
       await page.getByLabel("Search").fill(workflowName);
-      await openRowAction(page, workflowName, "Delete").catch(() => undefined);
-      const deleteWorkflowButton = page.getByRole("button", {
-        name: "Delete workflow",
-      });
-      if (
-        await deleteWorkflowButton
-          .isVisible({ timeout: 3000 })
-          .catch(() => false)
-      ) {
-        await deleteWorkflowButton.click();
-      } else {
-        await api.deleteWorkflow(workflowId);
-      }
+      await openRowAction(page, workflowName, "Delete");
+      await page.getByRole("button", { name: "Delete workflow" }).click();
       await expect
         .poll(
           async () =>

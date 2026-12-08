@@ -236,12 +236,9 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     });
     await expect(row.getByRole("button", { name: "Retry" })).toBeHidden();
     await expect(row.getByRole("button", { name: "Cancel" })).toBeHidden();
-    const rowActions = row.first().getByRole("button", { name: "Row actions" });
-    if (await rowActions.isVisible({ timeout: 1000 }).catch(() => false)) {
-      await rowActions.click();
-      await expect(page.getByRole("menuitem", { name: "Retry" })).toBeHidden();
-      await expect(page.getByRole("menuitem", { name: "Cancel" })).toBeHidden();
-    }
+    await expect(
+      row.first().getByRole("button", { name: "Row actions" })
+    ).toHaveCount(0);
     await expect
       .poll(async () => (await api.getRun(readableFailedRun.id)).status, {
         timeout: 10_000,
