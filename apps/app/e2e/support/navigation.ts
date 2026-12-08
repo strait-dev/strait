@@ -69,3 +69,22 @@ function tabLocator(page: Page, name: string) {
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+/**
+ * Click a control until its effect is visible. The server-rendered page is
+ * clickable before React attaches its handlers, and a click in that window
+ * does nothing, so one click is not proof that the step ran.
+ */
+export async function clickUntilVisible(trigger: Locator, effect: Locator) {
+  await expect(async () => {
+    await trigger.click({ timeout: 2000 });
+    await expect(effect).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+}
+
+/** Check a checkbox until it reports checked, for the same hydration reason. */
+export async function checkUntilChecked(checkbox: Locator) {
+  await expect(async () => {
+    await checkbox.check({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+}
