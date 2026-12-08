@@ -77,9 +77,22 @@ func (t *OnCompleteTrigger) finish(ctx context.Context, run *domain.JobRun) {
 // and triggers the downstream workflow or job if the run completed successfully. A chain that could
 // not start is left to the chain relay, which starts it from the run's record.
 func (t *OnCompleteTrigger) MaybeTrigger(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) {
-	if err := t.TriggerOnComplete(ctx, run, job, result); err == nil {
+	if err := t.TriggerOnComplete(ctx, run, job, result); err == nil && chainsOnComplete(job) {
 		t.finish(ctx, run)
 	}
+}
+
+// chainsOnComplete reports whether the job chains to a job or a workflow when a run completes. A
+// job that does not has nothing to start and no record to delete here: the record the move wrote
+// for a chain that only the pinned version had is deleted by the chain relay, which starts nothing
+// for it.
+func chainsOnComplete(job *domain.Job) bool {
+	return job != nil && (job.OnCompleteTriggerWorkflow != "" || job.OnCompleteTriggerJob != "")
+}
+
+// chainsOnFailure is chainsOnComplete for a run that ends in failure.
+func chainsOnFailure(job *domain.Job) bool {
+	return job != nil && (job.OnFailureTriggerWorkflow != "" || job.OnFailureTriggerJob != "")
 }
 
 // TriggerOnComplete is MaybeTrigger that reports whether the chain is done. It returns nil when
@@ -135,7 +148,7 @@ func (t *OnCompleteTrigger) TriggerOnComplete(ctx context.Context, run *domain.J
 // MaybeTriggerOnFailure checks if the job has on_failure trigger configured
 // and triggers the downstream workflow or job when the run reaches a terminal failure state.
 func (t *OnCompleteTrigger) MaybeTriggerOnFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, errMsg string) {
-	if err := t.TriggerOnFailure(ctx, run, job, errMsg); err == nil {
+	if err := t.TriggerOnFailure(ctx, run, job, errMsg); err == nil && chainsOnFailure(job) {
 		t.finish(ctx, run)
 	}
 }

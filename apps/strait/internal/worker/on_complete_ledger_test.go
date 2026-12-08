@@ -126,6 +126,19 @@ func TestOnCompleteTrigger_Ledger(t *testing.T) {
 		assert.Equal(t, []string{"run-1"}, ledger.ids())
 	})
 
+	t.Run("RUNS-236 a job that chains to nothing deletes no record, whichever way its run ended", func(t *testing.T) {
+		t.Parallel()
+		trigger, ledger, enqueuer, run, job := ledgerFixture(nil)
+		job.OnCompleteTriggerJob = ""
+
+		trigger.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
+		run.Status = domain.RunStateFailed
+		trigger.MaybeTriggerOnFailure(context.Background(), run, job, "boom")
+
+		assert.Empty(t, enqueuer.calls)
+		assert.Empty(t, ledger.ids(), "a record a stale pin left is the chain relay's to delete")
+	})
+
 	t.Run("RUNS-236 a trigger without a ledger chains and deletes nothing", func(t *testing.T) {
 		t.Parallel()
 		trigger, _, enqueuer, run, job := ledgerFixture(nil)
