@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"strait/internal/pgtuning"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -245,4 +247,41 @@ func indentedBlock(source, header, siblingIndent string) string {
 		}
 	}
 	return strings.Join(lines[start:end], "\n")
+}
+
+// The PostgreSQL service every compose stack inherits runs on the settings internal/pgtuning
+// recommends, so the stack a person starts is the one the guide measured.
+func TestComposePostgresRunsOnRecommendedSettings(t *testing.T) {
+	t.Parallel()
+
+	var file struct {
+		Services map[string]struct {
+			Command []string `yaml:"command"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(readRepoFile(t, "../../../../docker-compose.base.yml")), &file))
+	command := file.Services["postgres"].Command
+	require.NotEmpty(t, command)
+
+	set := map[string]string{}
+	for i, arg := range command {
+		if arg != "-c" || i+1 >= len(command) {
+			continue
+		}
+		name, value, ok := strings.Cut(command[i+1], "=")
+		require.True(t, ok, "%q is not name=value", command[i+1])
+		set[name] = value
+	}
+
+	// A setting at the server's default needs no flag, and the default of these two is the
+	// recommendation.
+	atDefault := map[string]bool{"fsync": true, "full_page_writes": true, "synchronous_commit": true, "autovacuum": true}
+	for _, s := range pgtuning.Recommended() {
+		value, given := set[s.Name]
+		if !given {
+			assert.True(t, atDefault[s.Name], "docker-compose.base.yml does not set %s to %s", s.Name, s.Value)
+			continue
+		}
+		assert.True(t, s.Matches(value, ""), "%s=%s in docker-compose.base.yml differs from the recommendation %s", s.Name, value, s.Value)
+	}
 }

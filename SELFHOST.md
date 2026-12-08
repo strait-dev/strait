@@ -85,6 +85,14 @@ docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-com
 
 Redis has no password, so do not publish it on any other address.
 
+## PostgreSQL settings
+
+`docker-compose.base.yml` starts PostgreSQL with the settings Strait is measured on: `wal_level=replica`, `wal_compression=lz4`, `checkpoint_timeout=15min`, `max_wal_size=4GB`, `random_page_cost=1.1`, `effective_io_concurrency=200`, and `shared_buffers=256MB`. Together they write about 12 KB of WAL per run instead of 15 to 19 KB. The deployment guide gives the measurements.
+
+- `wal_level=replica` is enough for Strait and for physical replicas. Set `wal_level=logical` only if you add a logical replication consumer (a CDC tool, `pg_logical`), at about 22 percent more WAL per run.
+- Raise `shared_buffers` to about a quarter of the memory you give PostgreSQL, and `max_wal_size` to the WAL written in 15 minutes, if you run more than a few hundred runs a second.
+- At start, Strait logs `postgres setting differs from the recommendation` for each setting that differs. The check never stops the start.
+
 ## Database roles
 
 The stack uses four database roles:
