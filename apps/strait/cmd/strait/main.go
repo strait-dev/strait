@@ -398,6 +398,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startNotificationWorker(g, cfg, paths.background.queries, metrics)
 	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
 	startLogDrainWorker(g, cfg, paths.background.queries, metrics)
+	logPostgresSettings(ctx, paths.background.queries)
 	startDBWatchdog(g, cfg, pools.background)
 	startQueueHealthSampler(g, pools.backgroundDB)
 	startDBPoolSamplers(g, pools)

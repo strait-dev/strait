@@ -99,6 +99,7 @@ var sharedDirs = []string{
 	"internal/deadletter",
 	"internal/domain",
 	"internal/errors",
+	"internal/pgtuning",
 	"internal/redisadapter",
 	"internal/store",
 	"internal/telemetry",
@@ -193,6 +194,7 @@ func sharedUnits() []Unit {
 		{Name: "errors", Dir: "internal/errors", Kind: KindShared, Imports: []string{"internal/domain"}},
 		{Name: "httputil", Dir: "internal/httputil", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},
 		{Name: "ratelimit", Dir: "internal/ratelimit", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/telemetry"}},
+		{Name: "pgtuning", Dir: "internal/pgtuning", Kind: KindShared},
 		{Name: "redisadapter", Dir: "internal/redisadapter", Kind: KindShared},
 		{
 			Name: "store", Dir: "internal/store", Kind: KindShared, Driver: true,
