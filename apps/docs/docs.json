@@ -76,6 +76,7 @@
                   "operations/queue-backlog",
                   "operations/database-saturation",
                   "operations/live-updates-outage",
+                  "operations/job-chain-backlog",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",
                   "concepts/debug-bundles"

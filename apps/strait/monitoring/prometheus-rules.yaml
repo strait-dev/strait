@@ -187,6 +187,42 @@ groups:
             retried. Read last_error on the event_outbox rows with failed_at set
             before the retention window removes them.
 
+  - name: strait.chains
+    interval: 30s
+    rules:
+      - alert: StraitJobChainGivenUp
+        expr: max(strait_scheduler_chain_relay_failed) > 0
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: A chained job or workflow was never started
+          description: |
+            The chain relay tried to start what at least one finished run
+            chains to and gave up after its last attempt, so the chained run
+            does not exist. Read last_error on the run_chains rows with
+            failed_at set; the row stays until the run is deleted by
+            retention.
+
+      - alert: StraitJobChainRelayBehind
+        expr: max(strait_scheduler_chain_relay_oldest_due_seconds) > 120
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The chain relay is not starting the chains that are due
+          description: |
+            A chain has been due for more than 2 minutes, past the 15 second
+            grace given to the process that ended the run, for 10 minutes.
+            The relay is not running on any node, cannot take its lock, or
+            cannot start chains faster than they arrive. A crash between
+            the end of a run and the start of its chained run is not
+            repaired until the relay catches up.
+
   - name: strait.secrets
     interval: 30s
     rules:
