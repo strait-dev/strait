@@ -9822,7 +9822,7 @@ func TestSetEventTriggerSentBy(t *testing.T) {
 	projectID := testutil.ID("proj-event-trigger-sent-by-" + newID())
 	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-sent-by-"+newID(), time.Now().UTC(), nil, nil)
-	require.NoError(t, q.SetEventTriggerSentBy(ctx, trigger.
+	require.NoError(t, q.SetEventTriggerSentBy(ctx, scopedProject(projectID), trigger.
 		ID, "api-key-123",
 	))
 
@@ -10297,15 +10297,15 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 
 	}
 
-	allProject, err := q.CountEventTriggersFinishedBeforeForProject(ctx, projectID, "", now.Add(-time.Hour))
+	allProject, err := q.CountEventTriggersFinishedBeforeForProject(ctx, scopedProject(projectID), now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 2, allProject)
 
-	prodOnly, err := q.CountEventTriggersFinishedBeforeForProject(ctx, projectID, testutil.ID("env-prod"), now.Add(-time.Hour))
+	prodOnly, err := q.CountEventTriggersFinishedBeforeForProject(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")), now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, prodOnly)
 
-	deleted, err := q.DeleteEventTriggersFinishedBeforeForProject(ctx, projectID, testutil.ID("env-prod"), now.Add(-time.Hour), 10)
+	deleted, err := q.DeleteEventTriggersFinishedBeforeForProject(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")), now.Add(-time.Hour), 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
@@ -10416,7 +10416,7 @@ func TestBatchReceiveEventTriggers(t *testing.T) {
 
 	payload := json.RawMessage(`{"batched":true}`)
 	receivedAt := time.Now().UTC().Truncate(time.Microsecond)
-	updatedIDs, err := q.BatchReceiveEventTriggers(ctx, []string{triggerA.ID, triggerB.ID}, payload, receivedAt, "batch-sender")
+	updatedIDs, err := q.BatchReceiveEventTriggers(ctx, scopedProject(projectID), []string{triggerA.ID, triggerB.ID}, payload, receivedAt, "batch-sender")
 	require.NoError(t, err)
 	require.Len(t, updatedIDs,
 
@@ -10477,7 +10477,7 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 
 	payload := json.RawMessage(`{"checkpoint":"resume"}`)
 	receivedAt := time.Now().UTC()
-	require.NoError(t, q.ReceiveEventAndRequeueRun(ctx, trigger.
+	require.NoError(t, q.ReceiveEventAndRequeueRun(ctx, scopedProject(projectID), trigger.
 		ID, payload,
 		receivedAt,
 		run.

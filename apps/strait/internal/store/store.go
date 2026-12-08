@@ -60,6 +60,7 @@ var (
 	ErrJobMemoryPerKeyLimitExceeded     = errors.New("job memory per-key limit exceeded")
 	ErrJobMemoryPerJobLimitExceeded     = errors.New("job memory per-job limit exceeded")
 	ErrWebhookDeliveryNotFound          = errors.New("webhook delivery not found")
+	ErrEventTriggerNotFound             = errors.New("event trigger not found")
 	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
 	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
 )
@@ -351,11 +352,11 @@ type EventTriggerStore interface {
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
-	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time, limit int) (int64, error)
-	CountEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time) (int64, error)
-	ReceiveEventAndRequeueRun(ctx context.Context, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-	SetEventTriggerSentBy(ctx context.Context, id, sentBy string) error
-	BatchReceiveEventTriggers(ctx context.Context, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
+	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time, limit int) (int64, error)
+	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time) (int64, error)
+	ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
+	SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error
+	BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
 }
 
 type BatchOperationStore interface {

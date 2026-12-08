@@ -4,8 +4,11 @@ package store_test
 
 import (
 	"context"
+	"testing"
 
 	"strait/internal/store"
+
+	"github.com/stretchr/testify/require"
 )
 
 func scopedProject(projectID string) store.ProjectScope {
@@ -26,4 +29,11 @@ func scopedOrg(ctx context.Context, q *store.Queries, orgID string) store.OrgSco
 
 func scopedSystem() store.SystemScope {
 	return store.NewSystemScope("store_integration_test")
+}
+
+func scopedProjectEnvironment(t *testing.T, projectID, environmentID string) store.Scope {
+	t.Helper()
+	scope, err := store.NewScope(projectID, environmentID)
+	require.NoError(t, err)
+	return scope
 }

@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
 )
@@ -73,7 +74,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 		CancelJobRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
-		CancelEventTriggersByWorkflowRunFunc: func(_ context.Context, _ string) (int64, error) {
+		CancelEventTriggersByWorkflowRunScopedFunc: func(_ context.Context, _ store.TenantScope, _ string) (int64, error) {
 			return 0, nil
 		},
 		MarkJobRunsPausedByWorkflowRunFunc: func(_ context.Context, _ string) (int64, error) {

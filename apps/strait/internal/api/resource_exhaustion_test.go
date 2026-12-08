@@ -16,6 +16,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
+	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
@@ -154,7 +155,7 @@ func TestDoS_EventTriggerFanout(t *testing.T) {
 				Status:    domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time, _ string) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, _ string, _ json.RawMessage, _ time.Time, _ string) error {
 			return nil
 		},
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -261,7 +262,7 @@ func TestEventDispatch_WakesAWaitAndStartsARun(t *testing.T) {
 			}, nil
 		}
 		woken := &atomic.Int32{}
-		ms.UpdateEventTriggerStatusFromFunc = func(context.Context, string, string, string, json.RawMessage, *time.Time, string) error {
+		ms.UpdateEventTriggerStatusFromScopedFunc = func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
 			if wakeErr != nil {
 				return wakeErr
 			}

@@ -80,7 +80,7 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 	var received bool
 	var enqueuedRunID string
 	ms := &APIStoreMock{
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, triggerID string, gotPayload json.RawMessage, _ time.Time, jobRunID string) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, triggerID string, gotPayload json.RawMessage, _ time.Time, jobRunID string) error {
 			require.Equal(t, trigger.ID, triggerID)
 			require.Equal(t, trigger.JobRunID,
 				jobRunID,
@@ -147,7 +147,7 @@ func TestHandleSendEvent_Success(t *testing.T) {
 		GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, key, _ string) (*domain.EventTrigger, error) {
 			return getTrigger(ctx, key)
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, status string, payload json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, payload json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -400,7 +400,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 				Status:     domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -454,7 +454,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 				Status:            domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -510,7 +510,7 @@ func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
 				Status:     domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -590,11 +590,11 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 			}
 			return nil, nil
 		},
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, triggerID string, _ json.RawMessage, _ time.Time, runID string) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, triggerID string, _ json.RawMessage, _ time.Time, runID string) error {
 			resumed = append(resumed, triggerID+" "+runID)
 			return nil
 		},
-		SetEventTriggerSentByFunc: func(context.Context, string, string) error { return nil },
+		SetEventTriggerSentByFunc: func(context.Context, store.TenantScope, string, string) error { return nil },
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
@@ -778,7 +778,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 			}
 			return nil, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -1191,7 +1191,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 				RequestedAt: time.Now(),
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -1239,7 +1239,7 @@ func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
 				RequestedAt:       time.Now(),
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -1861,7 +1861,7 @@ func TestHandleCancelEventTrigger_UpdateStatusError(t *testing.T) {
 				Status:    domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return errors.New("update failed")
 		},
 	}
@@ -1891,7 +1891,7 @@ func TestHandleCancelEventTrigger_UpdateStatusConflictReturns409(t *testing.T) {
 				Status:    domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -2172,14 +2172,14 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		countCalled := false
 		deleteCalled := false
 		ms := &APIStoreMock{
-			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, projectID, environmentID string, _ time.Time) (int64, error) {
+			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, scope store.TenantScope, _ time.Time) (int64, error) {
 				countCalled = true
-				require.Equal(t, "proj-1", projectID)
-				require.Empty(t, environmentID)
+				require.Equal(t, "proj-1", scope.ProjectID())
+				require.IsType(t, store.ProjectScope{}, scope)
 
 				return 7, nil
 			},
-			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _, _ string, _ time.Time, _ int) (int64, error) {
+			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _ store.TenantScope, _ time.Time, _ int) (int64, error) {
 				deleteCalled = true
 				return 0, nil
 			},
@@ -2206,7 +2206,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 	t.Run("dry run count error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _, _ string, _ time.Time) (int64, error) {
+			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _ store.TenantScope, _ time.Time) (int64, error) {
 				return 0, errors.New("count failed")
 			},
 		}
@@ -2227,10 +2227,10 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		deleteCalled := false
 		ms := &APIStoreMock{
-			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, projectID, environmentID string, _ time.Time, limit int) (int64, error) {
+			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, scope store.TenantScope, _ time.Time, limit int) (int64, error) {
 				deleteCalled = true
-				require.Equal(t, "proj-1", projectID)
-				require.Empty(t, environmentID)
+				require.Equal(t, "proj-1", scope.ProjectID())
+				require.IsType(t, store.ProjectScope{}, scope)
 				require.Equal(t, 10000, limit)
 
 				return 11, nil
@@ -2257,7 +2257,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 	t.Run("delete error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _, _ string, _ time.Time, _ int) (int64, error) {
+			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _ store.TenantScope, _ time.Time, _ int) (int64, error) {
 				return 0, errors.New("delete failed")
 			},
 		}
@@ -2281,9 +2281,11 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 				return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", EnvironmentID: "env-prod", Scopes: []string{domain.ScopeJobsWrite}}, nil
 			},
 			TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, projectID, environmentID string, _ time.Time) (int64, error) {
-				require.Equal(t, "proj-1", projectID)
-				require.Equal(t, "env-prod", environmentID)
+			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, scope store.TenantScope, _ time.Time) (int64, error) {
+				require.Equal(t, "proj-1", scope.ProjectID())
+				bound, ok := scope.(store.Scope)
+				require.True(t, ok)
+				require.Equal(t, "env-prod", bound.EnvironmentID())
 
 				return 3, nil
 			},
