@@ -14,7 +14,7 @@ func TestMarshalOnFailurePayload(t *testing.T) {
 
 	payload, err := marshalOnFailurePayload(
 		&domain.Job{ID: "job-1"},
-		&domain.JobRun{
+		&domain.JobRun{ProjectID: testProjectID,
 			ID:            "run-1",
 			Status:        domain.RunStateDeadLetter,
 			FailureReason: domain.FailureReasonJobError,
@@ -40,7 +40,7 @@ func TestMarshalOnFailurePayloadNilOriginalInput(t *testing.T) {
 
 	payload, err := marshalOnFailurePayload(
 		&domain.Job{ID: "job-1"},
-		&domain.JobRun{
+		&domain.JobRun{ProjectID: testProjectID,
 			ID:      "run-1",
 			Status:  domain.RunStateDeadLetter,
 			Attempt: 1,
@@ -64,7 +64,7 @@ func TestMarshalOnFailurePayloadInvalidOriginalInput(t *testing.T) {
 
 	_, err := marshalOnFailurePayload(
 		&domain.Job{ID: "job-1"},
-		&domain.JobRun{
+		&domain.JobRun{ProjectID: testProjectID,
 			ID:      "run-1",
 			Status:  domain.RunStateDeadLetter,
 			Attempt: 1,
@@ -77,7 +77,7 @@ func TestMarshalOnFailurePayloadInvalidOriginalInput(t *testing.T) {
 
 func BenchmarkMarshalOnFailurePayload(b *testing.B) {
 	job := &domain.Job{ID: "job-1"}
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:            "run-1",
 		Status:        domain.RunStateDeadLetter,
 		FailureReason: domain.FailureReasonJobError,

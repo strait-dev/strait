@@ -27,7 +27,7 @@ func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_, err := exec.dispatchToEndpoint(ctx, "http://rebind.test/hook", &domain.JobRun{
+	_, err := exec.dispatchToEndpoint(ctx, "http://rebind.test/hook", &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-ssrf",
 		JobID:   "job-ssrf",
 		Attempt: 1,

@@ -84,16 +84,20 @@ func (e *Executor) dispatchTimeout(job *domain.Job, policy executionPolicy, stat
 	return adaptiveTimeout
 }
 
-func (e *Executor) getJobHealthStats(ctx context.Context, jobID string, now time.Time) (*store.JobHealthStats, error) {
+func (e *Executor) getJobHealthStats(ctx context.Context, projectID, jobID string, now time.Time) (*store.JobHealthStats, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	since := now.Add(-24 * time.Hour)
 	if e.jobHealthCache == nil {
-		return e.store.GetJobHealthStats(ctx, jobID, since)
+		return e.store.GetJobHealthStatsScoped(ctx, scope, jobID, since)
 	}
 	return e.jobHealthCache.Load(ctx, jobID, func(loadCtx context.Context, id string) (*store.JobHealthStats, error) {
 		// Other dispatches of the job wait on this load, and a refresh runs after
 		// the one that triggered it is done.
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(loadCtx), jobHealthLoadTimeout)
 		defer cancel()
-		return e.store.GetJobHealthStats(loadCtx, id, since)
+		return e.store.GetJobHealthStatsScoped(loadCtx, scope, id, since)
 	})
 }

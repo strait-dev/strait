@@ -77,7 +77,7 @@ func TestDISP004_InvalidUTF8Body(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-			result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+			result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 			require.NoError(t, err)
 
 			require.True(t, json.Valid(result))
@@ -122,7 +122,7 @@ func TestDISP005_PayloadBytesAreSentAsGiven(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-			run := &domain.JobRun{ID: "r", JobID: "j", Attempt: 1, Payload: json.RawMessage(payload)}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1, Payload: json.RawMessage(payload)}
 			_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 			require.NoError(t, err)
 
@@ -148,7 +148,7 @@ func TestDISP006_RunJobAndAttemptTravelOnEveryCall(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-			run := &domain.JobRun{ID: "run-abc", JobID: "job-xyz", Attempt: attempt}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-abc", JobID: "job-xyz", Attempt: attempt}
 			_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 			require.NoError(t, err)
 
@@ -207,7 +207,7 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 			client := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})
 			e := &Executor{httpClient: client, logger: noopLogger()}
 
-			_, err := e.dispatchToEndpoint(context.Background(), fx.target.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1, Payload: json.RawMessage(`{}`)}, nil)
+			_, err := e.dispatchToEndpoint(context.Background(), fx.target.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1, Payload: json.RawMessage(`{}`)}, nil)
 
 			var endpointErr *domain.EndpointError
 			require.ErrorAs(t, err, &endpointErr)
@@ -237,7 +237,7 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 				return c
 			}(),
 		}
-		_, err := relay.dispatchToEndpoint(context.Background(), "http://public.example.com/hook", &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := relay.dispatchToEndpoint(context.Background(), "http://public.example.com/hook", &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		var endpointErr *domain.EndpointError
 		require.ErrorAs(t, err, &endpointErr)
@@ -253,7 +253,7 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 		mustBaseTransport(t, client).TLSClientConfig.RootCAs = poolFor(fx.target)
 		e := &Executor{httpClient: client, logger: noopLogger()}
 
-		_, err := e.dispatchToEndpoint(context.Background(), fx.target.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), fx.target.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		var endpointErr *domain.EndpointError
 		require.ErrorAs(t, err, &endpointErr)
@@ -522,7 +522,7 @@ func TestDISP076_HeaderInjectionIsRefused(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-			_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, extra)
+			_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, extra)
 
 			require.Error(t, err)
 			assert.Zero(t, hits.Load())
@@ -613,7 +613,7 @@ func TestDISP084_085_AttemptTimeoutBoundary(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"late":false}`, string(result))
@@ -636,7 +636,7 @@ func TestDISP084_085_AttemptTimeoutBoundary(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		require.Error(t, err)
 		assert.Nil(t, result, "a late 200 is not delivered")
@@ -656,7 +656,7 @@ func TestDISP086_TimeoutPhases(t *testing.T) {
 		e := &Executor{httpClient: client, logger: noopLogger()}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		_, err := e.dispatchToEndpoint(ctx, url, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(ctx, url, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 		return err
 	}
 
@@ -731,7 +731,7 @@ func TestDISP087_AttemptTimeoutOrder(t *testing.T) {
 			}
 			exec := &Executor{store: ms, logger: noopLogger()}
 			job := testJob("https://example.com", 3, 30)
-			policy, err := exec.resolveExecutionPolicy(context.Background(), &domain.JobRun{ID: "r", WorkflowStepRunID: "wsr"}, defaultExecutionPolicy(job))
+			policy, err := exec.resolveExecutionPolicy(context.Background(), &domain.JobRun{ProjectID: testProjectID, ID: "r", WorkflowStepRunID: "wsr"}, defaultExecutionPolicy(job))
 			require.NoError(t, err)
 			assert.Equal(t, time.Duration(want)*time.Second, exec.dispatchTimeout(job, policy, nil), "override %d", override)
 		}
@@ -759,7 +759,7 @@ func TestDISP087_AttemptTimeoutOrder(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour) // the job allows an hour
 		defer cancel()
 		started := time.Now()
-		_, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		require.Error(t, err)
 		assert.Less(t, time.Since(started), time.Second, "the client ceiling ends the call")
@@ -790,7 +790,7 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		started := time.Now()
-		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		result, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		require.ErrorIs(t, err, dispatch.ErrResponseTooLarge)
 		assert.Empty(t, result, "an oversize answer is never cut and stored")
@@ -818,7 +818,7 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-		result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		require.NoError(t, err)
 		assert.LessOrEqual(t, len(result), 10+2, "the declared length bounds what is read")
@@ -840,7 +840,7 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 
 		client := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})
 		e := &Executor{httpClient: client, logger: noopLogger()}
-		result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		result, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		require.ErrorIs(t, err, dispatch.ErrResponseTooLarge, "the limit applies to decompressed bytes")
 		require.Less(t, wire, dispatch.MaxResponseBytes, "the bomb is small on the wire")
@@ -856,7 +856,7 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 
 		var endpointErr *domain.EndpointError
 		require.ErrorAs(t, err, &endpointErr)
@@ -880,7 +880,7 @@ func TestDISP094_LargeRequestPayload(t *testing.T) {
 
 	payload := json.RawMessage(`{"x":"` + strings.Repeat("p", 20<<20) + `"}`)
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1, Payload: payload}, nil)
+	_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1, Payload: payload}, nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(payload)), size, "a 20 MiB payload is sent whole")
@@ -904,7 +904,7 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 			},
 		}}
 		e := &Executor{httpClient: client, logger: noopLogger()}
-		_, err := e.dispatchToEndpoint(context.Background(), "http://nxdomain.invalid/", &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), "http://nxdomain.invalid/", &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
 		retried(t, err)
 		assert.NotContains(t, err.Error(), "nxdomain.invalid", "the error holds no host")
@@ -933,7 +933,7 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
 		retried(t, err)
 	})
@@ -953,7 +953,7 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		retried(t, err)
@@ -971,7 +971,7 @@ func TestDISP102_103_104_NetworkFailures(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
 		retried(t, err)
 	})
@@ -998,7 +998,7 @@ func TestDISP104_TLSFailures(t *testing.T) {
 		t.Helper()
 		before := hits.Load()
 		e := &Executor{httpClient: client, logger: noopLogger()}
-		_, err := e.dispatchToEndpoint(context.Background(), url, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
+		_, err := e.dispatchToEndpoint(context.Background(), url, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
 		require.Error(t, err)
 		assert.Equal(t, domain.FailureReasonUnreachable, runFailureReason(err), "a TLS failure means the target is unreachable: %v", err)
 		assert.False(t, runFailureReason(err).NeverRetry())

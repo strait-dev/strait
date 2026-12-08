@@ -234,8 +234,8 @@ type DebounceStore interface {
 	CompleteDebouncePending(ctx context.Context, id string, fireAt time.Time) (bool, error)
 	RescheduleDebouncePending(ctx context.Context, id string, oldFireAt, nextFireAt time.Time) (bool, error)
 	InsertDebouncePendingIfAbsent(ctx context.Context, d *domain.DebouncePending) (bool, error)
-	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
+	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
+	GetRunScoped(ctx context.Context, scope TenantScope, id string) (*domain.JobRun, error)
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
@@ -252,7 +252,7 @@ type BatchStore interface {
 	DrainBatchBuffer(ctx context.Context, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
 	ListBatchBufferItems(ctx context.Context, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
 	DeleteBatchBufferItems(ctx context.Context, ids []string) error
-	GetJob(ctx context.Context, id string) (*domain.Job, error)
+	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
 	CreateRun(ctx context.Context, run *domain.JobRun) error
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error

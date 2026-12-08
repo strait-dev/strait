@@ -46,14 +46,14 @@ func TestRunsPinnedVersionSurvivesWarmCacheAndRollback(t *testing.T) {
 
 		require.NoError(t, e.jobCache.Set(ctx, "job-1", current), "the cache already holds the current version")
 
-		pinned := &domain.JobRun{ID: "run-pinned", JobID: "job-1", JobVersion: 2}
+		pinned := &domain.JobRun{ProjectID: testProjectID, ID: "run-pinned", JobID: "job-1", JobVersion: 2}
 		job, err := e.resolveJobForRun(ctx, pinned)
 		require.NoError(t, err)
 		assert.Equal(t, 2, job.Version)
 		assert.Equal(t, "https://v2.example.com", job.EndpointURL, "the pinned run reads its own version")
 		assert.Equal(t, 2, pinned.JobVersion, "the run keeps its pin")
 
-		onCurrent := &domain.JobRun{ID: "run-current", JobID: "job-1", JobVersion: 3}
+		onCurrent := &domain.JobRun{ProjectID: testProjectID, ID: "run-current", JobID: "job-1", JobVersion: 3}
 		job, err = e.resolveJobForRun(ctx, onCurrent)
 		require.NoError(t, err)
 		assert.Equal(t, 3, job.Version)
@@ -76,14 +76,14 @@ func TestRunsPinnedVersionSurvivesWarmCacheAndRollback(t *testing.T) {
 		e, _ := pinnedVersionExecutor(t, rolledBack, versions)
 		ctx := context.Background()
 
-		startedOnCanary := &domain.JobRun{ID: "run-canary", JobID: "job-1", JobVersion: 3}
+		startedOnCanary := &domain.JobRun{ProjectID: testProjectID, ID: "run-canary", JobID: "job-1", JobVersion: 3}
 		job, err := e.resolveJobForRun(ctx, startedOnCanary)
 		require.NoError(t, err)
 		assert.Equal(t, 3, job.Version, "a run started on the canary version finishes on it")
 		assert.Equal(t, "https://v3.example.com", job.EndpointURL)
 		assert.Equal(t, 3, startedOnCanary.JobVersion)
 
-		startedBefore := &domain.JobRun{ID: "run-before", JobID: "job-1", JobVersion: 2}
+		startedBefore := &domain.JobRun{ProjectID: testProjectID, ID: "run-before", JobID: "job-1", JobVersion: 2}
 		job, err = e.resolveJobForRun(ctx, startedBefore)
 		require.NoError(t, err)
 		assert.Equal(t, 2, job.Version)

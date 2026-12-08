@@ -339,7 +339,7 @@ func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 		exec.completions = newCompletionCoalescer(completions, time.Hour, nil)
 		// Releases the held completion when the test fails, so cleanup does not wait out the window.
 		t.Cleanup(func() { _ = exec.completions.drain(context.Background()) })
-		run := &domain.JobRun{ID: "run-shutdown", JobID: "job-shutdown", Status: domain.RunStateRunning}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-shutdown", JobID: "job-shutdown", Status: domain.RunStateRunning}
 		job := &domain.Job{ID: run.JobID}
 		var wg conc.WaitGroup
 		wg.Go(func() {

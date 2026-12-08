@@ -25,7 +25,7 @@ func TestEmit_NoSubscribers_NoOp(t *testing.T) {
 	// Should return immediately without sending to channel.
 	exec.emit(context.Background(), RunLifecycleEvent{
 		Type: EventCompleted,
-		Run:  &domain.JobRun{ID: "run-1"},
+		Run:  &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 
 	select {
@@ -49,7 +49,7 @@ func TestEmit_NonBlocking_ChannelFull(t *testing.T) {
 		subscribers: []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 	}
 
-	run := &domain.JobRun{ID: "run-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}
 	// Fill the channel.
 	for range bufSize {
 		exec.eventCh <- runEventEnvelope{ctx: context.Background(), event: RunLifecycleEvent{Run: run}}
@@ -82,7 +82,7 @@ func TestEmit_ClosedChannel_Recovers(t *testing.T) {
 	// Should not panic due to defer/recover in emit.
 	exec.emit(context.Background(), RunLifecycleEvent{
 		Type: EventCompleted,
-		Run:  &domain.JobRun{ID: "run-1"},
+		Run:  &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -94,7 +94,7 @@ func TestEmit_DeliversToChannel(t *testing.T) {
 		subscribers: []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 	}
 
-	event := RunLifecycleEvent{Type: EventCompleted, Run: &domain.JobRun{ID: "run-42"}}
+	event := RunLifecycleEvent{Type: EventCompleted, Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-42"}}
 	exec.emit(context.Background(), event)
 
 	select {
@@ -133,7 +133,7 @@ func TestRunEventLoop_FansOutToAll(t *testing.T) {
 
 	go exec.runEventLoop()
 
-	event := RunLifecycleEvent{Type: EventCompleted, Run: &domain.JobRun{ID: "run-1"}}
+	event := RunLifecycleEvent{Type: EventCompleted, Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}}
 	exec.eventCh <- runEventEnvelope{ctx: context.Background(), event: event}
 
 	for i, ch := range []chan RunLifecycleEvent{ch1, ch2, ch3} {
@@ -189,7 +189,7 @@ func TestMetricsSubscriber_RunTransitions(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run:        &domain.JobRun{ID: "run-1"},
+		Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -203,7 +203,7 @@ func TestMetricsSubscriber_SnoozeEvent_IncrementsSnoozeTotal(t *testing.T) {
 		Type:       EventSnoozed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateQueued,
-		Run:        &domain.JobRun{ID: "run-1"},
+		Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -217,7 +217,7 @@ func TestMetricsSubscriber_NonSnooze_NoSnoozeTotal(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run:        &domain.JobRun{ID: "run-1"},
+		Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -230,7 +230,7 @@ func TestMetricsSubscriber_ExecTrace_RecordsHistograms(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run:        &domain.JobRun{ID: "run-1"},
+		Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 		ExecTrace:  &domain.ExecutionTrace{DispatchMs: 42, QueueWaitMs: 100},
 	})
 }
@@ -245,7 +245,7 @@ func TestMetricsSubscriber_NilExecTrace_Skipped(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run:        &domain.JobRun{ID: "run-1"},
+		Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 		ExecTrace:  nil,
 	})
 }
@@ -261,7 +261,7 @@ func TestMetricsSubscriber_TerminalEvent_RecordsRunDuration(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -281,7 +281,7 @@ func TestMetricsSubscriber_NonTerminal_NoRunDuration(t *testing.T) {
 		Type:       EventRetried,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateQueued,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -300,7 +300,7 @@ func TestMetricsSubscriber_Terminal_NilStartedAt_NoRunDuration(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  nil,
 			FinishedAt: &end,
@@ -381,7 +381,7 @@ func TestEmit_ChannelFull_DropCounterNoDeadlock(t *testing.T) {
 		logger:      slog.Default(),
 		subscribers: []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 	}
-	run := &domain.JobRun{ID: "run-drop"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-drop"}
 
 	// Fill the single slot.
 	exec.emit(context.Background(), RunLifecycleEvent{Type: EventCompleted, Run: run})

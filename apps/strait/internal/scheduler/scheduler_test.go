@@ -183,6 +183,12 @@ func (m *mockSchedulerStore) InsertDebouncePendingIfAbsent(_ context.Context, _ 
 func (m *mockSchedulerStore) GetJob(_ context.Context, _ string) (*domain.Job, error) {
 	return nil, nil
 }
+func (m *mockSchedulerStore) GetJobScoped(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
+	return nil, nil
+}
+func (m *mockSchedulerStore) GetRunScoped(ctx context.Context, _ store.TenantScope, id string) (*domain.JobRun, error) {
+	return m.reaper.GetRun(ctx, id)
+}
 func (m *mockSchedulerStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 	return nil, nil
 }

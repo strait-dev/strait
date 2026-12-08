@@ -189,7 +189,7 @@ func TestRecordSuccessfulLatencyAnomaly_SwallowsStatsLookupError(t *testing.T) {
 	require.NotPanics(t, func() {
 		exec.recordSuccessfulLatencyAnomaly(
 			context.Background(),
-			&domain.JobRun{ID: "run-stats-error", JobID: "job-stats-error"},
+			&domain.JobRun{ProjectID: testProjectID, ID: "run-stats-error", JobID: "job-stats-error"},
 			&domain.Job{ID: "job-stats-error"},
 			successfulRunTransition{started: true, execDur: 3 * time.Second},
 			nil,
@@ -206,7 +206,7 @@ func TestRecordSuccessfulLatencyAnomaly_RecordsMetricsWhenConfigured(t *testing.
 	require.NotPanics(t, func() {
 		exec.recordSuccessfulLatencyAnomaly(
 			context.Background(),
-			&domain.JobRun{ID: "run-latency-anomaly", JobID: "job-latency-anomaly"},
+			&domain.JobRun{ProjectID: testProjectID, ID: "run-latency-anomaly", JobID: "job-latency-anomaly"},
 			&domain.Job{ID: "job-latency-anomaly"},
 			successfulRunTransition{started: true, execDur: 3 * time.Second},
 			&orcstore.JobHealthStats{P95DurationSecs: 1},
@@ -358,7 +358,7 @@ func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {
 	})
 
 	startedAt := time.Now().Add(-3 * time.Second)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -389,7 +389,7 @@ func TestHandleSuccess_LatencyNormal(t *testing.T) {
 	})
 
 	startedAt := time.Now().Add(-500 * time.Millisecond)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -420,7 +420,7 @@ func TestHandleSuccess_NoStatsAvailable(t *testing.T) {
 	})
 
 	startedAt := time.Now().Add(-3 * time.Second)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
 	exec.handleSuccess(context.Background(), run, job, nil)

@@ -81,7 +81,7 @@ func (e *Executor) recordSuccessfulLatencyAnomaly(
 			return
 		}
 		var statsErr error
-		stats, statsErr = e.getJobHealthStats(ctx, job.ID, time.Now())
+		stats, statsErr = e.getJobHealthStats(ctx, job.ProjectID, job.ID, time.Now())
 		if statsErr != nil {
 			stats = nil
 		}

@@ -398,7 +398,7 @@ func TestChain_MiddlewarePanic_Propagates(t *testing.T) {
 	}()
 
 	Chain(panicMW)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -427,7 +427,7 @@ func TestChain_HandlerPanic_PropagatesThroughMiddleware(t *testing.T) {
 	}()
 
 	Chain(mw)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -458,7 +458,7 @@ func TestRunEventLoop_SubscriberPanic_CrashesLoop(t *testing.T) {
 
 	exec.eventCh <- runEventEnvelope{
 		ctx:   context.Background(),
-		event: RunLifecycleEvent{Type: EventCompleted, Run: &domain.JobRun{ID: "run-1"}},
+		event: RunLifecycleEvent{Type: EventCompleted, Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}},
 	}
 
 	select {
@@ -483,7 +483,7 @@ func TestEmit_ConcurrentEmits_NoRace(t *testing.T) {
 		wg.Go(func() {
 			exec.emit(context.Background(), RunLifecycleEvent{
 				Type: EventCompleted,
-				Run:  &domain.JobRun{ID: "run-" + strconv.Itoa(i)},
+				Run:  &domain.JobRun{ProjectID: testProjectID, ID: "run-" + strconv.Itoa(i)},
 			})
 		})
 	}
@@ -543,7 +543,7 @@ func TestMetricsSubscriber_ZeroDuration_NotRecorded(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &now,
 			FinishedAt: &now,
@@ -562,7 +562,7 @@ func TestMetricsSubscriber_NegativeDuration_NotRecorded(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &finish,
@@ -582,7 +582,7 @@ func TestMetricsSubscriber_CrashedStatus_RecordsDuration(t *testing.T) {
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateDeadLetter,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -601,7 +601,7 @@ func TestMetricsSubscriber_CanceledStatus_RecordsDuration(t *testing.T) {
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCanceled,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -620,7 +620,7 @@ func TestMetricsSubscriber_ExpiredStatus_RecordsDuration(t *testing.T) {
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateExpired,
-		Run: &domain.JobRun{
+		Run: &domain.JobRun{ProjectID: testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -638,7 +638,7 @@ func TestCompleteRunWithWebhook_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	// Should not panic with cancelled context. The store mock will still succeed.
@@ -653,7 +653,7 @@ func TestCompleteRunWithWebhook_NilFields(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	// nil fields map should not panic.

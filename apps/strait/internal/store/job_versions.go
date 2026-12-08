@@ -74,6 +74,24 @@ func (q *Queries) GetJobAtVersion(ctx context.Context, jobID string, version int
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobAtVersion")
 	defer span.End()
 
+	return q.getJobAtVersion(ctx, jobID, version, "")
+}
+
+// GetJobAtVersionScoped is GetJobAtVersion for a job of the project.
+func (q *Queries) GetJobAtVersionScoped(ctx context.Context, scope ProjectScope, jobID string, version int) (*domain.Job, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobAtVersionScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job at version: %w", err)
+	}
+	return q.getJobAtVersion(ctx, jobID, version, projectID)
+}
+
+// getJobAtVersion reads a job as it was at a version. A projectID holds the job to that project.
+func (q *Queries) getJobAtVersion(ctx context.Context, jobID string, version int, projectID string) (*domain.Job, error) {
+	args := sqlArgs{jobID, version}
 	query := `
 		SELECT jv.job_id, COALESCE(jv.project_id, j.project_id), COALESCE(jv.group_id, j.group_id),
 		       jv.name, jv.slug, jv.description, jv.cron, jv.payload_schema,
@@ -113,8 +131,12 @@ func (q *Queries) GetJobAtVersion(ctx context.Context, jobID string, version int
 		FROM job_versions jv
 		JOIN jobs j ON j.id = jv.job_id
 		WHERE jv.job_id = $1 AND jv.version = $2 AND jv.version <> j.version`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND j.project_id = " + project + " AND " + liveProject(project)
+	}
 
-	job, err := scanJob(q.db.QueryRow(ctx, query, jobID, version))
+	job, err := scanJob(q.db.QueryRow(ctx, query, args...))
 	if err == nil {
 		return job, nil
 	}
@@ -123,7 +145,15 @@ func (q *Queries) GetJobAtVersion(ctx context.Context, jobID string, version int
 	}
 	// The current version is read from the job itself, which also carries the
 	// changes that make no version, such as a pause.
-	job, err = q.GetJob(ctx, jobID)
+	if projectID != "" {
+		scope, scopeErr := NewProjectScope(projectID)
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		job, err = q.GetJobScoped(ctx, scope, jobID)
+	} else {
+		job, err = q.GetJob(ctx, jobID)
+	}
 	if err != nil {
 		return nil, err
 	}

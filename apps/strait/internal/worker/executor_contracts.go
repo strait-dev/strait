@@ -12,11 +12,11 @@ import (
 
 // ExecutorStore is the subset of store operations needed by Executor.
 type ExecutorStore interface {
-	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobAtVersion(ctx context.Context, jobID string, version int) (*domain.Job, error)
-	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
+	GetJobAtVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string, version int) (*domain.Job, error)
+	GetWorkflowStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowStepRun, error)
+	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
+	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
@@ -30,9 +30,10 @@ type ExecutorStore interface {
 		openDuration time.Duration,
 	) error
 	RecordEndpointCircuitSuccess(ctx context.Context, endpointURL string) error
-	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
+	GetJobHealthStatsScoped(ctx context.Context, scope store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error)
 	LookupResolvedEnvironmentVariable(ctx context.Context, scope store.TenantScope, id, name string) (value string, found bool, err error)
-	GetLatestCheckpoint(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
+	GetLatestCheckpointScoped(ctx context.Context, scope store.ProjectScope, runID string) (*domain.RunCheckpoint, error)
+	// GetRun reads the run a worker result or the queue names, before its project is known.
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error

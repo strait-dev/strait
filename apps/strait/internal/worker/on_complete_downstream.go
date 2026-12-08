@@ -221,8 +221,8 @@ func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobR
 // workflowLineageLookup is the part of the job lookup that finds the workflow
 // runs a step's run belongs to.
 type workflowLineageLookup interface {
-	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
+	GetWorkflowStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowStepRun, error)
+	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
 }
 
 // chainNestingLimit bounds the walk up the parents of a sub-workflow run.
@@ -237,13 +237,17 @@ func (t *OnCompleteTrigger) chainDepth(ctx context.Context, run *domain.JobRun) 
 	if !ok || run.WorkflowStepRunID == "" {
 		return depth, nil
 	}
-	step, err := lookup.GetWorkflowStepRun(ctx, run.WorkflowStepRunID)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return 0, fmt.Errorf("chain depth: %w", err)
+	}
+	step, err := lookup.GetWorkflowStepRunScoped(ctx, scope, run.WorkflowStepRunID)
 	if err != nil {
 		return 0, fmt.Errorf("chain depth: %w", err)
 	}
 	id := step.WorkflowRunID
 	for level := 0; id != "" && level < chainNestingLimit; level++ {
-		wfRun, err := lookup.GetWorkflowRun(ctx, id)
+		wfRun, err := lookup.GetWorkflowRunScoped(ctx, scope, id)
 		if err != nil {
 			return 0, fmt.Errorf("chain depth: %w", err)
 		}

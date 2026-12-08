@@ -206,7 +206,7 @@ func (m *covMockBatchStoreWithJobError) DeleteBatchBufferItems(_ context.Context
 	return nil
 }
 
-func (m *covMockBatchStoreWithJobError) GetJob(_ context.Context, _ string) (*domain.Job, error) {
+func (m *covMockBatchStoreWithJobError) GetJobScoped(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
 	return nil, errors.New("job not found")
 }
 

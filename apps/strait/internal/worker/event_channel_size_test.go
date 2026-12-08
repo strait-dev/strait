@@ -62,7 +62,7 @@ func TestEmit_SaturationDropsAndNoDeadlock(t *testing.T) {
 		subscribers:        []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 		saturationLastWarn: make(map[eventChannelKind]time.Time),
 	}
-	run := &domain.JobRun{ID: "r1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "r1"}
 
 	done := make(chan struct{})
 	concWG.Go(func() {

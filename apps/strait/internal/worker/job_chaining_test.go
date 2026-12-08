@@ -87,7 +87,7 @@ func TestOnComplete_ChainDepthFollowsTheProjectSetting(t *testing.T) {
 			jobs := &mockJobLookup{jobs: map[string]*domain.Job{projectID + "/process": {ID: "job-process-1"}}}
 			enqueuer := &mockJobEnqueuer{}
 			oct := NewOnCompleteTrigger(nil, nil, tc.lookup(jobs), enqueuer, nil)
-			run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted, LineageDepth: tc.depth}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted, LineageDepth: tc.depth}
 			job := &domain.Job{ID: "job-1", ProjectID: projectID, OnCompleteTriggerJob: "process"}
 
 			oct.MaybeTrigger(context.Background(), run, job, nil)
@@ -109,7 +109,7 @@ func TestOnComplete_TriggersDownstreamJob(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                   "job-1",
 		ProjectID:            "proj-1",
@@ -154,7 +154,7 @@ func TestOnComplete_TriggersDownstreamWorkflow(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -186,7 +186,7 @@ func TestOnComplete_TriggersBothJobAndWorkflow(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -220,7 +220,7 @@ func TestOnComplete_PassesOutputAsPayload(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	result := json.RawMessage(`{"user":{"id":"u-123"},"count":42}`)
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                   "job-1",
 		ProjectID:            "proj-1",
@@ -250,7 +250,7 @@ func TestOnComplete_PayloadMappingForJob(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	result := json.RawMessage(`{"user":{"id":"u-123","name":"Alice"},"extra":"ignored"}`)
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
@@ -290,7 +290,7 @@ func TestOnComplete_NoTriggerConfigured(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(nil, trigger, nil, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1"}
 
 	oct.MaybeTrigger(context.Background(), run, job, nil)
@@ -312,7 +312,7 @@ func TestOnComplete_JobNotFound(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                   "job-1",
 		ProjectID:            "proj-1",
@@ -339,7 +339,7 @@ func TestOnFailure_TriggersOnDeadLetter(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:            "run-1",
 		Status:        domain.RunStateDeadLetter,
 		FailureReason: domain.FailureReasonJobError,
@@ -390,7 +390,7 @@ func TestOnFailure_TriggersOnTimedOut(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateTimedOut}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateTimedOut}
 	job := &domain.Job{
 		ID:                  "job-1",
 		ProjectID:           "proj-1",
@@ -410,7 +410,7 @@ func TestOnFailure_DoesNotTriggerOnSuccess(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, nil, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                  "job-1",
 		ProjectID:           "proj-1",
@@ -435,7 +435,7 @@ func TestOnFailure_TriggersWorkflow(t *testing.T) {
 	wfTrigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateDeadLetter}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
@@ -467,7 +467,7 @@ func TestOnFailure_PassesErrorContext(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:            "run-1",
 		Status:        domain.RunStateDeadLetter,
 		FailureReason: domain.FailureReasonJobError,
@@ -514,7 +514,7 @@ func TestOnFailure_PayloadMapping(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:     "run-1",
 		Status: domain.RunStateDeadLetter,
 	}
@@ -557,7 +557,7 @@ func TestChainDepth_Enforcement(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: domain.DefaultMaxLineageDepth, // at limit
@@ -586,7 +586,7 @@ func TestChainDepth_Propagation(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: 5,
@@ -618,7 +618,7 @@ func TestChainDepth_StartsAtZero(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: 0,
@@ -651,7 +651,7 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	// depth = 9 should work (limit is 10)
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:           "run-ok",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: domain.DefaultMaxLineageDepth - 1,
@@ -670,7 +670,7 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 	require.Equal(t, 1, okCalls)
 
 	// depth = 10 should NOT work
-	run2 := &domain.JobRun{
+	run2 := &domain.JobRun{ProjectID: testProjectID,
 		ID:           "run-blocked",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: domain.DefaultMaxLineageDepth,
@@ -720,7 +720,7 @@ func FuzzChainDepthOverflow(f *testing.F) {
 		enqueuer := &mockJobEnqueuer{}
 		oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-		run := &domain.JobRun{
+		run := &domain.JobRun{ProjectID: testProjectID,
 			ID:           "r",
 			Status:       domain.RunStateCompleted,
 			LineageDepth: depth,
@@ -797,7 +797,7 @@ func TestChaining_SQLInjectionInJobSlug(t *testing.T) {
 			enqueuer := &mockJobEnqueuer{}
 			oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-			run := &domain.JobRun{ID: "r", Status: domain.RunStateCompleted}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: domain.RunStateCompleted}
 			job := &domain.Job{
 				ID:                   "j",
 				ProjectID:            "p",
@@ -829,7 +829,7 @@ func TestChaining_5MBOutputPayload(t *testing.T) {
 	largeStr := strings.Repeat("x", 5*1024*1024)
 	result, _ := json.Marshal(map[string]string{"data": largeStr})
 
-	run := &domain.JobRun{ID: "r", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                   "j",
 		ProjectID:            "p",
@@ -862,7 +862,7 @@ func TestChaining_ConcurrentCompletions(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
-			run := &domain.JobRun{
+			run := &domain.JobRun{ProjectID: testProjectID,
 				ID:     fmt.Sprintf("run-%d", i),
 				Status: domain.RunStateCompleted,
 			}
@@ -892,7 +892,7 @@ func TestChaining_NilOutputWithMapping(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "r", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                       "j",
 		ProjectID:                "p",
@@ -920,7 +920,7 @@ func TestChaining_UnicodeInPayload(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	result := json.RawMessage(`{"name":"Andre\u0301","city":"Sao Paulo"}`)
-	run := &domain.JobRun{ID: "r", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                   "j",
 		ProjectID:            "p",
@@ -955,7 +955,7 @@ func TestOnFailure_AllTerminalFailureStatuses(t *testing.T) {
 			enqueuer := &mockJobEnqueuer{}
 			oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-			run := &domain.JobRun{ID: "r", Status: status}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}
 			job := &domain.Job{
 				ID:                  "j",
 				ProjectID:           "p",
@@ -991,7 +991,7 @@ func TestOnFailure_NonTerminalStatusesDoNotTrigger(t *testing.T) {
 			enqueuer := &mockJobEnqueuer{}
 			oct := NewOnCompleteTrigger(nil, nil, nil, enqueuer, nil)
 
-			run := &domain.JobRun{ID: "r", Status: status}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}
 			job := &domain.Job{
 				ID:                  "j",
 				ProjectID:           "p",

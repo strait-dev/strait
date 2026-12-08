@@ -120,7 +120,7 @@ func (m *mockDebounceStore) InsertDebouncePendingIfAbsent(_ context.Context, d *
 	return true, nil
 }
 
-func (m *mockDebounceStore) GetJob(_ context.Context, id string) (*domain.Job, error) {
+func (m *mockDebounceStore) GetJobScoped(_ context.Context, _ store.TenantScope, id string) (*domain.Job, error) {
 	if m.jobs != nil {
 		if job, ok := m.jobs[id]; ok {
 			return job, nil
@@ -129,7 +129,7 @@ func (m *mockDebounceStore) GetJob(_ context.Context, id string) (*domain.Job, e
 	return nil, nil
 }
 
-func (m *mockDebounceStore) GetRun(_ context.Context, id string) (*domain.JobRun, error) {
+func (m *mockDebounceStore) GetRunScoped(_ context.Context, _ store.TenantScope, id string) (*domain.JobRun, error) {
 	if m.runs != nil {
 		if run, ok := m.runs[id]; ok {
 			return run, nil

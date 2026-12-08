@@ -42,7 +42,7 @@ func (e *Executor) prefetchDispatchGuards(
 			healthAllowed:  state.HealthAllowed,
 		}
 		if e.shouldLoadAdaptiveTimeoutStats(policy) {
-			cached.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ID, now)
+			cached.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
 		}
 		return cached
 	}
@@ -71,7 +71,7 @@ func (e *Executor) prefetchDispatchGuards(
 	})
 	if e.shouldLoadAdaptiveTimeoutStats(policy) {
 		prefetchWG.Go(func() {
-			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ID, now)
+			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
 		})
 	}
 	prefetchWG.Wait()

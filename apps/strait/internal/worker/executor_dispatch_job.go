@@ -23,7 +23,11 @@ func (e *Executor) resolveJobForRun(ctx context.Context, run *domain.JobRun) (*d
 
 	if current == nil {
 		loadCurrent := func(loadCtx context.Context, jobID string) (*domain.Job, error) {
-			job, gerr := e.store.GetJob(loadCtx, jobID)
+			scope, serr := store.NewProjectScope(run.ProjectID)
+			if serr != nil {
+				return nil, serr
+			}
+			job, gerr := e.store.GetJobScoped(loadCtx, scope, jobID)
 			if gerr != nil {
 				return nil, gerr
 			}
@@ -52,7 +56,11 @@ func (e *Executor) resolveJobForRun(ctx context.Context, run *domain.JobRun) (*d
 	}
 
 	loadVersion := func(loadCtx context.Context, key jobVersionKey) (*domain.Job, error) {
-		job, err := e.store.GetJobAtVersion(loadCtx, key.JobID, key.Version)
+		scope, serr := store.NewProjectScope(run.ProjectID)
+		if serr != nil {
+			return nil, serr
+		}
+		job, err := e.store.GetJobAtVersionScoped(loadCtx, scope, key.JobID, key.Version)
 		if err != nil {
 			return nil, err
 		}

@@ -27,7 +27,7 @@ func TestCompleteRunWithWebhook_NoTxPool_NoWebhook(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0) // txPool is nil by default
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
@@ -48,7 +48,7 @@ func TestCompleteRunWithWebhook_NoTxPool_WithWebhook(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0) // txPool is nil
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
@@ -189,7 +189,7 @@ func TestCompleteRunWithWebhook_StoreError_Propagated(t *testing.T) {
 	}
 	exec := newSnoozeTestExecutor(t, store, 0)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
@@ -218,7 +218,7 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 	exec.terminalRetryInitial = time.Millisecond
 	exec.terminalRetryMax = time.Millisecond
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
@@ -244,7 +244,7 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorStopsOnContextCancel(t *testi
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(ctx, run, job,
@@ -259,7 +259,7 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	result := json.RawMessage(`{"ok":true}`)
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:     "run-1",
 		JobID:  "job-1",
 		Status: domain.RunStateRunning,
@@ -320,7 +320,7 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 	t.Parallel()
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:     "run-1",
 		JobID:  "job-1",
 		Status: domain.RunStateRunning,

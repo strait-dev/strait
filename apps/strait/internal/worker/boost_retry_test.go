@@ -238,7 +238,7 @@ func TestHandleFailure_BoostNotAppliedWhenPoisonPill(t *testing.T) {
 	threshold := 3
 	errBody := "fail"
 	endpointErr := &domain.EndpointError{StatusCode: 500, Body: errBody}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Priority: 3, Metadata: map[string]string{
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 3, Priority: 3, Metadata: map[string]string{
 		"_error_hash":       errorHashForError(endpointErr),
 		"_error_hash_count": "2",
 	}}
@@ -266,7 +266,7 @@ func TestHandleFailure_BoostAppliedWhenPoisonPillNotTriggered(t *testing.T) {
 		PollInterval:  time.Hour,
 	})
 	// No PoisonPillThreshold set, so poison pill is disabled.
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Priority: 3}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 3, Priority: 3}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2}
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
@@ -451,7 +451,7 @@ func TestHandleFailure_CumulativeBoostAcrossRetries(t *testing.T) {
 		store.statusCalls = nil
 		store.mu.Unlock()
 
-		run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: i + 1, Priority: priority}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: i + 1, Priority: priority}
 		exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
 
 		gotPriority := requireRetryPriority(t, store.statusUpdates())
@@ -486,7 +486,7 @@ func TestHandleFailure_CumulativeBoostWithBoostOne(t *testing.T) {
 		store.statusCalls = nil
 		store.mu.Unlock()
 
-		run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: i + 1, Priority: priority}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: i + 1, Priority: priority}
 		exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
 
 		gotPriority := requireRetryPriority(t, store.statusUpdates())
@@ -521,7 +521,7 @@ func TestHandleTimeout_CumulativeBoostAcrossRetries(t *testing.T) {
 		store.statusCalls = nil
 		store.mu.Unlock()
 
-		run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: i + 1, Priority: priority, Status: domain.RunStateRunning}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: i + 1, Priority: priority, Status: domain.RunStateRunning}
 		exec.handleTimeout(context.Background(), run, job, policy, nil)
 
 		gotPriority := requireRetryPriority(t, store.statusUpdates())
@@ -548,7 +548,7 @@ func TestHandleFailure_BoostWithMaxIntPriority(t *testing.T) {
 		PollInterval:  time.Hour,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: math.MaxInt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Priority: math.MaxInt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 1, MaxAttempts: 3}
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
@@ -569,7 +569,7 @@ func TestHandleFailure_BoostDoesNotMutateOriginalRun(t *testing.T) {
 		PollInterval:  time.Hour,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 5, MaxAttempts: 3}
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
@@ -594,10 +594,10 @@ func TestHandleTimeout_BoostFieldsMapIsolation(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 
 	// Two consecutive timeout retries should each have their own fields map
-	run1 := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 0, Status: domain.RunStateRunning}
+	run1 := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 0, Status: domain.RunStateRunning}
 	exec.handleTimeout(context.Background(), run1, job, policy, nil)
 
-	run2 := &domain.JobRun{ID: "run-2", JobID: "job-1", Attempt: 1, Priority: 5, Status: domain.RunStateRunning}
+	run2 := &domain.JobRun{ProjectID: testProjectID, ID: "run-2", JobID: "job-1", Attempt: 1, Priority: 5, Status: domain.RunStateRunning}
 	exec.handleTimeout(context.Background(), run2, job, policy, nil)
 
 	calls := store.statusUpdates()
@@ -629,7 +629,7 @@ func TestHandleFailure_NegativePriorityWithBoost(t *testing.T) {
 		PollInterval:  time.Hour,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: -5}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Priority: -5}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 3, MaxAttempts: 3}
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
@@ -657,7 +657,7 @@ func TestHandleFailure_BoostWithStoreError(t *testing.T) {
 		PollInterval:  time.Hour,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2, MaxAttempts: 3}
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
@@ -684,7 +684,7 @@ func TestHandleTimeout_BoostWithStoreError(t *testing.T) {
 		PollInterval:  time.Hour,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Priority: 3, Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2, MaxAttempts: 3}
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
@@ -713,8 +713,8 @@ func TestHandleFailure_BoostConsistencyBetweenFailureAndTimeout(t *testing.T) {
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 3, MaxAttempts: 5}
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 
-	failureRun := &domain.JobRun{ID: "run-f", JobID: "job-1", Attempt: 2, Priority: 4}
-	timeoutRun := &domain.JobRun{ID: "run-t", JobID: "job-1", Attempt: 2, Priority: 4, Status: domain.RunStateRunning}
+	failureRun := &domain.JobRun{ProjectID: testProjectID, ID: "run-f", JobID: "job-1", Attempt: 2, Priority: 4}
+	timeoutRun := &domain.JobRun{ProjectID: testProjectID, ID: "run-t", JobID: "job-1", Attempt: 2, Priority: 4, Status: domain.RunStateRunning}
 
 	failureExec.handleFailure(context.Background(), failureRun, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
 	timeoutExec.handleTimeout(context.Background(), timeoutRun, job, policy, nil)
@@ -760,7 +760,7 @@ func TestHandleFailure_RapidSequentialRetriesNoDataRace(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			run := &domain.JobRun{
+			run := &domain.JobRun{ProjectID: testProjectID,
 				ID: fmt.Sprintf("run-%d", i), JobID: "job-1",
 				Attempt: 1, Priority: i % 10,
 			}

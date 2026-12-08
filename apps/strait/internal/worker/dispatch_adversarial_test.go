@@ -683,7 +683,7 @@ func TestDispatchToEndpoint_MalformedURL_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{})}
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -718,7 +718,7 @@ func TestDispatchToEndpoint_ExtraHeaders_Injected(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client()}
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -759,7 +759,7 @@ func TestDispatchToEndpoint_LargeResponseBody_Rejected(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client()}
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,

@@ -39,7 +39,11 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 		return fallback, nil
 	}
 
-	stepRun, err := e.store.GetWorkflowStepRun(ctx, run.WorkflowStepRunID)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return fallback, err
+	}
+	stepRun, err := e.store.GetWorkflowStepRunScoped(ctx, scope, run.WorkflowStepRunID)
 	if err != nil {
 		return fallback, err
 	}
@@ -47,7 +51,7 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 		return fallback, fmt.Errorf("%w: %s", store.ErrWorkflowStepRunNotFound, run.WorkflowStepRunID)
 	}
 
-	runVersion, err := e.getWorkflowRunVersion(ctx, stepRun.WorkflowRunID)
+	runVersion, err := e.getWorkflowRunVersion(ctx, scope, stepRun.WorkflowRunID)
 	if err != nil {
 		return fallback, err
 	}
@@ -55,7 +59,7 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 		return fallback, nil
 	}
 
-	steps, err := e.getWorkflowStepsForVersion(ctx, runVersion.WorkflowID, runVersion.Version)
+	steps, err := e.getWorkflowStepsForVersion(ctx, scope, runVersion.WorkflowID, runVersion.Version)
 	if err != nil {
 		return fallback, err
 	}
@@ -88,9 +92,9 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 	return fallback, nil
 }
 
-func (e *Executor) getWorkflowRunVersion(ctx context.Context, workflowRunID string) (workflowRunVersion, error) {
+func (e *Executor) getWorkflowRunVersion(ctx context.Context, scope store.ProjectScope, workflowRunID string) (workflowRunVersion, error) {
 	loader := func(loadCtx context.Context, key string) (workflowRunVersion, error) {
-		wfRun, err := e.store.GetWorkflowRun(loadCtx, key)
+		wfRun, err := e.store.GetWorkflowRunScoped(loadCtx, scope, key)
 		if err != nil {
 			return workflowRunVersion{}, err
 		}
@@ -105,10 +109,10 @@ func (e *Executor) getWorkflowRunVersion(ctx context.Context, workflowRunID stri
 	return e.runVersionCache.Load(ctx, workflowRunID, loader)
 }
 
-func (e *Executor) getWorkflowStepsForVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+func (e *Executor) getWorkflowStepsForVersion(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
 	key := workflowStepsVersionKey{WorkflowID: workflowID, Version: version}
 	loader := func(loadCtx context.Context, loadKey workflowStepsVersionKey) ([]domain.WorkflowStep, error) {
-		steps, err := e.store.ListStepsByWorkflowVersion(loadCtx, loadKey.WorkflowID, loadKey.Version)
+		steps, err := e.store.ListStepsByWorkflowVersionScoped(loadCtx, scope, loadKey.WorkflowID, loadKey.Version)
 		if err != nil {
 			return nil, err
 		}

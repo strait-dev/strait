@@ -238,7 +238,7 @@ func TestOnCompleteTrigger_EmptyResult(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
 		OnCompleteTriggerWorkflow: "deploy",
@@ -270,7 +270,7 @@ func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 	}
 	result, _ := json.Marshal(map[string]any{"items": items})
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
 		OnCompleteTriggerWorkflow: "process",
@@ -297,7 +297,7 @@ func TestOnCompleteTrigger_PayloadMappingError(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
 		OnCompleteTriggerWorkflow: "deploy",
@@ -332,7 +332,7 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			run := &domain.JobRun{
+			run := &domain.JobRun{ProjectID: testProjectID,
 				ID:     fmt.Sprintf("run-%d", i),
 				Status: domain.RunStateCompleted,
 			}
@@ -376,7 +376,7 @@ func TestOnCompleteTrigger_AllNonCompletedStatuses(t *testing.T) {
 				&mockWorkflowLookup{workflows: map[string]*domain.Workflow{"p/w": {ID: "wf"}}},
 				trigger, nil, nil, nil,
 			)
-			run := &domain.JobRun{ID: "r", Status: status}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}
 			job := &domain.Job{ID: "j", ProjectID: "p", OnCompleteTriggerWorkflow: "w"}
 			oct.MaybeTrigger(context.Background(), run, job, nil)
 

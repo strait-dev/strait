@@ -116,7 +116,7 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 			},
 		}
 		exec, _ := newSigningTestExecutor(t, store)
-		run := &domain.JobRun{ID: "run-1", JobID: "job-sign", JobVersion: 2, Attempt: 1, Payload: []byte(`{"n":1}`)}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-sign", JobVersion: 2, Attempt: 1, Payload: []byte(`{"n":1}`)}
 
 		for attempt := 1; attempt <= 4; attempt++ {
 			run.Attempt = attempt
@@ -144,7 +144,7 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 		}
 		first, rdb := newSigningTestExecutor(t, store)
 		second := newSigningTestExecutorOn(t, store, rdb)
-		run := &domain.JobRun{ID: "run-2", JobID: "job-sign", JobVersion: 2, Attempt: 1, Payload: []byte(`{"n":2}`)}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-2", JobID: "job-sign", JobVersion: 2, Attempt: 1, Payload: []byte(`{"n":2}`)}
 
 		for attempt, exec := range []*Executor{first, second, second} {
 			run.Attempt = attempt + 1
@@ -178,7 +178,7 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 			},
 		}
 		exec, rdb := newSigningTestExecutor(t, store)
-		run := &domain.JobRun{ID: "run-3", JobID: "job-sign", JobVersion: 2, Attempt: 1}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-3", JobID: "job-sign", JobVersion: 2, Attempt: 1}
 		_, err := exec.resolveJobForRun(t.Context(), run)
 		require.NoError(t, err)
 
@@ -210,7 +210,7 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 			},
 		}
 		exec, rdb := newSigningTestExecutor(t, store)
-		run := &domain.JobRun{ID: "run-4", JobID: "job-sign", JobVersion: 2, Attempt: 1, Payload: []byte(`{}`)}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-4", JobID: "job-sign", JobVersion: 2, Attempt: 1, Payload: []byte(`{}`)}
 
 		for attempt := 1; attempt <= 3; attempt++ {
 			run.Attempt = attempt
