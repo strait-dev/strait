@@ -13,6 +13,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,6 +162,19 @@ func (b beforeHeartbeat) Exec(ctx context.Context, sql string, args ...any) (pgc
 		b.step()
 	}
 	return b.DBTX.Exec(ctx, sql, args...)
+}
+
+// SendBatch carries a bound write, which names its project in the batch that holds it.
+func (b beforeHeartbeat) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	for _, query := range batch.QueuedQueries {
+		if strings.Contains(query.SQL, "UPDATE run_attempts") {
+			b.step()
+			break
+		}
+	}
+	return b.DBTX.(interface {
+		SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+	}).SendBatch(ctx, batch)
 }
 
 func TestSDKHeartbeatIsFencedByTheClaim(t *testing.T) {
