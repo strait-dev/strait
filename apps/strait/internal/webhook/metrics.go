@@ -28,11 +28,11 @@ func deliveryMetrics() *deliveryInstruments {
 		meter := otel.Meter("strait/webhook")
 		deliveryInstrumentSet.inFlight, _ = meter.Int64UpDownCounter("strait_webhook_deliveries_in_flight",
 			metric.WithDescription("Delivery requests this node is sending"))
-		deliveryInstrumentSet.claimSize, _ = meter.Int64Histogram("strait_webhook_claim_size",
+		deliveryInstrumentSet.claimSize, _ = meter.Int64Histogram("strait_webhook_claim_items",
 			metric.WithDescription("Deliveries taken by one claim that found work"))
 		deliveryInstrumentSet.hostSaturated, _ = meter.Int64Counter("strait_webhook_host_saturated_total",
 			metric.WithDescription("Times an endpoint host reached this node's concurrency limit for one host"))
-		deliveryInstrumentSet.outcomeBatchSize, _ = meter.Int64Histogram("strait_webhook_outcome_batch_size",
+		deliveryInstrumentSet.outcomeBatchSize, _ = meter.Int64Histogram("strait_webhook_outcome_batch_items",
 			metric.WithDescription("Delivery outcomes written by one statement"))
 		deliveryInstrumentSet.breakerTransitions, _ = meter.Int64Counter("strait_webhook_breaker_transitions_total",
 			metric.WithDescription("Circuit breaker state changes on this node, by new state"))
