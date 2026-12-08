@@ -233,3 +233,82 @@ runner type, never against a number in a doc.
 `Benchmark*` functions sit next to the code they measure. Compare before and after with
 `-count` of at least 5 and `benchstat`; one run is noise. The Benchmarks workflow runs them
 by hand only.
+
+## Diagnosing a load run
+
+A throughput or latency number says a run is slow, not why. `test/loadtest/diag` records, over
+the same window, where Postgres sessions wait, which statements run and how many per run, and
+the server's pprof profiles, so two binaries can be compared on the same load.
+
+What a window records:
+
+- **Wait events.** Every 50 ms it reads `pg_stat_activity` and counts the busy sessions by wait
+  event (`Lock:transactionid`, `IO:DataFileRead`, `LWLock:*`, `Client:ClientRead`, or "CPU" for a
+  session that is active and not waiting) with the statements that sat in each. A session that
+  waits on a lock is listed with the last statement of the session that holds it, and a session
+  idle in a transaction is listed by its last statement. A transaction that holds a pooled
+  connection while it waits for something outside the database shows up there.
+- **Statements per run.** The change of `pg_stat_statements` between the start and the end of
+  the window, per query text and grouped by shape (`INSERT runs`, `UPDATE usage_daily`,
+  `CALL pgque.receive`, `TX COMMIT`), as calls per run, milliseconds per run and mean time. The
+  counters are not reset, so a harness that reads them itself is not disturbed.
+- **Profiles.** A CPU profile (20 s by default, starting 5 s into the window) and the allocs,
+  mutex, block and goroutine profiles at the end, written as `.pb.gz` files, with the top
+  functions of each in the report when `go` is on the `PATH`.
+
+Files for a window labelled `L`: `L.diag.txt` (read this), `L.diag.json` (what `compare`
+reads), and `L.<profile>.pb.gz` (open with `go tool pprof`).
+
+### Turning it on in a harness
+
+The harness calls `diag.Start` when its measured window opens and `Session.Stop(ctx, runs)` when
+it closes, then `Report.WriteFiles(dir, label)`. `diag.FromEnv` reads these variables, so a run
+turns it on without a code change:
+
+| Variable | Meaning |
+|---|---|
+| `LOADDIAG_DIR` | Turns the diagnostics on and names the output directory. |
+| `LOADDIAG_SECRET` | Profiling secret, at least 16 characters. Default `loaddiag-profiling-secret`. |
+| `LOADDIAG_SAMPLE` | Wait sampling interval. Default `50ms`. |
+| `LOADDIAG_CPU_SECONDS` | CPU profile length, at most 30. Default 20. |
+| `LOADDIAG_NO_PROFILES` | Any value skips the pprof capture. |
+
+`Env.ServerSettings()` returns the server settings that serve the profiles
+(`STRAIT_PROFILING_ENABLED=true` and `STRAIT_PROFILING_SECRET`); the harness merges them into the
+environment of the server it starts. `Env.Start(ctx, dsn, statementsDSN, serverURL)` opens the
+session.
+
+### Attaching by hand
+
+Against a database and server that already run:
+
+```bash
+cd apps/strait
+go run ./test/loadtest/diag/cmd/loaddiag record \
+  -dsn postgres://bench:bench@127.0.0.1:55432/bench_app \
+  -statements-dsn postgres://bench:bench@127.0.0.1:55432/postgres \
+  -pprof-url http://127.0.0.1:8080 -secret "$STRAIT_PROFILING_SECRET" \
+  -duration 40s -runs 12000 -out ./diag -label v2-300
+go run ./test/loadtest/diag/cmd/loaddiag compare ./diag/master-300.diag.json ./diag/v2-300.diag.json
+```
+
+`compare` lines two reports up by statement shape and by statement text, largest increase in
+calls per run first, so a binary whose SQL differs in column lists or table names still lines up
+with the other. Pass `-runs` (the runs the window created) or per-run figures stay at zero.
+
+### What it needs and what it cannot say
+
+- `pg_stat_statements` must be in `shared_preload_libraries` and created with
+  `CREATE EXTENSION` in one database; pass that database as the statements DSN when it is not the
+  one under load. Without it the report notes that the statement table is empty and still records
+  waits and profiles.
+- The role needs to read other sessions' queries (a superuser or `pg_read_all_stats`).
+- The allocs, mutex, block and goroutine profiles are totals since the process started, so start
+  a fresh server per window, or they include earlier load. The CPU
+  profile covers only its own seconds.
+- The profiling routes allow 30 requests a minute per client; a window uses five and retries a
+  throttled answer. An overloaded server may not answer the CPU profile in time; the report then
+  notes it.
+- A wait reading is a sample at one instant every 50 ms. It ranks where sessions spent time; it
+  does not time a lock. Use the share of readings, not the count, to compare two runs.
+- Statement shapes are a best effort from the query text. The statement table is the source.
