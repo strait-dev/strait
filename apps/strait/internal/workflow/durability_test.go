@@ -41,7 +41,7 @@ func TestStepDurability(t *testing.T) {
 				return boom
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{ID: "s1", StepRef: "s1"}}, nil
@@ -111,7 +111,7 @@ func TestStepDurability(t *testing.T) {
 		var completedRun bool
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{
@@ -150,7 +150,7 @@ func TestStepDurability(t *testing.T) {
 		for _, status := range []domain.WorkflowRunStatus{domain.WfStatusPaused, domain.WfStatusCompleted, domain.WfStatusFailed} {
 			ms := &mockCallbackStore{
 				getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-					return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: status}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: status}, nil
 				},
 				listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
 					return []domain.WorkflowStep{{ID: "a", StepRef: "a"}}, nil

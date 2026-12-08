@@ -44,9 +44,10 @@ func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *test
 	cb := NewStepCallback(store, nil, nil)
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-		ID:     "jr-comp",
-		Status: domain.RunStateCompleted,
-		Result: json.RawMessage(`{"refunded":true}`),
+		ID:        "jr-comp",
+		ProjectID: "proj-1",
+		Status:    domain.RunStateCompleted,
+		Result:    json.RawMessage(`{"refunded":true}`),
 		Metadata: map[string]string{
 			domain.RunMetadataCompensationRunID:         "cr-1",
 			domain.RunMetadataCompensationWorkflowRunID: "wfr-1",
@@ -83,9 +84,10 @@ func TestOnJobRunTerminal_CompensationFailureMarksWorkflowFailed(t *testing.T) {
 	cb := NewStepCallback(store, nil, nil)
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-		ID:     "jr-comp",
-		Status: domain.RunStateFailed,
-		Error:  "refund failed",
+		ID:        "jr-comp",
+		ProjectID: "proj-1",
+		Status:    domain.RunStateFailed,
+		Error:     "refund failed",
 		Metadata: map[string]string{
 			domain.RunMetadataCompensationRunID:         "cr-1",
 			domain.RunMetadataCompensationWorkflowRunID: "wfr-1",

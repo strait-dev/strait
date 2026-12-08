@@ -96,8 +96,8 @@ func (m *mockSchedulerStore) ListStepRunsByWorkflowRun(ctx context.Context, work
 	return m.reaper.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
 }
 
-func (m *mockSchedulerStore) UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
-	return m.reaper.UpdateWorkflowRunStatus(ctx, id, from, to, fields)
+func (m *mockSchedulerStore) UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+	return m.reaper.UpdateWorkflowRunStatusScoped(ctx, scope, id, from, to, fields)
 }
 
 func (m *mockSchedulerStore) UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error {

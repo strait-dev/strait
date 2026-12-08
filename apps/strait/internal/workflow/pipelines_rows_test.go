@@ -279,7 +279,7 @@ func TestPipelineHiddenOutput(t *testing.T) {
 				return nil
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{ID: "s1", StepRef: "s1"}}, nil

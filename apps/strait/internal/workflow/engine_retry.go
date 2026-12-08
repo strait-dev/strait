@@ -222,7 +222,7 @@ func (e *WorkflowEngine) startRetryReadySteps(ctx context.Context, wfRun *domain
 		runningStarts := 0
 		for _, root := range ready {
 			if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
-				if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
+				if err := e.setStepRunStatus(ctx, wfRun.ProjectID, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
 					return fmt.Errorf("set retry step waiting %s: %w", root.step.StepRef, err)
 				}
 				root.stepRun.Status = domain.StepWaiting

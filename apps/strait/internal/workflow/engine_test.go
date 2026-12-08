@@ -253,7 +253,7 @@ func (s *nonBootstrapEngineStore) CreateWorkflowRun(ctx context.Context, run *do
 	return nil
 }
 
-func (s *nonBootstrapEngineStore) UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+func (s *nonBootstrapEngineStore) UpdateWorkflowRunStatusScoped(ctx context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
 	if s.updateWorkflowRunStatusFn != nil {
 		return s.updateWorkflowRunStatusFn(ctx, id, from, to, fields)
 	}
@@ -271,7 +271,7 @@ func TestBootstrapWorkflowRunFallsBackWhenStoreHasNoBootstrapMethod(t *testing.T
 	t.Parallel()
 
 	startedAt := time.Unix(1_704_067_200, 0).UTC()
-	wfRun := &domain.WorkflowRun{ID: "wr-fallback"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-fallback"}
 	stepRuns := []domain.WorkflowStepRun{
 		{ID: "sr-a", WorkflowRunID: wfRun.ID, StepRef: "a"},
 		{ID: "sr-b", WorkflowRunID: wfRun.ID, StepRef: "b"},
@@ -321,7 +321,7 @@ func TestBootstrapWorkflowRunFallbackReportsStepCreateError(t *testing.T) {
 	}
 	engine := NewWorkflowEngine(store, &mockEngineQueue{}, slog.Default())
 
-	err := engine.bootstrapWorkflowRun(context.Background(), &domain.WorkflowRun{ID: "wr-fallback"}, []domain.WorkflowStepRun{
+	err := engine.bootstrapWorkflowRun(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-fallback"}, []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a"},
 		{ID: "sr-b", StepRef: "b"},
 	}, time.Now(), 0)
@@ -1009,7 +1009,7 @@ func TestTriggerWorkflow_NestingDepthExceeded(t *testing.T) {
 		},
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			if id == "parent-run" {
-				return &domain.WorkflowRun{ID: "parent-run"}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "parent-run"}, nil
 			}
 			return nil, nil
 		},
@@ -1782,7 +1782,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 				return []domain.WorkflowStepRun{{ID: "sr-1", StepRef: "s1", Status: domain.StepCompleted}}, nil
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{ID: "s1", StepRef: "s1"}}, nil
@@ -1826,7 +1826,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 				return nil
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{
@@ -1879,7 +1879,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 				return []domain.WorkflowStepRun{{ID: "sr-1", StepRef: "s1", Status: domain.StepCanceled}}, nil
 			},
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -1921,7 +1921,7 @@ func TestStepCallback_OnJobRunTerminal_PausedWorkflowDoesNotScheduleChildren(t *
 			return []depResult{{StepRunID: "sr-child", StepRef: "child", DepsCompleted: 1, DepsRequired: 1}}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{ID: "step-parent", StepRef: "parent"}, {ID: "step-child", StepRef: "child", JobID: "job-1", DependsOn: []string{"parent"}}}, nil
@@ -2181,7 +2181,7 @@ func TestCancelRemainingSteps_Engine(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.cancelRemainingSteps(context.Background(), "wr-1")
+		err := cb.cancelRemainingSteps(context.Background(), "p-1", "wr-1")
 		require.NoError(
 			t, err)
 
@@ -2214,7 +2214,7 @@ func TestCancelRemainingSteps_Engine(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.cancelRemainingSteps(context.Background(), "wr-1")
+		err := cb.cancelRemainingSteps(context.Background(), "p-1", "wr-1")
 		require.NoError(
 			t, err)
 		require.Equal(t, 0, updateCalls)
@@ -2229,7 +2229,7 @@ func TestCancelRemainingSteps_Engine(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.cancelRemainingSteps(context.Background(), "wr-1")
+		err := cb.cancelRemainingSteps(context.Background(), "p-1", "wr-1")
 		require.Error(t,
 			err)
 		assert.Contains(
@@ -2249,7 +2249,7 @@ func TestCancelRemainingSteps_Engine(t *testing.T) {
 		}
 
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
-		err := cb.cancelRemainingSteps(context.Background(), "wr-1")
+		err := cb.cancelRemainingSteps(context.Background(), "p-1", "wr-1")
 		require.Error(t,
 			err)
 		assert.Contains(
@@ -2282,7 +2282,7 @@ func TestStepCallback_OnJobRunTerminal_UpdateStepRunStatusErrorWrapped(t *testin
 			return &domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "s1", Status: domain.StepRunning}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -2331,7 +2331,7 @@ func TestStepCallback_OnJobRunTerminal_ProcessCompletedStepErrorWrapped(t *testi
 			return &domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "s1", Status: domain.StepRunning}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -2363,7 +2363,7 @@ func TestStepCallback_OnJobRunTerminal_ProcessFailedStepErrorWrapped(t *testing.
 			return nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "s1", RetryMaxAttempts: 0, OnFailure: domain.FailWorkflow}}, nil
@@ -2452,7 +2452,7 @@ func TestStepCallback_OnJobRunTerminal_FailedRunWithStepRetryPolicy(t *testing.T
 			return nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "s1", OnFailure: domain.FailWorkflow, RetryMaxAttempts: 3}}, nil
@@ -2486,7 +2486,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		skipCalls := make(map[string]domain.StepRunStatus)
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{
@@ -2509,7 +2509,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 		wc := buildWfCtx(
-			&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
+			&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
 			[]domain.WorkflowStep{
 				{StepRef: "a"},
 				{StepRef: "b", DependsOn: []string{"a"}},
@@ -2539,7 +2539,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		skipCalls := make(map[string]domain.StepRunStatus)
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{
@@ -2564,7 +2564,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 		wc := buildWfCtx(
-			&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
+			&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
 			[]domain.WorkflowStep{
 				{StepRef: "a"},
 				{StepRef: "b", DependsOn: []string{"a"}},
@@ -2593,7 +2593,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		updateCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{
@@ -2615,7 +2615,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 		// Fail "leaf" which has no dependents
 		wc := buildWfCtx(
-			&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
+			&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
 			[]domain.WorkflowStep{
 				{StepRef: "a"},
 				{StepRef: "leaf", DependsOn: []string{"a"}},
@@ -2636,7 +2636,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		skipCalls := make(map[string]domain.StepRunStatus)
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{
@@ -2659,7 +2659,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 		wc := buildWfCtx(
-			&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
+			&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
 			[]domain.WorkflowStep{
 				{StepRef: "a"},
 				{StepRef: "b", DependsOn: []string{"a"}},
@@ -2695,7 +2695,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 		wc := buildWfCtx(
-			&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
+			&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1},
 			[]domain.WorkflowStep{{StepRef: "a"}, {StepRef: "b", DependsOn: []string{"a"}}},
 		)
 		err := cb.skipDependentSteps(context.Background(), "wr-1", wc, "a")
@@ -2884,7 +2884,7 @@ func TestStepCallback_ApproveStep(t *testing.T) {
 				return []domain.WorkflowStepRun{{ID: "sr-1", StepRef: "s1", Status: domain.StepCompleted}}, nil
 			},
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3126,7 +3126,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		updated := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}, {StepRef: "child", DependsOn: []string{"s1"}}}, nil
@@ -3181,7 +3181,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		t.Parallel()
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}, {StepRef: "child", DependsOn: []string{"s1"}}}, nil
@@ -3320,7 +3320,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		updateCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3366,7 +3366,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		stepUpdated := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3404,7 +3404,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		stepUpdated := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3451,7 +3451,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		updateCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3493,7 +3493,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		updateCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3535,7 +3535,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 		updateCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}}, nil
@@ -3819,7 +3819,7 @@ func TestStepCallback_ForceCompleteStep(t *testing.T) {
 		updated := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}, {StepRef: "child", DependsOn: []string{"s1"}}}, nil
@@ -3876,7 +3876,7 @@ func TestStepCallback_ForceCompleteStep(t *testing.T) {
 		t.Parallel()
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "s1"}, {StepRef: "child", DependsOn: []string{"s1"}}}, nil
@@ -3963,7 +3963,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		t.Parallel()
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", Status: domain.WfStatusRunning}, nil
 			},
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
@@ -3995,7 +3995,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		t.Parallel()
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusPaused}, nil
 			},
 			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return errors.New("db down")
@@ -4015,7 +4015,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		var queueRequeueCalled, storeRequeueCalled bool
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
 			},
 			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
@@ -4105,7 +4105,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		enqueueCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
 			},
 			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
@@ -4135,7 +4135,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		enqueueCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
 			},
 			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
@@ -4165,7 +4165,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		enqueueCalled := false
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, MaxParallelSteps: 1, Status: domain.WfStatusPaused}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, MaxParallelSteps: 1, Status: domain.WfStatusPaused}, nil
 			},
 			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
@@ -4426,7 +4426,7 @@ func TestRetryWorkflowRun(t *testing.T) {
 		t.Parallel()
 		ms := &mockEngineStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "run-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-1", Status: domain.WfStatusRunning}, nil
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
@@ -4443,7 +4443,8 @@ func TestRetryWorkflowRun(t *testing.T) {
 		ms := &mockEngineStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{
-					ID: "run-1", WorkflowID: "wf-1", Status: domain.WfStatusFailed, WorkflowVersion: 1,
+					ProjectID: "proj-1",
+					ID:        "run-1", WorkflowID: "wf-1", Status: domain.WfStatusFailed, WorkflowVersion: 1,
 				}, nil
 			},
 			getWorkflowFn: func(_ context.Context, _ string) (*domain.Workflow, error) {
@@ -5145,7 +5146,7 @@ func TestStartSubWorkflowStep(t *testing.T) {
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				if id == "ancestor-run" {
-					return &domain.WorkflowRun{ID: "ancestor-run", ParentWorkflowRunID: ""}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "ancestor-run", ParentWorkflowRunID: ""}, nil
 				}
 				return nil, nil
 			},
@@ -5288,7 +5289,7 @@ func TestGetNestingDepth(t *testing.T) {
 			},
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				if id == "p1" {
-					return &domain.WorkflowRun{ID: "p1", ParentWorkflowRunID: ""}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "p1", ParentWorkflowRunID: ""}, nil
 				}
 				return nil, nil
 			},
@@ -5339,9 +5340,9 @@ func TestGetNestingDepth(t *testing.T) {
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				switch id {
 				case "p2":
-					return &domain.WorkflowRun{ID: "p2", ParentWorkflowRunID: "p1"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "p2", ParentWorkflowRunID: "p1"}, nil
 				case "p1":
-					return &domain.WorkflowRun{ID: "p1", ParentWorkflowRunID: ""}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "p1", ParentWorkflowRunID: ""}, nil
 				default:
 					return nil, nil
 				}
@@ -5389,9 +5390,9 @@ func TestGetNestingDepth(t *testing.T) {
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				switch id {
 				case "B":
-					return &domain.WorkflowRun{ID: "B", ParentWorkflowRunID: "A"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "B", ParentWorkflowRunID: "A"}, nil
 				case "A":
-					return &domain.WorkflowRun{ID: "A", ParentWorkflowRunID: "B"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "A", ParentWorkflowRunID: "B"}, nil
 				default:
 					return nil, nil
 				}
@@ -5458,7 +5459,7 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 	t.Run("no parent", func(t *testing.T) {
 		t.Parallel()
 		engine := NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default())
-		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ID: "run-a"})
+		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-a"})
 		require.NoError(
 			t, err)
 		require.Equal(t, 0, depth)
@@ -5469,13 +5470,13 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 		ms := &mockEngineStore{
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				if id == "parent" {
-					return &domain.WorkflowRun{ID: "parent"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "parent"}, nil
 				}
 				return nil, nil
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ID: "child", ParentWorkflowRunID: "parent"})
+		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "child", ParentWorkflowRunID: "parent"})
 		require.NoError(
 			t, err)
 		require.Equal(t, 1, depth)
@@ -5487,16 +5488,16 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				switch id {
 				case "parent":
-					return &domain.WorkflowRun{ID: "parent", ParentWorkflowRunID: "grandparent"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "parent", ParentWorkflowRunID: "grandparent"}, nil
 				case "grandparent":
-					return &domain.WorkflowRun{ID: "grandparent"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "grandparent"}, nil
 				default:
 					return nil, nil
 				}
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ID: "child", ParentWorkflowRunID: "parent"})
+		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "child", ParentWorkflowRunID: "parent"})
 		require.NoError(
 			t, err)
 		require.Equal(t, 2, depth)
@@ -5508,16 +5509,16 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				switch id {
 				case "run-b":
-					return &domain.WorkflowRun{ID: "run-b", ParentWorkflowRunID: "run-a"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-b", ParentWorkflowRunID: "run-a"}, nil
 				case "run-a":
-					return &domain.WorkflowRun{ID: "run-a", ParentWorkflowRunID: "run-b"}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-a", ParentWorkflowRunID: "run-b"}, nil
 				default:
 					return nil, nil
 				}
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-		_, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ID: "run-a", ParentWorkflowRunID: "run-b"})
+		_, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-a", ParentWorkflowRunID: "run-b"})
 		require.Error(t,
 			err)
 		assert.Contains(
@@ -5533,7 +5534,7 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ID: "child", ParentWorkflowRunID: "missing"})
+		depth, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "child", ParentWorkflowRunID: "missing"})
 		require.NoError(
 			t, err)
 		require.Equal(t, 1, depth)
@@ -5547,7 +5548,7 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-		_, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ID: "child", ParentWorkflowRunID: "parent"})
+		_, err := engine.getNestingDepth(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "child", ParentWorkflowRunID: "parent"})
 		require.Error(t,
 			err)
 	})
@@ -5591,6 +5592,7 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 			switch id {
 			case "child-run-1":
 				return &domain.WorkflowRun{
+					ProjectID:           "proj-1",
 					ID:                  "child-run-1",
 					WorkflowID:          "wf-child",
 					WorkflowVersion:     1,
@@ -5599,6 +5601,7 @@ func TestPropagateToParent_ChildCompleted(t *testing.T) {
 				}, nil
 			case "parent-run-1":
 				return &domain.WorkflowRun{
+					ProjectID:       "proj-1",
 					ID:              "parent-run-1",
 					WorkflowID:      "wf-parent",
 					WorkflowVersion: 1,
@@ -5704,6 +5707,7 @@ func TestPropagateToParent_ChildFailed(t *testing.T) {
 			switch id {
 			case "child-run-1":
 				return &domain.WorkflowRun{
+					ProjectID:           "proj-1",
 					ID:                  "child-run-1",
 					WorkflowID:          "wf-child",
 					WorkflowVersion:     1,
@@ -5712,6 +5716,7 @@ func TestPropagateToParent_ChildFailed(t *testing.T) {
 				}, nil
 			case "parent-run-1":
 				return &domain.WorkflowRun{
+					ProjectID:       "proj-1",
 					ID:              "parent-run-1",
 					WorkflowID:      "wf-parent",
 					WorkflowVersion: 1,
@@ -5822,6 +5827,7 @@ func TestPropagateToParent_NoParent(t *testing.T) {
 			getRunCalls++
 			if id == "child-run-1" {
 				return &domain.WorkflowRun{
+					ProjectID:           "proj-1",
 					ID:                  "child-run-1",
 					WorkflowID:          "wf-child",
 					WorkflowVersion:     1,
@@ -5891,6 +5897,7 @@ func TestPropagateToParent_ParentAlreadyTerminal(t *testing.T) {
 			switch id {
 			case "child-run-1":
 				return &domain.WorkflowRun{
+					ProjectID:           "proj-1",
 					ID:                  "child-run-1",
 					WorkflowID:          "wf-child",
 					WorkflowVersion:     1,
@@ -5899,6 +5906,7 @@ func TestPropagateToParent_ParentAlreadyTerminal(t *testing.T) {
 				}, nil
 			case "parent-run-1":
 				return &domain.WorkflowRun{
+					ProjectID:       "proj-1",
 					ID:              "parent-run-1",
 					WorkflowID:      "wf-parent",
 					WorkflowVersion: 1,
@@ -6759,6 +6767,7 @@ func TestApproveStep_SyncsEventTrigger(t *testing.T) {
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
+				ProjectID:       "proj-1",
 				ID:              "wr-1",
 				Status:          domain.WfStatusRunning,
 				WorkflowID:      "wf-1",
@@ -6843,6 +6852,7 @@ func TestApproveStep_EventTriggerLookupMissStillSucceeds(t *testing.T) {
 				},
 				getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 					return &domain.WorkflowRun{
+						ProjectID:       "proj-1",
 						ID:              "wr-1",
 						Status:          domain.WfStatusRunning,
 						WorkflowID:      "wf-1",

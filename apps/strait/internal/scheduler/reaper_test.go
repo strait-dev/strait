@@ -697,7 +697,7 @@ func TestReaper_ReapStalledWorkflows_FailWorkflow(t *testing.T) {
 	var failed atomic.Int32
 	ms := &mockReaperStore{
 		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
-			return []domain.WorkflowRun{{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
+			return []domain.WorkflowRun{{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
 		updateWorkflowRunStatusFn: func(_ context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
 			require.Equal(t, "wr-1",

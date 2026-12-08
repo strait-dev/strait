@@ -40,7 +40,7 @@ type ReaperStore interface {
 	ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
+	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
@@ -694,7 +694,12 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 				"finished_at": now,
 				"error":       "failed by stalled workflow recovery policy",
 			}
-			if err := r.store.UpdateWorkflowRunStatus(ctx, run.ID, run.Status, domain.WfStatusFailed, fields); err != nil {
+			// The run is failed under its own project, whatever scope the reaper runs under.
+			scope, err := store.NewProjectScope(run.ProjectID)
+			if err == nil {
+				err = r.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, run.Status, domain.WfStatusFailed, fields)
+			}
+			if err != nil {
 				slog.Error("failed to fail stalled workflow run", "workflow_run_id", run.ID, "error", err)
 			}
 		case "reconcile":

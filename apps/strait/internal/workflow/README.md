@@ -90,6 +90,10 @@ and snapshot id (`definition.go`).
   finish together are serialized there, so their dependent starts once.
 - Anything that writes a run's steps, approvals or waits and then advances it locks the run row
   first. The timer driver locks every run its batch touches before applying an effect.
+- The engine, the callback and the timer driver write a workflow run, its step runs and its job
+  runs through the `Scoped` store methods, with the project of the run. A run without a project
+  fails the write, and a row of another project is never reached, whichever scope the loop that
+  called them runs under (`scoped_writes.go`).
 - A step is started only from `pending` or `waiting` with no `started_at`. A start that finds the
   step started fails the whole transaction.
 - A statement that fails inside a transaction aborts it. Anything that may fail without failing the

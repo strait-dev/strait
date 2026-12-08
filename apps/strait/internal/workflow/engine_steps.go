@@ -82,7 +82,7 @@ func (e *WorkflowEngine) startStep(
 			expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
 			approval.ExpiresAt = &expiresAt
 		}
-		if err := e.markStepWaitingWithApproval(ctx, stepRun.ID, now, approval, "set approval step waiting", "create workflow step approval"); err != nil {
+		if err := e.markStepWaitingWithApproval(ctx, wfRun.ProjectID, stepRun.ID, now, approval, "set approval step waiting", "create workflow step approval"); err != nil {
 			return err
 		}
 		e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
@@ -164,7 +164,7 @@ func (e *WorkflowEngine) startStep(
 				RequestedAt:       now,
 				ExpiresAt:         &expiresAt,
 			}
-			if err := e.markStepWaitingWithApproval(ctx, stepRun.ID, now, approval, "set cost gate step waiting", "create cost gate approval"); err != nil {
+			if err := e.markStepWaitingWithApproval(ctx, wfRun.ProjectID, stepRun.ID, now, approval, "set cost gate step waiting", "create cost gate approval"); err != nil {
 				return err
 			}
 			e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
@@ -360,11 +360,11 @@ type stepApprovalWaiter interface {
 // markStepWaitingWithApproval makes a step wait and creates the approval it
 // waits for as one write. The status and the row never exist apart: a run that
 // waits on an approval always has the approval row a person can decide.
-func (e *WorkflowEngine) markStepWaitingWithApproval(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval, waitingErr, createErr string) error {
+func (e *WorkflowEngine) markStepWaitingWithApproval(ctx context.Context, projectID, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval, waitingErr, createErr string) error {
 	if waiter, ok := e.store.(stepApprovalWaiter); ok {
 		return waiter.MarkApprovalStepWaiting(ctx, stepRunID, startedAt, approval)
 	}
-	if err := e.store.UpdateStepRunStatus(ctx, stepRunID, domain.StepWaiting, map[string]any{"started_at": startedAt}); err != nil {
+	if err := e.setStepRunStatus(ctx, projectID, stepRunID, domain.StepWaiting, map[string]any{"started_at": startedAt}); err != nil {
 		return fmt.Errorf("%s: %w", waitingErr, err)
 	}
 	if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
@@ -394,7 +394,7 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 		return fmt.Errorf("sub-workflow nesting depth %d exceeds max allowed %d for step %s", currentDepth, maxDepth, step.StepRef)
 	}
 
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepRunning, map[string]any{"started_at": now}); err != nil {
+	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepRunning, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("set sub-workflow step running: %w", err)
 	}
 	e.afterTransition(ctx, stepRun.Status, domain.StepRunning)
@@ -494,7 +494,7 @@ func (e *WorkflowEngine) startWaitForEventStep(
 		return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
 	}
 
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
+	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("set wait_for_event step waiting: %w", err)
 	}
 	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
@@ -562,7 +562,7 @@ func (e *WorkflowEngine) startSleepStep(
 		return fmt.Errorf("create sleep trigger for step %s: %w", step.StepRef, err)
 	}
 
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
+	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("set sleep step waiting: %w", err)
 	}
 	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)

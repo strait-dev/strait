@@ -16,22 +16,22 @@ import (
 func (s *StepCallback) failWorkflowAndCancel(ctx context.Context, wfRun *domain.WorkflowRun, stepRun *domain.WorkflowStepRun) error {
 	if wfRun.Status == domain.WfStatusRunning {
 		now := time.Now()
-		if err := s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{"error": stepRun.Error, "finished_at": now}); err != nil {
+		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{"error": stepRun.Error, "finished_at": now}); err != nil {
 			return fmt.Errorf("mark workflow failed: %w", err)
 		}
 		recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1)
 		wfRun.Status = domain.WfStatusFailed
 		wfRun.FinishedAt = &now
 	}
-	if err := s.cancelRemainingSteps(ctx, stepRun.WorkflowRunID); err != nil {
+	if err := s.cancelRemainingSteps(ctx, wfRun.ProjectID, stepRun.WorkflowRunID); err != nil {
 		return fmt.Errorf("cancel remaining steps: %w", err)
 	}
 	return s.propagateToParent(ctx, wfRun, nil)
 }
 
-func (s *StepCallback) cancelRemainingSteps(ctx context.Context, workflowRunID string) error {
+func (s *StepCallback) cancelRemainingSteps(ctx context.Context, projectID, workflowRunID string) error {
 	now := time.Now()
-	if _, err := s.store.CancelNonTerminalStepRuns(ctx, workflowRunID, now, ""); err != nil {
+	if _, err := s.cancelNonTerminalStepRuns(ctx, projectID, workflowRunID, now, ""); err != nil {
 		return fmt.Errorf("cancel non-terminal step runs: %w", err)
 	}
 	return nil

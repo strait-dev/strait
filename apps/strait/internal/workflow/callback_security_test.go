@@ -45,6 +45,7 @@ func TestCallback_StepOutputInjection(t *testing.T) {
 				},
 				getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 					return &domain.WorkflowRun{
+						ProjectID:  "proj-1",
 						ID:         "wr-1",
 						WorkflowID: "wf-1",
 						Status:     domain.WfStatusRunning,
@@ -107,6 +108,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
+				ProjectID:  "proj-1",
 				ID:         "wr-1",
 				WorkflowID: "wf-1",
 				Status:     domain.WfStatusRunning,
@@ -295,7 +297,7 @@ func TestCallback_HugeStepOutput(t *testing.T) {
 			}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "step-a"}}, nil
@@ -356,7 +358,7 @@ func FuzzCallbackOutput(f *testing.F) {
 				}, nil
 			},
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "step-a"}}, nil

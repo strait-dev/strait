@@ -21,6 +21,7 @@ func makeTime(s string) *time.Time {
 func TestDebugView_AllStepsIncluded(t *testing.T) {
 	t.Parallel()
 	wfRun := &domain.WorkflowRun{
+		ProjectID:  "proj-1",
 		ID:         "wfr-1",
 		WorkflowID: "wf-1",
 		Status:     domain.WfStatusCompleted,
@@ -49,7 +50,7 @@ func TestDebugView_AllStepsIncluded(t *testing.T) {
 
 func TestDebugView_FailedStepHasError(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusFailed}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusFailed}
 	steps := []domain.WorkflowStep{{StepRef: "a", StepType: "job"}}
 	stepRuns := []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a", Status: domain.StepFailed, Error: "connection refused"},
@@ -66,7 +67,7 @@ func TestDebugView_FailedStepHasError(t *testing.T) {
 
 func TestDebugView_CostPerStep(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompleted}
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
 		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
@@ -88,7 +89,7 @@ func TestDebugView_CostPerStep(t *testing.T) {
 
 func TestDebugView_DataFlowEdges(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompleted}
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
 		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
@@ -114,7 +115,7 @@ func TestDebugView_DataFlowEdges(t *testing.T) {
 
 func TestDebugView_PendingStepsIncluded(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusRunning}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusRunning}
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
 		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
@@ -136,7 +137,7 @@ func TestDebugView_PendingStepsIncluded(t *testing.T) {
 
 func TestDebugView_StepTimingAccuracy(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompleted}
 	steps := []domain.WorkflowStep{{StepRef: "a", StepType: "job"}}
 	stepRuns := []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted,
@@ -160,8 +161,8 @@ func TestDebugView_NilRun(t *testing.T) {
 
 func TestCompare_IdenticalRuns(t *testing.T) {
 	t.Parallel()
-	runA := &domain.WorkflowRun{ID: "a", Status: domain.WfStatusCompleted}
-	runB := &domain.WorkflowRun{ID: "b", Status: domain.WfStatusCompleted}
+	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
+	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusCompleted}
 	stepsA := []domain.WorkflowStepRun{
 		{StepRef: "s1", Status: domain.StepCompleted, StartedAt: makeTime("2026-01-01T00:00:00Z"), FinishedAt: makeTime("2026-01-01T00:00:05Z")},
 	}
@@ -178,8 +179,8 @@ func TestCompare_IdenticalRuns(t *testing.T) {
 
 func TestCompare_DifferentStatuses(t *testing.T) {
 	t.Parallel()
-	runA := &domain.WorkflowRun{ID: "a", Status: domain.WfStatusCompleted}
-	runB := &domain.WorkflowRun{ID: "b", Status: domain.WfStatusFailed}
+	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
+	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusFailed}
 
 	comp := CompareRuns(runA, nil, runB, nil)
 	require.NotNil(t, comp.StatusDiff)
@@ -192,8 +193,8 @@ func TestCompare_DifferentStatuses(t *testing.T) {
 
 func TestCompare_DifferentTiming(t *testing.T) {
 	t.Parallel()
-	runA := &domain.WorkflowRun{ID: "a", Status: domain.WfStatusCompleted}
-	runB := &domain.WorkflowRun{ID: "b", Status: domain.WfStatusCompleted}
+	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
+	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusCompleted}
 	stepsA := []domain.WorkflowStepRun{
 		{StepRef: "s1", Status: domain.StepCompleted, StartedAt: makeTime("2026-01-01T00:00:00Z"), FinishedAt: makeTime("2026-01-01T00:00:05Z")},
 	}
@@ -213,8 +214,8 @@ func TestCompare_DifferentTiming(t *testing.T) {
 
 func TestCompare_MissingSteps(t *testing.T) {
 	t.Parallel()
-	runA := &domain.WorkflowRun{ID: "a", Status: domain.WfStatusCompleted}
-	runB := &domain.WorkflowRun{ID: "b", Status: domain.WfStatusCompleted}
+	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
+	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusCompleted}
 	stepsA := []domain.WorkflowStepRun{
 		{StepRef: "s1", Status: domain.StepCompleted},
 		{StepRef: "s2", Status: domain.StepCompleted},
@@ -235,8 +236,8 @@ func TestCompare_MissingSteps(t *testing.T) {
 
 func TestCompare_MissingStepsInA(t *testing.T) {
 	t.Parallel()
-	runA := &domain.WorkflowRun{ID: "a", Status: domain.WfStatusCompleted}
-	runB := &domain.WorkflowRun{ID: "b", Status: domain.WfStatusCompleted}
+	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
+	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusCompleted}
 	stepsA := []domain.WorkflowStepRun{
 		{StepRef: "s1", Status: domain.StepCompleted},
 	}
@@ -259,7 +260,7 @@ func TestCompare_MissingStepsInA(t *testing.T) {
 
 func TestDebugView_1000StepWorkflow(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompleted}
 	steps := make([]domain.WorkflowStep, 1000)
 	stepRuns := make([]domain.WorkflowStepRun, 1000)
 	for i := range 1000 {
@@ -278,7 +279,7 @@ func TestDebugView_CrossProjectAccess(t *testing.T) {
 	t.Parallel()
 	// The debug view itself doesn't enforce tenancy -- that's the API layer's job.
 	// But it should correctly pass through project context.
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}
 	view, err := BuildDebugView(wfRun, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "wf-1",
@@ -290,6 +291,7 @@ func TestDebugView_RunInProgress(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	wfRun := &domain.WorkflowRun{
+		ProjectID: "proj-1",
 		ID:        "wfr-1",
 		Status:    domain.WfStatusRunning,
 		StartedAt: &now,
@@ -317,7 +319,7 @@ func TestDebugView_RunInProgress(t *testing.T) {
 
 func TestDebugView_LargeOutputPayload(t *testing.T) {
 	t.Parallel()
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompleted}
 	steps := []domain.WorkflowStep{{StepRef: "a", StepType: "job"}}
 	largeOutput := json.RawMessage(`{"data":"` + strings.Repeat("x", 1024*1024) + `"}`)
 	stepRuns := []domain.WorkflowStepRun{
@@ -337,7 +339,7 @@ func TestDebugView_LargeOutputPayload(t *testing.T) {
 func TestBuildDebugView_AlignedStepsPreserveMetadataAndDataFlow(t *testing.T) {
 	t.Parallel()
 
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}
 	steps := []domain.WorkflowStep{
 		{StepRef: "extract", StepType: "job"},
 		{StepRef: "load", StepType: "workflow", DependsOn: []string{"extract"}},
@@ -363,7 +365,7 @@ func TestBuildDebugView_AlignedStepsPreserveMetadataAndDataFlow(t *testing.T) {
 }
 
 func BenchmarkBuildDebugView_DataFlowChain1000(b *testing.B) {
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", WorkflowID: "wf-1", Status: domain.WfStatusCompleted}
 	steps := make([]domain.WorkflowStep, 1000)
 	stepRuns := make([]domain.WorkflowStepRun, 1000)
 	for i := range steps {
@@ -393,8 +395,8 @@ func BenchmarkBuildDebugView_DataFlowChain1000(b *testing.B) {
 }
 
 func BenchmarkCompareRuns_Identical1000Steps(b *testing.B) {
-	runA := &domain.WorkflowRun{ID: "a", Status: domain.WfStatusCompleted}
-	runB := &domain.WorkflowRun{ID: "b", Status: domain.WfStatusCompleted}
+	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
+	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusCompleted}
 	stepsA := make([]domain.WorkflowStepRun, 1000)
 	stepsB := make([]domain.WorkflowStepRun, 1000)
 	for i := range stepsA {

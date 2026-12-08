@@ -77,7 +77,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 
 	now := time.Now()
 	if hasBlockingFailedStep(wc.steps, failedStepRefs) {
-		if err := s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"finished_at": now}); err != nil {
+		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"finished_at": now}); err != nil {
 			return fmt.Errorf("mark workflow run failed: %w", err)
 		}
 		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1) })
@@ -93,7 +93,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		return nil
 	}
 
-	if err := s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{"finished_at": now}); err != nil {
+	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{"finished_at": now}); err != nil {
 		return fmt.Errorf("mark workflow run completed: %w", err)
 	}
 	s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1) })
@@ -521,7 +521,11 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 	if len(result) > 0 {
 		fields["output"] = result
 	}
-	if err := s.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepCompleted, fields); err != nil {
+	wfRun, err := s.store.GetWorkflowRun(ctx, workflowRunID)
+	if err != nil {
+		return fmt.Errorf("get workflow run: %w", err)
+	}
+	if err := s.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepCompleted, fields); err != nil {
 		return fmt.Errorf("force-complete step: %w", err)
 	}
 	previous := stepRun.Status
@@ -563,7 +567,7 @@ func (s *StepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID stri
 		return fmt.Errorf("workflow run %s is not paused", workflowRunID)
 	}
 
-	if err := s.store.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil); err != nil {
+	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil); err != nil {
 		return fmt.Errorf("resume workflow run: %w", err)
 	}
 

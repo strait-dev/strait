@@ -433,7 +433,7 @@ func TestRecordStepWaitDuration_NormalWait(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	cb.WithMetrics(newTestMetrics(t))
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 	step := domain.WorkflowStep{StepRef: "a"}
 	stepRun := domain.WorkflowStepRun{ID: "sr-1", CreatedAt: time.Now().Add(-5 * time.Second)}
 	// Should record ~5 seconds of wait without panicking.
@@ -455,7 +455,7 @@ func TestSkipDependentSteps_NoDependents(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a"},
 			{StepRef: "b"},
@@ -484,7 +484,7 @@ func TestSkipDependentSteps_DiamondDAG(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a"},
 			{StepRef: "b", DependsOn: []string{"a"}},
@@ -522,7 +522,7 @@ func TestSkipDependentSteps_FanOut(t *testing.T) {
 		steps = append(steps, domain.WorkflowStep{StepRef: ref, DependsOn: []string{"a"}})
 	}
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		steps,
 	)
 	err := cb.skipDependentSteps(context.Background(), "wr-1", wc, "a")
@@ -547,7 +547,7 @@ func TestSkipDependentSteps_DeepChain(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a"},
 			{StepRef: "b", DependsOn: []string{"a"}},
@@ -580,7 +580,7 @@ func TestSkipDependentSteps_MiddleNodeFail(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a"},
 			{StepRef: "b", DependsOn: []string{"a"}},
@@ -605,7 +605,7 @@ func TestSkipDependentSteps_StoreError(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a"},
 			{StepRef: "b", DependsOn: []string{"a"}},
@@ -905,7 +905,7 @@ func TestOnJobRunTerminal_OutputTransformApplied(t *testing.T) {
 			}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
@@ -974,7 +974,7 @@ func TestOnJobRunTerminal_NoOutputTransform(t *testing.T) {
 			}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
@@ -1038,7 +1038,7 @@ func TestOnJobRunTerminal_EmptyResult_NoTransform(t *testing.T) {
 			}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
@@ -1151,7 +1151,7 @@ func TestEmitEventIfConfigured_JobRunSourceType_EmptyJobRunID(t *testing.T) {
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "emitter"}
 	step := &domain.WorkflowStep{StepRef: "emitter", EventEmitKey: "my-event"}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 	cb.emitEventIfConfigured(context.Background(), stepRun, step, wfRun)
 	require.False(t, updateRunCalled)
 }
@@ -1178,7 +1178,7 @@ func TestScheduleRunnableSteps_ConcurrencyKeyBlocking(t *testing.T) {
 		{StepRef: "a", ConcurrencyKey: "ck-1", JobID: "j-a"},
 		{StepRef: "b", ConcurrencyKey: "ck-1", JobID: "j-b"},
 	}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 	runningSteps := []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a", Status: domain.StepRunning},
 	}
@@ -1217,7 +1217,7 @@ func TestScheduleRunnableSteps_DifferentConcurrencyKeys(t *testing.T) {
 		{StepRef: "a", ConcurrencyKey: "ck-1", JobID: "j-a"},
 		{StepRef: "b", ConcurrencyKey: "ck-2", JobID: "j-b"},
 	}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 	runningSteps := []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a", Status: domain.StepRunning},
 	}
@@ -1261,7 +1261,7 @@ func TestScheduleRunnableSteps_ResourceClassCapacityExhausted(t *testing.T) {
 		{StepRef: "existing", ResourceClass: "large", JobID: "j-existing"},
 		{StepRef: "new-step", ResourceClass: "large", JobID: "j-new"},
 	}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 
 	runningSteps := make([]domain.WorkflowStepRun, 5)
 	for i := range runningSteps {
@@ -1305,7 +1305,7 @@ func TestScheduleRunnableSteps_NoDependsOn_NoParentOutputs(t *testing.T) {
 	cb := NewStepCallback(ms, eng, slog.Default())
 
 	steps := []domain.WorkflowStep{{StepRef: "a", JobID: "j-a"}}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 	runnableSteps := []domain.WorkflowStepRun{
 		{ID: "sr-a", StepRef: "a", WorkflowRunID: "wr-1", Status: domain.StepPending, DepsCompleted: 0, DepsRequired: 0},
 	}
@@ -1342,7 +1342,7 @@ func TestScheduleRunnableSteps_WithDependsOn_GetsParentOutputs(t *testing.T) {
 		{StepRef: "parent", JobID: "j-parent"},
 		{StepRef: "child", DependsOn: []string{"parent"}, JobID: "j-child"},
 	}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
 	runnableSteps := []domain.WorkflowStepRun{
 		{ID: "sr-child", StepRef: "child", WorkflowRunID: "wr-1", Status: domain.StepPending, DepsCompleted: 1, DepsRequired: 1},
 	}
@@ -1363,7 +1363,8 @@ func TestPropagateToParent_WithParentStepRunID(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			if id == "parent-wr" {
 				return &domain.WorkflowRun{
-					ID: "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
+					ProjectID: "proj-1",
+					ID:        "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
 				}, nil
 			}
 			return nil, nil
@@ -1408,6 +1409,7 @@ func TestPropagateToParent_WithParentStepRunID(t *testing.T) {
 
 	cb := newTestCallback(ms)
 	childRun := &domain.WorkflowRun{
+		ProjectID:           "proj-1",
 		ID:                  "child-wr",
 		WorkflowID:          "child-wf",
 		ParentWorkflowRunID: "parent-wr",
@@ -1427,7 +1429,8 @@ func TestPropagateToParent_WithoutParentStepRunID_FallbackScan(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			if id == "parent-wr" {
 				return &domain.WorkflowRun{
-					ID: "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
+					ProjectID: "proj-1",
+					ID:        "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
 				}, nil
 			}
 			return nil, nil
@@ -1474,6 +1477,7 @@ func TestPropagateToParent_WithoutParentStepRunID_FallbackScan(t *testing.T) {
 
 	cb := newTestCallback(ms)
 	childRun := &domain.WorkflowRun{
+		ProjectID:           "proj-1",
 		ID:                  "child-wr",
 		WorkflowID:          "child-wf",
 		ParentWorkflowRunID: "parent-wr",
@@ -1495,7 +1499,8 @@ func TestPropagateToParent_CompletedWithOutputs(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			if id == "parent-wr" {
 				return &domain.WorkflowRun{
-					ID: "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
+					ProjectID: "proj-1",
+					ID:        "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
 				}, nil
 			}
 			return nil, nil
@@ -1542,6 +1547,7 @@ func TestPropagateToParent_CompletedWithOutputs(t *testing.T) {
 
 	cb := newTestCallback(ms)
 	childRun := &domain.WorkflowRun{
+		ProjectID:           "proj-1",
 		ID:                  "child-wr",
 		WorkflowID:          "child-wf",
 		ParentWorkflowRunID: "parent-wr",
@@ -1583,7 +1589,8 @@ func TestPropagateToParent_CompletedNoOutputs(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			if id == "parent-wr" {
 				return &domain.WorkflowRun{
-					ID: "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
+					ProjectID: "proj-1",
+					ID:        "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
 				}, nil
 			}
 			return nil, nil
@@ -1630,6 +1637,7 @@ func TestPropagateToParent_CompletedNoOutputs(t *testing.T) {
 
 	cb := newTestCallback(ms)
 	childRun := &domain.WorkflowRun{
+		ProjectID:           "proj-1",
 		ID:                  "child-wr",
 		WorkflowID:          "child-wf",
 		ParentWorkflowRunID: "parent-wr",
@@ -1655,7 +1663,8 @@ func TestPropagateToParent_CanceledChild(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			if id == "parent-wr" {
 				return &domain.WorkflowRun{
-					ID: "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
+					ProjectID: "proj-1",
+					ID:        "parent-wr", WorkflowID: "parent-wf", Status: domain.WfStatusRunning,
 				}, nil
 			}
 			return nil, nil
@@ -1693,6 +1702,7 @@ func TestPropagateToParent_CanceledChild(t *testing.T) {
 
 	cb := newTestCallback(ms)
 	childRun := &domain.WorkflowRun{
+		ProjectID:           "proj-1",
 		ID:                  "child-wr",
 		WorkflowID:          "child-wf",
 		ParentWorkflowRunID: "parent-wr",
@@ -1780,7 +1790,7 @@ func TestOnEventReceived_NonTerminalStep_WithPayload(t *testing.T) {
 			return nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "wait-step"}}, nil
@@ -1842,7 +1852,7 @@ func TestOnEventReceived_NonTerminalStep_EmptyPayload(t *testing.T) {
 			return nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "wait-step"}}, nil

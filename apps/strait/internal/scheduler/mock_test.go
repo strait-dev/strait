@@ -294,7 +294,7 @@ func (m *mockReaperStore) ListStepRunsByWorkflowRun(ctx context.Context, workflo
 	return nil, nil
 }
 
-func (m *mockReaperStore) UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+func (m *mockReaperStore) UpdateWorkflowRunStatusScoped(ctx context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
 	if m.updateWorkflowRunStatusFn != nil {
 		return m.updateWorkflowRunStatusFn(ctx, id, from, to, fields)
 	}

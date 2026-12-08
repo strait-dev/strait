@@ -38,7 +38,7 @@ type WaitFilter func(filterExpr, payload json.RawMessage) (bool, error)
 type CallbackStore interface {
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
 	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
+	UpdateStepRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 	UpdateStepRunStatusFrom(ctx context.Context, id string, from, to domain.StepRunStatus, fields map[string]any) error
 	LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.WorkflowRun, error)
 	LockWorkflowStep(ctx context.Context, stepRunID string) (*domain.WorkflowRun, *domain.WorkflowStepRun, error)
@@ -47,14 +47,14 @@ type CallbackStore interface {
 	ListUncountedStepRuns(ctx context.Context, workflowRunID string) ([]domain.WorkflowStepRun, error)
 	ListWorkflowStepRunsByIDs(ctx context.Context, ids []string) ([]domain.WorkflowStepRun, error)
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
+	UpdateWorkflowRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID string) (map[string]domain.StepRunStatus, error)
 	CountNonTerminalStepRuns(ctx context.Context, workflowRunID string) (int, error)
 	ListFailedStepRunRefs(ctx context.Context, workflowRunID string) ([]string, error)
-	CancelNonTerminalStepRuns(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	SkipStepRunsByRefs(ctx context.Context, workflowRunID string, refs []string, finishedAt time.Time) (int64, error)
 	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
@@ -377,7 +377,7 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 	}
 
 	if status == domain.CompensationFailed {
-		if err := s.store.UpdateWorkflowRunStatus(ctx, compRun.WorkflowRunID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
+		if err := s.setWorkflowRunStatus(ctx, run.ProjectID, compRun.WorkflowRunID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
 			"finished_at": finishedAt,
 			"error":       errMsg,
 		}); err != nil {
@@ -391,7 +391,7 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 		return true, fmt.Errorf("count incomplete compensation runs: %w", err)
 	}
 	if remaining == 0 {
-		if err := s.store.UpdateWorkflowRunStatus(ctx, compRun.WorkflowRunID, domain.WfStatusCompensating, domain.WfStatusCompensated, map[string]any{
+		if err := s.setWorkflowRunStatus(ctx, run.ProjectID, compRun.WorkflowRunID, domain.WfStatusCompensating, domain.WfStatusCompensated, map[string]any{
 			"finished_at": finishedAt,
 		}); err != nil {
 			return true, fmt.Errorf("mark workflow compensated: %w", err)

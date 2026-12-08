@@ -375,7 +375,7 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 					return storepkg.WorkflowStepCompletionSummary{FailedStepRefs: tt.failedRefs}, nil
 				},
 				getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
-					return &domain.WorkflowRun{ID: "wr-1", ParentWorkflowRunID: "parent-wr", Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", ParentWorkflowRunID: "parent-wr", Status: domain.WfStatusRunning}, nil
 				},
 				updateWorkflowRunStatusFn: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, to domain.WorkflowRunStatus, _ map[string]any) error {
 					assert.Equal(t, tt.wantStatus, to)
@@ -715,6 +715,7 @@ func TestMutationCoverage_DebugViewNonAlignedFallback(t *testing.T) {
 	stepStarted := makeTime("2026-01-01T00:00:01Z")
 	stepFinished := makeTime("2026-01-01T00:00:04Z")
 	wfRun := &domain.WorkflowRun{
+		ProjectID:  "proj-1",
 		ID:         "wf-run-debug",
 		WorkflowID: "workflow-debug",
 		Status:     domain.WfStatusCompleted,
@@ -772,7 +773,7 @@ func TestMutationCoverage_DebugViewNonAlignedFallback(t *testing.T) {
 func TestMutationCoverage_DebugViewAlignedNonLinearDataFlow(t *testing.T) {
 	t.Parallel()
 
-	wfRun := &domain.WorkflowRun{ID: "wf-run-debug-linear", WorkflowID: "workflow-debug", Status: domain.WfStatusRunning}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wf-run-debug-linear", WorkflowID: "workflow-debug", Status: domain.WfStatusRunning}
 	steps := []domain.WorkflowStep{
 		{StepRef: "source"},
 		{StepRef: "branch"},

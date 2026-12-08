@@ -335,26 +335,26 @@ func TestFSM_CompensationFailedIsTerminal(t *testing.T) {
 
 func TestValidateCompensation_FailedRun(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusFailed}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusFailed}
 	assert.NoError(t, ValidateCompensationRequest(run))
 }
 
 func TestValidateCompensation_TimedOutRun(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusTimedOut}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusTimedOut}
 	assert.NoError(t, ValidateCompensationRequest(run))
 }
 
 func TestValidateCompensation_RunningRun(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusRunning}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusRunning}
 	err := ValidateCompensationRequest(run)
 	assert.Error(t, err)
 }
 
 func TestValidateCompensation_AlreadyCompensating(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompensating}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompensating}
 	err := ValidateCompensationRequest(run)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already compensating")

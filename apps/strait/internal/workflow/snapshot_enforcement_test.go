@@ -29,6 +29,7 @@ func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
 	ms := &mockCallbackStore{
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
+				ProjectID:          "proj-1",
 				ID:                 id,
 				WorkflowID:         "wf-1",
 				WorkflowVersion:    1,
@@ -58,6 +59,7 @@ func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
 
 	cb := NewStepCallback(snapshotStore, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-1",
 		WorkflowID:         "wf-1",
 		WorkflowVersion:    1,
@@ -90,6 +92,7 @@ func TestLoadStepDefinitions_WithoutSnapshot_FallsBackToLiveTable(t *testing.T) 
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-2",
 		WorkflowID:         "wf-1",
 		WorkflowVersion:    1,
@@ -126,6 +129,7 @@ func TestLoadStepDefinitions_SnapshotNotFound_FallsBackToLiveTable(t *testing.T)
 
 	cb := NewStepCallback(snapshotStore, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-3",
 		WorkflowID:         "wf-1",
 		WorkflowVersion:    1,
@@ -179,6 +183,7 @@ func TestLoadStepDefinitions_SnapshotPreservesAllFields(t *testing.T) {
 
 	cb := NewStepCallback(snapshotStore, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-x",
 		WorkflowID:         "wf-1",
 		WorkflowSnapshotID: "snap-1",
@@ -225,6 +230,7 @@ func TestLoadWfCtx_UsesSnapshotSteps(t *testing.T) {
 		mockCallbackStore: &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{
+					ProjectID:          "proj-1",
 					ID:                 "wr-1",
 					WorkflowID:         "wf-1",
 					WorkflowSnapshotID: "snap-1",

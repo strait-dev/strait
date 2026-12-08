@@ -292,7 +292,7 @@ func TestScheduleRunnableSteps_ConditionFalse_StepSkipped(t *testing.T) {
 	stepStatuses := map[string]domain.StepRunStatus{
 		"dep-x": domain.StepFailed, // Condition wants "completed" — will evaluate to false.
 	}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}
 
 	runnableStepRuns := []domain.WorkflowStepRun{
 		{
@@ -381,6 +381,7 @@ func TestCostGate_BelowThreshold_Proceeds(t *testing.T) {
 	}
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "deploy"}
 	wfRun := &domain.WorkflowRun{
+		ProjectID:  "proj-1",
 		ID:         "wr-1",
 		WorkflowID: "wf-1",
 		Status:     domain.WfStatusRunning,

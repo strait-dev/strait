@@ -420,17 +420,21 @@ func (d *TimerDriver) timeOutWorkflow(ctx context.Context, q *store.Queries, wor
 	if run.Status != domain.WfStatusRunning && run.Status != domain.WfStatusPaused {
 		return nil
 	}
+	scope, err := projectScopeOf(run.ProjectID)
+	if err != nil {
+		return err
+	}
 	from, now := run.Status, time.Now()
-	if err := q.UpdateWorkflowRunStatus(ctx, run.ID, from, domain.WfStatusTimedOut, map[string]any{
+	if err := q.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, from, domain.WfStatusTimedOut, map[string]any{
 		"finished_at": now,
 		"error":       "workflow timed out",
 	}); err != nil {
 		return fmt.Errorf("time out pipeline run: %w", err)
 	}
-	if _, err := q.CancelNonTerminalStepRuns(ctx, run.ID, now, "workflow timed out"); err != nil {
+	if _, err := q.CancelNonTerminalStepRunsScoped(ctx, scope, run.ID, now, "workflow timed out"); err != nil {
 		return fmt.Errorf("cancel steps of a timed out pipeline run: %w", err)
 	}
-	if _, err := q.CancelJobRunsByWorkflowRun(ctx, run.ID, now, "workflow timed out"); err != nil {
+	if _, err := q.CancelJobRunsByWorkflowRunScoped(ctx, scope, run.ID, now, "workflow timed out"); err != nil {
 		return fmt.Errorf("cancel runs of a timed out pipeline run: %w", err)
 	}
 	if _, err := q.CancelEventTriggersByWorkflowRun(ctx, run.ID); err != nil {

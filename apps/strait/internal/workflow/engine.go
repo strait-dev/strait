@@ -45,8 +45,8 @@ type EngineStore interface {
 	CreateWorkflowStepRun(ctx context.Context, sr *domain.WorkflowStepRun) error
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
-	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
+	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
+	UpdateStepRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
@@ -543,7 +543,11 @@ func startWorkflowRun(
 	if err := runStore.CreateWorkflowRun(ctx, wfRun); err != nil {
 		return fmt.Errorf("create workflow run: %w", err)
 	}
-	if err := runStore.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
+	runScope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := runStore.UpdateWorkflowRunStatusScoped(ctx, runScope, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
 		return fmt.Errorf("start workflow run: %w", err)
 	}
 	for i := range stepRuns {
@@ -588,14 +592,14 @@ func (e *WorkflowEngine) startRootWorkflowSteps(
 		runningByConcurrencyKey := make(map[string]int)
 		for _, root := range roots {
 			if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
-				if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
+				if err := e.setStepRunStatus(ctx, wfRun.ProjectID, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
 					return fmt.Errorf("set root step waiting %s: %w", root.step.StepRef, err)
 				}
 				root.stepRun.Status = domain.StepWaiting
 				continue
 			}
 			if root.step.ConcurrencyKey != "" && runningByConcurrencyKey[root.step.ConcurrencyKey] > 0 {
-				if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
+				if err := e.setStepRunStatus(ctx, wfRun.ProjectID, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
 					return fmt.Errorf("set root step waiting by concurrency key %s: %w", root.step.StepRef, err)
 				}
 				root.stepRun.Status = domain.StepWaiting

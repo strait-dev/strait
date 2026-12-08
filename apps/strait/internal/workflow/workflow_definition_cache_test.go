@@ -123,6 +123,7 @@ func TestWorkflowDefinitionCache_CallbackUsesSharedRedisL2(t *testing.T) {
 	}))
 
 	got, err := cb.loadStepDefinitions(t.Context(), &domain.WorkflowRun{
+		ProjectID:       "proj-1",
 		ID:              "run-1",
 		WorkflowID:      "wf-shared",
 		WorkflowVersion: 3,
@@ -163,7 +164,7 @@ func TestWorkflowDefinitionCacheIsOnePerProcess(t *testing.T) {
 		require.NoError(t, err)
 		_, err = dispatch.listStepsByWorkflowVersion(t.Context(), "wf-1", 1)
 		require.NoError(t, err)
-		_, err = callback.loadStepDefinitions(t.Context(), &domain.WorkflowRun{ID: "run-1", WorkflowID: "wf-1", WorkflowVersion: 1})
+		_, err = callback.loadStepDefinitions(t.Context(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "run-1", WorkflowID: "wf-1", WorkflowVersion: 1})
 		require.NoError(t, err)
 
 		require.EqualValues(t, 1, reads.Load())
