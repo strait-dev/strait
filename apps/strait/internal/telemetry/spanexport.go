@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"sync"
@@ -76,6 +77,9 @@ type BoundedSpanProcessor struct {
 	wg       sync.WaitGroup
 	stop     chan struct{}
 	stopOnce sync.Once
+	// finalErr is the loop's last export, made when stop closed. Shutdown reads
+	// it after wg.Wait.
+	finalErr error
 }
 
 // NewBoundedSpanProcessor starts the export loop. A nil meter disables the
@@ -158,16 +162,17 @@ func (p *BoundedSpanProcessor) loop() {
 	for {
 		select {
 		case <-p.stop:
-			// Spans already taken from the queue are exported, not lost.
-			p.export(batch)
+			// Spans already taken from the queue are exported, not lost, and a
+			// failure is kept for Shutdown to report.
+			p.finalErr = p.export(batch)
 			return
 		case span := <-p.queue:
 			batch = append(batch, span)
 			if len(batch) >= spanExportBatchSize {
-				batch = p.export(batch)
+				batch = p.exportAndReset(batch)
 			}
 		case <-ticker.C:
-			batch = p.export(batch)
+			batch = p.exportAndReset(batch)
 		case <-logTicker.C:
 			p.logDrops()
 		}
@@ -180,20 +185,30 @@ func (p *BoundedSpanProcessor) logDrops() {
 	}
 }
 
-func (p *BoundedSpanProcessor) export(batch []sdktrace.ReadOnlySpan) []sdktrace.ReadOnlySpan {
+// exportAndReset exports the batch and returns it emptied for reuse.
+func (p *BoundedSpanProcessor) exportAndReset(batch []sdktrace.ReadOnlySpan) []sdktrace.ReadOnlySpan {
+	_ = p.export(batch)
+	return batch[:0]
+}
+
+// export sends the batch to the collector and returns the failure, if any. The
+// dropped spans are counted before the error, so anyone who sees the error
+// counter move also sees the drop.
+func (p *BoundedSpanProcessor) export(batch []sdktrace.ReadOnlySpan) error {
 	if len(batch) == 0 {
-		return batch
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), spanExportTimeout)
 	defer cancel()
-	if err := p.exporter.ExportSpans(ctx, batch); err != nil {
+	err := p.exporter.ExportSpans(ctx, batch)
+	if err != nil {
+		p.recordDrop(int64(len(batch)))
 		p.errorsTotal.Add(1)
 		if p.exportErrs != nil {
 			p.exportErrs.Add(context.Background(), 1)
 		}
-		p.recordDrop(int64(len(batch)))
 	}
-	return batch[:0]
+	return err
 }
 
 // ForceFlush exports everything queued now.
@@ -230,11 +245,7 @@ func (p *BoundedSpanProcessor) Shutdown(ctx context.Context) error {
 		}
 		flushErr := p.ForceFlush(flushCtx)
 		shutErr := p.exporter.Shutdown(flushCtx)
-		if flushErr != nil {
-			err = flushErr
-		} else {
-			err = shutErr
-		}
+		err = errors.Join(p.finalErr, flushErr, shutErr)
 	})
 	return err
 }
