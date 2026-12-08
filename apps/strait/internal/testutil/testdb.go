@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +48,45 @@ func PostgresImage() string {
 		return image
 	}
 	return defaultPostgresImage
+}
+
+// testPostgresSettings are the server settings of test databases, in the order
+// they are passed. Tests run on the settings production runs on (see
+// internal/pgtuning), except that fsync is off: a test needs no durability and
+// a disk flush would only slow it down.
+var testPostgresSettings = [][2]string{
+	{"fsync", "off"},
+	{"wal_level", "replica"},
+	{"wal_compression", "lz4"},
+	{"checkpoint_timeout", "15min"},
+	{"max_wal_size", "4GB"},
+	{"random_page_cost", "1.1"},
+	{"effective_io_concurrency", "200"},
+}
+
+// PostgresCommand is the command line of a test database container.
+// STRAIT_TEST_POSTGRES_ARGS, a space separated list of name=value pairs, adds
+// settings or replaces one of the defaults, which is how the benchmarks compare
+// server settings on one harness.
+func PostgresCommand() []string {
+	settings := slices.Clone(testPostgresSettings)
+	for _, pair := range strings.Fields(os.Getenv("STRAIT_TEST_POSTGRES_ARGS")) {
+		name, value, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		if i := slices.IndexFunc(settings, func(s [2]string) bool { return s[0] == name }); i >= 0 {
+			settings[i][1] = value
+			continue
+		}
+		settings = append(settings, [2]string{name, value})
+	}
+	command := make([]string, 1, 1+2*len(settings))
+	command[0] = "postgres"
+	for _, setting := range settings {
+		command = append(command, "-c", setting[0]+"="+setting[1])
+	}
+	return command
 }
 
 // SetupTestDB returns an isolated migrated database. By default it reuses a
@@ -120,13 +160,7 @@ func SetupFreshTestDB(ctx context.Context, migrationsPath string) (*TestDB, erro
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
-		testcontainers.WithCmd(
-			"postgres",
-			"-c", "fsync=off",
-			"-c", "wal_level=logical",
-			"-c", "max_replication_slots=10",
-			"-c", "max_wal_senders=10",
-		),
+		testcontainers.WithCmd(PostgresCommand()...),
 		testcontainers.WithWaitStrategy(
 			wait.ForMappedPort("5432/tcp").
 				WithStartupTimeout(180*time.Second),
@@ -204,13 +238,7 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
-		testcontainers.WithCmd(
-			"postgres",
-			"-c", "fsync=off",
-			"-c", "wal_level=logical",
-			"-c", "max_replication_slots=10",
-			"-c", "max_wal_senders=10",
-		),
+		testcontainers.WithCmd(PostgresCommand()...),
 		testcontainers.WithReuseByName(sharedContainerName("postgres")),
 		testcontainers.WithWaitStrategy(
 			wait.ForMappedPort("5432/tcp").
@@ -452,7 +480,7 @@ func sharedContainerConfigVersion(kind string) string {
 	case "postgres":
 		// The image is part of the name, so a reused container never serves
 		// another release.
-		return PostgresImage() + "-template-v2"
+		return PostgresImage() + "-" + strings.Join(PostgresCommand(), " ") + "-template-v2"
 	case "redis":
 		return "redis8-db4096-v2"
 	default:
