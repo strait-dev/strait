@@ -379,6 +379,8 @@ type attackResult struct {
 	Requests   int
 	Failures   int
 	Codes      map[string]int
+	// FirstError is the body of the first reply that was not a success.
+	FirstError []byte
 	APILatency vegeta.LatencyMetrics
 	Started    time.Time
 	Ended      time.Time
@@ -416,6 +418,9 @@ func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attack
 		res.Codes[fmt.Sprintf("%d", r.Code)]++
 		if r.Code != http.StatusCreated && r.Code != http.StatusOK {
 			res.Failures++
+			if res.FirstError == nil {
+				res.FirstError = r.Body
+			}
 			continue
 		}
 		var run struct {
