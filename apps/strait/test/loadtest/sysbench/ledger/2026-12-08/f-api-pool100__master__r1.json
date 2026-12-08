@@ -1,0 +1,90 @@
+{
+  "scenario": "f-api-pool100",
+  "binary": "master",
+  "round": 1,
+  "vcpu": 4,
+  "duration_secs": 60.005375486,
+  "accepted": 12136,
+  "requests": 48410,
+  "codes": {
+    "200": 23483,
+    "201": 12136,
+    "404": 4905,
+    "429": 7886
+  },
+  "triggers_per_sec": 202.2485469294577,
+  "runs_completed": 12151,
+  "runs_not_completed": 0,
+  "completed_per_sec": 150.52004508594212,
+  "error_rate": 0.26422226812642013,
+  "rate_429": 0.1629002272257798,
+  "latencies": {
+    "api_get_job": {
+      "n": 8257,
+      "p50_ms": 6.96162,
+      "p95_ms": 32.237643,
+      "p99_ms": 62.359734,
+      "max_ms": 335.758435
+    },
+    "api_get_run": {
+      "n": 1230,
+      "p50_ms": 5.526875,
+      "p95_ms": 28.525571,
+      "p99_ms": 54.2786,
+      "max_ms": 652.213745
+    },
+    "api_list_jobs": {
+      "n": 8140,
+      "p50_ms": 9.313497,
+      "p95_ms": 38.553807,
+      "p99_ms": 92.140624,
+      "max_ms": 328.586598
+    },
+    "api_list_runs": {
+      "n": 5856,
+      "p50_ms": 455.754255,
+      "p95_ms": 1217.883821,
+      "p99_ms": 1411.430599,
+      "max_ms": 1855.481107
+    },
+    "api_trigger": {
+      "n": 12136,
+      "p50_ms": 57.312316,
+      "p95_ms": 153.010049,
+      "p99_ms": 289.533174,
+      "max_ms": 634.773666
+    },
+    "trigger_to_start": {
+      "n": 12136,
+      "p50_ms": 36896.239522,
+      "p95_ms": 53070.993374,
+      "p99_ms": 53419.629787,
+      "max_ms": 53597.128047
+    }
+  },
+  "values": {
+    "backlog_at_load_end": 10560,
+    "clients": 200,
+    "completed_during_load_per_sec": 26.264313609164905,
+    "drain_secs_after_load": 20.721414046,
+    "failed_requests": 12791,
+    "finished_at_load_end": 1576,
+    "goodput_per_sec": 593.5968188101807,
+    "never_started": 0,
+    "peak_inflight_at_endpoint": 4,
+    "requests_per_sec": 806.7610544541074,
+    "trigger_share_pct": 30
+  },
+  "statements_per_run": 46.41216216216216,
+  "commits_per_run": 8.960613052076466,
+  "wal_bytes_per_run": 9373.725774555043,
+  "server_cpu_ms_per_run": 3.80273566249176,
+  "postgres_cpu_ms_per_run": 17.30525947593935,
+  "server_cpu_pct_of_one_core": 57.0769412415828,
+  "postgres_cpu_pct_of_one_core": 259.7422923767778,
+  "harness_cpu_pct_of_one_core": 11.897728596836977,
+  "peak_connections": 102,
+  "avg_connections": 80.3625,
+  "server_rss_mb": 99.93359375,
+  "duplicate_calls": 0
+}

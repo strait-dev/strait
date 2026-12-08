@@ -1,0 +1,58 @@
+{
+  "scenario": "a-http-fast-100",
+  "binary": "v2",
+  "round": 3,
+  "vcpu": 4,
+  "duration_secs": 120.0066546,
+  "accepted": 11992,
+  "requests": 12000,
+  "codes": {
+    "201": 11992,
+    "429": 8
+  },
+  "triggers_per_sec": 99.92779183763697,
+  "runs_completed": 11992,
+  "runs_not_completed": 0,
+  "completed_per_sec": 99.91372959349556,
+  "error_rate": 0.0006666666666666666,
+  "rate_429": 0.0006666666666666666,
+  "latencies": {
+    "trigger_api": {
+      "n": 12000,
+      "p50_ms": 10.302211,
+      "p95_ms": 28.75229,
+      "p99_ms": 46.195788,
+      "max_ms": 242.793216
+    },
+    "trigger_to_start": {
+      "n": 11992,
+      "p50_ms": 54.640126,
+      "p95_ms": 96.008682,
+      "p99_ms": 158.192163,
+      "max_ms": 372.383214
+    }
+  },
+  "values": {
+    "backlog_at_load_end": 0,
+    "completed_during_load_per_sec": 99.92779183763697,
+    "drain_secs_after_load": 0.0168902,
+    "finished_at_load_end": 11992,
+    "never_started": 0,
+    "offered_per_sec": 100
+  },
+  "statements_per_run": 81.34164442961975,
+  "commits_per_run": 16.51450967311541,
+  "wal_bytes_per_run": 20909.18879252835,
+  "server_cpu_ms_per_run": 6.532688458972649,
+  "postgres_cpu_ms_per_run": 17.793015927284856,
+  "server_cpu_pct_of_one_core": 65.18815685392491,
+  "postgres_cpu_pct_of_one_core": 177.55230797499843,
+  "harness_cpu_pct_of_one_core": 8.004979179662465,
+  "peak_connections": 53,
+  "avg_connections": 52.025,
+  "server_rss_mb": 91.0390625,
+  "duplicate_calls": 0,
+  "notes": [
+    "first refusal: 429 {\"error\":{\"code\":\"rate_limited\",\"message\":\"database admission control throttled\",\"details\":[\"retry_after_seconds=1\"]},\"request_id\":\"box-node-a882d9b10204d882/beQfwSlmN6-000014\"}\n"
+  ]
+}

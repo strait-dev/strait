@@ -201,6 +201,7 @@
                 "group": "Development",
                 "pages": [
                   "development/performance-reliability-0-1-6",
+                  "development/system-benchmark",
                   "development/release-docs-checklist"
                 ]
               }

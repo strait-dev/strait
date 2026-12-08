@@ -1,0 +1,42 @@
+{
+  "scenario": "d-schedules",
+  "binary": "v2",
+  "round": 1,
+  "vcpu": 4,
+  "duration_secs": 45.118959545,
+  "accepted": 10000,
+  "requests": 0,
+  "codes": null,
+  "triggers_per_sec": 221.63631654729016,
+  "runs_completed": 10000,
+  "runs_not_completed": 0,
+  "completed_per_sec": 221.6358427357168,
+  "error_rate": 0,
+  "rate_429": 0,
+  "latencies": {
+    "due_to_start": {
+      "n": 10000,
+      "p50_ms": 21941.476445,
+      "p95_ms": 43411.862772,
+      "p99_ms": 44655.730567,
+      "max_ms": 45118.959545
+    }
+  },
+  "values": {
+    "create_secs": 3.418381041,
+    "never_started": 0,
+    "schedules": 10000
+  },
+  "statements_per_run": 43.9051,
+  "commits_per_run": 11.3905,
+  "wal_bytes_per_run": 17261.9232,
+  "server_cpu_ms_per_run": 3.2350000001,
+  "postgres_cpu_ms_per_run": 11.095234399999999,
+  "server_cpu_pct_of_one_core": 58.39112404229284,
+  "postgres_cpu_pct_of_one_core": 200.26683403668866,
+  "harness_cpu_pct_of_one_core": 3.483612655274856,
+  "peak_connections": 52,
+  "avg_connections": 50,
+  "server_rss_mb": 98.05859375,
+  "duplicate_calls": 0
+}
