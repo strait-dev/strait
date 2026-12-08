@@ -250,7 +250,11 @@ func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput)
 		return nil, huma.Error404NotFound("workflow not found")
 	}
 
-	steps, err := s.store.ListStepsByWorkflow(ctx, wf.ID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow steps")
 	}
@@ -340,7 +344,11 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 		return nil, err
 	}
 	if unchanged {
-		steps, err := s.store.ListStepsByWorkflow(ctx, wf.ID)
+		scope, err := requestProjectScope(wf.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list workflow steps")
 		}
@@ -383,8 +391,11 @@ func newUpdateWorkflowState(wf *domain.Workflow) *updateWorkflowState {
 func (s *Server) workflowUpdateIsNoop(ctx context.Context, state *updateWorkflowState, req updateWorkflowRequest) (bool, error) {
 	var existing []domain.WorkflowStep
 	if req.Steps != nil {
-		var err error
-		existing, err = s.store.ListStepsByWorkflow(ctx, state.workflow.ID)
+		scope, err := requestProjectScope(state.workflow.ProjectID)
+		if err != nil {
+			return false, err
+		}
+		existing, err = s.store.ListStepsByWorkflowScoped(ctx, scope, state.workflow.ID)
 		if err != nil {
 			return false, huma.Error500InternalServerError("failed to load existing workflow steps")
 		}
@@ -428,15 +439,19 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 	if err := s.validateWorkflowPolicy(ctx, wf.ProjectID, candidateSteps); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
-	if err := s.ensureWorkflowStepRefsNotRemoved(ctx, wf.ID, *req.Steps); err != nil {
+	if err := s.ensureWorkflowStepRefsNotRemoved(ctx, wf, *req.Steps); err != nil {
 		return err
 	}
 	state.candidateSteps = candidateSteps
 	return nil
 }
 
-func (s *Server) ensureWorkflowStepRefsNotRemoved(ctx context.Context, workflowID string, requested []workflowStepRequest) error {
-	existingSteps, err := s.store.ListStepsByWorkflow(ctx, workflowID)
+func (s *Server) ensureWorkflowStepRefsNotRemoved(ctx context.Context, wf *domain.Workflow, requested []workflowStepRequest) error {
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return err
+	}
+	existingSteps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
 		return huma.Error500InternalServerError("failed to load existing workflow steps")
 	}
@@ -548,7 +563,11 @@ func (s *Server) persistWorkflowUpdate(ctx context.Context, state *updateWorkflo
 
 func (s *Server) updatedWorkflowResponse(ctx context.Context, state *updateWorkflowState, req updateWorkflowRequest) (updateWorkflowResponseBody, error) {
 	wf := state.workflow
-	steps, err := s.store.ListStepsByWorkflow(ctx, wf.ID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return updateWorkflowResponseBody{}, err
+	}
+	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
 		return updateWorkflowResponseBody{}, huma.Error500InternalServerError("failed to list workflow steps")
 	}
@@ -690,7 +709,11 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		return nil, huma.Error400BadRequest("triggered_by cron is reserved for scheduled runs")
 	}
 
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, workflowID, wf.Version)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load workflow steps")
 	}
@@ -763,7 +786,11 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 	}
 
 	if len(req.Steps) == 0 {
-		steps, err := s.store.ListStepsByWorkflow(ctx, input.WorkflowID)
+		scope, err := requestProjectScope(wf.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, input.WorkflowID)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("failed to list workflow steps")
 		}
@@ -824,7 +851,11 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 		return nil, huma.Error404NotFound("workflow not found")
 	}
 
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, workflowID, wf.Version)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load workflow steps")
 	}
@@ -959,7 +990,11 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 		return nil, huma.Error404NotFound("workflow not found")
 	}
 
-	steps, err := s.store.ListStepsByWorkflow(ctx, workflowID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, workflowID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow steps")
 	}
@@ -1079,7 +1114,11 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		CreatedBy:           actorFromContext(ctx),
 		UpdatedBy:           actorFromContext(ctx),
 	}
-	sourceSteps, err := s.store.ListStepsByWorkflow(ctx, sourceID)
+	scope, err := requestProjectScope(sourceWf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	sourceSteps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, sourceID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list source workflow steps")
 	}
@@ -1177,10 +1216,15 @@ type GetActiveVersionsOutput struct {
 }
 
 func (s *Server) handleGetActiveVersions(ctx context.Context, input *GetActiveVersionsInput) (*GetActiveVersionsOutput, error) {
-	if err := s.requireOwnedWorkflow(ctx, input.WorkflowID); err != nil {
+	wf, err := s.loadOwnedWorkflow(ctx, input.WorkflowID)
+	if err != nil {
 		return nil, err
 	}
-	versions, err := s.store.ListActiveWorkflowVersions(ctx, input.WorkflowID)
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.store.ListActiveWorkflowVersionsScoped(ctx, scope, input.WorkflowID)
 	if err != nil {
 		slog.Error("failed to list active versions", "workflow_id", input.WorkflowID, "error", err)
 		return nil, huma.Error500InternalServerError("failed to list active versions")

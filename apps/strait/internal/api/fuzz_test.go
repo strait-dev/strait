@@ -86,7 +86,7 @@ func FuzzUpdateWorkflowRequest(f *testing.F) {
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 			return &domain.Workflow{
-				ID: id, Name: "old", Slug: "old", Enabled: true,
+				ID: id, ProjectID: "proj-1", Name: "old", Slug: "old", Enabled: true,
 				VersionID: "v-prev", Version: 3,
 			}, nil
 		},
@@ -185,7 +185,7 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 				return &domain.Workflow{
-					ID: id, Name: "old", Slug: "old",
+					ID: id, ProjectID: "proj-1", Name: "old", Slug: "old",
 					VersionID: versionID, Version: version,
 				}, nil
 			},

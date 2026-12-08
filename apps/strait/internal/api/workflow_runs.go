@@ -340,7 +340,11 @@ func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWork
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, limit+1, cursor)
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow step runs")
 	}
@@ -382,7 +386,12 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	if _, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID); err != nil {
+	run, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -395,7 +404,7 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
 	}
@@ -428,7 +437,12 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	if _, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID); err != nil {
+	run, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -436,7 +450,7 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
 	}
@@ -462,7 +476,12 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	if _, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID); err != nil {
+	run, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -470,7 +489,7 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
 	}
@@ -551,11 +570,15 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow steps")
 	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, 10000, nil)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list step runs")
 	}
@@ -671,7 +694,11 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		return nil, err
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, huma.Error404NotFound("workflow step run not found")
 	}
@@ -680,11 +707,6 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	}
 	if !stepRun.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("step run must be terminal to retry")
-	}
-
-	scope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
 	}
 
 	// If the workflow run is terminal, transition it back to running so
@@ -708,7 +730,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		}
 	}
 
-	updated, _ := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	updated, _ := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepRetried, "workflow_step", stepRun.ID, map[string]any{
 		"workflow_run_id": input.WorkflowRunID,
@@ -742,7 +764,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
+	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow steps")
 	}
@@ -772,7 +794,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 			queue = append(queue, ch)
 		}
 	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, 10000, nil)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list workflow step runs")
 	}
@@ -820,7 +842,11 @@ func (s *Server) handleGetWorkflowRunTimeline(ctx context.Context, input *GetWor
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, 10000, nil)
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, 10000, nil)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list step runs")
 	}

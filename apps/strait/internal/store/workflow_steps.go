@@ -104,6 +104,30 @@ func (q *Queries) ListStepsByWorkflow(ctx context.Context, workflowID string) ([
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflow")
 	defer span.End()
 
+	return q.listStepsByWorkflow(ctx, workflowID, "")
+}
+
+// ListStepsByWorkflowScoped is ListStepsByWorkflow for a workflow of the project. The steps of a
+// workflow of another project are not listed.
+func (q *Queries) ListStepsByWorkflowScoped(ctx context.Context, scope ProjectScope, workflowID string) ([]domain.WorkflowStep, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflowScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow steps: %w", err)
+	}
+	return q.listStepsByWorkflow(ctx, workflowID, projectID)
+}
+
+// listStepsByWorkflow lists the steps of a workflow. A projectID holds the workflow to that project.
+func (q *Queries) listStepsByWorkflow(ctx context.Context, workflowID, projectID string) ([]domain.WorkflowStep, error) {
+	within := ""
+	args := []any{workflowID}
+	if projectID != "" {
+		within = " AND w.project_id = $2 AND " + liveProject("$2")
+		args = append(args, projectID)
+	}
 	query := `
 		SELECT ws.id, ws.workflow_id, ws.job_id, ws.step_ref, ws.depends_on, ws.condition, ws.on_failure, ws.payload,
 		       ws.step_type, ws.approval_timeout_secs, ws.approval_approvers,
@@ -118,10 +142,10 @@ func (q *Queries) ListStepsByWorkflow(ctx context.Context, workflowID string) ([
 		       ws.created_at
 		FROM workflow_steps ws
 		JOIN workflows w ON w.id = ws.workflow_id
-		WHERE ws.workflow_id = $1
+		WHERE ws.workflow_id = $1` + within + `
 		ORDER BY ws.created_at ASC`
 
-	rows, err := q.db.Query(ctx, query, workflowID)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow steps: %w", err)
 	}

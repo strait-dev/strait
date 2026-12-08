@@ -338,7 +338,7 @@ func TestHandleUpdateWorkflow_SuccessWithStepReplacement(t *testing.T) {
 	createStepCalls := 0
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", Enabled: true}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", Enabled: true}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, wf *domain.Workflow) error {
 			require.False(t, wf.Name != "new" ||
@@ -432,7 +432,7 @@ func TestHandleUpdateWorkflow_InvalidResourceClass(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", Enabled: true}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", Enabled: true}, nil
 		},
 	}
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -468,7 +468,7 @@ func TestHandleUpdateWorkflow_ActiveRunsReportedWithoutBreakingFlag(t *testing.T
 	var auditCalled bool
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
 			return nil
@@ -524,7 +524,7 @@ func TestHandleUpdateWorkflow_BreakingChangeEmitsAudit(t *testing.T) {
 	var capturedAction string
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
 			return nil
@@ -568,7 +568,7 @@ func TestHandleUpdateWorkflow_BreakingChangeFalseEmitsGenericAudit(t *testing.T)
 	var capturedAction string
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
 			return nil
@@ -612,7 +612,7 @@ func TestHandleUpdateWorkflow_NoActiveRunsEmitsGenericAudit(t *testing.T) {
 	var capturedAction string
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
 			return nil
@@ -661,7 +661,7 @@ func TestHandleUpdateWorkflow_FirstVersionSkipsActiveCheck(t *testing.T) {
 	var countCalled bool
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", VersionID: "", Version: 0}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", VersionID: "", Version: 0}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
 			return nil
@@ -700,7 +700,7 @@ func TestHandleUpdateWorkflow_CountActiveRunsError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", VersionID: "v-old", Version: 2}, nil
 		},
 		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
 			return nil
@@ -890,7 +890,7 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, Enabled: true}, nil
+				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: true}, nil
 			},
 			CreateWorkflowRunLabelsFunc: func(_ context.Context, workflowRunID string, labels map[string]string) error {
 				require.Equal(t, "wr-1", workflowRunID)
@@ -921,7 +921,7 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, Enabled: true}, nil
+				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: true}, nil
 			},
 		}
 
@@ -954,7 +954,7 @@ func TestHandleTriggerWorkflow(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, Enabled: false}, nil
+				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: false}, nil
 			},
 		}
 
@@ -1264,7 +1264,7 @@ func TestHandleWorkflowPlan(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, workflowID string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: workflowID, Version: 1}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: workflowID, Version: 1}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
 			require.False(t, workflowID !=
@@ -2644,7 +2644,7 @@ func TestHandleSimulateWorkflowAndPolicy(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, Version: 1}, nil
+			return &domain.Workflow{ProjectID: "proj-1", ID: id, Version: 1}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "a"}, {StepRef: "b"}}, nil
@@ -2886,7 +2886,7 @@ func TestHandleTriggerWorkflowWithStepOverrides(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, Enabled: true}, nil
+				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: true}, nil
 			},
 		}
 		pub := &mockPublisher{publishFn: func(_ context.Context, _ string, _ []byte) error {
@@ -2920,7 +2920,7 @@ func TestHandleTriggerWorkflowWithStepOverrides(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, Enabled: true}, nil
+				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: true}, nil
 			},
 		}
 		pub := &mockPublisher{publishFn: func(_ context.Context, _ string, _ []byte) error {
@@ -2944,7 +2944,7 @@ func TestHandleTriggerWorkflowWithStepOverrides(t *testing.T) {
 		}
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, Enabled: true}, nil
+				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: true}, nil
 			},
 		}
 

@@ -29,6 +29,7 @@ func TestHandleGetWorkflowRunTimeline_Success(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:         "wr-1",
+				ProjectID:  "proj-1",
 				Status:     domain.WfStatusCompleted,
 				StartedAt:  &start,
 				FinishedAt: &end,
@@ -91,6 +92,7 @@ func TestHandleGetWorkflowRunTimeline_ParallelDetection(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:         "wr-1",
+				ProjectID:  "proj-1",
 				Status:     domain.WfStatusCompleted,
 				StartedAt:  &start,
 				FinishedAt: &end,
@@ -166,6 +168,7 @@ func TestHandleGetWorkflowRunTimeline_EmptySteps(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:        "wr-1",
+				ProjectID: "proj-1",
 				Status:    domain.WfStatusRunning,
 				StartedAt: &now,
 			}, nil
