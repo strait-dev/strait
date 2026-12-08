@@ -145,6 +145,13 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   `strait_queue_notify_catchup_wakes_total`.
 - A lease refill that its leader's context cancels is retried by a waiter whose own context is
   alive; only a throttle falls back from a lease to a single token.
+- A rate limit never admits more than the bucket kept. The process-local lease is credited only
+  after the transaction that took it commits: `Enqueue` (`PostgresRunWriter`, `PgQueQueue`) owns
+  its transaction and settles the lease at the commit (`TryConsumeInManagedTx`), and a waiter
+  behind its refill waits for that commit. A transaction the caller owns (`EnqueueInTx`,
+  `TryConsumeInTx`, `TryConsumeNInTx`) spends a lease that is there and otherwise takes exactly one
+  token, never filling the lease, because its rollback would hand the tokens back to the bucket
+  while the lease kept them.
 - `specs/claim` models the claim, the acknowledgement, and the retry release.
   `specs/returnbatch` models parking, release and returning the rest of a batch, with a lost
   return and a crash.

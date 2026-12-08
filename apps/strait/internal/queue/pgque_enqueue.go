@@ -35,6 +35,10 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 		}
 	}
 
+	// The backpressure lease is credited only once this transaction commits.
+	ctx, settler := withLeaseSettler(ctx)
+	defer settler.settle(false)
+
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("pgque enqueue: begin tx: %w", err)
@@ -47,6 +51,7 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("pgque enqueue: commit: %w", err)
 	}
+	settler.settle(true)
 	return nil
 }
 
