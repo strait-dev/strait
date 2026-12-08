@@ -66,7 +66,10 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
 - No call leaves without a signature (HTTP) or a run token (HTTP and worker).
 - Headers Strait owns are written after job secrets, so a secret name cannot replace them.
 - A redirect is an answer. `Location` is removed before `net/http` reads it, because its parse
-  error quotes the value.
+  error quotes the value. `NewHTTPClient` installs the remover once, around the guarded transport
+  (`httputil.WithoutRedirectLocation`); `HTTPTarget.Send` makes no copy of the client.
+- An `HTTPTarget` whose client is nil or has no transport is refused with a permanent `SetupError`
+  (`ErrNoHTTPTransport`): `net/http` would use `http.DefaultTransport`, which has no SSRF guard.
 - Error text never holds the request URL, the response body, or a header value.
   `TargetRejectedError.Body` keeps a capped copy of an error body for debugging only.
 - An answer over the limit fails the attempt. It is never cut and stored.

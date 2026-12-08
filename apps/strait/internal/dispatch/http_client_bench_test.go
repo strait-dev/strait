@@ -82,9 +82,13 @@ func TestNewHTTPClientSizesIdleConnections(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			transport, ok := NewHTTPClient(HTTPClientConfig{MaxIdleConnsPerHost: tc.perHost}).Transport.(*http.Transport)
+			wrapper, ok := NewHTTPClient(HTTPClientConfig{MaxIdleConnsPerHost: tc.perHost}).Transport.(interface{ Unwrap() http.RoundTripper })
 			if !ok {
-				t.Fatal("transport is not an *http.Transport")
+				t.Fatal("transport does not wrap the guarded transport")
+			}
+			transport, ok := wrapper.Unwrap().(*http.Transport)
+			if !ok {
+				t.Fatal("wrapped transport is not an *http.Transport")
 			}
 			if transport.MaxIdleConnsPerHost != tc.wantPerHost || transport.MaxIdleConns != tc.wantTotal {
 				t.Fatalf("idle per host %d total %d, want %d and %d",

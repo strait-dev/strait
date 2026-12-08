@@ -682,7 +682,7 @@ func TestDispatch_AdaptiveTimeout_CompletesWithP95Stats(t *testing.T) {
 func TestDispatchToEndpoint_MalformedURL_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	e := &Executor{httpClient: http.DefaultClient}
+	e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{})}
 	run := &domain.JobRun{
 		ID:      "run-1",
 		JobID:   "job-1",

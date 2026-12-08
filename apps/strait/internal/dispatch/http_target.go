@@ -37,7 +37,8 @@ var _ Target = (*HTTPTarget)(nil)
 
 // HTTPTarget calls one customer HTTP endpoint.
 type HTTPTarget struct {
-	// Client sends the request. NewHTTPClient builds the guarded one.
+	// Client sends the request. NewHTTPClient builds the guarded one; a client
+	// with no transport is refused rather than sent through net/http's default.
 	Client *http.Client
 	URL    string
 	// SigningSecret is the opened endpoint signing secret. A call without one is
@@ -54,12 +55,16 @@ type HTTPTarget struct {
 
 // Send signs payload and POSTs it once. Redirects are answers, not directions.
 func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (Result, error) {
+	if t.Client == nil || t.Client.Transport == nil {
+		// net/http would use http.DefaultTransport, which has no SSRF guard.
+		return Result{}, &SetupError{Permanent: true, Err: ErrNoHTTPTransport}
+	}
 	req, err := t.newRequest(ctx, payload, opts)
 	if err != nil {
 		return Result{}, err
 	}
 
-	resp, err := withoutRedirectLocation(t.Client).Do(req)
+	resp, err := t.Client.Do(req)
 	if err != nil {
 		return Result{}, newTransportError(err)
 	}

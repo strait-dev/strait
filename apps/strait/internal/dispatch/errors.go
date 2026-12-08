@@ -33,11 +33,12 @@ var (
 	// over MaxResponseBytes.
 	ErrResponseTooLarge = errors.New("response too large")
 
-	// ErrMissingKey, ErrNoSigningSecret and ErrNoRunTokenKey are the causes of a
-	// SetupError for a call Strait refuses to send.
+	// ErrMissingKey, ErrNoSigningSecret, ErrNoRunTokenKey and ErrNoHTTPTransport
+	// are the causes of a SetupError for a call Strait refuses to send.
 	ErrMissingKey      = errors.New("no idempotency key")
 	ErrNoSigningSecret = errors.New("endpoint has no signing secret")
 	ErrNoRunTokenKey   = errors.New("no run token signing key")
+	ErrNoHTTPTransport = errors.New("endpoint client has no transport")
 )
 
 // SetupError reports that the call could not be built, so no request was sent

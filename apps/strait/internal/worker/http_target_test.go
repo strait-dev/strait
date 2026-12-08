@@ -230,7 +230,7 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 			logger: noopLogger(),
 			httpClient: func() *http.Client {
 				c := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})
-				c.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				mustBaseTransport(t, c).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 					hits.Add(1)
 					return (&net.Dialer{}).DialContext(ctx, network, fx.target.Listener.Addr().String())
 				}
@@ -250,7 +250,7 @@ func TestDISP059_060_RedirectsAreNeverFollowed(t *testing.T) {
 		t.Parallel()
 		fx := newRedirectFixture(t, http.StatusMovedPermanently, true, "http")
 		client := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})
-		client.Transport.(*http.Transport).TLSClientConfig.RootCAs = poolFor(fx.target)
+		mustBaseTransport(t, client).TLSClientConfig.RootCAs = poolFor(fx.target)
 		e := &Executor{httpClient: client, logger: noopLogger()}
 
 		_, err := e.dispatchToEndpoint(context.Background(), fx.target.URL, &domain.JobRun{ID: "r", JobID: "j", Attempt: 1}, nil)
@@ -990,7 +990,7 @@ func TestDISP104_TLSFailures(t *testing.T) {
 		t.Helper()
 		client := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})
 		if trust {
-			client.Transport.(*http.Transport).TLSClientConfig.RootCAs = poolFor(srv)
+			mustBaseTransport(t, client).TLSClientConfig.RootCAs = poolFor(srv)
 		}
 		return client
 	}
@@ -1035,7 +1035,7 @@ func TestDISP104_TLSFailures(t *testing.T) {
 
 	t.Run("DISP-104 the transport never skips certificate checks", func(t *testing.T) {
 		t.Parallel()
-		cfg := resolveExecutorHTTPClient(ExecutorConfig{}).Transport.(*http.Transport).TLSClientConfig
+		cfg := mustBaseTransport(t, resolveExecutorHTTPClient(ExecutorConfig{})).TLSClientConfig
 		assert.False(t, cfg.InsecureSkipVerify)
 		assert.GreaterOrEqual(t, int(cfg.MinVersion), 0x0303, "TLS 1.2 is the floor")
 	})

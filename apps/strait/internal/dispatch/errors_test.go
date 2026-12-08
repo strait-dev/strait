@@ -125,7 +125,7 @@ func TestTransportErrorKinds(t *testing.T) {
 		url := srv.URL
 		srv.Close()
 
-		_, err := Call(context.Background(), testHTTPTarget(http.DefaultClient, url+"/?token=url-secret"), nil, testOptions())
+		_, err := Call(context.Background(), testHTTPTarget(NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true}), url+"/?token=url-secret"), nil, testOptions())
 
 		require.ErrorIs(t, err, ErrTargetUnreachable)
 		assert.NotContains(t, err.Error(), "url-secret")
