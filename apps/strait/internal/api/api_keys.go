@@ -466,7 +466,10 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	// Create the replacement key and mark the old key rotated atomically. A
 	// single transaction means a failure rolls back the new key instead of
 	// leaving an orphaned, active, non-revoked key row behind.
-	if err := s.store.CreateRotatedAPIKey(ctx, oldKey.ID, newKey, graceExpiresAt); err != nil {
+	if err := s.store.CreateRotatedAPIKeyScoped(ctx, scope, oldKey.ID, newKey, graceExpiresAt); err != nil {
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
+			return nil, huma.Error404NotFound("api key not found")
+		}
 		if errors.Is(err, store.ErrAPIKeyNotRotatable) {
 			return nil, huma.Error409Conflict("api key was revoked or rotated by another request")
 		}

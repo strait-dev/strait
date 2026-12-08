@@ -30,6 +30,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 			"handleRevokeAPIKey",
 			"handleRotateAPIKey",
 			"store.CreateRotatedAPIKey",
+			"store.CreateRotatedAPIKeyScoped",
 		},
 		WriteThroughPath: "apiKeyCache.Set / apiKeyCache.Invalidate via StrongWriteThrough or StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace authn_keys",

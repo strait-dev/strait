@@ -429,7 +429,7 @@ type AuthStore interface {
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
 	GetAPIKeyByID(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
 	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
-	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
+	CreateRotatedAPIKeyScoped(ctx context.Context, scope store.ProjectScope, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
 	CreateOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) error
 	ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)

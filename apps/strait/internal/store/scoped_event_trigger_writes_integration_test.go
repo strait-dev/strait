@@ -83,7 +83,7 @@ func TestScopedEventTriggerWritesHoldTheProject(t *testing.T) {
 
 		count, err := q.CountEventTriggersFinishedBeforeForProject(ctx, other, now)
 		require.NoError(t, err)
-		assert.Zero(t, count, "DB-002 the dry run sees none of them")
+		assert.Zero(t, count, "DB-007 the dry run counts none of them")
 		deleted, err := q.DeleteEventTriggersFinishedBeforeForProject(ctx, other, now, 100)
 		require.NoError(t, err)
 		assert.Zero(t, deleted)

@@ -85,14 +85,14 @@ func (mock *APIStoreMock) ReplayAuditEventDeadletter(ctx context.Context, id, pr
 	return &newEvent, true, nil
 }
 
-// CreateRotatedAPIKey is the manual implementation of the atomic rotation method
+// CreateRotatedAPIKeyScoped is the manual implementation of the atomic rotation method
 // on the moq-generated APIStoreMock. The production store runs CreateAPIKey and
 // MarkAPIKeyRotated in a single transaction; the mock mirrors that by delegating
 // to the configured CreateAPIKeyFunc and MarkAPIKeyRotatedFunc so existing
 // rotation tests keep working. A MarkAPIKeyRotated failure surfaces as this
 // method's error with no compensating revoke, matching the transactional
 // rollback (no orphaned active key).
-func (mock *APIStoreMock) CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
+func (mock *APIStoreMock) CreateRotatedAPIKeyScoped(ctx context.Context, _ store.ProjectScope, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
 	if err := mock.CreateAPIKey(ctx, newKey); err != nil {
 		return err
 	}
