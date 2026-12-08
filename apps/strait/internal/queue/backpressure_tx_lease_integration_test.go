@@ -154,3 +154,99 @@ func TestIntegration_DUR320_AnEnqueueOnAHeldTransactionFillsTheLeaseAtCommit(t *
 		assert.InDelta(t, before, bucket(), 0.5, "the rolled back requests changed nothing in the bucket")
 	})
 }
+
+// DUR-321: a request that enqueues several runs on its one transaction does not
+// wait for its own lease refill. The refill is credited when the request commits,
+// so a second enqueue that waited for it would wait for the request to end.
+func TestIntegration_DUR321_ARequestThatEnqueuesSeveralRunsDoesNotWaitOnItsOwnRefill(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+
+	projectID := newID()
+	job := mustCreateJob(t, ctx, st, projectID)
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens:    100,
+		DefaultRefillPerSec: 0,
+		LocalLeaseSize:      10,
+	}, true)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool, queue.WithBackpressureController(bp)),
+		queue.PgQueConfig{TickInterval: 10 * time.Millisecond, ConsumerName: "dur321-" + newID()})
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
+
+	bucket := func() float64 {
+		var tokens float64
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID).Scan(&tokens))
+		return tokens
+	}
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	var onCommit []func()
+	reqCtx := queue.WithTxEnd(store.ContextWithTx(ctx, tx), func(afterCommit, _ func()) bool {
+		onCommit = append(onCommit, afterCommit)
+		return true
+	})
+	budget, cancel := context.WithTimeout(reqCtx, 10*time.Second)
+	defer cancel()
+	for range 3 {
+		require.NoError(t, q.Enqueue(budget, acceptedRun(job, "")), "an enqueue after the first one on the request transaction must not wait for the request to end")
+	}
+	require.NoError(t, tx.Commit(ctx))
+	for _, hook := range onCommit {
+		hook()
+	}
+
+	assert.InDelta(t, 90, bucket(), 0.5, "three runs took one lease of ten from the bucket")
+
+	for range 7 {
+		require.NoError(t, q.Enqueue(ctx, acceptedRun(job, "")))
+	}
+	assert.InDelta(t, 90, bucket(), 0.5, "the seven tokens the request left were spent without the bucket row")
+	require.NoError(t, q.Enqueue(ctx, acceptedRun(job, "")))
+	assert.InDelta(t, 80, bucket(), 0.5, "the next run took a lease of its own")
+}
+
+// DUR-321: the lease a request keeps for its own later enqueues is not stranded
+// until the commit, so a request can use the whole bucket, and no more.
+func TestIntegration_DUR321_ARequestCanSpendTheWholeBucket(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+
+	const bucket = 100
+	projectID := newID()
+	job := mustCreateJob(t, ctx, st, projectID)
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens:    bucket,
+		DefaultRefillPerSec: 0,
+		LocalLeaseSize:      32,
+	}, true)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool, queue.WithBackpressureController(bp)),
+		queue.PgQueConfig{TickInterval: 10 * time.Millisecond, ConsumerName: "dur321b-" + newID()})
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	var onCommit []func()
+	reqCtx := queue.WithTxEnd(store.ContextWithTx(ctx, tx), func(afterCommit, _ func()) bool {
+		onCommit = append(onCommit, afterCommit)
+		return true
+	})
+	for i := range bucket {
+		require.NoError(t, q.Enqueue(reqCtx, acceptedRun(job, "")), "run %d of the %d the bucket holds", i+1, bucket)
+	}
+	err = q.Enqueue(reqCtx, acceptedRun(job, ""))
+	require.ErrorIs(t, err, queue.ErrEnqueueThrottled, "the bucket held %d tokens", bucket)
+	require.NoError(t, tx.Commit(ctx))
+	for _, hook := range onCommit {
+		hook()
+	}
+
+	var runs int
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&runs))
+	assert.Equal(t, bucket, runs)
+}

@@ -206,6 +206,16 @@ func (b *Backpressure) admits(projectID string, n int, db store.DBTX) bool {
 	return b != nil && b.enabled && projectID != "" && n > 0 && db != nil
 }
 
+// addLocalLease credits tokens the process may spend without asking the bucket.
+func (b *Backpressure) addLocalLease(projectID string, n int) {
+	if n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.localLeases[projectID] += n
+	b.mu.Unlock()
+}
+
 func (b *Backpressure) takeLocalLease(projectID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

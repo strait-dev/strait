@@ -175,7 +175,15 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   the API's request transaction does) has its enqueue fill the lease at that commit instead: one
   upsert of the bucket row per lease, not per run. Without it every trigger of a project upserts
   the one bucket row and holds its lock until the request commits, which runs a hot project's
-  triggers one at a time. A refused enqueue settles at once with nothing credited.
+  triggers one at a time. A refused enqueue settles at once with nothing credited. The lease
+  is the transaction's own: its first enqueue takes a lease from the bucket row, its later enqueues
+  spend it before they touch the row, and the tokens it did not spend reach the process lease
+  at the commit (a rollback returns them to the bucket row and credits nothing). It does not
+  go through the process's one refill at a time and no enqueue of the transaction waits for it:
+  the lease is credited only at the transaction's own commit, so a request that waited for it
+  would wait for itself (a prefix event send that resumes many workflow runs enqueues many on
+  one request transaction, and a request that held the whole bucket would otherwise be
+  throttled 32 tokens short).
 - A request that triggers one run takes its token before it begins its transaction
   (`PgQueQueue.AdmitEnqueue`, then `WithAdmittedEnqueue` on the context the transaction begins
   from). The take is a statement of its own on the pool, which spends a lease token when the
