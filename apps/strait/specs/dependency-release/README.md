@@ -13,6 +13,9 @@ started and then waits for something else.
 | `Queue` | the move in `workflow.StepCallback.tryReleaseDependencyRuns`, fenced by `store.WithRunNeverStarted` |
 | `Start`, `Wait` | a claim of the run and an event wait opened by the job |
 
+The model extends `RunFSM` (the symlink to `specs/common/RunFSM.tla`) and checks `RunMovesLegal`: the
+held run only takes edges of the run state machine.
+
 ## Run
 
 ```sh
