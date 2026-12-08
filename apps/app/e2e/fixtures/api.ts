@@ -82,6 +82,14 @@ type RawApiResponse<T = unknown> = {
   text: string;
 };
 
+const MAX_THROTTLE_RETRIES = 5;
+
+/** Milliseconds a throttled response asks the caller to wait, one second when it does not say. */
+function throttleWaitMs(responseText: string) {
+  const seconds = /retry_after_seconds=(\d+)/.exec(responseText)?.[1];
+  return Math.min(Number(seconds ?? 1), 10) * 1000;
+}
+
 /** API helper for seeding and cleaning up test data via the Go backend. */
 export class ApiHelper {
   private readonly baseUrl: string;
@@ -188,7 +196,20 @@ export class ApiHelper {
     path: string,
     body?: unknown
   ): Promise<T> {
-    const response = await this.requestRaw<T>(method, path, body);
+    let response = await this.requestRaw<T>(method, path, body);
+
+    // The server sheds load with a 429 and names the wait in retry_after_seconds;
+    // a seeding or cleanup call that is shed should wait and try again.
+    for (
+      let attempt = 1;
+      attempt <= MAX_THROTTLE_RETRIES && response.status === 429;
+      attempt += 1
+    ) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, throttleWaitMs(response.text))
+      );
+      response = await this.requestRaw<T>(method, path, body);
+    }
 
     if (!response.ok) {
       throw new Error(
