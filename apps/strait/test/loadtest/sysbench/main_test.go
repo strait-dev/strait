@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,6 +38,17 @@ func TestSelectScenarios(t *testing.T) {
 			seen[s.Name] = true
 		}
 	})
+}
+
+func TestScenarioNamesStateTheirSettings(t *testing.T) {
+	for _, s := range allScenarios() {
+		if strings.HasSuffix(s.Name, "-pool200") {
+			assert.Equal(t, "200", s.Env["DB_MAX_CONNS"], s.Name)
+		}
+		if strings.Contains(s.Name, "-300") {
+			assert.Equal(t, 300, s.Rate, s.Name)
+		}
+	}
 }
 
 func TestOrderAlternatesBinaries(t *testing.T) {

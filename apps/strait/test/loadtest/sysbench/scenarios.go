@@ -44,6 +44,8 @@ func allScenarios() []scenario {
 		{Name: "a-http-fast-100", Title: "HTTP jobs at 100 triggers/s, far below the ceiling", Rate: 100, Run: runHTTPFast},
 		{Name: "a-http-fast-300", Title: "HTTP jobs at 300 triggers/s, below the ceiling", Rate: 300, Run: runHTTPFast},
 		{Name: "a-http-fast-pool200", Title: "Scenario a with DB_MAX_CONNS=200", Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runHTTPFast},
+		{Name: "a-http-fast-300-pool200", Title: "HTTP jobs at 300 triggers/s with DB_MAX_CONNS=200", Rate: 300, Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runHTTPFast},
+		{Name: "b-tenants-300-pool200", Title: "10 projects with limits at 300 triggers/s with DB_MAX_CONNS=200", Rate: 300, Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runTenants},
 		{Name: "b-tenants-pool200", Title: "Scenario b with DB_MAX_CONNS=200", Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runTenants},
 		{Name: "c-chain", Title: "50-step workflow chain", Run: runChain},
 		{Name: "c-fanout", Title: "1,000-wide workflow fan-out", Run: runFanOut},

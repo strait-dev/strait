@@ -287,6 +287,11 @@ Five places hold load tests, each with its own harness:
   .strait/bench/sysbench -report -out .strait/bench/results   # markdown tables and findings
   ```
 
+  `test/loadtest/sysbench/compare.sh` does the build and the run in one step from git refs,
+  for example `compare.sh -r 2 master=master v2-old=950e5aa80 v2-new=v2-local`. Its default
+  scenarios are the 300 triggers per second case and the 10 project cases with
+  `DB_MAX_CONNS=200`; `-s` picks others.
+
   `-list` names the scenarios, `-scenarios` picks some, and `-scale-duration`, `-scale-rate`
   and `-scale-size` shrink a run for a quick pass. A figure is the median of its rounds; the
   report flags every figure where a binary is more than 10% worse than the baseline, the binary
