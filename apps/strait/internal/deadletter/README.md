@@ -63,8 +63,9 @@ of the batch statement, what the same runs would have hidden one at a time (`spe
 - The count and the move are two statements, so runs that end together can pass a cap by as
   many as there are of them.
 - A move that carries `TrimOnEntry` is never over its cap in a committed state. A mover that
-  moves one run with `UpdateRunStatus` (the gRPC reconcile, a cost budget stop) still calls
-  `Target` first, and can be over the cap if the process stops before its move.
+  moves one run with `UpdateRunStatus` (a cost budget stop) still calls `Target` first, and
+  can be over the cap if the process stops before its move. The gRPC reconcile carries the
+  limits with `UpdateRunStatusForActiveRunTrimmed`, which keeps the attempt fence.
 - `DropOldest` hides the job's oldest dead letter even when the project cap is the full one. A
   job with none hides nothing, and the project grows past its cap.
 

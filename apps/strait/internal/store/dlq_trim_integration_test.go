@@ -195,3 +195,68 @@ func TestMoveRunsTrimsDeadLetters(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateRunStatusForActiveRunTrimmed(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	reasons := func() map[string]any {
+		return map[string]any{"finished_at": time.Now(), "error": "gave up", "failure_reason": domain.FailureReasonCrash}
+	}
+
+	t.Run("RUNS-142 a fenced move into a full queue hides the oldest in its own transaction", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-trim-fenced"))
+		old := deadLetters(t, ctx, q, job, 3)
+		entrant := runningRunsOf(t, ctx, q, job, 1)[0]
+
+		require.NoError(t, q.UpdateRunStatusForActiveRunTrimmed(ctx, entrant,
+			domain.RunStateRunning, domain.RunStateDeadLetter, reasons(), 1, store.DLQLimits{MaxPerJob: 3}))
+
+		assert.Equal(t, old[:1], maskedRuns(t, ctx))
+		assert.Equal(t, 3, visibleLetters(t, ctx, job))
+	})
+
+	t.Run("RUNS-142 a move from another attempt hides nothing and leaves the run alone", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-trim-stale-attempt"))
+		deadLetters(t, ctx, q, job, 2)
+		entrant := runningRunsOf(t, ctx, q, job, 1)[0]
+
+		err := q.UpdateRunStatusForActiveRunTrimmed(ctx, entrant,
+			domain.RunStateRunning, domain.RunStateDeadLetter, reasons(), 7, store.DLQLimits{MaxPerJob: 2})
+
+		require.ErrorIs(t, err, store.ErrRunConflict)
+		assert.Empty(t, maskedRuns(t, ctx))
+		run, getErr := q.GetRun(ctx, entrant)
+		require.NoError(t, getErr)
+		assert.Equal(t, domain.RunStateRunning, run.Status)
+	})
+
+	t.Run("RUNS-142 a repeat of the move succeeds and ends with the queue within its limit", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-trim-repeat"))
+		deadLetters(t, ctx, q, job, 2)
+		entrant := runningRunsOf(t, ctx, q, job, 1)[0]
+		limits := store.DLQLimits{MaxPerJob: 2}
+
+		require.NoError(t, q.UpdateRunStatusForActiveRunTrimmed(ctx, entrant,
+			domain.RunStateRunning, domain.RunStateDeadLetter, reasons(), 1, limits))
+		require.NoError(t, q.UpdateRunStatusForActiveRunTrimmed(ctx, entrant,
+			domain.RunStateRunning, domain.RunStateDeadLetter, reasons(), 1, limits))
+
+		assert.Equal(t, 2, visibleLetters(t, ctx, job))
+	})
+
+	t.Run("RUNS-142 a move that is not into dead_letter takes the plain path", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-trim-plain"))
+		deadLetters(t, ctx, q, job, 2)
+		entrant := runningRunsOf(t, ctx, q, job, 1)[0]
+
+		require.NoError(t, q.UpdateRunStatusForActiveRunTrimmed(ctx, entrant,
+			domain.RunStateRunning, domain.RunStateFailed, reasons(), 1, store.DLQLimits{MaxPerJob: 2}))
+
+		assert.Empty(t, maskedRuns(t, ctx))
+	})
+}

@@ -8,6 +8,7 @@ import (
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -114,11 +115,43 @@ func (q *Queries) moveRunsAndTrim(ctx context.Context, args []any, letters []str
 	if err != nil {
 		return 0, fmt.Errorf("move runs and trim dead letters: %w", err)
 	}
+	recordTrim(ctx, hidden)
+	return count, nil
+}
+
+func recordTrim(ctx context.Context, hidden int64) {
 	if hidden > 0 {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.Int64("dead_letters_hidden", hidden))
 		slog.InfoContext(ctx, "dlq overflow: dropped oldest rows", "rows", hidden)
 	}
-	return count, nil
+}
+
+// UpdateRunStatusForActiveRunTrimmed is UpdateRunStatusForActiveRun for a mover that carries the
+// dead-letter limits: a move into dead_letter hides the oldest dead letters past them in the
+// transaction of the move, as a batch of moves does. The attempt fence is judged first, so a move
+// of an attempt the run left hides nothing.
+func (q *Queries) UpdateRunStatusForActiveRunTrimmed(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt int, limits DLQLimits) error {
+	if to != domain.RunStateDeadLetter || limits == (DLQLimits{}) {
+		return q.UpdateRunStatusForActiveRun(ctx, id, from, to, fields, attempt)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusForActiveRunTrimmed")
+	defer span.End()
+
+	return q.withTx(ctx, func(txQ *Queries) error {
+		if err := txQ.updateRunStatusForAttempt(ctx, id, from, to, fields, attempt, nil); err != nil {
+			return err
+		}
+		letters := []string{id}
+		if _, err := txQ.db.Exec(ctx, dlqTrimLockSQL, letters); err != nil {
+			return fmt.Errorf("lock dead-letter queues: %w", err)
+		}
+		tag, err := txQ.db.Exec(ctx, dlqTrimSQL, letters, limits.MaxPerJob, limits.MaxPerProject)
+		if err != nil {
+			return fmt.Errorf("trim dead letters: %w", err)
+		}
+		recordTrim(ctx, tag.RowsAffected())
+		return nil
+	})
 }
 
 func readMoveAndTrim(results pgx.BatchResults, moved []bool) (count int, hidden int64, err error) {
