@@ -50,7 +50,7 @@ import {
   RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { JobRun, PaginatedResponse } from "@/hooks/api/types";
+import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
   dlqQueryOptions,
   useBulkDiscardDlq,
@@ -122,7 +122,7 @@ function DlqPage() {
   });
 
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
-  const [selectedRun, setSelectedRun] = useState<JobRun | null>(null);
+  const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const bulkRetry = useBulkRetryDlq();
@@ -132,7 +132,7 @@ function DlqPage() {
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const actionPermissions = dlqResourcePermissions(permissions);
 
-  const typed = data as PaginatedResponse<JobRun> | undefined;
+  const typed = data as PaginatedResponse<RunSummary> | undefined;
   const apiData = hasProject ? (typed?.data ?? EMPTY_ARRAY) : EMPTY_ARRAY;
   const selectedErrorTypes = search.errorType ?? EMPTY_ARRAY;
 

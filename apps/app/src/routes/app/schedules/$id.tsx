@@ -44,7 +44,7 @@ import ErrorComponent from "@/components/common/error-component";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { Job, JobRun, PaginatedResponse } from "@/hooks/api/types";
+import type { Job, PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
   jobQueryOptions,
   usePauseJob,
@@ -94,7 +94,7 @@ function ScheduleDetailPage() {
     data: Job | undefined;
   };
   const { data: runs } = useSuspenseQuery(runsQueryOptions({ job_id: id })) as {
-    data: PaginatedResponse<JobRun> | undefined;
+    data: PaginatedResponse<RunSummary> | undefined;
   };
   const [activeTab, setActiveTab] = useState("history");
   const isHydrated = useIsHydrated();

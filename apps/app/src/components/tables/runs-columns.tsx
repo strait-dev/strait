@@ -4,7 +4,7 @@ import { StatusBadge } from "@strait/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
-import type { DisplayStatus, JobRun } from "@/hooks/api/types";
+import type { DisplayStatus, RunSummary } from "@/hooks/api/types";
 import { EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
@@ -29,15 +29,15 @@ function formatDuration(
 }
 
 type RunColumnActions = {
-  onView?: (run: JobRun) => void;
-  onRetry?: (run: JobRun) => void;
-  onCancel?: (run: JobRun) => void;
+  onView?: (run: RunSummary) => void;
+  onRetry?: (run: RunSummary) => void;
+  onCancel?: (run: RunSummary) => void;
 };
 
 export const createRunColumns = (
   actions: RunColumnActions = {}
-): ColumnDef<JobRun>[] => [
-  createSelectColumn<JobRun>(),
+): ColumnDef<RunSummary>[] => [
+  createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",
     header: "Run ID",
@@ -90,7 +90,7 @@ export const createRunColumns = (
     header: "Started",
     cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
   },
-  createActionsColumn<JobRun>([
+  createActionsColumn<RunSummary>([
     {
       label: "View",
       icon: EyeIcon,
