@@ -590,4 +590,26 @@ func TestTimerDriver(t *testing.T) {
 		require.NoError(t, session.Wait(ctx, 5*time.Second))
 		assert.Less(t, time.Since(start), time.Second)
 	})
+
+	t.Run("TRIG-034 a leader whose server session ended stops leading and a standby takes over", func(t *testing.T) {
+		s := newTimerStack(t)
+		url := s.db.Pool.Config().ConnString()
+		session, leader, err := store.LeadTimers(ctx, url)
+		require.NoError(t, err)
+		require.True(t, leader)
+		defer func() { _ = session.Close(ctx) }()
+
+		_, err = s.db.Pool.Exec(ctx,
+			`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'strait-timers' AND pid <> pg_backend_pid()`)
+		require.NoError(t, err)
+
+		assert.Error(t, session.Wait(ctx, 2*time.Second), "the leader sees its session gone")
+		require.Eventually(t, func() bool {
+			standby, leads, err := store.LeadTimers(ctx, url)
+			if err == nil && leads {
+				_ = standby.Close(ctx)
+			}
+			return err == nil && leads
+		}, 5*time.Second, 50*time.Millisecond, "the lock went with the session")
+	})
 }

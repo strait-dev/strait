@@ -59,9 +59,8 @@ const (
 	// look, so only a timer due within it has to wake the leader.
 	TimerIdleInterval = time.Second
 
-	timerDialTimeout        = 10 * time.Second
-	timerSessionIdleTimeout = time.Minute
-	timerDrainWindow        = time.Millisecond
+	timerDialTimeout = 10 * time.Second
+	timerDrainWindow = time.Millisecond
 )
 
 // timerInsert is the data-modifying CTE body that creates the timers of the rows
@@ -161,13 +160,23 @@ func (q *Queries) DelayTimer(ctx context.Context, kind TimerKind, subjectID stri
 // lock and receives the wake notifications, both of which end with the session,
 // so it must reach PostgreSQL directly and never through a transaction-mode
 // pooler.
+//
+// The session follows DefaultLockSessionLiveness like every other leader lock:
+// the server ends a session that stays quiet for Lease, which frees the lock,
+// and the leader pings every PingInterval and stops leading when a ping fails or
+// takes longer than PingTimeout. A notification does not count as the session
+// sending something, so a leader that is busy calls Keepalive.
 type TimerSession struct {
 	conn *pgx.Conn
+	live LockSessionLiveness
+	// lastSent is when the session last made a round trip.
+	lastSent time.Time
 }
 
 // LeadTimers dials databaseURL and takes the leader lock with that session. It
 // reports false when another session holds the lock.
 func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, error) {
+	live := DefaultLockSessionLiveness
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, false, fmt.Errorf("parse timer session url: %w", err)
@@ -179,48 +188,82 @@ func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, e
 	cfg.RuntimeParams["application_name"] = "strait-timers"
 	// A leader that stops running keeps its lock only until the server ends the
 	// quiet session.
-	cfg.RuntimeParams["idle_session_timeout"] = strconv.FormatInt(timerSessionIdleTimeout.Milliseconds(), 10)
+	cfg.RuntimeParams["idle_session_timeout"] = strconv.FormatInt(max(live.Lease.Milliseconds(), 1), 10)
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, false, fmt.Errorf("connect timer session: %w", err)
 	}
-	session := &TimerSession{conn: conn}
+	session := &TimerSession{conn: conn, live: live, lastSent: time.Now()}
 	var leader bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, timerLeaderLockID).Scan(&leader); err != nil {
 		return nil, false, errors.Join(fmt.Errorf("take timer leader lock: %w", err), session.Close(ctx))
 	}
+	session.lastSent = time.Now()
 	if !leader {
 		return nil, false, session.Close(ctx)
 	}
 	if _, err := conn.Exec(ctx, "LISTEN "+timerChannel); err != nil {
 		return nil, false, errors.Join(fmt.Errorf("listen for timers: %w", err), session.Close(ctx))
 	}
+	session.lastSent = time.Now()
 	return session, true, nil
 }
 
 // Wait returns when a timer wake arrives or timeout passes. An error means the
 // session is no longer usable, and the leader lock with it.
 func (s *TimerSession) Wait(ctx context.Context, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		woken, err := s.waitForNotification(ctx, min(time.Until(deadline), s.live.PingInterval))
+		if err != nil {
+			return err
+		}
+		if woken {
+			return s.Keepalive(ctx)
+		}
+		if err := s.Keepalive(ctx); err != nil {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+	}
+}
+
+// waitForNotification waits up to timeout and reports whether a wake arrived.
+func (s *TimerSession) waitForNotification(ctx context.Context, timeout time.Duration) (bool, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_, err := s.conn.WaitForNotification(waitCtx)
 	switch {
 	case err == nil:
 		s.drain(ctx)
-		return nil
+		return true, nil
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return false, ctx.Err()
 	case waitCtx.Err() != nil && !s.conn.IsClosed():
-		// A quiet wait: a round trip finds a session that died unnoticed.
-		pingCtx, pingCancel := context.WithTimeout(ctx, timerDialTimeout)
-		defer pingCancel()
-		if err := s.conn.Ping(pingCtx); err != nil {
-			return fmt.Errorf("ping timer session: %w", err)
-		}
-		return nil
+		// A deadline leaves the session usable.
+		return false, nil
 	default:
-		return fmt.Errorf("wait for timer wake: %w", err)
+		return false, fmt.Errorf("wait for timer wake: %w", err)
 	}
+}
+
+// Keepalive makes a round trip when the session has been quiet for a while, so
+// the server does not end it as idle and a session that died without the socket
+// noticing is found. An error means the session is gone, and the leader lock
+// with it.
+func (s *TimerSession) Keepalive(ctx context.Context) error {
+	if time.Since(s.lastSent) < s.live.PingInterval {
+		return nil
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, s.live.PingTimeout)
+	defer cancel()
+	if err := s.conn.Ping(pingCtx); err != nil {
+		return fmt.Errorf("ping timer session: %w", err)
+	}
+	s.lastSent = time.Now()
+	return nil
 }
 
 // drain takes the wakes already received, so a burst of inserts costs one look

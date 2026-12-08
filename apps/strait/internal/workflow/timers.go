@@ -76,6 +76,13 @@ func (d *TimerDriver) Run(ctx context.Context) {
 // lead fires until ctx ends or the leader's session is lost.
 func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 	for ctx.Err() == nil {
+		// A leader that fires without pause sends nothing on its own session.
+		if err := session.Keepalive(ctx); err != nil {
+			if ctx.Err() == nil {
+				d.logger.Warn("timer session lost", "error", err)
+			}
+			return
+		}
 		taken, err := d.FireDue(ctx)
 		if err != nil && ctx.Err() == nil {
 			d.logger.Error("firing timers failed", "error", err)

@@ -321,8 +321,9 @@ database health check runs on one further connection, outside the budget (`conne
   (`store.LockSessionLiveness`, [specs/leader-failover](../../specs/leader-failover/README.md)).
   The holder stops before the server frees the lock because the lease is longer than two ping
   intervals and a ping timeout. Every leader is held to this: all scheduler loops take their lock
-  through `RunWithAdvisoryLock`, and the outbox relay, which keeps its lock in a session of its
-  own, pings and leases it with the same numbers (`store.OutboxListener`). A test lists every lock
+  through `RunWithAdvisoryLock`, and the outbox relay and the timer leader, which keep their locks in
+  sessions of their own, ping and lease them with the same numbers (`store.OutboxListener`,
+  `store.TimerSession`). A test lists every lock
   a loop takes and runs each against a session that goes silent, and another fails for a session
   advisory lock taken anywhere else.
 - An admission lock is taken with two integers (`store.ProjectAdmissionLockKey`). PostgreSQL keeps

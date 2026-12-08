@@ -22,6 +22,7 @@ func TestTRIG034_SessionAdvisoryLocksAreTakenOnlyWhereTheSessionIsKeptAlive(t *t
 	allowed := map[string]string{
 		"internal/store/lock_session.go":          "RunWithAdvisoryLock takes its lock with a lease and pings",
 		"internal/store/event_outbox_listener.go": "the relay session takes its lock with a lease and pings",
+		"internal/store/timers.go":                "the timer leader session takes its lock with a lease and pings",
 		"internal/store/store.go":                 "TryAdvisoryLock and ReleaseAdvisoryLock, for stores without a pinned session",
 		"internal/crash/outbox_relay.go":          "a crash test tool that holds locks on purpose",
 		"internal/loadtest/chaos.go":              "a load test that probes whether the reaper lock is held",
