@@ -27,8 +27,12 @@ import (
 // triggerRig is a server over a pool of a given size and a trigger helper for one job.
 type triggerRig struct {
 	db        *testutil.TestDB
+	pool      *pgxpool.Pool
 	projectID string
-	trigger   func(key string) int
+	jobID     string
+	// request sends an authenticated request for the project and returns its status.
+	request func(method, path string) int
+	trigger func(key string) int
 }
 
 // triggerBucket is the token bucket of the project: its size and the lease a process takes from it.
@@ -60,7 +64,7 @@ func newTriggerRig(t *testing.T, poolSize int32, bucket *triggerBucket) triggerR
 	require.NoError(t, err)
 	var writerOpts []queue.PostgresRunWriterOption
 	if bucket != nil {
-		bp := queue.NewBackpressure(pool, queue.BackpressureConfig{
+		bp := queue.NewBackpressure(store.NewScopedPool(pool, pool, false), queue.BackpressureConfig{
 			DefaultMaxTokens: bucket.maxTokens, DefaultRefillPerSec: 0, LocalLeaseSize: bucket.lease,
 		}, true)
 		writerOpts = append(writerOpts, queue.WithBackpressureController(bp))
@@ -91,7 +95,15 @@ func newTriggerRig(t *testing.T, poolSize int32, bucket *triggerBucket) triggerR
 		srv.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	return triggerRig{db: db, projectID: projectID, trigger: trigger}
+	request := func(method, path string) int {
+		req := httptest.NewRequestWithContext(ctx, method, path, nil)
+		req.Header.Set("X-Internal-Secret", "test-secret-value")
+		req.Header.Set("X-Project-Id", projectID)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	return triggerRig{db: db, pool: pool, projectID: projectID, jobID: job.ID, request: request, trigger: trigger}
 }
 
 // TestTriggerHoldsOneConnection locks in that a trigger holds one connection of the pool from its
@@ -165,5 +177,50 @@ func TestTriggersOfOneProjectShareTheBucketLease(t *testing.T) {
 		require.NoError(t, rig.db.Pool.QueryRow(ctx,
 			`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, rig.projectID).Scan(&tokens))
 		assert.InDelta(t, maxTokens-2*lease, tokens, 0.5, "one and a half leases of triggers took two leases from the bucket, not one token each")
+	})
+}
+
+// TestTriggersWaitingOnTheBucketRowHoldNoConnection locks in that a trigger takes its token before
+// it holds a connection. Triggers of one project that queue on the bucket row, because it is locked
+// or because a refill is under way, must leave the pool to everything else: a trigger that waited
+// on the row inside its request transaction held a connection of the pool while it did, and enough
+// of them held the pool whole.
+func TestTriggersWaitingOnTheBucketRowHoldNoConnection(t *testing.T) {
+	const poolSize, lease, triggers = 4, 4, 3 * 4
+	ctx := context.Background()
+	rig := newTriggerRig(t, poolSize, &triggerBucket{maxTokens: 1000, lease: lease})
+	// The lease is spent after lease triggers, so the next one refills it from the bucket row.
+	for range lease {
+		require.Equal(t, http.StatusCreated, rig.trigger(""))
+	}
+
+	lock, err := rig.db.Pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Rollback(ctx) })
+	_, err = lock.Exec(ctx, `SELECT 1 FROM project_rate_limits WHERE project_id = $1 FOR UPDATE`, rig.projectID)
+	require.NoError(t, err)
+
+	codes := make([]int, triggers)
+	var wg sync.WaitGroup
+	for i := range triggers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = rig.trigger("")
+		}()
+	}
+
+	t.Run("RUNS-298 the pool has connections to spare while triggers wait on the bucket row", func(t *testing.T) {
+		time.Sleep(60 * time.Millisecond)
+		assert.LessOrEqual(t, rig.pool.Stat().AcquiredConns(), int32(1), "only the refill that waits on the row holds a connection")
+		assert.Equal(t, http.StatusOK, rig.request(http.MethodGet, "/v1/jobs/"+rig.jobID), "a read gets a connection")
+	})
+
+	require.NoError(t, lock.Rollback(ctx))
+	wg.Wait()
+	t.Run("RUNS-298 every trigger completes once the row is free", func(t *testing.T) {
+		for i, code := range codes {
+			assert.Equal(t, http.StatusCreated, code, "trigger %d", i)
+		}
 	})
 }

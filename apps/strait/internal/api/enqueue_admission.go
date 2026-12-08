@@ -1,0 +1,88 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+)
+
+// enqueueAdmitter takes a project's enqueue token on its own, outside any
+// transaction of the request.
+type enqueueAdmitter interface {
+	AdmitEnqueue(ctx context.Context, projectID string) error
+}
+
+// isSingleTriggerRequest reports whether r triggers one run of a job.
+func isSingleTriggerRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/jobs/")
+	if !ok {
+		return false
+	}
+	jobID, tail, ok := strings.Cut(rest, "/")
+	return ok && jobID != "" && tail == "trigger"
+}
+
+// admitEnqueueBeforeTx takes the project's enqueue token for a request that
+// triggers one run, before the request begins its transaction. It returns the
+// context to run the request with, and false when it already answered.
+//
+// The token is taken in a statement of its own: the bucket row is locked for
+// that statement, not until the request commits, so triggers of one project do
+// not queue on the row while each holds a connection of the pool. With a lease
+// in the process most triggers take no statement at all. The request holds no
+// connection while it waits for a refill, and holds one at a time afterwards.
+//
+// A caller without the permission to trigger takes nothing: the request goes on
+// to be refused, and a key that may not trigger cannot spend the bucket of a
+// project that may. A token the request does not spend is not given back.
+func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, projectID string) (context.Context, bool) {
+	ctx := r.Context()
+	if s.enqueueAdmitter == nil || !isSingleTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
+		return ctx, true
+	}
+	admitCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
+	err := s.enqueueAdmitter.AdmitEnqueue(admitCtx, projectID)
+	cancel()
+	if err == nil {
+		s.recordEnqueueAdmission(ctx, "admitted")
+		return queue.WithAdmittedEnqueue(ctx, projectID, 1), true
+	}
+	if apiErr := enqueueAPIError(err); apiErr != nil {
+		var typed *typedAPIError
+		if errors.As(apiErr, &typed) {
+			s.recordEnqueueAdmission(ctx, "throttled")
+			for key, value := range typed.headers {
+				w.Header().Set(key, value)
+			}
+			respondError(w, r, typed.status, typed.apiError)
+			return ctx, false
+		}
+	}
+	s.recordEnqueueAdmission(ctx, "error")
+	if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
+		slog.Info("retryable enqueue admission failure", "project_id", projectID, "error", err)
+		respondDatabaseAdmission429(w, r)
+		return ctx, false
+	}
+	slog.Error("failed to take the enqueue token", "project_id", projectID, "error", err)
+	respondError(w, r, http.StatusInternalServerError, "failed to admit the trigger")
+	return ctx, false
+}
+
+func (s *Server) recordEnqueueAdmission(ctx context.Context, outcome string) {
+	if s.enqueueAdmissions != nil {
+		s.enqueueAdmissions.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+	}
+}

@@ -167,6 +167,12 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   upsert of the bucket row per lease, not per run. Without it every trigger of a project upserts
   the one bucket row and holds its lock until the request commits, which runs a hot project's
   triggers one at a time. A refused enqueue settles at once with nothing credited.
+- A request that triggers one run takes its token before it begins its transaction
+  (`PgQueQueue.AdmitEnqueue`, then `WithAdmittedEnqueue` on the context the transaction begins
+  from). The take is a statement of its own on the pool, which spends a lease token when the
+  process has one, so the bucket row is locked for that statement and the request holds one
+  connection at a time. The enqueue spends the advance token first (`spendAdmitted`). A token the
+  request does not spend is not returned: admission is stricter, never looser.
 - `project_rate_limits` has no index on `updated_at`, and its pages are filled to 50 percent: a take
   rewrites the one row of a project, and an index on any column it sets would make every take write a
   new entry. `SampleAvailableTokens` sorts the rows (one per project) once per sample instead.

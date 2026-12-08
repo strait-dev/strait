@@ -649,11 +649,15 @@ type AnalyticsStore interface {
 }
 
 type Server struct {
-	router                     chi.Router
-	store                      APIStore
-	outboxAdminStore           outboxAdminStore
-	analyticsStore             AnalyticsStore
-	queue                      queue.Queue
+	router           chi.Router
+	store            APIStore
+	outboxAdminStore outboxAdminStore
+	analyticsStore   AnalyticsStore
+	queue            queue.Queue
+	// enqueueAdmitter takes a project's enqueue token before the request
+	// transaction begins. Nil when the queue has no token bucket.
+	enqueueAdmitter            enqueueAdmitter
+	enqueueAdmissions          metric.Int64Counter
 	pubsub                     pubsub.Publisher
 	config                     *config.Config
 	metrics                    *telemetry.Metrics
@@ -955,6 +959,10 @@ func NewServer(deps ServerDeps) *Server {
 
 	// The instrument is a no-op when it cannot be made.
 	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total")
+	if admitter, ok := deps.Queue.(enqueueAdmitter); ok {
+		srv.enqueueAdmitter = admitter
+		srv.enqueueAdmissions, _ = otel.Meter("strait").Int64Counter("strait_api_enqueue_admissions_total")
+	}
 
 	srv.projectStates = newProjectStateCache(func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
 		return srv.store.GetProjectState(ctx, scope)

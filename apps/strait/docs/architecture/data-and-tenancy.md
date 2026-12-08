@@ -140,6 +140,11 @@ Where a statement that spans projects runs:
 
 - A write (any method but `GET`, `HEAD` and `OPTIONS`) runs in one request transaction that names
   the project first and commits when the response is below 500.
+- A request that triggers one job run takes its project's enqueue token before that transaction
+  begins (`admitEnqueueBeforeTx`), only when the caller holds `jobs:trigger`. A bucket row locked
+  until the request commits would run one project's triggers one at a time, each holding a pool
+  connection while it waits, and the pool would read full. `strait_api_enqueue_admissions_total`
+  counts the outcomes: `admitted`, `throttled` and `error`.
 - A read opens no transaction. `store.ContextWithReadScope` makes each statement travel behind the
   `set_config` of its context's scope in one batch, which PostgreSQL runs as one implicit
   transaction. A read that names no project sees nothing.

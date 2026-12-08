@@ -87,6 +87,9 @@ func (s *leaseSettler) settle(committed bool) {
 // takes is credited at its commit; any other transaction is the caller's, and
 // never fills the lease.
 func (b *Backpressure) consumeForRun(ctx context.Context, db store.DBTX, projectID string) error {
+	if b.admits(projectID, 1, db) && spendAdmitted(ctx, projectID) {
+		return nil
+	}
 	settler, ok := ctx.Value(leaseSettlerKey{}).(*leaseSettler)
 	if !ok {
 		return b.TryConsumeInTx(ctx, db, projectID)

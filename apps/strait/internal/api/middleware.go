@@ -1136,7 +1136,10 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := r.Context()
+		ctx, proceed := s.admitEnqueueBeforeTx(w, r, projectID)
+		if !proceed {
+			return
+		}
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		tx, err := s.txPool.Begin(admissionCtx)
 		admissionCancel()
