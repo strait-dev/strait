@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -19,8 +20,8 @@ const defaultPullRequestKills = 100
 
 // mixWorkerSpec arms every kill point in the worker processes of the kill mixes
 // at 1 %, and the two retry points at 10 %: only the one call in ten that
-// fails reaches them, so at 1 % they would rarely fire in a run of a hundred
-// kills.
+// fails reaches them. Which points the random kills hit is chance; that each
+// one fires is proven by sweepKillPoints.
 const mixWorkerSpec = "*=0.01," +
 	string(crashpoint.WorkerBeforeRetrySchedule) + "=0.1," +
 	string(crashpoint.WorkerAfterRetrySchedule) + "=0.1"
@@ -32,39 +33,9 @@ const mixWorkerSpec = "*=0.01," +
 // path without a request transaction, which no trigger takes.
 const mixAPISpec = string(crashpoint.QueueBeforeReadyEvent) + "=0.01"
 
-// mixPoints are the kill points the kill mixes arm and every run reaches, so a
-// run of defaultPullRequestKills kills expects each to fire. The retry points
-// and QueueBeforeEnqueueExisting (a worker disconnect requeue, armed by
-// TestJobRunWithoutReadyEvent) are armed or left to their own tests but not
-// required here. So are the points around the batch statements, which only some
-// runs reach; run_batch_test.go owns them.
-var mixPoints = []crashpoint.Point{
-	crashpoint.WorkerAfterClaim,
-	crashpoint.WorkerBeforeDispatch,
-	crashpoint.WorkerAfterDispatch,
-	crashpoint.WorkerBeforeComplete,
-	crashpoint.WorkerAfterComplete,
-	crashpoint.QueueBeforeReadyEvent,
-}
-
-// assertSelfKills asserts the kill loop's self-kills include every named
-// point, so a row that claims to kill at a point proves the point fired, not
-// only that some point did. Fewer kills than the pull request count are too
-// few to expect every point to fire, and are only logged.
-func assertSelfKills(t *testing.T, stats KillStats, kills int, points ...crashpoint.Point) {
-	t.Helper()
-	if kills < defaultPullRequestKills {
-		t.Logf("%d kills are too few to expect every kill point to fire; self-kills per point: %v", kills, stats.ByPoint)
-		return
-	}
-	for _, point := range points {
-		assert.Positive(t, stats.ByPoint[point], "kill point %s never fired: %s", point, stats)
-	}
-}
-
 // TestP0BarJobKills runs the P0 pass bar for job runs: hard kills of the API
-// and worker processes, at kill points on the run path and at random times,
-// under a steady trigger load. The endpoint honors the key and fails one call
+// and worker processes, once at every kill point of the run path and then at
+// kill points and random times, under a steady trigger load. The endpoint honors the key and fails one call
 // in ten, so the retry path is in the mix.
 func TestP0BarJobKills(t *testing.T) {
 	kills := KillsFromEnv(t, defaultPullRequestKills)
@@ -84,9 +55,11 @@ func TestP0BarJobKills(t *testing.T) {
 	require.NoError(t, err)
 
 	load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 20})
+	swept := sweepKillPoints(ctx, t, s)
 	stats, killErr := RunKills(ctx, KillPlan{Kills: kills, Targets: s.Processes()})
 	accepted, failed := load.Stop()
 	require.NoError(t, killErr, stats.String())
+	maps.Copy(accepted, swept)
 
 	// DUR-001 and DUR-004 ask for a terminal state: a run that loses its whole
 	// attempt budget to kills expires, which is finished, not lost.
@@ -103,7 +76,6 @@ func TestP0BarJobKills(t *testing.T) {
 		assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
 		assert.Positive(t, stats.Crashpoint, "no kill point fired: %s", stats)
 		assert.Positive(t, stats.Harness, "no random kill happened: %s", stats)
-		assertSelfKills(t, stats, kills, mixPoints...)
 	})
 
 	// A trigger that never got a run ID is not a created run, so DUR-001 does
