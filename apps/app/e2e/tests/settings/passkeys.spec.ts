@@ -2,38 +2,33 @@ import { expect, test } from "../../fixtures";
 
 test.describe("Passkeys", () => {
   test.slow();
+
   test.beforeEach(async ({ page }) => {
-    await page.goto("/app/settings");
+    await page.goto("/app/settings", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("tabpanel", { name: "Account" })).toBeVisible();
   });
 
-  test("passkeys section visible", async ({ page }) => {
-    const section = page
-      .getByText("Passkeys", { exact: true })
-      .or(page.getByText(/passkey/i));
-    if (
-      await section
-        .first()
-        .isVisible({ timeout: 10_000 })
-        .catch(() => false)
-    ) {
-      await expect(section.first()).toBeVisible();
-    }
+  test("the passkeys section explains passwordless sign in", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("tabpanel", { name: "Account" });
+    await expect(panel.getByText("Passkeys", { exact: true })).toBeVisible();
+    await expect(
+      panel.getByText("Manage passkeys for passwordless sign in.")
+    ).toBeVisible();
   });
 
-  test("add passkey button exists", async ({ page }) => {
-    const addBtn = page.getByRole("button", { name: /add passkey|add/i });
-    if (
-      await addBtn
-        .first()
-        .isVisible({ timeout: 5000 })
-        .catch(() => false)
-    ) {
-      await expect(addBtn.first()).toBeVisible();
-    }
-  });
-
-  test("passkey list renders", async ({ page }) => {
-    // Should show either passkeys or empty state
-    await expect(page.locator("body")).toBeVisible();
+  test("a user without passkeys sees the empty state and an add button", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("tabpanel", { name: "Account" });
+    await expect(
+      panel.getByText(
+        "No passkeys registered. Add one to enable passwordless sign in."
+      )
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Add passkey" })
+    ).toBeEnabled();
   });
 });
