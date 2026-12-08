@@ -5,6 +5,7 @@ package workflow_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -159,5 +160,154 @@ func TestEmitEventEnvironment(t *testing.T) {
 		emit(t, s, "release", s.jobIn(t, ""))
 
 		assert.Equal(t, domain.EventTriggerStatusWaiting, triggerStatus(t, s, waiting))
+	})
+}
+
+// A wait records the environment its workflow sits in when it is created.
+func TestWaitRecordsEnvironment(t *testing.T) {
+	ctx := context.Background()
+	recorded := func(t *testing.T, s *timerStack, run *domain.WorkflowRun, ref string) string {
+		t.Helper()
+		var env string
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT COALESCE(t.environment_id::text, '') FROM event_triggers t
+			 JOIN workflow_step_runs sr ON sr.id = t.workflow_step_run_id
+			 JOIN workflow_steps st ON st.id = sr.workflow_step_id
+			 WHERE sr.workflow_run_id = $1 AND st.step_ref = $2`, run.ID, ref).Scan(&env))
+		return env
+	}
+	waitStep := domain.WorkflowStep{StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent, EventKey: "k", EventTimeoutSecs: 600}
+	sleepStep := domain.WorkflowStep{StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 600}
+
+	t.Run("ENV-EMIT-014 a wait of a workflow in one environment records it", func(t *testing.T) {
+		s := newTimerStack(t)
+		env := s.environment(t, "a")
+		wait := waitStep
+		wait.EventKey = testutil.ID("k")
+		run := s.run(t, domain.WorkflowStep{StepRef: "anchor", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, env)}, wait, sleepStep)
+
+		assert.Equal(t, env, recorded(t, s, run, "wait"))
+		assert.Equal(t, env, recorded(t, s, run, "nap"))
+	})
+
+	t.Run("ENV-EMIT-015 a wait of a workflow that spans environments records none", func(t *testing.T) {
+		s := newTimerStack(t)
+		wait := waitStep
+		wait.EventKey = testutil.ID("k")
+		run := s.run(t,
+			domain.WorkflowStep{StepRef: "one", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, s.environment(t, "a"))},
+			domain.WorkflowStep{StepRef: "two", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, s.environment(t, "b"))},
+			wait)
+
+		assert.Empty(t, recorded(t, s, run, "wait"))
+	})
+
+	t.Run("ENV-EMIT-016 a wait of a workflow that runs no job records none", func(t *testing.T) {
+		s := newTimerStack(t)
+		wait := waitStep
+		wait.EventKey = testutil.ID("k")
+		run := s.run(t, wait)
+
+		assert.Empty(t, recorded(t, s, run, "wait"))
+	})
+}
+
+// A wait of a job run is held to the environment recorded on it.
+func TestEmitEventEnvironmentJobRunWait(t *testing.T) {
+	ctx := context.Background()
+	waitingRun := func(t *testing.T, s *timerStack, key, env string) *domain.EventTrigger {
+		t.Helper()
+		job, err := s.queries.GetJob(ctx, s.jobIn(t, env))
+		require.NoError(t, err)
+		running := domain.RunStateRunning
+		run := testutil.MustCreateRun(t, ctx, s.queries, job, &testutil.RunOpts{Status: &running})
+		require.NoError(t, s.queries.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil))
+		now := time.Now()
+		trigger := &domain.EventTrigger{
+			ID: testutil.ID("jr-wait"), EventKey: key, ProjectID: s.project, EnvironmentID: env,
+			SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting,
+			TimeoutSecs: 600, RequestedAt: now, ExpiresAt: now.Add(10 * time.Minute), TriggerType: "event",
+		}
+		require.NoError(t, s.queries.CreateEventTrigger(ctx, trigger))
+		return trigger
+	}
+	emit := func(t *testing.T, s *timerStack, key, jobID string) {
+		t.Helper()
+		run := s.run(t, domain.WorkflowStep{StepRef: "emit", StepType: domain.WorkflowStepTypeJob, JobID: jobID, EventEmitKey: key})
+		step := s.step(t, run.ID, "emit")
+		require.NoError(t, s.callback.OnJobRunTerminal(ctx, &domain.JobRun{
+			ID: step.JobRunID, JobID: jobID, ProjectID: s.project, WorkflowStepRunID: step.ID, Status: domain.RunStateCompleted,
+		}))
+	}
+	status := func(t *testing.T, s *timerStack, key string) string {
+		t.Helper()
+		trigger, err := s.queries.GetEventTriggerByEventKeyForProject(ctx, key, s.project)
+		require.NoError(t, err)
+		return trigger.Status
+	}
+
+	t.Run("ENV-EMIT-017 a step does not wake the wait of a run in another environment", func(t *testing.T) {
+		s := newTimerStack(t)
+		prod, staging := s.environment(t, "prod"), s.environment(t, "staging")
+		key := testutil.ID("order-42")
+		waitingRun(t, s, key, prod)
+
+		emit(t, s, key, s.jobIn(t, staging))
+
+		assert.Equal(t, domain.EventTriggerStatusWaiting, status(t, s, key))
+	})
+
+	t.Run("ENV-EMIT-018 a step wakes the wait of a run in its own environment", func(t *testing.T) {
+		s := newTimerStack(t)
+		prod := s.environment(t, "prod")
+		key := testutil.ID("order-42")
+		waitingRun(t, s, key, prod)
+
+		emit(t, s, key, s.jobIn(t, prod))
+
+		assert.Equal(t, domain.EventTriggerStatusReceived, status(t, s, key))
+	})
+}
+
+// A wait that sits in no environment is resolved only by a step that sits in none.
+func TestEmitEventEnvironmentNone(t *testing.T) {
+	ctx := context.Background()
+	// A workflow with two environments sits in none.
+	s := newTimerStack(t)
+	envA, envB := s.environment(t, "a"), s.environment(t, "b")
+	spanning := func(t *testing.T, tail domain.WorkflowStep) *domain.WorkflowRun {
+		t.Helper()
+		return s.run(t,
+			domain.WorkflowStep{StepRef: "one", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, envA)},
+			domain.WorkflowStep{StepRef: "two", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, envB)},
+			tail)
+	}
+	emitFrom := func(t *testing.T, key string, steps ...domain.WorkflowStep) {
+		t.Helper()
+		run := s.run(t, steps...)
+		step := s.step(t, run.ID, "emit")
+		require.NoError(t, s.callback.OnJobRunTerminal(ctx, &domain.JobRun{
+			ID: step.JobRunID, JobID: steps[0].JobID, ProjectID: s.project, WorkflowStepRunID: step.ID, Status: domain.RunStateCompleted,
+		}))
+	}
+	trigger := func(t *testing.T, waiting *domain.WorkflowStepRun) string {
+		t.Helper()
+		got, err := s.queries.GetEventTriggerByStepRunID(ctx, waiting.ID)
+		require.NoError(t, err)
+		return got.Status
+	}
+
+	key := testutil.ID("mixed")
+	run := spanning(t, domain.WorkflowStep{StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent, EventKey: key, EventTimeoutSecs: 600})
+	waiting := s.step(t, run.ID, "wait")
+
+	t.Run("ENV-EMIT-019 a step in one environment does not resolve it", func(t *testing.T) {
+		emitFrom(t, key, domain.WorkflowStep{StepRef: "emit", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, envA), EventEmitKey: key})
+		assert.Equal(t, domain.EventTriggerStatusWaiting, trigger(t, waiting))
+	})
+
+	t.Run("ENV-EMIT-019 a step in no environment resolves it", func(t *testing.T) {
+		emitFrom(t, key, domain.WorkflowStep{StepRef: "emit", StepType: domain.WorkflowStepTypeJob, JobID: s.jobIn(t, ""), EventEmitKey: key})
+		assert.Equal(t, domain.EventTriggerStatusReceived, trigger(t, waiting))
 	})
 }

@@ -229,11 +229,15 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	run := &domain.JobRun{JobID: job.ID, ProjectID: job.ProjectID, Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID}
 	var wait *domain.EventTrigger
 	if req.AwaitCompletion {
+		waitEnvironment, envErr := s.runWaitEnvironment(ctx, parentRun)
+		if envErr != nil {
+			return nil, envErr
+		}
 		now := time.Now()
 		wait = &domain.EventTrigger{
 			ID:            uuid.Must(uuid.NewV7()).String(),
 			ProjectID:     parentRun.ProjectID,
-			EnvironmentID: environmentIDFromContext(ctx),
+			EnvironmentID: waitEnvironment,
 			SourceType:    domain.EventSourceJobRun,
 			JobRunID:      parentRun.ID,
 			Status:        domain.EventTriggerStatusWaiting,

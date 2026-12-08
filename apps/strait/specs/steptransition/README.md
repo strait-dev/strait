@@ -7,7 +7,8 @@ the dead letter.
 
 ## Promise
 
-An event never ends a wait outside the environment of the workflow whose step emitted it.
+An event never ends a wait recorded in another environment than the one the workflow whose step emitted it sits in. A wait
+recorded in no environment is ended only by a step in no environment.
 Each child starts exactly once, a step never runs before its dependencies finished, a step's
 outcome and a timer's effect are applied exactly once, and a kill or a failure delays a workflow
 run but never leaves it stuck.
@@ -26,7 +27,7 @@ npx everystate -workers auto -config specs/steptransition/StepTransitionBroken.c
 | Action | Code |
 |---|---|
 | `FinishJob` | the terminal write of a job run (`internal/worker`, `internal/api`, `internal/scheduler`), committed before the workflow callback runs. |
-| `EventArrives(e)` | an `event_emit_key` step of a workflow in environment `e` ends (`StepCallback.emitEventIfConfigured` and `emitReachesWait`, `internal/workflow`): the trigger and the step in one transaction, then `StepCallback.OnEventReceived`. The wait is in `WaitEnv`, the environment of its workflow's jobs. |
+| `EventArrives(e)` | an `event_emit_key` step of a workflow in environment `e` ends (`StepCallback.emitEventIfConfigured` and `emitReachesWait`, `internal/workflow`): the trigger and the step in one transaction, then `StepCallback.OnEventReceived`. The wait is recorded in `WaitEnv`, the environment of its workflow's jobs when it was created (`WorkflowEngine.waitEnvironment`, and `Server.runWaitEnvironment` for a wait of a job run). `noenv` stands for a workflow that spans environments, runs no job, or runs a job in none. |
 | `Callback` | `StepCallback.OnJobRunTerminal` and `OnEventReceived` (`internal/workflow`): one transaction that locks the workflow run, writes the step's outcome, counts it on its dependents and starts the ready ones. |
 | `FailCallback` | that transaction rolls back and `StepCallback` records a `step_advance` timer for the step. |
 | `FireWake` | the timer driver (`internal/workflow`) fires a `sleep`, `event_timeout` or `approval_timeout` row: delete, outcome and transition in one transaction. |
@@ -48,13 +49,15 @@ Each constant turns one guard off, and each configuration below must fail:
 | `StepTransitionBrokenWake.cfg` | `GuardedWake` | a timeout overwrites the outcome of a wait that already ended (`OutcomeWrittenOnce`). |
 | `StepTransitionBrokenNoSweep.cfg` | `SweepRepairs` | a kill between a job run's end and its callback leaves the step running for good (`EventuallyDone`). |
 | `StepTransitionBrokenEnv.cfg` | `EnvScoped` | an event emitted in one environment ends a wait in another (`EventStaysInEnvironment`). |
+| `StepTransitionBrokenNoEnv.cfg` | `EnvScoped`, wait in `noenv` | an event emitted in an environment ends a wait recorded in none (`EventStaysInEnvironment`). |
+
+`StepTransitionNoEnv.cfg` is `StepTransition.cfg` with the wait recorded in `noenv`: it must pass, and shows that only a step in `noenv` ends that wait.
 
 ## Bounds and limits
 
 `StepTransition.cfg`: 2 retries before the dead letter (the code allows 10), 3 failing
 transactions, 2 kills (24,747 distinct states). The model has one workflow run, so it says
-nothing about lock order between runs. An emitter is one of two environments and the wait is in the first. An emitter or a wait whose
-jobs span environments is not modelled: the code leaves such a wait alone, which is the same as
-an emitter in the other environment. It does not model step conditions, parallelism limits,
+nothing about lock order between runs. An emitter is one of two environments or `noenv`, and `WaitEnv` is the environment recorded on the wait. The model does not
+say how an environment is derived from the jobs: a workflow whose jobs span environments, or that runs no job, is `noenv`. It does not model step conditions, parallelism limits,
 failure policies, sub-workflows, backoff delays or timer due times: a due timer may fire at any
 later point. An `advanced` flag on the step row is the only thing that keeps `CountOnce`.

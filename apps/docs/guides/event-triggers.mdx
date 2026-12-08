@@ -120,7 +120,7 @@ Use `event_emit_key` on a step to automatically emit an event when that step com
 
 When Workflow A's `process-batch` completes, it emits `batch-done:{id}`, which resumes Workflow B's `wait-for-batch` step.
 
-The emitting step wakes a wait only in its own [environment](/concepts/environments). A workflow sits in the environment of the jobs it can run, so both workflows above must run jobs of the same environment, or of none. A wait in another environment keeps waiting until it times out.
+The emitting step wakes a wait only in its own [environment](/concepts/environments). A workflow sits in the environment of the jobs it can run, so both workflows above must run jobs of the same environment, or of none. A workflow whose jobs span environments, or that runs no job, is in no environment: it wakes only waits in no environment, and only a step in no environment wakes its waits. A wait in another environment keeps waiting until it times out.
 
 ## Batch Resolution
 

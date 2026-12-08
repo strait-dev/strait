@@ -26,6 +26,7 @@ import (
 )
 
 type mockEngineStore struct {
+	listWorkflowEnvironmentIDsFn      func(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
 	getWorkflowFn                     func(ctx context.Context, id string) (*domain.Workflow, error)
 	getLatestWorkflowCanaryFn         func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
 	getWorkflowVersionFn              func(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error)

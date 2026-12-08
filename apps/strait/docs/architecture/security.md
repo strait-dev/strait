@@ -37,11 +37,16 @@ that are accepted:
   and its target may be in another environment.
 - An environment key with `projects:read` reads the usage meters of its whole project.
 
-An `event_emit_key` step wakes a matching wait only in its own environment. Both sides are
-derived from jobs, as `access.StartTargets` does it: the wait from the run it holds or the
-workflow it holds up (`Queries.ListWorkflowEnvironmentIDs`, `GetRunEnvironmentID`), the emitter
-from its workflow. A side whose environment cannot be told, because its jobs span environments
-or a lookup failed, wakes nothing and is woken by nothing (`StepCallback.emitReachesWait`).
+An `event_emit_key` step wakes a matching wait only in its own environment. Every wait records
+its environment when it is created, from jobs as `access.StartTargets` does it: a wait for an
+event or an awaited child records the environment of its run (`GetRunEnvironmentID`, since a run
+token carries none), and an approval, event or sleep step of a workflow records the environment
+of the jobs the workflow can run (`WorkflowEngine.waitEnvironment`,
+`Queries.ListWorkflowEnvironmentIDs`). The emitter is read the same way from its workflow. A
+workflow whose jobs span environments, that runs no job, or whose job is in no environment sits
+in none: a wait recorded in none is woken only by a step in none, and a step in none wakes no
+wait in an environment. A failed lookup of the emitter wakes nothing
+(`StepCallback.emitReachesWait`).
 
 `/v1/deployments` is not limited by environment: an environment key creates, lists,
 finalizes, promotes, and rolls back the versions of any environment of its project. Nothing

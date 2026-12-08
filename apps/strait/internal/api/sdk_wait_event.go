@@ -71,9 +71,13 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	if run.Status != domain.RunStateRunning {
 		return nil, huma.Error409Conflict(fmt.Sprintf("run must be executing to wait for event, current status: %s", run.Status))
 	}
+	waitEnvironment, envErr := s.runWaitEnvironment(ctx, run)
+	if envErr != nil {
+		return nil, envErr
+	}
 	now := time.Now()
 	expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
-	trigger := &domain.EventTrigger{ID: uuid.Must(uuid.NewV7()).String(), EventKey: req.EventKey, ProjectID: run.ProjectID, EnvironmentID: environmentIDFromContext(ctx), SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: timeoutSecs, RequestedAt: now, ExpiresAt: expiresAt, NotifyURL: req.NotifyURL, FilterExpr: req.FilterExpr}
+	trigger := &domain.EventTrigger{ID: uuid.Must(uuid.NewV7()).String(), EventKey: req.EventKey, ProjectID: run.ProjectID, EnvironmentID: waitEnvironment, SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: timeoutSecs, RequestedAt: now, ExpiresAt: expiresAt, NotifyURL: req.NotifyURL, FilterExpr: req.FilterExpr}
 	if err := s.openSDKWait(ctx, run, trigger); err != nil {
 		if errors.Is(err, store.ErrEventKeyConflict) {
 			return nil, huma.Error409Conflict("event key already in use")
@@ -87,6 +91,24 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 		s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(attribute.String("source_type", trigger.SourceType)))
 	}
 	return &SDKWaitForEventOutput{Body: map[string]any{"status": "waiting", "event_key": req.EventKey, "expires_at": expiresAt, "trigger_id": trigger.ID}}, nil
+}
+
+// runWaitEnvironment is the environment a wait of the run is recorded in: the environment
+// of the run's job, which an event_emit_key step must share to wake the wait. The run token
+// carries none, so it comes from the run. A job in no environment gives none.
+func (s *Server) runWaitEnvironment(ctx context.Context, run *domain.JobRun) (string, error) {
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return "", huma.Error500InternalServerError("failed to read run environment")
+	}
+	environmentID, err := s.store.GetRunEnvironmentID(ctx, scope, run.ID)
+	switch {
+	case errors.Is(err, store.ErrRunNotFound):
+		return "", huma.Error404NotFound("run not found")
+	case err != nil:
+		return "", huma.Error500InternalServerError("failed to read run environment")
+	}
+	return environmentID, nil
 }
 
 // openSDKWait moves a run to waiting and writes the event it waits on in one transaction, if

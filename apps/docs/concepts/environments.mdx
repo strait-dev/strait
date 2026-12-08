@@ -127,7 +127,7 @@ A workflow that runs no job, such as one made only of approvals, waits, or sleep
 
 A key outside the environment gets `404`, the same answer as for something that does not exist. A bulk request leaves such runs out.
 
-An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the workflow it holds up. An emitting workflow is in the environment of the jobs it can run. A workflow of project-wide jobs, or of none, wakes only waits of that kind. A workflow whose jobs span environments wakes nothing and is woken by nothing, so that wait ends by its own timeout.
+An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the workflow it holds up. An emitting workflow is in the environment of the jobs it can run. A workflow of project-wide jobs, or of none, wakes only waits of that kind. A workflow whose jobs span environments, or that runs no job, is in none too. Each wait records its environment when it is created, and a step wakes only a wait recorded in its own environment, so a wait in another environment ends by its own timeout.
 
 The same key lists and reads only the jobs, job versions, and [batch operations](/concepts/batch-operations) of its environment, and a page of a list is full whenever its environment has enough rows to fill it.
 

@@ -97,10 +97,12 @@ func (e *WorkflowEngine) startStep(
 			timeoutSecs = domain.MaxEventTimeoutSecs
 		}
 		expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
+		environmentID, envErr := e.waitEnvironment(ctx, wfRun)
 		trigger := &domain.EventTrigger{
 			ID:                workflowApprovalEventTriggerID(stepRun.ID),
 			EventKey:          eventKey,
 			ProjectID:         wfRun.ProjectID,
+			EnvironmentID:     environmentID,
 			SourceType:        domain.EventSourceWorkflowStep,
 			WorkflowRunID:     wfRun.ID,
 			WorkflowStepRunID: stepRun.ID,
@@ -109,9 +111,14 @@ func (e *WorkflowEngine) startStep(
 			RequestedAt:       now,
 			ExpiresAt:         expiresAt,
 		}
-		if err := e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
-			return store.CreateEventTrigger(ctx, trigger)
-		}); err != nil {
+		// A wait whose environment cannot be told is not written: it would sit in no environment.
+		err := envErr
+		if err == nil {
+			err = e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
+				return store.CreateEventTrigger(ctx, trigger)
+			})
+		}
+		if err != nil {
 			e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
 		}
 
@@ -469,10 +476,15 @@ func (e *WorkflowEngine) startWaitForEventStep(
 	}
 	expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
 
+	environmentID, err := e.waitEnvironment(ctx, wfRun)
+	if err != nil {
+		return fmt.Errorf("record environment of wait for step %s: %w", step.StepRef, err)
+	}
 	trigger := &domain.EventTrigger{
 		ID:                workflowEventTriggerID(stepRun.ID),
 		EventKey:          renderedKey,
 		ProjectID:         wfRun.ProjectID,
+		EnvironmentID:     environmentID,
 		SourceType:        domain.EventSourceWorkflowStep,
 		WorkflowRunID:     wfRun.ID,
 		WorkflowStepRunID: stepRun.ID,
@@ -541,10 +553,15 @@ func (e *WorkflowEngine) startSleepStep(
 	}
 	expiresAt := now.Add(time.Duration(durationSecs) * time.Second)
 
+	environmentID, err := e.waitEnvironment(ctx, wfRun)
+	if err != nil {
+		return fmt.Errorf("record environment of sleep for step %s: %w", step.StepRef, err)
+	}
 	trigger := &domain.EventTrigger{
 		ID:                workflowSleepTriggerID(stepRun.ID),
 		EventKey:          workflowSleepEventKey(wfRun.ID, step.StepRef),
 		ProjectID:         wfRun.ProjectID,
+		EnvironmentID:     environmentID,
 		SourceType:        domain.EventSourceWorkflowStep,
 		WorkflowRunID:     wfRun.ID,
 		WorkflowStepRunID: stepRun.ID,

@@ -22,13 +22,19 @@ CONSTANTS
   CountOnce,         \* TRUE: a step's outcome is counted by its dependents only once
   GuardedWake,       \* TRUE: a timer's effect applies only to a step still waiting
   SweepRepairs,      \* TRUE: the repair sweep finds work whose process died
-  EnvScoped          \* TRUE: an event wakes only a wait in the emitter's own environment
+  EnvScoped,         \* TRUE: an event wakes only a wait recorded in the emitter's own environment
+  WaitEnv            \* the environment recorded on the event wait "c" when it was created
 
-\* Two environments. The event wait "c" sits in WaitEnv, the environment of its
-\* workflow's jobs. An event_emit_key step emits from the environment of the
-\* workflow it belongs to, which is either one.
-Envs     == {"e1", "e2"}
-WaitEnv  == "e1"
+\* Two environments and "noenv", the environment of a workflow that spans
+\* environments, runs no job, or runs a job in none. An event_emit_key step emits
+\* from the environment of the workflow it belongs to, which is any of the three.
+\* The wait records its own environment the same way, and only a step in that
+\* same environment resolves it: a wait in noenv is resolved only by a step in
+\* noenv, and a step in noenv resolves no wait in a real environment.
+NoEnv    == "noenv"
+Envs     == {"e1", "e2", NoEnv}
+
+ASSUME WaitEnv \in Envs
 
 Steps    == {"a", "b", "c", "d"}
 JobSteps == {"a", "d"}
@@ -60,7 +66,7 @@ VARIABLES
   effects,    \* ghost: how many times a wake timer's effect was applied
   failures,   \* budget used
   crashes,    \* budget used
-  wokenBy     \* ghost: the environment of the emitter that ended the event wait, or "none"
+  wokenBy     \* ghost: the environment of the emitter that ended the event wait, or "nobody"
 
 vars == <<wokenBy, status, count, counted, job, callbacks, halfway, timers, dead, fails,
           starts, settles, effects, failures, crashes>>
@@ -80,7 +86,7 @@ Init ==
   /\ effects = [s \in Steps |-> 0]
   /\ failures = 0
   /\ crashes = 0
-  /\ wokenBy = "none"
+  /\ wokenBy = "nobody"
 
 (***************************************************************************)
 (* The transition of one finished step.                                    *)
@@ -148,8 +154,9 @@ FinishJob(s) ==
 
 \* An event_emit_key step of a workflow in environment e finishes, and the wait
 \* "c" is the wait the key names: the API writes the step's outcome, then calls
-\* the transition. With EnvScoped the wait is resolved only when e is its own
-\* environment; otherwise the event is dropped and the wait keeps waiting.
+\* the transition. With EnvScoped the wait is resolved only when e is the
+\* environment recorded on the wait, noenv included; otherwise the event is
+\* dropped and the wait keeps waiting.
 \* StepCallback.emitEventIfConfigured and emitReachesWait.
 EventArrives(e) ==
   /\ status["c"] = "started"
@@ -292,7 +299,7 @@ TypeOK ==
   /\ timers \subseteq TimerKeys
   /\ dead \subseteq TimerKeys
   /\ fails \in [TimerKeys -> 0..(MaxRetries + 1)]
-  /\ wokenBy \in Envs \cup {"none"}
+  /\ wokenBy \in Envs \cup {"nobody"}
 
 ChildStartsOnce == \A s \in Steps : starts[s] <= 1
 
@@ -305,7 +312,7 @@ TimerEffectOnce == \A s \in Steps : effects[s] <= 1
 
 \* An event never ends a wait outside the environment of the step that emitted it.
 \* A timer ends a wait without an event, so it leaves wokenBy alone.
-EventStaysInEnvironment == wokenBy \in {"none", WaitEnv}
+EventStaysInEnvironment == wokenBy \in {"nobody", WaitEnv}
 
 \* A key is a timer or a dead letter, never both.
 OneHome == timers \cap dead = {}

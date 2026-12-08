@@ -30,3 +30,10 @@ func (m *mockCallbackStore) UpdateWorkflowRunStatusScoped(ctx context.Context, _
 func (m *mockCallbackStore) CancelNonTerminalStepRunsScoped(ctx context.Context, _ storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
 	return m.CancelNonTerminalStepRuns(ctx, workflowRunID, finishedAt, reason)
 }
+
+func (m *mockEngineStore) ListWorkflowEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, workflowID string, version int) ([]string, error) {
+	if m.listWorkflowEnvironmentIDsFn != nil {
+		return m.listWorkflowEnvironmentIDsFn(ctx, scope, workflowID, version)
+	}
+	return nil, nil
+}
