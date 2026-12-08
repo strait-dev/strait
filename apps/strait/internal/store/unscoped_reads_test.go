@@ -45,11 +45,11 @@ var unscopedReads = map[string][]string{
 		"ListWorkflowRunsByProject", "ListWorkflowRunsByTag", "ListWorkflowSnapshotsByWorkflow",
 		"ListWorkflows", "ListWorkflowsByTag",
 	},
-	// A request that has a project reads these four through their scoped forms.
+	// A request that has a project reads these through their scoped forms.
 	// A request on the internal secret that named no project still reads by id,
 	// and that call would have to name its project before these could go.
-	"read by id by the worker, the scheduler and a request with no project": {
-		"GetJob", "GetRun", "GetWorkflow", "GetWorkflowRun",
+	"read by id where the caller may have no project": {
+		"GetJob", "GetRun", "GetWebhookSubscription", "GetWorkflow", "GetWorkflowRun",
 	},
 	// To convert. The caller checks the tenant of the row it gets or of the parent
 	// it names.
@@ -64,7 +64,7 @@ var unscopedReads = map[string][]string{
 		"GetLatestCheckpoint", "GetOrCreateWorkflowSnapshot", "GetRunByIdempotencyKey",
 		"GetRunState", "GetRunStatus", "GetRunTokenState",
 		"GetRunWithCacheVersion", "GetRunsByIDs", "GetStepOutputs", "GetStepRunByJobRunID",
-		"GetStepRunByWorkflowRunAndRef", "GetWebhookSubscription", "GetWebhookSubscriptionSecrets",
+		"GetStepRunByWorkflowRunAndRef", "GetWebhookSubscriptionSecrets",
 		"GetWorkerProjectByID", "GetWorkerTask", "GetWorkflowRunWithCacheVersion", "GetWorkflowRunsByParent", "GetWorkflowStep",
 		"GetWorkflowStepApprovalByStepRunID", "GetWorkflowStepCompletionSummary", "GetWorkflowStepRun",
 		"GetWorkflowVersion", "GetWorkflowVersionByVersionID", "ListActiveWorkflowVersions",

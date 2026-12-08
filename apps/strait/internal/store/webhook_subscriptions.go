@@ -282,13 +282,8 @@ func (q *Queries) GetWebhookSubscription(ctx context.Context, id string) (*domai
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookSubscription")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, webhook_url, event_types, secret, active, created_at
-		FROM webhook_subscriptions
-		WHERE id = $1`
-
-	var sub domain.WebhookSubscription
-	err := q.db.QueryRow(ctx, query, id).Scan(&sub.ID, &sub.ProjectID, &sub.WebhookURL, &sub.EventTypes, &sub.Secret, &sub.Active, &sub.CreatedAt)
+	sub, err := scanWebhookSubscriptionByID(q.db.QueryRow(ctx, webhookSubscriptionSelect+`
+		WHERE id = $1`, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrWebhookSubscriptionNotFound
@@ -296,6 +291,19 @@ func (q *Queries) GetWebhookSubscription(ctx context.Context, id string) (*domai
 		return nil, fmt.Errorf("get webhook subscription: %w", err)
 	}
 
+	return sub, nil
+}
+
+// webhookSubscriptionSelect is the columns scanWebhookSubscriptionByID reads.
+const webhookSubscriptionSelect = `
+		SELECT id, project_id, webhook_url, event_types, secret, active, created_at
+		FROM webhook_subscriptions`
+
+func scanWebhookSubscriptionByID(row scanTarget) (*domain.WebhookSubscription, error) {
+	var sub domain.WebhookSubscription
+	if err := row.Scan(&sub.ID, &sub.ProjectID, &sub.WebhookURL, &sub.EventTypes, &sub.Secret, &sub.Active, &sub.CreatedAt); err != nil {
+		return nil, err
+	}
 	return &sub, nil
 }
 

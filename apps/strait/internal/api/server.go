@@ -233,6 +233,7 @@ type RunWebhookStore interface {
 	CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error
 	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
 	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
+	GetWebhookSubscriptionScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookSubscription, error)
 	DeleteWebhookSubscription(ctx context.Context, scope store.ProjectScope, id string) error
 	RotateWebhookSecret(ctx context.Context, scope store.ProjectScope, id, newSecret string, graceExpiresAt time.Time) error
 	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)

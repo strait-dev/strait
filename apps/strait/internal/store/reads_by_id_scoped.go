@@ -75,3 +75,24 @@ func (q *Queries) GetWorkflowRunScoped(ctx context.Context, scope ProjectScope, 
 	}
 	return run, nil
 }
+
+// GetWebhookSubscriptionScoped is GetWebhookSubscription for a subscription of
+// the project. The row carries the signing secret.
+func (q *Queries) GetWebhookSubscriptionScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookSubscription, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookSubscriptionScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get webhook subscription: %w", err)
+	}
+	sub, err := scanWebhookSubscriptionByID(q.db.QueryRow(ctx, webhookSubscriptionSelect+`
+		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWebhookSubscriptionNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get webhook subscription: %w", err)
+	}
+	return sub, nil
+}
