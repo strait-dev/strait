@@ -130,6 +130,17 @@ func TestGrantedAppRole(t *testing.T) {
 		exec(t, `SELECT pgque.create_queue('probe')`)
 		exec(t, `SELECT pgque.set_queue_config('probe', 'rotation_period', '1 microsecond')`)
 		exec(t, `SELECT pgque.register_consumer('probe', 'c')`)
+		// The engine rotates only past a consumer whose last tick began after every
+		// transaction that was open when the queue switched. Snapshots see the whole
+		// cluster, so a transaction another package holds open from before this
+		// queue existed keeps the rotation back until it ends. Wait for that
+		// precondition; the rotation assertion below is not retried.
+		require.Eventually(t, func() bool {
+			var settled bool
+			err := pool.QueryRow(ctx, `SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint > queue_switch_step2
+				FROM pgque.queue WHERE queue_name = 'probe'`).Scan(&settled)
+			return err == nil && settled
+		}, 30*time.Second, 25*time.Millisecond, "a transaction older than the queue stayed open")
 		exec(t, `SELECT pgque.send('probe', 't', 'one'::text)`)
 		exec(t, `SELECT pgque.send_batch('probe', 't', ARRAY['two']::text[])`)
 		exec(t, `SELECT pgque.force_next_tick('probe')`)
