@@ -1661,7 +1661,9 @@ type budgetAdmission struct {
 }
 
 func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (func(), error) {
-	if job == nil || run == nil {
+	if job == nil || run == nil || run.NoCostBudget {
+		// A claim that found no budget of the run's project, organization or job left nothing to
+		// read or reserve.
 		return nil, nil
 	}
 	err := b.budgets.Admit(ctx, usage.RunClaim{

@@ -150,7 +150,9 @@ moved AS (
 	RETURNING old.state AS from_state, r.*
 )` + store.RunMoveEffects("$9::interval") + `,
 run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id)
-SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation
+SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation,
+       NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)
+       AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = m.project_id))
 FROM moved m
 ORDER BY m.priority DESC, m.created_at, m.id`
 
@@ -388,7 +390,7 @@ func readClaimedRuns(results pgx.BatchResults, limit int) ([]domain.JobRun, erro
 	defer rows.Close()
 	claimed := make([]domain.JobRun, 0, limit)
 	for rows.Next() {
-		run, err := dbscan.ScanClaimedRun(rows)
+		run, err := dbscan.ScanQueueClaimedRun(rows)
 		if err != nil {
 			return nil, fmt.Errorf("claim scan: %w", err)
 		}

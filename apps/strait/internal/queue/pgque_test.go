@@ -3950,8 +3950,10 @@ func (r *pgQueClaimedRunRows) Next() bool {
 }
 
 func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
-	if len(dest) != 38 {
-		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 38", len(dest))
+	// The claim query appends a no-budget flag to the run columns; the other
+	// run-returning statements scan the plain 38.
+	if len(dest) != 38 && len(dest) != 39 {
+		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 38 or 39", len(dest))
 	}
 	run := r.values[r.idx-1]
 	now := time.Now()
@@ -4001,6 +4003,9 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 			*generation = max(run.ClaimGeneration, 1)
 			return nil
 		},
+	}
+	if len(dest) == 39 {
+		assignments = append(assignments, func() error { return assignBoolDest(dest[38], run.NoCostBudget) })
 	}
 	for _, assign := range assignments {
 		if err := assign(); err != nil {

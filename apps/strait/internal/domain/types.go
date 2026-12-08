@@ -495,6 +495,10 @@ type JobRun struct {
 	// is zero for a run that was not read by a claim. A write made on behalf of
 	// the claim is refused once the run has moved to a newer generation.
 	ClaimGeneration int64 `json:"-"`
+	// NoCostBudget is true when the claim that handed this run over found no cost budget of
+	// its project, organization or job, so admitting it against budgets has nothing to read.
+	// False says nothing: the run may not have come from a claim.
+	NoCostBudget bool `json:"-"`
 }
 
 // AttemptBudget is the number of attempts the run may make. Every stored run carries its own, so
