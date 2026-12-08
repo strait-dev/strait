@@ -16,6 +16,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/projects"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -87,6 +88,10 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	t.Cleanup(srv.Close)
+	// The client the executor builds: redirects are answers without a Location.
+	client := srv.Client()
+	client.Transport = httputil.WithoutRedirectLocation(client.Transport)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	encryptor, err := straitcrypto.NewEncryptor(encryptionKey)
 	require.NoError(t, err)
@@ -139,7 +144,7 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 		Wake:              make(chan struct{}, 1),
 		Store:             st,
 		TxPool:            env.DB.Pool,
-		HTTPClient:        srv.Client(),
+		HTTPClient:        client,
 		PollInterval:      50 * time.Millisecond,
 		HeartbeatInterval: time.Second,
 		JWTSigningKey:     runTokenKey,

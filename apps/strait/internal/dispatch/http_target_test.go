@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -91,4 +92,53 @@ func TestHTTPTargetResultSchema(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, result.Output)
 	})
+}
+
+// A client without a transport would send through net/http's default transport,
+// which has no SSRF guard, so the target refuses it before a request is built.
+func TestHTTPTargetRefusesAClientWithoutATransport(t *testing.T) {
+	t.Parallel()
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		hits.Add(1)
+	}))
+	t.Cleanup(srv.Close)
+
+	for name, client := range map[string]*http.Client{
+		"SEC-016 a nil client":               nil,
+		"SEC-016 a client with no transport": {},
+		"SEC-016 the default client":         http.DefaultClient,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Call(context.Background(), testHTTPTarget(client, srv.URL), []byte(`{}`), testOptions())
+
+			var setup *SetupError
+			require.ErrorAs(t, err, &setup)
+			assert.True(t, setup.Permanent)
+			require.ErrorIs(t, err, ErrNoHTTPTransport)
+		})
+	}
+	assert.Zero(t, hits.Load(), "no request was sent")
+}
+
+// The guarded client removes the Location of a redirect itself, so a call made
+// through it never needs a per-call copy of the client.
+func TestNewHTTPClientRemovesRedirectLocation(t *testing.T) {
+	t.Parallel()
+
+	client := NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://elsewhere.example/?token=redirect-secret")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	resp, err := client.Get(srv.URL) //nolint:noctx // test against a local server
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	assert.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Location"))
 }

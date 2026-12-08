@@ -35,7 +35,8 @@ type HTTPClientConfig struct {
 }
 
 // NewHTTPClient returns the client for customer endpoints: every dial passes the
-// SSRF guard and no redirect is followed.
+// SSRF guard, no redirect is followed, and a redirect answer carries no Location
+// header (see httputil.WithoutRedirectLocation).
 func NewHTTPClient(cfg HTTPClientConfig) *http.Client {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
@@ -59,38 +60,9 @@ func NewHTTPClient(cfg HTTPClientConfig) *http.Client {
 
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: transport,
+		Transport: httputil.WithoutRedirectLocation(transport),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-}
-
-// withoutRedirectLocation returns client with the Location header removed from
-// 3xx answers. net/http parses that header before it consults CheckRedirect and
-// quotes it in the parse error, so removing it keeps every redirect a plain
-// answer and keeps its destination out of errors and logs.
-func withoutRedirectLocation(client *http.Client) *http.Client {
-	base := client.Transport
-	if base == nil {
-		// A nil Transport already means http.DefaultTransport inside net/http, so this keeps the
-		// caller's client exactly as guarded as it was; NewHTTPClient always sets the SSRF transport.
-		base = http.DefaultTransport //nolint:forbidigo // same transport net/http uses for a nil Transport
-	}
-	guarded := *client
-	guarded.Transport = redirectLocationStripper{base: base}
-	return &guarded
-}
-
-type redirectLocationStripper struct {
-	base http.RoundTripper
-}
-
-// RoundTrip delegates to the wrapped transport, which owns the SSRF guard.
-func (s redirectLocationStripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := s.base.RoundTrip(req)
-	if resp != nil && resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
-		resp.Header.Del("Location")
-	}
-	return resp, err
 }

@@ -345,6 +345,9 @@ func qualified(imports map[string]string, e ast.Expr) string {
 const (
 	guardedTransport = "strait/internal/httputil.NewExternalTransport"
 	tracedTransport  = "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp.NewTransport"
+	// strippedTransport wraps a transport and edits its answers; like
+	// tracedTransport it is guarded only when what it wraps is.
+	strippedTransport = "strait/internal/httputil.WithoutRedirectLocation"
 )
 
 // findConstructors records package variables that alias the guarded constructor,
@@ -411,7 +414,8 @@ func (p *sweepPackage) guarded(imports map[string]string, body ast.Node, e ast.E
 		if ident, ok := x.Fun.(*ast.Ident); ok {
 			return p.constructors[ident.Name]
 		}
-		return qualified(imports, x.Fun) == tracedTransport && len(x.Args) > 0 && p.guarded(imports, body, x.Args[0])
+		name := qualified(imports, x.Fun)
+		return (name == tracedTransport || name == strippedTransport) && len(x.Args) > 0 && p.guarded(imports, body, x.Args[0])
 	case *ast.Ident:
 		if body == nil {
 			return false
@@ -547,6 +551,8 @@ func TestSecuritySweepOutboundClients(t *testing.T) {
 import (
 	"net"
 	web "net/http"
+
+	"strait/internal/httputil"
 )
 
 var zero web.Client
@@ -561,6 +567,8 @@ func f(url string, rt web.RoundTripper) {
 	_ = new(web.Client)
 	c := &web.Client{}
 	c.Transport = rt
+	_ = &web.Client{Transport: httputil.WithoutRedirectLocation(rt)}
+	_ = &web.Client{Transport: httputil.WithoutRedirectLocation(web.DefaultTransport)}
 }
 `)
 		found, err := sweepOutboundCalls(fixture)
@@ -569,7 +577,7 @@ func f(url string, rt web.RoundTripper) {
 		for _, c := range found {
 			lines[c.line] = true
 		}
-		for _, line := range []int{8, 11, 12, 13, 14, 15, 16, 17, 18, 19} {
+		for _, line := range []int{10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23} {
 			assert.True(t, lines[line], "line %d was not reported: %v", line, found)
 		}
 	})
@@ -605,6 +613,8 @@ func f(tune bool) {
 		t = httputil.NewExternalTransport(true)
 	}
 	_ = &http.Client{Transport: t}
+	_ = &http.Client{Transport: httputil.WithoutRedirectLocation(t)}
+	_ = &http.Client{Transport: httputil.WithoutRedirectLocation(httputil.NewExternalTransport(false))}
 }
 `), 0o600))
 		found, err := sweepOutboundCalls(fixture)
