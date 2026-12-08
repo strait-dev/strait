@@ -39,8 +39,17 @@ ON CONFLICT (run_id) DO UPDATE SET
 -- before it, so the end that waited for another child's reads the count that one left. IS NOT
 -- DISTINCT FROM keeps the run id out of the index choice: a parent may hold thousands of waits, and
 -- the child's own is found by its event key.
+--
+-- A run id is looked up as BETWEEN id AND id, which means the same as equality and is estimated
+-- from the histogram. As an equality it is estimated from the share of the run that holds most
+-- of the waits, which made the planner read the whole table for the wait of any other run.
+--
+-- ROWS 1 is what the function returns at most: the parent it queues. The default of 1000 made the
+-- planner take the statement that moves a run for one that queues a thousand, and plan every
+-- effect that reads the result with hash joins; a move that ends no awaited child paid for it.
 CREATE FUNCTION end_awaited_child(parent uuid, wait_key text) RETURNS SETOF runs
     LANGUAGE plpgsql
+    ROWS 1
     AS $$
 DECLARE
     parent_state text;
@@ -65,12 +74,13 @@ BEGIN
         RETURN;
     END IF;
     IF EXISTS (SELECT 1 FROM event_triggers
-               WHERE job_run_id = parent AND status = 'waiting' AND NOT starts_with(event_key, 'spawn-await:')) THEN
+               WHERE job_run_id BETWEEN parent AND parent AND status = 'waiting'
+                 AND NOT starts_with(event_key, 'spawn-await:')) THEN
         RETURN;
     END IF;
     -- A run that is queued again has stopped waiting for the children it spawned.
     UPDATE event_triggers SET status = 'canceled', error = 'job run resumed'
-    WHERE job_run_id = parent AND status = 'waiting';
+    WHERE job_run_id BETWEEN parent AND parent AND status = 'waiting';
     RETURN QUERY
     UPDATE runs r SET
         state = 'queued', failure_reason = NULL, ready_generation = r.ready_generation + 1,

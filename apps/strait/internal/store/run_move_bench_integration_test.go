@@ -1,0 +1,76 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"testing"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
+
+	"github.com/stretchr/testify/require"
+)
+
+// BenchmarkRunMoveCompleted is the move of a running run to completed, the statement every
+// finished run goes through, by what the run is to its parent. The runs are made before the
+// timer starts, so only the moves are timed and counted.
+func BenchmarkRunMoveCompleted(b *testing.B) {
+	ctx := context.Background()
+
+	counter := &testutil.RoundTrips{}
+	pool, err := testDB.TracedPool(ctx, counter)
+	require.NoError(b, err)
+	b.Cleanup(pool.Close)
+	q := store.New(pool)
+
+	require.NoError(b, testDB.CleanTables(ctx))
+	job := baseJob(newID(), testutil.ID("project-move-bench"))
+	require.NoError(b, q.CreateJob(ctx, job))
+
+	for _, tc := range []struct {
+		name   string
+		parent bool
+	}{
+		{"no_parent", false},
+		{"parent_nobody_awaits", true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var parentID string
+			if tc.parent {
+				parent := baseRun(job, newID())
+				parent.Status = domain.RunStateRunning
+				require.NoError(b, q.CreateRun(ctx, parent))
+				parentID = parent.ID
+			}
+			var ids []string
+			fill := func(n int) {
+				for range n {
+					run := baseRun(job, newID())
+					run.Status = domain.RunStateRunning
+					if parentID != "" {
+						run.ParentRunID = parentID
+					}
+					require.NoError(b, q.CreateRun(ctx, run))
+					ids = append(ids, run.ID)
+				}
+			}
+			fill(2000)
+			counter.Reset()
+			b.ReportAllocs()
+
+			i := 0
+			for b.Loop() {
+				if i == len(ids) {
+					b.StopTimer()
+					fill(2000)
+					b.StartTimer()
+				}
+				require.NoError(b, q.UpdateRunStatus(ctx, ids[i], domain.RunStateRunning, domain.RunStateCompleted, nil))
+				i++
+			}
+			counter.Report(b, b.N)
+		})
+	}
+}
