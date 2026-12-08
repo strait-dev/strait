@@ -3,6 +3,8 @@
 package pubsub_test
 
 import (
+	"strait/internal/testutil/leakcheck"
+
 	"context"
 	"fmt"
 	"os"
@@ -29,7 +31,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	testRedis.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 // newPublisher creates a RedisPublisher with a fresh client for test isolation.
