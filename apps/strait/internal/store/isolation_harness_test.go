@@ -15,6 +15,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -267,7 +268,14 @@ func TestProjectIsolationHarness(t *testing.T) {
 		}
 		if row.update != nil {
 			t.Run("DB-008 update from another project: "+table, func(t *testing.T) {
-				require.NoError(t, row.update(ctx, other))
+				// An upsert that conflicts with a row of another project changes
+				// nothing as the owner role, and is refused by the policy as the
+				// application role. Either way the row is untouched.
+				if err := row.update(ctx, other); err != nil {
+					var pgErr *pgconn.PgError
+					require.ErrorAs(t, err, &pgErr)
+					require.Equal(t, "42501", pgErr.Code, pgErr.Message)
+				}
 				assert.Equal(t, before, isolationSnapshot(t, ctx, table, row))
 			})
 		}

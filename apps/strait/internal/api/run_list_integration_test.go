@@ -35,7 +35,7 @@ func newRunListFixture(t testing.TB, db *testutil.TestDB, payload []byte) runLis
 	ctx := context.Background()
 	require.NoError(t, db.CleanTables(ctx))
 
-	q := store.NewWithContextRouting(db.Pool)
+	q := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  q,
@@ -126,7 +126,7 @@ func BenchmarkRunList(b *testing.B) {
 	require.NoError(b, err)
 
 	f := newRunListFixture(b, db, payload)
-	q := store.NewWithContextRouting(db.Pool)
+	q := store.NewWithContextRouting(appRoleScopedPool(b, db))
 	job := testutil.MustCreateJob(b, ctx, q, &testutil.JobOpts{ProjectID: &f.projectID})
 	completed := domain.RunStateCompleted
 	for range 47 {

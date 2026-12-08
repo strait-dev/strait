@@ -43,6 +43,21 @@ unit pass and must not need Docker. `internal/testutil` shares one Postgres and 
 container across tests and hands each caller its own database cloned from a migrated
 template, so tests stay isolated without paying for a container or migrations each time.
 
+Tenant-facing store and API tests run as the application role, `strait_app`, with row level
+security forced, so a policy, a grant or a missing project binding fails them:
+
+- In `internal/store`, `mustStore(t)` is the application role. A context that names a project
+  runs under that project's policies; a context that names no scope runs as platform work, the one
+  place the tests are more permissive than the binary, which refuses unscoped statements. The owner
+  role is `superuserStore(t)` and `testDB.Pool`: use it for fixtures, for DDL, for a table the
+  application role has no grant on, and for a check that must see every project.
+- In `internal/api`, `appRoleScopedPool(t, db)` is the pool for `store.NewWithContextRouting` and
+  `ServerDeps.TxPool`, so each request runs under the project its middleware names. Seeds and
+  counts that go through `db.Pool` stay on the owner role.
+- Tests that stay on the owner role on purpose: the pool-size and connection-time load tests (they
+  measure the pool, not the policies), the audit and probe tests that inject connection faults, the
+  idempotency transaction fault test, and the queue, which is wired on `db.Pool`.
+
 Environment the helpers read:
 
 | Variable | Effect |

@@ -2167,12 +2167,26 @@ func TestQueueStats(t *testing.T) {
 	)
 }
 
+// mustStore returns the store a tenant-facing test runs against: the
+// application role with row level security forced (see appRoleStore). The
+// owner role is for fixtures and for the tests that name themselves at
+// superuserStore.
 func mustStore(t *testing.T) *store.Queries {
 	t.Helper()
-	require.False(t, testDB ==
-		nil ||
-		testDB.Pool ==
-			nil)
+	require.False(t, testDB == nil || testDB.Pool == nil)
+
+	q := appRoleStore(t)
+	q.SetSealer(testSealer(t))
+	return q
+}
+
+// superuserStore returns a store on the owner role, which bypasses row level
+// security. Use it for fixtures and for a test that needs the owner: DDL, a
+// table the application role has no grant on, or a statement that must see
+// every project to check a result.
+func superuserStore(t *testing.T) *store.Queries {
+	t.Helper()
+	require.False(t, testDB == nil || testDB.Pool == nil)
 
 	q := store.New(testDB.Pool)
 	q.SetSealer(testSealer(t))

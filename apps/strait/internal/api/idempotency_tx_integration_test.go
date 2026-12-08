@@ -81,7 +81,7 @@ func newIdemTxHarness(t *testing.T, afterCommit func(h *idemTxHarness)) *idemTxH
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(ctx) })
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	st.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	h := &idemTxHarness{db: db, projectID: testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())}
 	h.srv = NewServer(ServerDeps{

@@ -27,7 +27,7 @@ func TestDB039_RequestsOnANewRouteNeedOneConnection(t *testing.T) {
 	defer cancel()
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
-	seed := store.NewWithContextRouting(db.Pool)
+	seed := store.NewWithContextRouting(appRoleScopedPool(t, db))
 
 	cfg := db.Pool.Config()
 	cfg.MaxConns = 1

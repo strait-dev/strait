@@ -68,7 +68,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 		t,
 		db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{
@@ -151,7 +151,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 		t,
 		db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{
@@ -224,7 +224,7 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testi
 		t,
 		db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
@@ -294,7 +294,7 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 		t,
 		db.CleanTables(ctx))
 
-	st := store.NewWithContextRouting(db.Pool)
+	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},

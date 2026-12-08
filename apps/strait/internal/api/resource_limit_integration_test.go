@@ -36,7 +36,7 @@ func TestIntegration_ResourceLimit_SerializesCreates(t *testing.T) {
 
 	srv := NewServer(ServerDeps{
 		Config:        &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
-		Store:         store.NewWithContextRouting(db.Pool),
+		Store:         store.NewWithContextRouting(appRoleScopedPool(t, db)),
 		Queue:         newTriggerLimitPgQueQueue(t, db),
 		ResourceLimit: svc,
 	})

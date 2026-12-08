@@ -24,7 +24,7 @@ func TestIntegration_SDKEventBatch(t *testing.T) {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	q := store.NewWithContextRouting(db.Pool)
+	q := store.NewWithContextRouting(appRoleScopedPool(t, db))
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  q,
