@@ -420,14 +420,15 @@ func buildMoveRunsSQL(candidates, fence, set, result, late string, before ...str
 // runLateClaimEffect frees what a claim wrote while the statement waited for the run's lock, from a
 // fresh snapshot (release_late_claims). The row it writes is the one statement of the CTE every run
 // of the statement reaches, whether or not there was a claim to free; it is written only for a run
-// that had one.
+// that had one. It reads moved, not changed: a parent the statement resumes keeps the attempt it
+// suspended open, and no claim took it.
 const runLateClaimEffect = `,
 late_claims AS (
 	INSERT INTO run_events (run_id, type, level, message)
 	SELECT l, 'claim_released', 'warn', 'a claim that committed while the run was moved was released'
 	FROM release_late_claims(
-		(SELECT array_agg(m.id) FROM changed m WHERE m.state <> 'running'),
-		(SELECT array_agg(s.run_id) FROM run_slots s WHERE s.run_id IN (SELECT id FROM changed)),
+		(SELECT array_agg(m.id) FROM moved m WHERE m.state <> 'running'),
+		(SELECT array_agg(s.run_id) FROM run_slots s WHERE s.run_id IN (SELECT id FROM moved)),
 		(SELECT array_agg(t.run_id) FROM attempt_locks t)) AS l
 )`
 
