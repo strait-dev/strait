@@ -39,7 +39,7 @@ func (q *PgQueQueue) routeState(routeKey string) *pgQueRouteState {
 	defer q.routeMu.Unlock()
 	state := q.routeStates[routeKey]
 	if state == nil {
-		state = &pgQueRouteState{queueName: pgQueQueueName(routeKey)}
+		state = &pgQueRouteState{queueName: pgQueQueueName(routeKey), setup: make(chan struct{}, 1)}
 		q.routeStates[routeKey] = state
 	}
 	return state
@@ -59,16 +59,18 @@ func (q *PgQueQueue) ensureRunRouteCached(ctx context.Context, run *domain.JobRu
 	return q.ensureRouteCached(ctx, state, routeKey, state.queueName)
 }
 
+// PrepareRouteForJob sets up the route the runs of job are sent on. It reads
+// nothing: the job names its route, and a caller may hold a transaction.
 func (q *PgQueQueue) PrepareRouteForJob(ctx context.Context, job *domain.Job) error {
 	if job == nil {
 		return nil
 	}
-	return q.ensureRunRouteCached(ctx, &domain.JobRun{
-		JobID:         job.ID,
-		ProjectID:     job.ProjectID,
-		ExecutionMode: job.ExecutionMode,
-		QueueName:     job.Queue,
-	})
+	routeKey := pgQueHTTPRouteKey
+	if job.ExecutionMode == domain.ExecutionModeWorker {
+		routeKey = pgQueWorkerRouteKey(job.ProjectID, runQueueName(job.Queue), job.EnvironmentID)
+	}
+	state := q.routeState(routeKey)
+	return q.ensureRouteCached(ctx, state, routeKey, state.queueName)
 }
 
 func (q *PgQueQueue) ensureRunRoutesCached(ctx context.Context, runs []*domain.JobRun) error {
@@ -152,25 +154,6 @@ func (q *PgQueQueue) ensureCachedRouteKeyOnce(
 	if err := q.ensureRouteCached(ctx, state, routeKey, state.queueName); err != nil {
 		return err
 	}
-	return nil
-}
-
-// ensureRouteCached creates the route once per process, on the queue's own connection and never
-// on a caller's transaction: a PgQue queue takes its first tick when it is created, and a tick
-// taken inside the transaction that sends an event can count that event as already read.
-func (q *PgQueQueue) ensureRouteCached(ctx context.Context, state *pgQueRouteState, routeKey, queueName string) error {
-	if state.configured.Load() {
-		return nil
-	}
-	state.configMu.Lock()
-	defer state.configMu.Unlock()
-	if state.configured.Load() {
-		return nil
-	}
-	if err := q.ensureRoute(ctx, q.db, routeKey, queueName); err != nil {
-		return err
-	}
-	state.configured.Store(true)
 	return nil
 }
 

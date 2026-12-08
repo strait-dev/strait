@@ -109,7 +109,11 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - An event whose run left the generation it names is stale and is dropped with the batch.
 - The first run of a route sets the route up on a pool connection of its own, once per process.
   Inside a transaction, set it up before the transaction begins (`PrepareRouteForJob`):
-  otherwise a pool full of such transactions waits on itself.
+  otherwise a pool full of such transactions waits on itself. A caller that holds a transaction
+  (a `pgx.Tx` as `db`, or one on the context) waits at most `routeTxWait` for the route and the
+  connection, then gets an `*UnpreparedRoutesError` instead of waiting on itself. Roll back,
+  `PrepareRoutes`, and start again; `PrepareRouteForJob` reads nothing, so the job it is given must
+  carry its `EnvironmentID`. Model: `specs/route-setup`.
 - A returned event that has been delivered more often than the queue allows (5 retries) goes
   to `pgque.dead_letter`; `ReconcileReadyRuns` sends a new event once the run's ready marker
   is stale (`ReadyEmitStaleAfter`). It leaves parked runs alone. `sweep_engine` deletes dead

@@ -47,6 +47,7 @@ which function or statement each action stands for.
 | [project-state](project-state/README.md) | the cached project state gate on several nodes: a suspension against reads in flight and lost invalidations |
 | [revoke-barrier](revoke-barrier/README.md) | a revoked API key against its shared cache entry: the barrier write, its fallbacks, and what the handler answers |
 | [lock-sessions](lock-sessions/README.md) | scheduler leader lock sessions against the background connection pool: no pool deadlock |
+| [route-setup](route-setup/README.md) | the first setup of a queue route against callers that hold a transaction and a small pool: no pool deadlock |
 
 ## Running
 

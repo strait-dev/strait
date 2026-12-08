@@ -23,6 +23,20 @@ func enqueueAPIError(err error) error {
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr
 	}
+	var unprepared *queue.UnpreparedRoutesError
+	if errors.As(err, &unprepared) {
+		// The route is set up as soon as a connection is free; the request is
+		// refused rather than left holding one while it waits.
+		return &typedAPIError{
+			status: http.StatusServiceUnavailable,
+			apiError: APIError{
+				Code:    ErrorCodeServiceUnavailable,
+				Message: "queue route is being set up",
+				Details: []string{"retry_after_seconds=1"},
+			},
+			headers: map[string]string{"Retry-After": "1"},
+		}
+	}
 	throttled, ok := queue.AsThrottled(err)
 	if !ok {
 		return nil

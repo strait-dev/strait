@@ -31,6 +31,11 @@ type outboxEnqueuer interface {
 	EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error
 }
 
+// outboxRoutePreparer is a queue that sets its routes up on a connection of its own.
+type outboxRoutePreparer interface {
+	PrepareRoutes(ctx context.Context, routeKeys []string) error
+}
+
 // Outbox flusher.
 //
 // Promotes pending enqueue_outbox rows into runs. Each tick opens a
@@ -137,12 +142,35 @@ func (f *OutboxFlusher) flushOnce(ctx context.Context) (err error) {
 		}
 	}()
 
-	if err := f.flushOnceClaimFast(ctx); err == nil {
+	err = f.flushOnceClaimFast(ctx)
+	if err == nil {
 		return nil
+	}
+	// A route new to this process is set up holding no transaction: the one that
+	// claimed the rows is over, and a transaction that waited for the setup could
+	// hold the connection the setup needs.
+	if f.prepareRoutes(ctx, err) {
+		if err = f.flushOnceClaimFast(ctx); err == nil {
+			return nil
+		}
 	}
 	f.logger.Debug("outbox flusher fast path fell back to savepoint isolation", "error", err)
 
 	return f.flushOnceWithSavepoints(ctx)
+}
+
+// prepareRoutes sets up the routes err says are missing and reports whether it did.
+func (f *OutboxFlusher) prepareRoutes(ctx context.Context, err error) bool {
+	var unprepared *queue.UnpreparedRoutesError
+	preparer, ok := f.queue.(outboxRoutePreparer)
+	if !errors.As(err, &unprepared) || !ok {
+		return false
+	}
+	if prepErr := preparer.PrepareRoutes(ctx, unprepared.RouteKeys); prepErr != nil {
+		f.logger.Warn("outbox flusher: prepare queue routes", "routes", unprepared.RouteKeys, "error", prepErr)
+		return false
+	}
+	return true
 }
 
 func (f *OutboxFlusher) flushOnceWithSavepoints(ctx context.Context) error {
@@ -358,6 +386,10 @@ func classifyOutboxEnqueueError(err error) outboxEnqueueDisposition {
 	}
 	if errors.Is(err, domain.ErrIdempotencyConflict) {
 		return outboxEnqueueTerminal
+	}
+	var unprepared *queue.UnpreparedRoutesError
+	if errors.As(err, &unprepared) {
+		return outboxEnqueueRetryable
 	}
 	if errors.Is(err, queue.ErrEnqueueThrottled) {
 		return outboxEnqueueRetryable

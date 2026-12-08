@@ -97,8 +97,10 @@ type PgQueQueue struct {
 }
 
 type pgQueRouteState struct {
-	mu            sync.Mutex
-	configMu      sync.Mutex
+	mu sync.Mutex
+	// setup holds one value while a caller sets the route up. It is a channel
+	// so that a wait for it can be given up.
+	setup         chan struct{}
 	queueName     string
 	configured    atomic.Bool
 	lastForceTick time.Time

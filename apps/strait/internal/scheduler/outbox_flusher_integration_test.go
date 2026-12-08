@@ -16,6 +16,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 )
@@ -1151,4 +1152,46 @@ func assertOutboxState(t *testing.T, ctx context.Context, id string, wantError b
 		gotConsumed,
 	)
 
+}
+
+// A row whose queue route is new to the process is promoted on a pool with no
+// second connection: the route is set up outside the transaction that claimed the
+// row, which would otherwise wait for a connection only its own end can free.
+func TestDB039_OutboxFlusherPromotesARowOnANewRouteWithOneConnection(t *testing.T) {
+	for _, worker := range []bool{false, true} {
+		name := "DB-039 http route"
+		if worker {
+			name = "DB-039 worker queue"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			st := intTestStore(t)
+			intTestClean(t, ctx)
+			job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-one-conn"))
+			if worker {
+				_, err := getTestDB(t).Pool.Exec(ctx,
+					`UPDATE jobs SET execution_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
+				require.NoError(t, err)
+			}
+			entry := queue.OutboxEntry{
+				ID: intNewID(), ProjectID: job.ProjectID, JobID: job.ID,
+				IdempotencyKey: "one-connection", Payload: json.RawMessage(`{"n":1}`),
+			}
+			intWriteOutboxEntries(t, ctx, []queue.OutboxEntry{entry})
+
+			cfg := getTestDB(t).Pool.Config()
+			cfg.MaxConns = 1
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			require.NoError(t, err)
+			defer pool.Close()
+			q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{})
+			flusher := scheduler.NewOutboxFlusher(pool, q, scheduler.OutboxFlusherConfig{BatchSize: 10})
+
+			require.NoError(t, flusher.FlushOnceForTest(ctx))
+
+			assertRunCount(t, ctx, job.ID, "one-connection", 1)
+			assertOutboxState(t, ctx, entry.ID, false, true)
+		})
+	}
 }

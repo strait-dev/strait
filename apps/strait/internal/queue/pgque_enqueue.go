@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -112,10 +113,26 @@ func (q *PgQueQueue) EnqueueBatchInTx(ctx context.Context, tx store.DBTX, runs [
 		return 0, nil
 	}
 	normalizePgQueEnqueueStatuses(runs)
-	if err := q.ensureRunRoutesCached(ctx, runs); err != nil {
+	if err := q.ensureRunRoutesInTx(ctx, tx, runs); err != nil {
 		return 0, err
 	}
 	return q.enqueueBatchOnTx(ctx, tx, runs)
+}
+
+// ensureRunRoutesInTx sets up the routes of runs for a caller that holds tx. It
+// looks the routes up on tx, and nothing is written when one cannot be set up.
+func (q *PgQueQueue) ensureRunRoutesInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+	err := q.CheckRunRoutes(ctx, tx, runs)
+	var unprepared *UnpreparedRoutesError
+	if !errors.As(err, &unprepared) {
+		return err
+	}
+	for _, routeKey := range unprepared.RouteKeys {
+		if err := q.ensureRouteForSend(ctx, tx, q.routeState(routeKey), routeKey); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (q *PgQueQueue) enqueueBatchOnTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error) {

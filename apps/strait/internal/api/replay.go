@@ -81,6 +81,12 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		return nil, err
 	}
 
+	// The replay is created inside a transaction, which must not wait for the
+	// connection a route setup needs.
+	if err := s.prepareQueueRoute(ctx, job); err != nil {
+		return nil, err
+	}
+
 	ttl := time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second
 	if job.RunTTLSecs > 0 {
 		ttl = time.Duration(job.RunTTLSecs) * time.Second
@@ -107,6 +113,28 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		ExpiresAt:      &expiresAt,
 		Metadata:       applyDefaultRunMetadata(sentryRunMetadata(ctx, request.route, nil), job.DefaultRunMetadata),
 	}, nil
+}
+
+// queueRoutePreparer is a queue that sets up the route of a job before its first run.
+type queueRoutePreparer interface {
+	PrepareRouteForJob(ctx context.Context, job *domain.Job) error
+}
+
+// prepareQueueRoute sets up the queue route of job's runs. Call it before the
+// transaction that enqueues one: that transaction's connection is the one a
+// route setup could be waiting for.
+func (s *Server) prepareQueueRoute(ctx context.Context, job *domain.Job) error {
+	preparer, ok := s.queue.(queueRoutePreparer)
+	if !ok {
+		return nil
+	}
+	if err := preparer.PrepareRouteForJob(ctx, job); err != nil {
+		if apiErr := enqueueAPIError(err); apiErr != nil {
+			return apiErr
+		}
+		return huma.Error500InternalServerError("failed to prepare queue route")
+	}
+	return nil
 }
 
 // replayDeadLetter takes original out of the dead letter queue by creating

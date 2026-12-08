@@ -22,7 +22,7 @@ func (q *PgQueQueue) sendReadyEvent(ctx context.Context, db store.DBTX, run *dom
 		return err
 	}
 	state := q.routeState(routeKey)
-	if err := q.ensureRouteCached(ctx, state, routeKey, state.queueName); err != nil {
+	if err := q.ensureRouteForSend(ctx, db, state, routeKey); err != nil {
 		return err
 	}
 	generation, err := q.readyGeneration(ctx, db, run.ID)
@@ -50,7 +50,7 @@ func (q *PgQueQueue) sendFreshReadyEvent(ctx context.Context, db store.DBTX, run
 		return err
 	}
 	state := q.routeState(routeKey)
-	if err := q.ensureRouteCached(ctx, state, routeKey, state.queueName); err != nil {
+	if err := q.ensureRouteForSend(ctx, db, state, routeKey); err != nil {
 		return err
 	}
 	payload := marshalPgQueReadyEventText(pgQueReadyEvent{
@@ -249,7 +249,7 @@ func writePgQueJSONString(out *strings.Builder, value string) {
 
 func (q *PgQueQueue) sendReadyPayloadBatch(ctx context.Context, db store.DBTX, routeKey string, payloads []string) error {
 	state := q.routeState(routeKey)
-	if err := q.ensureRouteCached(ctx, state, routeKey, state.queueName); err != nil {
+	if err := q.ensureRouteForSend(ctx, db, state, routeKey); err != nil {
 		return err
 	}
 	if err := q.pgque(db).sendTextBatch(ctx, state.queueName, pgQueReadyEventType, payloads); err != nil {
