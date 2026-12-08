@@ -147,38 +147,11 @@ var isolationUnscoped = map[string]string{
 // the scope in each statement is all that separates projects there. Any session
 // reads them, whatever it set. A new table needs a policy, not an entry here.
 var isolationNoPolicy = map[string]string{
-	"billing_cost_events": "usage",
-	"cost_budgets":        "usage",
-	"cost_holds":          "usage",
-	"cost_reservations":   "usage",
-	"usage_daily":         "usage",
-	"usage_leases":        "usage",
-
-	"oidc_claim_mappings":  "read to authorize a caller",
-	"project_member_roles": "read to authorize a caller",
-	"project_roles":        "read to authorize a caller",
-	"project_rate_limits":  "read to admit a request",
-	"project_settings":     "project settings",
-
-	"cli_device_codes": "looked up by its secret codes, before there is a project",
-	"idempotency_keys": "keyed by project",
-
-	"canary_deployments":     "definitions",
-	"deployment_versions":    "definitions",
-	"job_versions":           "definitions",
-	"workflow_simulations":   "definitions",
-	"workflow_snapshots":     "definitions",
-	"batch_buffer":           "queue",
-	"debounce_pending":       "queue",
-	"enqueue_outbox":         "queue",
-	"enqueue_outbox_history": "queue",
-	"worker_tasks":           "worker plane",
-	"workers":                "worker plane",
-	"job_stats_hourly":       "rollup",
-
-	"audit_events_deadletter": "record",
-	"audit_signing_keys":      "record",
-	"project_tombstones":      "no tenant data",
+	// A device code is created before any project exists and read by its two
+	// secret codes. Whoever enters the user code in a project they administer
+	// approves it, in the same transaction that creates the key, so no project
+	// can be named until that approval and no platform scope may cover it.
+	"cli_device_codes": "created before a project exists, approved from any project by its user code",
 }
 
 func isolationProjectTables(t *testing.T, ctx context.Context) []string {

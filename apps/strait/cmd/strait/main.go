@@ -375,7 +375,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	healthReg := health.NewRegistry()
 	healthReg.Register(health.NewChecker("database", store.New(probePool).Ping))
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
-	healthReg.Register(health.NewAuditProbe(paths.api.queries))
+	healthReg.Register(health.NewAuditProbe(monitoredAuditCounter{queries: paths.api.queries}))
 	healthReg.Register(health.NewAuditDMLGuardProbe(paths.api.queries))
 	logAuditDMLGuardStartup(startupCtx, paths.api.queries, metrics)
 

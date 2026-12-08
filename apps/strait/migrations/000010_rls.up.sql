@@ -173,3 +173,88 @@ CREATE POLICY tenant_isolation ON workflow_version_steps USING ((EXISTS ( SELECT
 CREATE POLICY tenant_isolation ON workflow_versions USING (((project_id = rls_project_id()) OR rls_platform()));
 
 CREATE POLICY tenant_isolation ON workflows USING (((project_id = rls_project_id()) OR rls_platform()));
+
+-- Tables that hold a project's rows but were not guarded before.
+ALTER TABLE billing_cost_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE billing_cost_events FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON billing_cost_events USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE cost_budgets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cost_budgets FORCE ROW LEVEL SECURITY;
+-- An organization's own budgets have no project. A project reads the ones of its organization,
+-- which apply to its runs, and writes only its own.
+CREATE POLICY tenant_isolation ON cost_budgets
+    USING (((project_id = rls_project_id()) OR rls_platform()
+        OR (project_id IS NULL AND org_id = (SELECT p.org_id FROM projects p WHERE p.id = rls_project_id()))))
+    WITH CHECK (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE cost_holds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cost_holds FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cost_holds USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE cost_reservations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cost_reservations FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cost_reservations USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE usage_daily ENABLE ROW LEVEL SECURITY;
+ALTER TABLE usage_daily FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON usage_daily USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE oidc_claim_mappings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oidc_claim_mappings FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON oidc_claim_mappings USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE project_member_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_member_roles FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON project_member_roles USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE project_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_roles FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON project_roles USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE project_rate_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_rate_limits FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON project_rate_limits USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE project_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_settings FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON project_settings USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE idempotency_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE idempotency_keys FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON idempotency_keys USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE canary_deployments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE canary_deployments FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON canary_deployments USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE deployment_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE deployment_versions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON deployment_versions USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE job_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_versions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON job_versions USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE workflow_simulations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflow_simulations FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON workflow_simulations USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE workflow_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workflow_snapshots FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON workflow_snapshots USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE batch_buffer ENABLE ROW LEVEL SECURITY;
+ALTER TABLE batch_buffer FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON batch_buffer USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE debounce_pending ENABLE ROW LEVEL SECURITY;
+ALTER TABLE debounce_pending FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON debounce_pending USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE enqueue_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE enqueue_outbox FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON enqueue_outbox USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE enqueue_outbox_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE enqueue_outbox_history FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON enqueue_outbox_history USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE worker_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE worker_tasks FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON worker_tasks USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE workers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workers FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON workers USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE job_stats_hourly ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_stats_hourly FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON job_stats_hourly USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE audit_events_deadletter ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_events_deadletter FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON audit_events_deadletter USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE audit_signing_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_signing_keys FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON audit_signing_keys USING (((project_id = rls_project_id()) OR rls_platform()));
+ALTER TABLE project_tombstones ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_tombstones FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON project_tombstones USING (((project_id = rls_project_id()) OR rls_platform()));

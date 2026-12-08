@@ -41,7 +41,7 @@ var TenantSeeds = []TenantSeed{
 	{"event_subscriptions", `INSERT INTO event_subscriptions (source_id, target_type, target_id) VALUES ('{source}', 'job', '{job}')`},
 	{"event_triggers", `INSERT INTO event_triggers (id, event_key, project_id, source_type, expires_at) VALUES ('evt:{p}', '{p}', '{p}', 'job_run', now() + interval '1 hour')`},
 	{"log_drains", `INSERT INTO log_drains (project_id, name, endpoint_url) VALUES ('{p}', 'd', 'https://example.com')`},
-	{"log_drain_cursors", `INSERT INTO log_drain_cursors (project_id, drain_id) SELECT project_id, id FROM log_drains WHERE project_id = '{p}'`},
+	{"log_drain_cursors", `INSERT INTO log_drain_cursors (project_id, drain_id) VALUES ('{p}', (SELECT id FROM log_drains WHERE project_id = '{p}'))`},
 	{"log_drain_feed", `INSERT INTO log_drain_feed (project_id, run_id) VALUES ('{p}', uuidv7())`},
 	{"notification_channels", `INSERT INTO notification_channels (id, project_id, channel_type, name, config) VALUES ('{channel}', '{p}', 'webhook', 'c', '\x00')`},
 	{"notification_deliveries", `INSERT INTO notification_deliveries (channel_id, project_id, event_type) VALUES ('{channel}', '{p}', 'run.completed')`},
@@ -58,16 +58,46 @@ var TenantSeeds = []TenantSeed{
 	{"workflow_runs", `INSERT INTO workflow_runs (workflow_id, project_id) VALUES ('{workflow}', '{p}')`},
 	{"schedules", `INSERT INTO schedules (target_kind, target_id, project_id, next_fire_at) VALUES ('job', '{job}', '{p}', now())`},
 	{"event_export_dead", `INSERT INTO event_export_dead (event_id, project_id, topic, payload, error) VALUES (uuidv7(), '{p}', 'run.created', '{}', 'refused')`},
+	{"project_roles", `INSERT INTO project_roles (id, project_id, name) VALUES ('{role}', '{p}', 'r')`},
+	{"project_member_roles", `INSERT INTO project_member_roles (project_id, user_id, role_id) VALUES ('{p}', 'u', '{role}')`},
+	{"oidc_claim_mappings", `INSERT INTO oidc_claim_mappings (project_id, claim_name, claim_value, role_id) VALUES ('{p}', 'c', 'v', '{role}')`},
+	{"project_rate_limits", `INSERT INTO project_rate_limits (project_id) VALUES ('{p}')`},
+	{"project_settings", `INSERT INTO project_settings (project_id) VALUES ('{p}')`},
+	{"project_tombstones", `INSERT INTO project_tombstones (project_id) VALUES ('{p}')`},
+	{"idempotency_keys", `INSERT INTO idempotency_keys (project_id, key) VALUES ('{p}', 'k')`},
+	{"canary_deployments", `INSERT INTO canary_deployments (project_id, job_id, source_version, target_version) VALUES ('{p}', '{job}', 1, 2)`},
+	{"deployment_versions", `INSERT INTO deployment_versions (project_id, environment, runtime, artifact_uri) VALUES ('{p}', 'e', 'r', 'a')`},
+	{"job_versions", `INSERT INTO job_versions (job_id, project_id, version, name, slug, endpoint_url, max_attempts, timeout_secs) VALUES ('{job}', '{p}', 99, 'j', 'j', 'https://example.com', 1, 1)`},
+	{"job_stats_hourly", `INSERT INTO job_stats_hourly (job_id, project_id, hour) VALUES ('{job}', '{p}', date_trunc('hour', now()))`},
+	{"workflow_simulations", `INSERT INTO workflow_simulations (workflow_id, project_id, user_id) VALUES ('{workflow}', '{p}', 'u')`},
+	{"workflow_snapshots", `INSERT INTO workflow_snapshots (workflow_id, project_id, definition) VALUES ('{workflow}', '{p}', '{}')`},
+	{"batch_buffer", `INSERT INTO batch_buffer (job_id, project_id, payload) VALUES ('{job}', '{p}', '{}')`},
+	{"debounce_pending", `INSERT INTO debounce_pending (job_id, project_id, fire_at) VALUES ('{job}', '{p}', now())`},
+	{"enqueue_outbox", `INSERT INTO enqueue_outbox (project_id, job_id) VALUES ('{p}', '{job}')`},
+	{"enqueue_outbox_history", `INSERT INTO enqueue_outbox_history (project_id, job_id) VALUES ('{p}', '{job}')`},
+	{"workers", `INSERT INTO workers (id, project_id) VALUES ('{p}', '{p}')`},
+	{"worker_tasks", `INSERT INTO worker_tasks (worker_id, run_id, project_id) VALUES ('{p}', '{run}', '{p}')`},
+	{"audit_events_deadletter", `INSERT INTO audit_events_deadletter (project_id, action, resource_type) VALUES ('{p}', 'a', 'r')`},
+	{"audit_signing_keys", `INSERT INTO audit_signing_keys (project_id, rotation_epoch, key_material) VALUES ('{p}', 1, decode(repeat('00', 32), 'hex'))`},
+	{"billing_cost_events", `INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode, compute_cost_microusd) VALUES ('{p}', 'o', '{p}', current_date, 'm', 1)`},
+	{"cost_budgets", `INSERT INTO cost_budgets (project_id, scope_kind, period, limit_microusd, on_breach) VALUES ('{p}', 'project', 'day', 1, 'warn')`},
+	{"cost_holds", `INSERT INTO cost_holds (run_id, project_id, job_id, budget_ids, reason) VALUES ('{run}', '{p}', '{job}', '{}', 'r')`},
+	{"cost_reservations", `INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd) VALUES ('{run}', '{p}', '{job}', 1, 1)`},
+	{"usage_daily", `INSERT INTO usage_daily (project_id, day, meter) VALUES ('{p}', current_date, 'runs')`},
+	{"usage_leases", `INSERT INTO usage_leases (project_id, meter, day, expires_at) VALUES ('{p}', 'runs', current_date, now() + interval '1 hour')`},
 	// Last: the seeds above publish events of their own, and each table is
 	// expected to hold one row per project.
 	{"event_outbox", `WITH captured AS (DELETE FROM event_outbox WHERE project_id = '{p}')
 		INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload) VALUES ('{p}', 'run.created', 'run', 'seed', '{}')`},
 }
 
-// SeedTenantRows gives projectID one row in every table of TenantSeeds. db must
-// not be held by row level security.
-func SeedTenantRows(ctx context.Context, db *pgxpool.Pool, projectID string) error {
-	markers := strings.NewReplacer(
+// SQL is the insert of the seed for projectID.
+func (s TenantSeed) SQL(projectID string) string {
+	return tenantMarkers(projectID).Replace(s.Insert)
+}
+
+func tenantMarkers(projectID string) *strings.Replacer {
+	return strings.NewReplacer(
 		"{p}", projectID,
 		"{env}", ID("rls-env-"+projectID),
 		"{job}", ID("rls-job-"+projectID),
@@ -76,9 +106,15 @@ func SeedTenantRows(ctx context.Context, db *pgxpool.Pool, projectID string) err
 		"{source}", ID("rls-source-"+projectID),
 		"{channel}", ID("rls-channel-"+projectID),
 		"{workflow}", ID("rls-workflow-"+projectID),
+		"{role}", ID("rls-role-"+projectID),
 	)
+}
+
+// SeedTenantRows gives projectID one row in every table of TenantSeeds. db must
+// not be held by row level security.
+func SeedTenantRows(ctx context.Context, db *pgxpool.Pool, projectID string) error {
 	for _, seed := range TenantSeeds {
-		if _, err := db.Exec(ctx, markers.Replace(seed.Insert)); err != nil {
+		if _, err := db.Exec(ctx, seed.SQL(projectID)); err != nil {
 			return fmt.Errorf("seed %s: %w", seed.Table, err)
 		}
 	}
