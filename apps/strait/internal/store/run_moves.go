@@ -182,11 +182,13 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	}
 	var with []string
 	// Locking the open attempt orders this move after a heartbeat in flight, which then no
-	// longer matches the one the caller saw.
+	// longer matches the one the caller saw. The run is locked first, as every move locks it.
 	if lastBeat, ok := runSilentSince(ctx, id); ok {
-		with = append(with, "silent AS (\n\tSELECT run_id FROM run_attempts WHERE run_id = "+args.add(id)+
-			" AND outcome IS NULL AND heartbeat_at IS NOT DISTINCT FROM "+args.add(lastBeat)+
-			"::timestamptz\n\tFOR UPDATE\n)")
+		with = append(with,
+			"held AS (\n\tSELECT r.id FROM runs r WHERE "+strings.Join(where, " AND ")+"\n\tFOR UPDATE\n)",
+			"silent AS (\n\tSELECT a.run_id FROM run_attempts a WHERE a.run_id IN (SELECT id FROM held)"+
+				" AND a.outcome IS NULL AND a.heartbeat_at IS NOT DISTINCT FROM "+args.add(lastBeat)+
+				"::timestamptz\n\tFOR NO KEY UPDATE\n)")
 		where = append(where, "EXISTS (SELECT 1 FROM silent)")
 	}
 	sets, err := runStatusSets(&args, to, fields)
@@ -377,18 +379,34 @@ func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to dom
 const pgLockNotAvailable = "55P03"
 
 // moveRunsSQL builds a statement that moves every run candidates selects. candidates locks the
-// rows in id order so concurrent bulk moves cannot deadlock, and result selects from moved. before
-// holds the CTEs that candidates reads.
+// runs in id order and attempt_locks then their open attempts in run id order, before anything
+// writes, so writers that hold several runs cannot deadlock (specs/lockorder). result selects from
+// moved. before holds the CTEs that candidates reads.
 func moveRunsSQL(candidates, set, result string, before ...string) string {
+	return fencedMoveRunsSQL(candidates, "TRUE", set, result, before...)
+}
+
+// fencedMoveRunsSQL is moveRunsSQL with a condition on candidates c that is judged once the
+// attempts are locked: attempt_locks holds the run id and the latest heartbeat of each.
+func fencedMoveRunsSQL(candidates, fence, set, result string, before ...string) string {
 	var leading strings.Builder
 	for _, cte := range before {
 		leading.WriteString(cte + ",\n")
 	}
-	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\nmoved AS (\n\tUPDATE runs r SET " + set +
-		", " + RunTimelineSet +
-		"\n\tFROM candidates c\n\tWHERE r.id = c.id\n\tRETURNING old.state AS from_state, r.*\n)" +
+	// The count makes Postgres take every attempt lock before it writes the first run.
+	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\n" + runAttemptLocks +
+		",\nmoved AS (\n\tUPDATE runs r SET " + set + ", " + RunTimelineSet +
+		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
+		"\n\tRETURNING old.state AS from_state, r.*\n)" +
 		RunMoveEffects(RunNoLease) + "\n" + result
 }
+
+const runAttemptLocks = `attempt_locks AS (
+	SELECT a.run_id, a.heartbeat_at FROM run_attempts a
+	WHERE a.run_id IN (SELECT id FROM candidates) AND a.outcome IS NULL
+	ORDER BY a.run_id
+	FOR NO KEY UPDATE
+)`
 
 const runCancelSet = `state = 'canceled', failure_reason = NULL, finished_at = $1::timestamptz,
 	error = COALESCE(NULLIF($2::text, ''), r.error), next_retry_at = NULL`

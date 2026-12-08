@@ -91,6 +91,11 @@ statement; a run that finishes while no write is under way is written at once, a
 at most `WORKER_COMPLETION_WINDOW`. The reaper moves everything one pass finds in one statement.
 A statement fails as a whole, so when one does, its runs are written one at a time.
 
+A statement that holds several runs locks `runs` rows in id order, then their open
+`run_attempts` rows in run id order, and only then writes. A move fenced on a silent heartbeat
+takes its rows in the same order. Anything else that locks several of these rows follows it, or
+the two can deadlock (`specs/lockorder`).
+
 A run starts only in a live project. The statement that creates a run, and the transaction that
 replays a dead letter, hold the project row (`FOR KEY SHARE`) until they commit, and deleting a project
 takes that row `FOR UPDATE` before it looks for unfinished runs. So a delete either finds the run
