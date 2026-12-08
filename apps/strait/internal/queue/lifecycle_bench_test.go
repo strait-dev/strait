@@ -118,6 +118,33 @@ func benchmarkRunLifecycle(b *testing.B, beats int) {
 	b.ReportMetric(float64(walPosition(b, ctx)-start)/float64(b.N*size), "wal-B/run")
 }
 
+// BenchmarkHeartbeat1 beats 100 running runs one statement at a time, as the SDK heartbeat does,
+// and reports the write-ahead log bytes one beat costs.
+func BenchmarkHeartbeat1(b *testing.B) {
+	const size = 100
+	ctx := context.Background()
+	l := newLifecycleBench(b, ctx, "heartbeat1-bench", size)
+	runs := l.claimed(b, ctx, size)
+
+	beat := func() {
+		for _, run := range runs {
+			require.NoError(b, l.store.UpdateHeartbeat(ctx, run.ID))
+		}
+	}
+	beat()
+	_, err := testDB.Pool.Exec(ctx, "CHECKPOINT")
+	require.NoError(b, err)
+	l.counter.Reset()
+	start := walPosition(b, ctx)
+	b.ReportAllocs()
+	for b.Loop() {
+		beat()
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(walPosition(b, ctx)-start)/float64(b.N*size), "wal-B/beat")
+	l.counter.Report(b, b.N)
+}
+
 // BenchmarkHeartbeat beats 100 running runs at once and reports the write-ahead
 // log bytes and round trips one beat of one run costs.
 func BenchmarkHeartbeat(b *testing.B) {

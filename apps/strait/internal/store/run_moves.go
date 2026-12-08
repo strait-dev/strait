@@ -722,8 +722,24 @@ WITH beating AS MATERIALIZED (
 )
 UPDATE run_attempts a SET heartbeat_at = now() FROM beating b WHERE a.id = b.id`
 
+// runHeartbeatOneSQL is runHeartbeatSQL for one run. Its update locks the one open attempt it
+// writes and waits for no other row, so it cannot be part of a cycle of waits and needs no
+// ordered lock of its own. That lock is a write-ahead log record of its own (specs/lockorder).
+const runHeartbeatOneSQL = `
+UPDATE run_attempts a SET heartbeat_at = now()
+FROM runs r
+WHERE r.id = $1::uuid AND a.run_id = r.id AND a.attempt_number = r.attempt
+  AND a.outcome IS NULL AND ($2::bigint = 0 OR a.claim_generation = $2::bigint)`
+
 // beatRuns heartbeats the open attempts of ids and returns how many it found.
 func (q *Queries) beatRuns(ctx context.Context, ids []string, claims []int64) (int64, error) {
+	if len(ids) == 1 {
+		tag, err := q.db.Exec(ctx, runHeartbeatOneSQL, ids[0], claims[0])
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	}
 	tag, err := q.db.Exec(ctx, runHeartbeatSQL, ids, claims)
 	if err != nil {
 		return 0, err
