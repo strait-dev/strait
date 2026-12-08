@@ -78,7 +78,6 @@ type JobStore interface {
 	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *time.Time) ([]domain.Job, error)
 	UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error
 	DeleteJob(ctx context.Context, scope TenantScope, id string) error
-	ListCronJobs(ctx context.Context, system SystemScope) ([]domain.Job, error)
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
@@ -275,7 +274,6 @@ type WorkflowStore interface {
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
 	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error)
-	ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
