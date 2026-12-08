@@ -11,6 +11,11 @@ The API, the worker, the scheduler, the workflow engine, and `cmd/strait` call i
 - Enqueue: `Enqueue`, `EnqueueInTx`, `EnqueueBatch`, `EnqueueBatchInTx`, `EnqueueExisting`.
   A queued run and its ready event commit together. `PgQueConfig.RunAdmission` counts and
   limits new runs inside that transaction.
+- Enqueue many accepted runs: `EnqueueAcceptedBatchInTx` does what `EnqueueInTx` does for each
+  run (key claim, backpressure, admission, ready event) in round trips that do not grow with
+  the runs, and creates all of them or none. It uses no connection but the caller's: a route
+  not set up yet is an `UnpreparedRoutesError`, so roll back, `PrepareRoutes`, and start again.
+  `CheckRunRoutes` asks the same question without writing.
 - Claim: `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run
   is `running`, with an open attempt and a slot.
 - Loops the caller runs: `RunTicker` (ticks, redelivery of returned events, table rotation),
@@ -94,6 +99,9 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 ## Invariants and gotchas
 
 - An event whose run left the generation it names is stale and is dropped with the batch.
+- The first run of a route sets the route up on a pool connection of its own, once per process.
+  Inside a transaction, set it up before the transaction begins (`PrepareRouteForJob`):
+  otherwise a pool full of such transactions waits on itself.
 - A returned event that has been delivered more often than the queue allows (5 retries) goes
   to `pgque.dead_letter`; `ReconcileReadyRuns` sends a new event once the run's ready marker
   is stale (`ReadyEmitStaleAfter`). It leaves parked runs alone. `sweep_engine` deletes dead

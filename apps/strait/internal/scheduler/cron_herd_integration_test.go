@@ -154,6 +154,8 @@ func startHerdNode(t *testing.T, ctx context.Context, tdb *testutil.TestDB) herd
 	// As cmd builds it: store calls join the transaction on their context.
 	st := store.NewWithContextRouting(pool)
 	pq := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{})
+	// A server that has been running has its route set up.
+	require.NoError(t, pq.PrepareRouteForJob(ctx, &domain.Job{}))
 	node := herdNode{pool: pool, tracer: tracer, cron: NewCronScheduler(st, pq, nil).WithAdvisoryLocker(st)}
 	runCtx, cancel := context.WithCancel(ctx)
 	var running conc.WaitGroup

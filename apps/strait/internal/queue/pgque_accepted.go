@@ -14,6 +14,47 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// UnpreparedRoutesError names the routes a caller's runs need that this process
+// has not set up. Setting a route up takes a connection of its own, which the
+// holder of a transaction must not wait for: it rolls back, calls PrepareRoutes
+// and starts again.
+type UnpreparedRoutesError struct{ RouteKeys []string }
+
+func (e *UnpreparedRoutesError) Error() string {
+	return "queue routes are not set up: " + strings.Join(e.RouteKeys, ", ")
+}
+
+// CheckRunRoutes returns an *UnpreparedRoutesError unless every route the queued
+// runs need is set up. It reads on tx and writes nothing.
+func (q *PgQueQueue) CheckRunRoutes(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+	normalizePgQueEnqueueStatuses(runs)
+	ready, _, err := q.readyRunsForEvents(ctx, tx, runs)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, run := range ready {
+		if !q.routeState(run.routeKey).configured.Load() && !slices.Contains(missing, run.routeKey) {
+			missing = append(missing, run.routeKey)
+		}
+	}
+	if len(missing) > 0 {
+		return &UnpreparedRoutesError{RouteKeys: missing}
+	}
+	return nil
+}
+
+// PrepareRoutes sets up routes. Call it holding no transaction.
+func (q *PgQueQueue) PrepareRoutes(ctx context.Context, routeKeys []string) error {
+	for _, routeKey := range routeKeys {
+		state := q.routeState(routeKey)
+		if err := q.ensureRouteCached(ctx, state, routeKey, state.queueName); err != nil {
+			return fmt.Errorf("prepare route %s: %w", routeKey, err)
+		}
+	}
+	return nil
+}
+
 // EnqueueAcceptedBatchInTx does what EnqueueInTx does for every run, in a number
 // of round trips that grows with the projects and routes in the batch, not with
 // the runs: it spends each project's backpressure tokens, claims the keys and
@@ -22,6 +63,9 @@ import (
 // Any refusal fails the whole call, so the caller rolls the transaction back and
 // enqueues the runs one at a time to learn which one was refused. A key whose
 // window closed counts as held here; EnqueueInTx takes it over.
+//
+// It never uses a connection besides tx: a route that is not set up yet is an
+// *UnpreparedRoutesError.
 func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueAcceptedBatchInTx")
 	defer span.End()
@@ -33,8 +77,7 @@ func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX
 	if !ok {
 		return errors.New("enqueue accepted batch: transaction does not support batches")
 	}
-	normalizePgQueEnqueueStatuses(runs)
-	if err := q.ensureRunRoutesCached(ctx, runs); err != nil {
+	if err := q.CheckRunRoutes(ctx, tx, runs); err != nil {
 		return err
 	}
 	if err := q.consumeBatchBackpressure(ctx, tx, runs); err != nil {

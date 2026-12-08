@@ -51,6 +51,8 @@ type cronBatchLimits interface {
 
 type cronBatchQueue interface {
 	EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
+	CheckRunRoutes(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
+	PrepareRoutes(ctx context.Context, routeKeys []string) error
 }
 
 // cronLeaderScope is what the leader reads under: it fires the schedules of
@@ -147,9 +149,35 @@ func (cs *CronScheduler) FireDue(ctx context.Context) (int, error) {
 	return batch.taken, nil
 }
 
-// runScheduleBatch runs one fire transaction over the schedules take returns.
-// The batch is returned with an error too, for the caller to take it apart.
+// runScheduleBatch fires the schedules take returns. A transaction that finds a
+// queue route not set up is rolled back and run again once it is, so a fire
+// never holds its transaction while it waits for a second connection. The batch
+// is returned with an error too, for the caller to take it apart.
 func (cs *CronScheduler) runScheduleBatch(
+	ctx context.Context,
+	take func(context.Context) (store.DueSchedules, error),
+) (cronBatch, error) {
+	for {
+		batch, err := cs.runFireTx(ctx, take)
+		var unprepared *queue.UnpreparedRoutesError
+		if !errors.As(err, &unprepared) {
+			return batch, err
+		}
+		routes, ok := cs.queue.(cronBatchQueue)
+		if !ok {
+			return batch, err
+		}
+		cronMetrics.routeRetries.Add(ctx, 1)
+		trace.SpanFromContext(ctx).AddEvent("cron.prepare_routes",
+			trace.WithAttributes(attribute.Int("routes", len(unprepared.RouteKeys))))
+		if err := routes.PrepareRoutes(ctx, unprepared.RouteKeys); err != nil {
+			return batch, err
+		}
+	}
+}
+
+// runFireTx runs one fire transaction over the schedules take returns.
+func (cs *CronScheduler) runFireTx(
 	ctx context.Context,
 	take func(context.Context) (store.DueSchedules, error),
 ) (batch cronBatch, err error) {
@@ -602,8 +630,17 @@ func (b *cronRunBatch) EnqueueInTx(_ context.Context, _ store.DBTX, run *domain.
 
 func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fires []*cronJobFire) error {
 	target := cs.queue
-	batcher, batched := cs.queue.(cronBatchQueue)
-	batched = batched && tx != nil && len(fires) > 1
+	batcher, canBatch := cs.queue.(cronBatchQueue)
+	batched := canBatch && tx != nil && len(fires) > 1
+	// A single fire is enqueued for itself, which would set up a missing route
+	// from inside the transaction.
+	if canBatch && tx != nil && !batched {
+		for _, f := range fires {
+			if err := batcher.CheckRunRoutes(ctx, tx, []*domain.JobRun{f.run}); err != nil {
+				return err
+			}
+		}
+	}
 	collected := &cronRunBatch{Queue: cs.queue}
 	if batched {
 		target = collected

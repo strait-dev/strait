@@ -91,6 +91,7 @@ func TestTRIG025_AcceptedBatchWithAHeldKeyCreatesNothing(t *testing.T) {
 
 	projectID := newID()
 	first, second := mustCreateJob(t, ctx, st, projectID), mustCreateJob(t, ctx, st, projectID)
+	require.NoError(t, q.PrepareRouteForJob(ctx, first))
 	require.NoError(t, enqueueAccepted(ctx, q, []*domain.JobRun{acceptedRun(first, "schedule:held")}))
 
 	err := enqueueAccepted(ctx, q, []*domain.JobRun{
@@ -114,6 +115,7 @@ func TestTRIG045_AcceptedBatchOverBackpressureCreatesNothing(t *testing.T) {
 			DefaultMaxTokens: 1, DefaultRefillPerSec: 1,
 		}, true))), queue.PgQueConfig{})
 	job := mustCreateJob(t, ctx, st, projectID)
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
 
 	err := enqueueAccepted(ctx, q, []*domain.JobRun{acceptedRun(job, "a"), acceptedRun(job, "b")})
 	require.ErrorIs(t, err, queue.ErrEnqueueThrottled)
@@ -121,4 +123,49 @@ func TestTRIG045_AcceptedBatchOverBackpressureCreatesNothing(t *testing.T) {
 	var runs int
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs`).Scan(&runs))
 	assert.Zero(t, runs)
+}
+
+func TestTRIG045_AcceptedBatchOnANewRouteCreatesNothingUntilItIsPrepared(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{})
+	job := mustCreateJob(t, ctx, st, newID())
+	runs := []*domain.JobRun{acceptedRun(job, "a"), acceptedRun(job, "b")}
+
+	var unprepared *queue.UnpreparedRoutesError
+	require.ErrorAs(t, enqueueAccepted(ctx, q, runs), &unprepared)
+	require.Len(t, unprepared.RouteKeys, 1)
+
+	require.NoError(t, q.PrepareRoutes(ctx, unprepared.RouteKeys))
+	require.NoError(t, enqueueAccepted(ctx, q, runs))
+
+	var created int
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs`).Scan(&created))
+	assert.Equal(t, 2, created)
+}
+
+// The runs of a batch are inserted in a pipeline; executors still hear of them
+// once the transaction commits.
+func TestTRIG047_AcceptedBatchWakesExecutorsOnCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
+	projectID := newID()
+	runs := []*domain.JobRun{
+		acceptedRun(mustCreateJob(t, ctx, st, projectID), ""),
+		acceptedRun(mustCreateJob(t, ctx, st, projectID), ""),
+	}
+	require.NoError(t, q.PrepareRouteForJob(ctx, &domain.Job{}))
+	listener := listenQueueWake(t, ctx)
+	defer listener.Close(context.Background())
+
+	require.NoError(t, store.New(pool).WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+		return q.EnqueueAcceptedBatchInTx(txCtx, tx, runs)
+	}))
+
+	assert.EqualValues(t, 1, countQueueWakeNotifications(t, ctx, listener))
 }

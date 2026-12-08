@@ -208,6 +208,45 @@ func TestTRIG047_BatchRoundTripsDoNotGrowWithItsSize(t *testing.T) {
 	})
 }
 
+// A queue route is set up on a connection of its own, which a fire must not wait
+// for while its transaction holds one: with a full pool nothing would free it.
+func TestTRIG045_FireOnANewRouteNeedsOneConnection(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name       string
+		workerJobs int
+	}{
+		{name: "TRIG-045 a single fire"},
+		{name: "TRIG-045 a batch with a worker queue", workerJobs: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTrigCronFixture(t, ctx)
+			for range tc.workerJobs {
+				f.addJob(t, ctx, func(j *domain.Job) {
+					j.ExecutionMode = domain.ExecutionModeWorker
+					j.Queue = "reports"
+				})
+			}
+			f.makeAllDue(t, ctx)
+			cfg := f.pool.Config()
+			cfg.MaxConns = 1
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			require.NoError(t, err)
+			t.Cleanup(pool.Close)
+			pq := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{})
+			cs := NewCronScheduler(store.NewWithContextRouting(pool), pq, nil)
+
+			fireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			_, err = cs.FireDue(fireCtx)
+
+			require.NoError(t, err)
+			assert.Equal(t, 1+tc.workerJobs, f.count(t, ctx, `SELECT count(*) FROM runs`))
+			assert.Zero(t, f.stillDue(t, ctx))
+		})
+	}
+}
+
 func TestTRIG034_OnlyTheLeaderFires(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
