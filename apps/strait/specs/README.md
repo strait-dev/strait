@@ -140,6 +140,8 @@ Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
 | child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeBrokenNoTell.cfg`; the code now ends the child and resumes its parent in one statement |
 | depwait (new) | nothing modelled the release of runs held on dependencies | three findings, repaired by the sweep (round 2) |
 | workflowrun (new) | nothing modelled the workflow run and step run state machines | `WorkflowFSM`, `StepRunFSM`, `StepFSM`, three findings in the engine |
+| logdrain | the cursor passed a run given up on with no audit entry in the model, and a lone run whose sends kept failing was never given up on | `Audit` action, `GiveUpAfter`, `LogDrainBrokenUnrecorded.cfg`, `LogDrainFindingOutageGivesUpRuns.cfg` |
+| wait-lock-order, webhookbreaker | the README left out `ResumeFromReceivedWait`, and said `Reachable` and `RecordSuccess` act alike | README only |
 | runs | the reason rule was written by hand | `FailureReason.tla`, linked to `CheckRunFailureReason` and the CHECK constraints of `runs` |
 
 Findings in the code, each with a `Finding` configuration that fails today, except the ones marked fixed:
@@ -168,3 +170,12 @@ Findings in the code, each with a `Finding` configuration that fails today, exce
    pass close it. A delay of `WF_STALL_THRESHOLD`, not a lost run.
 
 Findings 4 to 6 are in the workflow engine and are reported, not fixed here.
+7. `LogDrainFindingOutageGivesUpRuns.cfg`: a drain gives up on a lone run after 20 failed sends in a
+   row, so an outage that answers only 500 passes every run it was asked for. The code writes the
+   `log_drain.runs_dropped` entry first and the docs say so; the model now shows the loss and the
+   entry.
+
+Read against the code and found in step: sharedconsumer, parkorder, wait-lock-order, webhookbreaker,
+connlease, job-stats, leader-failover, request-keys, the flush of usagelease and the upsert of
+debounce. The other specs were checked by name and by the commits that changed their code since
+the audit base; they were not read line by line.

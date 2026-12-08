@@ -37,6 +37,8 @@ everystate -workers auto -config specs/webhookbreaker/WebhookBreaker.cfg specs/w
 | `Sync` | `RedisWebhookCircuitBreaker.Sync`, `internal/webhook/circuit_breaker.go`; the shared flag is in `breaker_redis.go` |
 | `OpenElapses`, `Send` | `CanDeliver` |
 | `Fail`, `Succeed`, `Say` | `RecordFailure`; `RecordSuccess`, or `Reachable` for another answer below 500; `Release` |
+
+`Succeed` stands for `Reachable` only in a half-open breaker, which both close. `Reachable` leaves a closed breaker's count and an open breaker alone, where `RecordSuccess` clears the count and closes the breaker; the properties do not depend on the count after an answer.
 | `SharedExpires` | the expiry of the shared key |
 
 ## Left out
