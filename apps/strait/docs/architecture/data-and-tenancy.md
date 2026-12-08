@@ -174,8 +174,10 @@ into a `ProjectScope` and refuses a `Scope` with `ErrEnvironmentNotAllowed`.
 The scoped queries are the ones for projects, project settings, environments, secrets,
 connections, job groups, idempotency keys, organization members, the organization lists of runs
 and jobs, and the event relay's outbox queries, which run under a
-`SystemScope` except where they write or look up rows of one project. The other tables take plain
-ids and rely on their
+`SystemScope` except where they write or look up rows of one project. A request's writes to
+jobs, runs, event triggers and API keys are scoped too, and a run token's calls are held to the
+project of the token's run; the scheduler and the executor still reach those tables by id. The
+other tables take plain ids and rely on their
 `project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads
 the catalog, drives each scoped table from a second project, and names every table that is not
 scoped yet. A new table with `project_id` goes into one of its two lists.

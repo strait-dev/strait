@@ -557,6 +557,47 @@ func (q *Queries) CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newK
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRotatedAPIKey")
 	defer span.End()
 
+	return q.createRotatedAPIKey(ctx, oldKeyID, newKey, func(tx *Queries) error {
+		return tx.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
+	})
+}
+
+// CreateRotatedAPIKeyScoped is CreateRotatedAPIKey for a key of the project. An old key outside it
+// is ErrAPIKeyNotFound, and a replacement for another project is ErrScopeMismatch.
+func (q *Queries) CreateRotatedAPIKeyScoped(ctx context.Context, scope ProjectScope, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRotatedAPIKeyScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create rotated api key: %w", err)
+	}
+	if newKey != nil && newKey.ProjectID != projectID {
+		return fmt.Errorf("create rotated api key: project_id: %w", ErrScopeMismatch)
+	}
+
+	return q.createRotatedAPIKey(ctx, oldKeyID, newKey, func(tx *Queries) error {
+		tag, err := tx.db.Exec(ctx, `
+			UPDATE api_keys
+			SET replaced_by_key_id = $2, grace_expires_at = $3
+			WHERE id = $1 AND project_id = $4 AND revoked_at IS NULL AND replaced_by_key_id IS NULL
+			  AND `+liveProject("$4"), oldKeyID, newKey.ID, graceExpiresAt, projectID)
+		if err != nil {
+			return fmt.Errorf("mark api key rotated: %w", err)
+		}
+		if tag.RowsAffected() > 0 {
+			return nil
+		}
+		if _, err := tx.GetAPIKeyByID(ctx, scope, oldKeyID); err != nil {
+			return err
+		}
+		return ErrAPIKeyNotRotatable
+	})
+}
+
+// createRotatedAPIKey inserts the replacement and links the old key to it in one transaction, so a
+// refused link leaves no new key behind.
+func (q *Queries) createRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, markRotated func(*Queries) error) error {
 	if oldKeyID == "" {
 		return fmt.Errorf("create rotated api key: old key id is required")
 	}
@@ -571,7 +612,7 @@ func (q *Queries) CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newK
 		if err := tx.CreateAPIKey(ctx, newKey); err != nil {
 			return err
 		}
-		return tx.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
+		return markRotated(tx)
 	}); err != nil {
 		return fmt.Errorf("create rotated api key: %w", err)
 	}

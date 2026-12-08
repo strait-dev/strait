@@ -177,7 +177,7 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 }
 
 // TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails is the regression guard for the
-// rotation ghost-row bug: rotation now goes through the atomic CreateRotatedAPIKey
+// rotation ghost-row bug: rotation now goes through the atomic CreateRotatedAPIKeyScoped
 // transaction, so when marking the old key rotated fails the new key is rolled
 // back. The handler must return 500 without any compensating RevokeAPIKey call
 // (which previously could itself fail and leave an orphaned active key).
