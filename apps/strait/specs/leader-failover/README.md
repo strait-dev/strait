@@ -30,6 +30,25 @@ lock taken anywhere but `RunWithAdvisoryLock` and the relay listener.
 The condition behind the numbers is `Lease > 2 * PingInterval + PingTimeout`; the integration test
 `TestDefaultLockSessionLivenessNoticesBeforeTheServerDoes` fails when a setting breaks it.
 
+## How this adds up after a kill
+
+A process that is killed closes its sockets, so the server frees its leader locks at once and a
+standby leads on its next retry. What a kill leaves behind is the runs it held, and those move
+when their lease is over (DUR-006, `TestP0BarFailover`):
+
+| Step | Bound with the shipped settings |
+|---|---|
+| The last heartbeat before the kill | up to `HEARTBEAT_INTERVAL` (5 s) before it |
+| The lease runs out | `STALE_THRESHOLD` (20 s) after that heartbeat |
+| The reaper's leader looks for stale runs | within a quarter of the threshold (5 s), `reaperScanTicks` |
+| The retry delay of the requeued run | 1 s by default, with jitter |
+| The claim by a surviving process | the delayed poller's `POLLER_INTERVAL` (1 s) |
+
+The sum is under 30 s, against the bar of 45 s: the three kills of the test came back after 21.1,
+26.0 and 27.0 s. Only the scan interval is new, and it changes how often an existing step runs,
+not the protocol: the model of the lock and of the run (`specs/runs`) are unchanged. When the
+network goes silent as well, the lock waits for the 21 s above, and the two add up.
+
 ## What each action stands for
 
 | Action | Code |

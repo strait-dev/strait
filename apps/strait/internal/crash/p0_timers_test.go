@@ -46,7 +46,6 @@ type knownMissBar struct {
 
 var knownMisses = map[string]knownMissBar{
 	"DUR-007": {"strait-v2-plan#26", "10,000 timers due within a minute with dispatch on 2 workers: wake p99 2.56 s on the worse of two runs (95 ms on the other)"},
-	"DUR-006": {"strait-v2-plan#25", "shipped lease timings: takeover waits STALE_THRESHOLD 60 s plus up to REAPER_INTERVAL 30 s; measured first progress 62 s, 62 s, 92 s over 3 kills"},
 	"DUR-010": {"strait-v2-plan#27", "the stalled process's late retry write requeues a run another process took over; 5 of 5 runs called attempt 2 a second time 60 s after SIGCONT"},
 }
 
@@ -247,8 +246,8 @@ func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID,
 // surviving worker takes to call the endpoint again for those runs. The
 // killed worker stays down until every run moved, so only the survivor can
 // make the progress. In the engine the survivor's reaper takes a run
-// over once its last heartbeat is older than STALE_THRESHOLD (60 s), checked
-// every REAPER_INTERVAL (30 s).
+// over once its last heartbeat is older than STALE_THRESHOLD (20 s), checked
+// four times in each threshold (every 5 s).
 func TestP0BarFailover(t *testing.T) {
 	const (
 		rounds  = 3

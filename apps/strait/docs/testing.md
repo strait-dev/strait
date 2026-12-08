@@ -128,7 +128,7 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 | `STRAIT_CRASH_KILLS` | How many kills `RunKills` runs; a test reads it with `KillsFromEnv` and falls back to 100. Pull requests use 100, every other CI trigger 1,000. Tests with a fixed number of kills (such as `TestAllEngineProcessesKilled`) ignore it. |
 | `STRAIT_CRASH_SEED` | Seeds the gaps and victims of `RunScheduledKills`, so a failing run repeats. A test logs the seed it used. |
 | `STRAIT_CRASH_STRICT=1` | Known failures run and fail instead of skipping (see below). |
-| `STRAIT_CRASH_LEASE=production` | Starts every process with the shipped lease: `STALE_THRESHOLD` 60 s and `REAPER_INTERVAL` 30 s. Unset, the processes use a 4 s lease and a 1 s reaper, so a takeover takes seconds. |
+| `STRAIT_CRASH_LEASE=production` | Starts every process with the shipped lease: `STALE_THRESHOLD` 20 s, `HEARTBEAT_INTERVAL` 5 s and `REAPER_INTERVAL` 30 s. Unset, the processes use a 4 s lease and a 1 s reaper, so a takeover takes seconds. |
 | `STRAIT_CRASH_BINARY=/path/to/strait` | Skips the build when iterating on a test. The binary must be built with `-tags crash`, or kill points never fire and the "no kill point fired" check fails. |
 
 **Known failures.** A bar the engine misses because of a filed bug is listed in `knownMisses`

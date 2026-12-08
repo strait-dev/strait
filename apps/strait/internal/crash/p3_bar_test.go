@@ -108,6 +108,7 @@ func unfinishedByD18(ctx context.Context, s *Stack) ([]crashFinish, error) {
 // starting, with which processes are up, so a stall of the run path shows when it began and how
 // long it lasted. It returns a function that stops the watch.
 func watchUnstartedRuns(ctx context.Context, t *testing.T, s *Stack, limit time.Duration) func() {
+	t.Helper()
 	wctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {

@@ -72,7 +72,7 @@ If runs sit in `pending` and never start:
 - **No workers are claiming work.** For HTTP jobs, confirm the API can reach the job's `endpoint_url`. For worker-mode jobs, confirm a worker is connected. Check the `worker_pool` and `queue_depth` subsystems in the internal `/health` view.
 - **The queue is backed up.** A `queue_depth` check reported as down means pending work exceeds the configured threshold. Add worker capacity or raise the threshold once you have confirmed throughput is healthy. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
-If a run is stuck in `running` after its worker died, the reaper returns it to the queue once the worker stops heartbeating, and the run is retried according to its retry policy. See [Retry Strategies](/concepts/retry-strategies).
+If a run is stuck in `running` after its worker died, the reaper returns it to the queue once the worker stops heartbeating, after `STALE_THRESHOLD` (20 seconds by default) and up to a quarter of that again, and the run is retried according to its retry policy. See [Retry Strategies](/concepts/retry-strategies).
 
 ## Webhooks are not being delivered
 

@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,20 +17,52 @@ import (
 	"github.com/sourcegraph/conc/pool"
 )
 
-// scheduleConcurrency bounds the triggers ScheduleRuns keeps in flight. Each
-// trigger locks its project row for admission, so more in flight only turns
-// into 429 "trigger admission busy" answers.
-const scheduleConcurrency = 8
+// defaultScheduleConcurrency is how many triggers ScheduleRuns keeps in flight.
+// Every trigger of the test's one project takes that project's admission lock
+// and holds it to its commit, so the triggers run one after the other and more
+// in flight only wait. The harness's API process has 14 of its 20 connections
+// in its pool, and the gate in front of it lets writes occupy 90 percent of
+// them (12 slots); a request that cannot get a slot within
+// DB_BACKPRESSURE_MAX_WAIT (75 ms) is answered 429. Measured on 4 vCPU against
+// 2,000 triggers sent as fast as they were answered: no 429 up to 12 in
+// flight, 2 of 2,000 at 16 (108 with 6 cores busy) and 889 at 32, where the
+// line for the slots is longer than it drains in 75 ms. The pace was the same
+// at 4 and 8 in flight (3.7 s each; 6.2 s and 4.8 s with 6 cores busy). Four
+// in flight leaves the gate a margin of 8 slots for a stalled trigger.
+const defaultScheduleConcurrency = 4
 
-// scheduleRate paces ScheduleRuns under the project enqueue token bucket
-// (BACKPRESSURE_DEFAULT_MAX_TOKENS 1,000, refill 500 per second). A trigger
-// the bucket throttles answers 429 and leaves its idempotency key locked
-// ("currently being processed") for over a minute, so the harness must not
-// drain the bucket.
-const scheduleRate = 400
+// scheduleConcurrencyEnv overrides defaultScheduleConcurrency, to measure the
+// API with more triggers in flight.
+const scheduleConcurrencyEnv = "STRAIT_CRASH_SCHEDULE_CONCURRENCY"
+
+// scheduleConcurrency is how many triggers ScheduleRuns keeps in flight.
+func scheduleConcurrency() int {
+	if n, err := strconv.Atoi(os.Getenv(scheduleConcurrencyEnv)); err == nil && n > 0 {
+		return n
+	}
+	return defaultScheduleConcurrency
+}
+
+// defaultScheduleRate paces ScheduleRuns under the project enqueue token bucket
+// (BACKPRESSURE_DEFAULT_MAX_TOKENS 1,000, refill 500 per second), so the
+// harness does not drain it. A trigger the API throttles is sent again with its
+// key: a rejected response releases the key in its own transaction.
+const defaultScheduleRate = 400
+
+// scheduleRateEnv overrides defaultScheduleRate with a number of triggers a
+// second, to measure the API at another pace.
+const scheduleRateEnv = "STRAIT_CRASH_SCHEDULE_RATE"
+
+// scheduleRate is the pace of ScheduleRuns, in triggers a second.
+func scheduleRate() int {
+	if n, err := strconv.Atoi(os.Getenv(scheduleRateEnv)); err == nil && n > 0 {
+		return n
+	}
+	return defaultScheduleRate
+}
 
 // ScheduleRuns triggers one delayed run per key, due at its time, at 400 per
-// second with up to 8 in flight. Each trigger sends its key as the idempotency key
+// second with up to 4 in flight. Each trigger sends its key as the idempotency key
 // and in the payload, and retries with that key across API restarts until
 // ctx ends or for a minute, so no key makes two runs. A due time already in the past is
 // rejected by the API and fails the call. It returns each key with its run
@@ -42,8 +76,8 @@ func (s *Stack) ScheduleRuns(ctx context.Context, jobID string, due map[string]t
 	slices.Sort(keys)
 	var mu sync.Mutex
 	out := make(map[string]string, len(keys))
-	p := pool.New().WithContext(ctx).WithCancelOnError().WithFirstError().WithMaxGoroutines(scheduleConcurrency)
-	pace := time.NewTicker(time.Second / scheduleRate)
+	p := pool.New().WithContext(ctx).WithCancelOnError().WithFirstError().WithMaxGoroutines(scheduleConcurrency())
+	pace := time.NewTicker(time.Second / time.Duration(scheduleRate()))
 	defer pace.Stop()
 	for _, k := range keys {
 		select {

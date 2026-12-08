@@ -46,9 +46,9 @@ const leaseProduction = "production"
 // productionLeaseEnv restores the shipped lease timings (config defaults and
 // .env.example) over the harness's short ones.
 var productionLeaseEnv = map[string]string{
-	"HEARTBEAT_INTERVAL":      "10s",
+	"HEARTBEAT_INTERVAL":      "5s",
 	"WORKER_DB_SYNC_INTERVAL": "15s",
-	"STALE_THRESHOLD":         "60s",
+	"STALE_THRESHOLD":         "20s",
 	"REAPER_INTERVAL":         "30s",
 	"POLLER_INTERVAL":         "1s",
 }

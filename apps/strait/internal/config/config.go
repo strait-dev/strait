@@ -67,9 +67,9 @@ type Config struct {
 	LogLevel                   string        `env:"LOG_LEVEL" default:"info"`
 	LogFormat                  string        `env:"LOG_FORMAT" default:"json"`
 	DeploymentEnvironment      string        `env:"STRAIT_ENV" default:"production"`
-	HeartbeatInterval          time.Duration `env:"HEARTBEAT_INTERVAL" default:"10s"`
+	HeartbeatInterval          time.Duration `env:"HEARTBEAT_INTERVAL" default:"5s"`
 	ReaperInterval             time.Duration `env:"REAPER_INTERVAL" default:"30s"`
-	StaleThreshold             time.Duration `env:"STALE_THRESHOLD" default:"1m"`
+	StaleThreshold             time.Duration `env:"STALE_THRESHOLD" default:"20s"`
 	PollerInterval             time.Duration `env:"POLLER_INTERVAL" default:"1s"`
 	RunRetentionShort          time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
 	RunRetentionLong           time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
