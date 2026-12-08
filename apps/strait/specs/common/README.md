@@ -22,9 +22,12 @@ uses `LiftedStep`. The narrower the set, the closer the check.
 | `TestSpecsUseOneRunFSM` | the same file | a spec writes a move between two run states itself, names a run state without extending `RunFSM`, extends it without `RunMovesLegal` or without checking it in its main configuration, or links a module other than `RunFSM` |
 | `TestSpecREADMEsNameExistingCode` | `internal/docscheck/specs_test.go` | a Go file or Go name in the second column of a spec's "What each action stands for" table no longer exists under `internal/` or `cmd/` |
 
-A spec whose quoted words are not `runs.state` at all (a webhook delivery that `failed`, a consumer
-that is `waiting`) is listed with its reason in `specsWithOwnRunStates`. A new spec that names a run
-state has to extend `RunFSM` or be listed there.
+A spec that quotes `scheduled`, `queued`, `paused`, `timed_out`, `expired` or `dead_letter` has to
+extend `RunFSM`, or be listed with its reason in `specsWithOwnRunStates` when the word is not
+`runs.state` (only `drain` is: its `queued` is an executor's view of a ready event). The words
+`running`, `waiting`, `completed`, `failed` and `canceled` are not scanned, because webhook
+deliveries, requests and cache entries use them too; a spec that moves a run row and uses only
+those words has to be added to the check by hand.
 
 ## Changing the table
 

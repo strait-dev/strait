@@ -19,23 +19,19 @@ const specsDir = "../../specs"
 // runFSMModule is the one TLA+ module that holds the run move table.
 const runFSMModule = "common/RunFSM.tla"
 
-// specsWithOwnRunStates lists the specs whose quoted "queued" or "running" is not
-// the state of a run row, with the reason. Every other spec that names a run state
-// has to take the move table from RunFSM and check its steps against it.
+// specsWithOwnRunStates lists the specs whose quoted run-state word is not the state of a run
+// row, with the reason. Every other spec that names a run state has to take the move table from
+// RunFSM and check its steps against it.
 var specsWithOwnRunStates = map[string]string{
-	"drain":           "an executor's local view of a ready event, not runs.state",
-	"request-keys":    "the steps of a request that holds an Idempotency-Key, not runs.state",
-	"sharedconsumer":  "the receive of one queue consumer, which waits or fails, not runs.state",
-	"logdrain":        "a feed row of the log drain relay that fails or is sent, not runs.state",
-	"redelivery":      "the outcome of an event delivery, which fails or succeeds, not runs.state",
-	"webhooks":        "the claim of one webhook delivery, which fails or completes, not runs.state",
-	"wake":            "a node that waits for a notification, not runs.state",
-	"workflow-canary": "the status of a workflow canary, which completes, not runs.state",
+	"drain": "an executor's local view of a ready event, not runs.state",
 }
 
 var (
-	tlaMovePair   = regexp.MustCompile(`<<\s*"([a-z_]+)"\s*,\s*"([a-z_]+)"\s*>>`)
-	tlaStateWord  = regexp.MustCompile(`"(scheduled|queued|running|waiting|paused|completed|failed|timed_out|expired|canceled|dead_letter)"`)
+	tlaMovePair = regexp.MustCompile(`<<\s*"([a-z_]+)"\s*,\s*"([a-z_]+)"\s*>>`)
+	// tlaStateWord is a word that names a run state and little else. running, waiting,
+	// completed, failed and canceled are left out: webhook deliveries, requests, waiting nodes and
+	// API key revokes use them too, and a spec that moves a run row names one of these as well.
+	tlaStateWord  = regexp.MustCompile(`"(scheduled|queued|paused|timed_out|expired|dead_letter)"`)
 	tlaExtends    = regexp.MustCompile(`(?m)^EXTENDS\s+([^\n]+)`)
 	tlaStringWord = regexp.MustCompile(`"([a-z_]+)"`)
 )
