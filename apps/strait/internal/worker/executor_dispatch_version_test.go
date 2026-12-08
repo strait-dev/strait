@@ -158,7 +158,7 @@ func TestResolveJobForRun_Pin(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -181,7 +181,7 @@ func TestResolveJobForRun_SameVersion(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -212,7 +212,7 @@ func TestResolveJobForRun_EmptyPolicyFallsToPin(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -232,7 +232,7 @@ func TestResolveJobForRun_GetJobError(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.Error(t,
@@ -247,7 +247,7 @@ func TestResolveJobForRun_GetJobNil(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.ErrorIs(t, err, store.ErrJobNotFound)
@@ -269,7 +269,7 @@ func TestResolveJobForRun_GetJobAtVersionError(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.Error(t,
@@ -292,7 +292,7 @@ func TestResolveJobForRun_GetJobAtVersionNil(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 2, Status: domain.RunStateRunning}
 
 	_, err := e.resolveJobForRun(context.Background(), run)
 	require.ErrorIs(t, err, store.ErrJobNotFound)
@@ -321,7 +321,7 @@ func TestResolveJobForRun_Pin_MultipleVersionGap(t *testing.T) {
 		},
 	}
 	e := newTestExecutor(t, ms, nil, 0, nil)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1, Status: domain.RunStateRunning}
 
 	job, err := e.resolveJobForRun(context.Background(), run)
 	require.NoError(

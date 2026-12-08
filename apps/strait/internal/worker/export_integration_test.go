@@ -42,7 +42,7 @@ func (e *Executor) SetLoggerForTest(logger *slog.Logger) { e.logger = logger }
 
 // HealthStatsForTest is the health lookup the dispatch path makes for a job.
 func (e *Executor) HealthStatsForTest(ctx context.Context, jobID string) (*store.JobHealthStats, error) {
-	return e.getJobHealthStats(ctx, jobID, time.Now())
+	return e.getJobHealthStats(ctx, testProjectID, jobID, time.Now())
 }
 
 // CompleteForTest finishes a claimed run the way a successful dispatch does,

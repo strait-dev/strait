@@ -485,7 +485,7 @@ func TestJobCache_NilCacheDisablesLookup(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	job, err := e.resolveJobForRun(ctx, run)
 	require.NoError(
@@ -603,7 +603,7 @@ func TestResolveJobForRun_CachesPinnedVersion(t *testing.T) {
 		JobCacheTTL:     5 * time.Minute,
 		VersionCacheTTL: 30 * time.Minute,
 	})
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	for range 2 {
 		job, err := exec.resolveJobForRun(t.Context(), run)
@@ -650,7 +650,7 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 		VersionCacheTTL:    30 * time.Minute,
 		RunVersionCacheTTL: 10 * time.Minute,
 	})
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	for range 2 {
@@ -695,7 +695,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 		VersionCacheTTL: 30 * time.Minute,
 	})
 
-	first, err := exec.getWorkflowStepsForVersion(t.Context(), "wf-1", 3)
+	first, err := exec.getWorkflowStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 
@@ -705,7 +705,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 	first[0].ApprovalApprovers[0] = "mutated"
 	first[0].StageNotifications[0] = '{'
 
-	second, err := exec.getWorkflowStepsForVersion(t.Context(), "wf-1", 3)
+	second, err := exec.getWorkflowStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, listStepsCalls.
@@ -744,12 +744,12 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 	})
 	now := time.Unix(1_700_000_000, 0)
 
-	first, err := exec.getJobHealthStats(t.Context(), "job-1", now)
+	first, err := exec.getJobHealthStats(t.Context(), testProjectID, "job-1", now)
 	require.NoError(
 		t, err)
 
 	first.TotalRuns = 999
-	second, err := exec.getJobHealthStats(t.Context(), "job-1", now.Add(10*time.Second))
+	second, err := exec.getJobHealthStats(t.Context(), testProjectID, "job-1", now.Add(10*time.Second))
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, healthCalls.Load())
@@ -773,7 +773,7 @@ func TestJobCache_ResolveJobForRun_CacheHit(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	// First call: cache miss, hits DB.
 	job, err := e.resolveJobForRun(ctx, run)
@@ -808,7 +808,7 @@ func TestJobCache_ResolveJobForRun_CacheExpiry(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	// First call: populates cache.
 	_, _ = e.resolveJobForRun(ctx, run)
@@ -842,7 +842,7 @@ func TestResolveJob_CacheHit(t *testing.T) {
 	})
 	t.Cleanup(exec.CloseCache)
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	job1, err := exec.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -879,7 +879,7 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 
 				cached))
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	resolved, err := exec.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -918,7 +918,7 @@ func TestResolveJob_CacheExpiry(t *testing.T) {
 	})
 	t.Cleanup(exec.CloseCache)
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
 	time.Sleep(3 * time.Second)
@@ -946,7 +946,7 @@ func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
 		JobCacheTTL:   0,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
 	_, _ = exec.resolveJobForRun(context.Background(), run)

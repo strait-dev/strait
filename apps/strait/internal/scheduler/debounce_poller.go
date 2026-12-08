@@ -112,7 +112,7 @@ func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.Debounce
 		// The pending fire is dropped so it does not retry into the next period.
 		slog.Warn("debounce poller: dropping fire, project limit reached", "id", d.ID, "job_id", d.JobID, "error", fireErr)
 	} else {
-		existing, getErr := p.store.GetRun(ctx, d.ID)
+		existing, getErr := p.getPendingRun(ctx, d)
 		if getErr != nil && !errors.Is(getErr, store.ErrRunNotFound) {
 			slog.Warn("debounce poller: failed to verify existing debounce run", "id", d.ID, "job_id", d.JobID, "error", getErr)
 		}
@@ -168,8 +168,22 @@ func (p *DebouncePoller) rescheduleThrottledPending(ctx context.Context, d domai
 	}
 }
 
+// getPendingRun reads the run a pending trigger would have created, through the
+// project the trigger belongs to.
+func (p *DebouncePoller) getPendingRun(ctx context.Context, d domain.DebouncePending) (*domain.JobRun, error) {
+	scope, err := store.NewProjectScope(d.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("debounce poller: read run %s: %w", d.ID, err)
+	}
+	return p.store.GetRunScoped(ctx, scope, d.ID)
+}
+
 func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d domain.DebouncePending) error {
-	job, err := p.store.GetJob(ctx, d.JobID)
+	scope, err := store.NewProjectScope(d.ProjectID)
+	if err != nil {
+		return fmt.Errorf("debounce poller: read job %s: %w", d.JobID, err)
+	}
+	job, err := p.store.GetJobScoped(ctx, scope, d.JobID)
 	if err != nil {
 		return err
 	}

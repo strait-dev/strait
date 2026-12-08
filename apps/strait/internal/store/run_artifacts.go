@@ -154,14 +154,38 @@ func (q *Queries) GetLatestCheckpoint(ctx context.Context, runID string) (*domai
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestCheckpoint")
 	defer span.End()
 
+	return q.getLatestCheckpoint(ctx, runID, "")
+}
+
+// GetLatestCheckpointScoped is GetLatestCheckpoint for a run of the project.
+func (q *Queries) GetLatestCheckpointScoped(ctx context.Context, scope ProjectScope, runID string) (*domain.RunCheckpoint, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestCheckpointScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("get latest checkpoint: %w", err)
+	}
+	return q.getLatestCheckpoint(ctx, runID, projectID)
+}
+
+// getLatestCheckpoint reads the newest checkpoint of a run. A projectID holds the run to that project.
+func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID string) (*domain.RunCheckpoint, error) {
+	args := sqlArgs{runID}
 	query := `
 		SELECT id, run_id, sequence, source, state, created_at
 		FROM run_checkpoints
-		WHERE run_id = $1
+		WHERE run_id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += ` AND EXISTS (SELECT 1 FROM runs r WHERE r.id = run_checkpoints.run_id AND r.project_id = ` +
+			project + ` AND ` + liveProject(project) + `)`
+	}
+	query += `
 		ORDER BY sequence DESC
 		LIMIT 1`
 
-	row := q.db.QueryRow(ctx, query, runID)
+	row := q.db.QueryRow(ctx, query, args...)
 	cp, err := scanRunCheckpoint(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

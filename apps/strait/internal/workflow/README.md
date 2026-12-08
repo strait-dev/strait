@@ -100,6 +100,11 @@ and snapshot id (`definition.go`).
   runs through the `Scoped` store methods, with the project of the run. A run without a project
   fails the write, and a row of another project is never reached, whichever scope the loop that
   called them runs under (`scoped_writes.go`).
+- The reads follow the same rule. A read by an id that arrives before the project is known (a run
+  or step run id from a callback, a timer, or a dependency NOTIFY) stays unscoped, and it names
+  the project; every read after it goes through the `Scoped` method with that project, so a row of
+  another project is "not found". `store/engine_read_scope_test.go` lists each unscoped read the
+  engine, worker, scheduler and gRPC server still call, with a reason, and fails on a new one.
 - A step is started only from `pending` or `waiting` with no `started_at`. A start that finds the
   step started fails the whole transaction.
 - A statement that fails inside a transaction aborts it. Anything that may fail without failing the

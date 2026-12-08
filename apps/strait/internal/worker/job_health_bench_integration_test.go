@@ -26,11 +26,11 @@ type healthQueryCounter struct {
 	running sync.WaitGroup
 }
 
-func (c *healthQueryCounter) GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error) {
+func (c *healthQueryCounter) GetJobHealthStatsScoped(ctx context.Context, scope store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error) {
 	c.reads.Add(1)
 	c.running.Add(1)
 	defer c.running.Done()
-	return c.Queries.GetJobHealthStats(ctx, jobID, since)
+	return c.Queries.GetJobHealthStatsScoped(ctx, scope, jobID, since)
 }
 
 // BenchmarkJobHealthAtCacheBoundary dispatches 2000 jobs continuously and times

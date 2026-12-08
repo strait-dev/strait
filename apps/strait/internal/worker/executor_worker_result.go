@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func (e *Executor) handleWorkerDispatchResult(
@@ -44,7 +45,11 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 	if err != nil {
 		return "", fmt.Errorf("load run for worker finalization: %w", err)
 	}
-	job, err := e.store.GetJob(ctx, run.JobID)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("load job for worker finalization: %w", err)
+	}
+	job, err := e.store.GetJobScoped(ctx, scope, run.JobID)
 	if err != nil {
 		return "", fmt.Errorf("load job for worker finalization: %w", err)
 	}

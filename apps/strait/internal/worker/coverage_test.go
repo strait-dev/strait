@@ -43,7 +43,7 @@ func (m *mockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain
 func TestNotifyWorkflowCallback_NilCallback(t *testing.T) {
 	t.Parallel()
 	e := &Executor{workflowCallback: nil}
-	run := &domain.JobRun{ID: "run-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}
 	// Should not panic.
 	e.notifyWorkflowCallback(context.Background(), run)
 }
@@ -58,7 +58,7 @@ func TestNotifyWorkflowCallback_Success(t *testing.T) {
 		},
 	}
 	e := &Executor{workflowCallback: cb, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-99", JobID: "job-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-99", JobID: "job-1"}
 
 	e.notifyWorkflowCallback(context.Background(), run)
 	e.callbackWG.Wait()
@@ -76,7 +76,7 @@ func TestNotifyWorkflowCallback_Error(t *testing.T) {
 		},
 	}
 	e := &Executor{workflowCallback: cb, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1"}
 
 	// Should not panic, should log error.
 	e.notifyWorkflowCallback(context.Background(), run)
@@ -91,7 +91,7 @@ func TestResolveExecutionPolicy_NoWorkflowStep(t *testing.T) {
 	ms := &mockExecutorStore{}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: ""}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: ""}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -114,7 +114,7 @@ func TestResolveExecutionPolicy_StepRunNotFound(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-missing"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-missing"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -132,7 +132,7 @@ func TestResolveExecutionPolicy_StepRunError(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -152,7 +152,7 @@ func TestResolveExecutionPolicy_WorkflowRunNotFound(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -173,7 +173,7 @@ func TestResolveExecutionPolicy_WorkflowRunError(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -213,7 +213,7 @@ func TestResolveExecutionPolicy_OverridesFromStep(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{
 		maxAttempts:      3,
 		timeoutSecs:      30,
@@ -253,7 +253,7 @@ func TestResolveExecutionPolicy_StepNotFoundInList(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -279,7 +279,7 @@ func TestResolveExecutionPolicy_ListStepsError(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -308,7 +308,7 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{
 		maxAttempts:      3,
 		timeoutSecs:      60,
@@ -345,7 +345,7 @@ func TestDispatchToEndpoint_Success(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1, Payload: json.RawMessage(`{"input":"data"}`)}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1, Payload: json.RawMessage(`{"input":"data"}`)}
 
 	result, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 	require.NoError(t, err)
@@ -365,7 +365,7 @@ func TestDispatchToEndpoint_SuccessWithTextBodyReturnsJSONString(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 
 	result, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 	require.NoError(
@@ -388,7 +388,7 @@ func TestDispatchToEndpoint_WithExtraHeaders(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 	headers := map[string]string{"X-Secret-MY_KEY": "secret-value"}
 
 	_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, headers)
@@ -405,7 +405,7 @@ func TestDispatchToEndpoint_NonOKStatus(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 
 	_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 	require.Error(t,
@@ -430,7 +430,7 @@ func TestDispatchToEndpoint_EmptyBody(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 
 	result, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 	require.NoError(
@@ -441,7 +441,7 @@ func TestDispatchToEndpoint_EmptyBody(t *testing.T) {
 func TestDispatchToEndpoint_InvalidURL(t *testing.T) {
 	t.Parallel()
 	e := &Executor{httpClient: http.DefaultClient, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 
 	_, err := e.dispatchToEndpoint(context.Background(), "://invalid", run, nil)
 	require.Error(t,

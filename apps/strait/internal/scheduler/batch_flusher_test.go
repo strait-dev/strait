@@ -40,7 +40,7 @@ func (m *mockBatchStore) DeleteBatchBufferItems(_ context.Context, ids []string)
 	return nil
 }
 
-func (m *mockBatchStore) GetJob(_ context.Context, id string) (*domain.Job, error) {
+func (m *mockBatchStore) GetJobScoped(_ context.Context, _ store.TenantScope, id string) (*domain.Job, error) {
 	m.getJobCalls.Add(1)
 	if m.jobs != nil {
 		if job, ok := m.jobs[id]; ok {

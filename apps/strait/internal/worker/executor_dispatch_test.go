@@ -87,7 +87,7 @@ func TestDispatchHeaderInputsFirstAttemptSkipsCheckpoint(t *testing.T) {
 	}
 	exec := &Executor{store: store}
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
-	run := &domain.JobRun{ID: "run-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Attempt: 1}
 
 	inputs, err := exec.dispatchHeaderInputs(context.Background(), job, run)
 	require.NoError(
@@ -118,7 +118,7 @@ func TestDispatchHeaderInputsRetryUsesCache(t *testing.T) {
 	}
 	exec := &Executor{store: store}
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
-	run := &domain.JobRun{ID: "run-1", Attempt: 2}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Attempt: 2}
 	ctx := withDispatchCache(context.Background())
 
 	first, err := exec.dispatchHeaderInputs(ctx, job, run)
@@ -402,7 +402,7 @@ func TestReadDispatchResponse(t *testing.T) {
 					Body:       io.NopCloser(strings.NewReader(tt.body)),
 				}, nil
 			})}}
-			got, err := exec.dispatchToEndpoint(context.Background(), "http://endpoint.example/hook", &domain.JobRun{ID: "run-1"}, nil)
+			got, err := exec.dispatchToEndpoint(context.Background(), "http://endpoint.example/hook", &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}, nil)
 			if tt.wantErr {
 				var endpointErr *domain.EndpointError
 				require.ErrorAs(t,
@@ -502,7 +502,7 @@ func TestHTTPDispatch_InjectsTraceparentHeader(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -543,7 +543,7 @@ func TestHTTPDispatch_InjectsTracestateHeader(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -588,7 +588,7 @@ func TestHTTPDispatch_InjectsSentryTraceHeaders(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -634,7 +634,7 @@ func TestHTTPDispatch_NoTraceMetadata(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:       "run-1",
 		JobID:    "job-1",
 		Attempt:  1,
@@ -679,7 +679,7 @@ func TestHTTPDispatch_EmptyTraceParent(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -717,7 +717,7 @@ func TestHTTPDispatch_NilMetadata(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:       "run-1",
 		JobID:    "job-1",
 		Attempt:  1,
@@ -756,7 +756,7 @@ func TestHTTPDispatch_TraceHeadersCoexistWithExtraHeaders(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -805,7 +805,7 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,
@@ -849,7 +849,7 @@ func TestHTTPDispatch_RedactsEndpointURLFromClientErrors(t *testing.T) {
 	}
 	e := &Executor{httpClient: client}
 
-	_, err := e.dispatchToEndpoint(t.Context(), rawURL, &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}, nil)
+	_, err := e.dispatchToEndpoint(t.Context(), rawURL, &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}, nil)
 	require.Error(t,
 		err)
 	require.ErrorIs(t,

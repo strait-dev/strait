@@ -160,7 +160,7 @@ func TestChain_ExecutionContextModification(t *testing.T) {
 	}
 
 	Chain(mw)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 	require.Equal(t,
 		injectedJob,

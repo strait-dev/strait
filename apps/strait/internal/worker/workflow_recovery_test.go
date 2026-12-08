@@ -45,7 +45,7 @@ func TestResolveExecutionPolicy_WrapsMissingStepRunAsTransient(t *testing.T) {
 		},
 	}
 	exec := &Executor{store: store, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-missing"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-missing"}
 
 	_, err := exec.resolveExecutionPolicy(context.Background(), run, executionPolicy{maxAttempts: 3})
 	require.ErrorIs(t,

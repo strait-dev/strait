@@ -287,7 +287,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 			enqueuer := &mockJobEnqueuer{}
 			lookup := &mockJobLookup{jobs: map[string]*domain.Job{"p/handler": {ID: "job-handler"}}}
 			oct := NewOnCompleteTrigger(nil, nil, lookup, enqueuer, nil)
-			oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{ID: "r", Status: status}, chainedJob(), "err")
+			oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}, chainedJob(), "err")
 			assert.Len(t, enqueuer.calls, 1, "status %s", status)
 		}
 	})

@@ -50,7 +50,7 @@ func BenchmarkEndpointStateKey(b *testing.B) {
 }
 
 func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		ID:      "run-1",
 		JobID:   "job-1",
 		Attempt: 1,

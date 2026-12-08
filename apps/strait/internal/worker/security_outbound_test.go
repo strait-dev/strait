@@ -49,7 +49,7 @@ func TestSecurityOutboundWorker(t *testing.T) {
 // TestSecurityOutboundDispatchLimits pins the size and time limits on a
 // customer endpoint's response during dispatch.
 func TestSecurityOutboundDispatchLimits(t *testing.T) {
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 
 	t.Run("SEC-030 a huge success body is read only up to the cap", func(t *testing.T) {
 		var written atomic.Int64

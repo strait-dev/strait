@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
 )
@@ -106,9 +107,11 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
 			inputs.checkpoint = cached
 		} else {
-			dispatchWG.Go(func() {
-				inputs.checkpoint, _ = e.store.GetLatestCheckpoint(tracedCtx, run.ID)
-			})
+			if scope, scopeErr := store.NewProjectScope(run.ProjectID); scopeErr == nil {
+				dispatchWG.Go(func() {
+					inputs.checkpoint, _ = e.store.GetLatestCheckpointScoped(tracedCtx, scope, run.ID)
+				})
+			}
 		}
 	}
 	dispatchWG.Wait()

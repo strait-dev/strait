@@ -6,13 +6,15 @@ import (
 	"fmt"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // ChainRunStore reads a finished run and the job it ran.
 type ChainRunStore interface {
+	// GetRun reads the run a relay claim names, before its project is known.
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
-	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobAtVersion(ctx context.Context, jobID string, version int) (*domain.Job, error)
+	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
+	GetJobAtVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string, version int) (*domain.Job, error)
 }
 
 // ChainingCallback starts what a run chains to when it ends outside an
@@ -70,12 +72,16 @@ func (c *ChainingCallback) ChainRun(ctx context.Context, runID string) error {
 		c.trigger.finish(ctx, run)
 		return nil
 	}
-	job, err := c.runs.GetJob(ctx, run.JobID)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return fmt.Errorf("chain finished run: %w", err)
+	}
+	job, err := c.runs.GetJobScoped(ctx, scope, run.JobID)
 	if err != nil {
 		return fmt.Errorf("chain finished run: %w", err)
 	}
 	if job != nil && job.Version != run.JobVersion {
-		job, err = c.runs.GetJobAtVersion(ctx, run.JobID, run.JobVersion)
+		job, err = c.runs.GetJobAtVersionScoped(ctx, scope, run.JobID, run.JobVersion)
 		if err != nil {
 			return fmt.Errorf("chain finished run: %w", err)
 		}

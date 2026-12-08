@@ -128,7 +128,11 @@ func (e *Executor) dispatchCheckpoint(ctx context.Context, run *domain.JobRun) *
 	if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
 		return cached
 	}
-	cp, _ := e.store.GetLatestCheckpoint(ctx, run.ID)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return nil
+	}
+	cp, _ := e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
 	if cp != nil {
 		dispatchCacheSet(ctx, checkpointCacheKey, cp)
 	}

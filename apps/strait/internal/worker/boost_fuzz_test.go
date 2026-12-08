@@ -202,7 +202,7 @@ func FuzzHandleFailureRetryPriority(f *testing.F) {
 		})
 
 		maxAttempts := attempt + 1 // ensure at least one retry is possible
-		run := &domain.JobRun{ID: "run-fuzz", JobID: "job-fuzz", Attempt: attempt, Priority: priority}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-fuzz", JobID: "job-fuzz", Attempt: attempt, Priority: priority}
 		job := &domain.Job{ID: "job-fuzz", EndpointURL: "http://example.com", RetryPriorityBoost: boost, MaxAttempts: maxAttempts}
 		policy := executionPolicy{maxAttempts: maxAttempts, timeoutSecs: 30}
 

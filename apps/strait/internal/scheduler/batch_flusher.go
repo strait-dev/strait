@@ -85,8 +85,11 @@ func (f *BatchFlusher) pollLocked(ctx context.Context) error {
 func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) error {
 	job, ok := jobCache[batch.JobID]
 	if !ok {
-		var err error
-		job, err = f.store.GetJob(ctx, batch.JobID)
+		scope, err := store.NewProjectScope(batch.ProjectID)
+		if err != nil {
+			return fmt.Errorf("batch flusher: read job %s: %w", batch.JobID, err)
+		}
+		job, err = f.store.GetJobScoped(ctx, scope, batch.JobID)
 		if err != nil {
 			return err
 		}

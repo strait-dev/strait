@@ -159,7 +159,7 @@ func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
 	attempts := 0
 	err := exec.retryTerminalCompletion(
 		context.Background(),
-		&domain.JobRun{ID: "run-1"},
+		&domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 		&domain.Job{ID: "job-1"},
 		func(context.Context) error {
 			attempts++
@@ -185,11 +185,11 @@ func TestMutationCoverage_ExecutionModeAndActorLabels(t *testing.T) {
 		want string
 	}{
 		{name: "nil", run: nil, want: ""},
-		{name: "metadata override", run: &domain.JobRun{Metadata: map[string]string{domain.RunMetadataSentryActorType: "system"}}, want: "system"},
-		{name: "api key", run: &domain.JobRun{CreatedBy: "apikey:abc"}, want: "api_key"},
-		{name: "run token", run: &domain.JobRun{CreatedBy: "run:abc"}, want: "run_token"},
-		{name: "sse token", run: &domain.JobRun{CreatedBy: "sse:abc"}, want: "sse_token"},
-		{name: "user", run: &domain.JobRun{CreatedBy: "user-1"}, want: "user"},
+		{name: "metadata override", run: &domain.JobRun{ProjectID: testProjectID, Metadata: map[string]string{domain.RunMetadataSentryActorType: "system"}}, want: "system"},
+		{name: "api key", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "apikey:abc"}, want: "api_key"},
+		{name: "run token", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "run:abc"}, want: "run_token"},
+		{name: "sse token", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "sse:abc"}, want: "sse_token"},
+		{name: "user", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "user-1"}, want: "user"},
 		{name: "empty", run: &domain.JobRun{}, want: ""},
 	}
 	for _, tt := range tests {

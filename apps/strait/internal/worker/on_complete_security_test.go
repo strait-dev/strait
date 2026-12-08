@@ -256,7 +256,7 @@ func TestOnComplete_TriggerDisabledJob(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-disabled",
 		ProjectID:                 "proj-1",
@@ -289,7 +289,7 @@ func TestOnComplete_TriggerDeletedJob(t *testing.T) {
 	}, json.RawMessage(`{}`))
 
 	// Nil job.
-	oct.MaybeTrigger(context.Background(), &domain.JobRun{
+	oct.MaybeTrigger(context.Background(), &domain.JobRun{ProjectID: testProjectID,
 		ID:     "run-1",
 		Status: domain.RunStateCompleted,
 	}, nil, json.RawMessage(`{}`))
@@ -322,7 +322,7 @@ func TestOnComplete_ConcurrentCompletionTrigger(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 10 {
 		wg.Go(func() {
-			run := &domain.JobRun{
+			run := &domain.JobRun{ProjectID: testProjectID,
 				ID:     fmt.Sprintf("run-%d", i),
 				Status: domain.RunStateCompleted,
 			}

@@ -36,7 +36,7 @@ func TestGetJobHealthStats_DisabledPassesThrough(t *testing.T) {
 	e := newExecutorWithHealthStatsCache(t, 0, store)
 
 	for range 5 {
-		got, err := e.getJobHealthStats(t.Context(), "job-1", time.Now())
+		got, err := e.getJobHealthStats(t.Context(), testProjectID, "job-1", time.Now())
 		require.NoError(
 			t, err)
 		require.True(t,
@@ -59,7 +59,7 @@ func TestGetJobHealthStats_TTLServesFromCache(t *testing.T) {
 	e := newExecutorWithHealthStatsCache(t, 5*time.Second, store)
 
 	for range 20 {
-		got, err := e.getJobHealthStats(t.Context(), "job-7", time.Now())
+		got, err := e.getJobHealthStats(t.Context(), testProjectID, "job-7", time.Now())
 		require.NoError(
 			t, err)
 		require.True(t,
@@ -91,7 +91,7 @@ func TestGetJobHealthStats_SingleflightCoalescesMisses(t *testing.T) {
 	for range fanout {
 		go func() {
 			defer wg.Done()
-			if _, err := e.getJobHealthStats(t.Context(), "job-x", time.Now()); err != nil {
+			if _, err := e.getJobHealthStats(t.Context(), testProjectID, "job-x", time.Now()); err != nil {
 				assert.Failf(t, "test failure",
 
 					"unexpected error: %v", err)
@@ -122,12 +122,12 @@ func TestGetJobHealthStats_ErrorIsNotCached(t *testing.T) {
 	}
 	e := newExecutorWithHealthStatsCache(t, time.Minute, store)
 
-	if _, err := e.getJobHealthStats(t.Context(), "job-err", time.Now()); !errors.Is(err, storeErr) {
+	if _, err := e.getJobHealthStats(t.Context(), testProjectID, "job-err", time.Now()); !errors.Is(err, storeErr) {
 		require.Failf(t, "test failure",
 
 			"first call: err = %v, want %v", err, storeErr)
 	}
-	got, err := e.getJobHealthStats(t.Context(), "job-err", time.Now())
+	got, err := e.getJobHealthStats(t.Context(), testProjectID, "job-err", time.Now())
 	require.NoError(
 		t, err)
 	require.True(t,
@@ -171,7 +171,7 @@ func TestGetJobHealthStats_LoadOutlivesItsFirstCaller(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() {
-			_, err := e.getJobHealthStats(ctx, "job-detached", time.Now())
+			_, err := e.getJobHealthStats(ctx, testProjectID, "job-detached", time.Now())
 			done <- err
 		}()
 
@@ -181,7 +181,7 @@ func TestGetJobHealthStats_LoadOutlivesItsFirstCaller(t *testing.T) {
 
 		require.NoError(t, <-done)
 		require.Nil(t, loadErr.Load())
-		got, err := e.getJobHealthStats(t.Context(), "job-detached", time.Now())
+		got, err := e.getJobHealthStats(t.Context(), testProjectID, "job-detached", time.Now())
 		require.NoError(t, err)
 		require.Equal(t, 5, got.TotalRuns)
 	})
@@ -206,7 +206,7 @@ func TestGetJobHealthStats_RefreshesAhead(t *testing.T) {
 		e := newExecutorWithHealthStatsCache(t, 2*time.Second, store)
 		t.Cleanup(e.jobHealthCache.tier.Close)
 		read := func() int {
-			got, err := e.getJobHealthStats(t.Context(), "job-refresh", time.Now())
+			got, err := e.getJobHealthStats(t.Context(), testProjectID, "job-refresh", time.Now())
 			require.NoError(t, err)
 			return got.TotalRuns
 		}

@@ -91,7 +91,7 @@ func TestPopulateExecutionTraceRunTimings(t *testing.T) {
 	executeStart := createdAt.Add(425 * time.Millisecond)
 	traceEnd := executeStart.Add(1250 * time.Microsecond)
 	trace := &domain.ExecutionTrace{DispatchMs: 12}
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
@@ -116,7 +116,7 @@ func TestPopulateExecutionTraceRunTimingsClampsNegativeDurations(t *testing.T) {
 	startedAt := createdAt.Add(2 * time.Second)
 	executeStart := createdAt.Add(time.Second)
 	trace := &domain.ExecutionTrace{}
-	run := &domain.JobRun{
+	run := &domain.JobRun{ProjectID: testProjectID,
 		CreatedAt: createdAt.Add(3 * time.Second),
 		StartedAt: &startedAt,
 	}

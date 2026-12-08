@@ -153,7 +153,7 @@ func TestCompletion_WebhookCallbackFailure(t *testing.T) {
 	completions := &fakeCompletionStore{batchErr: context.DeadlineExceeded}
 	exec := newCompletionTestExecutor(t, store, completions)
 
-	run := &domain.JobRun{ID: "run-wh-fail", JobID: "job-1", Status: domain.RunStateRunning}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-wh-fail", JobID: "job-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
 	// The completion write is retried until its context ends.
@@ -333,7 +333,7 @@ func TestMiddleware_PanicInHandler(t *testing.T) {
 	}()
 
 	Chain(panicMW)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -352,7 +352,7 @@ func TestMiddleware_NilMiddleware(t *testing.T) {
 
 	// A nil ExecutionMiddleware will panic when called.
 	Chain(nil)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -376,7 +376,7 @@ func TestMiddleware_ConcurrentExecution(t *testing.T) {
 	for i := range goroutines {
 		wg.Go(func() {
 			ec := &ExecutionContext{
-				Run:   &domain.JobRun{ID: "run-" + string(rune('0'+i%10))},
+				Run:   &domain.JobRun{ProjectID: testProjectID, ID: "run-" + string(rune('0'+i%10))},
 				Start: time.Now(),
 			}
 			handler(context.Background(), ec)
@@ -430,7 +430,7 @@ func FuzzMiddlewareChain(f *testing.F) {
 		}
 
 		Chain(middlewares...)(handler)(context.Background(), &ExecutionContext{
-			Run:   &domain.JobRun{ID: "fuzz-run"},
+			Run:   &domain.JobRun{ProjectID: testProjectID, ID: "fuzz-run"},
 			Start: time.Now(),
 		})
 		require.False(t,

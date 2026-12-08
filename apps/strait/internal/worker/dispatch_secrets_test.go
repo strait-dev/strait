@@ -323,7 +323,7 @@ func TestDISP158_DispatchMetricsAndBoundedLabels(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	e := &Executor{httpClient: srv.Client(), logger: noopLogger()}
-	run := &domain.JobRun{ID: "r", JobID: "j", Attempt: 1, Payload: []byte(`{"a":1}`)}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1, Payload: []byte(`{"a":1}`)}
 	_, err := e.dispatchToEndpoint(context.Background(), srv.URL+"/ok?token=zzz", run, nil)
 	require.NoError(t, err)
 	_, err = e.dispatchToEndpoint(context.Background(), srv.URL+"/boom?token=zzz", run, nil)
