@@ -140,10 +140,6 @@ func TestUsageLeaseKilledBetweenCountAndFlush(t *testing.T) {
 	api := s.Process("api")
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "metered"})
 	require.NoError(t, err)
-	// The first trigger of a new queue can lose a queue setup race with a worker and
-	// answer 500, so it goes through the trigger that retries.
-	_, err = s.TriggerRun(ctx, jobID, "metered-first")
-	require.NoError(t, err)
 
 	scalar := func(t require.TestingT, sql string) (n int64) {
 		require.NoError(t, s.DB.QueryRow(ctx, sql, s.ProjectID()).Scan(&n))
