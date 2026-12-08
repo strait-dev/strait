@@ -14,6 +14,8 @@ test.describe("Runs List", () => {
   let failedRunId: string;
 
   test.beforeAll(async () => {
+    // Waiting for the failing run to end can take up to a minute.
+    test.setTimeout(120_000);
     const completed = await data.successfulJobRun("runs-list-ok");
     const failed = await data.failedJobRun("runs-list-bad");
     completedRunId = completed.run.id;
