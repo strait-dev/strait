@@ -16,7 +16,7 @@ func TestGetEventTriggerStats_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	stats, err := q.GetEventTriggerStats(ctx, testutil.ID("project-event-trigger-stats-empty"), "")
+	stats, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(testutil.ID("project-event-trigger-stats-empty")))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, stats.
 		TotalCount,

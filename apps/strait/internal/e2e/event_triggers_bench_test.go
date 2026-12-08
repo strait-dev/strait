@@ -73,7 +73,7 @@ func BenchmarkListByKeyPrefix(b *testing.B) {
 
 	b.ResetTimer()
 	for range b.N {
-		triggers, err := testStore.ListEventTriggersByKeyPrefix(ctx, "bench:prefix:", testutil.ID("bench-proj"))
+		triggers, err := testStore.ListEventTriggersByKeyPrefixScoped(ctx, testutil.AccessProjectScope(testutil.ID("bench-proj")), "bench:prefix:")
 		if err != nil {
 			b.Fatalf("ListEventTriggersByKeyPrefix: %v", err)
 		}

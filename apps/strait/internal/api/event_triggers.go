@@ -467,7 +467,11 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	triggers, err := s.store.ListEventTriggersByProject(ctx, projectID, environmentIDFromContext(ctx), input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	triggers, err := s.store.ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list event triggers")
 	}
@@ -610,7 +614,11 @@ func (s *Server) handleGetEventTriggerStats(ctx context.Context, _ *GetEventTrig
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	stats, err := s.store.GetEventTriggerStats(ctx, projectID, environmentIDFromContext(ctx))
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	stats, err := s.store.GetEventTriggerStatsScoped(ctx, scope)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to get event trigger stats")
 	}
@@ -645,7 +653,11 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	triggers, err := s.store.ListEventTriggersByKeyPrefix(ctx, prefix, projectID)
+	listScope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	triggers, err := s.store.ListEventTriggersByKeyPrefixScoped(ctx, listScope, prefix)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to list triggers by prefix")
 	}

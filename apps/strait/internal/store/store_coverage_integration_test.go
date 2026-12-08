@@ -502,7 +502,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 	projectID := testutil.ID("proj-trigger-stats-" + covID())
 
 	// Empty stats should return zero counts.
-	stats, err := q.GetEventTriggerStats(ctx, projectID, "")
+	stats, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, stats.
 		TotalCount,
@@ -545,7 +545,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 	require.NoError(t, q.CreateEventTrigger(ctx,
 		recvTrigger))
 
-	stats, err = q.GetEventTriggerStats(ctx, projectID, "")
+	stats, err = q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.EqualValues(t, 2, stats.
 		TotalCount,

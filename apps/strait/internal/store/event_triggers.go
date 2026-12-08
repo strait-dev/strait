@@ -370,11 +370,17 @@ func (q *Queries) ListExpiredEventTriggers(ctx context.Context) ([]domain.EventT
 	return triggers, nil
 }
 
-// ListEventTriggersByProject returns event triggers for a project, optionally filtered by status,
-// workflow run ID, and/or source type.
-func (q *Queries) ListEventTriggersByProject(ctx context.Context, projectID, environmentID, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProject")
+// ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
+// status, workflow run ID, and/or source type. A scope of one environment lists the triggers of that
+// environment only, and a soft-deleted project lists none.
+func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProjectScoped")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list event triggers by project: %w", err)
+	}
 
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
@@ -383,7 +389,7 @@ func (q *Queries) ListEventTriggersByProject(ctx context.Context, projectID, env
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by
 		FROM event_triggers
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
@@ -437,46 +443,31 @@ func escapeLikePattern(s string) string {
 	return s
 }
 
-// ListEventTriggersByKeyPrefix returns all waiting triggers whose event_key starts with the given prefix.
-// Uses the text_pattern_ops index for efficient prefix matching.
-// When projectID is non-empty, results are scoped to that project.
-func (q *Queries) ListEventTriggersByKeyPrefix(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByKeyPrefix")
+// ListEventTriggersByKeyPrefixScoped returns the waiting triggers of the project whose event_key
+// starts with the given prefix. Uses the text_pattern_ops index for efficient prefix matching.
+func (q *Queries) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope ProjectScope, prefix string) ([]domain.EventTrigger, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByKeyPrefixScoped")
 	defer span.End()
 
+	projectID, _, err := bindScope(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("list event triggers by key prefix: %w", err)
+	}
 	escapedPrefix := escapeLikePattern(prefix) + "%"
 
-	var query string
-	var args []any
-
-	if projectID != "" {
-		query = `
-			SELECT id, event_key, project_id, environment_id, source_type,
-			       workflow_run_id, workflow_step_run_id, job_run_id,
-			       status, request_payload, response_payload,
-			       timeout_secs, requested_at, received_at, expires_at, error,
-			       notify_url, notify_status, trigger_type, sent_by
-			FROM event_triggers
-			WHERE event_key LIKE $1 ESCAPE '\'
-			  AND status = 'waiting'
-			  AND project_id = $2
-			ORDER BY requested_at ASC
-			LIMIT 1000`
-		args = []any{escapedPrefix, projectID}
-	} else {
-		query = `
-			SELECT id, event_key, project_id, environment_id, source_type,
-			       workflow_run_id, workflow_step_run_id, job_run_id,
-			       status, request_payload, response_payload,
-			       timeout_secs, requested_at, received_at, expires_at, error,
-			       notify_url, notify_status, trigger_type, sent_by
-			FROM event_triggers
-			WHERE event_key LIKE $1 ESCAPE '\'
-			  AND status = 'waiting'
-			ORDER BY requested_at ASC
-			LIMIT 1000`
-		args = []any{escapedPrefix}
-	}
+	query := `
+		SELECT id, event_key, project_id, environment_id, source_type,
+		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       status, request_payload, response_payload,
+		       timeout_secs, requested_at, received_at, expires_at, error,
+		       notify_url, notify_status, trigger_type, sent_by
+		FROM event_triggers
+		WHERE event_key LIKE $1 ESCAPE '\'
+		  AND status = 'waiting'
+		  AND project_id = $2 AND ` + liveProject("$2") + `
+		ORDER BY requested_at ASC
+		LIMIT 1000`
+	args := []any{escapedPrefix, projectID}
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
