@@ -1,44 +1,49 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
 
 test.describe("Command palette", () => {
-  test("opens with keyboard shortcut", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    await page.keyboard.press("Meta+k");
-    await page.waitForTimeout(500);
-    const dialog = page.locator("[role='dialog'], [cmdk-dialog], [data-cmdk]");
-    if (
-      await dialog
-        .first()
-        .isVisible({ timeout: 3000 })
-        .catch(() => false)
-    ) {
-      await expect(dialog.first()).toBeVisible();
-    }
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
+  });
+
+  const palette = (page: Page) =>
+    page.getByRole("dialog", { name: "Command palette" });
+
+  /** The shortcut listener attaches after hydration, so press it until the palette opens. */
+  async function openWithShortcut(page: Page) {
+    await expect(async () => {
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(palette(page)).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
+  }
+
+  test("opens with the keyboard shortcut and focuses the search input", async ({
+    page,
+  }) => {
+    await openWithShortcut(page);
+
+    await expect(
+      page.getByRole("combobox", { name: "Command search" })
+    ).toBeFocused();
   });
 
   test("escape closes the palette", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    await page.keyboard.press("Meta+k");
-    await page.waitForTimeout(500);
-    const dialog = page.locator("[role='dialog'], [cmdk-dialog], [data-cmdk]");
-    if (
-      await dialog
-        .first()
-        .isVisible({ timeout: 3000 })
-        .catch(() => false)
-    ) {
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(500);
-    }
+    await openWithShortcut(page);
+
+    await page.keyboard.press("Escape");
+
+    await expect(palette(page)).toBeHidden();
   });
 
-  test("search input is focused when opened", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    await page.keyboard.press("Meta+k");
-    await page.waitForTimeout(500);
-    const input = page.locator("[cmdk-input], [role='dialog'] input").first();
-    if (await input.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await expect(input).toBeFocused();
-    }
+  test("choosing a command navigates to its page", async ({ page }) => {
+    await openWithShortcut(page);
+
+    await page.keyboard.type("webhooks");
+    await page
+      .getByRole("option", { name: /webhooks/i })
+      .first()
+      .click();
+
+    await expect(page).toHaveURL(/\/app\/webhooks/);
   });
 });

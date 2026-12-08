@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fillUntil } from "../../support/navigation";
 
 test.describe("Signup", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -52,23 +53,14 @@ test.describe("Signup", () => {
   });
 
   test("short password shows validation error", async ({ page }) => {
-    await page.goto("/signup");
+    await page.goto("/signup", { waitUntil: "domcontentloaded" });
     const passInput = page.getByPlaceholder("At least 8 characters");
-    await passInput.click();
-    await passInput.fill("123");
-    await passInput.blur();
-    // Validation error text should appear (separate from the placeholder)
-    const errorText = page.locator(
-      "[data-slot='field-error'], .text-destructive"
-    );
-    if (
-      await errorText
-        .first()
-        .isVisible({ timeout: 5000 })
-        .catch(() => false)
-    ) {
-      await expect(errorText.first()).toBeVisible();
-    }
+    const error = page.locator("[data-slot='field-error']").first();
+
+    await fillUntil(passInput, "123", async () => {
+      await passInput.blur();
+      await expect(error).toBeVisible({ timeout: 2000 });
+    });
   });
 
   test("links to login page work", async ({ page }) => {
