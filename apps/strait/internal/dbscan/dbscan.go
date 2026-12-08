@@ -29,6 +29,12 @@ func ScanClaimedRun(scanner Scanner) (*domain.JobRun, error) {
 	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.ClaimGeneration} })
 }
 
+// ScanQueueClaimedRun is ScanClaimedRun for the row the queue's claim returns, which ends with
+// whether no cost budget could apply to the run when it was claimed.
+func ScanQueueClaimedRun(scanner Scanner) (*domain.JobRun, error) {
+	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.ClaimGeneration, &run.NoCostBudget} })
+}
+
 func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun, error) {
 	var run domain.JobRun
 	var payload []byte
