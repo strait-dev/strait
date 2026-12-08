@@ -34,9 +34,13 @@ func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 
 	checked := 0
 	for name := range strings.SplitSeq(string(out), "\x00") {
-		// The frozen previous schema keeps its own history.
+		// The frozen previous schema keeps its own history. The system benchmark
+		// runs the previous release next to this one and fakes the service that
+		// release still needs at startup.
 		if name == "" || allowed[name] || strings.HasSuffix(name, "CHANGELOG.md") ||
-			strings.HasPrefix(name, "apps/strait/migrations/v1/") {
+			strings.HasPrefix(name, "apps/strait/migrations/v1/") ||
+			strings.HasPrefix(name, "apps/strait/test/loadtest/sysbench/") ||
+			name == "apps/docs/development/system-benchmark.mdx" {
 			continue
 		}
 		assert.False(t, banned.MatchString(name), "file %s", name)

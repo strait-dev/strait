@@ -266,9 +266,9 @@ Five places hold load tests, each with its own harness:
   commits and WAL bytes per run, server and Postgres CPU, connections, and the error and 429
   rates (LOAD-001, LOAD-009, LOAD-011, LOAD-013, LOAD-014, LOAD-033). Each scenario runs on a
   fresh database and a fresh server, and the binaries alternate order from one scenario and
-  round to the next. The baseline binary is built from `master`, which needs a Sequin
-  endpoint to start; the harness serves a fake that reports a healthy consumer and returns
-  no message. Run it from `apps/strait` with Docker running (about 40 minutes per round on
+  round to the next. The baseline binary is built from `master`, which needs the
+  previous change data capture service to start; the harness serves a fake that reports a
+  healthy consumer and returns no message. Run it from `apps/strait` with Docker running (about 40 minutes per round on
   4 vCPU):
 
   ```bash
