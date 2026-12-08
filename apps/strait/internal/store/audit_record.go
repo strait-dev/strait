@@ -172,15 +172,62 @@ func (e *recordEntry) event() domain.AuditEvent {
 	}
 }
 
-// hash is the entry_hash the entry's fields call for.
+// hash is the entry_hash the entry's fields call for: the SHA-256 of
+// recordCanonical over the entry's fields, written field by field so the
+// canonical text is never built.
 func (e *recordEntry) hash() string {
-	sum := sha256.Sum256([]byte(recordCanonical(recordCanonicalPrefix,
-		e.ID, e.ProjectID, e.EnvironmentID, strconv.FormatInt(e.Seq, 10), e.Kind, e.Action,
-		e.RunID, e.ActionID, e.SubjectType, e.SubjectID, e.ActorType, e.ActorID, e.ReasonCode,
-		e.Data, e.DataHash, e.PrevHash, strconv.Itoa(e.KeyEpoch), strconv.Itoa(e.SchemaVersion),
-		e.RemoteIP, e.UserAgent, e.RequestID, e.TraceID, e.CreatedAt.UTC().Format(time.RFC3339Nano),
-	)))
+	size := len(recordCanonicalPrefix) + 24*24 + len(e.ID) + len(e.ProjectID) + len(e.EnvironmentID) +
+		len(e.Kind) + len(e.Action) + len(e.RunID) + len(e.ActionID) + len(e.SubjectType) + len(e.SubjectID) +
+		len(e.ActorType) + len(e.ActorID) + len(e.ReasonCode) + len(e.Data) + len(e.DataHash) + len(e.PrevHash) +
+		len(e.RemoteIP) + len(e.UserAgent) + len(e.RequestID) + len(e.TraceID)
+	buf := make([]byte, 0, size)
+	buf = append(buf, recordCanonicalPrefix...)
+	text := func(field string) {
+		buf = appendCanonicalLength(buf, len(field))
+		buf = append(buf, field...)
+	}
+	count := func(n int64) {
+		var digits [20]byte
+		d := strconv.AppendInt(digits[:0], n, 10)
+		buf = appendCanonicalLength(buf, len(d))
+		buf = append(buf, d...)
+	}
+	text(e.ID)
+	text(e.ProjectID)
+	text(e.EnvironmentID)
+	count(e.Seq)
+	text(e.Kind)
+	text(e.Action)
+	text(e.RunID)
+	text(e.ActionID)
+	text(e.SubjectType)
+	text(e.SubjectID)
+	text(e.ActorType)
+	text(e.ActorID)
+	text(e.ReasonCode)
+	text(e.Data)
+	text(e.DataHash)
+	text(e.PrevHash)
+	count(int64(e.KeyEpoch))
+	count(int64(e.SchemaVersion))
+	text(e.RemoteIP)
+	text(e.UserAgent)
+	text(e.RequestID)
+	text(e.TraceID)
+	var stamp [40]byte
+	created := e.CreatedAt.UTC().AppendFormat(stamp[:0], time.RFC3339Nano)
+	buf = appendCanonicalLength(buf, len(created))
+	buf = append(buf, created...)
+	sum := sha256.Sum256(buf)
 	return hex.EncodeToString(sum[:])
+}
+
+// appendCanonicalLength appends the "\n<length>:" that precedes each field of
+// recordCanonical.
+func appendCanonicalLength(b []byte, length int) []byte {
+	b = append(b, '\n')
+	b = strconv.AppendInt(b, int64(length), 10)
+	return append(b, ':')
 }
 
 // recordCanonical length-delimits the fields, so a value that contains the
