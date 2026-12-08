@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,6 +160,60 @@ func TestBudgetCountersPostgres(t *testing.T) {
 
 		assert.EqualValues(t, 2, trips.Count())
 	})
+
+	for _, tc := range []struct {
+		name       string
+		budgeted   bool
+		statements int64
+	}{
+		{name: "without a budget", statements: 7},
+		{name: "with a budget", budgeted: true, statements: 8},
+	} {
+		t.Run("USE-056 a run's cost is recorded in four round trips "+tc.name, func(t *testing.T) {
+			f := newBudgetFixture(t)
+			budgets := newPGBudgets()
+			if tc.budgeted {
+				f.projectBudget(t, domain.CostPeriodMonth, 1000*price, domain.CostBudgetBlock)
+			}
+			// The pool is the application's: the role of the deployment behind the scoped pool,
+			// which names the project once, when a transaction begins.
+			trips := &testutil.RoundTrips{ScopedOnly: true}
+			traced, err := testDB.TracedPool(ctx, trips)
+			require.NoError(t, err)
+			t.Cleanup(traced.Close)
+			config := traced.Config()
+			config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := conn.Exec(ctx, "SET ROLE strait_app")
+				return err
+			}
+			pool, err := pgxpool.NewWithConfig(ctx, config)
+			require.NoError(t, err)
+			t.Cleanup(pool.Close)
+			costs := usage.NewCostPGStore(store.NewScopedPool(pool, pool, false))
+			record := func(ctx context.Context, claim usage.RunClaim) {
+				recorded, err := costs.RecordCostEvent(ctx, &usage.CostRecord{
+					ProjectID: claim.ProjectID, RunID: claim.RunID, ComputeCostMicro: price, CreatedAt: time.Now(),
+				}, "strait:cost_recorded:"+claim.RunID, "http")
+				require.NoError(t, err)
+				require.True(t, recorded)
+			}
+			// A statement is prepared on a connection's first use of it, which is not a cost of
+			// every record; the claim also seeds the counter of a budget.
+			for range 2 {
+				claim := f.claim(t)
+				require.NoError(t, budgets.Admit(ctx, claim))
+				record(ctx, claim)
+			}
+			claim := f.claim(t)
+			require.NoError(t, budgets.Admit(ctx, claim))
+			trips.Reset()
+
+			record(trips.Scope(ctx), claim)
+
+			assert.EqualValues(t, 4, trips.Count())
+			assert.LessOrEqual(t, trips.Statements(), tc.statements)
+		})
+	}
 
 	t.Run("USE-056 USE-129 claims of two projects never pass the budgets they share", func(t *testing.T) {
 		first := newBudgetFixture(t)

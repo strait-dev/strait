@@ -44,6 +44,9 @@ type JobCostEstimator interface {
 // implements it.
 type BudgetTx interface {
 	CostBudgetsForJob(ctx context.Context, scope store.ProjectScope, jobID string) (domain.CostBudgetSet, error)
+	// CostBudgetsForRun is RunJobID and CostBudgetsForJob in one round trip: the run's job, and
+	// the budgets that apply to a run of it.
+	CostBudgetsForRun(ctx context.Context, scope store.ProjectScope, runID string) (string, domain.CostBudgetSet, error)
 	RunJobID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
 	LockRunForCost(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostRun, error)
 	SumReportedRunCost(ctx context.Context, scope store.ProjectScope, runID, keyPrefix string) (int64, error)
@@ -55,6 +58,9 @@ type BudgetTx interface {
 	DeleteCostReservation(ctx context.Context, scope store.ProjectScope, runID string) error
 	ReserveRunCost(ctx context.Context, scope store.ProjectScope, res domain.CostReservation, chargeKey string) error
 	SettleCost(ctx context.Context, scope store.ProjectScope, charge domain.CostCharge) (bool, error)
+	// SettleCostCounted is SettleCost that reads the counters of budgets in the same round trip.
+	SettleCostCounted(ctx context.Context, scope store.ProjectScope, charge domain.CostCharge,
+		budgets []domain.CostBudgetWindow) (bool, map[string]domain.CostUse, error)
 	AnnounceCostBreach(ctx context.Context, scope store.ProjectScope, breach domain.CostBreach) (bool, error)
 	OpenCostHold(ctx context.Context, scope store.ProjectScope, hold domain.CostHold) error
 	CloseCostHold(ctx context.Context, scope store.ProjectScope, runID, releasedBy string, approved []string) (bool, error)

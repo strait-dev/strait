@@ -70,6 +70,10 @@ func (s *CostPGStore) ListOwedRunCosts(ctx context.Context, system store.SystemS
 	return store.New(s.pool).ListOwedRunCosts(ctx, system, grace, limit)
 }
 
+// OrgFromProject marks the store as one that takes an organization the record leaves out from
+// the run's project, as the statement that writes the ledger row does.
+func (s *CostPGStore) OrgFromProject() {}
+
 // RecordCostEvent records a run's cost once for idempotencyKey, with its meter, its
 // reservation settled, and the budgets it used up announced.
 //
