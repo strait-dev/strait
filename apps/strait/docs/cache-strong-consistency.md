@@ -33,6 +33,31 @@ tiers above, because it never relies on an invalidation arriving:
 Handlers that change the project itself (delete, settings, audit retention) read the database,
 and the statement that inserts a run still checks that its project is not deleted.
 
+## One round trip for an API key request
+
+A request that carries an API key reads the lockout of its address, the `authn_keys` entry of the key
+and the `quota` entry of the project in one pipeline (`internal/api/auth_prefetch.go`). The project is
+only known from the key row, so the process keeps a hint of which project each key belonged to when
+it last authenticated (`keyProjectHints`, bounded, never shared). The hint is a guess, and it is
+checked, not trusted:
+
+- The key entry in the pipeline is served by the tier only when `GetConsistentVersioned` would have
+  served it: not a barrier, and not older than a floor this process holds
+  (`Tier.GetConsistentVersionedPrefetched`). Anything else is read the ordinary way, so a revocation
+  written by another node is met in the same round trip whatever the hint says.
+- The quota read is attached to the request only when the key row names the project that was
+  guessed. A guess that differs is dropped, the hint is corrected, and the quota of the key's own
+  project is read when the rate limit needs it. A guessed quota is never loaded from the store, only
+  read from the shared cache, and `quotaCache.Get` takes a carried read only for the project it names.
+- A request that is refused, because the address is locked out or the key is revoked, expired or
+  unknown, drops the quota read and forgets the hint.
+
+The pipeline is sent under the lockout's Redis use (`auth_lockout`: its deadline and breaker), the
+strictest of the reads in it, so the lockout read is not given the shorter deadline of a cache read.
+`strait_auth_key_hint_total{result}` counts `hit`, `miss`, `mismatch` and `refused`. `specs/key-hint`
+checks that a wrong hint never applies another project's quota and that a hint never stands in for
+reading the key.
+
 ## Other caches
 
 Immutable caches such as versioned job definitions and workflow definitions are

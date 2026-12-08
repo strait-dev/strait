@@ -7,6 +7,7 @@ import (
 	straitcache "strait/internal/cache"
 	"strait/internal/store"
 
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 )
@@ -116,12 +117,47 @@ func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQ
 		}
 		return straitcache.Versioned[*store.ProjectQuota]{Value: quota, Version: projectQuotaCacheVersion(quota)}, nil
 	}
-	got, err := c.inner.GetConsistentVersioned(ctx, projectID, 0, loader)
+	// A read made for this project in the request's first round trip answers it,
+	// when the tier agrees it is current. A read made for any other project is
+	// never looked at.
+	got, err := c.inner.GetConsistentVersionedPrefetched(ctx, projectID, 0, loader, quotaPrefetchFrom(ctx, projectID))
 	if err != nil {
 		return nil, err
 	}
 	c.entriesUp.Add(cacheMetricsContext, 1)
 	return got.Value, nil
+}
+
+// QueueGet adds the shared-cache read of a project's quota to pipe. It returns nil
+// when the cache cannot be read in a pipeline.
+func (c *quotaCache) QueueGet(ctx context.Context, pipe redis.Pipeliner, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {
+	if !c.cacheEnabled() {
+		return nil
+	}
+	return c.inner.QueueGet(ctx, pipe, projectID)
+}
+
+type quotaPrefetchKey struct{}
+
+type quotaPrefetch struct {
+	projectID string
+	read      *straitcache.Prefetch[string, *store.ProjectQuota]
+}
+
+// withQuotaPrefetch carries a quota read made for projectID to the handlers of
+// the request. Get takes it only for that project.
+func withQuotaPrefetch(ctx context.Context, projectID string, read *straitcache.Prefetch[string, *store.ProjectQuota]) context.Context {
+	if read == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, quotaPrefetchKey{}, quotaPrefetch{projectID: projectID, read: read})
+}
+
+func quotaPrefetchFrom(ctx context.Context, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {
+	if carried, ok := ctx.Value(quotaPrefetchKey{}).(quotaPrefetch); ok && carried.projectID == projectID {
+		return carried.read
+	}
+	return nil
 }
 
 func (c *quotaCache) Invalidate(projectID string) {

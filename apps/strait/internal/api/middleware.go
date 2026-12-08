@@ -487,13 +487,25 @@ func orgIDFromContext(ctx context.Context) string {
 
 func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clientIP := clientIPFromRequest(r, s.trustedProxies)
 		authenticator := access.KeyAuthenticator{
 			Lookup:  s.lookupAPIKeyForAuth,
 			Lockout: s.authLimiter,
 			Now:     s.authNow,
 		}
-		_, apiKey, err := authenticator.Authenticate(r.Context(), clientIPFromRequest(r, s.trustedProxies), r.Header.Get("Authorization"))
+		// The lockout, the key and the quota of the project the key is expected to
+		// belong to are read in one round trip. The quota is kept only if the key
+		// turns out to belong to that project.
+		pre := s.prefetchAuth(r, clientIP)
+		if pre != nil {
+			authenticator.Lookup = pre.lookup(s)
+			authenticator.Checked = &pre.check
+		}
+		_, apiKey, err := authenticator.Authenticate(r.Context(), clientIP, r.Header.Get("Authorization"))
 		if err != nil {
+			if pre != nil {
+				pre.refused(r.Context(), s, err)
+			}
 			if errors.Is(err, access.ErrLockedOut) {
 				recordAuthDecision(r.Context(), "api_key", "throttled")
 				recordAuthRateLimitThrottled(r.Context(), "api_key")
@@ -516,6 +528,9 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		})
 
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, apiKey.ProjectID)
+		if pre != nil {
+			ctx = pre.settle(ctx, s, apiKey)
+		}
 		ctx = context.WithValue(ctx, ctxScopesKey, apiKey.Scopes)
 		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKey.ID)
 		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)

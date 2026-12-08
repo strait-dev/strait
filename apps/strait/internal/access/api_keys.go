@@ -33,12 +33,20 @@ type KeyAuthenticator struct {
 	Lockout Lockout
 	// Now is the clock expiry and grace are read against; nil means time.Now.
 	Now func() time.Time
+	// Checked is the lockout read the caller already made for the client address,
+	// in a round trip it shared with other reads. Nil means Authenticate reads it.
+	Checked *ratelimit.AuthCheck
 }
 
 // Authenticate checks the key. It returns the key row beside the actor for the
 // caller's bookkeeping.
 func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorization string) (Actor, *domain.APIKey, error) {
-	check := ratelimit.Check(ctx, a.Lockout, clientIP, ratelimit.AuthScopeAPIKey)
+	var check ratelimit.AuthCheck
+	if a.Checked != nil {
+		check = *a.Checked
+	} else {
+		check = ratelimit.Check(ctx, a.Lockout, clientIP, ratelimit.AuthScopeAPIKey)
+	}
 	if check.Blocked {
 		return Actor{}, nil, &DeniedError{Kind: ErrLockedOut, Reason: ratelimit.BlockedError(check.RetryAfter), RetryAfter: check.RetryAfter}
 	}
@@ -56,12 +64,21 @@ func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorizat
 	return KeyActor(key), key, nil
 }
 
-func (a KeyAuthenticator) verify(ctx context.Context, authorization string) (*domain.APIKey, error) {
+// KeyHash is the hash Authenticate looks a key up by, for an Authorization
+// header that holds an API key. The second result is false for any other header.
+func KeyHash(authorization string) (string, bool) {
 	if !strings.HasPrefix(authorization, keyBearerPrefix) {
+		return "", false
+	}
+	return crypto.HashAPIKey(strings.TrimPrefix(authorization, "Bearer ")), true
+}
+
+func (a KeyAuthenticator) verify(ctx context.Context, authorization string) (*domain.APIKey, error) {
+	hash, ok := KeyHash(authorization)
+	if !ok {
 		return nil, deny(ErrUnauthenticated, "invalid or missing api key")
 	}
-	raw := strings.TrimPrefix(authorization, "Bearer ")
-	key, err := a.Lookup(ctx, crypto.HashAPIKey(raw))
+	key, err := a.Lookup(ctx, hash)
 	if err != nil {
 		return nil, denyCause(ErrUnauthenticated, "invalid api key", err)
 	}
