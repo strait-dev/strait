@@ -231,7 +231,9 @@ for the outbox, and `TRIG` for schedules.
 
 - `harness_test.go`, `kills_test.go`, `clock_overlay_test.go`: the harness itself and its unit tests.
 - `p0_bar_test.go`, `p0_bar_pipeline_test.go`: job and pipeline kill mixes (DUR-001, DUR-004,
-  DUR-005).
+  DUR-005). Each first runs `sweepKillPoints` (`p0_sweep_test.go`), which arms one kill point of
+  the run path at a time on one process and drives it until it fires, so every point is
+  required, not left to the random kills.
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
   all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
   signature through the job cache.

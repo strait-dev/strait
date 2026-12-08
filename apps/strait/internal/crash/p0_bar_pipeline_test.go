@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -39,10 +40,12 @@ func TestP0BarPipelineKills(t *testing.T) {
 	approver := s.StartApprover(ctx, 0)
 	jobLoad := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 10})
 	pipeLoad := s.StartPipelineLoad(ctx, PipelineLoadConfig{PipelineID: pipe.ID, Rate: 3})
+	swept := sweepKillPoints(ctx, t, s)
 	stats, killErr := RunKills(ctx, KillPlan{Kills: kills, Targets: s.Processes()})
 	jobsAccepted, jobsFailed := jobLoad.Stop()
 	pipesAccepted, pipesFailed := pipeLoad.Stop()
 	require.NoError(t, killErr, stats.String())
+	maps.Copy(jobsAccepted, swept)
 
 	rep, err := s.WaitPipelinesFinished(ctx, pipesAccepted, recoveryBound, AllowAnyTerminal())
 	approved, calls := approver.Stop()
@@ -70,7 +73,6 @@ func TestP0BarPipelineKills(t *testing.T) {
 		assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
 		assert.Positive(t, stats.Crashpoint, "no kill point fired: %s", stats)
 		assert.Positive(t, stats.Harness, "no random kill happened: %s", stats)
-		assertSelfKills(t, stats, kills, mixPoints...)
 	})
 
 	// DUR-001 and DUR-004 ask for a terminal state, not completion: a step

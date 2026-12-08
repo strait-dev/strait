@@ -102,7 +102,9 @@ Write a crash test when the claim is about a process dying: a claimed run whose 
 a completion write that never commits, a retry scheduled by a process that is gone. The
 shape is always the same: `Start` a stack, create a job, start a load, kill (`RunKills` or
 `KillAll`), stop the load, `WaitFinished`, and assert on the `Report` in subtests named by
-scenario ID. `TestP0BarJobKills` in `p0_bar_test.go` is the reference.
+scenario ID. `TestP0BarJobKills` in `p0_bar_test.go` is the reference. A kill point that a test
+must reach is armed at 1 (`SetEnv(crashpoint.EnvVar, name)`) and driven until the process exits,
+not left to a probability: `sweepKillPoints` does this for the run path.
 
 ### Running crash tests
 
