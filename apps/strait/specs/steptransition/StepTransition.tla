@@ -55,7 +55,7 @@ VARIABLES
   status,     \* workflow_step_runs.status: "blocked", "started" or "done"
   count,      \* workflow_step_runs.deps_completed
   counted,    \* workflow_step_runs.advanced
-  job,        \* the job run of a job step: "none", "queued" or "finished"
+  job,        \* the job run of a job step: "none", "enqueued" or "finished"
   callbacks,  \* transitions a live process is about to run, lost on a kill
   halfway,    \* children a split transition still has to start, lost on a kill
   timers,     \* rows of the timers table
@@ -75,7 +75,7 @@ Init ==
   /\ status = [s \in Steps |-> IF Parents[s] = {} THEN "started" ELSE "blocked"]
   /\ count = [s \in Steps |-> 0]
   /\ counted = [s \in Steps |-> FALSE]
-  /\ job = [s \in Steps |-> IF s = "a" THEN "queued" ELSE "none"]
+  /\ job = [s \in Steps |-> IF s = "a" THEN "enqueued" ELSE "none"]
   /\ callbacks = {}
   /\ halfway = {}
   /\ timers = {}
@@ -102,7 +102,7 @@ Ready(s) == {c \in Children(s) : status[c] = "blocked" /\ NewCount(s, c) >= Card
 
 \* Starting a step writes its job run, or its wait with the wait's timer.
 Started(cs, st) == [x \in Steps |-> IF x \in cs THEN "started" ELSE st[x]]
-JobsOf(cs)      == [x \in Steps |-> IF x \in cs /\ x \in JobSteps THEN "queued" ELSE job[x]]
+JobsOf(cs)      == [x \in Steps |-> IF x \in cs /\ x \in JobSteps THEN "enqueued" ELSE job[x]]
 WakesOf(cs)     == {<<"wake", x>> : x \in cs \cap Waits}
 StartsOf(cs)    == [x \in Steps |-> IF x \in cs /\ starts[x] < 2 THEN starts[x] + 1 ELSE starts[x]]
 
@@ -146,7 +146,7 @@ StartHalfway(c) ==
 
 \* The worker or the API ends a job run, in its own transaction.
 FinishJob(s) ==
-  /\ job[s] = "queued"
+  /\ job[s] = "enqueued"
   /\ job' = [job EXCEPT ![s] = "finished"]
   /\ callbacks' = callbacks \cup {s}
   /\ UNCHANGED <<wokenBy, status, count, counted, halfway, timers, dead, fails, starts, settles,
@@ -293,7 +293,7 @@ TypeOK ==
   /\ status \in [Steps -> {"blocked", "started", "done"}]
   /\ count \in [Steps -> 0..3]
   /\ counted \in [Steps -> BOOLEAN]
-  /\ job \in [Steps -> {"none", "queued", "finished"}]
+  /\ job \in [Steps -> {"none", "enqueued", "finished"}]
   /\ callbacks \subseteq Steps
   /\ halfway \subseteq Steps
   /\ timers \subseteq TimerKeys

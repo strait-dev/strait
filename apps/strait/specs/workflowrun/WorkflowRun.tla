@@ -91,8 +91,8 @@ JobFails(s) ==
     /\ FailEnd(s)
     /\ UNCHANGED <<paused, refused>>
 
-\* reapExpiredApprovals, the expired event trigger and the canceled event trigger fail the step
-\* run of a step that is waiting.
+\* The timer driver's approval and event timeouts (TimerDriver.apply) and the canceled event
+\* trigger fail the step run of a step that is waiting.
 WaitFails(s) ==
     /\ WaitTimeouts /\ Kind(s) = "wait" /\ sr[s] = "waiting"
     /\ FailEnd(s)
@@ -131,7 +131,7 @@ Cancel ==
     /\ wr' = "canceled" /\ sr' = CancelOpen(sr)
     /\ UNCHANGED <<due, paused, refused>>
 
-\* reapTimedOutWorkflows: ListTimedOutWorkflowRuns lists running and paused runs.
+\* TimerDriver.timeOutWorkflow: a workflow_timeout timer ends running and paused runs.
 Expire ==
     /\ ExpireRuns /\ wr \in {"running", "paused"}
     /\ wr' = "timed_out" /\ sr' = CancelOpen(sr)

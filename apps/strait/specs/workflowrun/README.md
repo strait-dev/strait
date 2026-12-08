@@ -24,13 +24,13 @@ three findings below are moves the code makes that the tables do not list.
 | `StepOk` | `checkWorkflowCompletion`, `internal/workflow/callback_progression.go`: the job run, event, sleep or approval ends and the step completes, which owes the run a completion check |
 | `FailEnd` | `handleFailedStep`, `failWorkflowAndCancel`, `internal/workflow/callback_retry.go`: the step's `on_failure` policy decides between failing the run, skipping the dependents and continuing |
 | `JobFails` | `handleFailedStep`: the job run of a running step ends failed, timed out or canceled |
-| `WaitFails` | `reapExpiredApprovals`, `internal/scheduler/reaper.go`, and the event trigger expiry and cancel in the same file and in `internal/api/event_triggers.go`: the step run of a waiting step fails |
+| `WaitFails` | `TimerDriver.apply`, `internal/workflow/timers.go` (`TimeOutApprovals`, `TimeOutEventWaits`), and the event trigger cancel in `internal/api/event_triggers.go`: the step run of a waiting step fails |
 | `Check` | `checkWorkflowCompletion`: with no open step left the run completes, or fails when a failed step blocks |
 | `Reconcile_` | `ReconcileWorkflowRun`, `ListStalledWorkflowRuns`, `internal/workflow/callback_progression.go`, `internal/store/workflow_runs.go`: the stalled-run pass closes a running run whose steps are all final |
 | `Pause` | `handlePauseWorkflowRun`, `internal/api/workflow_runs.go` |
 | `Resume` | `handleResumeWorkflowRun`, `ResumeWorkflowRun`: paused to running, then the runnable steps start; it does not check completion |
 | `Cancel` | `handleCancelWorkflowRun`, `CancelNonTerminalStepRuns`, `internal/store/workflow_step_runs.go`: any run that is not over, and the steps still open |
-| `Expire` | `reapTimedOutWorkflows`, `internal/scheduler/reaper.go`: a running or paused run past its timeout |
+| `Expire` | `TimerDriver.timeOutWorkflow`, `internal/workflow/timers.go`: a running or paused run past its timeout |
 | `BeginCompensation`, `EndCompensation` | `UpdateWorkflowRunStatus`, `ValidateWorkflowTransition`, `handleCompensationJobTerminal`: a failed or timed out run compensates and ends compensated or compensation_failed |
 | `Retry` | `handleRetryWorkflowStep`, `handleReplayWorkflowSubtree`: reopen a run that ended and reset an ended step to pending |
 
@@ -56,8 +56,8 @@ None of these is fixed here: the code is in the workflow engine and its callback
 change is rewriting. Each trace comes from the model; the first two were also reproduced against
 the real store in a scratch integration test.
 
-1. **A waiting step fails outside the step run table.** `reapExpiredApprovals`, the expiry of an
-   event trigger and the cancel of an event trigger fail a step run that is `waiting`. The table
+1. **A waiting step fails outside the step run table.** The timer driver's approval and event
+   timeouts and the cancel of an event trigger fail a step run that is `waiting`. The table
    lists `waiting` to `running`, `skipped`, `canceled` and `completed` only; `waiting` to `failed`
    exists in the journal table of `StepState` and not in this one. `UpdateStepRunStatus` checks
    only that a final step is not left, and nothing in production calls `ValidateStepTransition`,
