@@ -493,7 +493,9 @@ func TestBudgetPerRun(t *testing.T) {
 			assert.Contains(t, data.runs["run-1"].failure["error"], "b1", policy)
 			assert.Equal(t, policy == deadletter.Reject,
 				strings.Contains(data.runs["run-1"].failure["error"].(string), "dlq overflow"), policy)
-			assert.Equal(t, policy == deadletter.DropOldest, data.masked == 1, policy)
+			assert.Equal(t, policy == deadletter.DropOldest, len(data.trimmed) == 1,
+				"under DropOldest the move carries the limits and hides what it overflows in its own transaction: %s", policy)
+			assert.Zero(t, data.masked, "the cap does not hide a second time: %s", policy)
 		}
 	})
 

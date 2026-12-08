@@ -173,14 +173,20 @@ func (b *Budgets) stopRunning(ctx context.Context, tx BudgetTx, scope store.Proj
 	}
 	switch decision.action() {
 	case domain.CostBudgetBlock:
-		target, runError := b.deadLetter.In(tx).Target(ctx,
-			deadletter.Run{ProjectID: claim.ProjectID, JobID: claim.JobID, RunID: claim.RunID}, decision.err().Error())
-		return target, tx.UpdateRunStatus(store.WithRunClaim(ctx, claim.RunID, claim.Generation),
+		// Under DropOldest the move hides what it overflows in its own transaction, so a stop
+		// that is killed before it commits leaves the cap as it was. Under Reject the run may
+		// end failed, which the cap decides before the move.
+		target, runError, trim := domain.RunStateDeadLetter, decision.err().Error(), b.deadLetter.TrimOnEntry()
+		if trim == (domain.DLQLimits{}) {
+			target, runError = b.deadLetter.In(tx).Target(ctx,
+				deadletter.Run{ProjectID: claim.ProjectID, JobID: claim.JobID, RunID: claim.RunID}, runError)
+		}
+		return target, tx.UpdateRunStatusTrimmed(store.WithRunClaim(ctx, claim.RunID, claim.Generation),
 			claim.RunID, claim.State, target, map[string]any{
 				"finished_at":    b.now(),
 				"error":          runError,
 				"failure_reason": domain.FailureReasonNonRetryable,
-			})
+			}, trim)
 	case domain.CostBudgetHold:
 		return domain.RunStatePaused, b.hold(ctx, tx, scope, claim, decision)
 	default:

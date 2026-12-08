@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -13,6 +14,10 @@ import (
 type RunCostRecorder interface {
 	RecordRunCost(ctx context.Context, projectID, runID string, workerMode bool) error
 }
+
+// runCostTimeout bounds one run's cost write, its retries included. A write that outlasts it
+// stops, and the debt the final move left is recorded by the sweep.
+const runCostTimeout = 30 * time.Second
 
 // costOwedBy returns the debt a run's final move writes with it: the run owes its cost from the
 // moment the move commits, so a process killed before it records the cost leaves the debt for
@@ -32,10 +37,14 @@ func (e *Executor) recordTerminalRunCost(ctx context.Context, job *domain.Job, r
 	if e.runCostRecorder == nil || job == nil || run == nil {
 		return
 	}
-	costCtx := context.WithoutCancel(ctx)
+	// The write outlives the call that finished the run, so it keeps none of that call's
+	// cancellation. It runs under a limit of its own, held to the run's project.
+	costCtx := store.ProjectScopedContext(context.WithoutCancel(ctx), job.ProjectID)
 	workerMode := job.ExecutionMode == domain.ExecutionModeWorker
 	e.costRecordWG.Go(func() {
-		if err := e.runCostRecorder.RecordRunCost(costCtx, job.ProjectID, run.ID, workerMode); err != nil {
+		bounded, cancel := context.WithTimeout(costCtx, runCostTimeout)
+		defer cancel()
+		if err := e.runCostRecorder.RecordRunCost(bounded, job.ProjectID, run.ID, workerMode); err != nil {
 			e.logger.Warn("failed to record run cost",
 				"run_id", run.ID,
 				"project_id", job.ProjectID,

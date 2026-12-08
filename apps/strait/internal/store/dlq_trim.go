@@ -145,6 +145,25 @@ func (q *Queries) UpdateRunStatusForActiveRunTrimmed(ctx context.Context, id str
 	})
 }
 
+// UpdateRunStatusTrimmed is UpdateRunStatus for a mover that carries the dead-letter limits and
+// moves one run inside a transaction of its own work (a cost budget stop): a move into
+// dead_letter hides the oldest dead letters past the limits in the same transaction, so no
+// committed state is over the cap. It joins the open transaction, or opens one.
+func (q *Queries) UpdateRunStatusTrimmed(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, limits DLQLimits) error {
+	if to != domain.RunStateDeadLetter || limits == (DLQLimits{}) {
+		return q.UpdateRunStatus(ctx, id, from, to, fields)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateRunStatusTrimmed")
+	defer span.End()
+
+	return q.withTx(ctx, func(txQ *Queries) error {
+		if err := txQ.UpdateRunStatus(ctx, id, from, to, fields); err != nil {
+			return err
+		}
+		return txQ.trimDeadLetters(ctx, []string{id}, limits)
+	})
+}
+
 // UpdateRunStatusForActiveRunTrimmedScoped is UpdateRunStatusForActiveRunTrimmed for a run of the
 // project; a run outside it is ErrRunNotFound and nothing is trimmed.
 func (q *Queries) UpdateRunStatusForActiveRunTrimmedScoped(ctx context.Context, scope ProjectScope, id string, from, to domain.RunStateName, fields map[string]any, attempt int, limits DLQLimits) error {
