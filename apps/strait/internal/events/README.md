@@ -124,7 +124,7 @@ drain after it commits, as it does the entries an event names.
    transaction sends nothing itself.
 2. Each node dials a listener and tries the advisory lock. The one that gets it listens, raises
    the fence on that same session, and drains, running passes for as long as they find events.
-   Then it pauses until `PassSpacing` (20 ms) has passed since the drain began, if that drain read
+   Then it pauses until `PassSpacing` (35 ms) has passed since the drain began, if that drain read
    events, and waits for a notification, at most the poll interval (250 ms). A notification can be
    lost, so the poll alone keeps write-to-dashboard under a second. The database ends a listener
    session that sends nothing for 30 s; a running relay sends at least every 5 s, between batches
