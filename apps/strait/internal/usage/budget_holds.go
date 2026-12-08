@@ -248,7 +248,9 @@ func (b *Budgets) releaseHeldRun(ctx context.Context, tx BudgetTx, scope store.P
 }
 
 // recordRunPrice records a run's own cost, settles its reservation, and announces the
-// budgets that cost used up, in one transaction.
+// budgets that cost used up, in one transaction. The run's job and budgets are read in one
+// round trip, and the charge is settled in one more that also reads the counters it added
+// to, so a budgeted cost takes two round trips between the begin and the commit.
 func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge domain.CostCharge) (bool, error) {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
@@ -257,19 +259,21 @@ func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge d
 	var recorded bool
 	err = b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
 		// The job is read from the ledger row's run, so the budgets are selected by it.
-		jobID, err := tx.RunJobID(ctx, scope, charge.RunID)
+		jobID, set, err := tx.CostBudgetsForRun(ctx, scope, charge.RunID)
 		if err != nil {
 			return err
 		}
-		set, err := tx.CostBudgetsForJob(ctx, scope, jobID)
+		applied, err := b.apply(set, charge.RunID)
 		if err != nil {
 			return err
 		}
-		recorded, err = tx.SettleCost(ctx, scope, charge)
+		var counters map[string]domain.CostUse
+		recorded, counters, err = tx.SettleCostCounted(ctx, scope, charge, windowsOf(applied))
 		if err != nil || !recorded {
 			return err
 		}
-		used, err := b.usedUp(ctx, tx, scope, set, RunClaim{ProjectID: projectID, JobID: jobID, RunID: charge.RunID})
+		used, err := b.usedUpBy(ctx, tx, scope, applied, counters,
+			RunClaim{ProjectID: projectID, JobID: jobID, RunID: charge.RunID})
 		if err != nil {
 			return err
 		}
@@ -296,11 +300,19 @@ func (b *Budgets) usedUp(ctx context.Context, tx BudgetTx, scope store.ProjectSc
 	if err != nil {
 		return nil, err
 	}
+	return b.usedUpBy(ctx, tx, scope, applied, counters, claim)
+}
+
+// usedUpBy is usedUp for counters that are already read.
+func (b *Budgets) usedUpBy(ctx context.Context, tx BudgetTx, scope store.ProjectScope, applied []appliedBudget,
+	counters map[string]domain.CostUse, claim RunClaim,
+) ([]budgetBreach, error) {
 	var used []budgetBreach
 	for _, a := range applied {
 		budget := a.Budget
 		use, ok := counters[budget.ID]
 		if !ok {
+			var err error
 			query := domain.CostUseQuery{Organization: budget.Scope == domain.CostBudgetOrganization, From: a.From, To: a.To}
 			if budget.Period == domain.CostPeriodRun {
 				query.RunID = claim.RunID

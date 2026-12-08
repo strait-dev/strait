@@ -108,7 +108,11 @@ Existing connections are never evicted.
   `usage_daily` (token cost goes to `token_cost`). The run count is not written here: runs are
   metered once, when the run is created. The write is retried with backoff and deduplicated by
   run ID in Redis and in the durable `billing_cost_events` table, so a retry never double
-  counts. The statement that moves a run to a final state also writes its debt in
+  counts. A store that names a run's organization from its project in the statement that writes
+  the ledger row (`CostPGStore`, through `OrgFromProject`) is not asked for it first. A cost is
+  one transaction of two round trips after its begin: `CostBudgetsForRun` reads the run's job and
+  its budgets, and `SettleCostCounted` writes the ledger row, the meters, the run's debt and its
+  reservation delete in one statement and reads the counters it counted into. The statement that moves a run to a final state also writes its debt in
   `run_cost_owed` (`store.RunMove.CostOwed`), and the write that records the cost deletes it in
   the same transaction. `SweepOwed` records the cost of a debt older than 30 seconds, which only
   a process killed after the move and before the write leaves; it skips the Redis claim, whose

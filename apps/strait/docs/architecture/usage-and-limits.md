@@ -69,7 +69,10 @@ to the `compute_cost` meter in `usage_daily`, drops the run's reservation, and a
 budget that the cost used up. Triggers add each ledger row and reservation to the budget's
 shard row for the writing connection in the same transaction, so costs of one project do not wait
 for one counter row; a counter is filled from the ledger, by the time of each row, when its day or
-month begins. The ledger stays the record. The organization
+month begins. A run's cost takes four round trips and seven statements without a budget, and
+one more statement with one: the budgets and the run's job are read together, and the ledger
+row, the meters, the run's debt and reservation deletes, and the counters read are one batch.
+The ledger stays the record. The organization
 cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
 `/v1/analytics/costs` and its trends sum `cost_stats_hourly`. Reported cost is a separate field
 in every one of these reads, never part of a priced total, and a spike in it raises an anomaly

@@ -187,41 +187,70 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 // name, come from the run's project. It reports false when the charge's key was already
 // recorded.
 func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge domain.CostCharge) (bool, error) {
+	recorded, _, err := q.SettleCostCounted(ctx, scope, charge, nil)
+	return recorded, err
+}
+
+// SettleCostCounted is SettleCost that also reads, in the same round trip and after the
+// charge is counted, what the counters of the budgets in windows hold. The read is the one a
+// caller that decides on the budgets would make next, and it is part of the batch so that the
+// meter rows the charge locked are not held across a round trip of their own. A budget without
+// a counter for its window is absent from the map, and nothing is read when windows is empty.
+func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, charge domain.CostCharge,
+	windows []domain.CostBudgetWindow,
+) (bool, map[string]domain.CostUse, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SettleCost")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return false, fmt.Errorf("settle cost: %w", err)
+		return false, nil, fmt.Errorf("settle cost: %w", err)
 	}
-	var recorded bool
-	err = q.atomically(ctx, func(ctx context.Context, q *Queries) error {
-		// One batch, so the project is named once for all of it. The statements that only
-		// delete come first and the ledger row and the meters last: a meter's row is locked
-		// until the transaction ends, and the shorter that is the less it holds the
-		// transactions that count on the same shard.
+	var (
+		recorded bool
+		counters map[string]domain.CostUse
+	)
+	// Inside a transaction the batch joins it: a savepoint would add two statements to every
+	// cost, and a failed statement ends the transaction of its owner either way, because a
+	// caller that holds one rolls it back on the error this returns.
+	run := q.atomically
+	if q.joinsOpenTx(ctx) {
+		run = func(ctx context.Context, fn func(context.Context, *Queries) error) error { return fn(ctx, q) }
+	}
+	err = run(ctx, func(ctx context.Context, q *Queries) error {
+		// One batch, so the project is named once for all of it. The locks come first, one
+		// statement for the two advisory locks and, when the reservation stays, one for its row;
+		// the deletes, the ledger row and the meters follow in a single statement, so a meter's
+		// row is locked for as short a part of the transaction as there is.
 		batch := &pgx.Batch{}
 		before := 0
 		if charge.RunID != "" {
 			batch.Queue(lockRunCost, projectID, charge.RunID)
-			batch.Queue(lockRunReservation, projectID, charge.RunID)
-			before += 2
+			before++
+			if charge.KeepReservation {
+				batch.Queue(lockRunReservation, projectID, charge.RunID)
+				before++
+			}
 		}
 		// The run's debt of this cost goes with its ledger row, whether this call wrote the
-		// row or found it written, so no sweep records it again.
+		// row or found it written, so no sweep records it again. The reservation is deleted
+		// unless the charge keeps it; the delete locks its row. Both run to completion
+		// whatever the statement reads.
+		var deletes string
 		if charge.RunID != "" && charge.Key == RunCostKey(charge.RunID) {
-			batch.Queue(`DELETE FROM run_cost_owed WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
-			before++
+			deletes += `
+				cleared AS (DELETE FROM run_cost_owed WHERE project_id = $3::uuid AND run_id = NULLIF($8, '')::uuid RETURNING 1),`
 		}
 		if charge.RunID != "" && !charge.KeepReservation {
-			batch.Queue(`DELETE FROM cost_reservations WHERE project_id = $1 AND run_id = $2`, projectID, charge.RunID)
-			before++
+			deletes += `
+				released AS (DELETE FROM cost_reservations WHERE project_id = $3::uuid AND run_id = NULLIF($8, '')::uuid RETURNING 1),`
 		}
 		// The meters are counted from the row the statement wrote, so a charge found already
 		// recorded counts nothing. A meter named twice counts once, with the two amounts
 		// added: two rows of one key would make the upsert fail.
 		batch.Queue(`
-			WITH written AS (
+			WITH`+deletes+`
+			written AS (
 				INSERT INTO billing_cost_events (
 					idempotency_key, org_id, project_id, period_date, execution_mode,
 					compute_cost_microusd, created_at, run_id, job_id
@@ -245,17 +274,28 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 			charge.Key, charge.OrganizationID, projectID, domain.UsageDay(charge.At), charge.ExecutionMode,
 			charge.AmountMicroUSD, charge.At, charge.RunID,
 			string(cmp.Or(charge.Meter, domain.UsageMeterComputeCost)), string(domain.UsageMeterTokenCost), charge.TokenMicroUSD)
+		if len(windows) > 0 {
+			queueCostCounters(batch, projectID, windows)
+		}
 		return q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
 			if err := drain(results, before); err != nil {
 				return err
 			}
-			return results.QueryRow().Scan(&recorded)
+			if err := results.QueryRow().Scan(&recorded); err != nil {
+				return err
+			}
+			if len(windows) == 0 {
+				return nil
+			}
+			var err error
+			counters, err = collectCostCounters(results, len(windows))
+			return err
 		})
 	})
 	if err != nil {
-		return false, fmt.Errorf("settle cost: %w", err)
+		return false, nil, fmt.Errorf("settle cost: %w", err)
 	}
-	return recorded, nil
+	return recorded, counters, nil
 }
 
 // costSweepBatch bounds one delete of the sweep, and with it the owners it locks.

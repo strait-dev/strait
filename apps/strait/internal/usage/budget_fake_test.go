@@ -137,6 +137,15 @@ func (f *fakeBudgetData) CostBudgetsForJob(_ context.Context, _ store.ProjectSco
 	return set, nil
 }
 
+func (f *fakeBudgetData) CostBudgetsForRun(ctx context.Context, scope store.ProjectScope, runID string) (string, domain.CostBudgetSet, error) {
+	jobID, err := f.RunJobID(ctx, scope, runID)
+	if err != nil {
+		return "", domain.CostBudgetSet{}, err
+	}
+	set, err := f.CostBudgetsForJob(ctx, scope, jobID)
+	return jobID, set, err
+}
+
 func (f *fakeBudgetData) RunJobID(_ context.Context, _ store.ProjectScope, runID string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -282,6 +291,14 @@ func (f *fakeBudgetData) SettleCost(_ context.Context, _ store.ProjectScope, cha
 	}
 	f.charges[charge.Key] = charge
 	return true, nil
+}
+
+// SettleCostCounted has no counters, so it reads none: spend is summed from the fake ledger.
+func (f *fakeBudgetData) SettleCostCounted(ctx context.Context, scope store.ProjectScope, charge domain.CostCharge,
+	_ []domain.CostBudgetWindow,
+) (bool, map[string]domain.CostUse, error) {
+	recorded, err := f.SettleCost(ctx, scope, charge)
+	return recorded, nil, err
 }
 
 func (f *fakeBudgetData) AnnounceCostBreach(_ context.Context, _ store.ProjectScope, breach domain.CostBreach) (bool, error) {

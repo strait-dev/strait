@@ -44,6 +44,14 @@ type durableCostStore interface {
 	RecordCostEvent(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error)
 }
 
+// projectOrgStore is a durable store whose write names a run's organization from the run's
+// project when the record has none, in the statement that writes the ledger row. The recorder
+// does not look the organization up for it first, which is one round trip less per cost.
+type projectOrgStore interface {
+	durableCostStore
+	OrgFromProject()
+}
+
 // RunCostRecorder writes the flat per-run cost to usage_daily as compute_cost.
 // The usage reads sum these rows; cost budgets sum the cost ledger written with them.
 //
@@ -106,9 +114,12 @@ func (r *RunCostRecorder) recordRunCost(ctx context.Context, projectID, runID st
 	if r == nil || projectID == "" {
 		return nil
 	}
-	orgID, err := r.store.GetProjectOrgID(ctx, projectID)
-	if err != nil {
-		return fmt.Errorf("resolving org for run cost (project=%s run=%s): %w", projectID, runID, err)
+	var orgID string
+	if _, resolves := r.store.(projectOrgStore); !resolves {
+		var err error
+		if orgID, err = r.store.GetProjectOrgID(ctx, projectID); err != nil {
+			return fmt.Errorf("resolving org for run cost (project=%s run=%s): %w", projectID, runID, err)
+		}
 	}
 	if workerMode {
 		return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker", viaRedis)
