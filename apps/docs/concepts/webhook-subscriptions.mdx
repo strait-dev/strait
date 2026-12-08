@@ -128,6 +128,8 @@ This prevents Strait from overwhelming a failing endpoint with retries.
 
 Each server node sends at most `WEBHOOK_CONCURRENCY` (default 50) requests at once, and at most `WEBHOOK_HOST_CONCURRENCY` (default 10) of them to one host. A slow host therefore cannot take every slot and hold back deliveries to other endpoints.
 
+A fifth of a node's slots, and at least one, are kept for hosts with no request open on that node, one request each. Several slow hosts together therefore cannot take every slot either: with the defaults, nine hung hosts still leave room for the rest. The same rule means that while only a few hosts have deliveries waiting, a node keeps about 40 of its 50 slots busy.
+
 A new delivery starts as soon as the change that created it commits. A retry is picked up within half a second of its scheduled time when a slot is free.
 
 ## Security

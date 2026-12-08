@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"math/rand/v2"
 	"time"
 
 	"strait/internal/domain"
 
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/sourcegraph/conc/panics"
 	"go.opentelemetry.io/otel"
@@ -74,6 +76,9 @@ func (d *dispatcher) fill(ctx, sendCtx context.Context) {
 		d.more = true
 		return
 	}
+	// shared is what any host may fill. The rest of the free slots is for hosts
+	// that hold none.
+	shared := max(0, d.worker.concurrency-reservedSlots(d.worker.concurrency)-d.slots)
 
 	// The claim is not canceled with the worker: a claim that commits after
 	// its caller gave up would leave rows leased with nobody sending them.
@@ -84,9 +89,11 @@ func (d *dispatcher) fill(ctx, sendCtx context.Context) {
 
 	deliveries, err := d.worker.store.ClaimDueWebhookDeliveries(claimCtx, domain.WebhookClaim{
 		Limit:    free,
+		Reserved: free - shared,
 		PerHost:  d.worker.hostConcurrency,
 		InFlight: maps.Clone(d.held),
 		Lease:    deliveryClaimLease,
+		Start:    walkStart(),
 	})
 	if err != nil {
 		d.more = false
@@ -95,16 +102,32 @@ func (d *dispatcher) fill(ctx, sendCtx context.Context) {
 	}
 	span.SetAttributes(attribute.Int("claim.size", len(deliveries)))
 	if len(deliveries) == 0 {
-		d.more = false
+		// Rows may be held back by the reserve or a full host, and become
+		// claimable when a request finishes.
+		d.more = shared == 0 || d.hostSaturated()
 		return
 	}
 	deliveryMetrics().claimSize.Record(claimCtx, int64(len(deliveries)))
+	if walked := lo.CountBy(deliveries, func(delivery domain.WebhookDelivery) bool { return delivery.FromHostWalk }); walked > 0 {
+		deliveryMetrics().claimedByHostWalk.Add(claimCtx, int64(walked))
+		span.SetAttributes(attribute.Int("claim.walked", walked))
+	}
 
 	d.worker.syncCircuits(claimCtx, deliveries)
 	for _, unit := range d.worker.deliveryUnits(deliveries) {
 		d.start(sendCtx, unit)
 	}
-	d.more = len(deliveries) >= free || d.hostSaturated()
+	d.more = len(deliveries) >= shared || d.hostSaturated()
+}
+
+// reservedSlots is how many of a node's slots only hosts holding none may take,
+// so that fewer hanging hosts than that can never fill the node.
+func reservedSlots(concurrency int) int { return max(1, concurrency/5) }
+
+// walkStart draws where a claim begins its walk over the hosts, from the whole
+// range of their hashes.
+func walkStart() int64 {
+	return int64(rand.Uint64()) //nolint:gosec // A position, not a secret; the wrap to negative is intended.
 }
 
 func (d *dispatcher) start(ctx context.Context, unit deliveryUnit) {

@@ -791,7 +791,10 @@ type WebhookDelivery struct {
 	ClaimToken     string     `json:"-"`
 	LeaseExpiresAt *time.Time `json:"-"`
 	// EndpointHost is the host a claim counted this delivery against.
-	EndpointHost string    `json:"-"`
+	EndpointHost string `json:"-"`
+	// FromHostWalk is set by a claim that found this delivery only by walking
+	// the hosts, past the oldest rows.
+	FromHostWalk bool      `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -800,9 +803,14 @@ type WebhookDelivery struct {
 // start at once.
 type WebhookClaim struct {
 	Limit    int            // free delivery slots
+	Reserved int            // of those, slots a host may take only when it holds none, one each
 	PerHost  int            // most deliveries the node holds for one endpoint host
 	InFlight map[string]int // deliveries the node already holds, by host
 	Lease    time.Duration
+	// Start is where a claim that has to look past the oldest rows begins its
+	// walk over the hosts. A node draws it at random for each claim, so every
+	// host is visited in turn.
+	Start int64
 }
 
 type WebhookSubscription struct {

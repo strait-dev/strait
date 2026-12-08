@@ -303,7 +303,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | `WEBHOOK_DISPATCH_TIMEOUT` | `15s` | Max time for one webhook delivery attempt. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
 | `WEBHOOK_MAX_ATTEMPTS` | `3` | Max attempts for webhook delivery. |
-| `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. |
+| `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. A fifth of these slots, and at least one, are kept for endpoint hosts with no delivery in progress, so a few slow hosts cannot take them all. |
 | `WEBHOOK_HOST_CONCURRENCY` | `10` | Max concurrent webhook deliveries per process to one endpoint host, so a slow host cannot take every delivery slot. It also caps the size of a batch when `WEBHOOK_BATCH_ENABLED` is set. |
 | `WEBHOOK_BATCH_ENABLED` | `false` | Enable batch webhook delivery when supported by the target. |
 | `WEBHOOK_MAX_BATCH_SIZE` | `50` | Max webhook events in one batch. |

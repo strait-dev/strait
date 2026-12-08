@@ -38,7 +38,7 @@ everystate -workers auto -config specs/webhooks/Webhooks.cfg specs/webhooks/Webh
 
 | Action | Code |
 |---|---|
-| `Claim` | `ClaimDueWebhookDeliveries`, `internal/store/webhook_deliveries.go`; what the node holds per host comes from `dispatcher.fill`, `internal/webhook/dispatcher.go` |
+| `Claim` | `ClaimDueWebhookDeliveries`, `internal/store/webhook_deliveries.go` (which hosts it reaches is modelled in [webhookclaim](../webhookclaim/README.md)); what the node holds per host comes from `dispatcher.fill`, `internal/webhook/dispatcher.go` |
 | `Attempt` | `DeliveryWorker.attemptDelivery`, `internal/webhook/event_notify.go` |
 | `Write` | `outcomeWriter.write`, `internal/webhook/outcomes.go`; `UpdateClaimedWebhookDeliveries` |
 | `Crash`, `Expire` | the process dies, or the claim passes `lease_expires_at` |

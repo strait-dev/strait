@@ -314,17 +314,19 @@ func TestWebhookDeliveryClaimAndListUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "FOR UPDATE OF wd SKIP LOCKED")
 				require.Equal(t, 7, args[0])
-				require.Equal(t, 7, args[1], "no host limit means the claim limit")
-				require.Equal(t, []string{"example.com"}, args[2])
-				require.Equal(t, []int{2}, args[3])
-				require.NotEmpty(t, args[4])
-				require.InDelta(t, 120, args[5], 0.001)
+				require.Equal(t, 7, args[1], "no more can be reserved than the claim takes")
+				require.Equal(t, 7, args[2], "no host limit means the claim limit")
+				require.Equal(t, []string{"example.com"}, args[3])
+				require.Equal(t, []int{2}, args[4])
+				require.Equal(t, int64(-5), args[5])
+				require.NotEmpty(t, args[6])
+				require.InDelta(t, 120, args[7], 0.001)
 				return &mockRows{scanFns: []func(dest ...any) error{webhookDeliveryScanFn(now, true)}}, nil
 			},
 		}
 
 		got, err := New(db).ClaimDueWebhookDeliveries(context.Background(),
-			domain.WebhookClaim{Limit: 7, InFlight: map[string]int{"example.com": 2}})
+			domain.WebhookClaim{Limit: 7, Reserved: 9, InFlight: map[string]int{"example.com": 2}, Start: -5})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "claim-token", got[0].ClaimToken)
