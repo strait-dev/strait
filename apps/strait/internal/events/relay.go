@@ -372,21 +372,21 @@ func (r *Relay) pass(ctx context.Context, fence int64) (passResult, error) {
 		if forward, err = announcedEntries(ctx, tx, announced); err != nil {
 			return err
 		}
-		if done, err = r.write(ctx, tx, events); err != nil {
+		var triedTogether bool
+		if slices.ContainsFunc(events, func(e *batchEvent) bool { return e.entry != nil }) {
+			ok, err := r.passAppendingLast(ctx, tx, events, &done)
+			if err != nil {
+				return err
+			}
+			if ok {
+				return nil
+			}
+			triedTogether = true
+		}
+		if done, err = r.write(ctx, tx, events, triedTogether); err != nil {
 			return err
 		}
-		outcomes := make([]store.OutboxOutcome, 0, len(done.delivered)+len(done.failed))
-		for _, e := range done.delivered {
-			outcomes = append(outcomes, store.OutboxOutcome{
-				ID: e.event.ID, Attempts: e.event.Attempts,
-				// The export would only mark it, and a second write of the row costs
-				// more than the first.
-				ExportDone: r.cfg.Analytics != nil && e.exportsNothing(),
-			})
-		}
-		for _, failed := range done.failed {
-			outcomes = append(outcomes, r.failure(ctx, failed.event, failed.cause))
-		}
+		outcomes := r.outcomes(ctx, done)
 		r.broadcast(ctx, done.delivered)
 		return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
 	})
@@ -413,17 +413,73 @@ func (r *Relay) pass(ctx context.Context, fence int64) (passResult, error) {
 	return passResult{scanned: scanned, more: scanned >= r.cfg.BatchSize || setAside > 0}, nil
 }
 
+// outcomes is what the pass records for each event it handled.
+func (r *Relay) outcomes(ctx context.Context, done handled) []store.OutboxOutcome {
+	outcomes := make([]store.OutboxOutcome, 0, len(done.delivered)+len(done.failed))
+	for _, e := range done.delivered {
+		outcomes = append(outcomes, store.OutboxOutcome{
+			ID: e.event.ID, Attempts: e.event.Attempts,
+			// The export would only mark it, and a second write of the row costs
+			// more than the first.
+			ExportDone: r.cfg.Analytics != nil && e.exportsNothing(),
+		})
+	}
+	for _, failed := range done.failed {
+		outcomes = append(outcomes, r.failure(ctx, failed.event, failed.cause))
+	}
+	return outcomes
+}
+
+// passAppendingLast handles the events so that the Record append is the last write of the pass's
+// transaction. An append locks the head of each chain it adds to until the transaction ends, so
+// whatever runs after it (the barriers, the broadcast, the mark) lengthens every other appender's
+// wait. The broadcast goes out before the append, which keeps its guarantee: a pass that does not
+// commit leaves its events unmarked, so the next pass broadcasts them again.
+//
+// It reports false, having left no write behind, when anything in it fails: the caller then
+// writes the events one at a time, where one that cannot be written leaves nothing of itself
+// behind and holds back only its own aggregate. The events it broadcast before failing are
+// broadcast again then, which a consumer already tolerates.
+func (r *Relay) passAppendingLast(ctx context.Context, tx Store, events []*batchEvent, out *handled) (bool, error) {
+	var done handled
+	err := tx.InTx(ctx, func(savepoint Store) error {
+		started := time.Now()
+		if err := writeRows(ctx, savepoint, false, events...); err != nil {
+			return err
+		}
+		var settleErr error
+		if done, settleErr = r.settle(ctx, events, started, nil); settleErr != nil {
+			return settleErr
+		}
+		r.broadcast(ctx, done.delivered)
+		if err := savepoint.MarkOutboxEvents(ctx, relayScope, r.outcomes(ctx, done), r.cfg.Analytics == nil); err != nil {
+			return err
+		}
+		return appendEntries(ctx, savepoint, events)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		r.cfg.Logger.Warn("handling a pass with the append last failed, writing one event at a time",
+			"events", len(events), "error", describe(err))
+		return false, nil
+	}
+	*out = done
+	return true, nil
+}
+
 // write writes the rows of the events. They go in together, under one savepoint
 // and with one statement per table. When any of that fails, the events are
 // written one at a time, each under its own savepoint, so one that cannot be
 // written leaves nothing of itself behind and holds back itself and the later
 // events of its aggregate, and no other.
-func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (handled, error) {
+func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent, triedTogether bool) (handled, error) {
 	started := time.Now()
-	apart := false
-	if slices.ContainsFunc(events, (*batchEvent).writes) {
+	apart := triedTogether
+	if !triedTogether && slices.ContainsFunc(events, (*batchEvent).writes) {
 		err := tx.InTx(ctx, func(savepoint Store) error {
-			return writeRows(ctx, savepoint, events...)
+			return writeRows(ctx, savepoint, true, events...)
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -435,6 +491,16 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (hand
 		}
 	}
 
+	var apartFn func(*batchEvent) error
+	if apart {
+		apartFn = func(e *batchEvent) error { return writeApart(ctx, tx, e) }
+	}
+	return r.settle(ctx, events, started, apartFn)
+}
+
+// settle decides, event by event, which were delivered and which failed. A failure holds back the
+// later events of its aggregate. apart, when set, writes an event's rows on its own.
+func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.Time, apart func(*batchEvent) error) (handled, error) {
 	done := handled{delivered: make([]*batchEvent, 0, len(events))}
 	blocked := make(map[aggregateKey]bool)
 	barriers := barrierPass{budget: r.cfg.BarrierPassBudget}
@@ -450,8 +516,8 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent) (hand
 			err = r.writeBarrier(ctx, e.event, &barriers)
 		}
 		switch {
-		case apart && err == nil && e.writes():
-			err = writeApart(ctx, tx, e)
+		case apart != nil && err == nil && e.writes():
+			err = apart(e)
 		case e.fansOut():
 			// The event's rows went in with everyone's, so its span covers that.
 			_, span := otel.Tracer("strait").Start(publisherTrace(ctx, e.event), deliverSpanName,
@@ -515,23 +581,18 @@ func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, pass 
 
 var errBarrierSkipped = errors.New("an earlier barrier in the pass failed")
 
-// writeRows writes what the events call for, one statement per table. The Record
-// append comes last: it locks the head of each chain it adds to until the pass
-// commits.
-func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
+// writeRows writes what the events call for, one statement per table. With withAudit the Record
+// append comes last: it locks the head of each chain it adds to until the pass commits.
+func writeRows(ctx context.Context, tx Store, withAudit bool, events ...*batchEvent) error {
 	var (
 		webhooks      []store.OutboxWebhookDelivery
 		notifications []domain.NotificationDelivery
 		drainRuns     []store.OutboxLogDrainRun
-		entries       []*domain.AuditEvent
 		samples       []store.JobRunSample
 	)
 	for _, e := range events {
 		webhooks = append(webhooks, e.webhooks...)
 		notifications = append(notifications, e.notifications...)
-		if e.entry != nil {
-			entries = append(entries, e.entry)
-		}
 		if e.sample != nil {
 			samples = append(samples, *e.sample)
 		}
@@ -559,10 +620,25 @@ func writeRows(ctx context.Context, tx Store, events ...*batchEvent) error {
 			return &sinkError{sink: sinkLogDrain, err: err}
 		}
 	}
-	if len(entries) > 0 {
-		if err := tx.AppendAuditEventsUnannounced(ctx, entries...); err != nil {
-			return &sinkError{sink: sinkAudit, err: err}
+	if withAudit {
+		return appendEntries(ctx, tx, events)
+	}
+	return nil
+}
+
+// appendEntries appends the Record entries of the events in one statement per chain.
+func appendEntries(ctx context.Context, tx Store, events []*batchEvent) error {
+	var entries []*domain.AuditEvent
+	for _, e := range events {
+		if e.entry != nil {
+			entries = append(entries, e.entry)
 		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if err := tx.AppendAuditEventsUnannounced(ctx, entries...); err != nil {
+		return &sinkError{sink: sinkAudit, err: err}
 	}
 	return nil
 }
@@ -574,7 +650,7 @@ func writeApart(ctx context.Context, tx Store, e *batchEvent) error {
 	defer span.End()
 
 	return tx.InTx(ctx, func(savepoint Store) error {
-		return writeRows(ctx, savepoint, e)
+		return writeRows(ctx, savepoint, true, e)
 	})
 }
 

@@ -580,7 +580,9 @@ func TestRelayAppendFallbackOnPostgres(t *testing.T) {
 			`SELECT last_error, attempts FROM event_outbox WHERE id = $1 AND published_at IS NULL`, refused).Scan(&lastError, &attempts))
 		assert.Equal(t, "audit: database error 23505", lastError)
 		assert.Equal(t, 1, attempts)
-		assert.Len(t, sinks.envelopes(t), 2)
+		// The pass announces before its append: the try with all three announces three, and the
+		// retry announces the two it delivers again.
+		assert.Len(t, sinks.envelopes(t), 5)
 		verification, err := f.queries.VerifyAuditChain(f.ctx, f.project)
 		require.NoError(t, err)
 		assert.True(t, verification.Valid, verification.Error)

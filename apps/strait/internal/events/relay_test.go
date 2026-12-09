@@ -70,6 +70,8 @@ type relayMemory struct {
 	appends []int
 	// refused is the subject of an entry the Record will not take.
 	refused string
+	// beforeAppend runs as the Record append starts.
+	beforeAppend func()
 
 	// depth is the number of transactions open, and savepoints the number of
 	// nested ones that were opened.
@@ -324,6 +326,9 @@ func (m *relayMemory) ListRecordRanges(_ context.Context, _ store.SystemScope, r
 }
 
 func (m *relayMemory) AppendAuditEventsUnannounced(_ context.Context, events ...*domain.AuditEvent) error {
+	if m.beforeAppend != nil {
+		m.beforeAppend()
+	}
 	m.appends = append(m.appends, len(events))
 	if err := m.fail["audit"]; err != nil {
 		return err
@@ -750,6 +755,22 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 		}
 	})
 
+	t.Run("EVT-027 the append is the last write of the pass", func(t *testing.T) {
+		t.Parallel()
+		memory := newMemory(t)
+		relay, sinks := newTestRelay(t, memory)
+		var announced, marked int
+		memory.beforeAppend = func() {
+			announced = len(sinks.messages)
+			marked = len(memory.published)
+		}
+
+		require.NoError(t, relay.Drain(t.Context()))
+
+		assert.Equal(t, 3, announced, "the live updates go out before the append takes the chain heads")
+		assert.Equal(t, 3, marked, "so does the mark of the events")
+	})
+
 	t.Run("EVT-060 an entry the record refuses holds back its own event only", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
@@ -765,7 +786,10 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 		assert.Equal(t, good, appended)
 		assert.Len(t, memory.webhooks, 2, "the refused event leaves no half fan-out")
 		assert.ElementsMatch(t, good, slices.Collect(maps.Keys(memory.published)))
-		assert.Equal(t, good, envelopeIDs(t, sinks.messages))
+		// Announced before the append, so the try with all three announces all three in seq order and
+		// the retry announces the two that were delivered again.
+		assert.Equal(t, []string{memory.events[0].ID, memory.events[1].ID, memory.events[2].ID, good[0], good[1]},
+			envelopeIDs(t, sinks.messages))
 		assert.Equal(t, "audit: failed", memory.outcomes[memory.events[1].ID].Error)
 		assert.Equal(t, 1, memory.outcomes[memory.events[1].ID].Attempts, "one pass counts one attempt")
 	})
@@ -1091,7 +1115,9 @@ func TestRelayOrder(t *testing.T) {
 		require.NoError(t, relay.Drain(context.Background()))
 		require.NoError(t, relay.Drain(context.Background()))
 
-		assert.Equal(t, []string{other.ID}, envelopeIDs(t, sinks.messages))
+		// The pass announces before it appends, so the try with every event announces all three in
+		// seq order; the retry that holds back the held aggregate announces the free event again.
+		assert.Equal(t, []string{first.ID, later.ID, other.ID, other.ID}, envelopeIDs(t, sinks.messages))
 		assert.False(t, memory.published[later.ID])
 		assert.Zero(t, memory.outcomes[later.ID].Attempts)
 	})
