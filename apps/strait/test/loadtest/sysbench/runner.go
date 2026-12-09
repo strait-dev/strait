@@ -495,6 +495,47 @@ func (e *env) triggerToStart(samples []sample) ([]time.Duration, int) {
 	return out, missing
 }
 
+// startStages splits trigger_to_start at the points the database stamps: the run's insert
+// (queued_at) and its claim (started_at). The first stage is the trigger request, the second
+// the wait for a claim, the third the dispatch to the endpoint. It returns nothing when the
+// runs table has no such columns, and every stage from the same host clock, so the stages add up
+// to trigger_to_start.
+func (e *env) startStages(ctx context.Context, samples []sample) map[string][]time.Duration {
+	if e.runsConn == nil || e.runsTable != "runs" || len(samples) == 0 {
+		return nil
+	}
+	sent := make(map[string]time.Time, len(samples))
+	ids := make([]string, 0, len(samples))
+	for _, s := range samples {
+		sent[s.RunID] = s.SentAt
+		ids = append(ids, s.RunID)
+	}
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	rows, err := e.runsConn.Query(ctx, statementMarker+` SELECT id::text, queued_at, started_at FROM runs
+		WHERE id = ANY($1::uuid[]) AND queued_at IS NOT NULL AND started_at IS NOT NULL`, ids)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	stages := map[string][]time.Duration{}
+	for rows.Next() {
+		var id string
+		var queued, started time.Time
+		if err := rows.Scan(&id, &queued, &started); err != nil {
+			return nil
+		}
+		call, ok := e.endpoint.arrival(id)
+		if !ok {
+			continue
+		}
+		stages["stage_trigger_to_queued"] = append(stages["stage_trigger_to_queued"], queued.Sub(sent[id]))
+		stages["stage_queued_to_claimed"] = append(stages["stage_queued_to_claimed"], started.Sub(queued))
+		stages["stage_claimed_to_endpoint"] = append(stages["stage_claimed_to_endpoint"], call.Arrived.Sub(started))
+	}
+	return stages
+}
+
 func (e *env) stop(ctx context.Context) {
 	e.closeConns(ctx)
 	if e.server != nil {

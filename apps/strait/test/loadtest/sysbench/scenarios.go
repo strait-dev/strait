@@ -95,6 +95,9 @@ func (e *env) finishLoad(ctx context.Context, res *result, samples []sample, loa
 	}
 	starts, missing := e.triggerToStart(samples)
 	res.latency("trigger_to_start", starts)
+	for name, stage := range e.startStages(ctx, samples) {
+		res.latency(name, stage)
+	}
 	res.value("never_started", float64(missing))
 	if arrived < len(ids) {
 		res.notef("%d of %d accepted runs never reached the endpoint within %s of the load ending", len(ids)-arrived, len(ids), wait)
