@@ -17,7 +17,6 @@ import (
 // documented or deleted package stays listed, so the list only shrinks.
 var undocumented = []string{
 	"store",
-	"worker",
 }
 
 const templateDoc = "apps/strait/docs/contributing/module-readme.md"
