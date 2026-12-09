@@ -76,10 +76,18 @@ func statementTrack() string {
 	return "all"
 }
 
+// statementLogDir is where a run writes Postgres's statement log of its
+// measured window (SYSBENCH_PG_LOG_DIR), or empty when it is off. The log makes
+// the server slower, so a run that sets it is for attributing commits to their
+// sources, not for comparing throughput.
+func statementLogDir() string {
+	return os.Getenv("SYSBENCH_PG_LOG_DIR")
+}
+
 // startInfra (re)creates both containers and waits until they answer.
 func startInfra(ctx context.Context) (*infra, error) {
 	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
-	if _, err := docker(ctx, "run", "-d", "--name", postgresName,
+	args := []string{"run", "-d", "--name", postgresName,
 		"-p", fmt.Sprintf("127.0.0.1:%d:5432", postgresPort),
 		"-e", "POSTGRES_USER=bench", "-e", "POSTGRES_PASSWORD=bench", "-e", "POSTGRES_DB=postgres",
 		postgresImage, "postgres",
@@ -89,9 +97,15 @@ func startInfra(ctx context.Context) (*infra, error) {
 		"-c", "max_wal_senders=10",
 		"-c", "max_connections=400",
 		"-c", "shared_preload_libraries=pg_stat_statements",
-		"-c", "pg_stat_statements.track="+statementTrack(),
+		"-c", "pg_stat_statements.track=" + statementTrack(),
 		"-c", "pg_stat_statements.max=10000",
-	); err != nil {
+	}
+	if statementLogDir() != "" {
+		// Every statement with its transaction id, so a post-run pass can count
+		// the transactions by what ran in them (the commits of each source).
+		args = append(args, "-c", "log_statement=all", "-c", "log_min_duration_statement=0", "-c", "log_line_prefix=%m|%p|%v|")
+	}
+	if _, err := docker(ctx, args...); err != nil {
 		return nil, err
 	}
 	if _, err := docker(ctx, "run", "-d", "--name", redisName,

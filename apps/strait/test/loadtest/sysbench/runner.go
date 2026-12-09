@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -226,6 +228,7 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 			return fmt.Errorf("write diagnostics: %w", err)
 		}
 	}
+	e.writeStatementLog(ctx, res)
 	e.outboxDelivery(ctx, res)
 	res.PeakConnections, res.AvgConnections = peak, avg
 	res.ServerRSSMB = float64(e.server.rssKB()) / 1024
@@ -233,6 +236,11 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 	res.ServerCPUPct = 100 * serverCPU.Seconds() / wall.Seconds()
 	res.PostgresCPUPct = 100 * pgCPU.Seconds() / wall.Seconds()
 	res.HarnessCPUPct = 100 * selfCPU.Seconds() / wall.Seconds()
+	// Per second figures stand beside the per run ones, so a window with no
+	// runs (an idle server) still reports what it cost.
+	res.value("window_secs", wall.Seconds())
+	res.value("commits_per_sec", float64(snap.Commits+snap.Rollbacks-e.beginSnap.Commits-e.beginSnap.Rollbacks)/wall.Seconds())
+	res.value("statements_per_sec", float64(snap.Statements-e.beginSnap.Statements)/wall.Seconds())
 	if runs > 0 {
 		n := float64(runs)
 		res.StatementsPerRun = float64(snap.Statements-e.beginSnap.Statements) / n
@@ -242,6 +250,28 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 		res.PostgresCPUPerRun = pgCPU.Seconds() * 1000 / n
 	}
 	return nil
+}
+
+// writeStatementLog saves the statement log of the window when
+// SYSBENCH_PG_LOG_DIR asks for it.
+func (e *env) writeStatementLog(ctx context.Context, res *result) {
+	dir := statementLogDir()
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		res.notef("statement log not written: %v", err)
+		return
+	}
+	// Postgres writes its log to stderr, so both streams are the log.
+	logs, err := exec.CommandContext(ctx, "docker", "logs", "--since", e.beginAt.Format(time.RFC3339Nano), postgresName).CombinedOutput()
+	if err != nil {
+		res.notef("statement log not read: %v", err)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, e.diagLabel+".pglog"), logs, 0o644); err != nil {
+		res.notef("statement log not written: %v", err)
+	}
 }
 
 // outboxDelivery adds how long the events of the window waited to be published.
