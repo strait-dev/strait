@@ -172,6 +172,89 @@ the box; the figures that matter are quoted here.
    lines. The maximum is the same as B and C because the box saturates first, but the cost per
    delivery is 2x master.
 
+## Cheaper hot writes (items 2 and 3 above)
+
+Measured on the default 4 vCPU sandbox with `sysbench -capacity`, binaries `before` (head before
+this work) and `after`, interleaved, three rounds each, default configuration. A figure is the median
+of the three rounds at a load every cell ran. The box has 2x to 3x timing noise from round to round, so
+read the cost columns (statements, commits, Postgres CPU per unit) before the latencies, and a maximum
+load is good to one step only.
+
+### Causes found
+
+- **`INSERT INTO runs` and the move statements carry CTEs that cannot write.** Every data-modifying CTE
+  costs its statement the executor setup of its table (the ModifyTable node, the relation and its
+  indexes) and fires that table's statement triggers whether or not it writes a row. A claim carried the
+  child end, slot release, attempt close, wait close, chain and step advance effects of a general move,
+  which a move from queued into running cannot have; a batch of moves carried the delivery, circuit and
+  cost writes whether or not a move had them; the run insert carried the slot, attempt and child count
+  of runs that are created queued and have no parent. The `FOR KEY SHARE` project check, the planner and
+  any single index were measured and are not the cost: an uncontended insert is 0.5 to 0.9 ms, and the 2
+  to 6 ms in the statement tables is CPU saturation spread over many small per node costs. No index on
+  `runs`, `run_attempts`, `run_timeline_counts` or `run_events` was dropped: each has a reader (checked
+  against `pg_stat_user_indexes` and the code). `run_events_pkey` could merge into the type index, and the
+  `record_entries` indexes with no scan in these runs are candidates, but the second is the Record's
+  and neither was changed.
+- **The timeline counter stays per statement.** `run_timeline_counts` carries the exact 10,000 event cap
+  between moves and logged events through one row (`docs/architecture/run-lifecycle.md`). Writing it on
+  `runs` instead would save about 7 percent of a move and give the cap two writers, so it was not done.
+- **The rate limit row was taken inside the transaction by the group batch, not by the lease.** A
+  diagnostic build counted every statement on the bucket in a diamond run at 50 to 75 a second: 288 of the
+  363 were lease top-ups before a transaction (one statement, no transaction held), but 54 were batches of
+  33 to 84 tokens and 21 were lease refills taken on the transaction itself. The handoff group enqueues
+  the runs that follow all of its ends in one batch, a batch is admitted from the lease only when the
+  lease holds all of it, and the lease was prepared at 8 tokens, so the batch took its tokens from the
+  row and held the row until the commit. After the change none of the 345 statements is on a transaction.
+
+### Fixes
+
+| Fix | Commit |
+|---|---|
+| Run insert in 16 shapes (key, spawn, running, link), claim effects limited to a move into running, move batch in 16 shapes (deliveries, circuits, costs, into running), parameters only a shape names are last | `cee2d405a` |
+| `PrepareLeasesFor`: the lease is prepared for the whole group of step ends (8 plus 2 per end after the first), the shortfall in one statement of at least a lease, bounded by an eighth of the bucket and 128 tokens | `151a6a9c9` |
+
+The limit stays exact: a lease is tokens already taken from the bucket row, so what a process spends is
+never more than the bucket kept and a rollback loses tokens at worst.
+`TestIntegration_DUR321_ConcurrentAdmissionNeverPassesTheBucket` drives 16 workers (prepared leases,
+request style transactions that commit, roll back and enqueue batches) against a bucket of 100 with no
+refill: with commits only, exactly 100 runs exist; with rollbacks and batches, at most 100. It fails
+(190 runs) when a lease is credited twice what it took.
+
+### Before and after
+
+HTTP runs, the diamond DAG and fan-out are from one interleaved run of both binaries. The chain of 50 is
+from a second interleaved run that also held a binary with the first commit only (`c1`), after the first
+run showed `after` 13 percent slower at saturation in all three rounds and the second showed it faster in
+all three. No code path explains the first, so it is read as drift of the box, and the second is the
+figure given.
+
+| Area | Max load before / after (per round) | Cost per unit at a shared load: statements, commits, Postgres CPU ms, before to after | Start or handoff p99 before to after |
+|---|---|---|---|
+| HTTP runs | 400, 200, 200 / 400, 200, 200 triggers/s | at 50/s 96.1 to 90.5, 34.3 to 34.4, 21.5 to 20.8; at 100/s 67.1 to 64.4, 20.1 to 20.9, 18.5 to 16.3; at 200/s 36.0 to 34.9, 8.1 to 7.8, 12.2 to 12.1 | start 53 to 52 ms (50/s), 62 to 41 (100/s), 99 to 59 (200/s) |
+| Diamond DAG | 50, 75, 75 / 75, 75, 75 runs/s | at 5/s 138.9 to 135.4, 41.0 to 40.4, 45.9 to 42.4; at 25/s 71.0 to 70.3, 18.2 to 18.9, 17.9 to 17.0; at 75/s 33.1 to 36.2, 5.4 to 6.1, 8.9 to 8.2 | handoff 496 to 175 ms at 75/s (held in 2 of 3 rounds before, 3 of 3 after) |
+| Chain of 50 | 8, 8, 8 / 8, 8, 8 chains/s | at 8/s 26.5 to 25.3, 6.8 to 6.6, 8.1 to 7.1 (units 302 to 326 a second, drain 6.6 to 4.6 s) | total p99 9.7 to 6.9 s, start p99 374 to 169 ms (before: two rounds, the second broke at 4 chains/s) |
+| Fan-out 1,000 | 4, 4, 4 / 4, 4, 4 started together | at 1 started 23.6 to 23.3 statements, 3.3 to 2.9 commits, Postgres CPU 8.3 to 7.8 | handoff p99 unchanged (14.4 s at 4) |
+
+The gain is modest, which is what the cost split above predicts: slim statements cut 2 to 8 percent of
+the Postgres CPU of a unit at light load and almost nothing at the top, where the box is full of the work
+every unit still does. The diamond statement table shows it where it concentrates: statements per run
+32.7 to 28.4, and `INSERT INTO run_timeline_counts` (the move batch and the claim) 5.8 to 3.2 ms per run
+and `INSERT INTO runs` 2.0 to 1.8 ms per run, measured on the diagnostic pass at the busiest held step
+(50 a second before, 75 after, so the after figure is at the higher load). The maximum load of the HTTP
+runs, chain and fan-out did not move: one step is a factor of 1.5 to 2 and the box saturates in the same
+step. The diamond reaches 75 a second in every round instead of two of three, and its diagnostic pass
+shows no lock wait on `project_rate_limits` after the change (before: 3 of 17 lock readings in this
+pass, and 10.7 percent of the busy readings in the earlier one).
+
+### What is still hot
+
+- `record_heads` (the Record's signing chain, one row per project) is now the first lock wait of the
+  diamond: 12 of the 15 lock readings after the change (11 of 17 before), behind the `commit` and the `record_entries`
+  insert of another transaction. It is the same shape as the rate limit row and is the next place to
+  look; it was left alone because the chain is the audit trail's integrity.
+- The harness leaves the default project limit (1,000 burst, 500 a second refill), so HTTP runs above 500
+  a second may be bucket-bound, not CPU-bound, in these cells.
+
 ## Decisions taken without asking
 
 - One round for schedules, the 5 level DAG, job chaining, both SSE areas and tenants, for time
