@@ -45,6 +45,7 @@ type ListRunsInput struct {
 	MetadataValue   string   `query:"metadata_value"`
 	TriggeredBy     string   `query:"triggered_by"`
 	BatchID         string   `query:"batch_id"`
+	JobID           string   `query:"job_id" doc:"Lists only the runs of this job. A job of another project lists nothing."`
 	PayloadContains string   `query:"payload_contains"`
 	ExecutionMode   string   `query:"execution_mode"`
 	FailureReason   string   `query:"failure_reason"`
@@ -88,6 +89,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 			query.metadataValue,
 			query.triggeredBy,
 			query.batchID,
+			query.jobID,
 			query.payloadContains,
 			query.executionMode,
 			query.failureReason,
@@ -95,7 +97,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 			query.cursor,
 		)
 	} else {
-		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.payloadContains, query.executionMode, query.failureReason, query.limit+1, query.cursor)
+		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.jobID, query.payloadContains, query.executionMode, query.failureReason, query.limit+1, query.cursor)
 	}
 	if listErr != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
@@ -1001,7 +1003,7 @@ func (s *Server) listRunsWithFilters(
 	statusQuery *domain.RunStateName,
 	statuses map[domain.RunStateName]struct{},
 	tagKey, tagValue string,
-	metadataKey, metadataValue, triggeredBy, batchID *string,
+	metadataKey, metadataValue, triggeredBy, batchID, jobID *string,
 	payloadContains json.RawMessage,
 	executionMode *domain.ExecutionMode,
 	failureReason *domain.FailureReason,
@@ -1009,7 +1011,7 @@ func (s *Server) listRunsWithFilters(
 	cursor *domain.PageCursor,
 ) ([]domain.JobRun, error) {
 	if lister, ok := s.store.(interface {
-		ListRunsByProjectFilteredScoped(context.Context, store.TenantScope, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *domain.PageCursor) ([]domain.JobRun, error)
+		ListRunsByProjectFilteredScoped(context.Context, store.TenantScope, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *domain.PageCursor) ([]domain.JobRun, error)
 	}); ok {
 		statusList := make([]domain.RunStateName, 0, len(statuses))
 		for status := range statuses {
@@ -1030,6 +1032,7 @@ func (s *Server) listRunsWithFilters(
 			metadataValue,
 			triggeredBy,
 			batchID,
+			jobID,
 			payloadContains,
 			executionMode,
 			failureReason,
@@ -1056,6 +1059,7 @@ func (s *Server) listRunsWithFilters(
 			metadataValue,
 			triggeredBy,
 			batchID,
+			jobID,
 			payloadContains,
 			executionMode,
 			failureReason,

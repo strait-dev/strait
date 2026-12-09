@@ -177,7 +177,7 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 			cap1 := newFuzzCaptureDB()
 			q := New(cap1)
 			mk := key
-			_, err := q.ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, &mk, nil, nil, nil, nil, nil, nil, 10, nil)
+			_, err := q.ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, &mk, nil, nil, nil, nil, nil, nil, nil, 10, nil)
 			require.Error(t,
 				err)
 			require.ErrorIs(t,
@@ -212,7 +212,7 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 			q := New(cap2)
 			mk := key
 			mv := value
-			_, err := q.ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, &mk, &mv, nil, nil, nil, nil, nil, 10, nil)
+			_, err := q.ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, &mk, &mv, nil, nil, nil, nil, nil, nil, 10, nil)
 			require.Error(t,
 				err)
 			require.False(t,

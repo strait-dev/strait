@@ -483,7 +483,7 @@ func (mock *APIStoreMock) ListNotificationDeliveriesScoped(ctx context.Context, 
 	return mock.ListNotificationDeliveries(ctx, scope.ProjectID(), limit, cursor)
 }
 
-func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID, jobID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	return mock.ListRunsByProject(ctx, scope.ProjectID(), status, metadataKey, metadataValue, triggeredBy, batchID, payloadContains, executionMode, failureReason, limit, cursor)
 }
 

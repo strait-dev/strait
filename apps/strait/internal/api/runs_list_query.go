@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
 
 	"strait/internal/domain"
 )
@@ -17,6 +18,7 @@ type listRunsQuery struct {
 	metadataValue   *string
 	triggeredBy     *string
 	batchID         *string
+	jobID           *string
 	payloadContains json.RawMessage
 	executionMode   *domain.ExecutionMode
 	failureReason   *domain.FailureReason
@@ -46,6 +48,11 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 		return listRunsQuery{}, huma.Error400BadRequest("tag_key and metadata_key filters are mutually exclusive")
 	}
 
+	jobID, err := parseRunJobIDFilter(input.JobID)
+	if err != nil {
+		return listRunsQuery{}, err
+	}
+
 	payloadContains, err := parsePayloadContains(input.PayloadContains)
 	if err != nil {
 		return listRunsQuery{}, err
@@ -72,6 +79,7 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 		metadataValue:   optionalString(input.MetadataValue),
 		triggeredBy:     optionalString(input.TriggeredBy),
 		batchID:         optionalString(input.BatchID),
+		jobID:           jobID,
 		payloadContains: payloadContains,
 		executionMode:   executionMode,
 		failureReason:   failureReason,
@@ -82,6 +90,20 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 
 func (q listRunsQuery) usesFilteredStorePath(environmentID string) bool {
 	return environmentID != "" || q.tagKey != "" || len(q.statuses) > 1
+}
+
+// parseRunJobIDFilter reads the job_id filter. The column holds UUIDs, so any other
+// spelling is the caller's mistake and is answered here, not by the database.
+func parseRunJobIDFilter(raw string) (*string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil || len(raw) != len(uuid.Nil.String()) {
+		return nil, huma.Error400BadRequest("job_id is invalid")
+	}
+	canonical := parsed.String()
+	return &canonical, nil
 }
 
 func parsePayloadContains(raw string) (json.RawMessage, error) {

@@ -24189,6 +24189,8 @@ export interface operations {
         metadata_value?: string;
         triggered_by?: string;
         batch_id?: string;
+        /** @description Lists only the runs of this job. A job of another project lists nothing. */
+        job_id?: string;
         payload_contains?: string;
         execution_mode?: string;
         failure_reason?: string;

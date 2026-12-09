@@ -221,3 +221,83 @@ func TestHandleListRuns_StatusesMultiValueFiltersResults(t *testing.T) {
 			Equal(gotIDs,
 				wantIDs))
 }
+
+func TestHandleListRuns_JobIDFilter(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	st := runsFilterStoreForTest(t)
+	cleanRunsFilterTables(t, ctx)
+
+	projectID := testutil.ID("proj-runs-job-filter")
+	otherProjectID := testutil.ID("proj-runs-job-filter-other")
+	job := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeHTTP)
+	sibling := createRunsFilterJob(t, ctx, st, projectID, domain.ExecutionModeHTTP)
+	foreign := createRunsFilterJob(t, ctx, st, otherProjectID, domain.ExecutionModeHTTP)
+
+	failed := createRunsFilterRun(t, ctx, st, job, domain.RunStateFailed, nil, "api", domain.FailureReasonJobError, domain.ExecutionModeHTTP)
+	completed := createRunsFilterRun(t, ctx, st, job, domain.RunStateCompleted, nil, "api", domain.FailureReasonNone, domain.ExecutionModeHTTP)
+	// The sibling's runs are newer, so a filter that is ignored lists them first.
+	siblingRun := createRunsFilterRun(t, ctx, st, sibling, domain.RunStateCompleted, nil, "api", domain.FailureReasonNone, domain.ExecutionModeHTTP)
+	foreignRun := createRunsFilterRun(t, ctx, st, foreign, domain.RunStateCompleted, nil, "api", domain.FailureReasonNone, domain.ExecutionModeHTTP)
+
+	srv := newTestServer(t, st, nil, nil)
+	list := func(t *testing.T, query string) (int, []domain.JobRun) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?"+query, "", projectID))
+		if w.Code != http.StatusOK {
+			return w.Code, nil
+		}
+		return w.Code, decodeRunListResponse(t, w.Body.Bytes())
+	}
+	ids := func(runs []domain.JobRun) []string {
+		out := make([]string, 0, len(runs))
+		for _, run := range runs {
+			out = append(out, run.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	t.Run("REST-206 job_id lists only that job's runs", func(t *testing.T) {
+		code, runs := list(t, "job_id="+job.ID)
+		require.Equal(t, http.StatusOK, code)
+		want := []string{failed.ID, completed.ID}
+		slices.Sort(want)
+		require.Equal(t, want, ids(runs))
+		for _, run := range runs {
+			require.Equal(t, job.ID, run.JobID)
+		}
+	})
+
+	t.Run("REST-206 job_id composes with the state filter and the page limit", func(t *testing.T) {
+		code, runs := list(t, "job_id="+job.ID+"&status=failed")
+		require.Equal(t, http.StatusOK, code)
+		require.Equal(t, []string{failed.ID}, ids(runs))
+
+		code, runs = list(t, "job_id="+job.ID+"&limit=1")
+		require.Equal(t, http.StatusOK, code)
+		require.Len(t, runs, 1)
+	})
+
+	t.Run("REST-206 job_id of another project lists nothing", func(t *testing.T) {
+		code, runs := list(t, "job_id="+foreign.ID)
+		require.Equal(t, http.StatusOK, code)
+		require.Empty(t, runs)
+		require.NotContains(t, ids(runs), foreignRun.ID)
+	})
+
+	t.Run("REST-206 no job_id still lists the project's runs", func(t *testing.T) {
+		code, runs := list(t, "limit=50")
+		require.Equal(t, http.StatusOK, code)
+		want := []string{failed.ID, completed.ID, siblingRun.ID}
+		slices.Sort(want)
+		require.Equal(t, want, ids(runs))
+	})
+
+	t.Run("REST-206 a job_id that is not an id is a 400", func(t *testing.T) {
+		code, _ := list(t, "job_id=not-a-real-schedule")
+		require.Equal(t, http.StatusBadRequest, code)
+	})
+}

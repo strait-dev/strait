@@ -278,6 +278,7 @@ type runListFilter struct {
 	metadataValue   *string
 	triggeredBy     *string
 	batchID         *string
+	jobID           *string
 	payloadContains json.RawMessage
 	executionMode   *domain.ExecutionMode
 	failureReason   *domain.FailureReason
@@ -322,6 +323,11 @@ func (f runListFilter) conditions(args *sqlArgs) (join string, where []string) {
 	if f.batchID != nil {
 		where = append(where, "r.batch_id = "+args.add(*f.batchID))
 	}
+	if f.jobID != nil {
+		// Matches idx_runs_definition_created (definition_id, created_at DESC); the project
+		// term stays in the query, so another project's job id lists nothing.
+		where = append(where, "r.definition_id = "+args.add(*f.jobID))
+	}
 	if len(f.payloadContains) > 0 {
 		where = append(where, "r.payload @> "+args.add(f.payloadContains)+"::jsonb")
 	}
@@ -350,7 +356,7 @@ func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter run
 
 // ListRunsByProjectScoped lists the runs of the project, newest first. A soft-deleted project lists
 // none.
-func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID, jobID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectScoped")
 	defer span.End()
 
@@ -364,6 +370,7 @@ func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScop
 		metadataValue:   metadataValue,
 		triggeredBy:     triggeredBy,
 		batchID:         batchID,
+		jobID:           jobID,
 		payloadContains: payloadContains,
 		executionMode:   executionMode,
 		failureReason:   failureReason,
@@ -374,7 +381,7 @@ func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScop
 
 // ListRunsByProjectFilteredScoped is ListRunsByProjectScoped with state set and tag filters. A scope
 // of one environment lists only the runs of that environment's jobs.
-func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope TenantScope, status *domain.RunStateName, statuses []domain.RunStateName, tagKey, tagValue string, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope TenantScope, status *domain.RunStateName, statuses []domain.RunStateName, tagKey, tagValue string, metadataKey, metadataValue, triggeredBy, batchID, jobID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectFilteredScoped")
 	defer span.End()
 
@@ -396,6 +403,7 @@ func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope Ten
 		metadataValue:   metadataValue,
 		triggeredBy:     triggeredBy,
 		batchID:         batchID,
+		jobID:           jobID,
 		payloadContains: payloadContains,
 		executionMode:   executionMode,
 		failureReason:   failureReason,

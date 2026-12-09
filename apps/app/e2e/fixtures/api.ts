@@ -85,7 +85,6 @@ type RawApiResponse<T = unknown> = {
 };
 
 const MAX_THROTTLE_RETRIES = 5;
-const RUN_LIST_MAX_LIMIT = 100;
 // Per-route limits count in one-minute windows, so the wait a shed request
 // names can be most of a minute.
 const MAX_THROTTLE_WAIT_SECONDS = 60;
@@ -402,38 +401,22 @@ export class ApiHelper {
     );
   }
 
-  /**
-   * Lists the project's runs, newest first. GET /v1/runs has no job filter, so
-   * the job_id the caller names is applied here on the run's own job_id.
-   */
-  async listRuns(params?: {
-    job_id?: string;
-    limit?: number;
-    status?: string;
-  }) {
+  /** Lists the project's runs, newest first, optionally those of one job. */
+  listRuns(params?: { job_id?: string; limit?: number; status?: string }) {
     const query = new URLSearchParams();
-    const jobId = params?.job_id;
-    // A job's runs can sit behind other jobs' newer runs, so read the widest
-    // page the API serves before narrowing.
-    const limit = jobId ? RUN_LIST_MAX_LIMIT : params?.limit;
-    if (limit) {
-      query.set("limit", String(limit));
+    if (params?.job_id) {
+      query.set("job_id", params.job_id);
+    }
+    if (params?.limit) {
+      query.set("limit", String(params.limit));
     }
     if (params?.status) {
       query.set("status", params.status);
     }
     const qs = query.toString();
-    const page = await this.request<{
+    return this.request<{
       data: Array<{ id: string; job_id?: string; status: string }>;
     }>("GET", `/v1/runs${qs ? `?${qs}` : ""}`);
-    if (!jobId) {
-      return page;
-    }
-    const matching = page.data.filter((run) => run.job_id === jobId);
-    return {
-      ...page,
-      data: matching.slice(0, params?.limit ?? matching.length),
-    };
   }
 
   getStats() {

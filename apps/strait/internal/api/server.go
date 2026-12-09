@@ -183,7 +183,7 @@ type RunLifecycleStore interface {
 		ctx context.Context,
 		scope store.ProjectScope,
 		status *domain.RunStateName,
-		metadataKey, metadataValue, triggeredBy, batchID *string,
+		metadataKey, metadataValue, triggeredBy, batchID, jobID *string,
 		payloadContains json.RawMessage,
 		executionMode *domain.ExecutionMode,
 		failureReason *domain.FailureReason,
