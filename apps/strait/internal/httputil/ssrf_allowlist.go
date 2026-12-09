@@ -136,12 +136,15 @@ func (a *PrivateAllowlist) permitsName(host string) bool {
 // permitsIP reports whether the private address ip may be reached. named says
 // the host that resolved to it is on the list by name. An address in
 // neverAllowedNets is refused whatever the list holds, in its IPv4-mapped and
-// translated forms too.
+// translated forms too. A listed name reaches any private answer except
+// loopback: the Strait host's own services (Postgres, Redis, the ops port) are
+// reached only when the operator lists a loopback address or range itself, so a
+// drain URL a project user chose cannot be pointed at them through a name.
 func (a *PrivateAllowlist) permitsIP(ip net.IP, named bool) bool {
 	if a == nil || neverAllowed(ip) {
 		return false
 	}
-	if named {
+	if named && !ip.IsLoopback() {
 		return true
 	}
 	for _, network := range a.nets {

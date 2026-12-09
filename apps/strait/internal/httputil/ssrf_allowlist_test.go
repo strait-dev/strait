@@ -173,6 +173,30 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	})
 }
 
+func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) {
+	setLookup(t, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
+
+	t.Run("EVT-276 a listed name that resolves to loopback is refused", func(t *testing.T) {
+		named := mustAllowlist(t, "collector.internal")
+		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", named))
+		rec := &dialRecorder{}
+		dial := safeDialContextAllowing(false, named, rec.dial)
+		_, err := dial(context.Background(), "tcp", "collector.internal:3100")
+		require.ErrorIs(t, err, errResolvedPrivate)
+		assert.Empty(t, rec.addrs(), "loopback was never dialed")
+	})
+
+	t.Run("EVT-276 a listed name reaches loopback when a loopback range is listed too", func(t *testing.T) {
+		named := mustAllowlist(t, "collector.internal", "127.0.0.1/32")
+		require.NoError(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", named))
+		rec := &dialRecorder{}
+		dial := safeDialContextAllowing(false, named, rec.dial)
+		_, err := dial(context.Background(), "tcp", "collector.internal:3100")
+		require.EqualError(t, err, "recorded dial", "the guard let the dial through")
+		assert.Equal(t, []string{"127.0.0.1:3100"}, rec.addrs())
+	})
+}
+
 func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 	broad := mustAllowlist(t, "169.254.0.0/16", "10.0.0.0/8", "168.63.129.16", "fd00:ec2::254", "metadata.google.internal", "instance-data.ec2.internal", "fe80::/10")
 
