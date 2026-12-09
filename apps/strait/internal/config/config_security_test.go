@@ -321,6 +321,41 @@ func TestOperatorAlertWebhookURL(t *testing.T) {
 	})
 }
 
+func TestResendFromEmailRequiredWithAPIKey(t *testing.T) {
+	setEnv := func(t *testing.T, apiKey, from string) {
+		t.Helper()
+		t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
+		t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
+		t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+		setRequiredRuntimeEnv(t)
+		t.Setenv("RESEND_API_KEY", apiKey)
+		t.Setenv("RESEND_FROM_EMAIL", from)
+	}
+	t.Run("key without a from address is refused", func(t *testing.T) {
+		setEnv(t, "re_example_key", "")
+		_, err := Load()
+		require.Error(t, err)
+		assert.Equal(t, "RESEND_FROM_EMAIL", loadErrorField(t, err))
+	})
+	t.Run("blank from address is refused", func(t *testing.T) {
+		setEnv(t, "re_example_key", "   ")
+		_, err := Load()
+		require.Error(t, err)
+		assert.Equal(t, "RESEND_FROM_EMAIL", loadErrorField(t, err))
+	})
+	t.Run("key with a from address is accepted", func(t *testing.T) {
+		setEnv(t, "re_example_key", "noreply@mail.example.com")
+		_, err := Load()
+		require.NoError(t, err)
+	})
+	t.Run("no key needs no from address", func(t *testing.T) {
+		setEnv(t, "", "")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Empty(t, cfg.ResendFromEmail)
+	})
+}
+
 func TestSSLMode_Disable_AllowedInDev(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=disable")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")

@@ -157,7 +157,7 @@ func TestEmailSender_EVT156_UnknownEventFallsBackToGenericMessage(t *testing.T) 
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{}
-	sender := NewEmailSenderWithClient(mock, "")
+	sender := NewEmailSenderWithClient(mock, "noreply@example.com")
 
 	channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
 	delivery := &domain.NotificationDelivery{
@@ -170,7 +170,7 @@ func TestEmailSender_EVT156_UnknownEventFallsBackToGenericMessage(t *testing.T) 
 	defer cancel()
 	require.NoError(t, sender.Send(ctx, channel, delivery))
 	require.Len(t, mock.calls, 1)
-	assert.Equal(t, "noreply@strait.dev", mock.calls[0].From)
+	assert.Equal(t, "noreply@example.com", mock.calls[0].From)
 	assert.Equal(t, "Strait notification: unknown.event", mock.calls[0].Subject)
 	assert.Contains(t, mock.calls[0].Text, "unknown.event")
 	assert.Contains(t, mock.calls[0].Text, `{"field":"value"}`)
@@ -210,4 +210,25 @@ func TestEmailSender_EVT157_InvalidConfig_Fails(t *testing.T) {
 	defer cancel()
 	err := sender.Send(ctx, channel, delivery)
 	require.Error(t, err)
+}
+
+// There is no default sender: an empty from address fails the delivery with
+// the variable to set instead of sending as a domain the operator does not own.
+func TestEmailSender_EmptyFromAddress_FailsWithoutSending(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range []string{"", "   "} {
+		mock := &mockNotificationEmailClient{}
+		sender := NewEmailSenderWithClient(mock, from)
+
+		channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
+		delivery := &domain.NotificationDelivery{
+			EventType: domain.NotificationEventBudgetThreshold,
+			Payload:   json.RawMessage(`{}`),
+		}
+
+		err := sender.Send(context.Background(), channel, delivery)
+		require.ErrorContains(t, err, "RESEND_FROM_EMAIL")
+		assert.Empty(t, mock.calls)
+	}
 }

@@ -47,9 +47,6 @@ func NewEmailSender(client EmailClient, fromEmail string) (*EmailSender, error) 
 // NewEmailSenderWithClient creates an EmailSender with a custom email client.
 // Useful for testing.
 func NewEmailSenderWithClient(client EmailClient, fromEmail string) *EmailSender {
-	if fromEmail == "" {
-		fromEmail = "noreply@strait.dev"
-	}
 	return &EmailSender{
 		client:    client,
 		fromEmail: fromEmail,
@@ -63,6 +60,9 @@ type emailConfig struct {
 func (e *EmailSender) Send(ctx context.Context, channel *domain.NotificationChannel, delivery *domain.NotificationDelivery) error {
 	if e == nil || e.client == nil {
 		return fmt.Errorf("email sender is not configured")
+	}
+	if strings.TrimSpace(e.fromEmail) == "" {
+		return fmt.Errorf("email from address is not configured: set RESEND_FROM_EMAIL")
 	}
 	var cfg emailConfig
 	if err := json.Unmarshal(channel.Config, &cfg); err != nil {

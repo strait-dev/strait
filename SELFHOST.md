@@ -50,7 +50,8 @@ Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_SU
 `.env.selfhost`; without a real key no verification mail is sent, so nobody can sign in to the
 dashboard. `RESEND_SUPPORT_EMAIL` is the from address, on a domain verified in your Resend account.
 It has no default: with a real key and no address, the dashboard answers every request with an error
-that names it. The API works without any of this.
+that names it. Set `RESEND_FROM_EMAIL` to the same kind of address for the API's notification email;
+the API refuses to start when `RESEND_API_KEY` is set without it. The API works without any of this.
 
 A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
 run `make selfhost-reset`, which deletes the data and the secrets, and start again.

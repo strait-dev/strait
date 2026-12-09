@@ -25,7 +25,7 @@ Each channel type has its own configuration:
 | `slack` | `webhook_url` | Posts formatted messages to a Slack channel via incoming webhook. |
 | `discord` | `webhook_url` | Posts formatted messages to a Discord channel via webhook. |
 | `webhook` | `url`, `secret` | Sends JSON payloads to any HTTP endpoint. Signs requests with HMAC-SHA256 using the `secret`. |
-| `email` | `to` | Sends plain-text email through Resend. `to` is one plain address. Requires `RESEND_API_KEY` on the server. Each delivery carries an idempotency key, so a retried delivery sends once. |
+| `email` | `to` | Sends plain-text email through Resend. `to` is one plain address. Requires `RESEND_API_KEY` and `RESEND_FROM_EMAIL` on the server. Each delivery carries an idempotency key, so a retried delivery sends once. |
 
 ## Event Types
 

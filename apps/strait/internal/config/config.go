@@ -378,7 +378,7 @@ type Config struct {
 
 	// Email notification channel sender
 	ResendAPIKey    string `env:"RESEND_API_KEY" secret:"true"`
-	ResendFromEmail string `env:"RESEND_FROM_EMAIL" default:"noreply@strait.dev"`
+	ResendFromEmail string `env:"RESEND_FROM_EMAIL"`
 
 	// Sentry error tracking
 	SentryDSN                     string  `env:"SENTRY_DSN" secret:"true"`
@@ -487,7 +487,7 @@ func Load() (*Config, error) {
 }
 
 // validateLoaded runs the post-load validation gauntlet on a populated
-// Config: required fields, enumerated values, URL parsing, edition gating,
+// Config: required fields, enumerated values, URL parsing,
 // CORS policy, and audit subsystem invariants. It mutates cfg in two
 // well-defined cases to match the pre-refactor behavior of Load. Returns a
 // *domain.ConfigError pinpointing the offending field, or nil on success.
@@ -511,6 +511,7 @@ func validateLoaded(cfg *Config) error {
 		validateRouteRateLimitConfig,
 		validateAuditConfig,
 		validateOperatorAlertConfig,
+		validateEmailConfig,
 		validateWorkerStreamConfig,
 		validateUsageConfig,
 		validateBlobConfig,
@@ -837,6 +838,15 @@ func validateOperatorAlertConfig(cfg *Config) error {
 	default:
 		return refuse("must use https")
 	}
+}
+
+// validateEmailConfig refuses a Resend key with no from address. There is no
+// default sender: a default would send as a domain the operator does not own.
+func validateEmailConfig(cfg *Config) error {
+	if cfg.ResendAPIKey != "" && strings.TrimSpace(cfg.ResendFromEmail) == "" {
+		return &domain.ConfigError{Field: "RESEND_FROM_EMAIL", Message: "is required when RESEND_API_KEY is set"}
+	}
+	return nil
 }
 
 func validateWorkerStreamConfig(cfg *Config) error {

@@ -126,7 +126,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"ClickHouseDatabase", cfg.ClickHouseDatabase, "strait"},
 		{"ClickHouseBatchSize", cfg.ClickHouseBatchSize, 1000},
 		{"ClickHouseFlushInterval", cfg.ClickHouseFlushInterval, 5 * time.Second},
-		{"ResendFromEmail", cfg.ResendFromEmail, "noreply@strait.dev"},
+		{"ResendFromEmail", cfg.ResendFromEmail, ""},
 		{"SentryEnvironment", cfg.SentryEnvironment, "development"},
 		{"GRPCBindAddr", cfg.GRPCBindAddr, "127.0.0.1"},
 		{"GRPCPort", cfg.GRPCPort, 50051},

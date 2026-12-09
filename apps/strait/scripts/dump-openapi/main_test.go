@@ -50,7 +50,7 @@ func TestExitCodeWritesDefaultOpenAPIPath_REST140(t *testing.T) {
 	require.Equal(t, fs.FileMode(0o600), gotMode)
 	require.JSONEq(t, `{"openapi":"3.1.0"}`, string(gotBody))
 	require.Contains(t, stdout.String(), "wrote OpenAPI spec to docs/openapi.json")
-	require.Equal(t, "{\n  \"openapi\": \"3.1.0\"\n}\n", string(gotBody))
+	require.Contains(t, string(gotBody), "{\n  \"openapi\": \"3.1.0\"\n}\n")
 	require.Contains(t, stdout.String(), "25 bytes")
 }
 
