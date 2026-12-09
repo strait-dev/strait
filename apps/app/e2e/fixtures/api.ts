@@ -80,14 +80,25 @@ type RawApiResponse<T = unknown> = {
   status: number;
   body: T | string | null;
   text: string;
+  /** Seconds the server asked the caller to wait, from the Retry-After header. */
+  retryAfterSeconds?: number;
 };
 
 const MAX_THROTTLE_RETRIES = 5;
+const RUN_LIST_MAX_LIMIT = 100;
+// Per-route limits count in one-minute windows, so the wait a shed request
+// names can be most of a minute.
+const MAX_THROTTLE_WAIT_SECONDS = 60;
 
-/** Milliseconds a throttled response asks the caller to wait, one second when it does not say. */
-function throttleWaitMs(responseText: string) {
-  const seconds = /retry_after_seconds=(\d+)/.exec(responseText)?.[1];
-  return Math.min(Number(seconds ?? 1), 10) * 1000;
+/**
+ * Milliseconds a throttled response asks the caller to wait. The Retry-After
+ * header wins, then the retry_after_seconds detail of a database shed, and one
+ * second when the response names no wait.
+ */
+function throttleWaitMs(response: RawApiResponse) {
+  const fromBody = /retry_after_seconds=(\d+)/.exec(response.text)?.[1];
+  const seconds = response.retryAfterSeconds ?? Number(fromBody ?? 1);
+  return Math.min(Math.max(seconds, 1), MAX_THROTTLE_WAIT_SECONDS) * 1000;
 }
 
 /** API helper for seeding and cleaning up test data via the Go backend. */
@@ -206,7 +217,7 @@ export class ApiHelper {
       attempt += 1
     ) {
       await new Promise((resolve) =>
-        setTimeout(resolve, throttleWaitMs(response.text))
+        setTimeout(resolve, throttleWaitMs(response))
       );
       response = await this.requestRaw<T>(method, path, body);
     }
@@ -242,24 +253,27 @@ export class ApiHelper {
     });
 
     const text = await response.text();
+    const retryAfter = Number(response.headers.get("Retry-After"));
+    const base = {
+      ok: response.ok,
+      status: response.status,
+      text,
+      retryAfterSeconds:
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    };
 
     if (response.status === 204) {
-      return { ok: response.ok, status: response.status, body: {} as T, text };
+      return { ...base, body: {} as T };
     }
 
     if (!text) {
-      return { ok: response.ok, status: response.status, body: null, text };
+      return { ...base, body: null };
     }
 
     try {
-      return {
-        ok: response.ok,
-        status: response.status,
-        body: JSON.parse(text) as T,
-        text,
-      };
+      return { ...base, body: JSON.parse(text) as T };
     } catch {
-      return { ok: response.ok, status: response.status, body: text, text };
+      return { ...base, body: text };
     }
   }
 
@@ -388,21 +402,38 @@ export class ApiHelper {
     );
   }
 
-  listRuns(params?: { job_id?: string; limit?: number; status?: string }) {
+  /**
+   * Lists the project's runs, newest first. GET /v1/runs has no job filter, so
+   * the job_id the caller names is applied here on the run's own job_id.
+   */
+  async listRuns(params?: {
+    job_id?: string;
+    limit?: number;
+    status?: string;
+  }) {
     const query = new URLSearchParams();
-    if (params?.job_id) {
-      query.set("job_id", params.job_id);
-    }
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
+    const jobId = params?.job_id;
+    // A job's runs can sit behind other jobs' newer runs, so read the widest
+    // page the API serves before narrowing.
+    const limit = jobId ? RUN_LIST_MAX_LIMIT : params?.limit;
+    if (limit) {
+      query.set("limit", String(limit));
     }
     if (params?.status) {
       query.set("status", params.status);
     }
     const qs = query.toString();
-    return this.request<{
+    const page = await this.request<{
       data: Array<{ id: string; job_id?: string; status: string }>;
     }>("GET", `/v1/runs${qs ? `?${qs}` : ""}`);
+    if (!jobId) {
+      return page;
+    }
+    const matching = page.data.filter((run) => run.job_id === jobId);
+    return {
+      ...page,
+      data: matching.slice(0, params?.limit ?? matching.length),
+    };
   }
 
   getStats() {

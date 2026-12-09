@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ApiHelper } from "../../fixtures";
 import { expect, test } from "../../fixtures";
+import { selectTab } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Dogfood resource management", () => {
@@ -610,13 +611,19 @@ async function expectWorkflowRunVisible(
   await page.goto(`/app/workflows/${workflowId}`, {
     waitUntil: "domcontentloaded",
   });
-  await page.getByRole("tab", { name: "Recent runs" }).click();
+  // selectTab retries the click until the tab is selected, because a click
+  // that lands before hydration is dropped.
+  await selectTab(page, "Recent runs");
+  // The runs table shows the first eight characters of the id followed by an
+  // ellipsis, so match the row by that prefix and its status.
   await expect(
-    page.getByText(workflowRunId.slice(0, 8), { exact: true })
+    page.getByRole("row", {
+      name: new RegExp(
+        `${workflowRunId.slice(0, 8)}.*\\s${options.status}\\s`,
+        "i"
+      ),
+    })
   ).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(options.status).first()).toBeVisible({
-    timeout: 15_000,
-  });
 }
 
 async function waitForWorkflowStepRuns(

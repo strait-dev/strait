@@ -42,7 +42,12 @@ test.describe("Operational dashboard surfaces", () => {
     await expect(schedulesRegion).toBeVisible();
     await page.getByRole("textbox", { name: "Search" }).fill(scheduleName);
     await expect(page.getByText(scheduleName)).toBeVisible();
-    await expect(page.getByText("*/15 * * * *")).toBeVisible();
+    await expect(
+      schedulesRegion
+        .getByRole("row")
+        .filter({ hasText: scheduleName })
+        .getByText("*/15 * * * *")
+    ).toBeVisible();
   });
 
   test("renders workflows created through the Go API", async ({ page }) => {

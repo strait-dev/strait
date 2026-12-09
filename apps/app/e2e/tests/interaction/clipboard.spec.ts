@@ -29,10 +29,19 @@ test.describe("Clipboard interactions", () => {
       dialog.getByRole("heading", { name: "API key created" })
     ).toBeVisible({ timeout: 15_000 });
 
-    await expect(
-      dialog.getByRole("button", { name: "Copy to Clipboard" })
-    ).toBeEnabled();
-    await dialog.getByRole("button", { name: "Copy to Clipboard" }).click();
+    const copyButton = dialog.getByRole("button", {
+      name: "Copy",
+      exact: true,
+    });
+    await expect(copyButton).toBeEnabled();
+    const createdKey = await dialog
+      .getByRole("textbox", { name: "Created API key" })
+      .inputValue();
+    expect(createdKey).toMatch(/^strait_/);
+    await copyButton.click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(createdKey);
     await dialog.getByRole("button", { name: "Done" }).click();
   });
 });

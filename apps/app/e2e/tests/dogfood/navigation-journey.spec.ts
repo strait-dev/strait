@@ -64,7 +64,7 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     try {
       await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
       await expect(page.getByText("Total runs (24h)")).toBeVisible();
-      await expect(page.getByText("Queued")).toBeVisible();
+      await expect(page.getByText("Queued", { exact: true })).toBeVisible();
 
       await navigateViaSidebar(page, "Jobs", "/app/jobs");
       await page.getByLabel("Search").fill(job.name);
@@ -94,7 +94,9 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
       await navigateViaSidebar(page, "Dead letter", "/app/dlq");
       await page.getByLabel("Search").fill(dlq.run.id.slice(0, 8));
       await expect(
-        page.getByRole("row", { name: new RegExp(dlq.run.id.slice(0, 8)) })
+        page
+          .getByRole("row", { name: new RegExp(dlq.run.id.slice(0, 8)) })
+          .first()
       ).toBeVisible({
         timeout: 15_000,
       });

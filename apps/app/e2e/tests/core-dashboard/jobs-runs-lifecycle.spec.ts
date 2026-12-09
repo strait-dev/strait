@@ -55,7 +55,9 @@ test.describe("Jobs and runs lifecycle", () => {
     const { job: failedJob, run: failedRun } = await createRunFixture({
       prefix: "failed-run",
       jobOverrides: {
-        endpoint_url: api.fakeEndpoint("/status/400"),
+        endpoint_url: api.fakeEndpoint(
+          `/status/400?name=lifecycle-failed-${Date.now()}`
+        ),
         max_attempts: 1,
         timeout_secs: 5,
       },

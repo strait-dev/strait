@@ -6,6 +6,9 @@ let prefix: string;
 
 test.describe("Job filter combinations", () => {
   test.beforeAll(async () => {
+    // POST /v1/jobs allows 30 requests a minute per address, and the whole
+    // suite shares one address. A shed seeding call waits out the window.
+    test.setTimeout(120_000);
     const api = new ApiHelper();
     data = new TestDataFactory(api);
     prefix = data.name("filter");
@@ -42,15 +45,19 @@ test.describe("Job filter combinations", () => {
     await expect(page.getByRole("region", { name: "Jobs" })).toBeVisible();
   });
 
-  test("status filter exposes selectable job status options", async ({
+  test("status filter chip reflects the applied job status and can be removed", async ({
     page,
   }) => {
     await page.goto("/app/jobs?status=Enabled", {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.getByRole("button", { name: /Status\s+1/ })
-    ).toBeVisible();
+    // The applied filter renders as an inline chip: field, operator, value.
+    const chip = page.getByRole("group").filter({ hasText: "Status" });
+    await expect(chip.getByRole("button", { name: "is any of" })).toBeVisible();
+    await expect(chip.getByRole("button", { name: "Enabled" })).toBeVisible();
     await expect(page.getByText(`${prefix}-0`)).toBeVisible();
+
+    await chip.getByRole("button", { name: "Remove filter" }).click();
+    await expect(chip).toBeHidden();
   });
 });

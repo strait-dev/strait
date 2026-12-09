@@ -96,9 +96,11 @@ test.describe("Dogfood operations journeys", () => {
         "/app/dlq",
         page.getByRole("region", { name: "Dead letter queue" })
       );
-      await page.getByLabel("Search").fill(job.name);
-      const row = page.getByRole("row", {
-        name: new RegExp(run.id.slice(0, 8)),
+      // The first eight characters of a run id repeat within a minute, so the
+      // row is the one whose view button names the whole id.
+      await page.getByLabel("Search").fill(run.id);
+      const row = page.getByRole("row").filter({
+        has: page.getByRole("button", { name: `View run ${run.id}` }),
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
       await expect(row).toContainText(job.id.slice(0, 8));
@@ -135,9 +137,11 @@ test.describe("Dogfood operations journeys", () => {
         "/app/dlq",
         page.getByRole("region", { name: "Dead letter queue" })
       );
-      await page.getByLabel("Search").fill(job.name);
-      const row = page.getByRole("row", {
-        name: new RegExp(run.id.slice(0, 8)),
+      // The first eight characters of a run id repeat within a minute, so the
+      // row is the one whose view button names the whole id.
+      await page.getByLabel("Search").fill(run.id);
+      const row = page.getByRole("row").filter({
+        has: page.getByRole("button", { name: `View run ${run.id}` }),
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
 
