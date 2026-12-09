@@ -206,6 +206,7 @@ const WorkflowDAGFlow = ({ steps }: WorkflowDAGFlowProps) => {
   // so the sync effect below only runs when the steps really change. A new
   // array each render would set state on every commit and loop forever.
   const stepsKey = JSON.stringify(steps);
+  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- the build does not run React Compiler, so this memo is what keeps the graph stable.
   const { nodes: initialNodes, edges: initialEdges } = useMemo(
     () => buildNodesAndEdges(JSON.parse(stepsKey) as typeof steps),
     [stepsKey]
