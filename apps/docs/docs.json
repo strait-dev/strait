@@ -253,7 +253,7 @@
               },
               {
                 "group": "Endpoints",
-                "openapi": "https://api.strait.dev/reference/openapi.json"
+                "openapi": "api-reference/openapi.json"
               }
             ]
           },
@@ -290,12 +290,12 @@
     }
   },
   "api": {
-    "baseUrl": "https://api.strait.dev",
+    "baseUrl": "http://localhost:8080",
     "playground": {
       "mode": "simple"
     }
   },
-  "openapi": "https://api.strait.dev/reference/openapi.json",
+  "openapi": "api-reference/openapi.json",
   "search": {
     "enabled": true
   },

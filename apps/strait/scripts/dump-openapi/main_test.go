@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -46,7 +50,8 @@ func TestExitCodeWritesDefaultOpenAPIPath_REST140(t *testing.T) {
 	require.Equal(t, fs.FileMode(0o600), gotMode)
 	require.JSONEq(t, `{"openapi":"3.1.0"}`, string(gotBody))
 	require.Contains(t, stdout.String(), "wrote OpenAPI spec to docs/openapi.json")
-	require.Contains(t, stdout.String(), "19 bytes")
+	require.Equal(t, "{\n  \"openapi\": \"3.1.0\"\n}\n", string(gotBody))
+	require.Contains(t, stdout.String(), "25 bytes")
 }
 
 func TestExitCodeUsesExplicitOutputPath(t *testing.T) {
@@ -142,4 +147,52 @@ func TestExitCodeReportsWriteFailure(t *testing.T) {
 	require.Equal(t, 1, code)
 	require.Empty(t, stdout.String())
 	require.Contains(t, stderr.String(), "failed to write out.json: disk full")
+}
+
+func TestExitCodeReportsFormatFailure(t *testing.T) {
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	code := exitCode(
+		nil,
+		&stdout,
+		&stderr,
+		bytes.NewReader(bytes.Repeat([]byte{0x04}, 32)),
+		func(string, []byte, fs.FileMode) error {
+			require.FailNow(t, "write should not run after format failure")
+			return nil
+		},
+		func(string) (int, []byte) {
+			return http.StatusOK, []byte(`not json`)
+		},
+	)
+
+	require.Equal(t, 1, code)
+	require.Empty(t, stdout.String())
+	require.Contains(t, stderr.String(), "failed to format OpenAPI spec")
+}
+
+// committedSpecPath is the OpenAPI file the docs site reads. Regenerate it
+// with: cd apps/strait && go run ./scripts/dump-openapi ../docs/api-reference/openapi.json
+const committedSpecPath = "../../../docs/api-reference/openapi.json"
+
+// TestCommittedOpenAPISpecMatchesServer keeps the committed spec from drifting
+// away from the routes and types the server registers.
+func TestCommittedOpenAPISpecMatchesServer(t *testing.T) {
+	jwtKey := make([]byte, 32)
+	_, err := rand.Read(jwtKey)
+	require.NoError(t, err)
+
+	status, body := fetchOpenAPISpec(hex.EncodeToString(jwtKey))
+	require.Equal(t, http.StatusOK, status)
+	want, err := formatSpec(body)
+	require.NoError(t, err)
+
+	got, err := os.ReadFile(filepath.Clean(committedSpecPath))
+	require.NoError(t, err)
+
+	if !bytes.Equal(want, got) {
+		require.FailNow(t, "apps/docs/api-reference/openapi.json is out of date",
+			"regenerate it with: cd apps/strait && go run ./scripts/dump-openapi ../docs/api-reference/openapi.json")
+	}
 }

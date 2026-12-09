@@ -20,6 +20,7 @@ This runs `mintlify dev` on port 3001 for a local preview with hot reload.
 
 | Script | What it does | When to run it |
 |---|---|---|
+| `generate:openapi` | Regenerates `api-reference/openapi.json`, the OpenAPI file the API reference and playground read, from the server's Huma spec. The same command by hand: `cd apps/strait && go run ./scripts/dump-openapi ../docs/api-reference/openapi.json`. A Go test (`TestCommittedOpenAPISpecMatchesServer` in `apps/strait/scripts/dump-openapi`) fails when the committed file differs from what the server generates. | After any change to an HTTP route, field, or operation in `apps/strait/internal/api`. |
 | `generate:api-fields` | Runs `scripts/generate-api-field-tables.mjs` to regenerate `api-reference/generated-fields.mdx` from the Huma route and operation definitions in `apps/strait`. | After adding or changing an HTTP route, field, or operation in `apps/strait/internal/api`. |
 | `check:api-fields` | Runs the same generator with `--check` and fails if the checked-in `generated-fields.mdx` is out of date. | In CI, or locally before committing API changes. |
 | `coverage` | Runs `scripts/report-docs-coverage.mjs`, which cross-references the Huma route registry against `api-reference`, `concepts`, and `guides` to report undocumented operations. | When auditing doc coverage after a batch of API changes. |
@@ -30,7 +31,7 @@ This runs `mintlify dev` on port 3001 for a local preview with hot reload.
 
 | Directory | Contents |
 |---|---|
-| `api-reference/` | REST API reference pages, including the generated `generated-fields.mdx` |
+| `api-reference/` | REST API reference pages, including the generated `generated-fields.mdx` and the generated `openapi.json` |
 | `cli/` | Strait CLI reference (overview, API keys) |
 | `compare/` | Comparisons against message queues, cron, workflow engines, and when not to use Strait |
 | `concepts/` | Core platform concepts: jobs, runs, workflows, retries, webhooks, and related |

@@ -110,7 +110,7 @@ func TestHandleStraitJSONSchema_SchemaIDMatchesRoute(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &schema))
 
 	id, _ := schema["$id"].(string)
-	const want = "https://api.strait.dev/schemas/v1/strait.json"
+	const want = "https://raw.githubusercontent.com/strait-dev/strait/master/apps/strait/schemas/strait.json"
 	assert.Equal(t, want,
 		id)
 }

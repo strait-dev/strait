@@ -915,7 +915,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Analytics"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetCostInsights)
 
-	// -- Analytics (Cloud-only, ClickHouse-backed) --
+	// -- Analytics (optional, ClickHouse-backed) --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run-timeline", Method: http.MethodGet, Path: "/v1/analytics/runs/timeline",
 		Summary: "Get run timeline", Description: "Returns time-series data of run executions bucketed by interval.",

@@ -22,6 +22,8 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 
 Self-hosted users set `STRAIT_BASE_URL` to their own Strait URL.
 
+Your server publishes its own OpenAPI document at `$STRAIT_BASE_URL/reference/openapi.json`. The endpoint pages in this reference come from a copy of that document kept in the repository as `api-reference/openapi.json`.
+
 ### Server Secret
 Used for trusted backend calls.
 - **Header**: `X-Internal-Secret: <your-secret>`

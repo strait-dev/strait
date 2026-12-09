@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://api.strait.dev/schemas/v1/strait.json",
+  "$id": "https://raw.githubusercontent.com/strait-dev/strait/master/apps/strait/schemas/strait.json",
   "title": "Strait Configuration",
   "description": "Configuration file for Strait SDK projects. Place this file at the root of your project as strait.json. IDEs (VS Code, JetBrains) will auto-complete fields and validate values when the $schema field is present.",
   "type": "object",
@@ -8,7 +8,7 @@
   "properties": {
     "$schema": {
       "type": "string",
-      "description": "JSON Schema reference. Set to https://api.strait.dev/schemas/v1/strait.json for IDE autocomplete."
+      "description": "JSON Schema reference. Set to https://raw.githubusercontent.com/strait-dev/strait/master/apps/strait/schemas/strait.json for IDE autocomplete."
     },
     "project": {
       "type": "object",
@@ -84,7 +84,7 @@
         "base_url": {
           "type": "string",
           "format": "uri",
-          "description": "Strait API base URL. Defaults to https://api.strait.dev."
+          "description": "Base URL of your Strait server, for example http://localhost:8080."
         },
         "auth_type": {
           "type": "string",
@@ -141,7 +141,7 @@
         "grpc_url": {
           "type": "string",
           "format": "uri",
-          "description": "gRPC server URL the worker connects to (e.g. grpc://api.strait.dev:50051 or grpcs://api.strait.dev:50051 for TLS). Defaults to the SDK base_url on port 50051."
+          "description": "gRPC server URL the worker connects to (for example grpc://localhost:50051, or grpcs://strait.example.com:50051 for TLS). Defaults to the SDK base_url on port 50051."
         },
         "queue_name": {
           "type": "string",

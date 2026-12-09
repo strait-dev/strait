@@ -151,7 +151,7 @@ func (s *Server) routes() chi.Router {
 		humaConfig := huma.DefaultConfig("Strait API", "1.0.0")
 		humaConfig.Info.Description = "Production-grade job orchestration platform for background jobs and workflows."
 		humaConfig.Servers = []*huma.Server{
-			{URL: "https://api.strait.dev", Description: "Production"},
+			{URL: "http://localhost:8080", Description: "Local self-hosted instance"},
 		}
 		humaConfig.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 			"bearerAuth": {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +20,10 @@ import (
 // generation, then writes the JSON spec to the given output path.
 // Usage: go run ./scripts/dump-openapi [output-path].
 // Default output: docs/openapi.json.
+//
+// The spec is written indented with a trailing newline so the committed copy
+// in apps/docs/api-reference/openapi.json diffs line by line. A test in this
+// package fails when that copy no longer matches what the server generates.
 func main() {
 	os.Exit(exitCode(os.Args[1:], os.Stdout, os.Stderr, rand.Reader, os.WriteFile, fetchOpenAPISpec))
 }
@@ -51,6 +57,12 @@ func exitCode(
 		return 1
 	}
 
+	body, err := formatSpec(body)
+	if err != nil {
+		fmt.Fprintf(stderr, "failed to format OpenAPI spec: %v\n", err)
+		return 1
+	}
+
 	if err := writeFile(output, body, 0o600); err != nil {
 		fmt.Fprintf(stderr, "failed to write %s: %v\n", output, err)
 		return 1
@@ -58,6 +70,17 @@ func exitCode(
 
 	fmt.Fprintf(stdout, "wrote OpenAPI spec to %s (%d bytes)\n", output, len(body))
 	return 0
+}
+
+// formatSpec indents the spec JSON and ends it with a newline. Huma emits map
+// keys in sorted order, so the result is stable for an unchanged spec.
+func formatSpec(body []byte) ([]byte, error) {
+	var out bytes.Buffer
+	if err := json.Indent(&out, body, "", "  "); err != nil {
+		return nil, fmt.Errorf("indent OpenAPI spec: %w", err)
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
 }
 
 func fetchOpenAPISpec(jwtSigningKey string) (int, []byte) {
