@@ -217,7 +217,12 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   it to memory. The workflow's step ends call it with no transaction held, so the transaction spends
   lease tokens, takes none from the bucket row, and does not lock the row until its commit. It is
   best effort: a bucket that cannot give tokens leaves the lease as it was, and the enqueue that
-  needs a token asks the bucket itself and is throttled there.
+  needs a token asks the bucket itself and is throttled there. The runs a transition creates
+  together (`EnqueueThrottledBatchInTx`, `EnqueueAcceptedBatchInTx`) are admitted by
+  `consumeForRuns`: from the tokens the transaction's own refill left over, then from the process
+  lease when it holds all of the batch, and only then from the bucket row, which on a transaction
+  that reports its end takes a whole lease. A batch the lease holds only part of is not split: the
+  bucket takes all of it, and a batch it cannot hold is refused whole.
 - `project_rate_limits` has no index on `updated_at`, and its pages are filled to 50 percent: a take
   rewrites the one row of a project, and an index on any column it sets would make every take write a
   new entry. `SampleAvailableTokens` sorts the rows (one per project) once per sample instead.

@@ -57,6 +57,17 @@ func (t *txEnd) takeSpare() bool {
 	return false
 }
 
+// takeSpareN takes n spare tokens, or none when there are fewer.
+func (t *txEnd) takeSpareN(n int) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.spare >= n {
+		t.spare -= n
+		return true
+	}
+	return false
+}
+
 func (t *txEnd) addSpare(n int) {
 	if n <= 0 {
 		return
@@ -204,5 +215,40 @@ func (b *Backpressure) consumeOnHeldTx(ctx context.Context, db store.DBTX, proje
 		return err
 	}
 	held.granted += max(granted-1, 0)
+	return nil
+}
+
+// consumeForRuns reserves one token for each of n runs enqueued together on db: from the tokens the
+// transaction's own refill left over, then from the process lease when it holds all n, and only
+// then from the bucket row. On a transaction the caller holds and reports the end of (WithTxEnd)
+// the statement that goes to the bucket takes a whole lease, so the next enqueues of the
+// transaction take no statement. A batch the bucket cannot hold is refused whole.
+func (b *Backpressure) consumeForRuns(ctx context.Context, db store.DBTX, projectID string, n int) error {
+	if n == 1 {
+		return b.consumeForRun(ctx, db, projectID)
+	}
+	if !b.admits(projectID, n, db) {
+		return nil
+	}
+	held, _ := ctx.Value(heldLeaseKey{}).(*heldLease)
+	if held != nil && held.end.takeSpareN(n) {
+		return nil
+	}
+	if b.takeLocalLeaseN(projectID, n) {
+		return nil
+	}
+	if held == nil || b.cfg.LocalLeaseSize <= 1 || n > b.localLeaseSize() ||
+		!held.end.credit(func(k int) { b.addLocalLease(projectID, k) }) {
+		return b.tryConsumeNOnDB(ctx, db, projectID, n)
+	}
+	granted, err := b.consumeLease(ctx, db, projectID)
+	if err != nil {
+		return err
+	}
+	if granted < n {
+		// The bucket held less than a lease, so the transaction takes the rest of the batch from it.
+		return b.tryConsumeNOnDB(ctx, db, projectID, n-granted)
+	}
+	held.granted += granted - n
 	return nil
 }

@@ -31,6 +31,13 @@ func (q *PgQueQueue) EnqueueThrottledBatchInTx(ctx context.Context, tx store.DBT
 	if len(runs) == 1 {
 		return q.EnqueueInTx(ctx, tx, runs[0])
 	}
+	leaseCtx, stored := leasesOnHeldTx(ctx)
+	err := q.enqueueThrottledBatch(leaseCtx, tx, runs)
+	stored(err == nil)
+	return err
+}
+
+func (q *PgQueQueue) enqueueThrottledBatch(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
 	if err := q.consumeBatchBackpressure(ctx, tx, runs, "enqueue batch in tx"); err != nil {
 		return err
 	}

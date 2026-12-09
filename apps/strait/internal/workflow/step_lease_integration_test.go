@@ -130,3 +130,32 @@ func TestStepEndTakesNoTokenInItsTransaction(t *testing.T) {
 	assert.Positive(t, outTx, "the lease was topped up outside a transaction")
 	assert.Less(t, outTx, length/4, "one lease of 16 serves many step ends")
 }
+
+// The steps a root makes ready are created together, in one batch, and the batch spends the lease
+// like the single runs do: no statement of the step end's transaction touches the bucket row.
+func TestStepEndOfARootTakesItsBatchFromTheLease(t *testing.T) {
+	ctx := context.Background()
+	s, trace := newLeasedStack(t, 16)
+
+	const width, runs = 4, 8
+	roots := make([]*domain.WorkflowRun, runs)
+	for i := range roots {
+		steps := []domain.WorkflowStep{jobStep("root")}
+		for c := range width {
+			steps = append(steps, jobStep(fmt.Sprintf("c%d", c), "root"))
+		}
+		roots[i] = s.run(t, steps...)
+	}
+	inTxBefore, outTxBefore := trace.counts()
+
+	for _, run := range roots {
+		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "root"), domain.RunStateCompleted, nil))
+		for c := range width {
+			assert.Equal(t, domain.StepRunning, s.step(t, run.ID, fmt.Sprintf("c%d", c)).Status)
+		}
+	}
+
+	inTx, outTx := trace.counts()
+	assert.Equal(t, inTxBefore, inTx, "no root end took tokens from the bucket row inside its transaction")
+	assert.Positive(t, outTx-outTxBefore, "the lease was topped up outside a transaction")
+}

@@ -140,7 +140,7 @@ func (q *PgQueQueue) consumeBatchBackpressure(ctx context.Context, tx store.DBTX
 	}
 	slices.SortFunc(projectIDs, strings.Compare)
 	for _, projectID := range projectIDs {
-		if err := q.runWriter.backpressure.TryConsumeNInTx(ctx, tx, projectID, perProject[projectID]); err != nil {
+		if err := q.runWriter.backpressure.consumeForRuns(ctx, tx, projectID, perProject[projectID]); err != nil {
 			if errors.Is(err, ErrEnqueueThrottled) {
 				return err
 			}

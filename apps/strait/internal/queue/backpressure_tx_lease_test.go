@@ -367,3 +367,103 @@ func TestBackpressure_PrepareLease(t *testing.T) {
 		assert.Empty(t, ledger.statements())
 	})
 }
+
+// The runs a transition creates together, as the two steps a root makes ready, are admitted with
+// the lease like the runs it creates one at a time: a batch on a held transaction takes no token
+// from the bucket row while the lease holds the whole batch.
+func TestBackpressure_ConsumeForRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a batch the process lease holds asks the bucket for nothing", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		b.addLocalLease("proj", 5)
+
+		require.NoError(t, b.consumeForRuns(context.Background(), ledger.db(), "proj", 3))
+
+		assert.Empty(t, ledger.statements())
+		assert.Equal(t, 2, b.leasedTokens("proj"))
+	})
+
+	t.Run("a batch the lease holds only part of is not split: the bucket takes all of it and the lease stays", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		b.addLocalLease("proj", 2)
+
+		require.NoError(t, b.consumeForRuns(context.Background(), ledger.db(), "proj", 3))
+
+		assert.Equal(t, []int{3}, ledger.statements())
+		assert.Equal(t, 2, b.leasedTokens("proj"))
+	})
+
+	t.Run("a held transaction takes a whole lease once, spends the batch from it and credits the rest at its commit", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ends := &txEnds{}
+		request := WithTxEnd(context.Background(), ends.register)
+
+		for _, n := range []int{3, 2} {
+			ctx, stored := leasesOnHeldTx(request)
+			require.NoError(t, b.consumeForRuns(ctx, ledger.db(), "proj", n))
+			stored(true)
+		}
+
+		assert.Equal(t, []int{10}, ledger.statements(), "two batches took one lease")
+		assert.Zero(t, b.leasedTokens("proj"), "the process sees none of it before the commit")
+		ends.commit()
+		assert.Equal(t, 5, b.leasedTokens("proj"))
+	})
+
+	t.Run("a held transaction that rolls back credits nothing", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ends := &txEnds{}
+		ctx, stored := leasesOnHeldTx(WithTxEnd(context.Background(), ends.register))
+
+		require.NoError(t, b.consumeForRuns(ctx, ledger.db(), "proj", 3))
+		stored(true)
+		ends.rollBack()
+		ends.commit()
+
+		assert.Zero(t, b.leasedTokens("proj"))
+	})
+
+	t.Run("a batch larger than a lease takes its own tokens from the bucket in one statement", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		ends := &txEnds{}
+		ctx, stored := leasesOnHeldTx(WithTxEnd(context.Background(), ends.register))
+
+		require.NoError(t, b.consumeForRuns(ctx, ledger.db(), "proj", 25))
+		stored(true)
+		ends.commit()
+
+		assert.Equal(t, []int{25}, ledger.statements())
+		assert.Zero(t, b.leasedTokens("proj"))
+	})
+
+	t.Run("a bucket that cannot hold the batch refuses it whole", func(t *testing.T) {
+		t.Parallel()
+		b := leasedBackpressure(&mockDBTX{
+			queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+			},
+		})
+		ends := &txEnds{}
+		ctx, stored := leasesOnHeldTx(WithTxEnd(context.Background(), ends.register))
+
+		err := b.consumeForRuns(ctx, &mockDBTX{queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+		}}, "proj", 3)
+		stored(false)
+
+		require.ErrorIs(t, err, ErrEnqueueThrottled)
+		ends.commit()
+		assert.Zero(t, b.leasedTokens("proj"))
+	})
+}

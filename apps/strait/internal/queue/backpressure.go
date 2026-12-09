@@ -255,6 +255,17 @@ func (b *Backpressure) addLocalLease(projectID string, n int) {
 	b.mu.Unlock()
 }
 
+// takeLocalLeaseN takes n tokens of the lease, or none when it holds fewer.
+func (b *Backpressure) takeLocalLeaseN(projectID string, n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.localLeases[projectID] >= n {
+		b.localLeases[projectID] -= n
+		return true
+	}
+	return false
+}
+
 func (b *Backpressure) takeLocalLease(projectID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
