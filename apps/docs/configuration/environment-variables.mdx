@@ -256,7 +256,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | `STRAIT_PROFILING_SECRET` | - | Secret that pprof callers present instead of `INTERNAL_SECRET`. At least 16 characters, and required when `STRAIT_PROFILING_ENABLED` is `true`. |
 | `STRAIT_PROFILING_ALLOWED_CIDRS` | - | Optional comma-separated CIDR/IP allowlist for pprof callers. |
 | `PYROSCOPE_ENDPOINT` | - | Pyroscope endpoint for profiling. |
-| `PYROSCOPE_AUTH_TOKEN` | - | Optional Pyroscope authentication token. |
+| `PYROSCOPE_AUTH_TOKEN` | - | Optional Pyroscope authentication token. Strait sends it to the Pyroscope server as an `Authorization: Bearer <token>` header on every profile upload. |
 | `STRAIT_CONFIG_STRICT` | `false` | Fail start when an environment variable starting with `STRAIT_` is not one Strait reads. When `false`, each unknown name is logged as a warning and ignored. |
 | `DEBUG_STATSVIZ` | `false` | Admin debug flag for the live runtime charts at `/debug/statsviz/`. Off by default, and the routes are not registered while it is off. When on, every request needs the internal secret. Keep it off in production unless diagnosing runtime behavior. |
 

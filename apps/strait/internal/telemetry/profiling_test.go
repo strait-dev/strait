@@ -8,6 +8,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPyroscopeConfig_AuthToken(t *testing.T) {
+	t.Run("a token is sent as a bearer Authorization header", func(t *testing.T) {
+		cfg := pyroscopeConfig(ProfilingConfig{
+			Endpoint:    "https://pyroscope.example.com",
+			AuthToken:   "s3cret",
+			ServiceName: "strait",
+			Environment: "prd",
+		})
+
+		assert.Equal(t, "Bearer s3cret", cfg.HTTPHeaders["Authorization"])
+		assert.Empty(t, cfg.AuthToken, "the deprecated field is not used")
+		assert.Equal(t, "https://pyroscope.example.com", cfg.ServerAddress)
+		assert.Equal(t, "strait", cfg.ApplicationName)
+		assert.Equal(t, map[string]string{"environment": "prd"}, cfg.Tags)
+	})
+
+	t.Run("no token sends no Authorization header", func(t *testing.T) {
+		cfg := pyroscopeConfig(ProfilingConfig{Endpoint: "http://localhost:4040", ServiceName: "strait"})
+
+		assert.NotContains(t, cfg.HTTPHeaders, "Authorization")
+	})
+}
+
 func TestInitProfiling_EmptyEndpoint(t *testing.T) {
 	shutdown, err := InitProfiling(ProfilingConfig{})
 	require.NoError(t,
