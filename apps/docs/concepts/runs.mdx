@@ -90,7 +90,7 @@ Filter runs by reason with `GET /v1/runs?failure_reason=unreachable`.
 ## Trigger a Run
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/send-welcome-email/trigger \
+curl -X POST http://localhost:8080/v1/jobs/send-welcome-email/trigger \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -113,7 +113,7 @@ Response:
 ## Check Status
 
 ```bash
-curl https://api.strait.dev/v1/runs/run_abc123 \
+curl http://localhost:8080/v1/runs/run_abc123 \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -126,7 +126,7 @@ List the runs of one job with `GET /v1/runs?job_id={jobID}`. The filter combines
 Use server-sent events when you want to wait for a run in a script or update a dashboard in real time.
 
 ```bash
-curl -N https://api.strait.dev/v1/runs/run_abc123/stream \
+curl -N http://localhost:8080/v1/runs/run_abc123/stream \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -139,7 +139,7 @@ Every state change, log entry, and progress report of a run is an event on its t
 A job that logs often can send up to 500 entries in one request with its run token. The entries keep the order they have in the request.
 
 ```bash
-curl -X POST "https://api.strait.dev/sdk/v1/runs/$STRAIT_RUN_ID/events" \
+curl -X POST "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/events" \
   -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"events":[{"message":"fetched 200 rows"},{"level":"warn","message":"upstream is slow","data":{"ms":1200}}]}'
@@ -169,7 +169,7 @@ See [Handle Failed Runs](/guides/handle-failed-runs) for a practical recovery fl
 Replay creates a new run from a finished one. The original is never changed, so its record stays as it was. The new run starts at attempt 1 with the same payload, priority, tags and concurrency key, and carries the original's ID in `replay_of_run_id`.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/run_abc123/replay \
+curl -X POST http://localhost:8080/v1/runs/run_abc123/replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -208,7 +208,7 @@ Use tags when you want to filter and group runs.
 You can override selected job defaults when triggering a run.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/import-users/trigger \
+curl -X POST http://localhost:8080/v1/jobs/import-users/trigger \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

@@ -1,43 +1,28 @@
 ---
 title: "Quick Start"
-description: "Create one Cloud job, trigger one run, and inspect the result."
+description: "Create one job, trigger one run, and inspect the result on your own Strait instance."
 icon: "rocket"
 og:image: "/images/og.png"
 ---
 
-This guide gets you to one completed run. The default path uses Strait Cloud. Self-hosted users can run the same API commands after exporting a local `STRAIT_BASE_URL`, `STRAIT_API_KEY`, and `STRAIT_PROJECT_ID`.
+This guide gets you to one completed run on your own Strait instance. It uses the API, so you export `STRAIT_BASE_URL`, `STRAIT_API_KEY`, and `STRAIT_PROJECT_ID` first.
 
 ## Prerequisites
 
-For Cloud:
-
-- A Strait Cloud account at [app.strait.dev](https://app.strait.dev)
-- A project ID
-- An API key for that project
+- A running Strait instance. Complete [Local Setup](/choose-your-path#local-setup) first, or follow [Self-Hosting](/guides/self-hosting).
+- A project ID and an API key for that project. If you do not have them yet, complete [Set Up a Project](/guides/project-setup).
 - `curl`
 - `jq`
 
-For a local setup, complete [Local Setup](/choose-your-path#local-setup) first.
-
-If you do not have a Cloud project and API key yet, complete [Set Up a Cloud Project](/guides/cloud-project-setup).
-
 ## 1. Export Connection Settings
 
-Cloud:
-
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
-Local:
-
-```bash
-export STRAIT_BASE_URL=http://localhost:8080
-export STRAIT_API_KEY=my-dev-secret-change-in-production-min-32-chars
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
-```
+With `make dev`, the API key can be the dev secret `my-dev-secret-change-in-production-min-32-chars`.
 
 Check that the API is reachable:
 
@@ -143,8 +128,8 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/replay" \
 |---|---|
 | `401 Unauthorized` | Use the project API key as `STRAIT_API_KEY`. Do not use the dashboard password. |
 | `403 Forbidden` | Confirm `STRAIT_PROJECT_ID` belongs to the API key's project. |
-| `400 endpoint_url failed validation` | Use a public HTTPS endpoint for Cloud. Cloud rejects private IP ranges and metadata endpoints. |
-| Run stays `queued` on a self-hosted instance | Start Strait with API, scheduler, and worker enabled. Local `make dev` starts the full stack. |
+| `400 endpoint_url failed validation` | Strait refuses private IP ranges and metadata endpoints by default. Use a public HTTPS endpoint, a [private worker](/guides/private-workers), or set `ALLOW_PRIVATE_ENDPOINTS` on a trusted network. |
+| Run stays `queued` | Start Strait with API, scheduler, and worker enabled. Local `make dev` starts the full stack. |
 | Run moves to `dead_letter` | Read the run error, fix the endpoint, then replay. |
 
 ## Next

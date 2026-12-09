@@ -92,7 +92,7 @@ client, err := strait.NewClientFromEnv()
 import strait "github.com/strait-dev/strait-go"
 
 client := strait.NewClient(
-    strait.WithBaseURL("https://api.strait.dev"),
+    strait.WithBaseURL("http://localhost:8080"),
     strait.WithBearerToken(os.Getenv("STRAIT_API_KEY")),
     strait.WithTimeout(30 * time.Second),
 )
@@ -102,7 +102,7 @@ For SDK endpoints inside job handlers, authenticate with a run token instead:
 
 ```go
 runClient := strait.NewClient(
-    strait.WithBaseURL("https://api.strait.dev"),
+    strait.WithBaseURL("http://localhost:8080"),
     strait.WithRunToken(os.Getenv("RUN_TOKEN")),
 )
 ```
@@ -354,7 +354,7 @@ Add request/response hooks for logging, metrics, or header injection:
 
 ```go
 client := strait.NewClient(
-    strait.WithBaseURL("https://api.strait.dev"),
+    strait.WithBaseURL("http://localhost:8080"),
     strait.WithBearerToken("strait_..."),
     strait.WithMiddleware(strait.Middleware{
         OnRequest: func(req *strait.Request) {

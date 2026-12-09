@@ -1,26 +1,16 @@
 ---
 title: "Self-Hosting"
-description: "Run Strait on your own infrastructure with Docker Compose or a Vercel-hosted dashboard."
+description: "Run Strait on your own infrastructure with Docker Compose."
 icon: "server"
 ---
 
-Strait ships as a single Go binary, so self-hosting is mostly a matter of running that binary next to PostgreSQL and Redis. This guide covers running the stack yourself. The hosted service at [strait.dev](https://strait.dev) is never required to run Strait yourself.
+Strait ships as a single Go binary, so self-hosting is mostly a matter of running that binary next to PostgreSQL and Redis. Strait is self-hosted only: there is no hosted service, and nothing here needs an account with anyone.
 
-Self-hosting does not include the hosted dashboard as a service, vendor support, or roadmap features such as SSO/SAML.
-
-There are two common setups. Pick the one that matches where you want the dashboard to live.
-
-| | Vercel dashboard | Full Docker stack |
-|---|---|---|
-| Setup | One click, then environment variables | `make selfhost` |
-| Dashboard runs on | Your Vercel account | Your hardware |
-| API runs on | Any host the dashboard can reach | Docker Compose on the same host |
-| PostgreSQL | Neon, Supabase, or any hosted/self-hosted instance | Bundled `postgres:19-alpine` |
-| Best for | Teams that want a managed dashboard | On-prem or Docker-first teams |
+Self-hosting does not include vendor support or roadmap features such as SSO/SAML.
 
 For production scaling, region strategy, and splitting API and worker capacity, read [Deployment](/guides/deployment) after you have a stack running.
 
-## Option 1: Full Docker stack
+## Full Docker stack
 
 This is the fastest way to get everything running on one host.
 
@@ -69,13 +59,13 @@ make selfhost-reset   # stop and wipe data and secrets
 
 Sign-up and password mail go through Resend. Set `RESEND_API_KEY` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard.
 
-## Option 2: Vercel dashboard
+### Dashboard address and CORS
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fstrait-dev%2Fstrait&project-name=strait-app&repository-name=strait-app&root-directory=apps%2Fapp&install-command=cd+..%2F..+%26%26+bun+install+--frozen-lockfile&build-command=cd+..%2F..+%26%26+cd+apps%2Fapp+%26%26+bun+run+build%3Avercel&env=AUTH_DATABASE_URL%2CBETTER_AUTH_URL%2CBETTER_AUTH_SECRET%2CSTRAIT_API_URL%2COIDC_ISSUER%2COIDC_AUDIENCE%2COIDC_PRIVATE_KEY_PEM)
+The stack serves the dashboard at `http://localhost:3000`. It sets the API's `CORS_ALLOWED_ORIGINS` to that origin, so only the dashboard can call the API from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together.
 
-The button forks the repo and starts a Vercel import. Keep the root directory set to `apps/app` and use the build command documented in [apps/app/README.md](https://github.com/strait-dev/strait/blob/master/apps/app/README.md).
+### Run the dashboard on its own
 
-The dashboard still needs a Strait API server. Run the API with Option 1, on a VPS, or on any public host Vercel can reach, then point `STRAIT_API_URL` at it in Vercel environment variables. `AUTH_DATABASE_URL` must point at a PostgreSQL database reachable from Vercel. If that is Strait's database, give the dashboard a [role of its own](/guides/deployment#dashboard-role). Set `BETTER_AUTH_URL` to the final dashboard origin so cookies and OAuth callback URLs are scoped correctly.
+The dashboard image is the same one the stack builds: `docker build -f apps/app/Dockerfile -t strait-app .` from the repo root. Run it on any host that can reach your API and the dashboard's PostgreSQL database. It needs `AUTH_DATABASE_URL`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `STRAIT_API_URL`; see [`apps/app/README.md`](https://github.com/strait-dev/strait/blob/master/apps/app/README.md). If `AUTH_DATABASE_URL` points at Strait's database, give the dashboard a [role of its own](/guides/deployment#dashboard-role).
 
 ## Dependencies
 

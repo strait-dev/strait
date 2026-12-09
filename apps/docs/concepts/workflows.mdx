@@ -19,7 +19,7 @@ Each workflow trigger creates a workflow run. Each job step creates its own [run
 This workflow validates an order, processes payment, then sends a confirmation.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/workflows \
+curl -X POST http://localhost:8080/v1/workflows \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -51,7 +51,7 @@ curl -X POST https://api.strait.dev/v1/workflows \
 Trigger it:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/workflows/order-pipeline/trigger \
+curl -X POST http://localhost:8080/v1/workflows/order-pipeline/trigger \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "payload": { "order_id": "ord_42" } }'
@@ -140,7 +140,7 @@ Approval steps pause the workflow until a person approves or rejects.
 Event waits pause until your application sends an event to Strait.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/events/kyc:user_abc123/send \
+curl -X POST http://localhost:8080/v1/events/kyc:user_abc123/send \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "payload": { "status": "approved" } }'

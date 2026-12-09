@@ -8,7 +8,7 @@ Build a four-step ETL pipeline that extracts data from an API, transforms it, lo
 
 ## Prerequisites
 
-- Strait running locally or on Strait Cloud
+- Strait running on your own machine or servers
 - A project created (you'll need the project ID)
 - TypeScript SDK installed: `npm install @strait/ts`
 - An API key from Settings > API Keys
@@ -33,7 +33,7 @@ Each pipeline stage is a separate job. Here is the extract job in full; the othe
 import { defineJob, createClient } from "@strait/ts";
 
 const client = createClient({
-  baseUrl: "https://api.strait.dev",
+  baseUrl: "http://localhost:8080",
   auth: { type: "bearer", token: process.env.STRAIT_API_KEY! },
 });
 
@@ -197,7 +197,7 @@ console.log("Pipeline started:", run.id);
 Check workflow run status with the API:
 
 ```bash
-curl -s https://api.strait.dev/v1/workflow-runs/{run_id} \
+curl -s http://localhost:8080/v1/workflow-runs/{run_id} \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.status, .steps'
 ```
 

@@ -577,8 +577,8 @@ const REQUEST_EXAMPLE_REQUIRED_FIELDS = {
   "requests/bulk-dlq-replay.json": ["run_ids"],
 };
 const TASK_GUIDE_FILES = [
-  "guides/cloud-dashboard.mdx",
-  "guides/cloud-project-setup.mdx",
+  "guides/dashboard.mdx",
+  "guides/project-setup.mdx",
   "guides/inspect-runs.mdx",
   "guides/webhooks-and-events.mdx",
   "guides/troubleshooting-runs-queued.mdx",
@@ -626,10 +626,10 @@ function checkExampleFixtures() {
   }
 }
 
-function checkCloudTaskRouteCoverage() {
+function checkTaskRouteCoverage() {
   const requiredRoutes = [
-    ["POST", "/v1/projects", "guides/cloud-project-setup.mdx"],
-    ["POST", "/v1/api-keys", "guides/cloud-project-setup.mdx"],
+    ["POST", "/v1/projects", "guides/project-setup.mdx"],
+    ["POST", "/v1/api-keys", "guides/project-setup.mdx"],
     ["POST", "/v1/jobs", "guides/production-job.mdx"],
     ["POST", "/v1/jobs/{jobID}/trigger", "guides/production-job.mdx"],
     ["GET", "/v1/runs/{runID}", "guides/inspect-runs.mdx"],
@@ -986,7 +986,7 @@ checkReadmeCommands();
 checkMaintainerDocs();
 checkAgentDocsSync();
 checkExampleFixtures();
-checkCloudTaskRouteCoverage();
+checkTaskRouteCoverage();
 checkSDKTruthClaims();
 checkTaskGuideShape();
 checkSnippetExamples();

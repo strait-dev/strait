@@ -1,17 +1,17 @@
 ---
-title: "Set Up a Cloud Project"
-description: "Create a Strait Cloud project, issue an API key, and export the variables used by the docs."
+title: "Set Up a Project"
+description: "Create a project on your Strait instance, issue an API key, and export the variables used by the docs."
 icon: "folder-plus"
 ---
 
-Use this guide when you are starting a new Strait Cloud project or preparing a CI environment.
+Use this guide when you are starting a new project on your Strait instance or preparing a CI environment.
 
-The dashboard is the normal path for Cloud users. The API path is included for automation and mirrors the same project and API key resources.
+The dashboard is the usual path. The API path is included for automation and mirrors the same project and API key resources.
 
 ## Prerequisites
 
-- A Strait Cloud account at [app.strait.dev](https://app.strait.dev)
-- An organization in Strait Cloud
+- A running Strait instance and its dashboard (see [Self-Hosting](/guides/self-hosting)), at `http://localhost:3000` in the default stack
+- An organization in the dashboard
 - `curl`
 - `jq`
 
@@ -19,7 +19,7 @@ The dashboard is the normal path for Cloud users. The API path is included for a
 
 In the dashboard:
 
-1. Open [app.strait.dev](https://app.strait.dev).
+1. Open your dashboard, for example `http://localhost:3000`.
 2. Select the organization.
 3. Open **Projects**.
 4. Select **Create project**.
@@ -28,13 +28,13 @@ In the dashboard:
 For automation, use the project creation API with an internal-secret credential. The request body fixture lives at `apps/docs/examples/requests/create-project.json`.
 
 ```bash
-curl -sS -X POST "https://api.strait.dev/v1/projects" \
+curl -sS -X POST "http://localhost:8080/v1/projects" \
   -H "X-Internal-Secret: $STRAIT_INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-project.json | jq
 ```
 
-Cloud dashboard users usually do not need the internal-secret path.
+Dashboard users usually do not need the internal-secret path.
 
 Expected result: the project exists and has an ID you can use as `STRAIT_PROJECT_ID`.
 
@@ -52,7 +52,7 @@ In the dashboard:
 For automation, use `POST /v1/api-keys`. The request body fixture lives at `apps/docs/examples/requests/create-api-key.json`.
 
 ```bash
-curl -sS -X POST "https://api.strait.dev/v1/api-keys" \
+curl -sS -X POST "http://localhost:8080/v1/api-keys" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-api-key.json | jq
@@ -67,7 +67,7 @@ Expected result: the response returns a key value once. Store it before closing 
 Every task guide uses the same variables:
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
@@ -86,7 +86,7 @@ Expected response:
 }
 ```
 
-Expected result: Cloud reports `status: "ok"`.
+Expected result: the API reports `status: "ok"`.
 
 ## 4. Choose Key Scopes
 

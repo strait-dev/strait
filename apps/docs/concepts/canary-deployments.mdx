@@ -33,7 +33,7 @@ Strait looks for due canaries every 30 seconds, and never changes one sooner tha
 ## Creating a Canary
 
 ```bash
-curl -X POST https://api.strait.dev/v1/canary-deployments \
+curl -X POST http://localhost:8080/v1/canary-deployments \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -58,7 +58,7 @@ This creates a canary that starts at 10% traffic. Duration fields are encoded as
 If `auto_promote` is disabled, promote the canary by updating the traffic percentage on the workflow:
 
 ```bash
-curl -X PATCH https://api.strait.dev/v1/workflows/order-fulfillment/canary \
+curl -X PATCH http://localhost:8080/v1/workflows/order-fulfillment/canary \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "traffic_pct": 100 }'
@@ -71,7 +71,7 @@ Setting traffic to 100% completes the canary and makes the target version the ne
 If the target version is causing problems, roll back:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/workflows/order-fulfillment/canary/rollback \
+curl -X POST http://localhost:8080/v1/workflows/order-fulfillment/canary/rollback \
   -H "Authorization: Bearer $API_KEY"
 ```
 
@@ -82,7 +82,7 @@ New runs use the source version until the workflow is edited again, whether you 
 Every edit to a job makes a new version. A job canary splits new runs between that current version and an older one. Create it after the edit, with `target_version` set to the job's current version:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/$JOB_ID/canary \
+curl -X POST http://localhost:8080/v1/jobs/$JOB_ID/canary \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "source_version": 4, "target_version": 5, "traffic_pct": 10 }'

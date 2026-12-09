@@ -86,7 +86,7 @@ This is infrastructure configuration for the operator of the Strait server.
 
 ## Export
 
-Export audit events via `GET /v1/audit-events/export` in JSON, NDJSON, or CSV format. Events come out in chain order with their sequence number, hashes, and signature. In Strait Cloud, export requires Scale or above. Exports are rate-limited to 10 per project per hour. The response includes an `X-Audit-Signature` header for integrity verification.
+Export audit events via `GET /v1/audit-events/export` in JSON, NDJSON, or CSV format. Events come out in chain order with their sequence number, hashes, and signature. Exports are rate-limited to 10 per project per hour. The response includes an `X-Audit-Signature` header for integrity verification.
 
 One response holds at most the project's export row cap. A capped export ends with a marker that carries a `next` cursor: see [Capped exports](/guides/audit-events#capped-exports).
 

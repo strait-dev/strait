@@ -22,8 +22,8 @@ This page covers running and operating Strait.
   <Accordion title="How do retries interact with idempotency keys?">
     Retries re-run the same run, so your endpoint should be safe to call more than once. Idempotency keys apply to trigger requests: they stop a retried trigger from creating duplicate runs. The two solve different problems, and production jobs usually want both. See [Idempotency](/guides/idempotency) and [Retry Strategies](/concepts/retry-strategies).
   </Accordion>
-  <Accordion title="What is the difference between Strait Cloud and self-hosting?">
-    Strait Cloud is the hosted service at strait.dev: Strait runs the API, scheduler, worker plane, and storage. Self-hosting runs the same binary on your own infrastructure. Your job code runs on your own infrastructure either way.
+  <Accordion title="Is there a hosted version of Strait?">
+    No. Strait is self-hosted only. You run the binary, PostgreSQL, and Redis on your own infrastructure, and your job code runs on your own infrastructure too. See [Self-Hosting](/guides/self-hosting).
   </Accordion>
   <Accordion title="Can I run only the API or only workers?">
     Yes. The binary runs in `api`, `worker`, or `all` mode. Start with `all` for small deployments, then split into separate `api` and `worker` processes as traffic grows. See [Deployment](/guides/deployment).

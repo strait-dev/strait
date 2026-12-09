@@ -5,7 +5,7 @@ description: "Run the same job against different endpoints: staging vs productio
 
 ## Common Tasks
 
-- [Set up a Cloud project](/guides/cloud-project-setup)
+- [Set up a project](/guides/project-setup)
 - [Configure SDKs](/sdks/configuration)
 - [Manage authentication](/guides/authentication)
 
@@ -33,7 +33,7 @@ Create two environments:
 
 ```bash
 # Create staging environment
-curl -X POST https://api.strait.dev/v1/environments \
+curl -X POST http://localhost:8080/v1/environments \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -46,7 +46,7 @@ curl -X POST https://api.strait.dev/v1/environments \
   }'
 
 # Create production environment
-curl -X POST https://api.strait.dev/v1/environments \
+curl -X POST http://localhost:8080/v1/environments \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -62,7 +62,7 @@ curl -X POST https://api.strait.dev/v1/environments \
 Then bind a job to an environment:
 
 ```bash
-curl -X PATCH https://api.strait.dev/v1/jobs/{jobId} \
+curl -X PATCH http://localhost:8080/v1/jobs/{jobId} \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "environment_id": "env_staging_id" }'

@@ -4,9 +4,9 @@ description: "Choose the right auth method for apps, users, and trusted backend 
 icon: "key"
 ---
 
-Strait supports three authentication methods: a server secret for trusted backend access, API keys for applications, and OIDC bearer tokens for user-facing API requests. Strait Cloud users normally use project API keys. Self-hosted operators also use the server secret for management actions such as creating the first project.
+Strait supports three authentication methods: a server secret for trusted backend access, API keys for applications, and OIDC bearer tokens for user-facing API requests. Applications normally use project API keys. Operators also use the server secret for management actions such as creating the first project.
 
-OIDC bearer-token verification is operator-configured API authentication. It is separate from hosted dashboard SSO/SAML, which is a roadmap item.
+OIDC bearer-token verification is operator-configured API authentication. It is separate from dashboard SSO/SAML, which is a roadmap item.
 
 ## Quick Decision
 
@@ -152,7 +152,7 @@ See [CLI API Keys](/cli/api-keys) for CLI rotation commands.
 
 When your users authenticate through an identity provider (Clerk, Auth0, Okta), Strait can validate their tokens directly instead of routing through your backend.
 
-This verifies already-issued bearer tokens on API requests. It does not provision hosted dashboard SSO/SAML or SCIM.
+This verifies already-issued bearer tokens on API requests. It does not provision dashboard SSO/SAML or SCIM.
 
 ### When to Use
 

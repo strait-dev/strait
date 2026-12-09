@@ -1,22 +1,22 @@
 ---
 title: "Create a Production Job"
-description: "Create a Cloud job with endpoint contract, retries, idempotency, limits, and recovery."
+description: "Create a job with endpoint contract, retries, idempotency, limits, and recovery."
 icon: "check-circle"
 ---
 
-This guide turns the quickstart job into a production job. The commands target Strait Cloud. Self-hosted users can run the same commands against their own `STRAIT_BASE_URL`.
+This guide turns the quickstart job into a production job. The commands run against your own `STRAIT_BASE_URL`.
 
 ## Prerequisites
 
 Export the same variables from the [Quick Start](/quickstart):
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
-You also need a public HTTPS endpoint that completes the work and returns a clear success or failure.
+You also need an HTTPS endpoint that Strait can reach and that completes the work and returns a clear success or failure.
 
 ## 1. Implement The Endpoint Contract
 
@@ -76,7 +76,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs" \
   }" | tee /tmp/strait-production-job.json | jq
 ```
 
-Set `endpoint_url` to your service. For Cloud, the endpoint must be reachable from the public internet unless you use private workers.
+Set `endpoint_url` to your service. The endpoint must be reachable from your Strait server. By default Strait refuses private IP ranges (see `ALLOW_PRIVATE_ENDPOINTS`), so use a public HTTPS endpoint or [private workers](/guides/private-workers).
 
 ## 3. Trigger With Idempotency
 

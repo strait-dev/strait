@@ -6,8 +6,8 @@ icon: "folder"
 
 ## Common Tasks
 
-- [Set up a Cloud project](/guides/cloud-project-setup)
-- [Use the Cloud dashboard](/guides/cloud-dashboard)
+- [Set up a project](/guides/project-setup)
+- [Use the dashboard](/guides/dashboard)
 - [Manage authentication](/guides/authentication)
 
 ## What is a Project?
@@ -24,9 +24,9 @@ Projects provide:
 
 ## Creating a Project
 
-On Strait Cloud, create projects in the dashboard and copy the project ID from project settings.
+In the dashboard, create a project and copy the project ID from project settings.
 
-For self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does.
+For automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does.
 
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v1/projects" \

@@ -38,8 +38,8 @@
                 "pages": [
                   "introduction",
                   "choose-your-path",
-                  "guides/cloud-project-setup",
-                  "guides/cloud-dashboard",
+                  "guides/project-setup",
+                  "guides/dashboard",
                   "quickstart"
                 ]
               },
@@ -279,10 +279,6 @@
       {
         "label": "Website",
         "href": "https://strait.dev"
-      },
-      {
-        "label": "Dashboard",
-        "href": "https://app.strait.dev"
       }
     ]
   },
@@ -344,6 +340,14 @@
     {
       "source": "/configuration/:slug",
       "destination": "/configuration/:slug"
+    },
+    {
+      "source": "/guides/cloud-project-setup",
+      "destination": "/guides/project-setup"
+    },
+    {
+      "source": "/guides/cloud-dashboard",
+      "destination": "/guides/dashboard"
     },
     {
       "source": "/guides/message-queues-vs-orchestration",
