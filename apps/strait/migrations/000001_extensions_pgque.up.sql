@@ -264,7 +264,8 @@ create index if not exists rq_retry_idx on pgque.retry_queue (ev_retry_after);
 --   4. pg_current_xact_id() cast to ::text::bigint (xid8→bigint)
 --   5. SECURITY DEFINER functions get SET search_path = pgque, pg_catalog
 --   6. pgq_node/Londiste hooks removed from maint_operations
---   7. pg_notify() injected into ticker for LISTEN/NOTIFY wakeup
+--   7. pg_notify() injected into ticker for LISTEN/NOTIFY wakeup (Strait removes it from
+--      pgque.ticker(text), the ticker it calls; see that function)
 --   8. create_queue() rejects queue names > 57 bytes (pg_notify limit)
 -- ======================================================================
 
@@ -800,8 +801,8 @@ begin
         values (q.queue_id, nextval(q.queue_tick_seq), q.event_seq);
 
 
-    -- pgque: notify listeners after tick
-    perform pg_notify('pgque_' || i_queue_name, currval(q.queue_tick_seq)::text); -- PgQue transformation: LISTEN/NOTIFY wakeup (not in original PgQ)
+    -- Strait: no pg_notify here. Nothing listens on pgque_<queue>, and on PostgreSQL 18 a NOTIFY
+    -- wakes every listening backend, each of which commits, so each tick cost a commit per listener.
     return currval(q.queue_tick_seq);
 end;
 $$ language plpgsql security definer set search_path = pgque, pg_catalog;

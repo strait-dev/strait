@@ -70,7 +70,7 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
 2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` ticks
    every `QUEUE_PGQUE_TICK_INTERVAL` (50 ms) while its runs make ticks and backs off to
    `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) when they do not. The ticker sends no notification
-   (migration `000062`): nothing listens on `pgque_<queue>`, and a notification wakes every
+   (the vendored PgQue baseline, `000001`): nothing listens on `pgque_<queue>`, and a notification wakes every
    listening backend of the database. A claim also forces a tick so that what committed is
    visible: at most one per `ForcedTickGap` (10 ms) for a route, and a claim that comes sooner waits out
    the rest of the gap instead of skipping the tick.
@@ -193,7 +193,7 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
   both in one round trip and one transaction, so a claim that finds nothing costs one commit and not
   two. The forced tick stays a transaction of its own and commits before the receive starts, because
   the receive must see it (`TestSendTickAndReadAreSeparateTransactions`).
-- **The ticker sends no notification** (migration 000062). Nothing listens on `pgque_<queue>`, and a
+- **The ticker sends no notification** (the vendored PgQue baseline, 000001). Nothing listens on `pgque_<queue>`, and a
   notification wakes every listening backend of the database. Do not restore it.
 - **The ready-event payload is read and written by hand** (`marshalPgQueReadyEventText`,
   `decodePgQueReadyEvent`): flat JSON of strings and integers. A new member of another kind needs the

@@ -62,7 +62,7 @@ None. It reads no table.
   empty look.
 - A webhook delivery wakes only when it is inserted. A retry or a redelivery is picked up by the
   delivery worker's poll.
-- The PgQue ticker sends no notification (migration `000062`). On PostgreSQL 18 a `NOTIFY` wakes
+- The PgQue ticker sends no notification (the vendored PgQue baseline, `000001`). On PostgreSQL 18 a `NOTIFY` wakes
   every listening backend of the database whatever its channel, and each woken backend commits a
   transaction, so one notification costs a commit for every listener, none of them visible as a
   statement.

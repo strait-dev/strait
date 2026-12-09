@@ -127,7 +127,7 @@ the box; the figures that matter are quoted here.
    | Leader lock lock/unlock pairs | 2.6 | n/a | One pair per `RunWithAdvisoryLock` loop iteration, about 1 a second for each leader loop |
    | About 20 pollers at 0.5 to 3 a second | about 17 | n/a | Schedule poller (1.5, 3 statements), timers, webhook claim (1.0), log drain (0.5), debounce and batch (0.5 each), outbox claim (0.5), retry (0.5), audit dead letters |
 
-   What changed, each with its test: migration `000062` takes the notification out of the PgQue
+   What changed, each with its test: the vendored PgQue baseline (`000001`) takes the notification out of the PgQue
    ticker (a forced tick makes a tick and wakes nobody); the Waker pause doubles from 5 ms to 40 ms
    while commits keep arriving and resets after a quiet spell; `RunTicker` backs off from 50 ms to
    `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) while its runs make no tick; a claim that finds nothing
