@@ -141,6 +141,60 @@ func TestWakerCoalesces(t *testing.T) {
 		})
 	})
 
+	t.Run("EVT-022 a stream of commits widens the pause to maxWindow and no further", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := &recorder{}
+			w, _ := runWaker(t, r)
+
+			for range 2000 {
+				w.owe(runQueueBit)
+				time.Sleep(time.Millisecond)
+			}
+			synctest.Wait()
+
+			sends := r.sent()
+			require.Greater(t, len(sends), 10)
+			gaps := make([]time.Duration, 0, len(sends))
+			for i := 1; i < len(sends); i++ {
+				gaps = append(gaps, sends[i].at-sends[i-1].at)
+			}
+			assert.Equal(t, window, gaps[0], "the first pause is the quiet one")
+			assert.Equal(t, 2*window, gaps[1], "each pause that ends with a commit owed doubles")
+			for _, gap := range gaps[len(gaps)-8:] {
+				assert.Equal(t, maxWindow, gap, "a steady stream settles at maxWindow")
+			}
+			for _, gap := range gaps {
+				assert.LessOrEqual(t, gap, maxWindow)
+			}
+			assert.LessOrEqual(t, len(sends), int(2*time.Second/maxWindow)+8,
+				"a stream of a commit a millisecond is a notification per maxWindow, not per window")
+		})
+	})
+
+	t.Run("EVT-016 a commit after a quiet spell is sent at once and starts again from window", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := &recorder{}
+			w, _ := runWaker(t, r)
+			for range 500 {
+				w.owe(runQueueBit)
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			before := len(r.sent())
+
+			w.owe(outboxBit)
+			synctest.Wait()
+			w.owe(outboxBit)
+			time.Sleep(window)
+			synctest.Wait()
+
+			sends := r.sent()[before:]
+			require.Len(t, sends, 2)
+			assert.Equal(t, window, sends[1].at-sends[0].at, "the pause after a quiet spell is window again")
+		})
+	})
+
 	t.Run("DUR-065 a commit made while a notification is in flight gets its own", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{takes: 50 * time.Millisecond}

@@ -40,8 +40,15 @@ const (
 	// transaction owes a wake. The message names the channel.
 	noticeCode = "SW001"
 
-	// window is the least time between two notifications of one node.
+	// window is the least time between two notifications of one node that has been quiet.
 	window = 5 * time.Millisecond
+	// maxWindow is the most that window widens to while commits keep arriving. Every
+	// notification wakes every session that listens in the database, and each of those commits
+	// a transaction of its own, so a node that notifies for each of a stream of commits costs the
+	// database many times what the writes did. Widening folds the stream into fewer
+	// notifications, and costs a wake at most maxWindow of latency, which the listeners'
+	// own poll gaps (40 ms for an executor) already exceed.
+	maxWindow = 40 * time.Millisecond
 	// sendTimeout bounds one notification. The poll covers one given up on.
 	sendTimeout = time.Second
 
@@ -138,10 +145,14 @@ func (w *Waker) Instrument(cfg *pgxpool.Config) {
 	cfg.ConnConfig.Tracer = multitracer.New(cfg.ConnConfig.Tracer, hook{waker: w})
 }
 
-// Run sends what is owed, at most once per window, until ctx ends; then it sends
-// what is still owed and returns. A send that fails is not repeated.
+// Run sends what is owed, at once when the node has been quiet and otherwise no
+// sooner than a pause after the last send, until ctx ends; then it sends what is
+// still owed and returns. The pause is window while commits arrive less often than
+// once a window, and doubles up to maxWindow for as long as each pause ends with a
+// commit already owed. A send that fails is not repeated.
 func (w *Waker) Run(ctx context.Context, db Execer) {
-	pause := time.NewTimer(window)
+	gap := window
+	pause := time.NewTimer(gap)
 	defer pause.Stop()
 	failing := false
 	for {
@@ -152,12 +163,17 @@ func (w *Waker) Run(ctx context.Context, db Execer) {
 		case <-w.pending:
 		}
 		failing = w.send(ctx, db, failing)
-		pause.Reset(window)
+		pause.Reset(gap)
 		select {
 		case <-ctx.Done():
 			w.send(ctx, db, failing)
 			return
 		case <-pause.C:
+		}
+		if w.owed.Load() != 0 {
+			gap = min(gap*2, maxWindow)
+		} else {
+			gap = window
 		}
 	}
 }
