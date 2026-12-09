@@ -383,6 +383,7 @@ turns it on without a code change:
 | `LOADDIAG_SAMPLE` | Wait sampling interval. Default `50ms`. |
 | `LOADDIAG_CPU_SECONDS` | CPU profile length, at most 30. Default 20. |
 | `LOADDIAG_NO_PROFILES` | Any value skips the pprof capture. |
+| `SYSBENCH_STATEMENT_TRACK` | `top` makes the sysbench stack count only the statements a client sends, so nested calls of RLS helpers and PgQue functions do not inflate the count. Default `all`. |
 
 `Env.ServerSettings()` returns the server settings that serve the profiles
 (`STRAIT_PROFILING_ENABLED=true` and `STRAIT_PROFILING_SECRET`); the harness merges them into the
