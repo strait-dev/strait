@@ -108,6 +108,11 @@ processes were given.
   reaches fails the loop after `PointTimeout`.
 - `KillAll(ctx, procs)` and `KillsFromEnv(tb, def)` (`STRAIT_CRASH_KILLS`).
 
+**Chains** (`chain.go`): `CreateChain(ctx, name, steps)` creates one job and a workflow of steps
+that each depend on the one before, and `ChainStepRef(i)` names step i. Run alone, the calls of a
+chain reach the endpoint in step order, so `Endpoint.Calls()` gives the handoffs.
+`TestStepHandoffLatency` measures them with a poll that never comes in the test.
+
 **Timers and clocks** (`timers.go`, `clock.go`): `TimerWakes(ctx)` reads every scheduled run with
 its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, `Clock.Set`,
 `Clock.WaitApplied(ctx)`, and `Process.UseClock(binary, clock)` skew one process's wall clock.
