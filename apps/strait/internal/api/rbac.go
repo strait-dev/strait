@@ -302,18 +302,25 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 	return s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
 }
 
-func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
+// buildOrDropAuditEvent builds the event for a caller that cannot return an
+// error: a fire-and-forget emitter. It returns nil when there is nothing to
+// write. A rejected action or actor is dropped by buildAuditEvent; details that
+// cannot be marshalled are counted here as a drop with a reason of their own,
+// so a dashboard tells a marshal bug from a store outage.
+func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
 	ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
 	if err != nil {
-		// Marshal failure is unrecoverable for a fire-and-forget caller;
-		// count it as a drop with a distinct reason so dashboards can
-		// distinguish marshal bugs from store-write outages.
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
 				metric.WithAttributes(attribute.String("reason", "details_marshal_failed")))
 		}
-		return
+		return nil
 	}
+	return ev
+}
+
+func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
+	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
 	if ev == nil {
 		return
 	}

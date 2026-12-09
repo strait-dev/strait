@@ -645,35 +645,17 @@ func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, 
 		}
 		return
 	}
+	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
+	if ev == nil {
+		return
+	}
 	if !s.auditAsyncStarted() {
 		// Async drain not started (e.g. in tests that bypass NewServer). The
 		// event is written on the caller's goroutine, but on a context of its
 		// own: an entry for a refused request must outlive the request
 		// transaction that the refusal rolls back.
-		ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
-		if err != nil {
-			if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-				s.metrics.AuditEventsDropped.Add(ctx, 1,
-					metric.WithAttributes(attribute.String("reason", "details_marshal_failed")))
-			}
-			return
-		}
-		if ev == nil {
-			return
-		}
 		s.appendAuditSync(ctx, ev, "drain_not_started")
 		return
 	}
-	actorID, actorType, ok := s.validateActorForEmit(ctx, action)
-	if !ok {
-		return
-	}
-	detailsJSON, err := s.marshalAndCapDetails(ctx, action, details)
-	if err != nil {
-		slog.Warn("failed to marshal async audit event details",
-			"action", action, "error", err)
-		return
-	}
-	ev := s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON)
 	s.enqueueAuditEventAsync(ctx, ev)
 }
