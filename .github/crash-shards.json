@@ -53,7 +53,7 @@
   {
     "name": "log-drain",
     "run": "^TestLogDrainKills$",
-    "kills": "6"
+    "kills": "8"
   },
   {
     "name": "production-lease",

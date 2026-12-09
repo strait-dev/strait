@@ -238,11 +238,15 @@ database.
   ledger instead.
 - `DeliverySinks` is one receiver for webhook, notification, and log drain requests, keyed by the
   delivery id (or the drain's `Idempotency-Key`), so `TestDeliveryKills` can compare what reached
-  the customer with the delivery rows after kills at the six delivery kill points. The log drain
-  sender refuses a loopback endpoint and has no `ALLOW_PRIVATE_ENDPOINTS` opt-in, so no drain batch
-  can arrive in this harness: `TestLogDrainKills` proves the lease and cursor side only, and the
-  drain sink must stay empty. A failed send doubles the drain's wait for its next claim up to five
-  minutes, which is why that test runs few kills.
+  the customer with the delivery rows after kills at the six delivery kill points, and
+  `TestLogDrainKills` with the run events. The log drain sender has no `ALLOW_PRIVATE_ENDPOINTS`
+  opt-in: that test lists `127.0.0.1` in `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. The sink refuses the
+  first send of every tenth drain batch, so workers that outlive the kills must keep a batch whose
+  send failed. A failed send doubles the drain's wait for its next claim up to five minutes.
+- `RunScheduledKills` arms one process at a time, so it fits work that each armed process is sure
+  to get. Work that one lease hands to whichever process asks first needs `RunSharedKills`, which
+  arms all of them with the same point. A log drain batch is such work: both workers are woken by
+  the same notification, and the one restarted to be armed mostly loses the claim.
 - Goroutines: every helper's goroutines end through its owner, which is `Stop` of the helper or
   the stack's closers, and a process's log readers end when the process exits. `RunKills` polls in
   the caller's goroutine.

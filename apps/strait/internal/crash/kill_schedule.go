@@ -245,9 +245,12 @@ func (l *scheduledLoop) run() (KillStats, error) {
 			}
 		}
 	}
+	return l.finish(start)
+}
 
-	// Disarm kill points and restart every target, so recovery is measured on
-	// a whole stack. These last kills are not counted in Total.
+// finish disarms the kill points and restarts every target, so recovery is
+// measured on a whole stack. These last kills are not counted in Total.
+func (l *scheduledLoop) finish(start time.Time) (KillStats, error) {
 	l.collectHits()
 	for _, p := range l.plan.Targets {
 		p.SetEnv(crashpoint.EnvVar, "")

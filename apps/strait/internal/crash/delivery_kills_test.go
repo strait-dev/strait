@@ -5,6 +5,8 @@ package crash
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,16 +25,15 @@ const (
 	// every point once; the rest are the random kills and the kills that arm a point.
 	defaultDeliveryKills = 24
 
-	// defaultLogDrainKills is the same for the log drain test: two workers, two
-	// points each, so four self-kills. Every failed send doubles the drain's wait
-	// for its next claim up to five minutes, so a longer loop spends its time in
-	// that backoff and not in the path under test.
-	defaultLogDrainKills = 6
+	// defaultLogDrainKills is the kill count of the log drain test: four
+	// self-kills, two after the claim and two after the send, and the four
+	// SIGKILLs that arm both workers with each of the two points. Two kills in a
+	// row after the send make sure one lands after a batch the endpoint took.
+	defaultLogDrainKills = 8
 
-	// drainClaimBound is how long an armed point on the drain may wait for a
-	// claim: the five minute backoff cap of a drain whose sends fail, and the
-	// lease a dead node left on it.
-	drainClaimBound = 8 * time.Minute
+	// drainClaimBound is how long the armed workers may take to reach a point:
+	// the lease the last dead node left on the drain, and a margin.
+	drainClaimBound = deliveryLease + 3*time.Minute
 
 	// deliveryLease is how long a claimed delivery, notification, or log drain
 	// batch stays leased to a node that died with it.
@@ -222,7 +224,7 @@ func (s *Stack) readDeliveryState(ctx context.Context, targets DeliveryTargets) 
 
 // requireKillPoints asserts that the loop ended where the plan said and that
 // every point fired.
-func requireKillPoints(t *testing.T, s *Stack, stats KillStats, kills, blockLen int, points []crashpoint.Point) {
+func requireKillPoints(t *testing.T, s *Stack, stats KillStats, kills int, points []crashpoint.Point) {
 	t.Helper()
 	assert.Equal(t, kills, stats.Total, stats.String())
 	assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
@@ -231,7 +233,7 @@ func requireKillPoints(t *testing.T, s *Stack, stats KillStats, kills, blockLen 
 		names = append(names, p.Name())
 	}
 	want := map[crashpoint.Point]int{}
-	for _, k := range killSchedule(names, workerPoints(points), blockLen, stats.Crashpoint) {
+	for _, k := range killSchedule(names, workerPoints(points), 0, stats.Crashpoint) {
 		want[k.Point]++
 	}
 	require.NotEmpty(t, want)
@@ -298,7 +300,7 @@ func TestDeliveryKills(t *testing.T) {
 		len(state.Webhooks), len(state.Notifications), state.Undelivered, longest.Round(time.Second), which)
 
 	t.Run("DUR-068 the kill loop saw only the kills it caused and fired every delivery point", func(t *testing.T) {
-		requireKillPoints(t, s, stats, kills, 0, deliveryWorkerPoints)
+		requireKillPoints(t, s, stats, kills, deliveryWorkerPoints)
 	})
 
 	t.Run("DUR-068 every completed run has a webhook delivery and every delivery reached the customer", func(t *testing.T) {
@@ -376,22 +378,62 @@ func (s *Stack) drainCursor(ctx context.Context, drainID string) (drainCursor, e
 	return c, nil
 }
 
+// drainState is the log drain's cursor beside what its endpoint still lacks.
+type drainState struct {
+	Cursor drainCursor
+	// Missing are the events of the project's runs that no accepted request
+	// carried, and Unknown the ones a request carried that the project has not.
+	Missing, Unknown []string
+	Events           int
+}
+
+func (s *Stack) readDrainState(ctx context.Context, drainID string, sinks *DeliverySinks) (drainState, error) {
+	var st drainState
+	var events []string
+	if err := s.DB.QueryRow(ctx, `
+		SELECT ARRAY(SELECT e.id::text FROM run_events e JOIN runs r ON r.id = e.run_id WHERE r.project_id = $1)`,
+		s.ProjectID()).Scan(&events); err != nil {
+		return st, fmt.Errorf("read run events: %w", err)
+	}
+	var err error
+	if st.Cursor, err = s.drainCursor(ctx, drainID); err != nil {
+		return st, err
+	}
+	st.Events = len(events)
+	carried, accepted := map[string]bool{}, map[string]bool{}
+	for _, hit := range sinks.Hits(SinkDrain) {
+		for _, id := range hit.Items {
+			carried[id] = true
+			accepted[id] = accepted[id] || !hit.Refused
+		}
+	}
+	for _, id := range events {
+		if !accepted[id] {
+			st.Missing = append(st.Missing, id)
+		}
+		delete(carried, id)
+	}
+	st.Unknown = slices.Collect(maps.Keys(carried))
+	return st, nil
+}
+
 // TestLogDrainKills kills a node holding a log drain batch, after the claim and
-// after the send, under a steady load of runs. The drain sender refuses a
-// loopback endpoint and has no opt-in as the webhook and notification senders
-// do (ALLOW_PRIVATE_ENDPOINTS), so no batch can arrive in this harness: every
-// send fails at the guard. What the test proves is the lease side of the path:
-// a kill leaves a lease that a claim takes over, one node at a time, and no kill
-// moves the cursor past a batch that was not delivered.
+// after the send, under a steady load of runs. Both workers are armed with the
+// same point at once: which of them takes a due drain is a race that the one
+// restarted last mostly loses, so a point armed in one worker alone may never
+// fire while the drain's backoff grows. The endpoint refuses the first send of
+// every tenth batch, so live workers also have to record failed sends while the
+// drain catches up.
 func TestLogDrainKills(t *testing.T) {
 	kills := KillsFromEnv(t, defaultLogDrainKills)
 	seed := SeedFromEnv(t, defaultCrashSeed)
 	ctx, cancel := context.WithTimeout(context.Background(),
-		testTimeout(time.Duration(kills)*drainClaimBound+deliverySettleBound+10*time.Minute))
+		testTimeout(time.Duration(kills)*drainClaimBound+recoveryBound+deliverySettleBound+10*time.Minute))
 	defer cancel()
 
 	s := Start(t, Config{
 		Processes: DefaultProcesses(),
+		Env:       map[string]string{"LOG_DRAIN_ALLOWED_PRIVATE_HOSTS": "127.0.0.1"},
 		Endpoint:  EndpointConfig{Dedupe: true, MaxLatency: 50 * time.Millisecond},
 	})
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "log-drain-kills"})
@@ -400,37 +442,76 @@ func TestLogDrainKills(t *testing.T) {
 	drainID, err := s.AddLogDrain(ctx, sinks)
 	require.NoError(t, err)
 	watch := startLeaseWatch(ctx, s, expiredDrainLeases)
+	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
 
 	load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 20})
-	stats, killErr := RunScheduledKills(ctx, ScheduledKillPlan{
-		Kills: kills, Targets: s.Processes(), Points: workerPoints(logDrainWorkerPoints), Seed: seed,
-		BlockLen: len(logDrainWorkerPoints), PointTimeout: drainClaimBound,
+	stats, killErr := RunSharedKills(ctx, SharedKillPlan{
+		Kills: kills, Targets: workers, Points: logDrainWorkerPoints, BlockLen: len(workers),
+		Seed: seed, PointTimeout: drainClaimBound,
 	})
-	_, _ = load.Stop()
+	accepted, _ := load.Stop()
 	require.NoError(t, killErr, "seed %d: %s", seed, stats)
+
+	rep, err := s.WaitFinished(ctx, accepted, recoveryBound, AllowAnyTerminal())
+	require.NoError(t, err)
 	t.Logf("seed %d kill loop: %s", seed, stats)
+	t.Logf("runs: %s", rep)
 
-	// The drain is behind its feed for good, so after the last kill a node must
-	// hold the lease again within a lease and a claim pass.
-	var cursor drainCursor
-	require.Eventually(t, func() bool {
-		c, err := s.drainCursor(ctx, drainID)
-		cursor = c
-		return err == nil && c.FedSeq > c.LastSeq
-	}, deliverySettleBound, time.Second, "the drain never fell behind its feed")
+	state, took, err := pollUntil(ctx, deliverySettleBound,
+		func(ctx context.Context) (drainState, error) { return s.readDrainState(ctx, drainID, sinks) },
+		func(st drainState) bool {
+			return st.Events > 0 && len(st.Missing) == 0 && st.Cursor.Owner == "" && st.Cursor.LastSeq >= st.Cursor.FedSeq
+		})
 	longest, which, unsettled := watch.stop()
-	t.Logf("drain cursor %+v; longest expired lease %s (%s)", cursor, longest.Round(time.Second), which)
+	require.NoError(t, err)
+	hits := sinks.Hits(SinkDrain)
+	t.Logf("drain: %d events in %d requests, waited %s to catch up; cursor %+v; longest expired lease %s (%s)",
+		state.Events, len(hits), took.Round(time.Second), state.Cursor, longest.Round(time.Second), which)
 
-	t.Run("DUR-068 the kill loop saw only the kills it caused and fired both log drain points", func(t *testing.T) {
-		requireKillPoints(t, s, stats, kills, len(logDrainWorkerPoints), logDrainWorkerPoints)
+	t.Run("DUR-338 the kill loop saw only the kills it caused and fired both log drain points", func(t *testing.T) {
+		assert.Equal(t, kills, stats.Total, stats.String())
+		assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
+		for _, point := range logDrainWorkerPoints {
+			assert.GreaterOrEqual(t, stats.ByPoint[point], len(workers), "kill point %s: %s", point, stats)
+		}
 	})
 
-	t.Run("DUR-068 a kill moves the log drain cursor past no batch that was not delivered", func(t *testing.T) {
-		assert.Zero(t, cursor.LastSeq, "the cursor advanced with no batch delivered")
-		assert.Empty(t, sinks.Hits(SinkDrain), "a request reached a loopback drain endpoint: the drain's endpoint guard is open")
+	t.Run("DUR-338 every run event reaches the drain in a request it accepted, whatever node was killed", func(t *testing.T) {
+		assert.Empty(t, state.Missing[:min(len(state.Missing), 5)],
+			"%d of %d events never delivered, cursor %+v", len(state.Missing), state.Events, state.Cursor)
+		assert.Empty(t, state.Unknown[:min(len(state.Unknown), 5)],
+			"the endpoint got %d events the project does not have", len(state.Unknown))
+		refused := lo.Uniq(lo.FilterMap(hits, func(h SinkHit, _ int) (string, bool) { return h.Key, h.Refused }))
+		assert.Greater(t, len(refused), 1, "too few sends failed to show that a live worker keeps a failed batch")
+		assert.Equal(t, state.Cursor.FedSeq, state.Cursor.LastSeq, "the cursor is not at the head of its feed")
 	})
 
-	t.Run("DUR-068 a log drain lease left by a dead node is taken over, not held", func(t *testing.T) {
+	t.Run("DUR-339 a batch resent after a kill is the same batch under the same Idempotency-Key", func(t *testing.T) {
+		keys := map[string]string{}
+		acceptances := map[string]int{}
+		for _, hit := range hits {
+			if !hit.Refused {
+				acceptances[hit.Key]++
+			}
+			for _, id := range hit.Items {
+				if key, seen := keys[id]; seen {
+					require.Equal(t, key, hit.Key, "event %s travelled under two keys", id)
+				}
+				keys[id] = hit.Key
+			}
+		}
+		repeated := 0
+		for key, n := range acceptances {
+			assert.LessOrEqual(t, n, 1+kills, "batch %s was accepted %d times with %d kills", key, n, kills)
+			if n > 1 {
+				repeated++
+			}
+		}
+		t.Logf("drain: %d batches accepted, %d of them more than once", len(acceptances), repeated)
+		assert.Positive(t, repeated, "no batch was accepted twice, so no kill landed between a send and its record")
+	})
+
+	t.Run("DUR-340 a log drain lease left by a dead node is taken over, not held", func(t *testing.T) {
 		assert.Less(t, longest, staleLeaseBound, "a lease waited %s after it expired before a claim took the drain (%s)", longest, which)
 		for key, d := range unsettled {
 			assert.Less(t, d, staleLeaseBound, "lease %s was expired and unclaimed at the end for %s", key, d)

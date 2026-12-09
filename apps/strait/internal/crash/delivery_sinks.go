@@ -30,25 +30,40 @@ type SinkHit struct {
 	Key string
 	// Items are the ids of the run events a log drain request carried, in order.
 	Items []string
+	// Refused reports that the sink answered the request with an error.
+	Refused bool
 }
 
+const (
+	// drainRefuseEvery picks the log drain batches whose first send the sink
+	// refuses: the first it sees and every tenth after it. Refusing every one
+	// would make a long backlog crawl through the drain's retry delay.
+	drainRefuseEvery = 10
+	// drainRefusals is how many requests of such a batch the sink refuses: the
+	// sender tries a 503 three times, so the first send fails as a whole.
+	drainRefusals = 3
+)
+
 // DeliverySinks is one customer receiver for the three delivery paths: webhook
-// subscriptions, notification channels, and log drains. It answers 200 to every
-// request and records each one, so a test can compare what a project delivered
-// with what its rows say should have arrived. A log drain never reaches it: the
-// drain sender refuses a loopback endpoint and has no opt-in as the webhook and
-// notification senders do, so its hits stay empty. It runs in the test process, so
-// kills of strait processes never touch the ledger.
+// subscriptions, notification channels, and log drains. It records every
+// request, so a test can compare what a project delivered with what its rows say
+// should have arrived. It answers 200, except to the first send of every tenth
+// log drain batch. A log drain reaches it only when the processes list 127.0.0.1
+// in LOG_DRAIN_ALLOWED_PRIVATE_HOSTS. It runs in the test process, so kills of
+// strait processes never touch the ledger.
 type DeliverySinks struct {
 	server *httptest.Server
 
 	mu   sync.Mutex
 	hits map[string][]SinkHit
+	// drainRefusalsLeft is how many more requests of each log drain batch the
+	// sink refuses.
+	drainRefusalsLeft map[string]int
 }
 
 // NewDeliverySinks starts a receiver that the stack closes with the test.
 func (s *Stack) NewDeliverySinks() *DeliverySinks {
-	d := &DeliverySinks{hits: make(map[string][]SinkHit)}
+	d := &DeliverySinks{hits: make(map[string][]SinkHit), drainRefusalsLeft: make(map[string]int)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/"+SinkWebhook, d.serveWebhook)
 	mux.HandleFunc("/"+SinkNotification, d.serveNotification)
@@ -106,7 +121,7 @@ func (d *DeliverySinks) serveNotification(w http.ResponseWriter, r *http.Request
 }
 
 // serveDrain records a log drain request by its dedupe token and the ids of
-// the run events in its body.
+// the run events in its body, and refuses the first send of every tenth batch.
 func (d *DeliverySinks) serveDrain(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var events []struct {
@@ -118,7 +133,19 @@ func (d *DeliverySinks) serveDrain(w http.ResponseWriter, r *http.Request) {
 			hit.Items = append(hit.Items, e.ID)
 		}
 	}
-	d.record(SinkDrain, hit)
+	d.mu.Lock()
+	left, seen := d.drainRefusalsLeft[hit.Key]
+	if !seen && len(d.drainRefusalsLeft)%drainRefuseEvery == 0 {
+		left = drainRefusals
+	}
+	hit.Refused = left > 0
+	d.drainRefusalsLeft[hit.Key] = max(left-1, 0)
+	d.hits[SinkDrain] = append(d.hits[SinkDrain], hit)
+	d.mu.Unlock()
+	if hit.Refused {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
