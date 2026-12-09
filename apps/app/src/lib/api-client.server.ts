@@ -1,6 +1,7 @@
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { Data, Effect } from "effect";
 import { getAuth } from "@/lib/auth.server";
+import { runPromiseUnwrapped } from "@/lib/run-unwrapped";
 
 const DEFAULT_API_BASE_URL = "http://localhost:8080";
 const DEFAULT_METHOD = "GET";
@@ -35,9 +36,20 @@ export class ApiClientError extends Data.TaggedError("ApiClientError")<{
   readonly cause?: unknown;
 }> {}
 
-/** Converts a typed client failure into the legacy `Error` shape thrown by `apiRequest`. */
-export function apiClientErrorToError(error: ApiClientError): Error {
-  return new Error(error.message, { cause: error });
+/** The `Error` thrown by `apiRequest`; `status` is the HTTP status of a failed API response. */
+export type ApiRequestError = Error & { status?: number };
+
+/**
+ * Converts a typed client failure into the legacy `Error` shape thrown by `apiRequest`.
+ * The status is an own property so callers decide on it, not on the message text, and
+ * it survives the server function boundary, which a `cause` does not.
+ */
+export function apiClientErrorToError(error: ApiClientError): ApiRequestError {
+  const converted: ApiRequestError = new Error(error.message, { cause: error });
+  if (error.status !== undefined) {
+    converted.status = error.status;
+  }
+  return converted;
 }
 
 function getInternalSecretEffect(
@@ -367,7 +379,7 @@ export function apiRequest<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  return Effect.runPromise(
+  return runPromiseUnwrapped(
     apiRequestEffect<T>(path, options).pipe(
       Effect.catchAll((error) => Effect.die(apiClientErrorToError(error)))
     )

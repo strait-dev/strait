@@ -4,6 +4,7 @@ import {
   apiRequestEffect,
   type RequestOptions,
 } from "@/lib/api-client.server";
+import { runPromiseUnwrapped } from "@/lib/run-unwrapped";
 import { captureException } from "@/lib/sentry";
 
 /**
@@ -131,7 +132,7 @@ export function runWithFallback<T>(
 export function runWithSentryReport<T>(
   effect: Effect.Effect<T, ApiError>
 ): Promise<T> {
-  return Effect.runPromise(
+  return runPromiseUnwrapped(
     effect.pipe(
       Effect.tapError((error) =>
         Effect.sync(() =>

@@ -1,14 +1,20 @@
 import { notFound } from "@tanstack/react-router";
 
 /**
- * The Go API answers an unknown or malformed entity id with a 400 or 404.
- * The server function error keeps the API client message, which names the
- * status, so a detail loader can tell a bad URL from a real failure.
+ * The Go API answers an unknown entity, and any path id that is not a UUID, with
+ * a 404. A 400 means the request itself was wrong, so it is a real failure and
+ * never a not-found page. The server function error carries the API's HTTP
+ * status as a typed `status` field; the message is for people and is not read.
  */
-const MISSING_ENTITY_STATUS = /failed \((?:400|404)\)/;
+const statusOf = (error: unknown): number | undefined => {
+  if (typeof error !== "object" || error === null || !("status" in error)) {
+    return;
+  }
+  return typeof error.status === "number" ? error.status : undefined;
+};
 
 export const isMissingEntityError = (error: unknown): boolean =>
-  error instanceof Error && MISSING_ENTITY_STATUS.test(error.message);
+  statusOf(error) === 404;
 
 /**
  * Runs a detail-page loader and turns a missing entity into the router's
