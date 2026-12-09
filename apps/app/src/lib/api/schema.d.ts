@@ -5425,7 +5425,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ActiveVersionsResponseBody.json
+       * @example http://localhost:8080/schemas/ActiveVersionsResponseBody.json
        */
       readonly $schema?: string;
       versions: components["schemas"]["ActiveVersion"][] | null;
@@ -5435,7 +5435,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AddOrgMemberRequest.json
+       * @example http://localhost:8080/schemas/AddOrgMemberRequest.json
        */
       readonly $schema?: string;
       /** @description owner, admin, or member (the default). A comma separated list counts as its highest role. */
@@ -5445,7 +5445,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AdminDLQAckOutputBody.json
+       * @example http://localhost:8080/schemas/AdminDLQAckOutputBody.json
        */
       readonly $schema?: string;
       ok: boolean;
@@ -5455,7 +5455,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AdminOutboxAckOutputBody.json
+       * @example http://localhost:8080/schemas/AdminOutboxAckOutputBody.json
        */
       readonly $schema?: string;
       ok: boolean;
@@ -5465,7 +5465,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AdminOutboxRow.json
+       * @example http://localhost:8080/schemas/AdminOutboxRow.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -5489,7 +5489,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AdminRetryOutboxOutputBody.json
+       * @example http://localhost:8080/schemas/AdminRetryOutboxOutputBody.json
        */
       readonly $schema?: string;
       ok: boolean;
@@ -5526,7 +5526,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AnomalyConfigResponse.json
+       * @example http://localhost:8080/schemas/AnomalyConfigResponse.json
        */
       readonly $schema?: string;
       /** Format: double */
@@ -5543,7 +5543,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ApproveDeviceCodeRequest.json
+       * @example http://localhost:8080/schemas/ApproveDeviceCodeRequest.json
        */
       readonly $schema?: string;
       project_id: string;
@@ -5553,7 +5553,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ApproveWorkflowStepRequest.json
+       * @example http://localhost:8080/schemas/ApproveWorkflowStepRequest.json
        */
       readonly $schema?: string;
       approver?: string;
@@ -5562,7 +5562,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AssignMemberRequest.json
+       * @example http://localhost:8080/schemas/AssignMemberRequest.json
        */
       readonly $schema?: string;
       role_id: string;
@@ -5572,7 +5572,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AuditChainVerification.json
+       * @example http://localhost:8080/schemas/AuditChainVerification.json
        */
       readonly $schema?: string;
       broken_at_id?: string;
@@ -5590,7 +5590,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/AuditEvent.json
+       * @example http://localhost:8080/schemas/AuditEvent.json
        */
       readonly $schema?: string;
       action: string;
@@ -5650,7 +5650,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BatchCreateJobsRequest.json
+       * @example http://localhost:8080/schemas/BatchCreateJobsRequest.json
        */
       readonly $schema?: string;
       jobs: components["schemas"]["CreateJobRequest"][] | null;
@@ -5659,7 +5659,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BatchCreateJobsResponse.json
+       * @example http://localhost:8080/schemas/BatchCreateJobsResponse.json
        */
       readonly $schema?: string;
       created: components["schemas"]["Job"][] | null;
@@ -5674,7 +5674,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BatchJobIDsRequest.json
+       * @example http://localhost:8080/schemas/BatchJobIDsRequest.json
        */
       readonly $schema?: string;
       ids: string[] | null;
@@ -5683,7 +5683,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BatchOperation.json
+       * @example http://localhost:8080/schemas/BatchOperation.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -5703,7 +5703,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BatchUpdateResult.json
+       * @example http://localhost:8080/schemas/BatchUpdateResult.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -5734,7 +5734,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkAssignMembersRequest.json
+       * @example http://localhost:8080/schemas/BulkAssignMembersRequest.json
        */
       readonly $schema?: string;
       items: components["schemas"]["AssignMemberRequest"][] | null;
@@ -5743,7 +5743,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkCancelAllRequest.json
+       * @example http://localhost:8080/schemas/BulkCancelAllRequest.json
        */
       readonly $schema?: string;
       batch_id?: string;
@@ -5755,7 +5755,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkCancelRequest.json
+       * @example http://localhost:8080/schemas/BulkCancelRequest.json
        */
       readonly $schema?: string;
       run_ids: string[] | null;
@@ -5764,7 +5764,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkCancelResponse.json
+       * @example http://localhost:8080/schemas/BulkCancelResponse.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -5789,7 +5789,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkCancelWorkflowRunsRequest.json
+       * @example http://localhost:8080/schemas/BulkCancelWorkflowRunsRequest.json
        */
       readonly $schema?: string;
       workflow_run_ids: string[] | null;
@@ -5798,7 +5798,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkReplayDeadLetterRunsRequest.json
+       * @example http://localhost:8080/schemas/BulkReplayDeadLetterRunsRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -5810,7 +5810,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkReplayRunsRequest.json
+       * @example http://localhost:8080/schemas/BulkReplayRunsRequest.json
        */
       readonly $schema?: string;
       run_ids: string[] | null;
@@ -5819,7 +5819,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkReplayWorkflowRunsRequest.json
+       * @example http://localhost:8080/schemas/BulkReplayWorkflowRunsRequest.json
        */
       readonly $schema?: string;
       workflow_run_ids: string[] | null;
@@ -5846,7 +5846,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkTriggerRequest.json
+       * @example http://localhost:8080/schemas/BulkTriggerRequest.json
        */
       readonly $schema?: string;
       items: components["schemas"]["BulkTriggerItem"][] | null;
@@ -5855,7 +5855,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/BulkTriggerResponse.json
+       * @example http://localhost:8080/schemas/BulkTriggerResponse.json
        */
       readonly $schema?: string;
       batch_id: string;
@@ -5874,7 +5874,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CanaryDeployment.json
+       * @example http://localhost:8080/schemas/CanaryDeployment.json
        */
       readonly $schema?: string;
       auto_promote_config?: unknown;
@@ -5900,7 +5900,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CloneJobRequest.json
+       * @example http://localhost:8080/schemas/CloneJobRequest.json
        */
       readonly $schema?: string;
       name: string;
@@ -5910,7 +5910,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CloneWorkflowRequest.json
+       * @example http://localhost:8080/schemas/CloneWorkflowRequest.json
        */
       readonly $schema?: string;
       name?: string;
@@ -5921,7 +5921,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CompensationPlan.json
+       * @example http://localhost:8080/schemas/CompensationPlan.json
        */
       readonly $schema?: string;
       Steps: components["schemas"]["CompensationStep"][] | null;
@@ -5939,7 +5939,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CostAnalytics.json
+       * @example http://localhost:8080/schemas/CostAnalytics.json
        */
       readonly $schema?: string;
       by_job: components["schemas"]["CostByJob"][] | null;
@@ -5957,7 +5957,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CostBudget.json
+       * @example http://localhost:8080/schemas/CostBudget.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6021,7 +6021,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateAPIKeyRequest.json
+       * @example http://localhost:8080/schemas/CreateAPIKeyRequest.json
        */
       readonly $schema?: string;
       environment_id?: string;
@@ -6039,7 +6039,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateAPIKeyResponse.json
+       * @example http://localhost:8080/schemas/CreateAPIKeyResponse.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6058,7 +6058,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateCanaryDeploymentRequest.json
+       * @example http://localhost:8080/schemas/CreateCanaryDeploymentRequest.json
        */
       readonly $schema?: string;
       auto_promote?: components["schemas"]["AutoPromoteConfig"];
@@ -6074,7 +6074,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateDeploymentVersionRequest.json
+       * @example http://localhost:8080/schemas/CreateDeploymentVersionRequest.json
        */
       readonly $schema?: string;
       artifact_uri: string;
@@ -6092,7 +6092,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateEnvironmentRequest.json
+       * @example http://localhost:8080/schemas/CreateEnvironmentRequest.json
        */
       readonly $schema?: string;
       name: string;
@@ -6107,7 +6107,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateEventSourceRequest.json
+       * @example http://localhost:8080/schemas/CreateEventSourceRequest.json
        */
       readonly $schema?: string;
       description?: string;
@@ -6123,7 +6123,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateJobCanaryRequest.json
+       * @example http://localhost:8080/schemas/CreateJobCanaryRequest.json
        */
       readonly $schema?: string;
       /**
@@ -6146,7 +6146,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateJobDependencyRequest.json
+       * @example http://localhost:8080/schemas/CreateJobDependencyRequest.json
        */
       readonly $schema?: string;
       condition?: string;
@@ -6156,7 +6156,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateJobGroupRequest.json
+       * @example http://localhost:8080/schemas/CreateJobGroupRequest.json
        */
       readonly $schema?: string;
       description?: string;
@@ -6168,7 +6168,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateJobRequest.json
+       * @example http://localhost:8080/schemas/CreateJobRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -6249,7 +6249,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateLogDrainRequest.json
+       * @example http://localhost:8080/schemas/CreateLogDrainRequest.json
        */
       readonly $schema?: string;
       auth_config?: {
@@ -6268,7 +6268,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateNotificationChannelRequest.json
+       * @example http://localhost:8080/schemas/CreateNotificationChannelRequest.json
        */
       readonly $schema?: string;
       channel_type: string;
@@ -6280,7 +6280,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateOIDCMappingRequest.json
+       * @example http://localhost:8080/schemas/CreateOIDCMappingRequest.json
        */
       readonly $schema?: string;
       /** @description Token claim to match, such as sub or azp. */
@@ -6296,7 +6296,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateProjectRequest.json
+       * @example http://localhost:8080/schemas/CreateProjectRequest.json
        */
       readonly $schema?: string;
       name: string;
@@ -6307,7 +6307,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateResourcePolicyRequest.json
+       * @example http://localhost:8080/schemas/CreateResourcePolicyRequest.json
        */
       readonly $schema?: string;
       actions: string[] | null;
@@ -6320,7 +6320,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateRoleRequest.json
+       * @example http://localhost:8080/schemas/CreateRoleRequest.json
        */
       readonly $schema?: string;
       description: string;
@@ -6332,7 +6332,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateSSETokenOutputBody.json
+       * @example http://localhost:8080/schemas/CreateSSETokenOutputBody.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6343,7 +6343,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateSecretRequest.json
+       * @example http://localhost:8080/schemas/CreateSecretRequest.json
        */
       readonly $schema?: string;
       environment?: string;
@@ -6356,7 +6356,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateTagPolicyRequest.json
+       * @example http://localhost:8080/schemas/CreateTagPolicyRequest.json
        */
       readonly $schema?: string;
       actions: string[] | null;
@@ -6370,7 +6370,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateWebhookSubscriptionRequest.json
+       * @example http://localhost:8080/schemas/CreateWebhookSubscriptionRequest.json
        */
       readonly $schema?: string;
       active?: boolean;
@@ -6382,7 +6382,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateWebhookSubscriptionResponse.json
+       * @example http://localhost:8080/schemas/CreateWebhookSubscriptionResponse.json
        */
       readonly $schema?: string;
       signing_secret: string;
@@ -6392,7 +6392,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/CreateWorkflowRequest.json
+       * @example http://localhost:8080/schemas/CreateWorkflowRequest.json
        */
       readonly $schema?: string;
       cron?: string;
@@ -6438,7 +6438,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DebugBundle.json
+       * @example http://localhost:8080/schemas/DebugBundle.json
        */
       readonly $schema?: string;
       checkpoints: components["schemas"]["RunCheckpoint"][] | null;
@@ -6472,7 +6472,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DebugView.json
+       * @example http://localhost:8080/schemas/DebugView.json
        */
       readonly $schema?: string;
       data_flow: components["schemas"]["DataFlowEdge"][] | null;
@@ -6495,7 +6495,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DeploymentVersion.json
+       * @example http://localhost:8080/schemas/DeploymentVersion.json
        */
       readonly $schema?: string;
       artifact_uri: string;
@@ -6527,7 +6527,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DeploymentVersionMutationRequest.json
+       * @example http://localhost:8080/schemas/DeploymentVersionMutationRequest.json
        */
       readonly $schema?: string;
       environment: string;
@@ -6537,7 +6537,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DeviceCodeResponse.json
+       * @example http://localhost:8080/schemas/DeviceCodeResponse.json
        */
       readonly $schema?: string;
       device_code: string;
@@ -6552,7 +6552,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DeviceTokenRequest.json
+       * @example http://localhost:8080/schemas/DeviceTokenRequest.json
        */
       readonly $schema?: string;
       device_code: string;
@@ -6562,7 +6562,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DispatchEventRequest.json
+       * @example http://localhost:8080/schemas/DispatchEventRequest.json
        */
       readonly $schema?: string;
       dedupe_key?: string;
@@ -6575,7 +6575,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DispatchEventResponse.json
+       * @example http://localhost:8080/schemas/DispatchEventResponse.json
        */
       readonly $schema?: string;
       /**
@@ -6594,7 +6594,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DropDeadletterResponse.json
+       * @example http://localhost:8080/schemas/DropDeadletterResponse.json
        */
       readonly $schema?: string;
       deadletter_id: string;
@@ -6604,7 +6604,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/DryRunWorkflowRequest.json
+       * @example http://localhost:8080/schemas/DryRunWorkflowRequest.json
        */
       readonly $schema?: string;
       steps: components["schemas"]["WorkflowStepRequest"][] | null;
@@ -6613,7 +6613,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/EnvironmentResponse.json
+       * @example http://localhost:8080/schemas/EnvironmentResponse.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6636,7 +6636,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ErrorResponse.json
+       * @example http://localhost:8080/schemas/ErrorResponse.json
        */
       readonly $schema?: string;
       /** @description Structured error payload */
@@ -6648,7 +6648,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/EventSource.json
+       * @example http://localhost:8080/schemas/EventSource.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6668,7 +6668,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/EventSubscription.json
+       * @example http://localhost:8080/schemas/EventSubscription.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6685,7 +6685,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/EventTrigger.json
+       * @example http://localhost:8080/schemas/EventTrigger.json
        */
       readonly $schema?: string;
       environment_id?: string;
@@ -6746,7 +6746,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ForceCompleteStepRequest.json
+       * @example http://localhost:8080/schemas/ForceCompleteStepRequest.json
        */
       readonly $schema?: string;
       result?: unknown;
@@ -6755,7 +6755,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/GetAuditRetentionResponse.json
+       * @example http://localhost:8080/schemas/GetAuditRetentionResponse.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -6767,7 +6767,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/HealthCheckOutputBody.json
+       * @example http://localhost:8080/schemas/HealthCheckOutputBody.json
        */
       readonly $schema?: string;
       /**
@@ -6801,7 +6801,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/Job.json
+       * @example http://localhost:8080/schemas/Job.json
        */
       readonly $schema?: string;
       backwards_compatible?: boolean;
@@ -6891,7 +6891,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobDependency.json
+       * @example http://localhost:8080/schemas/JobDependency.json
        */
       readonly $schema?: string;
       condition: string;
@@ -6905,7 +6905,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobGroup.json
+       * @example http://localhost:8080/schemas/JobGroup.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6922,7 +6922,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobHealthResponse.json
+       * @example http://localhost:8080/schemas/JobHealthResponse.json
        */
       readonly $schema?: string;
       /** Format: double */
@@ -6958,7 +6958,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobMemory.json
+       * @example http://localhost:8080/schemas/JobMemory.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -6991,7 +6991,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobRun.json
+       * @example http://localhost:8080/schemas/JobRun.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7067,7 +7067,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobSecret.json
+       * @example http://localhost:8080/schemas/JobSecret.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7085,7 +7085,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/JobVersion.json
+       * @example http://localhost:8080/schemas/JobVersion.json
        */
       readonly $schema?: string;
       backwards_compatible?: boolean;
@@ -7118,7 +7118,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListCostBudgetsOutputBody.json
+       * @example http://localhost:8080/schemas/ListCostBudgetsOutputBody.json
        */
       readonly $schema?: string;
       budgets: components["schemas"]["BudgetStatus"][] | null;
@@ -7127,7 +7127,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListCostHoldsOutputBody.json
+       * @example http://localhost:8080/schemas/ListCostHoldsOutputBody.json
        */
       readonly $schema?: string;
       holds: components["schemas"]["CostHold"][] | null;
@@ -7136,7 +7136,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListDeadletterResponse.json
+       * @example http://localhost:8080/schemas/ListDeadletterResponse.json
        */
       readonly $schema?: string;
       entries: components["schemas"]["DeadletterEntry"][] | null;
@@ -7146,7 +7146,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListOIDCMappingsOutputBody.json
+       * @example http://localhost:8080/schemas/ListOIDCMappingsOutputBody.json
        */
       readonly $schema?: string;
       data: components["schemas"]["OIDCClaimMapping"][] | null;
@@ -7155,7 +7155,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListOrgCostBudgetsOutputBody.json
+       * @example http://localhost:8080/schemas/ListOrgCostBudgetsOutputBody.json
        */
       readonly $schema?: string;
       budgets: components["schemas"]["CostBudget"][] | null;
@@ -7165,7 +7165,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListWorkerTasksOutputBody.json
+       * @example http://localhost:8080/schemas/ListWorkerTasksOutputBody.json
        */
       readonly $schema?: string;
       data: components["schemas"]["WorkerTask"][] | null;
@@ -7177,7 +7177,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ListWorkersOutputBody.json
+       * @example http://localhost:8080/schemas/ListWorkersOutputBody.json
        */
       readonly $schema?: string;
       data: components["schemas"]["Worker"][] | null;
@@ -7189,7 +7189,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/LogDrain.json
+       * @example http://localhost:8080/schemas/LogDrain.json
        */
       readonly $schema?: string;
       auth_config?: {
@@ -7212,7 +7212,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/NotificationChannel.json
+       * @example http://localhost:8080/schemas/NotificationChannel.json
        */
       readonly $schema?: string;
       channel_type: string;
@@ -7251,7 +7251,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/OIDCClaimMapping.json
+       * @example http://localhost:8080/schemas/OIDCClaimMapping.json
        */
       readonly $schema?: string;
       claim_name: string;
@@ -7268,7 +7268,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/OrgCostTimezone.json
+       * @example http://localhost:8080/schemas/OrgCostTimezone.json
        */
       readonly $schema?: string;
       /** @description IANA timezone name */
@@ -7283,7 +7283,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/OrgMemberSyncResult.json
+       * @example http://localhost:8080/schemas/OrgMemberSyncResult.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7295,7 +7295,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/PaginatedResponse.json
+       * @example http://localhost:8080/schemas/PaginatedResponse.json
        */
       readonly $schema?: string;
       data: unknown;
@@ -7306,7 +7306,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/PauseJobRequest.json
+       * @example http://localhost:8080/schemas/PauseJobRequest.json
        */
       readonly $schema?: string;
       reason?: string;
@@ -7315,7 +7315,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/PerformanceAnalytics.json
+       * @example http://localhost:8080/schemas/PerformanceAnalytics.json
        */
       readonly $schema?: string;
       health_summary: components["schemas"]["HealthSummary"];
@@ -7326,7 +7326,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/Project.json
+       * @example http://localhost:8080/schemas/Project.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7359,7 +7359,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ProjectMemberRole.json
+       * @example http://localhost:8080/schemas/ProjectMemberRole.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7377,7 +7377,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ProjectRole.json
+       * @example http://localhost:8080/schemas/ProjectRole.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7396,7 +7396,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ProjectSettingsResponse.json
+       * @example http://localhost:8080/schemas/ProjectSettingsResponse.json
        */
       readonly $schema?: string;
       /**
@@ -7438,7 +7438,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/PurgeEventTriggersRequest.json
+       * @example http://localhost:8080/schemas/PurgeEventTriggersRequest.json
        */
       readonly $schema?: string;
       dry_run: boolean;
@@ -7449,7 +7449,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/PutCostBudgetRequest.json
+       * @example http://localhost:8080/schemas/PutCostBudgetRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7468,7 +7468,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/PutOrgCostBudgetRequest.json
+       * @example http://localhost:8080/schemas/PutOrgCostBudgetRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7482,7 +7482,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/QueueStats.json
+       * @example http://localhost:8080/schemas/QueueStats.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7496,7 +7496,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ReplayDeadletterResponse.json
+       * @example http://localhost:8080/schemas/ReplayDeadletterResponse.json
        */
       readonly $schema?: string;
       deadletter_id: string;
@@ -7506,7 +7506,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RescheduleRunRequest.json
+       * @example http://localhost:8080/schemas/RescheduleRunRequest.json
        */
       readonly $schema?: string;
       payload?: unknown;
@@ -7517,7 +7517,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/ResourcePolicy.json
+       * @example http://localhost:8080/schemas/ResourcePolicy.json
        */
       readonly $schema?: string;
       actions: string[] | null;
@@ -7533,7 +7533,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RestartRunRequest.json
+       * @example http://localhost:8080/schemas/RestartRunRequest.json
        */
       readonly $schema?: string;
     };
@@ -7552,7 +7552,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RevokeSessionsRequest.json
+       * @example http://localhost:8080/schemas/RevokeSessionsRequest.json
        */
       readonly $schema?: string;
       session_ids: string[] | null;
@@ -7561,7 +7561,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RotateAPIKeyRequest.json
+       * @example http://localhost:8080/schemas/RotateAPIKeyRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7571,7 +7571,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RotateAuditSigningKeyInputBody.json
+       * @example http://localhost:8080/schemas/RotateAuditSigningKeyInputBody.json
        */
       readonly $schema?: string;
     };
@@ -7579,7 +7579,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RotateAuditSigningKeyResponse.json
+       * @example http://localhost:8080/schemas/RotateAuditSigningKeyResponse.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7591,7 +7591,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RotateWebhookSecretRequest.json
+       * @example http://localhost:8080/schemas/RotateWebhookSecretRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7601,7 +7601,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RotateWebhookSecretResponse.json
+       * @example http://localhost:8080/schemas/RotateWebhookSecretResponse.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7615,7 +7615,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunCheckpoint.json
+       * @example http://localhost:8080/schemas/RunCheckpoint.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7631,7 +7631,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunComparison.json
+       * @example http://localhost:8080/schemas/RunComparison.json
        */
       readonly $schema?: string;
       run_a: string;
@@ -7643,7 +7643,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunEvent.json
+       * @example http://localhost:8080/schemas/RunEvent.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7659,7 +7659,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunListResponse.json
+       * @example http://localhost:8080/schemas/RunListResponse.json
        */
       readonly $schema?: string;
       data: {
@@ -7736,7 +7736,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunOutput.json
+       * @example http://localhost:8080/schemas/RunOutput.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -7751,7 +7751,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunResourceSnapshot.json
+       * @example http://localhost:8080/schemas/RunResourceSnapshot.json
        */
       readonly $schema?: string;
       /** Format: double */
@@ -7773,7 +7773,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/RunState.json
+       * @example http://localhost:8080/schemas/RunState.json
        */
       readonly $schema?: string;
       run_id: string;
@@ -7786,7 +7786,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKAnnotateRequest.json
+       * @example http://localhost:8080/schemas/SDKAnnotateRequest.json
        */
       readonly $schema?: string;
       annotations: {
@@ -7797,7 +7797,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKCheckpointRequest.json
+       * @example http://localhost:8080/schemas/SDKCheckpointRequest.json
        */
       readonly $schema?: string;
       source?: string;
@@ -7807,7 +7807,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKCompleteRequest.json
+       * @example http://localhost:8080/schemas/SDKCompleteRequest.json
        */
       readonly $schema?: string;
       result?: unknown;
@@ -7816,7 +7816,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKContinueRequest.json
+       * @example http://localhost:8080/schemas/SDKContinueRequest.json
        */
       readonly $schema?: string;
       payload?: unknown;
@@ -7825,7 +7825,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKCostRequest.json
+       * @example http://localhost:8080/schemas/SDKCostRequest.json
        */
       readonly $schema?: string;
       /**
@@ -7838,7 +7838,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKCostResponse.json
+       * @example http://localhost:8080/schemas/SDKCostResponse.json
        */
       readonly $schema?: string;
       budget_ids?: string[] | null;
@@ -7856,7 +7856,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKEventsRequest.json
+       * @example http://localhost:8080/schemas/SDKEventsRequest.json
        */
       readonly $schema?: string;
       /** @description Events in the order they happened. */
@@ -7866,7 +7866,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKEventsResponse.json
+       * @example http://localhost:8080/schemas/SDKEventsResponse.json
        */
       readonly $schema?: string;
       /**
@@ -7884,7 +7884,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKFailRequest.json
+       * @example http://localhost:8080/schemas/SDKFailRequest.json
        */
       readonly $schema?: string;
       error: string;
@@ -7893,7 +7893,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKLogRequest.json
+       * @example http://localhost:8080/schemas/SDKLogRequest.json
        */
       readonly $schema?: string;
       data?: unknown;
@@ -7905,7 +7905,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKOutputRequest.json
+       * @example http://localhost:8080/schemas/SDKOutputRequest.json
        */
       readonly $schema?: string;
       output_key: string;
@@ -7916,7 +7916,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKProgressRequest.json
+       * @example http://localhost:8080/schemas/SDKProgressRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7930,7 +7930,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKResourceSnapshotRequest.json
+       * @example http://localhost:8080/schemas/SDKResourceSnapshotRequest.json
        */
       readonly $schema?: string;
       /** Format: double */
@@ -7948,7 +7948,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKResourcesRequest.json
+       * @example http://localhost:8080/schemas/SDKResourcesRequest.json
        */
       readonly $schema?: string;
       /** Format: double */
@@ -7962,7 +7962,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKSetMemoryRequest.json
+       * @example http://localhost:8080/schemas/SDKSetMemoryRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -7973,7 +7973,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKSetStateRequest.json
+       * @example http://localhost:8080/schemas/SDKSetStateRequest.json
        */
       readonly $schema?: string;
       key: string;
@@ -7983,7 +7983,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKSpawnRequest.json
+       * @example http://localhost:8080/schemas/SDKSpawnRequest.json
        */
       readonly $schema?: string;
       await_completion?: boolean;
@@ -7998,7 +7998,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKStreamChunkRequest.json
+       * @example http://localhost:8080/schemas/SDKStreamChunkRequest.json
        */
       readonly $schema?: string;
       chunk: string;
@@ -8009,7 +8009,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SDKWaitForEventRequest.json
+       * @example http://localhost:8080/schemas/SDKWaitForEventRequest.json
        */
       readonly $schema?: string;
       event_key: string;
@@ -8023,7 +8023,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SelfGrantRoleRequest.json
+       * @example http://localhost:8080/schemas/SelfGrantRoleRequest.json
        */
       readonly $schema?: string;
       role_id: string;
@@ -8032,7 +8032,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SendEventRequest.json
+       * @example http://localhost:8080/schemas/SendEventRequest.json
        */
       readonly $schema?: string;
       payload?: unknown;
@@ -8041,7 +8041,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SetDebugModeRequest.json
+       * @example http://localhost:8080/schemas/SetDebugModeRequest.json
        */
       readonly $schema?: string;
       debug_mode: boolean;
@@ -8050,7 +8050,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SetJobEndpointRequest.json
+       * @example http://localhost:8080/schemas/SetJobEndpointRequest.json
        */
       readonly $schema?: string;
       endpoint_url: string;
@@ -8061,7 +8061,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SetJobEndpointResponse.json
+       * @example http://localhost:8080/schemas/SetJobEndpointResponse.json
        */
       readonly $schema?: string;
       job: components["schemas"]["Job"];
@@ -8071,7 +8071,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SkipStepRequest.json
+       * @example http://localhost:8080/schemas/SkipStepRequest.json
        */
       readonly $schema?: string;
       reason?: string;
@@ -8098,7 +8098,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SubscribeToEventSourceRequest.json
+       * @example http://localhost:8080/schemas/SubscribeToEventSourceRequest.json
        */
       readonly $schema?: string;
       enabled?: boolean;
@@ -8110,7 +8110,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/SyncOrgMembersRequest.json
+       * @example http://localhost:8080/schemas/SyncOrgMembersRequest.json
        */
       readonly $schema?: string;
       members: components["schemas"]["OrgMemberEntry"][] | null;
@@ -8119,7 +8119,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/TagPolicy.json
+       * @example http://localhost:8080/schemas/TagPolicy.json
        */
       readonly $schema?: string;
       actions: string[] | null;
@@ -8136,7 +8136,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/TestWebhookRequest.json
+       * @example http://localhost:8080/schemas/TestWebhookRequest.json
        */
       readonly $schema?: string;
       secret?: string;
@@ -8158,7 +8158,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/TimelineResponse.json
+       * @example http://localhost:8080/schemas/TimelineResponse.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -8190,7 +8190,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/TriggerRequest.json
+       * @example http://localhost:8080/schemas/TriggerRequest.json
        */
       readonly $schema?: string;
       batch_key?: string;
@@ -8219,7 +8219,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/TriggerWorkflowRequest.json
+       * @example http://localhost:8080/schemas/TriggerWorkflowRequest.json
        */
       readonly $schema?: string;
       labels?: {
@@ -8237,7 +8237,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateAnomalyConfigRequest.json
+       * @example http://localhost:8080/schemas/UpdateAnomalyConfigRequest.json
        */
       readonly $schema?: string;
       /** Format: double */
@@ -8254,7 +8254,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateAuditExportCapInputBody.json
+       * @example http://localhost:8080/schemas/UpdateAuditExportCapInputBody.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8264,7 +8264,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateAuditExportCapResponse.json
+       * @example http://localhost:8080/schemas/UpdateAuditExportCapResponse.json
        */
       readonly $schema?: string;
       project_id: string;
@@ -8275,7 +8275,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateAuditRetentionInputBody.json
+       * @example http://localhost:8080/schemas/UpdateAuditRetentionInputBody.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8285,7 +8285,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateAuditRetentionResponse.json
+       * @example http://localhost:8080/schemas/UpdateAuditRetentionResponse.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8296,7 +8296,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateCanaryRequest.json
+       * @example http://localhost:8080/schemas/UpdateCanaryRequest.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8306,7 +8306,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateEnvironmentRequest.json
+       * @example http://localhost:8080/schemas/UpdateEnvironmentRequest.json
        */
       readonly $schema?: string;
       kms_key_arn?: string;
@@ -8321,7 +8321,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateEventSourceRequest.json
+       * @example http://localhost:8080/schemas/UpdateEventSourceRequest.json
        */
       readonly $schema?: string;
       description?: string;
@@ -8336,7 +8336,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateJobGroupRequest.json
+       * @example http://localhost:8080/schemas/UpdateJobGroupRequest.json
        */
       readonly $schema?: string;
       description?: string;
@@ -8347,7 +8347,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateJobRequest.json
+       * @example http://localhost:8080/schemas/UpdateJobRequest.json
        */
       readonly $schema?: string;
       backwards_compatible?: boolean;
@@ -8428,7 +8428,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateLogDrainRequest.json
+       * @example http://localhost:8080/schemas/UpdateLogDrainRequest.json
        */
       readonly $schema?: string;
       auth_config?: {
@@ -8445,7 +8445,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateNotificationChannelRequest.json
+       * @example http://localhost:8080/schemas/UpdateNotificationChannelRequest.json
        */
       readonly $schema?: string;
       channel_type?: string;
@@ -8457,7 +8457,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateProjectBudgetRequest.json
+       * @example http://localhost:8080/schemas/UpdateProjectBudgetRequest.json
        */
       readonly $schema?: string;
       action: string;
@@ -8469,7 +8469,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateProjectSettingsRequest.json
+       * @example http://localhost:8080/schemas/UpdateProjectSettingsRequest.json
        */
       readonly $schema?: string;
       /**
@@ -8510,7 +8510,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateRoleRequest.json
+       * @example http://localhost:8080/schemas/UpdateRoleRequest.json
        */
       readonly $schema?: string;
       description: string;
@@ -8522,7 +8522,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateSecretRequest.json
+       * @example http://localhost:8080/schemas/UpdateSecretRequest.json
        */
       readonly $schema?: string;
       value: string;
@@ -8531,7 +8531,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateWorkflowRequest.json
+       * @example http://localhost:8080/schemas/UpdateWorkflowRequest.json
        */
       readonly $schema?: string;
       backwards_compatible?: boolean;
@@ -8559,7 +8559,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpdateWorkflowResponseBody.json
+       * @example http://localhost:8080/schemas/UpdateWorkflowResponseBody.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8601,7 +8601,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UpsertWorkflowPolicyRequest.json
+       * @example http://localhost:8080/schemas/UpsertWorkflowPolicyRequest.json
        */
       readonly $schema?: string;
       forbidden_step_types: string[] | null;
@@ -8645,7 +8645,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/UsageMetersResponse.json
+       * @example http://localhost:8080/schemas/UsageMetersResponse.json
        */
       readonly $schema?: string;
       daily: components["schemas"]["UsageDailyAmount"][] | null;
@@ -8663,7 +8663,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/VerifyJobEndpointResult.json
+       * @example http://localhost:8080/schemas/VerifyJobEndpointResult.json
        */
       readonly $schema?: string;
       error?: string;
@@ -8677,7 +8677,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WebhookDelivery.json
+       * @example http://localhost:8080/schemas/WebhookDelivery.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8719,7 +8719,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/Worker.json
+       * @example http://localhost:8080/schemas/Worker.json
        */
       readonly $schema?: string;
       hostname: string;
@@ -8762,7 +8762,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WorkflowDeadLetter.json
+       * @example http://localhost:8080/schemas/WorkflowDeadLetter.json
        */
       readonly $schema?: string;
       /** Format: int64 */
@@ -8780,7 +8780,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WorkflowGraphResponse.json
+       * @example http://localhost:8080/schemas/WorkflowGraphResponse.json
        */
       readonly $schema?: string;
       adjacency?: {
@@ -8794,7 +8794,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WorkflowPlanRequest.json
+       * @example http://localhost:8080/schemas/WorkflowPlanRequest.json
        */
       readonly $schema?: string;
       step_overrides?: components["schemas"]["StepOverride"][] | null;
@@ -8803,7 +8803,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WorkflowPolicy.json
+       * @example http://localhost:8080/schemas/WorkflowPolicy.json
        */
       readonly $schema?: string;
       /** Format: date-time */
@@ -8823,7 +8823,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WorkflowResponse.json
+       * @example http://localhost:8080/schemas/WorkflowResponse.json
        */
       readonly $schema?: string;
       backwards_compatible?: boolean;
@@ -8862,7 +8862,7 @@ export type components = {
       /**
        * Format: uri
        * @description A URL to the JSON Schema for this object.
-       * @example https://api.strait.dev/schemas/WorkflowRun.json
+       * @example http://localhost:8080/schemas/WorkflowRun.json
        */
       readonly $schema?: string;
       /** Format: date-time */
