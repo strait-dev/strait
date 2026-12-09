@@ -118,7 +118,9 @@ itself; check there first.
 | Package | Purpose |
 |---|---|
 | `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation; the gRPC worker plane server under `api/grpc/` |
+| `access/` | Who a caller is and what they may do: credentials, grants, and permission checks the API wires to the store |
 | `apikeycache/` | API key lookup cache |
+| `projects/` | Projects, environments, settings, secrets, connections and members, and the sealing of every secret value |
 | `runs/` | How a run is created, and runs by tenant scope |
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
@@ -137,13 +139,13 @@ itself; check there first.
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
 | `logdrain/` | Datadog, Splunk, and HTTP log forwarding |
 | `eventfilter/` | Event-trigger matching rules |
-| `notification/` | Slack, email, and PagerDuty channels |
+| `notification/` | Delivery to a project's Slack, Discord, email, and signed webhook channels, from rows written with the event |
 | `health/` | Health checks and scoring |
 | `cache/` | Multi-layer caching primitives |
-| `dbscan/` | Anomaly detection on run metrics |
+| `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |
 | `insights/` | Cost-spike anomaly detection and per-organization anomaly thresholds |
-| `bundle/` | Export and import of jobs and pipelines as portable bundles |
-| `debug/` | Debug bundles for support |
+| `bundle/` | The portable YAML form of a project's configuration and its diff; a library, not yet wired to a route |
+| `debug/` | The statsviz and pprof routes of a running server, behind the internal secret |
 | `migrationlint/` | Safety linter for SQL migrations |
 | `depguardcheck/` | The import rules between packages and their allow-list |
 | `skiplocklint/` | The lint that keeps queues off row locks that skip locked rows |
@@ -152,10 +154,11 @@ itself; check there first.
 | `redisadapter/` | Deadlines, a circuit breaker, and a named failure policy for every Redis command |
 | `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
-| `errors/` | Typed error helpers |
+| `errors/` | Stack-capturing error wrapping for critical paths; no package imports it yet |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
 | `config/` | Env var loading through `aconfig` |
 | `docscheck/` | The CI check for module READMEs |
+| `coveragecheck/` | The check that the v2 plan's coverage matrices agree with each other and the Go tests; run by `cmd/coveragecheck` |
 | `loadtest/` | Throughput, chaos, and endurance harness |
 | `e2e/` | End-to-end test suite |
 | `crash/` | Crash harness: runs the real binary, kills it, and checks that no run is lost or repeated (`-tags crash`) |

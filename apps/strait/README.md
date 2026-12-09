@@ -116,7 +116,7 @@ See `internal/config/config.go` for every supported env var and its default valu
 | `domain` | Core types, enums, execution modes (`http`, `worker`), and status transitions shared across all packages. Zero external dependencies. |
 | `worker` | Claims and dispatches job runs. HTTP-mode dispatch posts to the job's endpoint URL; worker-mode dispatch streams the run to a connected worker over gRPC. Manages concurrency, retries, and graceful drain. |
 | `workflow` | Durable multi-step workflow engine. Sequential, conditional, loop, and compensation steps. |
-| `pubsub` | In-process event broadcasting (run status, workflow steps for SSE). |
+| `pubsub` | Redis (production) and in-memory (tests) pub/sub that carries run status and workflow steps to SSE. |
 | `webhook` | Durable webhook delivery with retries. Once retries are exhausted, a delivery moves to a `dead` (dead-letter) status; dead and failed deliveries are inspectable and retriable through the API. |
 | `usage` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets. |
 | `insights` | Cost-spike anomaly detection and per-organization anomaly thresholds. |
@@ -128,18 +128,18 @@ See `internal/config/config.go` for every supported env var and its default valu
 | `cache` | In-memory TTL cache (Otter) for hot-path reads like quota snapshots. |
 | `testutil` | Test helpers: real Postgres containers, in-memory Redis, domain object factories. |
 | `apikeycache` | Versioned, negative-cache-aware lookup layer for API keys, shared by REST and worker-plane auth. |
-| `bundle` | Export and import of jobs and workflows as portable bundles (config as code). |
+| `bundle` | The portable YAML form of a project's configuration and its diff (config as code); a library, not yet wired to a route. |
 | `crypto` | Secret encryption, API key hashing, HMAC signing. |
-| `dbscan` | Anomaly detection on run metrics. |
-| `debug` | Debug bundle generation for support and troubleshooting. |
+| `dbscan` | Row scanning helpers shared by the store and the queue claim statement. |
+| `debug` | The statsviz and pprof routes of a running server, behind the internal secret. |
 | `e2e` | End-to-end test suite exercising the full API and worker stack against real infrastructure. |
-| `errors` | Typed error helpers. |
+| `errors` | Stack-capturing error wrapping for critical paths; no package imports it yet. |
 | `eventfilter` | Event-trigger matching rules. |
 | `health` | Health checks and scoring. |
 | `httputil` | HTTP client helpers (SSRF guards, timeouts). |
 | `logdrain` | Datadog / Splunk / HTTP log forwarding, including audit-event SIEM forwarding. |
 | `migrationlint` | Safety linter for SQL migrations; flags statements that are dangerous on a live database. |
-| `notification` | Slack / email / PagerDuty channels. |
+| `notification` | Delivery to a project's Slack, Discord, email, and signed webhook channels. |
 | `queue` | Lock-free claim, concurrency control. |
 | `ratelimit` | Per-job, per-IP, per-project limits. |
 
