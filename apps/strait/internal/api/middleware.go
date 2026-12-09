@@ -1222,14 +1222,6 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		err = tx.Commit(admissionCtx)
 		admissionCancel()
-		// A handler that refused the request after a statement failed has an aborted
-		// transaction: the commit rolled back, which is what the refusal asks for. Its own
-		// client error answer stands, for example a 404 for a path id that is no uuid.
-		if store.IsCommitRolledBack(err) && bw.status >= http.StatusBadRequest && bw.status < http.StatusInternalServerError {
-			hooks.runRollback(context.Background())
-			bw.FlushTo(w)
-			return
-		}
 		// Every commit error is a failure, a canceled one included: the work did
 		// not commit or its outcome is unknown, so the buffered success response
 		// is dropped.
