@@ -83,19 +83,17 @@ services:
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       ALLOW_PRIVATE_ENDPOINTS: "false"
-      # Browsers may call the API only from the dashboard origin. An empty list
-      # denies all cross-origin access.
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
       # Neither role is a superuser or owns a table. Only strait_purge can delete
       # the audit log of a purged project.
       DATABASE_URL: postgres://strait_app:${STRAIT_APP_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
       DATABASE_PURGE_URL: postgres://strait_purge:${STRAIT_PURGE_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
       OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}
-      # Only the dashboard origin may call the API from a browser. Set
-      # DASHBOARD_ORIGIN in .env.selfhost when the dashboard is not served at
-      # http://localhost:3000.
-      CORS_ALLOWED_ORIGINS: ${DASHBOARD_ORIGIN:-http://localhost:3000}
+      # Only the dashboard origin may call the API from a browser; an empty list
+      # would deny all cross-origin access. Set DASHBOARD_ORIGIN in .env.selfhost
+      # when the dashboard is not served at http://localhost:3000, or
+      # CORS_ALLOWED_ORIGINS for a list of several origins.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-${DASHBOARD_ORIGIN:-http://localhost:3000}}
     depends_on:
       strait-roles:
         condition: service_completed_successfully

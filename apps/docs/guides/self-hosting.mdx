@@ -61,7 +61,7 @@ Sign-up and password mail go through Resend. Set `RESEND_API_KEY` in `.env.selfh
 
 ### Dashboard address and CORS
 
-The stack serves the dashboard at `http://localhost:3000`. It sets the API's `CORS_ALLOWED_ORIGINS` to that origin, so only the dashboard can call the API from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together.
+The stack serves the dashboard at `http://localhost:3000`. It sets the API's `CORS_ALLOWED_ORIGINS` to that origin, so only the dashboard can call the API from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together. To allow more than one origin, set `CORS_ALLOWED_ORIGINS` itself to a comma-separated list; it overrides `DASHBOARD_ORIGIN` for the API.
 
 ### Run the dashboard on its own
 
