@@ -14,7 +14,7 @@
   },
   {
     "name": "pipelines",
-    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills)$"
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBeforeDependentsStart|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$"
   },
   {
     "name": "timers",
@@ -39,11 +39,15 @@
   },
   {
     "name": "batches",
-    "run": "^(TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets)$"
+    "run": "^(TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch)$"
   },
   {
     "name": "keys-usage",
-    "run": "^(TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush)$"
+    "run": "^(TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$"
+  },
+  {
+    "name": "delivery",
+    "run": "^(TestDeliveryKills|TestLogDrainKills)$"
   },
   {
     "name": "production-lease",
