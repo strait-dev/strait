@@ -1,0 +1,174 @@
+# store
+
+All access to PostgreSQL: raw `pgx/v5` statements, one file per table area, behind the `Queries` type. It
+owns the scopes that say whose rows a statement may touch, the pools and how they are split, the run state
+moves (single and batched), the usage and budget shard rows, the leader lock sessions, the migration runner
+and the background sweeps. Every other module reads and writes its tables through it. There is no ORM; SQL
+lives next to the Go that calls it.
+
+## Interface
+
+- **`Queries`** (`store.New(db)`): the methods. `DBTX` is the connection it runs on (a pool, a transaction, or
+  a `ScopedPool`). `RunInTx(ctx, fn)` runs `fn` in one transaction, again after SQLSTATE 40001 or 40P01
+  (so `fn` must have no effect outside the database), and in a savepoint when a transaction is already open.
+  `WithTxQueries`, `WithTxOptions` and `TxScopedTo` cover callers that begin their own.
+- **Scopes** (`scope.go`), built by the code that authenticated the caller and immutable afterwards:
+  `ProjectScope` (every environment of one project), `Scope` (one environment), both a `TenantScope`;
+  `OrgScope` (the live projects of an organization, resolved after the caller's access is checked); and
+  `SystemScope` (the whole database, named for the background job that holds it). A zero or malformed scope
+  is refused before a statement is sent (`ErrMissingScope`), a row of another tenant is `ErrScopeMismatch`,
+  and an environment-bound scope on a project-wide table is `ErrEnvironmentNotAllowed`
+  (`ProjectOnly` narrows). Methods that take a scope are the `*Scoped` forms; a method that reads or
+  writes by a bare id is on a list (below) with the reason.
+- **Context scopes** (`platform.go`): `ProjectScopedContext(ctx, id)` and `PlatformContext(ctx, reason)` name
+  the row level security scope of what runs under `ctx`; `PlatformReason` is a closed list (`executor`,
+  `scheduler`, `workflow`, `relay`, `delivery`, `audit`, `worker_stream`, `monitoring`, `credential`,
+  `operator`, `organization`). `ScopedPool` applies them to a pool. `ContextWithReadScope` and `ReadScope`
+  serve a request that only reads, one statement at a time. `ContextAcrossProjects` widens one read after
+  access was checked. [Data and tenancy](../../docs/architecture/data-and-tenancy.md) is the full account.
+- **Run moves** (`run_moves.go`, `run_move_batch.go`): `UpdateRunStatus(ctx, id, from, to, fields)` (a repeat
+  succeeds, a move from a state the run left is `ErrRunConflict`), `UpdateRunStatusForActiveRun` (also fenced
+  on the attempt), and `MoveRuns(ctx, []RunMove)`, which applies a batch as one statement and answers each
+  move alone. `WithRunClaim` puts the claim generation a mover holds on the context; `HoldRunClaim` keeps a
+  run's claim for a transaction. A move is checked against `domain.TransitionRun`.
+- **Locks:** `RunWithAdvisoryLock(ctx, id, fn)` runs a leader pass on a pinned session with a lease and a
+  ping (`LockSessionLiveness`); `EnterLeaderPass` refuses a nested leader lock (`ErrNestedLeaderLock`).
+  `LeadTimers` and `DialOutboxListener` open the timer and outbox sessions.
+- **Pools** (`pool_split.go`): `PlanPools(cfg)` returns the pools a process opens and which path each serves
+  (`PoolAPI`, `PoolDispatch`, `PoolBackground`, `PoolAnalytics`, `PoolLocks`, or one `PoolShared`).
+- **Migrations:** `RunMigrations`, `CheckMigrationState`, `MigrationFiles` over the embedded `migrations/`.
+
+## Hides
+
+The SQL text, column lists and scan order, how a scope is bound to a statement, how a batch is encoded, how a
+session lock is kept alive, and the cost shard layout. Callers see typed errors (`ErrRunConflict`,
+`ErrRunNotFound`, `ErrRunWriteMissed`, `ErrReadScopeFixed`) and domain types.
+
+## Seams
+
+- `DBTX`: `pgxpool.Pool`, `pgx.Tx`, `ScopedPool`, and mocks in unit tests. Real.
+- `BlobStore` (values too large for a row; S3 and a fake). Real.
+- `ValueSealer`: seals secrets (`projects` provides it). Real.
+
+## Edges
+
+Imports `domain`, `dbscan`, `crypto`, `config` and `wake`. Imported by almost everything
+else; the import rules are enforced by `internal/depguardcheck`.
+
+## Data
+
+Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the chain and
+child tables), jobs and versions, workflows and their step runs, `timers` and dead letters, the event outbox
+and the Record, webhook and notification deliveries, API keys, RBAC, projects, environments and secrets,
+usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
+and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database
+created by Strait v1 is refused.
+
+## How it works
+
+1. A caller builds a scope from the credential it checked and calls a `*Scoped` method (or sets a context
+   scope on the transaction). The method binds the scope's ids as parameters and filters on them, and
+   `forWrite` or `forRecord` binds the row level security project around the statement in one batch, so no
+   round trip is added and no pooled connection carries a project to its next user.
+2. Row level security is the second fence (`app.current_project_id` or `app.platform_scope`). Dispatch and
+   background pools connect with the platform scope as a startup parameter; the API pool has none.
+3. A state move is one compare-and-set statement: `WHERE state = from AND claim matches`, with the side rows
+   (deliveries, circuit close, dead-letter trim, cost) written by the same statement. `MoveRuns` sends a batch
+   as one statement over `moveRunsSQL`, fencing each row on its own.
+4. A claim of rows without `SKIP LOCKED` (webhook and notification deliveries, log drains, audit dead
+   letters, worker task results) follows [rowclaim](../../specs/rowclaim/README.md): read the free rows with no
+   lock, lock each in key order, check it is still free once all are held, and write the lease.
+5. Leader work (timers, the schedule leader, the reaper, the relay) runs on a lock session that is pinged and
+   leased, never on a pooled connection.
+
+## Invariants and gotchas
+
+- **Scope guards (tests, not conventions).** `TestScopedWritesBind` fails for a scoped or `projectID` write
+  that does not bind its project; a method may stay unbound only if it is in `takesProjectUnbound` or
+  `boundByCaller` in `scoped_write_test.go` with a reason. `unscopedReads` in `unscoped_reads_test.go` lists
+  every Get, List and Count that takes no scope, and a new one takes a scope or is listed.
+  `platformAccess` in `scoped_access_test.go` lists every function that asks for the platform scope.
+  `TestRLSEveryPolicyBlocksCrossProjectWrites` tries an insert, update and delete of another project's row on
+  every table with a policy, and `isolation_harness_test.go` lists the one table that has none. A request
+  never holds a `SystemScope`.
+- **A write that carries its project in a struct** binds it with `q.forRecord(ctx, record.ProjectID)`, which
+  compares it with the project the context names and refuses a mismatch with `ErrScopeMismatch` before the
+  database sees it.
+- **The run state moves only along `domain`'s table, and every move by a claim holder is fenced** on its claim
+  generation. A repeat of a move that already happened succeeds. `engine_read_scope_test.go` lists the reads
+  by id the engine, worker, scheduler and gRPC server still make unscoped.
+- **Batched moves.** A batch writes only the fields in `runMoveFields`, answers each move alone, and its
+  second return is a failure of the batch itself, after which some moves may have committed and a repeat is
+  safe. A move into `dead_letter` trims the queue in the same transaction. `RunMove.CostOwed` writes the
+  run's cost with the move when no budget applies, and a debt row otherwise.
+- **The database clock decides due.** Statements add a delay to `now()`; a caller that has a `time.Time` on
+  its own clock hands it over and the store converts it to a delay (`db_clock.go`), so a skewed process moves
+  neither the delay nor the due time.
+- **Usage and budget rows are sharded.** `usage_daily` is up to 16 rows per key, written on shard
+  `mod(pg_backend_pid(), 16)` and never read back by a writer; a lease counts into 64 shard rows; budget counter
+  shards follow the same rule. A total is always the sum of its shards. Lock order for a cost path: the seed
+  lock, the run's cost lock, the reservation row, the counter rows (organization first), then run and hold
+  rows.
+- **Claimed tables lock in key order.** Every statement that writes several rows of a claimed table locks them
+  in id order too, or a claim and a writer can wait on each other. `claimedTableWriters` in
+  `writer_lock_order_test.go` lists every such writer.
+- **Session advisory locks live only where the session is kept alive.** `TestTRIG034` fails for a
+  `pg_advisory_lock` outside `lock_session.go`, the relay and timer listeners, and the files it names.
+- **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and
+  takes no queue-style locks (`sweeps.go`; `specs/retention`).
+- **Lists page by keyset** on a unique last column (`keyset.go`), never by timestamp alone.
+- **Ids are UUIDv7 `uuid` columns; `""` in Go is `NULL`** (`dbscan.NilIfEmptyString`). A malformed id fails
+  the statement with `22P02`, which the API turns into a 400.
+- **A migration is never edited once applied,** and each has an up and a down file
+  (`docs/contributing/migrations.md`).
+
+### Failure modes and recovery
+
+- A lock session that dies silently frees its lock within the lease (20 s by default); the holder notices
+  within 10 s (`specs/leader-failover`).
+- A pool full of transactions that each wait for a second connection stalls; transactions use one connection
+  and leader passes use the lock pool (`specs/lock-sessions`).
+- A transaction aborted by a serialisation failure or deadlock is retried by `RunInTx` with backoff, and
+  returned as `ErrTxConflict` when it gives up.
+- A batch statement that fails leaves moves committed or not as a unit of the statement; callers repeat it.
+
+### Tuning
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path. |
+| `DB_API_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes its share (all modes 50, 25, 15, 10 percent; api mode 70, 10, 10, 10; worker mode 60 and 40). |
+| `DB_STATEMENT_TIMEOUT` | 30 s | Per statement. |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT` | 30 s | Ends a transaction left open. |
+| `DB_LOCK_TIMEOUT` | 5 s | Wait for a row lock. |
+| `DB_TRANSACTION_TIMEOUT` | 60 s | Longest transaction. |
+| `DB_MAX_CONN_LIFETIME`, `DB_MAX_CONN_IDLE_TIME` | 30 m, 5 m | Connection recycling. |
+| `DB_PGBOUNCER_MODE` | false | Behind a transaction-mode pooler; needs `DATABASE_DIRECT_URL`. |
+| `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL` | none | The pools' endpoints and roles. |
+
+The complete list, with admission settings, is on the
+[environment variables page](../../../docs/configuration/environment-variables.mdx). Cost and throughput of
+statements per run are in [capacity](../../docs/perf/capacity.md).
+
+## Testing
+
+Unit tests mock `DBTX`. `-tags integration` runs the real SQL against PostgreSQL through `internal/testutil`;
+most of the package's files have an `_integration_test.go` twin, including the scope, RLS, claim and lock
+tests above. `schema_conformance_integration_test.go` reads the catalog and holds the id and policy rules.
+`internal/crash` kills processes around the statements that move many runs. Models that describe store
+statements: `specs/rowclaim`, `specs/runs`, `specs/moves`, `specs/usagelease`, `specs/budgets`, `specs/runcost`,
+`specs/retention`, `specs/deadletter-trim`, `specs/lock-sessions`, `specs/leader-failover`, `specs/purge`,
+`specs/key-hint`. Scenario ID prefixes: `DB`, `RUNS`, `DUR`, `TRIG`.
+
+## Changing it
+
+A new tenant table needs `id uuid DEFAULT uuidv7()`, a `project_id` and an RLS policy, a `*Scoped` method, an
+entry in the isolation harness, and a migration pair. A new scoped write is bound by `forWrite`; a method
+that cannot be goes on the allowlist with its reason. A change to a move, the claim fence or the batch changes
+`specs/runs` and `specs/moves`. A new claim of rows follows `specs/rowclaim` and registers in
+`claimedTableWriters`.
+
+What not to do: do not use `FOR UPDATE SKIP LOCKED` (`internal/skiplocklint`); do not take a `SystemScope` in
+a request path; do not read one row of `usage_daily` or a counter shard as the total; do not write a run's
+state outside a move; do not take a session advisory lock outside `RunWithAdvisoryLock`; do not edit an
+applied migration; and do not add an unbounded delete.
