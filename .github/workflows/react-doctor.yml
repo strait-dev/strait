@@ -36,19 +36,25 @@ jobs:
           persist-credentials: false
 
       - uses: millionco/react-doctor@f07ee37598360b7d761505afe6960f9fd2f93595 # v2.2.5
+        with:
+          # Pinned to 0.7.4, the last release whose JSON report uses schemaVersion 1 or 2.
+          # Action v2.2.5 (scripts/ensure-json-report.mjs) only accepts those two, so
+          # 0.7.5 and later (schemaVersion 3, including the current "latest" 0.9.23)
+          # are replaced by a failed-scan report and the check goes red. Move the pin
+          # when the action is upgraded to a release that reads schemaVersion 3.
+          version: "0.7.4"
         # Advisory by default: React Doctor reports findings on every PR — a
         # sticky summary comment, inline review comments, and a commit status
         # with the health score — but never fails the check, so it won't red-X
         # a teammate's PR on day one. When your team trusts the signal, graduate
-        # the gate: uncomment the block below and set blocking to "error" (fail
+        # the gate: add the `blocking` input to the `with:` block above and set it to "error" (fail
         # on new error-severity findings) or "warning" (fail on any finding).
         # Full reference: https://www.react.doctor/ci
-        # with:
+        # Inputs you can add to the `with:` block above:
         #   blocking: error          # Gate level: "none" (advisory, the default) | "warning" | "error"
         #   scope: full              # On PRs, scan the whole project instead of just changed files
         #   comment: false           # Disable the sticky PR summary comment
         #   review-comments: false   # Disable inline review comments on changed lines
         #   commit-status: false     # Disable the commit status (score + counts, links to the run)
-        #   version: "0.4.0"         # Pin to a specific react-doctor version instead of "latest"
         #   directory: apps/web      # Scan a sub-directory (default: ".")
         #   project: "web,admin"     # In a monorepo, scan specific workspace project(s)
