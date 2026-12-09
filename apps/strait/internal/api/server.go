@@ -722,6 +722,11 @@ type Server struct {
 	// means XFF is ignored entirely (fail-safe default).
 	trustedProxies []net.IPNet
 
+	// logDrainAllow lists the private destinations a log drain endpoint may
+	// name (LOG_DRAIN_ALLOWED_PRIVATE_HOSTS). Nil refuses every one. It applies
+	// to log drains only.
+	logDrainAllow *httputil.PrivateAllowlist
+
 	// profilingAllowedCIDRs is an optional allowlist for /debug/pprof.
 	// Empty means any authenticated caller may access pprof.
 	profilingAllowedCIDRs []net.IPNet
@@ -987,6 +992,13 @@ func NewServer(deps ServerDeps) *Server {
 		if len(deps.Config.TrustedProxies) > 0 && len(srv.trustedProxies) == 0 {
 			slog.Warn("TRUSTED_PROXIES configured but no valid CIDR/IP entries parsed; X-Forwarded-For will be ignored")
 		}
+		allow, allowErr := httputil.ParsePrivateAllowlist(deps.Config.LogDrainAllowedPrivateHosts)
+		if allowErr != nil {
+			// Startup rejects a bad list; a server built without that check
+			// keeps the default refusal rather than a guess.
+			slog.Error("LOG_DRAIN_ALLOWED_PRIVATE_HOSTS ignored", "error", allowErr)
+		}
+		srv.logDrainAllow = allow
 		srv.profilingAllowedCIDRs = parseTrustedProxies(deps.Config.ProfilingAllowedCIDRs)
 		if len(deps.Config.ProfilingAllowedCIDRs) > 0 && len(srv.profilingAllowedCIDRs) == 0 {
 			slog.Warn("STRAIT_PROFILING_ALLOWED_CIDRS configured but no valid CIDR/IP entries parsed; pprof CIDR allowlist disabled")
@@ -1439,7 +1451,23 @@ func (s *Server) validateEndpointURL(rawURL string) error {
 }
 
 func validateURLWithAllowPrivate(rawURL string, allowPrivate bool) error {
-	if err := worker.ValidateEndpointURL(rawURL, worker.WithAllowPrivateEndpoints(allowPrivate)); err != nil {
+	return validateURLAllowing(rawURL, allowPrivate, nil)
+}
+
+// validateLogDrainURL validates the endpoint of a log drain. It is validateURL
+// with the private destinations of LOG_DRAIN_ALLOWED_PRIVATE_HOSTS let through;
+// no other endpoint kind sees that list.
+func (s *Server) validateLogDrainURL(rawURL string) error {
+	return validateURLAllowing(rawURL, globalAllowPrivateEndpoints.Load(), s.logDrainAllow)
+}
+
+// validateURLAllowing is validateURLWithAllowPrivate with the private
+// destinations on allow let through. A nil list lets none through.
+func validateURLAllowing(rawURL string, allowPrivate bool, allow *httputil.PrivateAllowlist) error {
+	// With a list, the shared validator below judges private literals against
+	// it, so the literal check of the worker validator is left to that.
+	workerAllowsPrivate := allowPrivate || !allow.IsEmpty()
+	if err := worker.ValidateEndpointURL(rawURL, worker.WithAllowPrivateEndpoints(workerAllowsPrivate)); err != nil {
 		msg := err.Error()
 		if strings.HasPrefix(msg, "URL") {
 			msg = "url" + msg[3:]
@@ -1458,8 +1486,15 @@ func validateURLWithAllowPrivate(rawURL string, allowPrivate bool) error {
 
 	// Use the shared SSRF validator for comprehensive private/loopback/
 	// link-local/CGNAT IP checks, including DNS resolution of hostnames.
-	if err := httputil.ValidateExternalURL(rawURL); err != nil {
+	viaList, err := httputil.ValidateExternalURLViaList(context.Background(), rawURL, allow)
+	if err != nil {
 		return fmt.Errorf("url rejected: %w", err)
+	}
+	// The port list guards public destinations. A destination the operator
+	// listed by name or address is theirs to size, and collectors listen on
+	// ports such as 3100 and 8088.
+	if viaList {
+		return nil
 	}
 
 	u, err := url.Parse(rawURL)

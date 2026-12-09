@@ -15,6 +15,11 @@ it; nothing outbound to a customer address bypasses it.
 - `SafeDialContext(allowPrivate)` and `NewExternalTransport(allowPrivate)`: resolve the host
   themselves, refuse every private answer, and dial the vetted IP literal. The transport sets no proxy,
   so `HTTP_PROXY` never reroutes a call around the guard, and requires TLS 1.2 or newer.
+- `ParsePrivateAllowlist(entries)`, `ValidateExternalURLAllowing`, `ValidateExternalURLViaList`, and
+  `NewExternalTransportAllowing`: the same checks with the private destinations of an operator list
+  let through, for log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs,
+  and CIDRs. Link-local, multicast, and the cloud metadata addresses and names are never let through,
+  and the dial-time check runs against the list on every dial. A nil list is the plain guard.
 - `WithoutRedirectLocation(base)`: a round tripper that strips `Location` from a 3xx answer, so an
   internal address in a redirect cannot reach a client error message.
 - `RedactURLForLog(raw)` and `SanitizeHTTPClientError(err)`: log-safe forms of a URL and of a client

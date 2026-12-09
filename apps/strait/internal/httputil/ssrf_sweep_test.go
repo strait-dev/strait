@@ -366,7 +366,7 @@ func (p *sweepPackage) findConstructors() {
 					continue
 				}
 				for i, v := range value.Values {
-					if i < len(value.Names) && qualified(imports, v) == guardedTransport {
+					if i < len(value.Names) && isGuardedConstructor(qualified(imports, v)) {
 						p.constructors[value.Names[i].Name] = true
 					}
 				}
@@ -408,7 +408,7 @@ func (p *sweepPackage) guarded(imports map[string]string, body ast.Node, e ast.E
 	case *ast.ParenExpr:
 		return p.guarded(imports, body, x.X)
 	case *ast.CallExpr:
-		if qualified(imports, x.Fun) == guardedTransport {
+		if isGuardedConstructor(qualified(imports, x.Fun)) {
 			return true
 		}
 		if ident, ok := x.Fun.(*ast.Ident); ok {
@@ -650,3 +650,12 @@ func f(tune bool) {
 		}
 	})
 }
+
+// isGuardedConstructor reports whether name is a constructor of this package
+// whose transport carries the dial-time guard: the plain one, and the one that
+// also lets the operator's private allowlist through.
+func isGuardedConstructor(name string) bool {
+	return name == guardedTransport || name == guardedTransportAllowing
+}
+
+const guardedTransportAllowing = "strait/internal/httputil.NewExternalTransportAllowing"

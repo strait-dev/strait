@@ -16,6 +16,7 @@ import (
 	"strait/internal/crypto"
 	"strait/internal/eventfilter"
 	"strait/internal/health"
+	"strait/internal/httputil"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
@@ -70,6 +71,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 		// Standard modes — fall through to normal service startup.
 	default:
 		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)
+	}
+
+	if _, err := httputil.ParsePrivateAllowlist(cfg.LogDrainAllowedPrivateHosts); err != nil {
+		return fmt.Errorf("config LOG_DRAIN_ALLOWED_PRIVATE_HOSTS: %w", err)
 	}
 
 	setupLogging(cfg.LogLevel, cfg.LogFormat, "strait", cfg.SentryEnvironment)

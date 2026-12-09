@@ -514,7 +514,14 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store
 		return
 	}
 
-	svc := logdrain.NewService().WithRetryBackoff(500*time.Millisecond, 2*time.Second)
+	// The list was checked at startup, so a parse error here is not expected;
+	// if it happens the drains keep the default refusal.
+	privateAllow, err := httputil.ParsePrivateAllowlist(cfg.LogDrainAllowedPrivateHosts)
+	if err != nil {
+		slog.Error("LOG_DRAIN_ALLOWED_PRIVATE_HOSTS ignored", "error", err)
+		privateAllow = nil
+	}
+	svc := logdrain.NewService().WithPrivateAllowlist(privateAllow).WithRetryBackoff(500*time.Millisecond, 2*time.Second)
 	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)

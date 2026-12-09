@@ -69,6 +69,24 @@ curl -X POST "https://your-strait-instance/v1/log-drains" \
   }'
 ```
 
+## Reach a private collector
+
+A drain endpoint must be a public address. Strait refuses private, loopback, and link-local addresses, and names that resolve to them, when you register the drain and again on every delivery, so a name that later points inside your network is still refused. This stops a drain from being used to reach services behind your firewall.
+
+If your collector runs inside your own network, the operator of the Strait instance can allow it with `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`: a comma-separated list of host names, IP addresses, and CIDR ranges.
+
+```bash
+LOG_DRAIN_ALLOWED_PRIVATE_HOSTS=10.20.0.0/16,loki.internal
+```
+
+- A CIDR range or IP address allows an endpoint at that address, and a name whose private answers all fall inside the range.
+- A host name allows that exact name (not its subdomains) and whatever it resolves to.
+- Link-local addresses (`169.254.0.0/16`), the cloud metadata services, and multicast stay refused even when a listed range spans them.
+- Listed destinations skip the port list that applies to public endpoints.
+- The list applies to log drains only. Webhooks, job dispatch, and notification channels keep refusing private destinations.
+
+With the setting empty, which is the default, every private and loopback endpoint is refused.
+
 ## Authentication
 
 The `auth_type` field determines how Strait authenticates with the external endpoint:
@@ -143,6 +161,7 @@ A drain also receives the entry Strait writes to a run's timeline each time the 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a worker looks for finished runs when nothing else prompts it. It looks at once when new runs are ready and when a send of its own ends, so this mostly sets how soon a retry starts. |
+| `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` | - | Private destinations a drain may reach. Empty refuses all of them. See [Reach a private collector](#reach-a-private-collector). |
 
 <Info>
 Log drains use at-least-once delivery. If delivery fails, the same events are sent again. Use the `Idempotency-Key` request header, or the event `id`, to drop duplicates.

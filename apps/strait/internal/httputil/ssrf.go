@@ -133,6 +133,18 @@ func safeDialContext(
 	allowPrivate bool,
 	dial func(context.Context, string, string) (net.Conn, error),
 ) func(context.Context, string, string) (net.Conn, error) {
+	return safeDialContextAllowing(allowPrivate, nil, dial)
+}
+
+// safeDialContextAllowing is safeDialContext with the private destinations the
+// operator listed in allow let through. Every other private answer is refused as
+// before, and the check runs on each dial, so a name that later resolves
+// outside the list is still refused.
+func safeDialContextAllowing(
+	allowPrivate bool,
+	allow *PrivateAllowlist,
+	dial func(context.Context, string, string) (net.Conn, error),
+) func(context.Context, string, string) (net.Conn, error) {
 	if allowPrivate {
 		return dial
 	}
@@ -148,14 +160,15 @@ func safeDialContext(
 		if err != nil {
 			return nil, fmt.Errorf("ssrf: invalid dial address")
 		}
-		if isBlockedHostName(host) {
+		named := allow.permitsName(host)
+		if isBlockedHostName(host) && !named {
 			return nil, fmt.Errorf("ssrf: blocked internal host")
 		}
 		if hostIsNonCanonicalIPv4(host) {
 			return nil, fmt.Errorf("ssrf: host uses non-standard IP notation")
 		}
 		if ip := net.ParseIP(host); ip != nil {
-			if isPrivateIP(ip) {
+			if isPrivateIP(ip) && !allow.permitsIP(ip, false) {
 				return nil, fmt.Errorf("ssrf: blocked private dial address")
 			}
 			return dial(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -164,7 +177,7 @@ func safeDialContext(
 		if lookupErr != nil {
 			return nil, fmt.Errorf("ssrf: DNS lookup failed")
 		}
-		firstPublic, err := firstPublicResolvedIP(addrs)
+		firstPublic, err := firstPermittedResolvedIP(addrs, allow, named)
 		if err != nil {
 			return nil, err
 		}
@@ -253,13 +266,21 @@ func isInetAtonNumber(part string) bool {
 var errResolvedPrivate = errors.New("ssrf: host resolves to private address")
 
 func firstPublicResolvedIP(addrs []string) (net.IP, error) {
+	return firstPermittedResolvedIP(addrs, nil, false)
+}
+
+// firstPermittedResolvedIP returns the first answer to dial. Every answer must
+// be public or permitted by allow: one private answer outside the list refuses
+// the host, so a name cannot mix a listed address with an unlisted one. named
+// is true when the host itself is on the list.
+func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named bool) (net.IP, error) {
 	var firstPublic net.IP
 	for _, addr := range addrs {
 		ip := net.ParseIP(addr)
 		if ip == nil {
 			continue
 		}
-		if isPrivateIP(ip) {
+		if isPrivateIP(ip) && !allow.permitsIP(ip, named) {
 			return nil, errResolvedPrivate
 		}
 		if firstPublic == nil {
@@ -279,19 +300,33 @@ func firstPublicResolvedIP(addrs []string) (net.IP, error) {
 // The transport sets no Proxy, so HTTP_PROXY and HTTPS_PROXY never reroute a
 // call around the guarded dialer.
 func NewExternalTransport(allowPrivate bool) *http.Transport {
+	return NewExternalTransportAllowing(allowPrivate, nil)
+}
+
+// NewExternalTransportAllowing is NewExternalTransport with the private
+// destinations listed in allow let through. A nil list is NewExternalTransport.
+func NewExternalTransportAllowing(allowPrivate bool, allow *PrivateAllowlist) *http.Transport {
 	dialer := &net.Dialer{
 		Timeout:   30 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
-	return newExternalTransport(allowPrivate, dialer.DialContext)
+	return newExternalTransportAllowing(allowPrivate, allow, dialer.DialContext)
 }
 
 func newExternalTransport(
 	allowPrivate bool,
 	dial func(context.Context, string, string) (net.Conn, error),
 ) *http.Transport {
+	return newExternalTransportAllowing(allowPrivate, nil, dial)
+}
+
+func newExternalTransportAllowing(
+	allowPrivate bool,
+	allow *PrivateAllowlist,
+	dial func(context.Context, string, string) (net.Conn, error),
+) *http.Transport {
 	return &http.Transport{
-		DialContext:         safeDialContext(allowPrivate, dial),
+		DialContext:         safeDialContextAllowing(allowPrivate, allow, dial),
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: 10 * time.Second,
 		MaxIdleConns:        100,
@@ -438,31 +473,53 @@ func ValidateExternalURL(rawURL string) error {
 // ValidateExternalURLContext is ValidateExternalURL with the lookup of the host ending when ctx
 // does.
 func ValidateExternalURLContext(ctx context.Context, rawURL string) error {
+	return ValidateExternalURLAllowing(ctx, rawURL, nil)
+}
+
+// ValidateExternalURLAllowing is ValidateExternalURLContext with the private
+// destinations listed in allow let through: a host on the list, an IP literal in
+// it, or a name whose every private answer is in it. A nil list is
+// ValidateExternalURLContext. The check is for registration; the transport runs
+// it again on every dial.
+func ValidateExternalURLAllowing(ctx context.Context, rawURL string, allow *PrivateAllowlist) error {
+	_, err := ValidateExternalURLViaList(ctx, rawURL, allow)
+	return err
+}
+
+// ValidateExternalURLViaList is ValidateExternalURLAllowing that also reports
+// whether the URL was admitted only because of the list: it names a listed
+// host, or a private address the list covers. A caller that keeps extra rules
+// for public destinations, such as a port list, can leave them off for these.
+func ValidateExternalURLViaList(ctx context.Context, rawURL string, allow *PrivateAllowlist) (viaList bool, err error) {
 	if rawURL == "" {
-		return fmt.Errorf("URL must not be empty")
+		return false, fmt.Errorf("URL must not be empty")
 	}
 
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return false, fmt.Errorf("invalid URL: %w", err)
 	}
 
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("URL scheme must be http or https, got %q", u.Scheme)
+		return false, fmt.Errorf("URL scheme must be http or https, got %q", u.Scheme)
 	}
 
 	if u.Host == "" {
-		return fmt.Errorf("URL must have a host")
+		return false, fmt.Errorf("URL must have a host")
 	}
 
 	host, err := normalizeHost(u.Hostname())
 	if err != nil {
-		return fmt.Errorf("URL host is not valid")
+		return false, fmt.Errorf("URL host is not valid")
 	}
 
 	// Block well-known internal hostnames and their subdomains.
+	named := allow.permitsName(host)
 	if isBlockedHostName(host) {
-		return fmt.Errorf("URL must not point to internal host")
+		if !named {
+			return false, fmt.Errorf("URL must not point to internal host")
+		}
+		viaList = true
 	}
 
 	// Reject ambiguous IP representations that Go's net.ParseIP does not
@@ -470,15 +527,18 @@ func ValidateExternalURLContext(ctx context.Context, rawURL string) error {
 	// (e.g. 0177.0.0.1 = 127.0.0.1), the short and decimal-integer forms, and
 	// other non-standard notations.
 	if hostIsNonCanonicalIPv4(host) {
-		return fmt.Errorf("ssrf: URL host uses non-standard IP notation")
+		return false, fmt.Errorf("ssrf: URL host uses non-standard IP notation")
 	}
 
 	// If the host is an IP literal, validate it directly.
 	if ip := net.ParseIP(host); ip != nil {
 		if isPrivateIP(ip) {
-			return fmt.Errorf("URL must not point to private or internal address")
+			if !allow.permitsIP(ip, false) {
+				return false, fmt.Errorf("URL must not point to private or internal address")
+			}
+			viaList = true
 		}
-		return nil
+		return viaList, nil
 	}
 
 	// Resolve hostname and check all returned IPs. DNS resolution failure
@@ -486,16 +546,21 @@ func ValidateExternalURLContext(ctx context.Context, rawURL string) error {
 	// attacker controls a DNS server that intermittently fails.
 	addrs, lookupErr := lookupHostContext(ctx, host)
 	if lookupErr != nil {
-		return fmt.Errorf("ssrf: DNS lookup failed")
+		return false, fmt.Errorf("ssrf: DNS lookup failed")
 	}
-	if _, err := firstPublicResolvedIP(addrs); err != nil {
+	if _, err := firstPermittedResolvedIP(addrs, allow, named); err != nil {
 		if errors.Is(err, errResolvedPrivate) {
-			return fmt.Errorf("URL host resolves to private address")
+			return false, fmt.Errorf("URL host resolves to private address")
 		}
-		return err
+		return false, err
+	}
+	for _, addr := range addrs {
+		if ip := net.ParseIP(addr); ip != nil && isPrivateIP(ip) {
+			viaList = true
+		}
 	}
 
-	return nil
+	return viaList, nil
 }
 
 // RedactURLForLog returns a URL shape that is useful for operations but does

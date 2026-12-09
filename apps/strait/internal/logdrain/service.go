@@ -77,6 +77,9 @@ type Service struct {
 	client      *http.Client
 	retryDelays []time.Duration
 	sleep       func(ctx context.Context, d time.Duration) error
+	// allow lists the private destinations an operator let drains reach. Nil
+	// refuses every private and loopback endpoint.
+	allow *httputil.PrivateAllowlist
 }
 
 func NewService() *Service {
@@ -94,6 +97,20 @@ func NewService() *Service {
 			},
 		},
 	}
+}
+
+// WithPrivateAllowlist lets drains reach the private destinations on allow, for
+// an operator whose collector runs inside the network. Everything else stays
+// refused, and the check runs on every dial, so a name that later resolves
+// outside the list is still refused. It affects log drains only: the webhook,
+// dispatch, and notification senders keep their own guard.
+func (s *Service) WithPrivateAllowlist(allow *httputil.PrivateAllowlist) *Service {
+	if allow.IsEmpty() {
+		return s
+	}
+	s.allow = allow
+	s.client.Transport = httputil.NewExternalTransportAllowing(false, allow)
+	return s
 }
 
 // WithRetryBackoff makes one DrainRunEvents call retry a timeout, a connection
@@ -132,7 +149,7 @@ func drainDedupeToken(drainID string, events []domain.RunEvent) string {
 // DrainRunEvents sends a batch of events to the drain endpoint. Errors never
 // carry the drain's credentials or URL query.
 func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, events []domain.RunEvent) error {
-	if err := validateEndpointURL(drain.EndpointURL); err != nil {
+	if err := s.validateEndpoint(ctx, drain.EndpointURL); err != nil {
 		return redactDrainError(drain, fmt.Errorf("drain endpoint rejected: %w", err))
 	}
 
@@ -160,6 +177,15 @@ func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, ev
 			return redactDrainError(drain, sendErr)
 		}
 	}
+}
+
+// validateEndpoint applies the SSRF guard to a drain endpoint, with the private
+// destinations of the operator's list let through.
+func (s *Service) validateEndpoint(ctx context.Context, endpoint string) error {
+	if s.allow.IsEmpty() {
+		return validateEndpointURL(endpoint)
+	}
+	return httputil.ValidateExternalURLAllowing(ctx, endpoint, s.allow)
 }
 
 // drainErrorRetryable reports whether another attempt can help: only an

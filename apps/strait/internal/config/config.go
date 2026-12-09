@@ -322,14 +322,19 @@ type Config struct {
 	IdempotencyCleanupTimeout time.Duration `env:"IDEMPOTENCY_CLEANUP_TIMEOUT" default:"5s"`
 
 	// Log drain settings
-	LogDrainWorkerInterval     time.Duration `env:"LOG_DRAIN_WORKER_INTERVAL" default:"1s"`
-	MemoryPressureThresholdPct float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0"`
-	JobCacheTTL                time.Duration `env:"JOB_CACHE_TTL" default:"5m"`
-	VersionCacheTTL            time.Duration `env:"VERSION_CACHE_TTL" default:"30m"`
-	RunVersionCacheTTL         time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m"`
-	APIKeyCacheTTL             time.Duration `env:"API_KEY_CACHE_TTL" default:"60s" secret:"false"`
-	JobHealthCacheTTL          time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m"`
-	EndpointGuardCacheTTL      time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s"`
+	LogDrainWorkerInterval time.Duration `env:"LOG_DRAIN_WORKER_INTERVAL" default:"1s"`
+	// LogDrainAllowedPrivateHosts lists the private destinations a log drain may
+	// reach, as host names, IP addresses, or CIDR ranges. Empty refuses every
+	// private and loopback drain endpoint. It applies to log drains only; the
+	// SSRF guard of webhooks, job dispatch, and notifications is not affected.
+	LogDrainAllowedPrivateHosts []string      `env:"LOG_DRAIN_ALLOWED_PRIVATE_HOSTS"`
+	MemoryPressureThresholdPct  float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0"`
+	JobCacheTTL                 time.Duration `env:"JOB_CACHE_TTL" default:"5m"`
+	VersionCacheTTL             time.Duration `env:"VERSION_CACHE_TTL" default:"30m"`
+	RunVersionCacheTTL          time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m"`
+	APIKeyCacheTTL              time.Duration `env:"API_KEY_CACHE_TTL" default:"60s" secret:"false"`
+	JobHealthCacheTTL           time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m"`
+	EndpointGuardCacheTTL       time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s"`
 
 	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
 	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s"`

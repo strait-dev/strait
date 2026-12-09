@@ -12,7 +12,9 @@ hands it. `cmd/strait` runs both in `worker` and `all` mode.
   events by `success`, `error`, and `dead`.
 - `Service.DrainRunEvents(ctx, drain, events)` makes one request, with the drain's authentication
   and an `Idempotency-Key` that is the same for the same drain and events.
-  `WithRetryBackoff` adds retries inside the call.
+  `WithRetryBackoff` adds retries inside the call. `WithPrivateAllowlist` lets drains reach the
+  private destinations an operator listed (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`); without it every
+  private and loopback endpoint is refused, at registration and again on every dial.
 - `DrainStore`: claim, read, pin, advance, defer, and sweep. Every write names the claim's lease
   token and does nothing without it.
 
