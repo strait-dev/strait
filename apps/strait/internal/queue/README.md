@@ -82,6 +82,9 @@ snapshot, `pgque.nack_many` among them, are at the end of that file.
    the batch for the next call. When it yields none, they are all returned for redelivery after
    `NackDelay`.
 6. A batch with nothing left is acknowledged, after the claim and any parking committed.
+7. A claim that took every event of a batch smaller than `ReceiveWindow` returns at once. The
+   next batch can only hold events that arrived after its tick, and each of those woke the
+   executor on its own, so looking for it first would hold back the runs already claimed.
 
 ### Parked runs
 
@@ -167,6 +170,12 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
 - The ready-event payload is written and read by hand (`marshalPgQueReadyEventText`,
   `decodePgQueReadyEvent`): flat JSON whose values are strings and integers. A new member of
   another kind needs the reader changed first, in a release before the writer.
+- A claim makes the events committed so far visible with a forced tick, at most one per
+  `ForcedTickGap` (10 ms) for a route. A claim that comes sooner waits out the rest of the gap and
+  then ticks. It must not skip the tick: the wake that started it is spent, and the claim would
+  find the queue empty and leave the run to the next poll (`POLLER_INTERVAL`, 1 s), which is the
+  second a step waited behind the step before it. `TestPgQue_ClaimWaitsOutTheForcedTickGap`
+  and `TestStepHandoffLatency` (`internal/crash`, with a poll of 20 s) hold it.
 - Advisory locks of limited jobs are taken in a statement before the claim statement, so the
   claim counts slots committed by whoever held the lock.
 - The wake listener pings its LISTEN connection after 15 seconds of silence and gives the

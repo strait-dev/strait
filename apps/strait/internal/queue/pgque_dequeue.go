@@ -180,6 +180,12 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 		if len(returned) > 0 {
 			return claimed, nil
 		}
+		// A batch smaller than the receive window was not cut short by the window, so the next
+		// one holds only events that arrived after its tick, and each of those woke the executor
+		// on its own. Looking for it now would hold back the runs already claimed.
+		if len(result.Claimed) > 0 && len(reservation.Candidates)+len(reservation.Invalid) < q.cfg.ReceiveWindow {
+			return claimed, nil
+		}
 		emptyAttempts = 0
 	}
 	return claimed, nil

@@ -540,10 +540,9 @@ func TestPgQueDequeueReturnsNilWhenNoRunAvailable(t *testing.T) {
 				return nil
 			}}
 		},
-	}, nil, PgQueConfig{TickInterval: time.Hour})
+	}, nil, PgQueConfig{TickInterval: time.Hour, ForcedTickGap: time.Nanosecond})
 	state := q.routeState(pgQueHTTPRouteKey)
 	state.configured.Store(true)
-	state.lastForceTick = time.Now()
 
 	run, err := q.Dequeue(context.Background())
 	require.NoError(t, err)
@@ -665,16 +664,16 @@ func TestPgQueDequeueFromRouteInvalidBatchAcksAndReturnsEmpty(t *testing.T) {
 				nacked = append(nacked, pgQueNackCallFrom(t, args))
 			case strings.Contains(sql, "pgque.ack"):
 				acked = true
+			case strings.Contains(sql, "pgque.force_next_tick"), strings.Contains(sql, "pgque.ticker"):
 			default:
 				t.Fatalf("unexpected exec SQL = %s", sql)
 			}
 			return pgconn.CommandTag{}, nil
 		},
 	}
-	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour})
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour, ForcedTickGap: time.Nanosecond})
 	state := q.routeState("route-invalid")
 	state.configured.Store(true)
-	state.lastForceTick = time.Now()
 	state.activeBatch = &pgQueActiveBatch{
 		BatchID: 7,
 		Messages: []pgQueMessage{
@@ -723,16 +722,16 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 				nacked = append(nacked, pgQueNackCallFrom(t, args))
 			case strings.Contains(sql, "pgque.ack"):
 				acked = true
+			case strings.Contains(sql, "pgque.force_next_tick"), strings.Contains(sql, "pgque.ticker"):
 			default:
 				t.Fatalf("unexpected exec SQL = %s", sql)
 			}
 			return pgconn.CommandTag{}, nil
 		},
 	}
-	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour})
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour, ForcedTickGap: time.Nanosecond})
 	state := q.routeState("route-unclaimable")
 	state.configured.Store(true)
-	state.lastForceTick = time.Now()
 	state.activeBatch = &pgQueActiveBatch{
 		BatchID: 8,
 		Messages: []pgQueMessage{
@@ -966,7 +965,8 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 			return pgconn.CommandTag{}, nil
 		},
 	}
-	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+	// A receive window of one keeps the claim from ending the dequeue as a batch smaller than it.
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{ReceiveWindow: 1})
 	state := q.routeState("route-partial-empty-finish")
 	state.configured.Store(true)
 	state.activeBatch = &pgQueActiveBatch{

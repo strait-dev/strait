@@ -38,7 +38,11 @@ func pgQueDefaultRotationPeriod() time.Duration {
 }
 
 type PgQueConfig struct {
-	TickInterval        time.Duration
+	TickInterval time.Duration
+	// ForcedTickGap is the least time between two ticks that claims force on a route. A claim
+	// that finds the gap not yet passed waits out the rest of it, so the events it was woken for
+	// are visible when it receives.
+	ForcedTickGap       time.Duration
 	MaintenanceInterval time.Duration
 	RotationPeriod      time.Duration
 	ConsumerName        string
@@ -64,6 +68,9 @@ type PgQueConfig struct {
 func (c PgQueConfig) normalized() PgQueConfig {
 	if c.TickInterval <= 0 {
 		c.TickInterval = 50 * time.Millisecond
+	}
+	if c.ForcedTickGap <= 0 {
+		c.ForcedTickGap = 10 * time.Millisecond
 	}
 	if c.MaintenanceInterval <= 0 {
 		c.MaintenanceInterval = pgQueDefaultMaintenanceInterval()
