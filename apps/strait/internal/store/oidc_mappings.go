@@ -9,7 +9,6 @@ import (
 	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -39,15 +38,24 @@ func (q *Queries) CreateOIDCClaimMapping(ctx context.Context, scope ProjectScope
 		SELECT $1, $2, $3, r.id, $5, NULLIF($6, '')
 		FROM project_roles r
 		WHERE r.id = $4 AND r.project_id = $1
+		ON CONFLICT DO NOTHING
 		RETURNING id::text, created_at`,
 		mapping.ProjectID, mapping.ClaimName, mapping.ClaimValue, mapping.RoleID, mapping.Scopes, mapping.CreatedBy,
 	).Scan(&mapping.ID, &mapping.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// No row is either a role the project lacks or a claim value already
+		// mapped, which is skipped instead of raising a unique violation that
+		// would abort the request transaction.
+		var roleExists bool
+		if err := q.db.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM project_roles WHERE id = $2 AND project_id = $1)`,
+			mapping.ProjectID, mapping.RoleID).Scan(&roleExists); err != nil {
+			return fmt.Errorf("create oidc claim mapping: %w", err)
+		}
+		if roleExists {
+			return fmt.Errorf("create oidc claim mapping: %w", ErrOIDCMappingExists)
+		}
 		return fmt.Errorf("create oidc claim mapping: %w", ErrRoleNotFound)
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return fmt.Errorf("create oidc claim mapping: %w", ErrOIDCMappingExists)
 	}
 	if err != nil {
 		return fmt.Errorf("create oidc claim mapping: %w", err)

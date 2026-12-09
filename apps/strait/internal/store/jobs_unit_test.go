@@ -178,7 +178,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return &pgconn.PgError{Code: "23505"} }}
+				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			},
 		}
 		err := New(db).CreateJob(context.Background(), &domain.Job{Slug: "duplicate"})

@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
@@ -63,6 +62,7 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 			$39, $40, $41, $42, $43, $44,
 			$45, $46, $47, $48, $49, $50,
 			$51, $52, $53, $54, $55, $56::jsonb, $57)
+			ON CONFLICT DO NOTHING
 			RETURNING *
 		), versioned AS (
 			` + jobVersionRow("created", "uuidv7()") + `
@@ -145,8 +145,10 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
 	).Scan(&job.CreatedAt, &job.UpdatedAt, &job.Version, &job.CacheVersion)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		// A taken slug (or version id) skips the insert and returns no row. A
+		// raised unique violation would abort the request transaction, which the
+		// API commits after the 409, so the commit would fail with a 500.
+		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("job with slug %q already exists: %w", job.Slug, ErrJobSlugConflict)
 		}
 		return fmt.Errorf("create job: %w", err)

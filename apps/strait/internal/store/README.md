@@ -119,6 +119,13 @@ created by Strait v1 is refused.
 - **Lists page by keyset** on a unique last column (`keyset.go`), never by timestamp alone.
 - **Ids are UUIDv7 `uuid` columns; `""` in Go is `NULL`** (`dbscan.NilIfEmptyString`). A malformed id fails
   the statement with `22P02`, which the API turns into a 400.
+- **A constraint violation must not abort the request transaction.** The request middleware commits after
+  a 4xx, so a unique, foreign key or check violation that a handler maps to a 4xx would leave the
+  transaction aborted (`25P02`) and the commit would fail as a 500. A create that can collide uses
+  `ON CONFLICT DO NOTHING` and reads `pgx.ErrNoRows` (or `RowsAffected() == 0`) as the sentinel error; a write
+  that has no such clause (`projects`, environment update and delete) runs through `q.isolated`, which opens a
+  savepoint only when a transaction is already open. `conflict_tx_integration_test.go` and the API's
+  `conflict_commit_integration_test.go` prove each site, and a new create that maps a violation adds its row there.
 - **A migration is never edited once applied,** and each has an up and a down file
   (`docs/contributing/migrations.md`).
 

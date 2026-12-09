@@ -225,7 +225,7 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, &pgconn.PgError{Code: "23505"}
+				return pgconn.NewCommandTag("SELECT 0"), nil
 			},
 		}
 
