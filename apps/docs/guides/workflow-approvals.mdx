@@ -82,7 +82,7 @@ When a step enters `waiting_for_approval`, Strait publishes a workflow run webho
 
 - **Slack**: Forward the webhook to a Slack incoming webhook URL.
 - **Email**: Route through your notification service.
-- **PagerDuty**: Use for time-sensitive approvals.
+- **On-call tools**: Forward to your pager for time-sensitive approvals.
 
 Approval steps also create a parallel [event trigger](/concepts/event-triggers), so you can resolve them through the event API or monitor status via SSE streaming.
 
