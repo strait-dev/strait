@@ -89,6 +89,15 @@ One round of every area takes about an hour on 4 vCPU and 8 GB, so nothing else 
 A partial run (`-a`, `-c`) replaces only the cells it measures. `LOADDIAG_DIR=<dir>` makes a cell
 record Postgres statistics, profiles and the outbox state.
 
+`z-idle` measures a server with no load (60 seconds after a 20 second settle) and reports
+`commits_per_sec` and `statements_per_sec`, as every scenario does. To see where commits come from,
+set `SYSBENCH_PG_LOG_DIR=<dir>`: Postgres then logs every statement and the run writes
+`<dir>/<scenario>__<binary>__r<round>.pglog`, and `ledger/txsources.py <window seconds> <file>`
+groups it into transactions by source. A notification wakes every listening backend and each
+commits, which no statement log shows, so compare the transaction total with `commits_per_sec`.
+The `a-http-fast-10`, `-50` and `-500` scenarios are the light and saturated ends of the HTTP run
+rate.
+
 ## Read a capacity cell
 
 A cell is one area on one binary at one configuration (`default`, or `pool200` for `DB_MAX_CONNS=200`

@@ -41,7 +41,11 @@ func allScenarios() []scenario {
 	return []scenario{
 		{Name: "a-http-fast", Title: "HTTP jobs, 1,000 triggers/s for 2 minutes, fast endpoint", Run: runHTTPFast},
 		{Name: "b-tenants", Title: "Same load across 10 projects with concurrency limits", Run: runTenants},
+		{Name: "z-idle", Title: "A running server with no load: what the background loops cost on their own", Run: runIdle},
+		{Name: "a-http-fast-10", Title: "HTTP jobs at 10 triggers/s, the light end", Rate: 10, Run: runHTTPFast},
+		{Name: "a-http-fast-50", Title: "HTTP jobs at 50 triggers/s, the light end", Rate: 50, Run: runHTTPFast},
 		{Name: "a-http-fast-100", Title: "HTTP jobs at 100 triggers/s, far below the ceiling", Rate: 100, Run: runHTTPFast},
+		{Name: "a-http-fast-500", Title: "HTTP jobs at 500 triggers/s, where the box saturates", Rate: 500, Run: runHTTPFast},
 		{Name: "a-http-fast-300", Title: "HTTP jobs at 300 triggers/s, below the ceiling", Rate: 300, Run: runHTTPFast},
 		{Name: "a-http-fast-pool200", Title: "Scenario a with DB_MAX_CONNS=200", Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runHTTPFast},
 		{Name: "a-http-fast-300-pool200", Title: "HTTP jobs at 300 triggers/s with DB_MAX_CONNS=200", Rate: 300, Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runHTTPFast},
@@ -124,6 +128,42 @@ func runHTTPFast(ctx context.Context, e *env, res *result) error {
 	out.fill(res)
 	res.Latencies = map[string]latency{"trigger_api": out.API}
 	return e.finishLoad(ctx, res, out.Samples, out.Started, out.Ended)
+}
+
+// idleSettle is how long a server runs before the idle window opens, so start
+// up work (the first leader election, cache warming, the first retention pass)
+// is not counted as the cost of standing still. idleWindow is the window.
+const (
+	idleSettle = 20 * time.Second
+	idleWindow = 60 * time.Second
+)
+
+// runIdle measures a server that has a project and a job and nothing to do.
+// Its figures are per second, not per run: commits_per_sec and
+// statements_per_sec are in Values, and the statement table of a diagnostics
+// run names the loop behind each.
+func runIdle(ctx context.Context, e *env, res *result) error {
+	project, err := e.newProject(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := e.client.createJob(ctx, jobSpec{Project: project, Name: "bench-idle", EndpointURL: e.endpoint.url(0, "fast")}); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(e.scale.dur(idleSettle)):
+	}
+	if err := e.begin(ctx); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(e.scale.dur(idleWindow)):
+	}
+	return e.end(ctx, res, 0)
 }
 
 // runTenants is scenario b: ten projects, one limited job each.
