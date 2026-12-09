@@ -327,15 +327,15 @@ func TestPgQueRunTickerLogsTickerAndMaintenanceErrors(t *testing.T) {
 		defer cancel()
 		tickerCalled := make(chan struct{}, 1)
 		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				if strings.Contains(sql, "pgque.ticker()") {
 					select {
 					case tickerCalled <- struct{}{}:
 					default:
 					}
-					return pgconn.CommandTag{}, errors.New("ticker failed")
+					return &mockRow{scanFn: func(...any) error { return errors.New("ticker failed") }}
 				}
-				return pgconn.CommandTag{}, nil
+				return &mockRow{}
 			},
 		}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{
@@ -3757,7 +3757,10 @@ type pgQueClaimDB struct {
 	batches      int
 }
 
-func (m *pgQueClaimDB) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults {
+func (m *pgQueClaimDB) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	if len(batch.QueuedQueries) > 0 && strings.Contains(batch.QueuedQueries[0].SQL, "queue_receive") {
+		return &pgQueReceiveBatchResults{ctx: ctx, db: &m.mockDBTX, batch: batch}
+	}
 	m.batches++
 	if m.batches > 1 {
 		return &pgQueParkBatchResults{pgQueClaimBatchResults{queued: m.stillQueued, closeErr: m.parkCloseErr}}
@@ -3765,6 +3768,29 @@ func (m *pgQueClaimDB) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults {
 	claimed, queued, err := m.claimFn()
 	return &pgQueClaimBatchResults{claimed: claimed, queued: queued, err: err, closeErr: m.closeErr}
 }
+
+// pgQueReceiveBatchResults answers the receive and lag batch from the mock's own query funcs, so a
+// test that scripts queue_receive and the lag read sees them whether they travel alone or together.
+type pgQueReceiveBatchResults struct {
+	ctx   context.Context
+	db    *mockDBTX
+	batch *pgx.Batch
+	next  int
+}
+
+func (r *pgQueReceiveBatchResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
+func (r *pgQueReceiveBatchResults) Query() (pgx.Rows, error) {
+	q := r.batch.QueuedQueries[r.next]
+	r.next++
+	return r.db.Query(r.ctx, q.SQL, q.Arguments...)
+}
+func (r *pgQueReceiveBatchResults) QueryRow() pgx.Row {
+	q := r.batch.QueuedQueries[r.next]
+	r.next++
+	return r.db.QueryRow(r.ctx, q.SQL, q.Arguments...)
+}
+func (r *pgQueReceiveBatchResults) Tx() pgx.Tx   { return nil }
+func (r *pgQueReceiveBatchResults) Close() error { return nil }
 
 type pgQueParkBatchResults struct{ pgQueClaimBatchResults }
 
