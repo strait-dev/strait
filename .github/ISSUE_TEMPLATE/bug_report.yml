@@ -73,7 +73,7 @@ body:
         - OS: macOS 15.4
         - Go: 1.26
         - PostgreSQL: 16.2
-        - Deployment: Cloud (hosted) / Self-hosted
+        - Deployment: Docker Compose / Kubernetes / standalone binary
     validations:
       required: false
 

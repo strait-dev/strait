@@ -719,8 +719,8 @@ func TestEnduranceWeekend(t *testing.T) {
 
 }
 
-// TestProductionValidation runs load tests against a production deployment.
-// Use: LOADTEST_STRAIT_URL=https://api.strait.dev go test -tags=loadtest -run TestProductionValidation -timeout 2h ./internal/loadtest/...
+// TestProductionValidation runs load tests against a deployed Strait instance.
+// Use: LOADTEST_STRAIT_URL=https://strait.example.com go test -tags=loadtest -run TestProductionValidation -timeout 2h ./internal/loadtest/...
 func TestProductionValidation(t *testing.T) {
 	straitURL := os.Getenv("LOADTEST_STRAIT_URL")
 	if straitURL == "" || straitURL == "http://localhost:7676" {

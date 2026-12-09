@@ -1,4 +1,4 @@
-const baseUrl = process.env.STRAIT_BASE_URL ?? "https://api.strait.dev";
+const baseUrl = process.env.STRAIT_BASE_URL ?? "http://localhost:8080";
 const apiKey = process.env.STRAIT_API_KEY;
 
 if (!apiKey) {

@@ -11,7 +11,7 @@ import (
 func main() {
 	baseURL := os.Getenv("STRAIT_BASE_URL")
 	if baseURL == "" {
-		baseURL = "https://api.strait.dev"
+		baseURL = "http://localhost:8080"
 	}
 	apiKey := os.Getenv("STRAIT_API_KEY")
 	if apiKey == "" {

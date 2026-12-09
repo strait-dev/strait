@@ -3,7 +3,7 @@ import os
 import urllib.request
 
 
-base_url = os.environ.get("STRAIT_BASE_URL", "https://api.strait.dev")
+base_url = os.environ.get("STRAIT_BASE_URL", "http://localhost:8080")
 api_key = os.environ["STRAIT_API_KEY"]
 
 body = json.dumps(
