@@ -140,3 +140,10 @@ func isMalformedID(err error) bool {
 	return (strings.Contains(msg, "(OID 2950)") || strings.Contains(msg, "(OID 2951)")) &&
 		!strings.HasSuffix(msg, "cannot parse UUID ")
 }
+
+// IsCommitRolledBack reports whether a commit failed because a statement of its
+// transaction had failed, which leaves the transaction aborted. The caller that
+// refused the request after that statement keeps its own answer.
+func IsCommitRolledBack(err error) bool {
+	return errors.Is(err, pgx.ErrTxCommitRollback)
+}
