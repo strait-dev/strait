@@ -132,61 +132,36 @@ honest:
   the tests of [common](common/README.md). The job runs of a workflow step are the states of
   [runs](runs/README.md).
 
-## Audit of 2026-12-08
+## Reading a spec directory
 
-Each model was read against the code at `89b4f1ee7`. Drift that changed a model:
+Each directory under `specs/` is one model and holds the same files:
 
-| Model | Drift | Change |
-|---|---|---|
-| runs | no start in `waiting` (job dependencies), no snooze, no wake by wake time, no ending without attempts spent, no dead-letter cap, no bulk cancel, no retention | actions, `RunsFull.cfg`, `RunsLive.cfg`, three mutations |
-| retention | the dead-letter replay requeued the run in place; the code creates a new run without the key | `InPlaceReplay` mutation only; the main model has no replay of the first run |
-| claim, gatepark, moves, returnbatch, budgets, spawn-wait, child-resume | a private idea of which run moves are legal | `RunMovesLegal` from `RunFSM` |
-| child-resume | the child's tell to its parent was assumed to happen | `Forget` action, `ChildResumeBrokenNoTell.cfg`; the code now ends the child and resumes its parent in one statement |
-| depwait (new) | nothing modelled the release of runs held on dependencies | three findings, repaired by the sweep (round 2) |
-| workflowrun (new) | nothing modelled the workflow run and step run state machines | `WorkflowFSM`, `StepRunFSM`, `StepFSM`, three findings in the engine |
-| logdrain | the cursor passed a run given up on with no audit entry in the model, and a lone run whose sends kept failing was never given up on | `Audit` action, `GiveUpAfter`, `LogDrainBrokenUnrecorded.cfg`, `LogDrainFindingOutageGivesUpRuns.cfg` |
-| wait-lock-order, webhookbreaker | the README left out `ResumeFromReceivedWait`, and said `Reachable` and `RecordSuccess` act alike | README only |
-| runs | the reason rule was written by hand | `FailureReason.tla`, linked to `CheckRunFailureReason` and the CHECK constraints of `runs` |
+- One `<Name>.tla`, the model. `common/` holds the modules a model extends through a symlink in
+  its own directory (`RunFSM.tla`, the step and workflow state machines).
+- `<Name>.cfg`, the code as it is, and `<Name>Broken.cfg`, a mutation that must fail. Both are
+  required; `scripts/check-specs.sh` fails a directory without them.
+- A `README.md` that says what the model covers and which code it stands for, lists its promises
+  (the invariants and properties checked) and its configurations, maps each TLA+ action to a Go
+  function or a SQL statement (the table "What each action stands for", or a table of the same
+  kind), and says what the model leaves out. Headings differ a little between models.
 
-Findings in the code, each with a `Finding` configuration that fails today, except the ones marked fixed:
+To find the code behind a model, open its README and read the table that maps actions to code.
+To find the model behind code, search `specs/*/README.md` for the function name; the `docscheck`
+test above keeps those names real. The two Go tests above run in `go test ./...`. The model checker
+runs only through `make specs`, which no CI job calls, so run it yourself after touching modelled
+code.
 
-1. Fixed in round 2. A run held on dependencies could wait for ever: the release was one
-   post-commit call (`tryReleaseDependencyRuns`, `internal/workflow/callback.go`) with a list of
-   1000, and no loop repaired it. `DependencyRelease` (`internal/scheduler/dependency_release.go`)
-   now pages every held run under one leader lock. `DepWait.cfg` and the three single-cause
-   configurations pass; the `DepWaitBrokenNoSweep*.cfg` mutations fail. The callback is untouched.
-2. `ChildResumeFindingNoTell.cfg`: a child that ended through the executor, the worker plane or the
-   reaper did not resume a parent that awaited it; only the SDK handlers called `tellParent`.
-   Fixed: the statement that moves a child into a final state resumes its parent
-   (`end_awaited_child`), so `ChildResume.cfg` has no step that loses the tell and
-   `ChildResumeBrokenNoTell.cfg` keeps the old behaviour as a mutation.
-3. Not modelled, from reading the code: job chaining (`OnCompleteTrigger`, `internal/worker`) starts
-   the next job from the process that ended the run, after the commit, with no outbox row and no
-   repair loop, so a crash there loses the chained run. The pipeline work replaces chaining.
-4. `WorkflowRunFindingWaitTimeout.cfg`: an approval or event wait that times out, or an event
-   trigger that is canceled, fails a `waiting` step run, which the step run table does not allow;
-   the store does not check the table. See [workflowrun](workflowrun/README.md).
-5. `WorkflowRunFindingRetryRefused.cfg`: the retry-step and replay-subtree routes reset an ended
-   step to pending and reopen a failed run, and the store and `ValidateWorkflowTransition` refuse
-   both, so every call answers 409. The API tests mock the store and miss it.
-6. `WorkflowRunFindingFailWhilePaused.cfg`: a step that fails while its run is paused cancels the
-   open steps and leaves the run paused with nothing to resume, until a resume and the stalled-run
-   pass close it. A delay of `WF_STALL_THRESHOLD`, not a lost run.
+## Open findings
 
-Findings 4 to 6 are in the workflow engine and are reported, not fixed here.
-7. `LogDrainFindingOutageGivesUpRuns.cfg`: a drain gives up on a lone run after 20 failed sends in a
-   row, so an outage that answers only 500 passes every run it was asked for. The code writes the
-   `log_drain.runs_dropped` entry first and the docs say so; the model now shows the loss and the
-   entry.
-8. `LockOrderBrokenChildEnd.cfg`: the statement that ends a child its parent awaits locked the child
-   as a row it moves, then the counter and the parent inside `end_awaited_child`, outside the id
-   order of the bulk moves. A bulk cancel of the parent and the child, with the parent first,
-   deadlocked with it (RUNS-269, `TestEndOfAwaitedChildAndBulkMoveOfBothInOppositeOrders`, which
-   failed on the code as it stood). Fixed in round 2: a statement that ends a child locks the counters of the
-   awaited parents first (`runChildEndCounters`), and a set move also the moved rows and those
-   parents together by id (`runChildEndLocks`), before the statement writes.
+A `Finding` configuration is a promise the code does not keep. Each one is explained in its
+directory's README; none is hidden by a weaker model.
 
-Read against the code and found in step: sharedconsumer, parkorder, wait-lock-order, webhookbreaker,
-connlease, job-stats, leader-failover, request-keys, the flush of usagelease and the upsert of
-debounce. The other specs were checked by name and by the commits that changed their code since
-the audit base; they were not read line by line.
+| Configuration | What the code does not keep |
+|---|---|
+| [drain](drain/README.md) `DrainFindingSendWindow` | a cancel that commits between the executor's check and the request leaving is not seen |
+| [logdrain](logdrain/README.md) `LogDrainFindingOutageGivesUpRuns` | a drain gives up on a lone run after repeated failed sends; the audit entry and the metric report it |
+| [outbox](outbox/README.md) `OutboxFindingGivenUp`, `OutboxFindingRedisBestEffort`, `OutboxFindingStaleResend`, `OutboxFindingUnserializedProducers` | the relay's given-up events, Redis as best effort, a stalled relay's late resend, and producers whose `seq` is not serialized |
+| [ratelease](ratelease/README.md) `RateLeaseFindingForgottenKey` | a node keeps a slice of a rate window until it asks again |
+| [redisadapter](redisadapter/README.md) `RedisAdapterFindingLoadAcrossInvalidation` | a load that overlaps an invalidation stores the old value until the TTL |
+
+When you fix one, follow step 3 of "When you change modelled code".
