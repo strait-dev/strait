@@ -278,8 +278,8 @@ func TestHandleLogLineOwnership(t *testing.T) {
 			})
 		}()
 		select {
-		case <-dispatched:
-			require.FailNow(t, "the result was handed off while a log line was still queued")
+		case err := <-dispatched:
+			require.FailNow(t, "the result was handed off while a log line was still queued", "dispatch error: %v", err)
 		case <-time.After(100 * time.Millisecond):
 		}
 		close(f.pub.gate)
