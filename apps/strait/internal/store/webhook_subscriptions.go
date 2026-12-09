@@ -26,6 +26,7 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 	query := `
 		INSERT INTO webhook_subscriptions (id, project_id, webhook_url, event_types, secret, active)
 		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (project_id, webhook_url) WHERE active = true DO NOTHING
 		RETURNING created_at`
 
 	err := q.db.QueryRow(
@@ -39,10 +40,16 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 		sub.Active,
 	).Scan(&sub.CreatedAt)
 	if err != nil {
-		// 23505 here can only come from the partial unique index on
-		// (project_id, webhook_url) WHERE active=TRUE (migration 000302).
-		// Surface a typed sentinel so the API handler can return 409 without
-		// replaying the one-shot signing secret in the create response.
+		// A conflict on the partial unique index over (project_id, webhook_url)
+		// WHERE active=TRUE returns no row. It is skipped rather than raised
+		// because a raised unique violation aborts the request transaction,
+		// which the API commits after a client error, turning the 409 into a
+		// 500. The typed sentinel lets the handler answer 409 without replaying
+		// the one-shot signing secret in the create response.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrWebhookSubscriptionDuplicate
+		}
+		// Any other unique violation (a reused id) still maps to the sentinel.
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return ErrWebhookSubscriptionDuplicate

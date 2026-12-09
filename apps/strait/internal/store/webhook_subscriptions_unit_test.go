@@ -172,6 +172,12 @@ func TestWebhookSubscriptionDuplicateAndLockErrorsUnit(t *testing.T) {
 	err := New(db).CreateWebhookSubscription(context.Background(), &domain.WebhookSubscription{})
 	require.ErrorIs(t, err, ErrWebhookSubscriptionDuplicate)
 
+	skipped := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+	}}
+	err = New(skipped).CreateWebhookSubscription(context.Background(), &domain.WebhookSubscription{})
+	require.ErrorIs(t, err, ErrWebhookSubscriptionDuplicate, "a skipped conflicting insert is a duplicate")
+
 	lockErr := errors.New("lock failed")
 	lockDB := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 		return &mockRow{scanFn: func(...any) error { return lockErr }}
