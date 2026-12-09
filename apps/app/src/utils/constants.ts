@@ -9,16 +9,6 @@ export const ORGANIZATION_SLUG_LENGTH = 8;
 export const MAX_PINCODE_LENGTH = 30;
 
 /**
- * Milliseconds in a second (for time conversions)
- */
-export const MILLISECONDS_PER_SECOND = 1000;
-
-/**
- * Timer interval for countdown in milliseconds
- */
-export const TIMER_INTERVAL_MS = 1000;
-
-/**
  * Default pincode length
  */
 export const DEFAULT_PINCODE_LENGTH = 6;

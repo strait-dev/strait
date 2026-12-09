@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   confirmAccountEmail,
-  feedbackEmail,
   magicLinkEmail,
   organizationInviteEmail,
   organizationVerificationCodeEmail,
   resetPasswordEmail,
-  supportEmail,
 } from "@/lib/emails";
 
 describe("dashboard emails", () => {
@@ -62,36 +60,5 @@ describe("dashboard emails", () => {
 
     expect(text).toContain("123456");
     expect(text).toContain("Acme");
-  });
-
-  it("includes the sender details in help emails", () => {
-    const sender = {
-      email: "ada@example.com",
-      name: "Ada",
-      date: "January 01, 2026",
-      createdAt: "December 01, 2025",
-      lastLogin: "January 01, 2026",
-    };
-
-    const feedback = feedbackEmail({
-      ...sender,
-      subject: "feedback",
-      message: "The dashboard is great.",
-    });
-    expect(feedback.text).toContain("ada@example.com");
-    expect(feedback.text).toContain("The dashboard is great.");
-
-    const support = supportEmail({
-      ...sender,
-      subject: "technical",
-      priority: "high",
-      environment: "production",
-      message: "Something broke.",
-      steps_to_reproduce: "Open the page.",
-      expected_result: "It loads.",
-      actual_result: "It does not load.",
-    });
-    expect(support.text).toContain("Priority: high");
-    expect(support.text).toContain("Actual result: It does not load.");
   });
 });

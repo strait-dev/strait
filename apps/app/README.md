@@ -115,7 +115,7 @@ src/
     common/            Sidebar, error states, skeletons, theme toggle
     dashboard/         Dashboard charts, detail sheets, status badge
     events/            Event and log detail renderers
-    help/              Feedback and support dialogs
+    help/              Feedback and help dialogs that link to GitHub and the docs
     jobs/              Job create/edit dialog
     organization/      Org creation, switching
     project/           Project creation, settings, switcher
@@ -131,7 +131,7 @@ src/
     api-client.server  Server-only HTTP client for Go API
     effect-api.server  Effect-based API layer with Sentry reporting
     auth.server         Better Auth server instance
-    emails               Plain HTML bodies for auth, invitation, and help emails
+    emails               Plain HTML bodies for auth, invitation, and organization emails
     status               Centralized status constants for all entities
     sentry               Sentry initialization and error capture
     kv.server            Upstash Redis KV client

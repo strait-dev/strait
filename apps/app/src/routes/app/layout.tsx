@@ -150,9 +150,9 @@ function RouteComponent() {
                 <div className="flex items-center gap-1 sm:gap-2">
                   <ThemeToggle />
                   <span className="hidden sm:inline-flex">
-                    <FeedbackDialog user={session.user} />
+                    <FeedbackDialog />
                   </span>
-                  <SupportDialog user={session.user} />
+                  <SupportDialog />
                   <HeaderUserMenu user={session.user} />
                 </div>
               </div>
