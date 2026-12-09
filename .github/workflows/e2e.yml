@@ -59,6 +59,15 @@ jobs:
       STRAIT_ENV: development
       # The suite's fake customer endpoint listens on loopback.
       ALLOW_PRIVATE_ENDPOINTS: "true"
+      WEBHOOK_REQUIRE_TLS: "false"
+      # One backend serves a whole shard from one address and one project, so
+      # the default request limits answer 429 to the suite's own setup calls.
+      RATE_LIMIT_REQUESTS: "100000"
+      DEFAULT_API_KEY_RATE_LIMIT: "100000"
+      DEFAULT_API_KEY_RATE_WINDOW_SECS: "60"
+      TRIGGER_RATE_LIMIT_REQUESTS: "100000"
+      # The gRPC worker journey dials this address.
+      GRPC_PORT: 15053
       MODE: all
       PORT: 8080
       E2E_USER_EMAIL: e2e-test@strait.dev
@@ -94,6 +103,8 @@ jobs:
         working-directory: apps/strait
         run: |
           go build -o ./strait-bin ./cmd/strait
+          mkdir -p ../../.context/bin
+          go build -o ../../.context/bin/strait-dogfood-worker ./cmd/dogfood-worker
           nohup ./strait-bin --mode all > /tmp/strait-backend.log 2>&1 &
           echo "Backend PID: $!"
 

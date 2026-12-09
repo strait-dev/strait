@@ -28,7 +28,7 @@ test.describe("Operational dashboard surfaces", () => {
     const workflow = await data.workflow("workflow", [rootJob.id, childJob.id]);
     workflowName = workflow.name;
 
-    await data.webhook("ops", ["run.completed", "run.failed"]);
+    await data.webhook(data.name("ops"), ["run.completed", "run.failed"]);
   });
 
   test.afterAll(async () => {
