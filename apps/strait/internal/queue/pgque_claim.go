@@ -148,7 +148,7 @@ moved AS (
 	FROM locked l
 	WHERE r.id = l.id AND r.state = 'queued'
 	RETURNING old.state AS from_state, r.*
-)` + store.RunMoveEffects("$9::interval") + `,
+)` + store.RunClaimEffects("$9::interval") + `,
 run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id)
 SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation,
        NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)

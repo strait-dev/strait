@@ -99,9 +99,9 @@ func deadLetterEntrants(rows []runMoveRow) ([]string, DLQLimits) {
 
 // moveRunsAndTrim runs the batch statement and the trim of the runs it dead-letters as one
 // transaction. An error means neither happened.
-func (q *Queries) moveRunsAndTrim(ctx context.Context, args []any, letters []string, limits DLQLimits, out *moveOutcomes) (int, error) {
+func (q *Queries) moveRunsAndTrim(ctx context.Context, statement string, args []any, letters []string, limits DLQLimits, out *moveOutcomes) (int, error) {
 	batch := &pgx.Batch{}
-	batch.Queue(runBatchStatement, args...)
+	batch.Queue(statement, args...)
 	batch.Queue(dlqTrimLockSQL, letters)
 	batch.Queue(dlqTrimSQL, letters, limits.MaxPerJob, limits.MaxPerProject)
 

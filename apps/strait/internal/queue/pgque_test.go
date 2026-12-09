@@ -3126,7 +3126,7 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "INSERT INTO runs")
 				insertedStatus = args[5].(domain.RunStateName)
-				require.Equal(t, true, args[38], "the statement decides the state by the database clock")
+				require.Equal(t, true, args[37], "the statement decides the state by the database clock")
 				return &mockRow{scanFn: func(dest ...any) error {
 					assignInsertedState(dest, args)
 					return assignTimeDest(dest[0], time.Now())
@@ -4091,7 +4091,7 @@ func assignTimePtrDest(dest any, value *time.Time) error {
 // while its scheduled time is ahead of the clock and queued when it is not; any other run keeps
 // the state it named.
 func assignInsertedState(dest, args []any) {
-	const stateDest, statusArg, scheduledAtArg, followsScheduleArg = 7, 5, 30, 38
+	const stateDest, statusArg, scheduledAtArg, followsScheduleArg = 7, 5, 30, 37
 	if len(dest) <= stateDest || len(args) <= followsScheduleArg {
 		return
 	}

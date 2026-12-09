@@ -101,6 +101,14 @@ created by Strait v1 is refused.
   second return is a failure of the batch itself, after which some moves may have committed and a repeat is
   safe. A move into `dead_letter` trims the queue in the same transaction. `RunMove.CostOwed` writes the
   run's cost with the move when no budget applies, and a debt row otherwise.
+- **A run statement carries only the effects a row of it can have.** Each data-modifying CTE costs the
+  statement the setup of its table and fires that table's statement triggers even when it writes no row, so
+  the run insert (`runInsertStatements`, 16 shapes by key, spawn, running and link), the claim
+  (`RunClaimEffects`) and the batch of moves (`runBatchStatements`, 16 shapes by deliveries, circuits, costs and
+  a move into running) leave out the slot, attempt, child count, delivery, circuit and cost effects that
+  none of their rows can have. A parameter only some shapes use is the last one (the insert's heartbeat), so
+  the statement never leaves a gap in its numbering. A new effect on these statements joins a shape, and
+  `run_slim_statements_test.go` and `TestRunInsertSQLMemoMatchesTheBuilder` fix which shapes carry which.
 - **The database clock decides due.** Statements add a delay to `now()`; a caller that has a `time.Time` on
   its own clock hands it over and the store converts it to a delay (`db_clock.go`), so a skewed process moves
   neither the delay nor the due time.

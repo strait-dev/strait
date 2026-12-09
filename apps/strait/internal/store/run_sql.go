@@ -252,22 +252,45 @@ run_step_advance AS (
 
 // RunMoveEffects returns the CTEs that follow moved when moved holds state changes. lease is a
 // SQL interval expression for the lease of a run that moves into running, or RunNoLease.
-func RunMoveEffects(lease string) string {
-	return "," + strings.Join([]string{
+func RunMoveEffects(lease string) string { return runMoveEffects(lease, true) }
+
+// runMoveEffects is RunMoveEffects for a statement that may or may not move a run into running.
+// With intoRunning false the slot and the attempt a run takes when it starts running are not
+// written, which a statement that moves no run into running knows without asking the database.
+func runMoveEffects(lease string, intoRunning bool) string {
+	effects := []string{
 		runChildEndEffect,
 		runTimelineEffect,
 		runMovedOutboxEffect,
 		runSlotReleaseEffect,
+	}
+	if intoRunning {
+		effects = append(effects, runSlotTakeEffect)
+	}
+	effects = append(effects, runAttemptCloseEffect)
+	if intoRunning {
+		effects = append(effects, runAttemptOpenEffect(lease, "now()"))
+	}
+	effects = append(effects, runWaitCloseEffect, runChainEffect, runStepAdvanceEffect)
+	return "," + strings.Join(effects, ",")
+}
+
+// RunClaimEffects is RunMoveEffects for moved rows that a claim took from queued into running,
+// and for nothing else. A statement is a round trip, and every CTE in it costs the statement the
+// setup of its table, and the triggers of that table fire once for the statement whether or not
+// the CTE wrote a row. The effects a move into running cannot trigger are left out: it ends no
+// child, releases no slot, closes no attempt or event wait, chains and times nothing, because
+// each of those is guarded by a state the run has just left or has not reached.
+func RunClaimEffects(lease string) string {
+	return "," + strings.Join([]string{
+		"changed AS NOT MATERIALIZED (SELECT * FROM moved)",
+		runTimelineEffect,
+		runMovedOutboxEffect,
 		runSlotTakeEffect,
-		runAttemptCloseEffect,
 		runAttemptOpenEffect(lease, "now()"),
-		runWaitCloseEffect,
-		runChainEffect,
-		runStepAdvanceEffect,
 	}, ",")
 }
 
-// runInsertEffects returns the CTEs that follow moved when moved holds new runs.
 // runTimerEffect gives a run with a run timeout its deadline timer. A run that
 // ends first leaves the timer behind; firing it then changes nothing.
 func runTimerEffect() string {
@@ -275,15 +298,25 @@ func runTimerEffect() string {
 	FROM moved m WHERE m.deadline_at IS NOT NULL`) + ")"
 }
 
-func runInsertEffects() string {
-	return "," + strings.Join([]string{
-		runCreatedOutboxEffect,
-		runTimerEffect(),
-		runSlotTakeEffect,
-		runAttemptOpenEffect(RunNoLease, "COALESCE($36::timestamptz, now())"),
-		runChildStartEffect,
-	}, ",")
+// runInsertEffects returns the CTEs that follow moved when moved holds new runs. A statement
+// costs a round trip for each of them whether or not it writes: the setup of its table and the
+// triggers on it run once for the statement. So the slot and the attempt of a run created already
+// running (which no trigger path does) and the child count of a run that has no parent or
+// predecessor are in the statement only for a run that has them.
+func runInsertEffects(guards int) string {
+	effects := []string{runCreatedOutboxEffect, runTimerEffect()}
+	if guards&runInsertRunning != 0 {
+		effects = append(effects, runSlotTakeEffect, runAttemptOpenEffect(RunNoLease, "COALESCE($"+runInsertHeartbeatArg+"::timestamptz, now())"))
+	}
+	if guards&runInsertLinked != 0 {
+		effects = append(effects, runChildStartEffect)
+	}
+	return "," + strings.Join(effects, ",")
 }
+
+// runInsertHeartbeatArg is the number of the heartbeat parameter, which is the last one so that a
+// statement with no attempt to open has no parameter it leaves out.
+const runInsertHeartbeatArg = "39"
 
 // RunHeartbeatColumn is the last heartbeat of the current attempt of runs alias r.
 func RunHeartbeatColumn(r string) string {
@@ -410,11 +443,11 @@ const runInsertColumns = `id, project_id, environment_id, definition_id, version
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
 
-// runInsertState is the state a run is created in. A run made to follow its schedule ($39) is
+// runInsertState is the state a run is created in. A run made to follow its schedule ($38) is
 // scheduled while its scheduled time is ahead of the database clock and queued when it is not;
 // any other run keeps the state it names ($6). The process that makes the run does not decide:
 // its clock may be off, and the sweep that promotes a scheduled run reads the database's.
-const runInsertState = `(CASE WHEN NOT $39::boolean THEN $6::text
+const runInsertState = `(CASE WHEN NOT $38::boolean THEN $6::text
 		WHEN $31::timestamptz > now() THEN 'scheduled' ELSE 'queued' END)`
 
 // A run is pinned to one version of its job: the one it names, or the one the job's canary picks
@@ -426,9 +459,9 @@ const runInsertState = `(CASE WHEN NOT $39::boolean THEN $6::text
 const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESCE(v.version_id, $4::uuid), v.version,
 	` + runInsertState + `, $7::text, $8::int,
 	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1),
-	CASE WHEN v.version = j.version OR $38::int IS NULL THEN COALESCE($10::text, j.queue_name) ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text, j.queue_name) END,
+	CASE WHEN v.version = j.version OR $37::int IS NULL THEN COALESCE($10::text, j.queue_name) ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text, j.queue_name) END,
 	$11::int, $12::text,
-	CASE WHEN v.version = j.version OR $38::int IS NULL THEN COALESCE($13::text, j.execution_mode) ELSE COALESCE(NULLIF(v.execution_mode, ''), $13::text, j.execution_mode) END,
+	CASE WHEN v.version = j.version OR $37::int IS NULL THEN COALESCE($13::text, j.execution_mode) ELSE COALESCE(NULLIF(v.execution_mode, ''), $13::text, j.execution_mode) END,
 	$14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
 	$19::boolean, $20::jsonb, $21::uuid,
 	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid,
@@ -437,22 +470,22 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 	$30::text, $31::timestamptz,
 	CASE WHEN ` + runInsertState + ` = 'queued' THEN now() END,
 	$32::timestamptz, $33::timestamptz, GREATEST($31::timestamptz, now()) + $34::interval, now() + $35::interval,
-	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($37::int, 0),
+	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($36::int, 0),
 		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0))`
 
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
 
 // runInsertCanaryVersion is the version the newest canary of job j sends a run to, or null when
-// it has nothing to say. $38 is the run's canary bucket, null for a run that named its version.
+// it has nothing to say. $37 is the run's canary bucket, null for a run that named its version.
 // A rolled back canary keeps runs on its source version until the job is edited.
 const runInsertCanaryVersion = `(SELECT CASE
-			WHEN c.status = 'active' AND $38::int < c.traffic_pct THEN c.target_version
+			WHEN c.status = 'active' AND $37::int < c.traffic_pct THEN c.target_version
 			WHEN c.status = 'active' THEN c.source_version
 			WHEN c.status = 'rolled_back' AND c.target_version = j.version THEN c.source_version
 		END
 		FROM canary_deployments c
-		WHERE c.job_id = j.id AND $38::int IS NOT NULL AND COALESCE($5::int, 0) IN (0, j.version)
+		WHERE c.job_id = j.id AND $37::int IS NOT NULL AND COALESCE($5::int, 0) IN (0, j.version)
 		ORDER BY c.created_at DESC, c.id DESC LIMIT 1)`
 
 const runInsertSource = `jobs j
@@ -558,9 +591,14 @@ type runInsertStatement struct{ body, sql string }
 const (
 	runInsertKeyed = 1 << iota
 	runInsertSpawned
+	// runInsertRunning is a run created in the running state, which takes a slot and opens its
+	// attempt as it is created.
+	runInsertRunning
+	// runInsertLinked is a run with a parent or a predecessor, which counts toward theirs.
+	runInsertLinked
 )
 
-var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned) + 1]runInsertStatement) {
+var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned | runInsertRunning | runInsertLinked) + 1]runInsertStatement) {
 	for guards := range statements {
 		where := "WHERE j.id = $3::uuid AND j.project_id = $2::uuid AND " + runProjectLive
 		if guards&runInsertKeyed != 0 {
@@ -571,7 +609,7 @@ var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned
 		}
 		body := "WITH " + runProjectLock("$2::uuid") + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " +
 			runInsertValues + "\n\tFROM " + runInsertSource + "\n\t" + where + "\n\tRETURNING NULL::text AS from_state, runs.*\n)" +
-			runInsertEffects()
+			runInsertEffects(guards)
 		statements[guards] = runInsertStatement{body: body, sql: body + "\nSELECT " + runInsertResult + " FROM moved m"}
 	}
 	return statements
@@ -630,9 +668,16 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if isSpawnedChild(run) {
 		guards |= runInsertSpawned
 	}
+	running := !followsSchedule && run.Status == domain.RunStateRunning
+	if running {
+		guards |= runInsertRunning
+	}
+	if run.ParentRunID != "" || run.ContinuationOf != "" {
+		guards |= runInsertLinked
+	}
 	statement := runInsertStatements[guards]
 
-	return RunInsert{
+	insert := RunInsert{
 		SQL:  statement.sql,
 		body: statement.body,
 		Args: []any{
@@ -671,12 +716,15 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			run.FinishedAt,
 			expiryDelay(run.ExpiresAt, run.ScheduledAt),
 			retryDelay(run.NextRetryAt),
-			run.HeartbeatAt,
 			run.RunTimeoutSecsOverride,
 			canaryBucket,
 			followsSchedule,
 		},
-	}, nil
+	}
+	if running {
+		insert.Args = append(insert.Args, run.HeartbeatAt)
+	}
+	return insert, nil
 }
 
 // ScanInsertedRun reads the row of a RunInsert statement into run: the creation time, the state
