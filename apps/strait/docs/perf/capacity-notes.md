@@ -113,19 +113,62 @@ pass of the harness with `LOADDIAG_DIR` set, one round per area on D (HTTP runs 
 also on master, API reads also on C), sampling the busiest step that held. The raw files stay on
 the box; the figures that matter are quoted here.
 
-1. The fixed cost under light load. At 50 runs a second D takes 31 statements and 34 commits per
-   HTTP run, where master takes 31 and 12. As the load rises the cost per run falls, because the
-   batches fill: 22 statements and 23 commits at 100, 10 statements and 7 commits at 500, where
-   master takes 26 and 7. In absolute terms D commits about 1,700 times a second at 50 runs a
-   second and about 3,450 at 500, against 590 and 3,250 for master: about 1,100 more commits a
-   second at the light end, falling to 200 more at 500. Postgres CPU shows it: D uses 94% of a
-   core at 100 runs a second where master uses 44%, and they meet at 500 (130% against 147%).
-   The same shape shows in every rate area (the diamond is 41 commits per run at 5 a second and
-   6 at 100). The likely source is the background loops, not one statement (the force tick, the
-   lag read, the relay, the counter shard flush and the claim loop each commit on their own
-   clock), but this run did not attribute it: its diagnostics sampled the busiest held step. A
-   diagnostic pass at the 50 a second step would name the loops. A fix that lowers this floor
-   moves every light-load figure, and the CPU it frees is what the four cores need at the top.
+1. The fixed cost under light load: attributed and mostly removed; the long tail is open. At 50
+   runs a second v2 took 31 statements and 34 commits per HTTP run where master took 31 and 12.
+   The attribution pass (`z-idle` at no load and `a-http-fast-50`, with `SYSBENCH_PG_LOG_DIR` and
+   `ledger/txsources.py`, which groups the Postgres log into transactions by source) found:
+
+   | Source | Idle commits/s | At 50 runs/s | What it was |
+   |---|---|---|---|
+   | `NOTIFY` fan-out | 0 | about 1,000 of 1,669 | Not a statement in the log. A notification wakes every listening backend of the database on PostgreSQL 18, whatever its channel, and each woken backend commits a transaction. About 6 sessions listen, so each `NOTIFY` cost 1 + 5 commits. Two senders: the Waker (136 notifications a second at 50 runs a second, one per commit burst) and the PgQue ticker (one per forced tick, on a channel nobody listens to) |
+   | `pgque.ticker()` in `RunTicker` | 10.0 | 4.5 | The ticker ran every 50 ms whether or not it could tick |
+   | Claim path | 0.5 | about 60 (force tick, receive, lag read and ack each their own transaction) | A claim that finds nothing paid a transaction for the receive and one for the lag read |
+   | Outbox relay | 2.0 to 3.9 | 9 | A pass every 250 ms when idle (one transaction of five statements), and a ping after every quiet wait |
+   | Leader lock lock/unlock pairs | 2.6 | n/a | One pair per `RunWithAdvisoryLock` loop iteration, about 1 a second for each leader loop |
+   | About 20 pollers at 0.5 to 3 a second | about 17 | n/a | Schedule poller (1.5, 3 statements), timers, webhook claim (1.0), log drain (0.5), debounce and batch (0.5 each), outbox claim (0.5), retry (0.5), audit dead letters |
+
+   What changed, each with its test: migration `000062` takes the notification out of the PgQue
+   ticker (a forced tick makes a tick and wakes nobody); the Waker pause doubles from 5 ms to 40 ms
+   while commits keep arriving and resets after a quiet spell; `RunTicker` backs off from 50 ms to
+   `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) while its runs make no tick; a claim that finds nothing
+   sends its receive and its lag read as one batch; the relay pings after `PingInterval` of quiet
+   and not after every wait. Three rounds on the same 4 vCPU box, median of three:
+
+   | Rate | Binary | Commits/run | Statements/run | Commits/s | Postgres CPU (% of a core) | Start p99 (ms) |
+   |---|---|---|---|---|---|---|
+   | 0 | before | n/a | n/a | 62 | n/a | n/a |
+   | 0 | after | n/a | n/a | 32 | n/a | n/a |
+   | 0 | master | n/a | n/a | 50 | n/a | n/a |
+   | 50 | before | 33.4 | 31.0 | 1,666 | 60 | 44.5 |
+   | 50 | after | 12.2 | 28.1 | 604 | 57 | 42.8 |
+   | 50 | master | 11.8 | 30.8 | 590 | 30 | 64.2 |
+   | 100 | before | 22.9 | 22.1 | 2,275 | 110 | 21.7 |
+   | 100 | after | 9.0 | 20.7 | 892 | 96 | 25.1 |
+   | 100 | master | 9.6 | 28.5 | 953 | 47 | 62.4 |
+   | 500 | before | 4.8 | 8.5 | 2,215 | 270 | overloaded |
+   | 500 | after | 3.1 | 8.2 | 1,395 | 265 | overloaded |
+   | 500 | master | 6.5 | 23.3 | 3,168 | 166 | 291 |
+
+   Commits per run at 50 fell from 33 to 12.2, level with master's 11.8, and the commits per
+   second from 1,666 to 604. Idle fell from 62 to 32 a second, which is not near zero: what is left
+   is the table above, a long tail of loops that each commit about once a second for a latency
+   reason of their own, and each needs its own wake signal or backoff. Postgres CPU did not follow
+   the commits (57% of a core against 60% at 50 runs a second): the commits that went were
+   cheap ones, and the CPU is in the statements, 28 a run against master's 31 but heavier ones
+   (`INSERT INTO runs`, `run_timeline_counts`, see item 2). At 500 runs a second the box is past
+   its maximum for both v2 builds (the start p99 is the backlog, 0.2 to 16 s); completed runs a
+   second did not fall (470 against 454). The chain's handoff p99 is unchanged (990 against 995
+   ms), and the start p99 at 100 runs a second is within noise (25.1 against 21.7).
+
+   Not done, and why. The drain poll: with no worker queues connected, `dequeueRuns` asks for as
+   many runs as the HTTP pass returned, so a poll that claims anything leaves a backlog hint and
+   every completion polls again past the wake gap, about 60 polls a second at 50 runs a second
+   against the 25 the gap allows. Asking for the full capacity instead removes them and cut the
+   commits at 100 runs a second from 9.0 to 6.0 a run, but it doubled the start p99 there (25 to
+   50 ms), so it was not taken. The relay's idle poll could move from 250 ms to 500 ms for 2
+   commits a second less and still hold the one second bar when a wake is lost. Listener
+   multiplexing (one session for the five `LISTEN` sessions) is the large change that would cut
+   the `NOTIFY` fan-out itself.
 2. The two largest statements of every area are the same two. `INSERT INTO runs` costs 0.4 to 2.1
    ms of Postgres time per run and `INSERT INTO run_timeline_counts` 0.7 to 2.4 ms per run, with
    0.26 to 0.65 calls per run. In HTTP runs they are 3.4 ms of the 4.6 ms a run costs in the
