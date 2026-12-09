@@ -43,7 +43,7 @@ STRAIT_PULL_POLICY=missing
 The dashboard is served at `http://localhost:3000` and the API at `http://localhost:8080`. The stack
 sets the API's `CORS_ALLOWED_ORIGINS` to the dashboard origin, so only the dashboard may call the API
 from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set
-`DASHBOARD_ORIGIN=https://strait.example.com` in `.env.selfhost`. It sets the dashboard's
+`DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's
 `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together.
 
 Sign-up and password mail go through Resend. Set `RESEND_API_KEY` in `.env.selfhost`; without a real

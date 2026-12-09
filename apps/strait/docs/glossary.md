@@ -392,8 +392,8 @@ _In code today_: `checkBar`, `failoverBound`, and `recoveryBound` in `internal/c
 **Usage meter**:
 A counter Strait records for a project per UTC day: runs, turns, actions, compute cost, token
 cost, or reported cost (what runs said they spent themselves, which is never priced). Cost
-meters hold integer microusd. Pricing happens outside Strait, which exposes the meters through
-the API.
+meters hold integer microusd. Strait does not price them; it exposes the meters through the
+API for your own reporting.
 _Avoid_: Billing, quota (limits are per-project config)
 _In code today_: `usage.Meter` and the `usage_daily` table.
 

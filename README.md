@@ -2,7 +2,7 @@
 
 <h1 align="center">Strait</h1>
 
-<p align="center"><strong>Job orchestration you can run on Strait Cloud or on your own infrastructure.</strong></p>
+<p align="center"><strong>Self-hosted job orchestration for background jobs and workflows.</strong></p>
 
 <p align="center">
   <a href="https://scorecard.dev/viewer/?uri=github.com/strait-dev/strait"><img src="https://api.scorecard.dev/projects/github.com/strait-dev/strait/badge" alt="OpenSSF Scorecard" /></a>
@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
 </p>
 
-Strait runs background jobs and multi-step workflows. Strait Cloud hosts the control plane at `https://api.strait.dev`; your job code stays in your infrastructure. The same orchestration engine ships as a single Go binary backed by PostgreSQL and Redis, so you can also run it yourself.
+Strait runs background jobs and multi-step workflows. Strait ships as a single Go binary backed by PostgreSQL and Redis, and you run it yourself. Your job code stays in your own infrastructure.
 
 - **Jobs and runs.** Trigger work over HTTP or a connected worker, then watch each run move from `queued` to `completed`, or to `dead_letter` when its retries run out, in a live dashboard.
 - **Your code, your infrastructure.** Strait never runs your code itself. It reaches the endpoint you expose over HTTP, or a long-lived worker you connect over gRPC, and streams the results back.
@@ -21,30 +21,13 @@ Strait runs background jobs and multi-step workflows. Strait Cloud hosts the con
 - **Failure recovery.** Inspect a failed run, fix the cause, and replay it. Dead-letter runs are kept for review instead of silently dropped.
 - **Observability built in.** OpenTelemetry traces, Prometheus metrics, structured logs, and real-time SSE streaming, with optional ClickHouse analytics, audit logs, and log drains.
 - **SDKs and tooling.** Official SDKs for [TypeScript](https://github.com/strait-dev/strait-ts), [Python](https://github.com/strait-dev/strait-python), [Go](https://github.com/strait-dev/strait-go), [Ruby](https://github.com/strait-dev/strait-ruby), and [Rust](https://github.com/strait-dev/strait-rust) with the same feature set on each, plus a [CLI](https://github.com/strait-dev/cli) and an [MCP server](https://github.com/strait-dev/mcp).
-- **Cloud or self-hosting.** Start on Strait Cloud for the shortest production path, or run the stack yourself when you need local evaluation, residency control, or air-gapped operation.
+- **Self-hosted.** One Docker Compose file starts the API, dashboard, PostgreSQL, and Redis. Your data and users stay on your own infrastructure, including in air-gapped networks.
 
 ---
 
 ## Get Started
 
-### Strait Cloud
-
-Use Strait Cloud when you want the fastest path to a production job. Strait operates the API, scheduler, worker plane, storage, and upgrades.
-
-1. Sign in at [app.strait.dev](https://app.strait.dev).
-2. Create an organization and project.
-3. Create a project API key.
-4. Follow the [Cloud quickstart](apps/docs/quickstart.mdx) to create a job and trigger a run.
-
-```bash
-export STRAIT_BASE_URL=https://api.strait.dev
-export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
-```
-
 ### Self-Host
-
-Self-host when you need local evaluation, compliance controls, residency control, or full ownership of the runtime.
 
 Prerequisites: Docker with Compose v2, Git, and a POSIX shell.
 
@@ -54,38 +37,13 @@ cd strait
 make selfhost
 ```
 
-That starts the Strait API, dashboard, PostgreSQL, and Redis on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs locally, with no hosted Strait account required.
+That starts the Strait API, dashboard, PostgreSQL, and Redis on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs on your machine, and you need no account with anyone.
 
 Full walkthrough and hardening guide: [`SELFHOST.md`](SELFHOST.md).
 
-### Deploy The Dashboard Separately
+### Run The Dashboard Separately
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fstrait-dev%2Fstrait&project-name=strait-app&repository-name=strait-app&root-directory=apps%2Fapp&install-command=cd+..%2F..+%26%26+bun+install+--frozen-lockfile&build-command=cd+..%2F..+%26%26+cd+apps%2Fapp+%26%26+bun+run+build%3Avercel&env=AUTH_DATABASE_URL%2CBETTER_AUTH_URL%2CBETTER_AUTH_SECRET%2CSTRAIT_API_URL%2COIDC_ISSUER%2COIDC_AUDIENCE%2COIDC_PRIVATE_KEY_PEM)
-
-The dashboard supports a portable Node/Docker target and a managed Vercel target. Full walkthrough: [`apps/app/README.md`](apps/app/README.md#deploy-to-vercel).
-
-### Cloud Runtime Environment
-
-Hosted Strait uses Infisical as the source of truth for runtime environment
-variables. Keep the `dev`, `staging`, and `prod` Infisical environments in
-sync with the variables documented in [Environment Variables](apps/docs/configuration/environment-variables.mdx).
-
-## What you get
-
-| | Self-host | Cloud ([strait.dev](https://strait.dev)) |
-|---|---|---|
-| Job orchestration with retries, workflows, and `dead_letter` recovery | ✓ | ✓ |
-| Workflow engine with branching, rollback, and approval gates | ✓ | ✓ |
-| Real-time streaming and live updates | ✓ | ✓ |
-| All SDKs (TS, Python, Go, Ruby, Rust) | ✓ | ✓ |
-| Dashboard UI | ✓ | ✓ |
-| Tracing, metrics, logs, and live updates | ✓ | ✓ |
-| Interactive API reference at `/reference` | ✓ | ✓ |
-| Multi-region hosted orchestration | | ✓ |
-| Hosted ClickHouse reporting | | ✓ |
-| SLA + 24/7 support | | ✓ |
-
-Cloud is the default hosted product. Self-hosting runs the same open-source build, and your data and users stay on your infrastructure.
+The dashboard is a Node server that ships as a Docker image (`apps/app/Dockerfile`). To run it on its own host, see [`apps/app/README.md`](apps/app/README.md#deploy).
 
 ---
 
@@ -94,7 +52,7 @@ Cloud is the default hosted product. Self-hosting runs the same open-source buil
 | Topic | Link |
 |---|---|
 | Choose the right path | [`apps/docs/choose-your-path.mdx`](apps/docs/choose-your-path.mdx) |
-| Cloud quickstart | [`apps/docs/quickstart.mdx`](apps/docs/quickstart.mdx) |
+| Quickstart | [`apps/docs/quickstart.mdx`](apps/docs/quickstart.mdx) |
 | Product overview | [`apps/docs/introduction.mdx`](apps/docs/introduction.mdx) |
 | Self-host walkthrough | [`SELFHOST.md`](SELFHOST.md) |
 | Use cases | [`apps/docs/use-cases/background-jobs.mdx`](apps/docs/use-cases/background-jobs.mdx) |
@@ -178,8 +136,6 @@ See [`AGENTS.md`](AGENTS.md) for the full contributor guide: tech stack, module 
 Use [GitHub Discussions](https://github.com/strait-dev/strait/discussions) for questions, setup help, and design discussion. Use [GitHub Issues](https://github.com/strait-dev/strait/issues) for reproducible bugs and public feature requests.
 
 Do not open public issues for vulnerabilities, exposed credentials, or reports that include private data. Email security reports to [security@strait.dev](mailto:security@strait.dev). See [`SECURITY.md`](SECURITY.md) for the disclosure process and response targets.
-
-Cloud customers should use their contracted support channel for production incidents and account-specific help.
 
 ---
 

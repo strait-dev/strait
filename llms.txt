@@ -7,7 +7,7 @@ Strait coordinates work that runs on your infrastructure. It handles triggers, r
 ## Documentation
 
 - [Introduction](https://docs.strait.dev/introduction): What Strait does and when to use it
-- [Choose Your Path](https://docs.strait.dev/choose-your-path): Cloud or self-host setup
+- [Choose Your Path](https://docs.strait.dev/choose-your-path): Local and production self-host setup
 - [Quickstart](https://docs.strait.dev/quickstart): Run Strait locally and trigger a job
 - [Create a Production Job](https://docs.strait.dev/guides/production-job): Add retries, limits, idempotency, and failure handling
 
