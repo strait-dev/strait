@@ -628,7 +628,9 @@ func (s *Server) emitAuditEventRawAsync(
 }
 
 // emitAuditEventAsync builds an audit event from the request context and
-// hands it off to the background drainer. Safe to call on hot paths: the
+// hands it off to the background drainer. The write never joins the request
+// transaction, so it is the call for an entry about a refused request, which
+// rolls that transaction back. Safe to call on hot paths: the
 // caller never blocks on the DB. If the buffer is full the event is dropped
 // and a metric is incremented. Actor and project are snapshotted from ctx
 // synchronously before returning so the detached worker does not observe a
@@ -644,9 +646,22 @@ func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, 
 		return
 	}
 	if !s.auditAsyncStarted() {
-		// Async drain not started (e.g. in tests that bypass NewServer).
-		// Fall back to the synchronous path so the event is not lost.
-		s.emitAuditEvent(ctx, action, resourceType, resourceID, details)
+		// Async drain not started (e.g. in tests that bypass NewServer). The
+		// event is written on the caller's goroutine, but on a context of its
+		// own: an entry for a refused request must outlive the request
+		// transaction that the refusal rolls back.
+		ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
+		if err != nil {
+			if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
+				s.metrics.AuditEventsDropped.Add(ctx, 1,
+					metric.WithAttributes(attribute.String("reason", "details_marshal_failed")))
+			}
+			return
+		}
+		if ev == nil {
+			return
+		}
+		s.appendAuditSync(ctx, ev, "drain_not_started")
 		return
 	}
 	actorID, actorType, ok := s.validateActorForEmit(ctx, action)

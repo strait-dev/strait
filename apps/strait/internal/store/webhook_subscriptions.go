@@ -43,9 +43,9 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 		// A conflict on the partial unique index over (project_id, webhook_url)
 		// WHERE active=TRUE returns no row. It is skipped rather than raised
 		// because a raised unique violation aborts the request transaction,
-		// which the API commits after a client error, turning the 409 into a
-		// 500. The typed sentinel lets the handler answer 409 without replaying
-		// the one-shot signing secret in the create response.
+		// which then cannot serve the rest of the request, such as the audit
+		// lookups of the 409. The typed sentinel lets the handler answer 409
+		// without replaying the one-shot signing secret in the create response.
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrWebhookSubscriptionDuplicate
 		}

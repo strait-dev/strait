@@ -25,7 +25,7 @@ import (
 // project-scoped caller: inside the request transaction that rlsTxMiddleware
 // opens, with the caller's project and actor on the context. It returns the
 // handler error and the status the middleware sent, which for a refusal is the
-// error's own: the middleware commits on a client error.
+// error's own: the middleware rolls back on a client error.
 func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, items []BulkTriggerItem) (*BulkTriggerJobOutput, int, error) {
 	t.Helper()
 	var out *BulkTriggerJobOutput
@@ -36,7 +36,7 @@ func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, it
 			Body:  BulkTriggerRequest{Items: items},
 		})
 		if handlerErr != nil {
-			// A 4xx commits the request transaction, so the status must be the real one.
+			// The request transaction rolls back on a 4xx, so the status must be the real one.
 			status := http.StatusInternalServerError
 			var statusErr huma.StatusError
 			if errors.As(handlerErr, &statusErr) {

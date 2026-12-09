@@ -82,10 +82,10 @@ func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Q
 // isolated runs fn so that a statement of it that fails leaves the transaction
 // of the caller usable. In an open transaction fn runs in a savepoint, which an
 // error from fn rolls back: a unique, foreign key or check violation aborts a
-// whole transaction, and the API commits its request transaction after a
-// client error, so an aborted one turns the 4xx a handler maps the violation to
-// into a 500. Outside a transaction a failed statement aborts nothing, and fn
-// runs as it is.
+// whole transaction, and a handler that maps the violation to a 4xx may still
+// run statements on the request transaction before it answers, which an
+// aborted one refuses. Outside a transaction a failed statement aborts nothing,
+// and fn runs as it is.
 //
 // Prefer ON CONFLICT DO NOTHING where the meaning allows it: it costs no round
 // trip, and the savepoint costs two.

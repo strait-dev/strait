@@ -71,10 +71,10 @@ func jsonField(t *testing.T, body, field string) string {
 }
 
 // TestUniqueViolationKeepsRequestTransactionUsable pins that a request refused
-// for a duplicate answers its own 4xx. The API commits the request transaction
-// after a client error, and a statement that raised a unique, foreign key or
-// check violation aborts it, so a handler that mapped the violation to a 4xx
-// without isolating the statement answered "security context commit failed".
+// for a duplicate answers its own 4xx. The API rolls the request transaction
+// back after a client error, and a statement that raised a unique, foreign key
+// or check violation aborts it, so a handler that mapped the violation to a 4xx
+// without isolating the statement left the request transaction unusable.
 func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 	ctx := context.Background()
 	api := newConflictAPI(t)

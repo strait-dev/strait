@@ -76,9 +76,12 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.
-6. **Commit and reply**: the middleware commits; a failure to commit is a 500, never a 2xx. The
-   response buffered under the transaction is released only after the commit. The idempotency key's
-   result is stored in the same transaction.
+6. **Commit and reply**: the middleware commits a response below 400; a failure to commit is a 500,
+   never a 2xx. A response of 400 or more rolls the transaction back, so a refused request keeps none
+   of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
+   exception). An audit entry about a refused request is written outside that transaction by
+   `emitAuditEventAsync`. The response buffered under the transaction is released only after the
+   commit or rollback. The idempotency key's result is stored in the same transaction.
 7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
    buffered transaction and use the project context only, so the handler must filter by project.
 8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,

@@ -78,10 +78,11 @@ func (s *Server) checkTriggerDeadLetterLimit(ctx context.Context, projectID, job
 	return huma.Error500InternalServerError("failed to check the dead letter limit")
 }
 
-// withTriggerTx runs fn so that what it wrote is undone when it fails. A 4xx
-// response commits the request transaction, so work that must not survive a
-// refused trigger goes on a savepoint under it, or on a transaction of its own
-// when the request has none. A caller that already holds one passes it as tx.
+// withTriggerTx runs fn so that what it wrote is undone when it fails. The
+// request transaction also rolls back on a 4xx, but a trigger that fails midway
+// keeps working on that transaction, so work that must not survive the failure
+// goes on a savepoint under it, or on a transaction of its own when the request
+// has none. A caller that already holds one passes it as tx.
 func (s *Server) withTriggerTx(ctx context.Context, tx store.DBTX, fn func(context.Context, store.DBTX) error) error {
 	if tx != nil {
 		return fn(ctx, tx)

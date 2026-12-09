@@ -1108,6 +1108,13 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 // in a 500 response. A panic in the handler rolls the tx back and
 // re-panics so the server's outer recovery middleware still handles it.
 //
+// A refused request changes nothing: the tx rolls back on every response with
+// a status of 400 or more, so a handler that wrote before it refused leaves no
+// row behind. The one exception is a 5xx from a handler that called
+// commitRequestTxOnServerError. An audit entry for a refused request does not
+// ride on this tx; it goes through emitAuditEventAsync, which writes on a
+// context of its own.
+//
 // Apply this middleware only to short-lived request handlers. Long-lived
 // SSE or streaming routes continue to use projectContextMiddleware and
 // rely on application-level filtering in the handler.
@@ -1206,8 +1213,8 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
-		if bw.status >= http.StatusInternalServerError && !hooks.commitsOnServerError() {
-			rollbackDetached(ctx, tx, "after server error response")
+		if rollsBackRequestTx(bw.status, hooks) {
+			rollbackDetached(ctx, tx, "after error response")
 			hooks.runRollback(context.Background())
 			bw.FlushTo(w)
 			return
@@ -1318,6 +1325,20 @@ type txCompletionHooks struct {
 	afterCommit   []func(context.Context)
 	afterRollback []func(context.Context)
 	commitOnError bool
+}
+
+// rollsBackRequestTx reports whether the request transaction is rolled back
+// for a response with this status. Every status of 400 or more rolls it back,
+// so a refused request keeps none of its writes; a 5xx from a handler that
+// called commitRequestTxOnServerError is the one answer that commits.
+func rollsBackRequestTx(status int, hooks *txCompletionHooks) bool {
+	if status < http.StatusBadRequest {
+		return false
+	}
+	if status >= http.StatusInternalServerError {
+		return !hooks.commitsOnServerError()
+	}
+	return true
 }
 
 // commitRequestTxOnServerError makes the request transaction commit although the
