@@ -68,18 +68,26 @@ go build -o .strait/bench/sysbench ./test/loadtest/sysbench
 `DB_MAX_CONNS=100`). The report flags each figure where a binary is more than 10 percent worse than
 the baseline. A full scenario set takes about 40 minutes a round on 4 vCPU.
 
-**Run the capacity matrix.** `capacity.sh` builds three refs (`master`, `v2-before`, `v2-head`), runs
-every area as a step load on each, and writes `docs/perf/capacity.md` and `capacity.json`:
+**Run the capacity matrix.** `capacity.sh` builds four refs (`master`, `v2-before`, `v2-evening`,
+`v2-final`), runs every area as a step load on each, and writes `docs/perf/capacity.md` and
+`capacity.json`:
 
 ```bash
-test/loadtest/sysbench/capacity.sh                          # all areas, default and pool200
-test/loadtest/sysbench/capacity.sh -a 01-http-runs -c default master=ac094a3c8 v2-before=950e5aa80 v2-head=HEAD
+test/loadtest/sysbench/capacity.sh                          # all areas, default and pool200, one round
+test/loadtest/sysbench/capacity.sh -r 3 -1 05-dag-5level,11-sse-1000   # three rounds, two areas in one
+test/loadtest/sysbench/capacity.sh -a 01-http-runs -c default master=ac094a3c8 v2-before=950e5aa80 v2-evening=f35d1942b v2-final=HEAD
+test/loadtest/sysbench/capacity.sh -b -R -r 3               # use the binaries in the out directory and resume
 test/loadtest/sysbench/capacity.sh -s                       # render again from the recorded cells
 ```
 
-A full run takes about three hours on 4 vCPU and 8 GB, so nothing else should run on the box. A
-partial run (`-a`, `-c`) replaces only the cells it measures. `LOADDIAG_DIR=<dir>` makes a cell record
-Postgres statistics, profiles and the outbox state.
+`-r` repeats every cell, each round on a fresh database and server; round one measures every area
+before round two starts, so a run that stops early still holds a complete round, and the order of the
+binaries rotates from round to round. The report gives the median of the rounds with the lowest to
+the highest, and marks a column noisy when its rounds disagree by more than 2x. Postgres counts with
+`pg_stat_statements.track=top` (`SYSBENCH_STATEMENT_TRACK`), so a statement is a client round trip.
+One round of every area takes about an hour on 4 vCPU and 8 GB, so nothing else should run on the box.
+A partial run (`-a`, `-c`) replaces only the cells it measures. `LOADDIAG_DIR=<dir>` makes a cell
+record Postgres statistics, profiles and the outbox state.
 
 ## Read a capacity cell
 
@@ -102,7 +110,14 @@ where the area has a tuned row). The offered load rises one step at a time, each
 - **Invalid cell:** an endpoint circuit tripped, so the customer endpoint was the limit. It is not
   compared.
 - **Verdict:** better above +10 percent maximum load, worse below -10 percent, and when the maximums
-  match, by start p99 at the common load.
+  match, by start p99 at the common load. The report compares the head column D with A, B and C, on
+  the median of the rounds.
+- **Rounds and noise:** a figure is the median of the rounds with the lowest to the highest in
+  brackets. A column is noisy when its rounds' maximum load differs by more than 2x, or the p99 of
+  the latency the area is about by more than 2x and 10 ms.
+- **Stage latencies:** on v2 a start is split at the stamps the database keeps, into trigger to
+  queued, queued to claimed and claimed to endpoint; master has no such stamps, so those rows are
+  empty for it.
 
 The numbers themselves live in [docs/perf/capacity.md](../../../docs/perf/capacity.md) and
 `capacity.json`, with the notes on method and decisions in `capacity-notes.md`; copy none of them

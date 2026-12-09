@@ -56,6 +56,8 @@ func main() {
 	areasFlag := flag.String("areas", "all", "capacity areas, comma separated, or all")
 	configs := flag.String("configs", "default,pool200", "capacity configurations: default, and pool200 for the areas that have a tuned row")
 	capReport := flag.String("capacity-report", "", "render the capacity cells of -out into this directory as capacity.md and capacity.json")
+	singleRound := flag.String("single-round-areas", "", "capacity areas measured in one round whatever -rounds says, comma separated")
+	resume := flag.Bool("resume", false, "capacity run: skip the cells whose result file already exists")
 	memoryGB := flag.Int("memory-gb", 8, "memory of the box, written into the capacity report")
 	var commits binaryFlag
 	flag.Var(&commits, "commit", "label=commit of a binary, written into the capacity report, repeatable")
@@ -89,7 +91,7 @@ func main() {
 	defer stop()
 	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides}
 	if *capacity {
-		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc); err != nil {
+		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc, capacityPlan{Rounds: *rounds, Single: parseSet(*singleRound), Resume: *resume}); err != nil {
 			log.Fatal(err)
 		}
 		return

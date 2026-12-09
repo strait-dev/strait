@@ -305,10 +305,11 @@ Five places hold load tests, each with its own harness:
   trigger to start under one second, no errors, shed under 1%, and every accepted unit finished.
   The last step that held is the maximum sustainable load; the first step is the common load at
   which latency and the database cost per unit are read. A cell whose endpoint circuit tripped
-  is invalid. `test/loadtest/sysbench/capacity.sh` builds three refs, runs the matrix (about
-  three hours on 4 vCPU and 8 GB) and writes [capacity.md](perf/capacity.md) and
-  `perf/capacity.json`; `-areas` and `-configs` pick part of it, and `-capacity-report` renders
-  the report again from the recorded cells.
+  is invalid. `test/loadtest/sysbench/capacity.sh` builds four refs, runs the matrix (about an
+  hour a round on 4 vCPU and 8 GB; `-r` repeats it and the report gives the median, the range and
+  a noisy mark) and writes [capacity.md](perf/capacity.md) and `perf/capacity.json`; `-areas` and
+  `-configs` pick part of it, and `-capacity-report` renders the report again from the recorded
+  cells.
 - `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
   area against an in-process server on the integration containers.
 - `internal/loadtest` (`-tags loadtest`): ramps, ceilings, chaos, and endurance against a

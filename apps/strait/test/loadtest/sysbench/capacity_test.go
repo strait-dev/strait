@@ -463,50 +463,185 @@ func TestReadStream(t *testing.T) {
 }
 
 func capacityCells() []*cellResult {
-	mk := func(area, binary, config string, max float64, p99 float64, note string) *cellResult {
+	mk := func(area, binary, config string, round int, max float64, p99 float64, note string) *cellResult {
 		cr := cellOf(area, binary, max, p99)
 		cr.Config = config
+		cr.Round = round
 		cr.Unit = "triggers/s"
 		cr.Kind = "rate"
 		cr.VCPU = 4
+		cr.StatementTrack = "top"
 		cr.MaxUnitsPerSec = max * 0.97
 		cr.Common.Cost = cost{Units: 100, Statements: 40, Commits: 6, WALBytes: 9000, PostgresCPUMs: 3.5}
 		cr.Common.Values = map[string]float64{"never_started": 0}
+		cr.Common.Latencies["stage_queued_to_claimed"] = lat(p99/4, p99/2)
 		cr.Steps = []stepOut{*cr.Common, {Load: max * 2, Held: false, Why: note}}
 		return cr
 	}
 	return []*cellResult{
-		mk("01-http-runs", "master", "default", 200, 80, "start p99 5384 ms"),
-		mk("01-http-runs", "v2-before", "default", 300, 60, "shed 12.0%"),
-		mk("01-http-runs", "v2-head", "default", 500, 40, "start p99 1800 ms"),
-		mk("01-http-runs", "v2-head", "pool200", 800, 30, "shed 3.0%"),
-		{Area: "09-log-drains", Title: "Log drain deliveries", Binary: "master", Config: "default", Skipped: "no receiver"},
-		{Area: "09-log-drains", Title: "Log drain deliveries", Binary: "v2-head", Config: "default", Skipped: "no receiver"},
+		mk("01-http-runs", "master", "default", 1, 200, 80, "start p99 5384 ms"),
+		mk("01-http-runs", "v2-before", "default", 1, 300, 60, "shed 12.0%"),
+		mk("01-http-runs", "v2-evening", "default", 1, 400, 50, "shed 5.0%"),
+		mk("01-http-runs", "v2-final", "default", 3, 520, 38, "start p99 1800 ms"),
+		mk("01-http-runs", "v2-final", "default", 1, 480, 42, "start p99 1800 ms"),
+		mk("01-http-runs", "v2-final", "default", 2, 500, 40, "start p99 1800 ms"),
+		mk("01-http-runs", "v2-final", "pool200", 1, 800, 30, "shed 3.0%"),
+		{Area: "09-log-drains", Title: "Log drain deliveries", Binary: "master", Config: "default", Round: 1, Skipped: "no receiver"},
+		{Area: "09-log-drains", Title: "Log drain deliveries", Binary: "v2-final", Config: "default", Round: 1, Skipped: "no receiver"},
+	}
+}
+
+func TestRoundsFor(t *testing.T) {
+	single := map[string]bool{"11-sse-1000": true}
+
+	t.Run("LOAD-033 a headline area takes every round and a single round area takes one", func(t *testing.T) {
+		assert.Equal(t, 3, roundsFor("01-http-runs", 3, single))
+		assert.Equal(t, 1, roundsFor("11-sse-1000", 3, single))
+	})
+
+	t.Run("LOAD-033 fewer rounds than one still measure once", func(t *testing.T) {
+		assert.Equal(t, 1, roundsFor("01-http-runs", 0, nil))
+	})
+
+	t.Run("LOAD-033 the single round list is parsed from the flag", func(t *testing.T) {
+		got := parseSet(" 11-sse-1000, 12-tenants ,")
+
+		assert.Equal(t, map[string]bool{"11-sse-1000": true, "12-tenants": true}, got)
+	})
+}
+
+func TestCellFile(t *testing.T) {
+	t.Run("LOAD-033 a cell file names its round and is read back", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "cells"), 0o755))
+		cr := cellOf("01-http-runs", "master", 200, 50)
+		cr.Round = 2
+
+		require.NoError(t, writeCell(dir, cr))
+
+		assert.FileExists(t, filepath.Join(dir, "cells", "01-http-runs__master__default__r2.json"))
+		assert.True(t, cellDone(dir, cr))
+		got, err := loadCells(dir)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, 2, got[0].Round)
+	})
+
+	t.Run("LOAD-033 a cell that was not run is not done", func(t *testing.T) {
+		cr := cellOf("01-http-runs", "master", 200, 50)
+		cr.Round = 3
+
+		assert.False(t, cellDone(t.TempDir(), cr))
+	})
+}
+
+func TestMedianAndSpread(t *testing.T) {
+	t.Run("LOAD-033 the median of an odd count is the middle value", func(t *testing.T) {
+		assert.InDelta(t, 5, median([]float64{9, 1, 5}), 1e-9)
+	})
+
+	t.Run("LOAD-033 the median of an even count is the mean of the middle two", func(t *testing.T) {
+		assert.InDelta(t, 2.5, median([]float64{4, 1, 2, 3}), 1e-9)
+	})
+
+	t.Run("LOAD-033 a spread keeps the median, the extremes and the values in round order", func(t *testing.T) {
+		got := spreadOf([]float64{9, 1, 5})
+
+		assert.InDelta(t, 5, got.Median, 1e-9)
+		assert.InDelta(t, 1, got.Min, 1e-9)
+		assert.InDelta(t, 9, got.Max, 1e-9)
+		assert.Equal(t, []float64{9, 1, 5}, got.Values)
+	})
+
+	t.Run("LOAD-033 a spread text shows the range only when the rounds differ", func(t *testing.T) {
+		assert.Equal(t, "5 (1 to 9)", spreadText(spreadOf([]float64{9, 1, 5})))
+		assert.Equal(t, "7", spreadText(spreadOf([]float64{7, 7, 7})))
+		assert.Equal(t, "7", spreadText(spreadOf([]float64{7})))
+	})
+}
+
+func TestNoisyColumn(t *testing.T) {
+	rounds := func(maxes, p99s []float64) []*cellResult {
+		out := make([]*cellResult, len(maxes))
+		for i := range maxes {
+			out[i] = cellOf("01-http-runs", "master", maxes[i], p99s[i])
+			out[i].Round = i + 1
+		}
+		return out
+	}
+	tests := []struct {
+		name  string
+		cells []*cellResult
+		noisy bool
+		why   string
+	}{
+		{name: "rounds within 2x are steady", cells: rounds([]float64{200, 300, 250}, []float64{50, 80, 60})},
+		{name: "a maximum load more than 2x apart is noisy", cells: rounds([]float64{100, 300, 120}, []float64{50, 50, 50}), noisy: true, why: "max load"},
+		{name: "a round that held nothing against one that held a step is noisy", cells: rounds([]float64{0, 100}, []float64{50, 50}), noisy: true, why: "max load"},
+		{name: "a p99 more than 2x apart is noisy", cells: rounds([]float64{200, 200, 200}, []float64{20, 90, 30}), noisy: true, why: "start p99"},
+		{name: "a p99 gap under ten milliseconds is not noise", cells: rounds([]float64{200, 200}, []float64{2, 9}), noisy: false},
+		{name: "one round cannot disagree", cells: rounds([]float64{200}, []float64{50})},
+		{name: "exactly 2x is not more than 2x", cells: rounds([]float64{100, 200}, []float64{50, 50})},
+	}
+	for _, tt := range tests {
+		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			noisy, why := noisyColumn(tt.cells)
+
+			assert.Equal(t, tt.noisy, noisy, why)
+			if tt.noisy {
+				assert.Contains(t, why, tt.why)
+			}
+		})
 	}
 }
 
 func TestBuildCapacity(t *testing.T) {
-	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-head": "008e50888"}, 8)
+	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-final": "731614ee2"}, 8)
 
-	t.Run("LOAD-033 the cells of an area are placed under A, B and C", func(t *testing.T) {
+	t.Run("LOAD-033 the cells of an area are placed under A, B, C and D", func(t *testing.T) {
 		require.Len(t, rep.Areas, 2)
 		httpArea := rep.Areas[0]
 		assert.Equal(t, "01-http-runs", httpArea.Area)
 		cfg := httpArea.Configs["default"]
 		require.NotNil(t, cfg)
-		assert.Contains(t, cfg.Cells, "A")
-		assert.Contains(t, cfg.Cells, "B")
-		assert.Contains(t, cfg.Cells, "C")
+		for _, role := range []string{"A", "B", "C", "D"} {
+			assert.Contains(t, cfg.Cells, role)
+		}
 		assert.Contains(t, httpArea.Configs, "pool200")
 	})
 
-	t.Run("LOAD-033 C is judged against A and against B", func(t *testing.T) {
+	t.Run("LOAD-033 the round with the median maximum load stands for the column", func(t *testing.T) {
+		cfg := rep.Areas[0].Configs["default"]
+
+		assert.Equal(t, 2, cfg.Cells["D"].Round)
+		assert.InDelta(t, 500, cfg.Cells["D"].MaxLoad, 1e-9)
+	})
+
+	t.Run("LOAD-033 a column carries the spread of its rounds", func(t *testing.T) {
+		col := rep.Areas[0].Configs["default"].Columns["D"]
+
+		require.NotNil(t, col)
+		assert.Equal(t, 3, col.Rounds)
+		assert.False(t, col.Noisy)
+		got := col.Figures["max_load"]
+		assert.InDelta(t, 500, got.Median, 1e-9)
+		assert.InDelta(t, 480, got.Min, 1e-9)
+		assert.InDelta(t, 520, got.Max, 1e-9)
+		assert.Equal(t, []float64{480, 500, 520}, got.Values)
+		assert.Contains(t, col.Figures, "statements_per_unit")
+		assert.Contains(t, col.Figures, "start_p99_ms")
+		assert.Contains(t, col.Figures, "stage_queued_to_claimed_p99_ms")
+	})
+
+	t.Run("LOAD-033 D is judged against A, B and C", func(t *testing.T) {
 		cfg := rep.Areas[0].Configs["default"]
 
 		assert.Equal(t, "better", cfg.VsA.Verdict)
 		assert.Equal(t, "better", cfg.VsB.Verdict)
+		assert.Equal(t, "better", cfg.VsC.Verdict)
 		assert.InDelta(t, 2.5, cfg.VsA.MaxLoadRatio, 1e-9)
 		assert.InDelta(t, 500.0/300.0, cfg.VsB.MaxLoadRatio, 1e-9)
+		assert.InDelta(t, 500.0/400.0, cfg.VsC.MaxLoadRatio, 1e-9)
 	})
 
 	t.Run("LOAD-033 an area with only skipped cells is not compared", func(t *testing.T) {
@@ -516,16 +651,74 @@ func TestBuildCapacity(t *testing.T) {
 		assert.Contains(t, cfg.VsA.Why, "no receiver")
 	})
 
-	t.Run("LOAD-033 the box and the binaries are named", func(t *testing.T) {
+	t.Run("LOAD-033 the box, the statement count and the binaries are named", func(t *testing.T) {
 		assert.Equal(t, 4, rep.Box["vcpu"])
 		assert.Equal(t, 8, rep.Box["memory_gb"])
+		assert.Equal(t, "top", rep.Box["statement_track"])
 		assert.Equal(t, "master ac094a3c8", rep.Binaries["A"])
 		assert.Equal(t, "v2-before", rep.Binaries["B"])
+		assert.Equal(t, "v2-evening", rep.Binaries["C"])
+		assert.Equal(t, "v2-final 731614ee2", rep.Binaries["D"])
+	})
+
+	t.Run("LOAD-033 the chart has a row for every column of every area", func(t *testing.T) {
+		var row *chartRow
+		for i := range rep.Chart {
+			if r := &rep.Chart[i]; r.Area == "01-http-runs" && r.Config == "default" && r.Column == "D" {
+				row = r
+			}
+		}
+
+		require.NotNil(t, row)
+		assert.Equal(t, "ok", row.Status)
+		assert.Equal(t, "v2-final", row.Binary)
+		assert.Equal(t, 3, row.Rounds)
+		assert.InDelta(t, 500, row.Figures["max_load"].Median, 1e-9)
+		assert.InDelta(t, 480, row.Figures["max_load"].Min, 1e-9)
+		assert.InDelta(t, 40, row.Figures["statements_per_unit"].Median, 1e-9)
+		assert.NotContains(t, row.Figures, "never_started")
+	})
+
+	t.Run("LOAD-033 a column that did not run is in the chart with the reason", func(t *testing.T) {
+		var row *chartRow
+		for i := range rep.Chart {
+			if r := &rep.Chart[i]; r.Area == "09-log-drains" && r.Column == "A" {
+				row = r
+			}
+		}
+
+		require.NotNil(t, row)
+		assert.Contains(t, row.Status, "no receiver")
+		assert.Empty(t, row.Figures)
+	})
+
+	t.Run("LOAD-033 the cells kept in the report are trimmed and the recorded cells are not", func(t *testing.T) {
+		cells := capacityCells()
+		trimmed := buildCapacity(cells, nil, 8).Areas[0].Configs["default"].Cells["A"]
+
+		assert.Nil(t, trimmed.Common)
+		assert.Contains(t, trimmed.Steps[0].Latencies, "start")
+		assert.NotContains(t, trimmed.Steps[0].Latencies, "stage_queued_to_claimed")
+		assert.NotNil(t, cells[0].Common)
+		assert.Contains(t, cells[0].Steps[0].Latencies, "stage_queued_to_claimed")
+	})
+
+	t.Run("LOAD-033 a noisy column marks the verdicts that read it", func(t *testing.T) {
+		cells := capacityCells()
+		cells[3].MaxLoad, cells[3].Common.Latencies["start"] = 120, lat(20, 40)
+		cells[4].MaxLoad, cells[4].Common.Latencies["start"] = 520, lat(20, 40)
+		noisy := buildCapacity(cells, nil, 8)
+
+		cfg := noisy.Areas[0].Configs["default"]
+
+		assert.True(t, cfg.Columns["D"].Noisy)
+		assert.Contains(t, cfg.Columns["D"].NoisyWhy, "max load")
+		assert.True(t, cfg.VsA.Noisy)
 	})
 }
 
 func TestRenderCapacityMarkdown(t *testing.T) {
-	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-head": "008e50888"}, 8)
+	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-final": "731614ee2"}, 8)
 	var out bytes.Buffer
 
 	require.NoError(t, renderCapacityMarkdown(rep, &out))
@@ -536,18 +729,25 @@ func TestRenderCapacityMarkdown(t *testing.T) {
 		assert.Contains(t, md, "relative")
 	})
 
-	t.Run("LOAD-033 each area has a table with the three binaries side by side", func(t *testing.T) {
+	t.Run("LOAD-033 each area has a table with the four binaries and three comparisons", func(t *testing.T) {
 		assert.Contains(t, md, "## 01-http-runs")
-		assert.Contains(t, md, "| Figure | A | B | C | C vs A | C vs B |")
-		assert.Contains(t, md, "| Max sustainable load | 200 | 300 | 500 | +150% | +67% |")
+		assert.Contains(t, md, "| Figure | A | B | C | D | D vs A | D vs B | D vs C |")
+		assert.Contains(t, md, "| Max sustainable load | 200 | 300 | 400 | 500 (480 to 520) | +150% | +67% | +25% |")
 		assert.Contains(t, md, "Tuned: DB_MAX_CONNS=200")
 		assert.Contains(t, md, "| Verdict |")
+		assert.Contains(t, md, "| Rounds measured |")
 	})
 
 	t.Run("LOAD-033 the summary lists every area and a skipped area says why", func(t *testing.T) {
 		assert.Contains(t, md, "## Summary")
+		assert.Contains(t, md, "| Area | Unit | A max | B max | C max | D max | D vs A | D vs B | D vs C |")
 		assert.Contains(t, md, "Log drain deliveries")
 		assert.Contains(t, md, "not available: no receiver")
+	})
+
+	t.Run("LOAD-033 the cost summary compares statements and Postgres CPU per unit", func(t *testing.T) {
+		assert.Contains(t, md, "## Cost per unit at the common load")
+		assert.Contains(t, md, "| Area | Statements A | Statements B | Statements C | Statements D | PG CPU ms A | PG CPU ms B | PG CPU ms C | PG CPU ms D |")
 	})
 
 	t.Run("LOAD-033 the step that broke each binary is named", func(t *testing.T) {
@@ -556,6 +756,14 @@ func TestRenderCapacityMarkdown(t *testing.T) {
 
 	t.Run("LOAD-033 extra figures of the cells get their own rows", func(t *testing.T) {
 		assert.Contains(t, md, "never_started (extra)")
+	})
+
+	t.Run("LOAD-033 the stage latencies of a start get their own rows", func(t *testing.T) {
+		assert.Contains(t, md, "Stage: queued to claimed")
+	})
+
+	t.Run("LOAD-033 the statement count is stated", func(t *testing.T) {
+		assert.Contains(t, md, "statements are counted per client round trip")
 	})
 }
 
@@ -574,6 +782,7 @@ func TestWriteCapacityNotes(t *testing.T) {
 		js, err := os.ReadFile(filepath.Join(dir, "capacity.json"))
 		require.NoError(t, err)
 		assert.Contains(t, string(js), `"max_load": 500`)
+		assert.Contains(t, string(js), `"chart"`)
 	})
 
 	t.Run("LOAD-033 a report without notes is still written", func(t *testing.T) {
@@ -583,6 +792,32 @@ func TestWriteCapacityNotes(t *testing.T) {
 		require.NoError(t, writeCapacity(rep, filepath.Join(dir, "capacity.json"), filepath.Join(dir, "capacity.md")))
 
 		assert.FileExists(t, filepath.Join(dir, "capacity.md"))
+	})
+}
+
+func TestRoundFigures(t *testing.T) {
+	t.Run("LOAD-033 a measured figure keeps five significant digits and whole numbers stay whole", func(t *testing.T) {
+		got, err := roundFigures(map[string]any{"cpu": 49.881784008640075, "n": 600, "load": 12.5, "nested": []float64{0.123456789}})
+
+		require.NoError(t, err)
+		assert.Contains(t, string(got), `"cpu": 49.882`)
+		assert.Contains(t, string(got), `"n": 600`)
+		assert.Contains(t, string(got), `"load": 12.5`)
+		assert.Contains(t, string(got), "0.12346")
+	})
+
+	t.Run("LOAD-033 the written report is rounded", func(t *testing.T) {
+		dir := t.TempDir()
+		cells := capacityCells()
+		cells[0].MaxUnitsPerSec = 194.123456789
+		rep := buildCapacity(cells, nil, 8)
+
+		require.NoError(t, writeCapacity(rep, filepath.Join(dir, "capacity.json"), filepath.Join(dir, "capacity.md")))
+
+		js, err := os.ReadFile(filepath.Join(dir, "capacity.json"))
+		require.NoError(t, err)
+		assert.NotContains(t, string(js), "194.123456789")
+		assert.Contains(t, string(js), "194.12")
 	})
 }
 

@@ -188,17 +188,22 @@ func (s *stepOut) judge(a area) {
 
 // cellResult is one area on one binary at one configuration.
 type cellResult struct {
-	Area    string    `json:"area"`
-	Title   string    `json:"title"`
-	Unit    string    `json:"unit"`
-	Kind    string    `json:"kind"`
-	Binary  string    `json:"binary"`
-	Config  string    `json:"config"`
-	VCPU    int       `json:"vcpu"`
-	Skipped string    `json:"skipped,omitempty"`
-	Invalid string    `json:"invalid,omitempty"`
-	Failed  string    `json:"failed,omitempty"`
-	Steps   []stepOut `json:"steps,omitempty"`
+	Area   string `json:"area"`
+	Title  string `json:"title"`
+	Unit   string `json:"unit"`
+	Kind   string `json:"kind"`
+	Binary string `json:"binary"`
+	Config string `json:"config"`
+	// Round numbers the repeat of this cell: every round is a fresh database and server.
+	Round int `json:"round"`
+	VCPU  int `json:"vcpu"`
+	// StatementTrack is what pg_stat_statements counted: "top" is the statements a client
+	// sent, "all" also the statements functions run.
+	StatementTrack string    `json:"statement_track,omitempty"`
+	Skipped        string    `json:"skipped,omitempty"`
+	Invalid        string    `json:"invalid,omitempty"`
+	Failed         string    `json:"failed,omitempty"`
+	Steps          []stepOut `json:"steps,omitempty"`
 	// MaxLoad is the load of the last step that held, zero when none did.
 	MaxLoad float64 `json:"max_load"`
 	// MaxUnitsPerSec is the completed runs per second of that step.
@@ -252,10 +257,10 @@ func (c *cell) window(ctx context.Context) (end func(units int) cost, err error)
 }
 
 // runCell runs one area on one binary at one configuration.
-func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config string, logDir string, sc scale) *cellResult {
+func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config string, round int, logDir string, sc scale) *cellResult {
 	cr := &cellResult{
 		Area: a.Name, Title: a.Title, Unit: a.Unit, Kind: string(a.Kind),
-		Binary: bin.Label, Config: config, VCPU: vcpu(),
+		Binary: bin.Label, Config: config, Round: round, VCPU: vcpu(), StatementTrack: statementTrack(),
 	}
 	if a.Needs != nil {
 		if why := a.Needs(bin.Label); why != "" {
@@ -268,7 +273,7 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 
 	cellCtx, cancel := context.WithTimeout(ctx, cellTimeout)
 	defer cancel()
-	database := fmt.Sprintf("cap_%s_%s_%s", strings.ReplaceAll(a.Name, "-", "_"), strings.ReplaceAll(bin.Label, "-", "_"), config)
+	database := fmt.Sprintf("cap_%s_%s_%s_r%d", strings.ReplaceAll(a.Name, "-", "_"), strings.ReplaceAll(bin.Label, "-", "_"), config, round)
 	if err := in.freshDatabase(cellCtx, database); err != nil {
 		cr.Failed = err.Error()
 		return cr
@@ -280,7 +285,7 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 	}
 	e := &env{infra: in, endpoint: ep, database: database, scale: sc}
 	e.diagEnv, e.diagOn = diag.FromEnv()
-	e.diagLabel = fmt.Sprintf("%s__%s__%s", a.Name, bin.Label, config)
+	e.diagLabel = fmt.Sprintf("%s__%s__%s__r%d", a.Name, bin.Label, config, round)
 	defer e.stop(context.WithoutCancel(ctx))
 	sequin, err := startFakeSequin()
 	if err != nil {
@@ -350,7 +355,7 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 		if len(cr.Steps) > 0 && !cr.Steps[len(cr.Steps)-1].Held && (!a.AlwaysLast || !last) {
 			break
 		}
-		log.Printf("capacity: %s on %s (%s) step %g %s", a.Name, bin.Label, config, load, a.Unit)
+		log.Printf("capacity: %s on %s (%s, round %d) step %g %s", a.Name, bin.Label, config, round, load, a.Unit)
 		out, err := step(cellCtx, load, hold)
 		out.Load = load
 		if err != nil {
@@ -372,7 +377,7 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 			cr.Invalid = fmt.Sprintf("%d endpoint circuits were open after step %g", n, load)
 		}
 		cr.Steps = append(cr.Steps, out)
-		log.Printf("capacity: %s on %s (%s) step %g: held=%v %s", a.Name, bin.Label, config, load, out.Held, out.Why)
+		log.Printf("capacity: %s on %s (%s, round %d) step %g: held=%v %s", a.Name, bin.Label, config, round, load, out.Held, out.Why)
 		if cr.Invalid != "" {
 			break
 		}
@@ -396,9 +401,41 @@ func (cr *cellResult) finish() {
 	}
 }
 
+// roundsFor is how many rounds an area is measured: the asked count, or one for an area the
+// run could not afford to repeat.
+func roundsFor(name string, rounds int, single map[string]bool) int {
+	if single[name] {
+		return 1
+	}
+	return max(rounds, 1)
+}
+
+// parseSet reads a comma separated list into a set.
+func parseSet(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, name := range strings.Split(list, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// capacityPlan says how often each cell is measured.
+type capacityPlan struct {
+	// Rounds is how many times each cell runs, every round on a fresh database and server.
+	Rounds int
+	// Single names the areas that run one round only.
+	Single map[string]bool
+	// Resume skips the cells whose file already exists, so a run that stopped can go on.
+	Resume bool
+}
+
 // runCapacity runs the areas on every binary and configuration, one fresh
-// database per cell, alternating the binaries' order from area to area.
-func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir string, sc scale) error {
+// database per cell. Round one measures every area before round two starts, so a
+// run that has to stop early still holds one complete round, and the binaries'
+// order rotates from area to area and from round to round.
+func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir string, sc scale, plan capacityPlan) error {
 	areas, err := selectAreas(only)
 	if err != nil {
 		return err
@@ -418,22 +455,32 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 	defer in.close(context.WithoutCancel(ctx))
 
 	wanted := strings.Split(configs, ",")
-	for idx, a := range areas {
-		for _, config := range wanted {
-			config = strings.TrimSpace(config)
-			if config == "pool200" && !a.Tuned {
+	for round := 1; round <= max(plan.Rounds, 1); round++ {
+		for idx, a := range areas {
+			if round > roundsFor(a.Name, plan.Rounds, plan.Single) {
 				continue
 			}
-			for _, bin := range order(bins, 1, idx) {
-				if ctx.Err() != nil {
-					return fmt.Errorf("interrupted: %w", ctx.Err())
+			for _, config := range wanted {
+				config = strings.TrimSpace(config)
+				if config == "pool200" && !a.Tuned {
+					continue
 				}
-				cr := runCell(ctx, in, a, bin, config, logDir, sc)
-				if err := writeCell(outDir, cr); err != nil {
-					return err
+				for _, bin := range order(bins, round, idx) {
+					if ctx.Err() != nil {
+						return fmt.Errorf("interrupted: %w", ctx.Err())
+					}
+					probe := &cellResult{Area: a.Name, Binary: bin.Label, Config: config, Round: round}
+					if plan.Resume && cellDone(outDir, probe) {
+						log.Printf("capacity: %s on %s (%s, round %d) is already measured", a.Name, bin.Label, config, round)
+						continue
+					}
+					cr := runCell(ctx, in, a, bin, config, round, logDir, sc)
+					if err := writeCell(outDir, cr); err != nil {
+						return err
+					}
+					log.Printf("capacity: %s on %s (%s, round %d): max %g %s, %.0f runs/s%s", a.Name, bin.Label, config, round,
+						cr.MaxLoad, a.Unit, cr.MaxUnitsPerSec, cellNote(cr))
 				}
-				log.Printf("capacity: %s on %s (%s): max %g %s, %.0f runs/s%s", a.Name, bin.Label, config,
-					cr.MaxLoad, a.Unit, cr.MaxUnitsPerSec, cellNote(cr))
 			}
 		}
 	}
@@ -452,12 +499,23 @@ func cellNote(cr *cellResult) string {
 	return ""
 }
 
+// cellFile is the name of the file a cell is written to.
+func cellFile(cr *cellResult) string {
+	return fmt.Sprintf("%s__%s__%s__r%d.json", cr.Area, cr.Binary, cr.Config, max(cr.Round, 1))
+}
+
+// cellDone reports whether the cell was already measured and written to dir.
+func cellDone(dir string, cr *cellResult) bool {
+	_, err := os.Stat(filepath.Join(dir, "cells", cellFile(cr)))
+	return err == nil
+}
+
 func writeCell(dir string, cr *cellResult) error {
 	data, err := json.MarshalIndent(cr, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal cell: %w", err)
 	}
-	name := fmt.Sprintf("%s__%s__%s.json", cr.Area, cr.Binary, cr.Config)
+	name := cellFile(cr)
 	if err := os.WriteFile(filepath.Join(dir, "cells", name), append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", name, err)
 	}
