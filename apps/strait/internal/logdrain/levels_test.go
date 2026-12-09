@@ -22,7 +22,7 @@ func TestEVT188_UnknownStoredLevelIsLoggedOnce(t *testing.T) {
 	valid := testDrain("drain-valid", "proj-1", srv.URL)
 	valid.LevelFilter = []string{"ERROR", "warn"}
 	memory := newMemoryStore(stale, valid)
-	w := NewWorker(memory, NewService(), time.Hour)
+	w := NewWorker(memory, newTestService(), time.Hour)
 	var logs bytes.Buffer
 	w.logger = slog.New(slog.NewTextHandler(&logs, nil))
 

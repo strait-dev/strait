@@ -21,7 +21,7 @@ import (
 
 func TestNewService_ClientTimeout(t *testing.T) {
 	t.Parallel()
-	svc := NewService()
+	svc := newTestService()
 	assert.Equal(t, 10*
 		time.Second, svc.
 		client.
@@ -30,12 +30,6 @@ func TestNewService_ClientTimeout(t *testing.T) {
 }
 
 func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *testing.T) {
-	previousTransport := newServiceTransport
-	newServiceTransport = httputil.NewExternalTransport
-	t.Cleanup(func() {
-		newServiceTransport = previousTransport
-	})
-
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {
@@ -46,7 +40,9 @@ func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *test
 	})
 	t.Cleanup(restore)
 
-	svc := NewService()
+	// Registration-time validation is skipped so the dial-time guard is what refuses.
+	svc := NewService(httputil.Strict())
+	svc.validate = func(context.Context, string) error { return nil }
 	err := svc.DrainRunEvents(context.Background(), &domain.LogDrain{
 		EndpointURL: "http://rebind.test/drain",
 		AuthType:    "none",
@@ -201,7 +197,7 @@ func TestDrainRunEvents(t *testing.T) {
 			drain := tt.drain
 			drain.EndpointURL = srv.URL
 
-			svc := NewService()
+			svc := newTestService()
 			err := svc.DrainRunEvents(context.Background(), &drain, makeEvents())
 
 			if tt.wantErr {

@@ -85,7 +85,7 @@ func TestEVT196_ServerErrorThenSuccessLosesNothingAndRepeatsNothing(t *testing.T
 			return http.StatusOK
 		})
 		var slept []time.Duration
-		svc := NewService().WithRetryBackoff(250*time.Millisecond, time.Second)
+		svc := newTestService().WithRetryBackoff(250*time.Millisecond, time.Second)
 		svc.sleep = func(_ context.Context, d time.Duration) error {
 			slept = append(slept, d)
 			return nil
@@ -118,7 +118,7 @@ func TestEVT196_ServerErrorThenSuccessLosesNothingAndRepeatsNothing(t *testing.T
 			ID: "drain-1", EndpointURL: srv.URL, AuthType: "header",
 			AuthConfig: map[string]string{drainDedupeHeader: "forged"},
 		}
-		require.NoError(t, NewService().DrainRunEvents(context.Background(), drain, []domain.RunEvent{{ID: "evt-1"}}))
+		require.NoError(t, newTestService().DrainRunEvents(context.Background(), drain, []domain.RunEvent{{ID: "evt-1"}}))
 		reqs := rec.snapshot()
 		require.Len(t, reqs, 1)
 		assert.NotEqual(t, "forged", reqs[0].token)
@@ -128,7 +128,7 @@ func TestEVT196_ServerErrorThenSuccessLosesNothingAndRepeatsNothing(t *testing.T
 	t.Run("EVT-196 retries stop at the end of the backoff list", func(t *testing.T) {
 		t.Parallel()
 		rec, srv := newDrainReceiver(t, func(int, drainRequest) int { return http.StatusBadGateway })
-		svc := NewService().WithRetryBackoff(time.Millisecond, time.Millisecond)
+		svc := newTestService().WithRetryBackoff(time.Millisecond, time.Millisecond)
 		err := svc.DrainRunEvents(context.Background(), &domain.LogDrain{ID: "d", EndpointURL: srv.URL}, []domain.RunEvent{{ID: "evt-1"}})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "502")
@@ -139,7 +139,7 @@ func TestEVT196_ServerErrorThenSuccessLosesNothingAndRepeatsNothing(t *testing.T
 		t.Parallel()
 		rec, srv := newDrainReceiver(t, func(int, drainRequest) int { return http.StatusInternalServerError })
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := NewService().WithRetryBackoff(time.Hour, time.Hour)
+		svc := newTestService().WithRetryBackoff(time.Hour, time.Hour)
 		svc.sleep = func(ctx context.Context, _ time.Duration) error {
 			cancel()
 			return ctx.Err()
@@ -185,7 +185,7 @@ func TestEVT197_ClientErrorIsNotRetriedAndIsVisible(t *testing.T) {
 			memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 			memory.feedRun("proj-1", "run-0000", 2)
 			counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
-			w := NewWorker(memory, NewService().WithRetryBackoff(time.Millisecond, time.Millisecond), time.Hour).
+			w := NewWorker(memory, newTestService().WithRetryBackoff(time.Millisecond, time.Millisecond), time.Hour).
 				WithEventsCounter(counter)
 
 			drainDue(t, w)
@@ -215,7 +215,7 @@ func TestEVT197_ClientErrorIsNotRetriedAndIsVisible(t *testing.T) {
 				}
 				return http.StatusOK
 			})
-			svc := NewService().WithRetryBackoff(time.Millisecond)
+			svc := newTestService().WithRetryBackoff(time.Millisecond)
 			err := svc.DrainRunEvents(context.Background(), &domain.LogDrain{ID: "d", EndpointURL: srv.URL}, []domain.RunEvent{{ID: "evt-1"}})
 			require.NoError(t, err)
 			assert.Len(t, rec.snapshot(), 2)
@@ -267,7 +267,7 @@ func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 				drain.EndpointURL = srv.URL + tc.path
 
 				events := []domain.RunEvent{{ID: "evt-1", RunID: "run-1"}}
-				err := NewService().DrainRunEvents(context.Background(), &drain, events)
+				err := newTestService().DrainRunEvents(context.Background(), &drain, events)
 				require.Error(t, err)
 				for _, secret := range secrets {
 					assert.NotContains(t, err.Error(), secret, "returned error")
@@ -276,7 +276,7 @@ func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 				drain.Enabled = true
 				memory := newMemoryStore(drain)
 				memory.feedRun("proj-1", "run-1", 1)
-				drainDue(t, NewWorker(memory, NewService(), time.Hour))
+				drainDue(t, NewWorker(memory, newTestService(), time.Hour))
 				for _, secret := range secrets {
 					assert.NotContains(t, logBuf.String(), secret, "log output")
 				}
@@ -298,7 +298,7 @@ func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 			ID: "drain-1", ProjectID: "proj-1", EndpointURL: url,
 			AuthType: "bearer", AuthConfig: map[string]string{"token": bearer},
 		}
-		err := NewService().DrainRunEvents(context.Background(), &drain, []domain.RunEvent{{ID: "evt-1"}})
+		err := newTestService().DrainRunEvents(context.Background(), &drain, []domain.RunEvent{{ID: "evt-1"}})
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), query)
 		assert.NotContains(t, err.Error(), bearer)
@@ -307,7 +307,7 @@ func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 		drain.Enabled = true
 		memory := newMemoryStore(drain)
 		memory.feedRun("proj-1", "run-1", 1)
-		drainDue(t, NewWorker(memory, NewService(), time.Hour))
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
 		assert.NotContains(t, logBuf.String(), query)
 		assert.NotContains(t, logBuf.String(), bearer)
 	})
@@ -319,7 +319,7 @@ func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 
 	t.Run("EVT-202 the original cause is still reachable for classification", func(t *testing.T) {
 		_, srv := newDrainReceiver(t, func(int, drainRequest) int { return http.StatusBadRequest })
-		err := NewService().DrainRunEvents(context.Background(),
+		err := newTestService().DrainRunEvents(context.Background(),
 			&domain.LogDrain{ID: "d", EndpointURL: srv.URL, AuthType: "bearer", AuthConfig: map[string]string{"token": bearer}},
 			[]domain.RunEvent{{ID: "evt-1"}})
 		var statusErr *drainStatusError
@@ -353,7 +353,7 @@ func TestEVT243_TimeoutIsRetriedWithBackoff(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		svc := NewService().WithRetryBackoff(5 * time.Millisecond)
+		svc := newTestService().WithRetryBackoff(5 * time.Millisecond)
 		svc.client.Timeout = 500 * time.Millisecond
 		var slept []time.Duration
 		svc.sleep = func(_ context.Context, d time.Duration) error {
@@ -378,7 +378,7 @@ func TestEVT243_TimeoutIsRetriedWithBackoff(t *testing.T) {
 		srv.Close()
 
 		var slept int
-		svc := NewService().WithRetryBackoff(time.Millisecond, time.Millisecond, time.Millisecond)
+		svc := newTestService().WithRetryBackoff(time.Millisecond, time.Millisecond, time.Millisecond)
 		svc.sleep = func(context.Context, time.Duration) error {
 			slept++
 			return nil
@@ -403,7 +403,7 @@ func TestEVT190_BodyFieldsAreTheDocumentedOnes(t *testing.T) {
 	drain := &domain.LogDrain{ID: "drain-1", EndpointURL: srv.URL}
 	at := time.Date(2026, 3, 15, 10, 5, 23, 456_000_000, time.UTC)
 
-	require.NoError(t, NewService().DrainRunEvents(context.Background(), drain, []domain.RunEvent{
+	require.NoError(t, newTestService().DrainRunEvents(context.Background(), drain, []domain.RunEvent{
 		{ID: "evt-1", RunID: "run-1", Type: domain.EventLog, Level: "error", Message: "boom",
 			Data: json.RawMessage(`{"attempt":2}`), CreatedAt: at},
 		{ID: "evt-2", RunID: "run-1", Type: domain.EventLog, Message: "quiet", CreatedAt: at},

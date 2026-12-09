@@ -24,7 +24,7 @@ func TestWithEventsCounter(t *testing.T) {
 	require.NoError(t,
 		err)
 
-	svc := NewService()
+	svc := newTestService()
 	w := NewWorker(nil, svc, time.Hour)
 	require.Nil(t,
 		w.eventsCounter,
@@ -52,7 +52,7 @@ func TestDrainRunEvents_MarshalError(t *testing.T) {
 		AuthType:    "",
 	}
 
-	svc := NewService()
+	svc := newTestService()
 	err := svc.DrainRunEvents(context.Background(), drain, []domain.RunEvent{
 		{ID: "evt-1", RunID: "run-1", Message: "test"},
 	})
@@ -76,7 +76,7 @@ func TestDrainRunEvents_BearerAuthWithoutToken(t *testing.T) {
 		AuthConfig:  map[string]string{}, // no "token" key
 	}
 
-	svc := NewService()
+	svc := newTestService()
 	err := svc.DrainRunEvents(context.Background(), drain, []domain.RunEvent{
 		{ID: "evt-1", RunID: "run-1", Message: "test"},
 	})
@@ -92,7 +92,7 @@ func TestDrainRunEvents_InvalidURL(t *testing.T) {
 		AuthType:    "",
 	}
 
-	svc := NewService()
+	svc := newTestService()
 	err := svc.DrainRunEvents(context.Background(), drain, []domain.RunEvent{
 		{ID: "evt-1", RunID: "run-1", Message: "test"},
 	})

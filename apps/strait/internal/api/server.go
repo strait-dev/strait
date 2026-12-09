@@ -868,6 +868,10 @@ type ServerDeps struct {
 	Version              string                // Build version (injected via ldflags).
 	AuditAsyncBufferSize int                   // Optional: overrides the audit async channel capacity (default 16384, minimum 256).
 	AuditAsyncLinger     time.Duration         // Optional: how long the audit drainer waits for more events when its batch is small (default 20ms, negative for none).
+	// LogDrainAllowlist is LOG_DRAIN_ALLOWED_PRIVATE_HOSTS, parsed once at
+	// startup: the private destinations a log drain endpoint may name. Nil
+	// refuses every one. It applies to log drains only.
+	LogDrainAllowlist *httputil.PrivateAllowlist
 }
 
 // PoolStatter provides connection pool statistics for backpressure.
@@ -922,6 +926,7 @@ func NewServer(deps ServerDeps) *Server {
 		store:              deps.Store,
 		outboxAdminStore:   resolveOutboxAdminStore(deps.Store),
 		analyticsStore:     deps.AnalyticsStore,
+		logDrainAllow:      deps.LogDrainAllowlist,
 		queue:              deps.Queue,
 		pubsub:             deps.PubSub,
 		config:             deps.Config,
@@ -992,13 +997,6 @@ func NewServer(deps ServerDeps) *Server {
 		if len(deps.Config.TrustedProxies) > 0 && len(srv.trustedProxies) == 0 {
 			slog.Warn("TRUSTED_PROXIES configured but no valid CIDR/IP entries parsed; X-Forwarded-For will be ignored")
 		}
-		allow, allowErr := httputil.ParsePrivateAllowlist(deps.Config.LogDrainAllowedPrivateHosts)
-		if allowErr != nil {
-			// Startup rejects a bad list; a server built without that check
-			// keeps the default refusal rather than a guess.
-			slog.Error("LOG_DRAIN_ALLOWED_PRIVATE_HOSTS ignored", "error", allowErr)
-		}
-		srv.logDrainAllow = allow
 		srv.profilingAllowedCIDRs = parseTrustedProxies(deps.Config.ProfilingAllowedCIDRs)
 		if len(deps.Config.ProfilingAllowedCIDRs) > 0 && len(srv.profilingAllowedCIDRs) == 0 {
 			slog.Warn("STRAIT_PROFILING_ALLOWED_CIDRS configured but no valid CIDR/IP entries parsed; pprof CIDR allowlist disabled")

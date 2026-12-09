@@ -230,7 +230,7 @@ func (e *endpoint) eventsAt(path string) []string {
 // startNode runs a worker until the returned stop is called or the test ends.
 func startNode(t *testing.T) (stop func()) {
 	t.Helper()
-	w := logdrain.NewWorker(mustStore(t), logdrain.NewService(), 20*time.Millisecond)
+	w := logdrain.NewWorker(mustStore(t), logdrain.NewTestService(), 20*time.Millisecond)
 	var running conc.WaitGroup
 	running.Go(func() { w.Run(context.Background()) })
 	stop = sync.OnceFunc(func() {
@@ -554,7 +554,7 @@ func TestService_DrainRunEvents_HTTPEndpoint(t *testing.T) {
 		{ID: testutil.ID("evt-2"), RunID: testutil.ID("run-1"), Type: domain.EventLog, Message: "world"},
 	}
 
-	svc := logdrain.NewService()
+	svc := logdrain.NewTestService()
 	require.NoError(t, svc.DrainRunEvents(context.Background(), drain,
 		events,
 	))
@@ -589,7 +589,7 @@ func TestService_DrainRunEvents_BasicAuth_EVT191(t *testing.T) {
 
 	events := []domain.RunEvent{{ID: testutil.ID("evt-1"), RunID: testutil.ID("run-1"), Message: "test"}}
 
-	svc := logdrain.NewService()
+	svc := logdrain.NewTestService()
 	require.NoError(t, svc.DrainRunEvents(context.Background(), drain,
 		events,
 	))
@@ -616,7 +616,7 @@ func TestService_DrainRunEvents_EndpointError(t *testing.T) {
 
 	events := []domain.RunEvent{{ID: testutil.ID("evt-1"), RunID: testutil.ID("run-1"), Message: "test"}}
 
-	svc := logdrain.NewService()
+	svc := logdrain.NewTestService()
 	err := svc.DrainRunEvents(context.Background(), drain, events)
 	require.Error(t, err)
 }

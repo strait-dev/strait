@@ -37,7 +37,7 @@ func TestSecurityOutboundDrains(t *testing.T) {
 	}
 
 	t.Run("SEC-021 the run event drain does not follow a redirect", func(t *testing.T) {
-		probe(t, NewService().client)
+		probe(t, newTestService().client)
 	})
 
 	t.Run("SEC-021 the audit SIEM drain does not follow a redirect", func(t *testing.T) {

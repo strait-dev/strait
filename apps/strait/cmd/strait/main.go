@@ -16,7 +16,6 @@ import (
 	"strait/internal/crypto"
 	"strait/internal/eventfilter"
 	"strait/internal/health"
-	"strait/internal/httputil"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
@@ -73,8 +72,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)
 	}
 
-	if _, err := httputil.ParsePrivateAllowlist(cfg.LogDrainAllowedPrivateHosts); err != nil {
-		return fmt.Errorf("config LOG_DRAIN_ALLOWED_PRIVATE_HOSTS: %w", err)
+	logDrainAllow, err := parseLogDrainAllowlist(cfg)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
 	}
 
 	setupLogging(cfg.LogLevel, cfg.LogFormat, "strait", cfg.SentryEnvironment)
@@ -408,7 +408,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startNotificationWorker(g, cfg, paths.background.queries, metrics)
 	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
 	startRunCostSweep(g, cfg.Mode, usage.NewRunCostRecorder(usage.NewCostPGStore(pools.background), nil, slog.Default()))
-	startLogDrainWorker(g, cfg, paths.background.queries, metrics)
+	startLogDrainWorker(g, cfg, logDrainAllow, paths.background.queries, metrics)
 	logPostgresSettings(ctx, paths.background.queries)
 	startDBWatchdog(g, cfg, pools.background)
 	startQueueHealthSampler(g, pools.backgroundDB)
@@ -443,6 +443,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
 		usage:              usageRT,
+		logDrainAllow:      logDrainAllow,
 	})
 	startWorker(workerRuntimeDeps{
 		group:       g,

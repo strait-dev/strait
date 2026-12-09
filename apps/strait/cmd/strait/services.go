@@ -509,19 +509,26 @@ func newEmailClient(cfg *config.Config) notification.EmailClient {
 	return client
 }
 
-func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
+// parseLogDrainAllowlist reads LOG_DRAIN_ALLOWED_PRIVATE_HOSTS, the private
+// destinations a log drain may reach. It runs once at startup and its result is
+// handed to the API server and the log drain worker. A bad entry refuses the
+// start and names the setting, as a bad CORS origin does, so nothing downstream
+// has to decide what to do with a list it cannot read. No entries is a nil list,
+// which refuses every private destination.
+func parseLogDrainAllowlist(cfg *config.Config) (*httputil.PrivateAllowlist, error) {
+	allow, err := httputil.ParsePrivateAllowlist(cfg.LogDrainAllowedPrivateHosts)
+	if err != nil {
+		return nil, &domain.ConfigError{Field: "LOG_DRAIN_ALLOWED_PRIVATE_HOSTS", Message: err.Error()}
+	}
+	return allow, nil
+}
+
+func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputil.PrivateAllowlist, queries *store.Queries, metrics *telemetry.Metrics) {
 	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
 		return
 	}
 
-	// The list was checked at startup, so a parse error here is not expected;
-	// if it happens the drains keep the default refusal.
-	privateAllow, err := httputil.ParsePrivateAllowlist(cfg.LogDrainAllowedPrivateHosts)
-	if err != nil {
-		slog.Error("LOG_DRAIN_ALLOWED_PRIVATE_HOSTS ignored", "error", err)
-		privateAllow = nil
-	}
-	svc := logdrain.NewService().WithPrivateAllowlist(privateAllow).WithRetryBackoff(500*time.Millisecond, 2*time.Second)
+	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(500*time.Millisecond, 2*time.Second)
 	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)
@@ -575,6 +582,7 @@ type apiServerDeps struct {
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
+	logDrainAllow      *httputil.PrivateAllowlist
 }
 
 type pgxPoolStatter struct {
@@ -659,6 +667,7 @@ func startAPIServer(deps apiServerDeps) {
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
+		LogDrainAllowlist:    deps.logDrainAllow,
 	})
 	registerAPIMetrics(deps.metrics, srv)
 

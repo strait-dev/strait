@@ -25,15 +25,15 @@ func newDrainAllowlistServer(t *testing.T, allowed ...string) (*Server, *APIStor
 	}
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{
-			InternalSecret:              "test-secret-value",
-			MaxBulkTriggerItems:         500,
-			JWTSigningKey:               testJWTSigningKey,
-			SecretEncryptionKey:         "test-encryption-key-32-chars-ok",
-			LogDrainAllowedPrivateHosts: allowed,
+			InternalSecret:      "test-secret-value",
+			MaxBulkTriggerItems: 500,
+			JWTSigningKey:       testJWTSigningKey,
+			SecretEncryptionKey: "test-encryption-key-32-chars-ok",
 		},
-		Store:     ms,
-		Queue:     &mockQueue{},
-		Encryptor: &mockEncryptor{},
+		Store:             ms,
+		Queue:             &mockQueue{},
+		Encryptor:         &mockEncryptor{},
+		LogDrainAllowlist: parseTestAllowlist(t, allowed),
 	})
 	closeOnCleanup(t, srv)
 	return srv, ms

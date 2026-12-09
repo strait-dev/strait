@@ -12,8 +12,9 @@ hands it. `cmd/strait` runs both in `worker` and `all` mode.
   events by `success`, `error`, and `dead`.
 - `Service.DrainRunEvents(ctx, drain, events)` makes one request, with the drain's authentication
   and an `Idempotency-Key` that is the same for the same drain and events.
-  `WithRetryBackoff` adds retries inside the call. `WithPrivateAllowlist` lets drains reach the
-  private destinations an operator listed (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`); without it every
+  `WithRetryBackoff` adds retries inside the call. `NewService(guard)` takes the SSRF guard: the server
+  passes `httputil.Allowing(list)` with the private destinations an operator listed
+  (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`, read once at startup by `cmd/strait`); with no list every
   private and loopback endpoint is refused, at registration and again on every dial.
 - `DrainStore`: claim, read, pin, advance, defer, and sweep. Every write names the claim's lease
   token and does nothing without it.
@@ -27,6 +28,8 @@ How batches are bounded and split, the backoff, which answers are given up on, a
 ## Seams
 
 - `DrainStore`: `store.Queries` and an in-memory store in the tests. Real.
+- The endpoint check (`Service.validate`) and the transport both come from the `Guard` given to
+  `NewService`; tests replace the check on the value, not through a package variable.
 
 ## Edges
 

@@ -172,7 +172,7 @@ func BenchmarkLogDrain(b *testing.B) {
 				require.NoError(b, err)
 
 				run := func(until func() bool) {
-					worker := logdrain.NewWorker(store.New(pool), logdrain.NewService(), loadInterval)
+					worker := logdrain.NewWorker(store.New(pool), logdrain.NewTestService(), loadInterval)
 					runCtx, cancel := context.WithCancel(ctx)
 					var running conc.WaitGroup
 					running.Go(func() { worker.Run(runCtx) })
@@ -285,7 +285,7 @@ func benchTrickle(b *testing.B, shape trickleShape) {
 		config.ConnConfig.Tracer = trips
 		pool, err := pgxpool.NewWithConfig(ctx, config)
 		require.NoError(b, err)
-		worker := logdrain.NewWorker(store.New(pool), logdrain.NewService(), loadInterval)
+		worker := logdrain.NewWorker(store.New(pool), logdrain.NewTestService(), loadInterval)
 		runCtx, cancel := context.WithCancel(ctx)
 		var running conc.WaitGroup
 		running.Go(func() { worker.Run(runCtx) })

@@ -61,7 +61,7 @@ func TestEVT195_BatchesCoverEveryRunAndEventOnce(t *testing.T) {
 			rec, srv := newDrainReceiver(t, nil)
 			memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 			memory.feedRuns("proj-1", runs)
-			w := NewWorker(memory, NewService(), time.Hour)
+			w := NewWorker(memory, newTestService(), time.Hour)
 
 			drainDue(t, w)
 
@@ -80,7 +80,7 @@ func TestEVT195_BatchesCoverEveryRunAndEventOnce(t *testing.T) {
 			memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 			memory.feedRun("proj-1", "run-big", events)
 			memory.feedRun("proj-1", "run-small", 1)
-			w := NewWorker(memory, NewService(), time.Hour)
+			w := NewWorker(memory, newTestService(), time.Hour)
 
 			drainDue(t, w)
 
@@ -108,7 +108,7 @@ func TestEVT195_BatchesCoverEveryRunAndEventOnce(t *testing.T) {
 		for i := range 3 {
 			memory.feedRun("proj-1", fmt.Sprintf("run-%d", i), 600)
 		}
-		w := NewWorker(memory, NewService(), time.Hour)
+		w := NewWorker(memory, newTestService(), time.Hour)
 
 		drainDue(t, w)
 		// A run that finishes before the retry does not join the batch.
@@ -130,7 +130,7 @@ func TestEVT195_BatchesCoverEveryRunAndEventOnce(t *testing.T) {
 		memory.feedRun("proj-1", "run-a", 2)
 		memory.feedRun("proj-1", "run-a", 2)
 		memory.feedRun("proj-1", "run-empty", 0)
-		w := NewWorker(memory, NewService(), time.Hour)
+		w := NewWorker(memory, newTestService(), time.Hour)
 
 		drainDue(t, w)
 		memory.feedRun("proj-1", "run-empty-too", 0)
@@ -150,10 +150,10 @@ func TestEVT199_Restart(t *testing.T) {
 		rec, srv := newDrainReceiver(t, nil)
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 5)
-		drainDue(t, NewWorker(memory, NewService(), time.Hour))
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
 		require.Len(t, rec.eventIDs(), 5)
 
-		restarted := NewWorker(memory, NewService(), time.Hour)
+		restarted := NewWorker(memory, newTestService(), time.Hour)
 		drainDue(t, restarted)
 		assert.Len(t, rec.eventIDs(), 5)
 
@@ -168,13 +168,13 @@ func TestEVT199_Restart(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 3)
 		memory.fail["advance"] = errors.New("the process died")
-		drainDue(t, NewWorker(memory, NewService(), time.Hour))
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
 		require.Len(t, rec.snapshot(), 1)
 
 		delete(memory.fail, "advance")
 		memory.feedRun("proj-1", "run-after", 1)
 		memory.expireLeases()
-		drainDue(t, NewWorker(memory, NewService(), time.Hour))
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
 
 		requests := rec.snapshot()
 		require.Len(t, requests, 3)
@@ -194,7 +194,7 @@ func TestEVT199_Restart(t *testing.T) {
 			memory.feedRuns(drain.ProjectID, 40)
 		}
 		for range 2 {
-			w := NewWorker(memory, NewService(), time.Millisecond)
+			w := NewWorker(memory, newTestService(), time.Millisecond)
 			w.batchRuns = 5
 			startWorker(t, w)
 		}
@@ -226,7 +226,7 @@ func TestEVT196_FailuresBackOffAndLoseNothing(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 4)
 		counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
-		w := NewWorker(memory, NewService(), time.Hour).WithEventsCounter(counter)
+		w := NewWorker(memory, newTestService(), time.Hour).WithEventsCounter(counter)
 
 		const attempts = 3 * failuresBeforeSplit
 		for range attempts {
@@ -256,7 +256,7 @@ func TestEVT196_FailuresBackOffAndLoseNothing(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 2)
 		memory.fail["list"] = errors.New("events query failed")
-		w := NewWorker(memory, NewService(), time.Hour)
+		w := NewWorker(memory, newTestService(), time.Hour)
 
 		drainDue(t, w)
 		assert.Zero(t, memory.cursor("drain-1").last)
@@ -279,7 +279,7 @@ func TestEVT196_FailuresBackOffAndLoseNothing(t *testing.T) {
 		t.Cleanup(srv.Close)
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 1)
-		service := NewService()
+		service := newTestService()
 		service.client.Timeout = 50 * time.Millisecond
 
 		drainDue(t, NewWorker(memory, service, time.Hour))
@@ -307,7 +307,7 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 			memory.feedRuns("proj-1", 20)
 			counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
 
-			drainDue(t, NewWorker(memory, NewService(), time.Hour).WithEventsCounter(counter))
+			drainDue(t, NewWorker(memory, newTestService(), time.Hour).WithEventsCounter(counter))
 
 			counts := delivered(rec, func(_ int, req drainRequest) bool { return !holdsBad(req) })
 			assert.Len(t, counts, 19)
@@ -330,7 +330,7 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 20)
 		counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
-		w := NewWorker(memory, NewService(), time.Hour).WithEventsCounter(counter)
+		w := NewWorker(memory, newTestService(), time.Hour).WithEventsCounter(counter)
 
 		for range 4 * failuresBeforeSplit {
 			drainDue(t, w)
@@ -353,7 +353,7 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 20)
 
-		drainDue(t, NewWorker(memory, NewService(), time.Hour))
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
 
 		require.Len(t, memory.dead, 1)
 		assert.Equal(t, []string{bad}, memory.dead[0].RunIDs)
@@ -367,7 +367,7 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 		_, srv := newDrainReceiver(t, func(int, drainRequest) int { return http.StatusInternalServerError })
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 4)
-		w := NewWorker(memory, NewService(), time.Hour)
+		w := NewWorker(memory, newTestService(), time.Hour)
 
 		for range 12 * failuresBeforeSplit {
 			drainDue(t, w)
@@ -395,7 +395,7 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
 		memory.feedRuns("proj-1", 7)
 		memory.fail["record"] = errors.New("audit chain busy")
-		w := NewWorker(memory, NewService(), time.Hour)
+		w := NewWorker(memory, newTestService(), time.Hour)
 
 		for range 4 {
 			drainDue(t, w)
@@ -432,7 +432,7 @@ func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
 		memory := newMemoryStore(drains...)
 		memory.feedRuns("proj-hung", 1)
 		memory.feedRuns("proj-fast", 1)
-		w := NewWorker(memory, NewService(), time.Millisecond)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
 		w.concurrency = 2
 		w.grace = 10 * time.Millisecond
 		startWorker(t, w)
@@ -467,7 +467,7 @@ func TestEVT199_Shutdown(t *testing.T) {
 		started, release, url := hold(t)
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", url))
 		memory.feedRuns("proj-1", 1)
-		w := NewWorker(memory, NewService(), time.Millisecond)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
 		var running conc.WaitGroup
 		running.Go(func() { w.Run(context.Background()) })
 		<-started
@@ -487,7 +487,7 @@ func TestEVT199_Shutdown(t *testing.T) {
 		defer close(release)
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", url))
 		memory.feedRuns("proj-1", 1)
-		w := NewWorker(memory, NewService(), time.Millisecond)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
 		w.grace = 20 * time.Millisecond
 		ctx, cancel := context.WithCancel(context.Background())
 		var running conc.WaitGroup
@@ -511,7 +511,7 @@ func TestEVT195_AWakeSendsWithoutWaitingForThePoll(t *testing.T) {
 		t.Parallel()
 		rec, srv := newDrainReceiver(t, nil)
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
-		w := NewWorker(memory, NewService(), time.Hour)
+		w := NewWorker(memory, newTestService(), time.Hour)
 		startWorker(t, w)
 		require.Eventually(t, func() bool {
 			memory.mu.Lock()
@@ -536,7 +536,7 @@ func TestWorkerKeepsRunningThroughStoreErrors(t *testing.T) {
 		memory.feedRuns("proj-1", 1)
 		memory.fail["claim"] = errors.New("the database is away")
 		memory.fail["sweep"] = errors.New("the database is away")
-		w := NewWorker(memory, NewService(), time.Millisecond)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
 		w.sweep(context.Background())
 		startWorker(t, w)
 		time.Sleep(10 * time.Millisecond)
@@ -553,7 +553,7 @@ func TestWorkerKeepsRunningThroughStoreErrors(t *testing.T) {
 
 	t.Run("EVT-196 a worker without a store does nothing", func(t *testing.T) {
 		t.Parallel()
-		w := NewWorker(nil, NewService(), time.Millisecond)
+		w := NewWorker(nil, newTestService(), time.Millisecond)
 		w.sweep(context.Background())
 		startWorker(t, w)
 	})

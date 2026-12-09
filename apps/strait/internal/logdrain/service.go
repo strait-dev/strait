@@ -36,17 +36,6 @@ var ProtectedHeaders = map[string]bool{
 // jsonMarshal is the JSON marshaling function, replaceable in tests.
 var jsonMarshal = json.Marshal
 
-// validateEndpointURL is the SSRF validation function, replaceable in tests.
-var validateEndpointURL = strictEndpointValidator
-
-func strictEndpointValidator(rawURL string) error {
-	return httputil.Strict().Validate(context.Background(), rawURL)
-}
-
-// newServiceTransport returns the HTTP transport for log drain delivery,
-// replaceable in tests that need local httptest endpoints.
-var newServiceTransport = httputil.NewExternalTransport
-
 // drainDedupeHeader carries the delivery token. Every attempt to send the same
 // batch of events to the same drain carries the same value, so a receiver that
 // already stored the batch can drop the repeat.
@@ -81,16 +70,24 @@ type Service struct {
 	client      *http.Client
 	retryDelays []time.Duration
 	sleep       func(ctx context.Context, d time.Duration) error
-	// allow lists the private destinations an operator let drains reach. Nil
-	// refuses every private and loopback endpoint.
-	allow *httputil.PrivateAllowlist
+	// validate is the SSRF check of a drain endpoint, run before every send. The
+	// transport runs its own check again on each dial.
+	validate func(ctx context.Context, endpoint string) error
 }
 
-func NewService() *Service {
+// NewService returns a Service whose drains reach the destinations guard lets
+// through. The server passes the guard that allows the private destinations an
+// operator listed in LOG_DRAIN_ALLOWED_PRIVATE_HOSTS (httputil.Allowing), so a
+// collector inside the network is reachable and everything else stays refused.
+// A name that later resolves outside the list is still refused, because the
+// check runs on every dial. It affects log drains only: the webhook, dispatch,
+// and notification senders keep their own guard.
+func NewService(guard httputil.Guard) *Service {
 	return &Service{
+		validate: guard.Validate,
 		client: &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: newServiceTransport(httputil.Strict()),
+			Transport: httputil.NewExternalTransport(guard),
 			// Refuse to follow redirects: the drain endpoint URL was
 			// validated against the SSRF allowlist, but a redirect
 			// target has not been. Following would let a compromised
@@ -101,20 +98,6 @@ func NewService() *Service {
 			},
 		},
 	}
-}
-
-// WithPrivateAllowlist lets drains reach the private destinations on allow, for
-// an operator whose collector runs inside the network. Everything else stays
-// refused, and the check runs on every dial, so a name that later resolves
-// outside the list is still refused. It affects log drains only: the webhook,
-// dispatch, and notification senders keep their own guard.
-func (s *Service) WithPrivateAllowlist(allow *httputil.PrivateAllowlist) *Service {
-	if allow.IsEmpty() {
-		return s
-	}
-	s.allow = allow
-	s.client.Transport = httputil.NewExternalTransport(httputil.Allowing(allow))
-	return s
 }
 
 // WithRetryBackoff makes one DrainRunEvents call retry a timeout, a connection
@@ -153,7 +136,7 @@ func drainDedupeToken(drainID string, events []domain.RunEvent) string {
 // DrainRunEvents sends a batch of events to the drain endpoint. Errors never
 // carry the drain's credentials or URL query.
 func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, events []domain.RunEvent) error {
-	if err := s.validateEndpoint(ctx, drain.EndpointURL); err != nil {
+	if err := s.validate(ctx, drain.EndpointURL); err != nil {
 		return redactDrainError(drain, fmt.Errorf("drain endpoint rejected: %w", err))
 	}
 
@@ -181,15 +164,6 @@ func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, ev
 			return redactDrainError(drain, sendErr)
 		}
 	}
-}
-
-// validateEndpoint applies the SSRF guard to a drain endpoint, with the private
-// destinations of the operator's list let through.
-func (s *Service) validateEndpoint(ctx context.Context, endpoint string) error {
-	if s.allow.IsEmpty() {
-		return validateEndpointURL(endpoint)
-	}
-	return httputil.Allowing(s.allow).Validate(ctx, endpoint)
 }
 
 // drainErrorRetryable reports whether another attempt can help: only an
