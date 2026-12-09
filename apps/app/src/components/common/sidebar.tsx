@@ -38,6 +38,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Suspense, useEffect, useState } from "react";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { ChevronDownIcon, HelpCircleIcon, SearchIcon } from "@/lib/icons";
+import { DOCS_URL } from "@/lib/project-links";
 import type { Session } from "@/routes/__root";
 import OrganizationDropdownMenu from "../organization/organization-dropdown-menu";
 import ProjectSwitcher from "../project/project-switcher";
@@ -287,7 +288,7 @@ const AppSidebar = ({ session }: Props) => {
               render={(props) => (
                 <a
                   {...props}
-                  href="https://strait.dev/docs"
+                  href={DOCS_URL}
                   rel="noopener noreferrer"
                   target="_blank"
                 >
