@@ -21,8 +21,8 @@ func TestCronFireWorkersLeaveHalfTheBackgroundPoolToOtherLoops(t *testing.T) {
 		configured int
 		want       int
 	}{
-		{name: "default pool keeps the default when it fits", cfg: config.Config{Mode: "all", DBMaxConns: 100}, configured: 4, want: 4},
-		{name: "default pool size clamps the default", cfg: config.Config{Mode: "all", DBMaxConns: 50}, configured: 4, want: 3},
+		{name: "a roomier pool keeps a request of four", cfg: config.Config{Mode: "all", DBMaxConns: 100}, configured: 4, want: 4},
+		{name: "a request of four on the default pool is clamped", cfg: config.Config{Mode: "all", DBMaxConns: 50}, configured: 4, want: 3},
 		{name: "a large request is clamped", cfg: config.Config{Mode: "all", DBMaxConns: 50}, configured: 32, want: 3},
 		{name: "a worker node has a larger background pool", cfg: config.Config{Mode: "worker", DBMaxConns: 50}, configured: 32, want: 8},
 		{name: "an explicit background pool is the size the cap follows", cfg: config.Config{Mode: "all", DBMaxConns: 50, DBBackgroundMaxConns: 20}, configured: 32, want: 10},
@@ -38,6 +38,26 @@ func TestCronFireWorkersLeaveHalfTheBackgroundPoolToOtherLoops(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 			assert.LessOrEqual(t, got, max(limit, 1), "the workers never pass the limit")
 		})
+	}
+}
+
+// TestCronFireWorkersDefaultFitsTheDefaultPool keeps the shipped CRON_FIRE_WORKERS valid for the
+// shipped DB_MAX_CONNS: a start with no settings never lowers it and logs no warning.
+func TestCronFireWorkersDefaultFitsTheDefaultPool(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
+	t.Setenv("REDIS_URL", "redis://localhost:6379")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("STRAIT_ENV", "development")
+	t.Setenv("INTERNAL_SECRET", "test-secret-value")
+	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+	// The scheduler runs in the worker runtime, which modes all and worker start.
+	for _, mode := range []string{"all", "worker"} {
+		t.Setenv("MODE", mode)
+		cfg, err := config.Load()
+		require.NoError(t, err)
+
+		workers, limit := clampCronFireWorkers(cfg, cfg.CronFireWorkers)
+		assert.Equal(t, cfg.CronFireWorkers, workers, "mode %s: the default is lowered to %d", mode, limit)
 	}
 }
 

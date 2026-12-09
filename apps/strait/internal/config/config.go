@@ -342,8 +342,9 @@ type Config struct {
 	// CronFireWorkers is how many schedule fire transactions the schedule leader
 	// runs at once. Each owns the projects of one shard, and holds one
 	// background pool connection while it fires, so the scheduler lowers the
-	// count to half of that pool at start. Zero fires one at a time.
-	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"4"`
+	// count to half of that pool at start. Zero fires one at a time. The default
+	// is the most the default DB_MAX_CONNS allows, so a default start never lowers it.
+	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"3"`
 	BatchFlushInterval    time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
 	WebhookRequireTLS     bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`
 	EndpointRequireTLS    bool          `env:"ENDPOINT_REQUIRE_TLS" default:"false"`

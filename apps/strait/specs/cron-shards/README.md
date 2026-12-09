@@ -1,6 +1,6 @@
 # Cron shards
 
-The schedule leader fires with several workers at once (`CRON_FIRE_WORKERS`, default 4). Each
+The schedule leader fires with several workers at once (`CRON_FIRE_WORKERS`, default 3). Each
 worker takes a batch of due schedules, locks the admission lock of every project in the batch,
 counts and inserts runs against the project's quota, and commits. A worker takes only the
 schedules of its own shard (`store.TakeDueScheduleShard`): the shard of a project is a function of
