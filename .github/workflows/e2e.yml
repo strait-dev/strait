@@ -66,6 +66,9 @@ jobs:
       DEFAULT_API_KEY_RATE_LIMIT: "100000"
       DEFAULT_API_KEY_RATE_WINDOW_SECS: "60"
       TRIGGER_RATE_LIMIT_REQUESTS: "100000"
+      # The per-route limits (30 job creations a minute per address) are fixed in the
+      # route table. The server accepts this only because STRAIT_ENV is development.
+      ROUTE_RATE_LIMIT_MULTIPLIER: "100"
       # The gRPC worker journey dials this address.
       GRPC_PORT: 15053
       MODE: all

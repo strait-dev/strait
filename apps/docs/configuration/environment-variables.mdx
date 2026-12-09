@@ -168,6 +168,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
 | `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
+| `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per address. For a test backend that serves a whole suite from one address. The server refuses to start with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
 | `DEFAULT_API_KEY_RATE_LIMIT` | `0` | Requests per API key window for a key whose project has no configured limit. `0` turns the limit off. |
 | `DEFAULT_API_KEY_RATE_WINDOW_SECS` | `60` | Default API key rate-limit window in seconds. |
 | `MAX_BULK_TRIGGER_ITEMS` | `500` | Max items in one bulk trigger request. |

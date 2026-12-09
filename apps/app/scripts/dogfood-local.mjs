@@ -456,6 +456,7 @@ async function startBackend() {
       DEFAULT_API_KEY_RATE_LIMIT: "100000",
       DEFAULT_API_KEY_RATE_WINDOW_SECS: "60",
       TRIGGER_RATE_LIMIT_REQUESTS: "100000",
+      ROUTE_RATE_LIMIT_MULTIPLIER: "100",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

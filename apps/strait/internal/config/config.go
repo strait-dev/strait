@@ -171,6 +171,12 @@ type Config struct {
 	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10"`
 	TriggerRateLimitWindow   time.Duration `env:"TRIGGER_RATE_LIMIT_WINDOW" default:"1m"`
 
+	// RouteRateLimitMultiplier scales the fixed per-route limits, such as the 30 job creations
+	// a minute per address. A test backend that serves a whole suite from one address sets it so
+	// the suite's own setup calls are not refused. Load refuses a value above 1 unless
+	// STRAIT_ENV is development, dev, or test, so a deployment cannot loosen its limits with it.
+	RouteRateLimitMultiplier int `env:"ROUTE_RATE_LIMIT_MULTIPLIER" default:"1"`
+
 	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT" default:"30s"`
 	MaxRequestBodySize  int64         `env:"MAX_REQUEST_BODY_SIZE" default:"1048576"`
 	MaxBulkTriggerItems int           `env:"MAX_BULK_TRIGGER_ITEMS" default:"500"`
@@ -497,6 +503,7 @@ func validateLoaded(cfg *Config) error {
 		validateEncryptionConfig,
 		validateKeyProviderConfig,
 		validateCORSConfig,
+		validateRouteRateLimitConfig,
 		validateAuditConfig,
 		validateOperatorAlertConfig,
 		validateWorkerStreamConfig,
@@ -721,6 +728,26 @@ func IsRelaxedDeploymentEnvironment(environment string) bool {
 	default:
 		return false
 	}
+}
+
+// maxRouteRateLimitMultiplier bounds the multiplier so a per-route limit cannot overflow.
+const maxRouteRateLimitMultiplier = 1000
+
+func validateRouteRateLimitConfig(cfg *Config) error {
+	multiplier := cfg.RouteRateLimitMultiplier
+	switch {
+	case multiplier < 0 || multiplier > maxRouteRateLimitMultiplier:
+		return &domain.ConfigError{
+			Field:   "ROUTE_RATE_LIMIT_MULTIPLIER",
+			Message: fmt.Sprintf("must be between 1 and %d", maxRouteRateLimitMultiplier),
+		}
+	case multiplier > 1 && !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment):
+		return &domain.ConfigError{
+			Field:   "ROUTE_RATE_LIMIT_MULTIPLIER",
+			Message: "must be 1 unless STRAIT_ENV is development, dev, or test",
+		}
+	}
+	return nil
 }
 
 func validateAuditConfig(cfg *Config) error {

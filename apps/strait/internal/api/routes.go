@@ -101,10 +101,14 @@ func (s *Server) routes() chi.Router {
 	// (TriggerRateLimitRequests) is configured, so that per-route limits always
 	// apply in production but can be disabled entirely in tests by zeroing both.
 	rateLimitEnabled := s.config.RateLimitRequests > 0 || s.config.TriggerRateLimitRequests > 0
+	// routeLimitMultiplier is 1 in every deployment; config.Load refuses a larger value outside
+	// development and test, where a suite that shares one address needs the room.
+	routeLimitMultiplier := max(s.config.RouteRateLimitMultiplier, 1)
 	rateLimit := func(requests int, window time.Duration) func(http.Handler) http.Handler {
 		if !rateLimitEnabled {
 			return func(next http.Handler) http.Handler { return next }
 		}
+		requests *= routeLimitMultiplier
 		// Use the trusted-proxy-aware key func instead of httprate's
 		// LimitByIP, which keys on r.RemoteAddr only. Behind a load
 		// balancer that's the LB's address, so all traffic shares one
