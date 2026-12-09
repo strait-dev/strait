@@ -89,12 +89,12 @@ func (c pgQueClient) consumerLag(ctx context.Context, queueName string) (int64, 
 	return lag, nil
 }
 
-// receiveWithLag receives and reads the consumer lag in one round trip and one transaction. A
-// claim that finds nothing used to pay a transaction for each, and the database counts each as a
-// commit. The lag is read whether or not the receive found events, because the caller needs it
-// only when it did not and cannot know that beforehand; it is one small statement. The bool is
-// false when the handle cannot send a batch, and nothing ran. The tick that precedes a claim is
-// not part of this transaction: the receive must see a tick that was committed before it.
+// receiveWithLag receives and reads the consumer lag in one round trip and one transaction, so
+// a claim that finds nothing costs one commit and not one for each statement. The lag is read
+// whether or not the receive found events, because the caller needs it only when it did not and
+// cannot know that beforehand; it is one small statement. The bool is false when the handle
+// cannot send a batch, and nothing ran. The tick that precedes a claim is not part of this
+// transaction: the receive must see a tick that was committed before it.
 func (c pgQueClient) receiveWithLag(ctx context.Context, queueName string, maxReturn int) (messages []pgQueMessage, lag int64, ran bool, err error) {
 	sender, ok := c.db.(batchSender)
 	if !ok {
