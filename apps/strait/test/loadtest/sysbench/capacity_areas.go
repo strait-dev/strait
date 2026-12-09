@@ -13,7 +13,7 @@ func allAreas() []area {
 	chain.Tuned = true
 	chain.Hold = 20 * time.Second
 	diamond := workflowArea("05-dag-diamond", "Workflow DAG: a diamond", "runs/s", kindRate,
-		[]float64{5, 10, 25, 50, 100, 200}, diamondShape, 0)
+		[]float64{5, 10, 25, 50, 75, 100, 200}, diamondShape, 0)
 	diamond.Tuned = true
 	areas := make([]area, 0, 24)
 	areas = append(areas,
