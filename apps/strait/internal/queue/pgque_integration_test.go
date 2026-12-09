@@ -1464,3 +1464,65 @@ func TestPgQue_EnqueueUsesTheTransactionOnItsContext(t *testing.T) {
 		require.NoError(t, q.Enqueue(store.ContextWithTx(ctx, tx), accepted), "the next enqueue of the transaction works")
 	})
 }
+
+// A claim that comes right after another one on the same route still sees the event it was woken
+// for: it waits out the rest of the forced-tick gap instead of finding the queue empty, which
+// would leave the event to the next poll.
+func TestPgQue_ClaimWaitsOutTheForcedTickGap(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-tick-gap"))
+	const gap = 300 * time.Millisecond
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
+		TickInterval:  10 * time.Millisecond,
+		ForcedTickGap: gap,
+		ConsumerName:  "test-" + newID(),
+		NackDelay:     10 * time.Millisecond,
+		ReceiveWindow: 100,
+	})
+
+	first := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+	require.NoError(t, q.Enqueue(ctx, first))
+	claimed, err := q.DequeueN(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	require.Equal(t, first.ID, claimed[0].ID)
+
+	second := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+	require.NoError(t, q.Enqueue(ctx, second))
+	started := time.Now()
+	claimed, err = q.DequeueN(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1, "the claim found the queue empty inside the gap")
+	assert.Equal(t, second.ID, claimed[0].ID)
+	assert.Less(t, time.Since(started), 3*gap)
+}
+
+// A claim that took every event of a batch smaller than the receive window returns at once. The
+// next batch can only hold events that arrived later, and each of those woke the executor itself,
+// so waiting for it would hold back the runs already claimed.
+func TestPgQue_ClaimOfASmallBatchDoesNotLookForAnotherBatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-pgque-small-batch"))
+	const gap = 2 * time.Second
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
+		TickInterval:  10 * time.Millisecond,
+		ForcedTickGap: gap,
+		ConsumerName:  "test-" + newID(),
+		NackDelay:     10 * time.Millisecond,
+		ReceiveWindow: 100,
+	})
+
+	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+	require.NoError(t, q.Enqueue(ctx, run))
+	started := time.Now()
+	claimed, err := q.DequeueN(ctx, 8)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	assert.Less(t, time.Since(started), gap/2, "the claim looked for a second batch, which waits out the tick gap")
+}

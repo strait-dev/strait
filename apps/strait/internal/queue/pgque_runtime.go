@@ -186,11 +186,25 @@ func (q *PgQueQueue) ensureRoute(ctx context.Context, db store.DBTX, routeKey, q
 	return client.registerConsumer(ctx, queueName)
 }
 
+// maybeForceTick makes the events committed so far visible to receive, at most once per
+// ForcedTickGap for a route. A claim that comes sooner waits out the rest of the gap instead of
+// skipping the tick: the wake that started it is spent, and a claim that found nothing would
+// leave the event to the next poll. The caller holds state.mu.
 func (q *PgQueQueue) maybeForceTick(ctx context.Context, state *pgQueRouteState, queueName string) {
-	if !state.lastForceTick.IsZero() && time.Since(state.lastForceTick) < q.cfg.TickInterval {
-		return
+	if !state.lastForceTick.IsZero() {
+		if wait := q.cfg.ForcedTickGap - time.Since(state.lastForceTick); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
 	}
-	if err := q.forceTickQueue(ctx, queueName); err == nil {
+	err := q.forceTickQueue(ctx, queueName)
+	slog.Warn("ZZ force-tick-done", "t", time.Now().UTC().Format("15:04:05.000000"))
+	if err == nil {
 		state.lastForceTick = time.Now()
 	}
 }

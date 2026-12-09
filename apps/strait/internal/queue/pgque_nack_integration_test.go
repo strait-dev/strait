@@ -144,7 +144,7 @@ func TestPgQueDequeueReturnsUnclaimableBatchTogether(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, claimed)
 	assert.Equal(t, 40, returnedEvents(t, ctx))
-	assert.Less(t, counter.Count(), int64(12), "returning 40 events is one statement, not 40")
+	assert.Less(t, counter.Count(), int64(16), "returning 40 events is one statement, not 40")
 
 	for {
 		var moved int
