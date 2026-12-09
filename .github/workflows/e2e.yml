@@ -56,6 +56,9 @@ jobs:
       BETTER_AUTH_SECRET: e2e-better-auth-secret-for-testing-only
       BETTER_AUTH_URL: http://localhost:5173
       STRAIT_API_URL: http://localhost:8080
+      STRAIT_ENV: development
+      # The suite's fake customer endpoint listens on loopback.
+      ALLOW_PRIVATE_ENDPOINTS: "true"
       MODE: all
       PORT: 8080
       E2E_USER_EMAIL: e2e-test@strait.dev
@@ -83,6 +86,10 @@ jobs:
         working-directory: apps/strait
         run: go run ./cmd/strait migrate up
 
+      - name: Run auth database migrations
+        working-directory: apps/app
+        run: bun run db:migrate:bun
+
       - name: Build and start Go backend
         working-directory: apps/strait
         run: |
@@ -96,7 +103,7 @@ jobs:
           DISABLE_NGROK: "1"
           PORT: "5173"
         run: |
-          bun run build
+          bun run build:node
           nohup bun run start > /tmp/strait-app.log 2>&1 &
           echo "App PID: $!"
 
