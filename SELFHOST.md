@@ -1,6 +1,6 @@
 # Self-Hosting Strait
 
-This guide is for running Strait yourself. Use it when you need local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, and the Strait process. If you want the hosted product, start with the [Cloud quickstart](apps/docs/quickstart.mdx).
+This guide is for running Strait yourself. Use it for local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, and the Strait process. To try Strait with the SDK first, start with the [quickstart](apps/docs/quickstart.mdx).
 
 Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest way to stand up the full stack on one host:
 
@@ -11,7 +11,7 @@ Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest wa
 - A POSIX-compatible shell
 - Free ports `3000` and `8080` on the host, or adjust the Compose files before starting
 
-You do not need a Strait Cloud account or hosted control plane to run the stack.
+Strait is self-hosted only. You do not need an account with anyone to run the stack.
 
 ## Quick Start
 
@@ -39,6 +39,12 @@ STRAIT_IMAGE=registry.example.com/strait:your-tag
 STRAIT_APP_IMAGE=registry.example.com/strait-app:your-tag
 STRAIT_PULL_POLICY=missing
 ```
+
+The dashboard is served at `http://localhost:3000` and the API at `http://localhost:8080`. The stack
+sets the API's `CORS_ALLOWED_ORIGINS` to the dashboard origin, so only the dashboard may call the API
+from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set
+`DASHBOARD_ORIGIN=https://strait.example.com` in `.env.selfhost`. It sets the dashboard's
+`BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together.
 
 Sign-up and password mail go through Resend. Set `RESEND_API_KEY` in `.env.selfhost`; without a real
 key no verification mail is sent, so nobody can sign in to the dashboard. The API works without it.
@@ -133,7 +139,7 @@ Back up PostgreSQL before upgrades or host maintenance. The helper script writes
 ./packages/scripts/selfhost-backup.sh
 ```
 
-For production, put TLS termination, authentication, firewalling, and backups under your own infrastructure controls. The community stack is designed to be owned by the operator; Strait Cloud support does not have access to self-hosted databases or hosts.
+For production, put TLS termination, authentication, firewalling, and backups under your own infrastructure controls. You own the stack: the Strait maintainers have no access to your databases or hosts.
 
 ## Support
 

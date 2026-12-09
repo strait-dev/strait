@@ -37,7 +37,7 @@ x-dashboard-env: &dashboard-env
   INTERNAL_SECRET: ""
   SECRET_ENCRYPTION_KEY: ""
   AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
-  BETTER_AUTH_URL: http://localhost:3000
+  BETTER_AUTH_URL: ${DASHBOARD_ORIGIN:-http://localhost:3000}
   # Sign-up and password mail needs a real key.
   RESEND_API_KEY: ${RESEND_API_KEY:-re_selfhost_placeholder}
 
@@ -89,6 +89,10 @@ services:
       DATABASE_URL: postgres://strait_app:${STRAIT_APP_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
       DATABASE_PURGE_URL: postgres://strait_purge:${STRAIT_PURGE_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
       OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}
+      # Only the dashboard origin may call the API from a browser. Set
+      # DASHBOARD_ORIGIN in .env.selfhost when the dashboard is not served at
+      # http://localhost:3000.
+      CORS_ALLOWED_ORIGINS: ${DASHBOARD_ORIGIN:-http://localhost:3000}
     depends_on:
       strait-roles:
         condition: service_completed_successfully
