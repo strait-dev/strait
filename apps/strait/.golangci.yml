@@ -1638,7 +1638,7 @@ linters:
         - pattern: '^http\.(DefaultClient|DefaultTransport|Get|Post|PostForm|Head)$'
           msg: these skip the SSRF guard; build a client whose transport is httputil.NewExternalTransport
         - pattern: '^net\.(Dial|DialTimeout|DialIP|DialTCP|DialUDP|DialUnix|Dialer)$'
-          msg: raw dials skip the SSRF guard; use httputil.SafeDialContext
+          msg: raw dials skip the SSRF guard; build the transport with httputil.NewExternalTransport
         - pattern: '^time\.(Now|Since|Until)$'
           msg: rules is pure; the caller passes the time in its facts
     govet:

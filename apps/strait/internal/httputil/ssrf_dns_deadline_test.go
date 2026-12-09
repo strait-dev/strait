@@ -21,7 +21,7 @@ func TestDUR330_TheGuardedDialDoesNotOutliveItsContextInADNSLookup(t *testing.T)
 		<-release
 		return []string{"93.184.216.34"}, nil
 	}
-	dial := safeDialContext(false, func(context.Context, string, string) (net.Conn, error) {
+	dial := safeDialContext(nil, func(context.Context, string, string) (net.Conn, error) {
 		t.Error("the dial ran although the lookup never answered")
 		return nil, errors.New("unreachable")
 	})
@@ -49,7 +49,7 @@ func TestDUR330_ALookupThatAnswersInTimeStillDials(t *testing.T) {
 	t.Cleanup(func() { lookupHost = orig })
 	lookupHost = func(string) ([]string, error) { return []string{"93.184.216.34"}, nil }
 	var dialed string
-	dial := safeDialContext(false, func(_ context.Context, _, address string) (net.Conn, error) {
+	dial := safeDialContext(nil, func(_ context.Context, _, address string) (net.Conn, error) {
 		dialed = address
 		return nil, errors.New("stop")
 	})

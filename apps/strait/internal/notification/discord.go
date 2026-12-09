@@ -22,7 +22,7 @@ func NewDiscordSender(client *http.Client) *DiscordSender {
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(false),
+			Transport: httputil.NewExternalTransport(httputil.Strict()),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -43,7 +43,7 @@ func (d *DiscordSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if cfg.WebhookURL == "" {
 		return fmt.Errorf("discord webhook_url is empty")
 	}
-	if err := httputil.ValidateExternalURLContext(ctx, cfg.WebhookURL); err != nil {
+	if err := httputil.Strict().Validate(ctx, cfg.WebhookURL); err != nil {
 		return fmt.Errorf("discord webhook_url rejected: %w", err)
 	}
 

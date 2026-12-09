@@ -52,7 +52,7 @@ func NewHTTPClient(cfg HTTPClientConfig) *http.Client {
 		perHost = defaultMaxIdleConnsPerHost
 	}
 
-	transport := httputil.NewExternalTransport(cfg.AllowPrivateEndpoints)
+	transport := httputil.NewExternalTransport(httputil.AllowPrivate(cfg.AllowPrivateEndpoints))
 	transport.MaxIdleConns = max(defaultMaxIdleConns, perHost)
 	transport.MaxIdleConnsPerHost = perHost
 	transport.IdleConnTimeout = idleTimeout

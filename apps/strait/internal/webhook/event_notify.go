@@ -243,9 +243,9 @@ func NewDeliveryWorker(store DeliveryStore, logger *slog.Logger, opts ...Deliver
 func (n *DeliveryWorker) rebuildHTTPClient() {
 	// Per-request timeout via context; see attemptDelivery. Redirect following
 	// is disabled to keep the SSRF guard intact on every hop.
-	transport := newDefaultDeliveryTransport(n.allowPrivateEndpoints)
+	transport := newDefaultDeliveryTransport(httputil.AllowPrivate(n.allowPrivateEndpoints))
 	if n.httpTransportTuned {
-		transport = httputil.NewExternalTransport(n.allowPrivateEndpoints)
+		transport = httputil.NewExternalTransport(httputil.AllowPrivate(n.allowPrivateEndpoints))
 	}
 	if n.httpIdleConnTimeout > 0 {
 		transport.IdleConnTimeout = n.httpIdleConnTimeout

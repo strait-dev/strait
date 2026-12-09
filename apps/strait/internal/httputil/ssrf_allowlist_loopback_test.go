@@ -39,10 +39,10 @@ func TestEVT277_UnspecifiedAddressIsNeverDialable(t *testing.T) {
 		require.NoError(t, err)
 
 		setLookup(t, func(string) ([]string, error) { return []string{"::"}, nil })
-		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", named))
+		require.Error(t, Allowing(named).Validate(context.Background(), "http://collector.internal/push"))
 
 		dialer := &net.Dialer{Timeout: time.Second}
-		dial := safeDialContextAllowing(false, named, dialer.DialContext)
+		dial := safeDialContext(named, dialer.DialContext)
 		conn, err := dial(context.Background(), "tcp", net.JoinHostPort("collector.internal", port))
 		if conn != nil {
 			_ = conn.Close()
@@ -61,15 +61,15 @@ func TestEVT277_UnspecifiedAddressIsNeverDialable(t *testing.T) {
 			setLookup(t, func(string) ([]string, error) { return []string{answer}, nil })
 			for _, allow := range []*PrivateAllowlist{named, everything} {
 				rec := &dialRecorder{}
-				_, err := safeDialContextAllowing(false, allow, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
+				_, err := safeDialContext(allow, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
 				require.ErrorIs(t, err, errResolvedPrivate, answer)
 				assert.Empty(t, rec.addrs(), answer)
-				require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", allow), answer)
+				require.Error(t, Allowing(allow).Validate(context.Background(), "http://collector.internal/push"), answer)
 			}
 		}
 		for _, address := range []string{"[::]:3100", "0.0.0.0:3100"} {
 			rec := &dialRecorder{}
-			_, err := safeDialContextAllowing(false, everything, rec.dial)(context.Background(), "tcp", address)
+			_, err := safeDialContext(everything, rec.dial)(context.Background(), "tcp", address)
 			require.Error(t, err, address)
 			assert.Empty(t, rec.addrs(), address)
 		}
@@ -93,10 +93,10 @@ func TestEVT278_ListedNameNeverReachesLoopbackThroughAnEmbeddedForm(t *testing.T
 		for _, answer := range loopbackForms {
 			setLookup(t, func(string) ([]string, error) { return []string{answer}, nil })
 			rec := &dialRecorder{}
-			_, err := safeDialContextAllowing(false, named, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
+			_, err := safeDialContext(named, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
 			require.ErrorIs(t, err, errResolvedPrivate, answer)
 			assert.Empty(t, rec.addrs(), answer)
-			require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", named), answer)
+			require.Error(t, Allowing(named).Validate(context.Background(), "http://collector.internal/push"), answer)
 		}
 	})
 
@@ -108,7 +108,7 @@ func TestEVT278_ListedNameNeverReachesLoopbackThroughAnEmbeddedForm(t *testing.T
 		} {
 			setLookup(t, func(string) ([]string, error) { return []string{answer}, nil })
 			rec := &dialRecorder{}
-			_, err := safeDialContextAllowing(false, named, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
+			_, err := safeDialContext(named, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
 			require.EqualError(t, err, "recorded dial", answer)
 			assert.Equal(t, []string{want}, rec.addrs(), answer)
 		}
@@ -119,7 +119,7 @@ func TestEVT278_ListedNameNeverReachesLoopbackThroughAnEmbeddedForm(t *testing.T
 		for _, answer := range []string{"::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::", "::1"} {
 			setLookup(t, func(string) ([]string, error) { return []string{answer}, nil })
 			rec := &dialRecorder{}
-			_, err := safeDialContextAllowing(false, named, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
+			_, err := safeDialContext(named, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
 			require.ErrorIs(t, err, errResolvedPrivate, answer)
 			assert.Empty(t, rec.addrs(), answer)
 		}
@@ -134,7 +134,7 @@ func TestEVT278_ListedNameNeverReachesLoopbackThroughAnEmbeddedForm(t *testing.T
 		} {
 			setLookup(t, func(string) ([]string, error) { return []string{answer}, nil })
 			rec := &dialRecorder{}
-			_, err := safeDialContextAllowing(false, explicit, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
+			_, err := safeDialContext(explicit, rec.dial)(context.Background(), "tcp", "collector.internal:3100")
 			require.EqualError(t, err, "recorded dial", answer)
 			assert.Equal(t, []string{want}, rec.addrs(), answer)
 		}

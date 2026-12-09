@@ -57,7 +57,7 @@ func TestEVT271_ListedPrivateDestinationIsDialed(t *testing.T) {
 	} {
 		t.Run("EVT-271 dial "+name, func(t *testing.T) {
 			rec := &dialRecorder{}
-			dial := safeDialContextAllowing(false, allow, rec.dial)
+			dial := safeDialContext(allow, rec.dial)
 			_, err := dial(context.Background(), "tcp", address)
 			require.EqualError(t, err, "recorded dial", "the guard let the dial through")
 			assert.Equal(t, []string{address}, rec.addrs())
@@ -65,14 +65,14 @@ func TestEVT271_ListedPrivateDestinationIsDialed(t *testing.T) {
 	}
 
 	t.Run("EVT-271 registration accepts an IP literal in the list", func(t *testing.T) {
-		viaList, err := ValidateExternalURLViaList(context.Background(), "http://10.20.4.5:3100/push", allow)
+		viaList, err := Allowing(allow).ValidateViaList(context.Background(), "http://10.20.4.5:3100/push")
 		require.NoError(t, err)
 		assert.True(t, viaList, "the list admitted it, so a port list for public hosts need not apply")
 	})
 
 	t.Run("EVT-271 a public destination is not via the list", func(t *testing.T) {
 		publicLookup(t)
-		viaList, err := ValidateExternalURLViaList(context.Background(), "https://example.com/logs", allow)
+		viaList, err := Allowing(allow).ValidateViaList(context.Background(), "https://example.com/logs")
 		require.NoError(t, err)
 		assert.False(t, viaList)
 	})
@@ -89,7 +89,7 @@ func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
 	} {
 		t.Run("EVT-272 dial "+name, func(t *testing.T) {
 			rec := &dialRecorder{}
-			dial := safeDialContextAllowing(false, allow, rec.dial)
+			dial := safeDialContext(allow, rec.dial)
 			_, err := dial(context.Background(), "tcp", address)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "ssrf: blocked private dial address")
@@ -99,16 +99,16 @@ func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
 
 	t.Run("EVT-272 an empty list refuses what it always refused", func(t *testing.T) {
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, nil, rec.dial)
+		dial := safeDialContext(nil, rec.dial)
 		_, err := dial(context.Background(), "tcp", "10.20.4.5:3100")
 		require.Error(t, err)
 		assert.Empty(t, rec.addrs())
-		require.Error(t, ValidateExternalURL("http://10.20.4.5:3100/push"))
+		require.Error(t, Strict().Validate(context.Background(), "http://10.20.4.5:3100/push"))
 	})
 
 	t.Run("EVT-272 registration refuses an unlisted literal and localhost", func(t *testing.T) {
 		for _, u := range []string{"http://10.21.0.1/push", "http://127.0.0.1/push", "http://localhost/push"} {
-			require.Error(t, ValidateExternalURLAllowing(context.Background(), u, allow), u)
+			require.Error(t, Allowing(allow).Validate(context.Background(), u), u)
 		}
 	})
 }
@@ -118,10 +118,10 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 
 	t.Run("EVT-273 a name whose private answer is listed is dialed at that answer", func(t *testing.T) {
 		setLookup(t, func(string) ([]string, error) { return []string{"10.20.4.5"}, nil })
-		require.NoError(t, ValidateExternalURLAllowing(context.Background(), "http://collector.corp.example/push", allow))
+		require.NoError(t, Allowing(allow).Validate(context.Background(), "http://collector.corp.example/push"))
 
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, allow, rec.dial)
+		dial := safeDialContext(allow, rec.dial)
 		_, err := dial(context.Background(), "tcp", "collector.corp.example:3100")
 		require.EqualError(t, err, "recorded dial")
 		assert.Equal(t, []string{"10.20.4.5:3100"}, rec.addrs())
@@ -129,10 +129,10 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 
 	t.Run("EVT-273 a name with one unlisted private answer is refused", func(t *testing.T) {
 		setLookup(t, func(string) ([]string, error) { return []string{"10.20.4.5", "10.99.0.1"}, nil })
-		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://mixed.corp.example/push", allow))
+		require.Error(t, Allowing(allow).Validate(context.Background(), "http://mixed.corp.example/push"))
 
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, allow, rec.dial)
+		dial := safeDialContext(allow, rec.dial)
 		_, err := dial(context.Background(), "tcp", "mixed.corp.example:3100")
 		require.ErrorIs(t, err, errResolvedPrivate)
 		assert.Empty(t, rec.addrs())
@@ -146,10 +146,10 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 			}
 			return []string{"10.99.0.1"}, nil
 		})
-		require.NoError(t, ValidateExternalURLAllowing(context.Background(), "http://rebind.corp.example/push", allow))
+		require.NoError(t, Allowing(allow).Validate(context.Background(), "http://rebind.corp.example/push"))
 
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, allow, rec.dial)
+		dial := safeDialContext(allow, rec.dial)
 		_, err := dial(context.Background(), "tcp", "rebind.corp.example:3100")
 		require.ErrorIs(t, err, errResolvedPrivate)
 		assert.Empty(t, rec.addrs(), "the second answer was never dialed")
@@ -158,7 +158,7 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	t.Run("EVT-273 a name that rebinds to loopback is refused", func(t *testing.T) {
 		setLookup(t, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, allow, rec.dial)
+		dial := safeDialContext(allow, rec.dial)
 		_, err := dial(context.Background(), "tcp", "rebind.corp.example:3100")
 		require.ErrorIs(t, err, errResolvedPrivate)
 		assert.Empty(t, rec.addrs())
@@ -167,9 +167,9 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	t.Run("EVT-273 a listed host name allows its private answers, an unlisted name does not", func(t *testing.T) {
 		named := mustAllowlist(t, "loki.internal")
 		setLookup(t, func(string) ([]string, error) { return []string{"10.77.0.2"}, nil })
-		require.NoError(t, ValidateExternalURLAllowing(context.Background(), "http://loki.internal/push", named))
-		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://other.internal/push", named))
-		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://sub.loki.internal/push", named))
+		require.NoError(t, Allowing(named).Validate(context.Background(), "http://loki.internal/push"))
+		require.Error(t, Allowing(named).Validate(context.Background(), "http://other.internal/push"))
+		require.Error(t, Allowing(named).Validate(context.Background(), "http://sub.loki.internal/push"))
 	})
 }
 
@@ -178,9 +178,9 @@ func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) 
 
 	t.Run("EVT-276 a listed name that resolves to loopback is refused", func(t *testing.T) {
 		named := mustAllowlist(t, "collector.internal")
-		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", named))
+		require.Error(t, Allowing(named).Validate(context.Background(), "http://collector.internal/push"))
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, named, rec.dial)
+		dial := safeDialContext(named, rec.dial)
 		_, err := dial(context.Background(), "tcp", "collector.internal:3100")
 		require.ErrorIs(t, err, errResolvedPrivate)
 		assert.Empty(t, rec.addrs(), "loopback was never dialed")
@@ -188,9 +188,9 @@ func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) 
 
 	t.Run("EVT-276 a listed name reaches loopback when a loopback range is listed too", func(t *testing.T) {
 		named := mustAllowlist(t, "collector.internal", "127.0.0.1/32")
-		require.NoError(t, ValidateExternalURLAllowing(context.Background(), "http://collector.internal/push", named))
+		require.NoError(t, Allowing(named).Validate(context.Background(), "http://collector.internal/push"))
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, named, rec.dial)
+		dial := safeDialContext(named, rec.dial)
 		_, err := dial(context.Background(), "tcp", "collector.internal:3100")
 		require.EqualError(t, err, "recorded dial", "the guard let the dial through")
 		assert.Equal(t, []string{"127.0.0.1:3100"}, rec.addrs())
@@ -206,22 +206,22 @@ func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 			"[::ffff:169.254.169.254]:80", "[64:ff9b::a9fe:a9fe]:80",
 		} {
 			rec := &dialRecorder{}
-			dial := safeDialContextAllowing(false, broad, rec.dial)
+			dial := safeDialContext(broad, rec.dial)
 			_, err := dial(context.Background(), "tcp", address)
 			require.Error(t, err, address)
 			assert.Empty(t, rec.addrs(), address)
 		}
 		for _, u := range []string{"http://169.254.169.254/latest/meta-data/", "http://168.63.129.16/", "http://metadata.google.internal/", "http://instance-data.ec2.internal/"} {
-			require.Error(t, ValidateExternalURLAllowing(context.Background(), u, broad), u)
+			require.Error(t, Allowing(broad).Validate(context.Background(), u), u)
 		}
 	})
 
 	t.Run("EVT-274 a listed name that resolves to metadata is refused", func(t *testing.T) {
 		named := mustAllowlist(t, "evil.corp.example")
 		setLookup(t, func(string) ([]string, error) { return []string{"169.254.169.254"}, nil })
-		require.Error(t, ValidateExternalURLAllowing(context.Background(), "http://evil.corp.example/", named))
+		require.Error(t, Allowing(named).Validate(context.Background(), "http://evil.corp.example/"))
 		rec := &dialRecorder{}
-		dial := safeDialContextAllowing(false, named, rec.dial)
+		dial := safeDialContext(named, rec.dial)
 		_, err := dial(context.Background(), "tcp", "evil.corp.example:80")
 		require.ErrorIs(t, err, errResolvedPrivate)
 		assert.Empty(t, rec.addrs())
@@ -230,20 +230,20 @@ func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 	t.Run("EVT-274 odd IP notation stays refused whatever is listed", func(t *testing.T) {
 		everything := mustAllowlist(t, "0.0.0.0/0")
 		for _, u := range []string{"http://0177.0.0.1/", "http://2130706433/", "http://127.1/"} {
-			require.Error(t, ValidateExternalURLAllowing(context.Background(), u, everything), u)
+			require.Error(t, Allowing(everything).Validate(context.Background(), u), u)
 		}
 	})
 
 	t.Run("EVT-274 the guard of every other caller does not see the list", func(t *testing.T) {
 		_ = mustAllowlist(t, "10.0.0.0/8", "127.0.0.0/8")
-		require.Error(t, ValidateExternalURL("http://10.1.2.3/hook"))
-		require.Error(t, ValidateExternalURLContext(context.Background(), "http://127.0.0.1/hook"))
+		require.Error(t, Strict().Validate(context.Background(), "http://10.1.2.3/hook"))
+		require.Error(t, Strict().Validate(context.Background(), "http://127.0.0.1/hook"))
 
 		rec := &dialRecorder{}
-		_, err := SafeDialContext(false)(context.Background(), "tcp", "10.1.2.3:80")
+		_, err := testSafeDial(nil)(context.Background(), "tcp", "10.1.2.3:80")
 		require.Error(t, err)
 		assert.Empty(t, rec.addrs())
-		_, err = newExternalTransport(false, rec.dial).DialContext(context.Background(), "tcp", "127.0.0.1:80")
+		_, err = newExternalTransport(nil, rec.dial).DialContext(context.Background(), "tcp", "127.0.0.1:80")
 		require.Error(t, err)
 		assert.Empty(t, rec.addrs())
 	})

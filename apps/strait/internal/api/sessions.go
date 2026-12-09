@@ -67,7 +67,7 @@ func isOrganizationBudgetRoute(method, path string) bool {
 func newKeySetClient() *http.Client {
 	return &http.Client{
 		Timeout:       10 * time.Second,
-		Transport:     httputil.NewExternalTransport(true),
+		Transport:     httputil.NewExternalTransport(httputil.AllowPrivate(true)),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

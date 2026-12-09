@@ -221,7 +221,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		authToken:         authToken,
 		client: &http.Client{
 			Timeout:   30 * time.Second,
-			Transport: newAuditSIEMTransport(false),
+			Transport: newAuditSIEMTransport(httputil.Strict()),
 			// SIEM endpoint URL is validated, but a redirect target is not.
 			// Refuse redirects to prevent SSRF pivots from a compromised
 			// or misconfigured SIEM receiver.

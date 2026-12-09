@@ -8,18 +8,21 @@ it; nothing outbound to a customer address bypasses it.
 
 ## Interface
 
-- `ValidateExternalURL(raw)` and `ValidateExternalURLContext(ctx, raw)`: refuse an empty URL, a scheme
-  other than http and https, a missing host, internal host names and their subdomains, ambiguous IP
-  spellings (octal, short and integer forms), private IP literals, and names that resolve to private
-  addresses. The lookup has its own deadline.
-- `SafeDialContext(allowPrivate)` and `NewExternalTransport(allowPrivate)`: resolve the host
-  themselves, refuse every private answer, and dial the vetted IP literal. The transport sets no proxy,
-  so `HTTP_PROXY` never reroutes a call around the guard, and requires TLS 1.2 or newer.
-- `ParsePrivateAllowlist(entries)`, `ValidateExternalURLAllowing`, `ValidateExternalURLViaList`, and
-  `NewExternalTransportAllowing`: the same checks with the private destinations of an operator list
-  let through, for log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs,
-  and CIDRs. Link-local, multicast, and the cloud metadata addresses and names are never let through,
-  and the dial-time check runs against the list on every dial. A nil list is the plain guard.
+- `Guard`: the policy of one kind of sender, which private destinations it may reach. `Strict()` (also
+  the zero value) reaches none, `AllowPrivate(on)` is the `ALLOW_PRIVATE_ENDPOINTS` switch of a local or
+  self-host deployment (every destination when on), and `Allowing(list)` also lets an operator list through.
+- `NewExternalTransport(guard)`: an HTTP transport that resolves the host itself, refuses every private
+  answer the guard does not allow, and dials the vetted IP literal. It sets no proxy, so `HTTP_PROXY`
+  never reroutes a call around the guard, and requires TLS 1.2 or newer.
+- `Guard.Validate(ctx, raw)` and `Guard.ValidateViaList(ctx, raw)`: refuse an empty URL, a scheme other
+  than http and https, a missing host, internal host names and their subdomains, ambiguous IP spellings
+  (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
+  lookup has its own deadline and ends with `ctx`. `ValidateViaList` also says whether the URL was admitted
+  only because of the list, so a caller can skip its port list for it.
+- `ParsePrivateAllowlist(entries)` and `PrivateAllowlist`: the operator list of private destinations, for
+  log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs, and CIDRs.
+  Link-local, multicast, the unspecified addresses, and the cloud metadata addresses and names are never
+  let through, and the dial-time check runs against the list on every dial. A nil list allows nothing.
 - `WithoutRedirectLocation(base)`: a round tripper that strips `Location` from a 3xx answer, so an
   internal address in a redirect cannot reach a client error message.
 - `RedactURLForLog(raw)` and `SanitizeHTTPClientError(err)`: log-safe forms of a URL and of a client
@@ -32,8 +35,9 @@ The blocked ranges, name normalization, DNS timeouts, and the dial-time check.
 
 ## Seams
 
-The resolver and the final dial are injected inside the package for tests. `allowPrivate` is the
-one switch a deployment has (`ALLOW_PRIVATE_ENDPOINTS`, for local and self-host work).
+The resolver and the final dial are injected inside the package for tests. `AllowPrivate` is the one
+switch a deployment has (`ALLOW_PRIVATE_ENDPOINTS`, for local and self-host work); inside the package it
+is a list that allows everything, so there is one policy type and not a flag beside it.
 
 ## Edges
 
@@ -64,7 +68,7 @@ None.
 - A listed host name reaches any private answer except loopback, in any spelling (`::1`, IPv4-mapped,
   IPv4-compatible, NAT64, 6to4). Only an entry that lists a loopback address or range opens it. The
   unspecified addresses (`0.0.0.0`, `::`) are never dialable, because a dial to them reaches the local host.
-- `allowPrivate` is for self-hosted and test use. A deployment that serves untrusted customers never sets it.
+- `AllowPrivate(true)` is for self-hosted and test use. A deployment that serves untrusted customers never sets it.
 
 ## Testing
 
@@ -73,5 +77,5 @@ deadlines, and redirects (adversarial and sweep files). Scenario prefix: `SSRF`.
 
 ## Changing it
 
-A new outbound path uses `NewExternalTransport`, and its tests add a case to the SSRF sweep. A change
+A new outbound path uses `NewExternalTransport` with a `Guard`, and its tests add a case to the SSRF sweep. A change
 to the guard updates `docs/architecture/security.md` and `apps/docs/guides/security.mdx`.

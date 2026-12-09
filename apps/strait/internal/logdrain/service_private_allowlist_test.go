@@ -64,7 +64,7 @@ func TestDrainRunEvents_UnlistedPrivateEndpointIsRefused_EVT272(t *testing.T) {
 
 	t.Run("EVT-272 no list keeps the refusal", func(t *testing.T) {
 		restore := validateEndpointURL
-		validateEndpointURL = httputil.ValidateExternalURL
+		validateEndpointURL = strictEndpointValidator
 		t.Cleanup(func() { validateEndpointURL = restore })
 
 		err := sendOne(NewService().WithPrivateAllowlist(nil), endpoint)

@@ -38,7 +38,7 @@ func NewOperatorWebhook(endpoint string) *OperatorWebhook {
 		endpoint: endpoint,
 		client: &http.Client{
 			Timeout:   operatorWebhookTimeout,
-			Transport: newOperatorWebhookTransport(false),
+			Transport: newOperatorWebhookTransport(httputil.Strict()),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

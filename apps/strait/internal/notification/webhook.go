@@ -63,7 +63,7 @@ func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *Webhook
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(w.allowPrivateEndpoints),
+			Transport: httputil.NewExternalTransport(httputil.AllowPrivate(w.allowPrivateEndpoints)),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -87,7 +87,7 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if cfg.URL == "" {
 		return fmt.Errorf("webhook url is empty")
 	}
-	if err := httputil.ValidateExternalURLContext(ctx, cfg.URL); err != nil && !w.allowPrivateEndpoints {
+	if err := httputil.Strict().Validate(ctx, cfg.URL); err != nil && !w.allowPrivateEndpoints {
 		return fmt.Errorf("webhook url rejected: %w", err)
 	}
 

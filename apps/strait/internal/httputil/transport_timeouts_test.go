@@ -11,7 +11,7 @@ import (
 // context. A zero TLSHandshakeTimeout means no limit.
 func TestDUR331_TheExternalTransportBoundsATLSHandshake(t *testing.T) {
 	for _, allowPrivate := range []bool{false, true} {
-		tr := NewExternalTransport(allowPrivate)
+		tr := NewExternalTransport(AllowPrivate(allowPrivate))
 		if tr.TLSHandshakeTimeout <= 0 || tr.TLSHandshakeTimeout > time.Minute {
 			t.Fatalf("DUR-331 allowPrivate=%v: TLS handshake timeout is %v, want a bound of at most a minute",
 				allowPrivate, tr.TLSHandshakeTimeout)

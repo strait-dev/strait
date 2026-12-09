@@ -467,7 +467,7 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
-		Transport: httputil.NewExternalTransport(cfg.AllowPrivateEndpoints),
+		Transport: httputil.NewExternalTransport(httputil.AllowPrivate(cfg.AllowPrivateEndpoints)),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

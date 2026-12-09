@@ -41,8 +41,8 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func init() {
-	newDefaultDeliveryTransport = func(bool) *http.Transport {
-		return httputil.NewExternalTransport(true)
+	newDefaultDeliveryTransport = func(httputil.Guard) *http.Transport {
+		return httputil.NewExternalTransport(httputil.AllowPrivate(true))
 	}
 }
 

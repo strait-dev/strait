@@ -42,7 +42,7 @@ func TestDUR334_ValidatingAURLDoesNotWaitForDNSWithoutABound(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		err := returnsWithin(t, 2*time.Second, func() error {
-			return ValidateExternalURLContext(ctx, "https://slow-dns.example/hook")
+			return Strict().Validate(ctx, "https://slow-dns.example/hook")
 		})
 		if err == nil {
 			t.Fatal("DUR-334 a URL whose host never resolved was accepted")
@@ -58,7 +58,7 @@ func TestDUR334_ValidatingAURLDoesNotWaitForDNSWithoutABound(t *testing.T) {
 		dnsLookupTimeout = 50 * time.Millisecond
 		t.Cleanup(func() { dnsLookupTimeout = orig })
 		err := returnsWithin(t, 2*time.Second, func() error {
-			return ValidateExternalURL("https://slow-dns.example/hook")
+			return Strict().Validate(context.Background(), "https://slow-dns.example/hook")
 		})
 		if err == nil {
 			t.Fatal("DUR-334 a URL whose host never resolved was accepted")
@@ -69,7 +69,7 @@ func TestDUR334_ValidatingAURLDoesNotWaitForDNSWithoutABound(t *testing.T) {
 		orig := lookupHost
 		t.Cleanup(func() { lookupHost = orig })
 		lookupHost = func(string) ([]string, error) { return []string{"93.184.216.34"}, nil }
-		if err := ValidateExternalURLContext(context.Background(), "https://fast-dns.example/hook"); err != nil {
+		if err := Strict().Validate(context.Background(), "https://fast-dns.example/hook"); err != nil {
 			t.Fatalf("DUR-334 %v", err)
 		}
 	})

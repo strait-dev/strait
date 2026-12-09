@@ -234,7 +234,7 @@ func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 		return []string{"not-an-ip"}, nil
 	}
 
-	dial := SafeDialContext(false)
+	dial := testSafeDial(nil)
 	_, err := dial(t.Context(), "tcp", "bad-dns.example.com:443")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable IP addresses")
@@ -243,15 +243,15 @@ func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 func TestFirstPublicResolvedIP_DISP050(t *testing.T) {
 	t.Parallel()
 
-	got, err := firstPublicResolvedIP([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"})
+	got, _, err := firstPermittedResolvedIP([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"}, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, net.ParseIP("93.184.216.34"), got)
 
-	_, err = firstPublicResolvedIP([]string{"93.184.216.34", "10.0.0.1"})
+	_, _, err = firstPermittedResolvedIP([]string{"93.184.216.34", "10.0.0.1"}, nil, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resolves to private")
 
-	_, err = firstPublicResolvedIP([]string{"not-an-ip"})
+	_, _, err = firstPermittedResolvedIP([]string{"not-an-ip"}, nil, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable IP addresses")
 }
@@ -259,7 +259,7 @@ func TestFirstPublicResolvedIP_DISP050(t *testing.T) {
 func TestNewExternalTransport_UsesSSRFHardenedDefaults(t *testing.T) {
 	t.Parallel()
 
-	tr := NewExternalTransport(false)
+	tr := NewExternalTransport(Strict())
 	require.NotNil(t, tr.DialContext)
 	require.NotNil(t, tr.TLSClientConfig)
 	assert.Equal(t, uint16(tls.VersionTLS12), tr.TLSClientConfig.MinVersion)
@@ -277,7 +277,7 @@ func TestValidateExternalURL_DNSLookupFailure(t *testing.T) {
 
 	// "unknown.example.com" is not in the mock, so lookup returns an error.
 	// The SSRF check must reject the URL to prevent DNS rebinding attacks.
-	err := ValidateExternalURL("https://unknown.example.com/hook")
+	err := validateStrict("https://unknown.example.com/hook")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DNS lookup failed")
 	assert.NotContains(t, err.Error(), "unknown.example.com")
@@ -289,7 +289,7 @@ func TestSafeDialContext_BlocksPrivateResolvedAddresses(t *testing.T) {
 	t.Cleanup(func() { lookupHost = origLookup })
 	lookupHost = mockLookupHost
 
-	dial := SafeDialContext(false)
+	dial := testSafeDial(nil)
 	_, err := dial(t.Context(), "tcp", "internal.example.com:80")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resolves to private")
@@ -300,7 +300,7 @@ func TestSafeDialContext_BlocksPrivateResolvedAddresses(t *testing.T) {
 func TestSafeDialContext_BlocksPrivateLiteralAddresses_DISP029(t *testing.T) {
 	t.Parallel()
 
-	dial := SafeDialContext(false)
+	dial := testSafeDial(nil)
 	_, err := dial(t.Context(), "tcp", "169.254.169.254:80")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "blocked private")
@@ -420,7 +420,7 @@ func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 
 	for _, payload := range octalPayloads {
 		t.Run(payload, func(t *testing.T) {
-			err := ValidateExternalURL(payload)
+			err := validateStrict(payload)
 			assert.Error(t, err)
 		})
 	}
@@ -433,7 +433,7 @@ func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 	}
 	for _, u := range validURLs {
 		t.Run("valid:"+u, func(t *testing.T) {
-			assert.NoError(t, ValidateExternalURL(u))
+			assert.NoError(t, validateStrict(u))
 		})
 	}
 }
@@ -484,7 +484,7 @@ func TestLooksLikeNonStandardIP(t *testing.T) {
 func assertExternalURLValidation(t *testing.T, rawURL string, wantErr bool, errMsg string) {
 	t.Helper()
 
-	err := ValidateExternalURL(rawURL)
+	err := validateStrict(rawURL)
 	if wantErr {
 		require.Error(t, err)
 		if errMsg != "" {

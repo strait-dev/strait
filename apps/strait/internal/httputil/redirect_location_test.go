@@ -27,7 +27,7 @@ func TestWithoutRedirectLocation(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	client := &http.Client{
-		Transport:     WithoutRedirectLocation(NewExternalTransport(true)),
+		Transport:     WithoutRedirectLocation(NewExternalTransport(AllowPrivate(true))),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
@@ -65,7 +65,7 @@ func TestWithoutRedirectLocation(t *testing.T) {
 	})
 
 	t.Run("SEC-016 the wrapper hands back the guarded transport", func(t *testing.T) {
-		base := NewExternalTransport(false)
+		base := NewExternalTransport(Strict())
 
 		unwrapper, ok := WithoutRedirectLocation(base).(interface{ Unwrap() http.RoundTripper })
 

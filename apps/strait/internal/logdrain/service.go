@@ -37,7 +37,11 @@ var ProtectedHeaders = map[string]bool{
 var jsonMarshal = json.Marshal
 
 // validateEndpointURL is the SSRF validation function, replaceable in tests.
-var validateEndpointURL = httputil.ValidateExternalURL
+var validateEndpointURL = strictEndpointValidator
+
+func strictEndpointValidator(rawURL string) error {
+	return httputil.Strict().Validate(context.Background(), rawURL)
+}
 
 // newServiceTransport returns the HTTP transport for log drain delivery,
 // replaceable in tests that need local httptest endpoints.
@@ -86,7 +90,7 @@ func NewService() *Service {
 	return &Service{
 		client: &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: newServiceTransport(false),
+			Transport: newServiceTransport(httputil.Strict()),
 			// Refuse to follow redirects: the drain endpoint URL was
 			// validated against the SSRF allowlist, but a redirect
 			// target has not been. Following would let a compromised
@@ -109,7 +113,7 @@ func (s *Service) WithPrivateAllowlist(allow *httputil.PrivateAllowlist) *Servic
 		return s
 	}
 	s.allow = allow
-	s.client.Transport = httputil.NewExternalTransportAllowing(false, allow)
+	s.client.Transport = httputil.NewExternalTransport(httputil.Allowing(allow))
 	return s
 }
 
@@ -185,7 +189,7 @@ func (s *Service) validateEndpoint(ctx context.Context, endpoint string) error {
 	if s.allow.IsEmpty() {
 		return validateEndpointURL(endpoint)
 	}
-	return httputil.ValidateExternalURLAllowing(ctx, endpoint, s.allow)
+	return httputil.Allowing(s.allow).Validate(ctx, endpoint)
 }
 
 // drainErrorRetryable reports whether another attempt can help: only an

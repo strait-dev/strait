@@ -156,7 +156,7 @@ func TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044(
 
 	for _, att := range attacks {
 		t.Run(att.name, func(t *testing.T) {
-			err := ValidateExternalURL(att.url)
+			err := validateStrict(att.url)
 			assert.Error(t, err, "SSRF BYPASS: %q was accepted", att.url)
 		})
 	}
@@ -190,7 +190,7 @@ func TestSSRF_ValidURLsAccepted_DISP032_DISP046(t *testing.T) {
 
 	for _, u := range validURLs {
 		t.Run(u, func(t *testing.T) {
-			assert.NoError(t, ValidateExternalURL(u), "valid URL %q was rejected", u)
+			assert.NoError(t, validateStrict(u), "valid URL %q was rejected", u)
 		})
 	}
 }
@@ -388,7 +388,7 @@ func FuzzValidateExternalURL_DISP026(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, input string) {
 		// Must not panic.
-		err := ValidateExternalURL(input)
+		err := validateStrict(input)
 
 		if err == nil {
 			// URL was accepted. Verify it does not contain an obvious

@@ -14,7 +14,14 @@ import (
 type PrivateAllowlist struct {
 	hosts map[string]struct{}
 	nets  []*net.IPNet
+	// all lets every destination through and turns the dial-time check off. It
+	// is the ALLOW_PRIVATE_ENDPOINTS switch of a local or self-host deployment,
+	// never the result of parsing an operator list.
+	all bool
 }
+
+// allowAllPrivate is the list behind AllowPrivate(true).
+var allowAllPrivate = &PrivateAllowlist{all: true}
 
 // neverAllowedNets are ranges no list can open. They hold the cloud metadata
 // and host-side services that answer any guest, so a listed range that spans
@@ -115,13 +122,21 @@ func isPlainHostName(host string) bool {
 
 // IsEmpty reports whether the list allows nothing.
 func (a *PrivateAllowlist) IsEmpty() bool {
-	return a == nil || (len(a.hosts) == 0 && len(a.nets) == 0)
+	return a == nil || (!a.all && len(a.hosts) == 0 && len(a.nets) == 0)
+}
+
+// allowsAll reports whether the list lets every destination through.
+func (a *PrivateAllowlist) allowsAll() bool {
+	return a != nil && a.all
 }
 
 // permitsName reports whether host, already normalized, is on the list by name.
 func (a *PrivateAllowlist) permitsName(host string) bool {
 	if a == nil {
 		return false
+	}
+	if a.all {
+		return true
 	}
 	if _, listed := a.hosts[host]; !listed {
 		return false
@@ -144,7 +159,13 @@ func (a *PrivateAllowlist) permitsName(host string) bool {
 // through a name. The unspecified address is in neverAllowedNets because a dial
 // to it reaches the local host.
 func (a *PrivateAllowlist) permitsIP(ip net.IP, named bool) bool {
-	if a == nil || neverAllowed(ip) {
+	if a == nil {
+		return false
+	}
+	if a.all {
+		return true
+	}
+	if neverAllowed(ip) {
 		return false
 	}
 	if named && !reachesLoopback(ip) {

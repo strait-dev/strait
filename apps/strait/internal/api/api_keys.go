@@ -215,7 +215,7 @@ func validateAPIKeyRotationWebhookURL(rawURL string, allowPrivateEndpoints bool)
 	if parsed.Scheme != "https" {
 		return fmt.Errorf("rotation webhook must use https")
 	}
-	if err := httputil.ValidateExternalURL(rawURL); err != nil && !allowPrivateEndpoints {
+	if err := httputil.Strict().Validate(context.Background(), rawURL); err != nil && !allowPrivateEndpoints {
 		return fmt.Errorf("ssrf guard rejected rotation webhook url: %w", err)
 	}
 	return nil

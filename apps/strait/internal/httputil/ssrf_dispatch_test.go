@@ -56,10 +56,10 @@ func publicLookup(t *testing.T) {
 // dialer refuse hostPort, and that the dialer opens no connection.
 func requireGuardBlocks(t *testing.T, rawURL, dialAddress string) {
 	t.Helper()
-	require.Error(t, ValidateExternalURL(rawURL), "ValidateExternalURL accepted %s", rawURL)
+	require.Error(t, Strict().Validate(context.Background(), rawURL), "ValidateExternalURL accepted %s", rawURL)
 
 	rec := &dialRecorder{}
-	_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", dialAddress)
+	_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", dialAddress)
 	require.Error(t, err, "dialer accepted %s", dialAddress)
 	assert.Contains(t, err.Error(), "ssrf:")
 	assert.Empty(t, rec.addrs(), "a block must not open a connection (%s)", dialAddress)
@@ -96,10 +96,10 @@ func TestDISP022_GuardAndDialerReadTheSameHost(t *testing.T) {
 			looked = append(looked, host)
 			return []string{"93.184.216.34"}, nil
 		})
-		require.NoError(t, ValidateExternalURL("https://bücher.example/"))
+		require.NoError(t, Strict().Validate(context.Background(), "https://bücher.example/"))
 
 		rec := &dialRecorder{}
-		_, _ = safeDialContext(false, rec.dial)(context.Background(), "tcp", "bücher.example:443")
+		_, _ = safeDialContext(nil, rec.dial)(context.Background(), "tcp", "bücher.example:443")
 		assert.Equal(t, []string{"93.184.216.34:443"}, rec.addrs())
 		for _, h := range looked {
 			assert.Equal(t, "xn--bcher-kva.example", h, "the resolver must see the punycode form")
@@ -108,7 +108,7 @@ func TestDISP022_GuardAndDialerReadTheSameHost(t *testing.T) {
 
 	t.Run("DISP-022 canonical public addresses and ordinary names are not blocked", func(t *testing.T) {
 		for _, host := range []string{"8.8.8.8", "93.184.216.34", "example.com", "a1.b2.example.com", "1.2.3.4.example.com", "0.example.com"} {
-			assert.NoError(t, ValidateExternalURL("https://"+host+"/"), host)
+			assert.NoError(t, Strict().Validate(context.Background(), "https://"+host+"/"), host)
 		}
 	})
 }
@@ -136,7 +136,7 @@ func TestDISP024_BlockedNameVariants(t *testing.T) {
 
 	t.Run("DISP-024 a name that only contains a blocked name is not blocked", func(t *testing.T) {
 		for _, host := range []string{"notlocalhost.example", "localhost.example.com", "mylocalhost"} {
-			assert.NoError(t, ValidateExternalURL("https://"+host+"/"), host)
+			assert.NoError(t, Strict().Validate(context.Background(), "https://"+host+"/"), host)
 		}
 	})
 }
@@ -173,9 +173,9 @@ func TestDISP030_ECSMetadataEndpoints(t *testing.T) {
 			requireGuardBlocks(t, "http://"+ip+"/v2/credentials", net.JoinHostPort(ip, "80"))
 
 			setLookup(t, func(string) ([]string, error) { return []string{ip}, nil })
-			require.Error(t, ValidateExternalURL("http://ecs-creds.example.com/"))
+			require.Error(t, Strict().Validate(context.Background(), "http://ecs-creds.example.com/"))
 			rec := &dialRecorder{}
-			_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", "ecs-creds.example.com:80")
+			_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", "ecs-creds.example.com:80")
 			require.Error(t, err)
 			assert.Empty(t, rec.addrs())
 		})
@@ -196,7 +196,7 @@ func TestDISP035_ReservedRangesWithNoOtherRow(t *testing.T) {
 	}
 	for _, ip := range allowed {
 		t.Run("DISP-035 "+ip+" just outside is allowed", func(t *testing.T) {
-			assert.NoError(t, ValidateExternalURL("http://"+ip+"/"))
+			assert.NoError(t, Strict().Validate(context.Background(), "http://"+ip+"/"))
 		})
 	}
 }
@@ -208,22 +208,22 @@ func TestDISP036_CloudInternalAddressesInPublicSpace(t *testing.T) {
 		requireGuardBlocks(t, "http://168.63.129.16/machine", "168.63.129.16:80")
 
 		setLookup(t, func(string) ([]string, error) { return []string{"168.63.129.16"}, nil })
-		require.Error(t, ValidateExternalURL("http://wire.example.com/"))
+		require.Error(t, Strict().Validate(context.Background(), "http://wire.example.com/"))
 		rec := &dialRecorder{}
-		_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", "wire.example.com:80")
+		_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", "wire.example.com:80")
 		require.Error(t, err)
 		assert.Empty(t, rec.addrs())
 	})
 
 	t.Run("DISP-036 the neighbors of the wire server stay allowed", func(t *testing.T) {
 		for _, ip := range []string{"168.63.129.15", "168.63.129.17", "168.63.128.16"} {
-			assert.NoError(t, ValidateExternalURL("http://"+ip+"/"), ip)
+			assert.NoError(t, Strict().Validate(context.Background(), "http://"+ip+"/"), ip)
 		}
 	})
 
 	t.Run("DISP-036 Alibaba and Oracle metadata sit in blocked ranges", func(t *testing.T) {
 		for _, ip := range []string{"100.100.100.200", "192.0.0.192", "169.254.169.254"} {
-			require.Error(t, ValidateExternalURL("http://"+ip+"/"), ip)
+			require.Error(t, Strict().Validate(context.Background(), "http://"+ip+"/"), ip)
 		}
 	})
 }
@@ -235,7 +235,7 @@ func TestDISP039_DeprecatedORCHID(t *testing.T) {
 		})
 	}
 	t.Run("DISP-039 an address just below the range is allowed", func(t *testing.T) {
-		assert.NoError(t, ValidateExternalURL("http://[2001:f::1]/"))
+		assert.NoError(t, Strict().Validate(context.Background(), "http://[2001:f::1]/"))
 	})
 }
 
@@ -386,7 +386,7 @@ func TestDISP051_OneLookupPerConnection(t *testing.T) {
 			return []string{"127.0.0.1"}, nil // the answer an attacker flips to on a second lookup
 		})
 		rec := &dialRecorder{}
-		_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", "rebind.example.com:8443")
+		_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", "rebind.example.com:8443")
 		require.Error(t, err) // the recorder refuses to connect; only the address matters here
 
 		assert.Equal(t, int32(1), lookups.Load(), "exactly one lookup per connection")
@@ -402,7 +402,7 @@ func TestDISP051_OneLookupPerConnection(t *testing.T) {
 			return []string{"93.184.216.34"}, nil
 		})
 		rec := &dialRecorder{}
-		_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", "rebind.example.com:80")
+		_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", "rebind.example.com:80")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), lookups.Load())
 		assert.Empty(t, rec.addrs())
@@ -417,7 +417,7 @@ func TestDISP051_OneLookupPerConnection(t *testing.T) {
 			return []string{"10.0.0.5"}, nil
 		})
 		rec := &dialRecorder{}
-		dial := safeDialContext(false, rec.dial)
+		dial := safeDialContext(nil, rec.dial)
 		_, _ = dial(context.Background(), "tcp", "rebind.example.com:80")
 		_, err := dial(context.Background(), "tcp", "rebind.example.com:80")
 		require.Error(t, err)
@@ -449,7 +449,7 @@ func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
 	newClient := func() *http.Client {
-		tr := newExternalTransport(false, toServer)
+		tr := newExternalTransport(nil, toServer)
 		tr.TLSClientConfig.RootCAs = roots
 		return &http.Client{Transport: tr, Timeout: 5 * time.Second}
 	}
@@ -500,13 +500,13 @@ func TestDISP053_DNSFailureNeverFallsThrough(t *testing.T) {
 			setLookup(t, tc.lookup)
 
 			rec := &dialRecorder{}
-			_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", "secret-host.example.com:443")
+			_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", "secret-host.example.com:443")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 			assert.NotContains(t, err.Error(), "secret-host")
 			assert.Empty(t, rec.addrs(), "a failed lookup must not fall through to a dial of the name")
 
-			saveErr := ValidateExternalURL("https://secret-host.example.com/")
+			saveErr := Strict().Validate(context.Background(), "https://secret-host.example.com/")
 			require.Error(t, saveErr)
 			assert.NotContains(t, saveErr.Error(), "secret-host")
 		})
@@ -524,10 +524,10 @@ func TestDISP054_PrivateIPv6AnswerBesideAPublicIPv4(t *testing.T) {
 	for name, addrs := range answers {
 		t.Run("DISP-054 "+name+" is blocked", func(t *testing.T) {
 			setLookup(t, func(string) ([]string, error) { return addrs, nil })
-			require.Error(t, ValidateExternalURL("https://dual.example.com/"))
+			require.Error(t, Strict().Validate(context.Background(), "https://dual.example.com/"))
 
 			rec := &dialRecorder{}
-			_, err := safeDialContext(false, rec.dial)(context.Background(), "tcp", "dual.example.com:443")
+			_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", "dual.example.com:443")
 			require.Error(t, err)
 			assert.Empty(t, rec.addrs(), "the public answer must not be used when another answer is private")
 		})
@@ -545,8 +545,8 @@ func TestDISP055_NamesThatResolveToLoopback(t *testing.T) {
 
 func TestDISP056_NoProxyEnvironment(t *testing.T) {
 	t.Run("DISP-056 the guarded transport has no proxy function", func(t *testing.T) {
-		assert.Nil(t, NewExternalTransport(false).Proxy)
-		assert.Nil(t, NewExternalTransport(true).Proxy)
+		assert.Nil(t, NewExternalTransport(Strict()).Proxy)
+		assert.Nil(t, NewExternalTransport(AllowPrivate(true)).Proxy)
 	})
 
 	t.Run("DISP-056 HTTP_PROXY and HTTPS_PROXY do not reroute a call", func(t *testing.T) {
@@ -587,7 +587,7 @@ func TestDISP056_NoProxyEnvironment(t *testing.T) {
 		toTarget := func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, target.Listener.Addr().String())
 		}
-		client := &http.Client{Transport: newExternalTransport(false, toTarget), Timeout: 5 * time.Second}
+		client := &http.Client{Transport: newExternalTransport(nil, toTarget), Timeout: 5 * time.Second}
 
 		resp, err := client.Get("http://customer.example.com/hook")
 		require.NoError(t, err)
@@ -607,7 +607,7 @@ func TestDISP057_AllowPrivateIsExplicit(t *testing.T) {
 	defer local.Close()
 
 	t.Run("DISP-057 with the flag off a loopback target is blocked at the dial", func(t *testing.T) {
-		client := &http.Client{Transport: NewExternalTransport(false), Timeout: 5 * time.Second}
+		client := &http.Client{Transport: NewExternalTransport(Strict()), Timeout: 5 * time.Second}
 		_, err := client.Get(local.URL)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "ssrf: blocked private dial address")
@@ -615,18 +615,31 @@ func TestDISP057_AllowPrivateIsExplicit(t *testing.T) {
 	})
 
 	t.Run("DISP-057 with the flag on a loopback target works", func(t *testing.T) {
-		client := &http.Client{Transport: NewExternalTransport(true), Timeout: 5 * time.Second}
+		client := &http.Client{Transport: NewExternalTransport(AllowPrivate(true)), Timeout: 5 * time.Second}
 		resp, err := client.Get(local.URL)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		assert.Equal(t, int32(1), hits.Load())
 	})
 
-	t.Run("DISP-057 the flag is one process setting: the guarded dialer takes a bool and nothing per project", func(t *testing.T) {
-		// SafeDialContext and NewExternalTransport take the flag as a plain argument;
+	t.Run("DISP-057 the flag is one process setting: the guard is a Guard value built from the setting and nothing per project", func(t *testing.T) {
+		// safeDialContext and NewExternalTransport take the guard as a plain argument;
 		// no project, job, or request value reaches them, so a project cannot switch
 		// the guard off for itself.
-		_ = SafeDialContext(false)
-		_ = NewExternalTransport(false)
+		_ = testSafeDial(nil)
+		_ = NewExternalTransport(Strict())
 	})
+}
+
+// validateStrict is the registration check of a sender that reaches no private
+// destination, with no deadline of its own.
+func validateStrict(rawURL string) error {
+	return Strict().Validate(context.Background(), rawURL)
+}
+
+// testSafeDial is the guarded dialer with the real network dialer, for tests
+// that listen on a loopback socket.
+func testSafeDial(allow *PrivateAllowlist) func(context.Context, string, string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 30 * time.Second}
+	return safeDialContext(allow, dialer.DialContext)
 }

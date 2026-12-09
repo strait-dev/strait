@@ -1486,7 +1486,7 @@ func validateURLAllowing(rawURL string, allowPrivate bool, allow *httputil.Priva
 
 	// Use the shared SSRF validator for comprehensive private/loopback/
 	// link-local/CGNAT IP checks, including DNS resolution of hostnames.
-	viaList, err := httputil.ValidateExternalURLViaList(context.Background(), rawURL, allow)
+	viaList, err := httputil.Allowing(allow).ValidateViaList(context.Background(), rawURL)
 	if err != nil {
 		return fmt.Errorf("url rejected: %w", err)
 	}
@@ -1532,7 +1532,7 @@ func validateURLWithTLS(rawURL string, requireTLS bool) error {
 	}
 
 	if !allowPrivate {
-		if err := httputil.ValidateExternalURL(rawURL); err != nil {
+		if err := httputil.Strict().Validate(context.Background(), rawURL); err != nil {
 			return fmt.Errorf("url rejected: %w", err)
 		}
 	}

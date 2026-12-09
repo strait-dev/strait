@@ -1453,7 +1453,7 @@ func (r *Reaper) rotationWebhookClientForRequest() *http.Client {
 	}
 	return &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(r.allowPrivateEndpoints),
+		Transport: httputil.NewExternalTransport(httputil.AllowPrivate(r.allowPrivateEndpoints)),
 	}
 }
 
@@ -1492,7 +1492,7 @@ func validateRotationWebhookURL(rawURL string, allowPrivateEndpoints bool) error
 	if parsed.Scheme != "https" {
 		return fmt.Errorf("rotation webhook must use https")
 	}
-	if err := httputil.ValidateExternalURL(rawURL); err != nil && !allowPrivateEndpoints {
+	if err := httputil.Strict().Validate(context.Background(), rawURL); err != nil && !allowPrivateEndpoints {
 		return fmt.Errorf("ssrf guard rejected rotation webhook url: %w", err)
 	}
 	return nil
