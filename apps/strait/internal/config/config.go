@@ -718,6 +718,9 @@ func validateCORSConfig(cfg *Config) error {
 			slog.Warn("CORS_ALLOWED_ORIGINS is set to wildcard (*); consider restricting to specific origins in production")
 		}
 	}
+	if len(cfg.CORSAllowedOrigins) == 0 && !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) {
+		slog.Info("CORS_ALLOWED_ORIGINS is empty; cross-origin browser access is denied")
+	}
 	return nil
 }
 

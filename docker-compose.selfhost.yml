@@ -83,6 +83,9 @@ services:
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       ALLOW_PRIVATE_ENDPOINTS: "false"
+      # Browsers may call the API only from the dashboard origin. An empty list
+      # denies all cross-origin access.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
       # Neither role is a superuser or owns a table. Only strait_purge can delete
       # the audit log of a purged project.

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/config"
 	"strait/internal/debug"
 	"strait/internal/domain"
 
@@ -33,10 +34,24 @@ var (
 	cachedHumaSpecGzip []byte
 )
 
+// corsOriginPolicy returns the origin settings of the CORS middleware. A listed
+// origin set is used as it is. An empty list denies every cross-origin request,
+// because the middleware treats an empty list as "allow all"; only a
+// development or test deployment keeps that open default, so a production
+// deployment that forgot CORS_ALLOWED_ORIGINS exposes no browser access.
+func corsOriginPolicy(cfg *config.Config) ([]string, func(*http.Request, string) bool) {
+	if len(cfg.CORSAllowedOrigins) > 0 || config.IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) {
+		return cfg.CORSAllowedOrigins, nil
+	}
+	return nil, func(*http.Request, string) bool { return false }
+}
+
 func (s *Server) routes() chi.Router {
 	r := chi.NewRouter()
+	corsOrigins, corsOriginFunc := corsOriginPolicy(s.config)
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   s.config.CORSAllowedOrigins,
+		AllowedOrigins:   corsOrigins,
+		AllowOriginFunc:  corsOriginFunc,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Idempotency-Key", "Idempotency-Key", "Traceparent", "Tracestate", "Sentry-Trace", "Baggage"},
 		ExposedHeaders:   []string{"Link", "X-Request-Id", "X-API-Version", "X-Strait-Plan", "X-Strait-Usage-Limit", "X-Strait-Usage-Remaining"},

@@ -71,7 +71,7 @@ All incoming JSON requests are validated against the expected schema. Missing or
 ## CORS Configuration
 
 CORS (Cross-Origin Resource Sharing) controls which web origins can call the API.
-- **Allowed Origins**: Configurable via `CORS_ALLOWED_ORIGINS`.
+- **Allowed Origins**: Configurable via `CORS_ALLOWED_ORIGINS`. The list is deny by default: when it is empty, no cross-origin browser access is allowed. Only `STRAIT_ENV=development` or `test` keeps the open default for an empty list, and only those environments accept the `*` wildcard.
 - **Allowed Methods**: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
 - **Allowed Headers**: includes `Authorization`, `X-Internal-Secret`, and idempotency keys.
 

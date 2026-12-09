@@ -106,6 +106,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   RBAC, or the SSRF guards of `httputil` for job endpoints.
 - New routes need: a registry entry, a permission, an OpenAPI error list, a docs page, and a test that
   hits the real middleware chain.
+- CORS denies every cross-origin request when `CORS_ALLOWED_ORIGINS` is empty, except when `STRAIT_ENV`
+  is `development` or `test` (`corsOriginPolicy`); the CORS middleware would otherwise allow all.
 - The CORS `ExposedHeaders` list in `routes.go` names `X-Strait-Usage-Limit` and
   `X-Strait-Usage-Remaining`, while `usage_headers.go` sends `X-Usage-Limit` and `X-Usage-Remaining`.
   Browsers cannot read the latter cross-origin until the two match.

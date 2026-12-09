@@ -189,7 +189,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `CORS_ALLOWED_ORIGINS` | `*` | Comma-separated list of allowed origins. |
+| `CORS_ALLOWED_ORIGINS` | - | Comma-separated list of browser origins that may call the API. Empty denies all cross-origin access, except when `STRAIT_ENV` is `development` or `test`, where an empty list allows every origin. The wildcard `*` is accepted only in `development` or `test`. |
 | `CORS_ALLOW_CREDENTIALS` | `false` | Whether CORS requests may include credentials. |
 | `TRUSTED_PROXIES` | - | CIDR or IP list allowed to provide `X-Forwarded-For`. Leave empty unless Strait is behind trusted load balancers. |
 | `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and database URLs without TLS are allowed only when this is `development` or `test`, or for local database hosts with `DATABASE_ALLOW_INSECURE_LOCAL`. |
