@@ -149,6 +149,7 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 		ConnStr: connStr,
 		cleanup: func(ctx context.Context) error {
 			defer adminPool.Close()
+			recordIndexUsage(ctx, connStr)
 			return dropDatabase(ctx, adminPool, dbName)
 		},
 	}, nil
