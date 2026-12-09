@@ -61,6 +61,9 @@ None.
 - The blocked ranges include CGNAT, documentation, benchmarking, multicast and reserved space, and the
   IPv6 loopback, unique local and link-local ranges. Adding to the list is safe; removing from it is an
   auth-boundary change.
+- A listed host name reaches any private answer except loopback, in any spelling (`::1`, IPv4-mapped,
+  IPv4-compatible, NAT64, 6to4). Only an entry that lists a loopback address or range opens it. The
+  unspecified addresses (`0.0.0.0`, `::`) are never dialable, because a dial to them reaches the local host.
 - `allowPrivate` is for self-hosted and test use. A deployment that serves untrusted customers never sets it.
 
 ## Testing

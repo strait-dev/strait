@@ -23,6 +23,7 @@ var neverAllowedNets = mustParseNets(
 	"169.254.0.0/16",     // link-local, including the 169.254.169.254 metadata address
 	"fe80::/10",          // IPv6 link-local
 	"0.0.0.0/8",          // unspecified
+	"::/128",             // IPv6 unspecified: the host's own loopback answers a dial to it
 	"224.0.0.0/4",        // multicast
 	"ff00::/8",           // IPv6 multicast
 	"168.63.129.16/32",   // Azure wire server
@@ -137,14 +138,16 @@ func (a *PrivateAllowlist) permitsName(host string) bool {
 // the host that resolved to it is on the list by name. An address in
 // neverAllowedNets is refused whatever the list holds, in its IPv4-mapped and
 // translated forms too. A listed name reaches any private answer except
-// loopback: the Strait host's own services (Postgres, Redis, the ops port) are
-// reached only when the operator lists a loopback address or range itself, so a
-// drain URL a project user chose cannot be pointed at them through a name.
+// loopback, in any spelling: the Strait host's own services (Postgres, Redis,
+// the ops port) are reached only when the operator lists a loopback address or
+// range itself, so a drain URL a project user chose cannot be pointed at them
+// through a name. The unspecified address is in neverAllowedNets because a dial
+// to it reaches the local host.
 func (a *PrivateAllowlist) permitsIP(ip net.IP, named bool) bool {
 	if a == nil || neverAllowed(ip) {
 		return false
 	}
-	if named && !ip.IsLoopback() {
+	if named && !reachesLoopback(ip) {
 		return true
 	}
 	for _, network := range a.nets {
@@ -164,6 +167,20 @@ func neverAllowed(ip net.IP) bool {
 	if len(ip) == net.IPv6len {
 		if v4 := embeddedIPv4(ip); v4 != nil {
 			return neverAllowed(v4)
+		}
+	}
+	return false
+}
+
+// reachesLoopback reports whether a dial to ip lands on the local host: a
+// loopback address, or an IPv4-compatible, NAT64, or 6to4 form that carries one.
+func reachesLoopback(ip net.IP) bool {
+	if ip.IsLoopback() {
+		return true
+	}
+	if len(ip) == net.IPv6len {
+		if v4 := embeddedIPv4(ip); v4 != nil {
+			return reachesLoopback(v4)
 		}
 	}
 	return false
