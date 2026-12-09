@@ -1,7 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import z from "zod/v4";
 import type { Project } from "@/hooks/api/types";
+import { getAuthPool } from "@/lib/auth.server";
+import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
+import {
+  requireOrgAccess,
+  requireProjectAccess,
+} from "@/middlewares/require-access";
 
 /**
  * Ensures the project table exists in the auth database.
@@ -44,15 +50,6 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    const [
-      { getAuthPool },
-      { requireOrgAccess },
-      { apiEffect, runWithSentryReport },
-    ] = await Promise.all([
-      import("@/lib/auth.server"),
-      import("@/middlewares/require-access"),
-      import("@/lib/effect-api.server"),
-    ]);
     await requireOrgAccess(context.user.id, data.organizationId);
     const authPool = getAuthPool();
     await ensureProjectTable(authPool);
@@ -95,10 +92,6 @@ export const listProjectsServerFn = createServerFn({ method: "GET" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    const [{ getAuthPool }, { requireOrgAccess }] = await Promise.all([
-      import("@/lib/auth.server"),
-      import("@/middlewares/require-access"),
-    ]);
     const authPool = getAuthPool();
     await Promise.all([
       requireOrgAccess(context.user.id, data.organizationId),
@@ -123,10 +116,6 @@ export const setActiveProjectServerFn = createServerFn({ method: "POST" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    const [{ getAuthPool }, { requireProjectAccess }] = await Promise.all([
-      import("@/lib/auth.server"),
-      import("@/middlewares/require-access"),
-    ]);
     const activeOrgId = (context as Record<string, unknown>)
       .activeOrganizationId as string | undefined;
     await requireProjectAccess(context.user.id, data.projectId, activeOrgId);
