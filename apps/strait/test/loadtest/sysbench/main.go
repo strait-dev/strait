@@ -164,11 +164,11 @@ func runAll(ctx context.Context, rawBins []string, only string, rounds int, outD
 		return err
 	}
 	bins := parseBinaries(rawBins)
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := os.MkdirAll(outDir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", outDir, err)
 	}
 	logDir := filepath.Join(outDir, "logs")
-	if err := os.MkdirAll(logDir, 0o755); err != nil {
+	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", logDir, err)
 	}
 	in, err := startInfra(ctx)

@@ -529,10 +529,10 @@ func writeCapacity(rep *capacityReport, jsonPath, mdPath string) error {
 	if err != nil {
 		return fmt.Errorf("marshal capacity: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(jsonPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(jsonPath), 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(jsonPath), err)
 	}
-	if err := os.WriteFile(jsonPath, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(jsonPath, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", jsonPath, err)
 	}
 	f, err := os.Create(mdPath)

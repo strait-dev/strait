@@ -91,7 +91,7 @@ func Scan(root string) ([]Use, error) {
 		switch {
 		case slices.Contains(vendored, rel):
 		case strings.HasSuffix(name, ".sql"):
-			content, err := os.ReadFile(path)
+			content, err := os.ReadFile(path) // #nosec G122 -- the walk reads the repository tree its caller names, not an attacker-writable directory
 			if err != nil {
 				return fmt.Errorf("read %s: %w", rel, err)
 			}

@@ -256,7 +256,7 @@ func (g *goIndex) scanTestIDs(prefixes []string) ([]testIDHit, error) {
 		if !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		data, readErr := os.ReadFile(path)
+		data, readErr := os.ReadFile(path) // #nosec G122 -- the walk reads the repository tree its caller names, not an attacker-writable directory
 		if readErr != nil {
 			return readErr
 		}

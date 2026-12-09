@@ -441,11 +441,11 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 		return err
 	}
 	bins := parseBinaries(rawBins)
-	if err := os.MkdirAll(filepath.Join(outDir, "cells"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(outDir, "cells"), 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", outDir, err)
 	}
 	logDir := filepath.Join(outDir, "logs")
-	if err := os.MkdirAll(logDir, 0o755); err != nil {
+	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", logDir, err)
 	}
 	in, err := startInfra(ctx)

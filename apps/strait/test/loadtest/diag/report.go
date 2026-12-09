@@ -37,14 +37,14 @@ func (r *Report) TotalCallsPerRun() float64 {
 // WriteFiles writes <label>.diag.txt, <label>.diag.json and one
 // <label>.<profile>.pb.gz per profile into dir, and returns the paths.
 func (r *Report) WriteFiles(dir, label string) ([]string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
 	r.Label = label
 	var written []string
 	write := func(name string, data []byte) error {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0o644); err != nil {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", path, err)
 		}
 		written = append(written, path)
