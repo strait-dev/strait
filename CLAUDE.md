@@ -10,45 +10,64 @@ When instructions conflict, this order wins: (1) the direct user request, (2) th
 
 Strait is a job orchestration and workflow platform shipped as one Go binary (`apps/strait`,
 module `strait`, Go version in `go.mod`) in a Bun and Turbo monorepo. PostgreSQL is the source
-of truth, a vendored and modified PgQue snapshot is the ready-event log, and Redis carries
-pub/sub and SSE. Strait never runs customer code: it POSTs to a customer HTTP endpoint or
-streams runs to a customer worker over gRPC. The binary runs in `api`, `worker`, or `all` mode.
-The dashboard is `apps/app`; the user docs (Mintlify) are `apps/docs`.
+of truth for run state, ownership, retries, pipelines and workers; a vendored and modified PgQue
+snapshot is the ready-event log, claimed without row locks; Redis carries pub/sub, SSE and
+caches. Strait never runs customer code: it POSTs to a customer HTTP endpoint or streams runs to
+a customer worker over gRPC. The binary runs in `api`, `worker`, or `all` mode. The dashboard is
+`apps/app`; the user docs (Mintlify) are `apps/docs`.
 
 ## 2. Strait v2 plan
 
 Strait v2 work (any phase in `docs/v2/issues/14-phase-and-package-order.md`) starts from
 `docs/v2/map.md`, follows `docs/v2/playbook.md`, and proves each change against its rows in
 `docs/coverage/`. Where the v2 plan and this file disagree on a v2 change, the v2 ADRs win; this
-file describes the code as it is today and changes as each phase lands.
+file describes the code as it is today and changes as each phase lands. `docs/` is a link to the
+plan repo: read it, never commit under it.
 
 ## 3. Where to read
 
-Each line starts with the case that sends you there.
+Each line starts with the case that sends you there. Paths are under `apps/strait` unless
+they start with `apps/` or `docs/`.
 
-- Changing code in `apps/strait/internal/<module>`: read that module's `README.md` first, and
-  update it in the same pull request when its interface, data, seams, or gotchas change.
-- Writing a module `README.md`: follow `apps/strait/docs/contributing/module-readme.md`.
-- Naming a type, error, route, table, or doc page: use the words in
-  `apps/strait/docs/glossary.md`.
+- Changing code in `internal/<module>` or `cmd/<binary>`: read its `README.md` first, and update
+  it in the same pull request when its interface, data, seams, or gotchas change. Writing one:
+  `docs/contributing/module-readme.md`.
+- Naming a type, error, route, table, or doc page: use the words in `docs/glossary.md`.
 - Adding a module, an import between modules, or a mode, or finding where a feature lives:
-  read `apps/strait/docs/architecture/overview.md`.
-- Writing or fixing tests: read `apps/strait/docs/testing.md`.
+  `docs/architecture/overview.md`.
+- Moving a run between states, or touching retries, timeouts, or dead letters:
+  `docs/architecture/run-lifecycle.md`. The move table lives in `internal/domain` and the
+  models in `specs/` are checked against it.
+- Reading or writing a tenant table, adding a table, or building a scope (`ProjectScope`,
+  `SystemScope`, row level security, pools, the outbox, the Record):
+  `docs/architecture/data-and-tenancy.md`.
+- Authentication, RBAC, request signing, secrets, or an outbound call to a customer address:
+  `docs/architecture/security.md`.
+- Usage meters, per-project limits, budgets, or admission: `docs/architecture/usage-and-limits.md`.
+- Claiming rows, locking, or anything near a queue: `internal/skiplocklint/README.md`
+  (the `SKIP LOCKED` ban) and `specs/rowclaim/README.md`.
+- Changing code a model in `specs/` describes (find it by function name in `specs/*/README.md`):
+  `specs/README.md`, then run `make specs`.
+- Writing or fixing tests, or a test that kills a process: `docs/testing.md`, and
+  `internal/crash/README.md` plus `internal/crashpoint/README.md` for crash tests.
+- A change that claims a throughput, latency, or capacity effect: `docs/perf/capacity.md` and
+  `test/loadtest/sysbench/ledger/README.md`.
+- A new or renamed environment variable: `internal/config/README.md`.
+- A user-facing behavior, route, or setting: the matching page under `apps/docs`, listed in
+  `docs/architecture/overview.md#product-docs`.
 
 ## 4. Before you build
 
-- Read the relevant docs and the nearest code first. When a question about scope, schema, API
-  contracts, business rules, or user-facing semantics is still open, ask the user and wait.
-- Follow existing package boundaries and naming. Keep each change small, focused, and
-  reversible; unrelated refactors go in their own pull request.
-- Keep backward compatibility unless the user asks for the break.
+When a question about scope, schema, API contracts, business rules, or user-facing semantics is
+still open after you read the docs and the nearest code, ask the user and wait. Keep each change
+small and reversible, keep backward compatibility unless the user asks for the break, and put
+unrelated refactors in their own pull request.
 
 ## 5. One build
 
-Strait has one edition and one build: `go build` is the only build, with no build tags. Usage
-meters and per-project limits come from config; pricing lives outside the repo (Autumn).
-Details: `apps/strait/docs/architecture/overview.md` and
-`apps/strait/docs/architecture/usage-and-limits.md`.
+`go build` is the only build: one edition, no build tags in the product (the crash harness and
+test layers use tags). Usage meters and per-project limits come from config; pricing lives outside
+the repo.
 
 ## 6. Local setup, migrations, releases
 
@@ -59,60 +78,67 @@ Details: `apps/strait/docs/architecture/overview.md` and
 
 ## 7. Validation commands
 
-Run before pushing:
+Run before pushing, from `apps/strait`:
 
 ```bash
-cd apps/strait && go build ./...
-cd apps/strait && go test ./...
-cd apps/strait && go test -race ./...
-cd apps/strait && golangci-lint run --timeout=10m ./...
+go build ./...
+go test ./...
+go test -race ./...
+golangci-lint run --timeout=10m ./...
 ```
 
-- Touching the database, queue, workflow, scheduler, or pub/sub: also
-  `cd apps/strait && go test -tags integration ./...`.
-- Touching `apps/docs`, `apps/strait/docs`, a module `README.md`, or this file: also
-  `cd apps/docs && bun run lint`.
+- Touching the database, queue, workflow, scheduler, or pub/sub: also `go test -tags integration ./...`.
+- Touching the run path, a kill point, or process lifecycle: also `go test -tags crash ./internal/crash/...`.
+- Touching code a `specs/` model describes: also `make specs`.
+- Touching `apps/docs`, `apps/strait/docs`, a `README.md`, or this file: also `cd apps/docs && bun run lint`.
+- Touching TypeScript, JSON, or CSS: `bunx biome check .` from the repo root.
 
-Lefthook is mandatory (`lefthook install`). The hooks scan for secrets, format, and check
-commit messages; they never build, test, or lint Go, so run the commands above yourself. When a
-test, lint, or hook fails, fix the cause: never skip it or bypass hooks with `--no-verify`.
+Lefthook is mandatory (`lefthook install`). The hooks scan for secrets, format, and check commit
+messages; they never build, test, or lint Go, so run the commands above yourself. When a test,
+lint, or hook fails, fix the cause: never skip it or bypass hooks with `--no-verify`.
 
 ## 8. Planning and implementation
 
-For any non-trivial change, and always in plan mode, follow
-`apps/strait/docs/contributing/planning.md`: open questions answered before the plan, a phased
-plan inline in the conversation, and each phase validated with section 7 and committed before
-the next. Tests, docs, Huma route registration and OpenAPI, and `.env.example` change in the
-same phase as the behavior they cover.
+For any non-trivial change, and always in plan mode, follow `docs/contributing/planning.md`: open
+questions answered before the plan, a phased plan inline in the conversation, and each phase
+validated with section 7 and committed before the next. Tests, docs, Huma route registration and
+OpenAPI, and `.env.example` change in the same phase as the behavior they cover.
 
 ## 9. Engineering rules (non-negotiable)
 
 1. **No ORM.** Raw SQL with `pgx/v5` patterns in `internal/store`.
-2. **Structured concurrency.** Use `sourcegraph/conc` and `alitto/pond/v2`. No casual
-   goroutine fan-out.
-3. **Errors.** Wrap with `%w` and a contextual message. Use `samber/oops` for stack traces in
-   critical paths.
-4. **Helpers.** Prefer `samber/lo` where it improves readability.
-5. **Go style baseline.** Follow the Uber Go Style Guide for new and touched Go code unless it
-   conflicts with this guide or local patterns: copy slices and maps at ownership boundaries, no
-   pointers to interfaces, verify interface compliance for important adapters, contexts first,
-   handle errors once, handle type assertion failures, no hidden goroutines, explicit returns,
-   field names in struct literals, zero-value mutexes as values, and a reason on every `nolint`.
-6. **Tests.** Use the `internal/testutil` helpers. `require` for setup and preconditions that
-   must stop the test; `assert` for independent checks; `go-cmp` or `testutil.AssertEqual` for
-   complex structs, slices, and maps. Assert meaningful outcomes, not just "no error". New
-   behavior gets tests; a bug fix gets a regression test.
-7. **Worker and pool consistency.** Reuse the patterns in `internal/worker`. Don't fork
-   dispatch logic.
-8. **No emojis.** Not in code, comments, logs, docs, commits, or pull request text.
-9. **Comments.** Explain invariants, security or operational boundaries, and non-obvious
-   tradeoffs. No plan or phase history, no AI or tool attribution, no restating the next line.
-   Test comments name the regression contract, not the implementation history.
-10. **Monitoring is load-bearing.** Keep traces, metrics, and logs in critical paths (worker,
-    queue, workflow, scheduler).
-11. **Auth boundaries.** Never weaken auth, RBAC, SSRF guards, the internal management secret
-    flow, or the SDK JWT run-token flow.
-12. **Graceful shutdown.** Don't change shutdown in ways that risk losing in-flight jobs.
+2. **Scope every tenant read and write.** Store methods take a `store.ProjectScope` (or a narrower
+   scope) built from the authenticated request. A request never holds a `SystemScope`. Row level
+   security is the second fence, not the first.
+3. **No `FOR UPDATE SKIP LOCKED`.** Ready work goes through PgQue; leases use the lock-free read,
+   key-ordered lock, then check of `specs/rowclaim`. `internal/skiplocklint` fails the test run.
+4. **One run state machine.** A run moves only along the table in `internal/domain`, fenced on its
+   claim generation. Do not write a state by hand or add a move without its spec.
+5. **Structured concurrency.** Use `sourcegraph/conc` and `alitto/pond/v2`. No casual goroutine
+   fan-out, no hidden goroutines.
+6. **Errors.** Wrap with `%w` and a contextual message, and handle each error once.
+7. **Go style.** Follow the Uber Go Style Guide for new and touched Go code unless it conflicts
+   with this guide or local patterns: copy slices and maps at ownership boundaries, no pointers
+   to interfaces, verify interface compliance for important adapters, contexts first, handle
+   type assertion failures, field names in struct literals, zero-value mutexes as values, and a
+   reason on every `nolint`. Prefer `samber/lo` where it reads better.
+8. **Tests.** Use the `internal/testutil` helpers. `require` for setup and preconditions that must
+   stop the test; `assert` for independent checks; `go-cmp` or `testutil.AssertEqual` for complex
+   structures. Assert outcomes, not just "no error". New behavior gets tests; a bug fix gets a
+   regression test named by its scenario ID (`docs/testing.md`).
+9. **Reuse the worker patterns.** Don't fork dispatch logic from `internal/worker`.
+10. **Migrations.** Never edit an applied migration. Ship `up` and `down` together; the linter
+    and the up-down-up drill enforce the rest (`docs/contributing/migrations.md`).
+11. **No emojis, and no em or en dashes.** Not in code, comments, logs, docs, commits, or pull
+    request text.
+12. **Comments.** Explain invariants, security or operational boundaries, and non-obvious
+    tradeoffs. No plan or phase history, no AI or tool attribution, no restating the next line.
+    Test comments name the regression contract.
+13. **Monitoring is load-bearing.** Keep traces, metrics, and logs in critical paths (worker,
+    queue, workflow, scheduler), and never put a tenant or run id on a metric label.
+14. **Auth boundaries.** Never weaken auth, RBAC, SSRF guards (`internal/httputil`), the
+    internal management secret flow, or the SDK JWT run-token flow.
+15. **Graceful shutdown.** Don't change shutdown in ways that risk losing in-flight runs.
 
 ## 10. Commits and pull requests
 
@@ -138,10 +164,9 @@ same phase as the behavior they cover.
 
 A change is done when:
 
-1. The build, test, and lint commands in section 7 pass, with the integration and docs lint
-   steps when they apply.
+1. The commands in section 7 that apply pass.
 2. Docs, OpenAPI, `.env.example`, and the touched module READMEs match the new behavior.
-3. Migrations follow `apps/strait/docs/contributing/migrations.md`.
+3. Migrations follow `docs/contributing/migrations.md`.
 4. A summary says what changed, why, and how it was validated.
 
 When in doubt, prefer established project patterns, ask early, and keep changes explicit and
