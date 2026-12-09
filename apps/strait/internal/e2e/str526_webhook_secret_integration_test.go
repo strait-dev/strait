@@ -153,7 +153,7 @@ func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T)
 	requirePersistedEndpointSigningSecret(t, jobID, rotatedSecret)
 }
 
-func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret(t *testing.T) {
+func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret_SDK062(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()

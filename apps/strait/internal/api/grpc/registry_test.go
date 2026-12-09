@@ -45,9 +45,9 @@ func TestRegistry_Register_HappyPath(t *testing.T) {
 		snap[0].WorkerID)
 }
 
-// TestRegistry_Register_Collision verifies that re-registration of the same
+// TestRegistry_Register_Collision_WRK099 verifies that re-registration of the same
 // project worker ID with a different API key returns an error (hijack protection).
-func TestRegistry_Register_Collision(t *testing.T) {
+func TestRegistry_Register_Collision_WRK099(t *testing.T) {
 	r := NewConnectionRegistry()
 	w1 := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	w2 := makeWorker("w1", "proj-a", "key-2", []string{"default"}, 4)
@@ -58,9 +58,9 @@ func TestRegistry_Register_Collision(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestRegistry_Register_Reconnect verifies that same-key re-registration evicts the old
+// TestRegistry_Register_Reconnect_WRK098 verifies that same-key re-registration evicts the old
 // byAPIKey entry and does not accumulate stale pointers.
-func TestRegistry_Register_Reconnect(t *testing.T) {
+func TestRegistry_Register_Reconnect_WRK098(t *testing.T) {
 	r := NewConnectionRegistry()
 	w1 := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	w2 := makeWorker("w1", "proj-a", "key-1", []string{"default", "batch"}, 4)
@@ -112,8 +112,8 @@ func TestRegistry_Deregister_Noop(t *testing.T) {
 	r.Deregister("does-not-exist", 1) // must not panic
 }
 
-// TestRegistry_IncrementSlots_Cap verifies that IncrementSlots cannot exceed SlotsTotal.
-func TestRegistry_IncrementSlots_Cap(t *testing.T) {
+// TestRegistry_IncrementSlots_Cap_WRK055 verifies that IncrementSlots cannot exceed SlotsTotal.
+func TestRegistry_IncrementSlots_Cap_WRK055(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 2)
 	w.SlotsAvailable = 2
@@ -128,8 +128,8 @@ func TestRegistry_IncrementSlots_Cap(t *testing.T) {
 	assert.EqualValues(t, 2, snap[0].SlotsAvailable)
 }
 
-// TestRegistry_IncrementSlots_Normal verifies increment from below cap.
-func TestRegistry_IncrementSlots_Normal(t *testing.T) {
+// TestRegistry_IncrementSlots_Normal_WRK049 verifies increment from below cap.
+func TestRegistry_IncrementSlots_Normal_WRK049(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	w.SlotsAvailable = 2
@@ -155,9 +155,9 @@ func TestRegistry_DecrementSlots_Normal(t *testing.T) {
 	assert.EqualValues(t, 3, snap[0].SlotsAvailable)
 }
 
-// TestRegistry_DecrementSlots_UnderflowGuard verifies that SlotsAvailable never goes
+// TestRegistry_DecrementSlots_UnderflowGuard_WRK056 verifies that SlotsAvailable never goes
 // below zero even with repeated decrements.
-func TestRegistry_DecrementSlots_UnderflowGuard(t *testing.T) {
+func TestRegistry_DecrementSlots_UnderflowGuard_WRK056(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 2)
 	w.SlotsAvailable = 0
@@ -389,9 +389,9 @@ func TestRegistry_PickWorkerForQueue_DrainedSkipped(t *testing.T) {
 		t, ok)
 }
 
-// TestRegistry_CloseByAPIKey_ClosesRevokeCh verifies that CloseByAPIKey signals all streams
+// TestRegistry_CloseByAPIKey_ClosesRevokeCh_WRK148 verifies that CloseByAPIKey signals all streams
 // for the given API key.
-func TestRegistry_CloseByAPIKey_ClosesRevokeCh(t *testing.T) {
+func TestRegistry_CloseByAPIKey_ClosesRevokeCh_WRK148(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	require.NoError(t, r.
@@ -407,9 +407,9 @@ func TestRegistry_CloseByAPIKey_ClosesRevokeCh(t *testing.T) {
 	}
 }
 
-// TestRegistry_CloseByAPIKey_IdempotentDoubleClose verifies that calling CloseByAPIKey
+// TestRegistry_CloseByAPIKey_IdempotentDoubleClose_WRK150 verifies that calling CloseByAPIKey
 // twice on the same key does not panic.
-func TestRegistry_CloseByAPIKey_IdempotentDoubleClose(t *testing.T) {
+func TestRegistry_CloseByAPIKey_IdempotentDoubleClose_WRK150(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	require.NoError(t, r.
@@ -469,9 +469,9 @@ func TestRegistry_Concurrent_RegisterDeregister(t *testing.T) {
 	}
 }
 
-// TestRegistry_Concurrent_SlotOperations verifies that concurrent increment/decrement
+// TestRegistry_Concurrent_SlotOperations_WRK050 verifies that concurrent increment/decrement
 // operations keep slots within [0, SlotsTotal].
-func TestRegistry_Concurrent_SlotOperations(t *testing.T) {
+func TestRegistry_Concurrent_SlotOperations_WRK050(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()

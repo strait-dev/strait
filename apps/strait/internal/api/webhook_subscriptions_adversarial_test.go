@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription(t *testing.T) {
+func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription_EVT080(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -133,9 +133,9 @@ func postWebhookSub(t *testing.T, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-// TestWebhookSub_LocalhostURL verifies that http://localhost is rejected as a
+// TestWebhookSub_LocalhostURL_EVT073 verifies that http://localhost is rejected as a
 // webhook URL to prevent SSRF against the loopback interface.
-func TestWebhookSub_LocalhostURL(t *testing.T) {
+func TestWebhookSub_LocalhostURL_EVT073(t *testing.T) {
 	t.Parallel()
 
 	w := postWebhookSub(t, `{
@@ -186,7 +186,7 @@ func TestWebhookSub_MetadataURL(t *testing.T) {
 		w.Code, 400)
 }
 
-func TestWebhookSub_DNSPrivateURL(t *testing.T) {
+func TestWebhookSub_DNSPrivateURL_EVT074(t *testing.T) {
 	t.Parallel()
 
 	w := postWebhookSub(t, `{
@@ -199,7 +199,7 @@ func TestWebhookSub_DNSPrivateURL(t *testing.T) {
 		w.Code, 400)
 }
 
-func TestWebhookSub_RequireTLSRejectsHTTP(t *testing.T) {
+func TestWebhookSub_RequireTLSRejectsHTTP_EVT075(t *testing.T) {
 	t.Parallel()
 
 	store := webhookSubStore()

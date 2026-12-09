@@ -240,7 +240,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 	}
 }
 
-func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
+func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues_DISP108(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)

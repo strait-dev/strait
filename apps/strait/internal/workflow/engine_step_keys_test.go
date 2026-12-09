@@ -8,7 +8,7 @@ import (
 
 var workflowStepKeySink string
 
-func TestWorkflowStepKeys(t *testing.T) {
+func TestWorkflowStepKeys_PIPE075(t *testing.T) {
 	tests := []struct {
 		name string
 		got  string

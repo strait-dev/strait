@@ -216,7 +216,7 @@ func TestResultChannelRegistry_RejectSameProjectDifferentWorker(t *testing.T) {
 	}
 }
 
-func TestResultChannelRegistry_RejectStaleAssignmentIdentity(t *testing.T) {
+func TestResultChannelRegistry_RejectStaleAssignmentIdentity_PROTO019(t *testing.T) {
 	t.Parallel()
 
 	r := NewResultChannelRegistry()
@@ -270,8 +270,8 @@ func TestResultChannelRegistry_RejectStaleAssignmentIdentity(t *testing.T) {
 	}
 }
 
-// TestResultChannelRegistry_DeduplicateSend verifies that a second send to a full channel is dropped.
-func TestResultChannelRegistry_DeduplicateSend(t *testing.T) {
+// TestResultChannelRegistry_DeduplicateSend_WRK086 verifies that a second send to a full channel is dropped.
+func TestResultChannelRegistry_DeduplicateSend_WRK086(t *testing.T) {
 	r := NewResultChannelRegistry()
 	_ = r.Register("run-1", "proj-1", "worker-1", "task-1", 1) // buffered cap 1
 
@@ -288,7 +288,7 @@ func TestResultChannelRegistry_DeduplicateSend(t *testing.T) {
 	// channel full, should be dropped
 }
 
-func TestDeepSecResultChannelRegistry_RejectsDuplicateRegister(t *testing.T) {
+func TestDeepSecResultChannelRegistry_RejectsDuplicateRegister_WRK090(t *testing.T) {
 	t.Parallel()
 
 	r := NewResultChannelRegistry()
@@ -333,7 +333,7 @@ func TestResultChannelRegistry_Deregister(t *testing.T) {
 			result))
 }
 
-func TestResultChannelRegistry_SendAfterHandoff(t *testing.T) {
+func TestResultChannelRegistry_SendAfterHandoff_WRK088(t *testing.T) {
 	t.Parallel()
 
 	t.Run("success", func(t *testing.T) {
@@ -472,7 +472,7 @@ func TestBuildAssignment_RunTokenOutlivesAPassedStartDeadline(t *testing.T) {
 	require.True(t, claims.ExpiresAt.After(time.Now()))
 }
 
-func TestBuildAssignment_DecryptsEndpointSigningSecret(t *testing.T) {
+func TestBuildAssignment_DecryptsEndpointSigningSecret_WRK095(t *testing.T) {
 	encrypted := "enc:v1:" + base64.StdEncoding.EncodeToString([]byte("encrypted:plain-endpoint-secret"))
 	dispatcher := (&WorkerDispatcher{jwtSigningKey: "test-jwt-key"}).WithSecretDecryptor(fakeDispatchSecretDecryptor{})
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Payload: []byte(`{"ok":true}`)}
@@ -528,8 +528,8 @@ func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
 	}
 }
 
-// TestTaskResultStatus_HappyPath verifies TaskResultStatus extracts status correctly.
-func TestTaskResultStatus_HappyPath(t *testing.T) {
+// TestTaskResultStatus_HappyPath_PROTO016 verifies TaskResultStatus extracts status correctly.
+func TestTaskResultStatus_HappyPath_PROTO016(t *testing.T) {
 	result := &workerv1.TaskResult{RunId: "r1", Status: "success"}
 	got := TaskResultStatus(result)
 	assert.Equal(t,
@@ -567,7 +567,7 @@ func TestTaskResultError_Nil(t *testing.T) {
 		got)
 }
 
-func TestTaskResultOutput_HappyPathCopiesPayload(t *testing.T) {
+func TestTaskResultOutput_HappyPathCopiesPayload_PROTO037(t *testing.T) {
 	result := &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":true}`)}
 	got := TaskResultOutput(result)
 	require.Equal(
@@ -697,7 +697,7 @@ func TestWorkerDispatcher_ResultAccessorsDelegateToTaskResultHelpers(t *testing.
 	require.JSONEq(t, `{"ok":true}`, string(d.ResultOutput(result)))
 }
 
-func TestIsTerminalWorkerTaskCompletionStatus(t *testing.T) {
+func TestIsTerminalWorkerTaskCompletionStatus_PROTO022(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -863,10 +863,10 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
 }
 
-// TestWorkerDispatch_SlotRestoredOnDBError verifies slot is restored when CreateWorkerTask fails.
+// TestWorkerDispatch_SlotRestoredOnDBError_WRK057 verifies slot is restored when CreateWorkerTask fails.
 // This test uses a mock that returns an error from CreateWorkerTask to verify that the slot
 // accounting remains consistent on DB failure without requiring a real database.
-func TestWorkerDispatch_SlotRestoredOnDBError(t *testing.T) {
+func TestWorkerDispatch_SlotRestoredOnDBError_WRK057(t *testing.T) {
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 32)
 	w := &ConnectedWorker{
@@ -974,7 +974,7 @@ func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed(t *testing.T) {
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
 }
 
-func TestWorkerDispatch_ResultReceivedMarkFailures(t *testing.T) {
+func TestWorkerDispatch_ResultReceivedMarkFailures_WRK158(t *testing.T) {
 	tests := []struct {
 		name      string
 		configure func(*fakeWorkerDispatchQueries)
@@ -1107,8 +1107,8 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 	}
 }
 
-// TestWorkerDispatch_SendCancel_NilChannel verifies sendCancel does not panic with nil channel.
-func TestWorkerDispatch_SendCancel_NilChannel(t *testing.T) {
+// TestWorkerDispatch_SendCancel_NilChannel_WRK094 verifies sendCancel does not panic with nil channel.
+func TestWorkerDispatch_SendCancel_NilChannel_WRK094(t *testing.T) {
 	d := &WorkerDispatcher{}
 	d.sendCancel(nil, "run-1", cancelReasonStopped) // must not panic
 }

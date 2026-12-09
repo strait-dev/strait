@@ -76,7 +76,7 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	)
 }
 
-func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
+func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess_WRK071(t *testing.T) {
 	callCount := 0
 	store := &failableHeartbeatStore{
 		batchFn: func(context.Context, []string) error {

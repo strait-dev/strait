@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRedactWebhookAnalyticsURL_RemovesSecrets(t *testing.T) {
+func TestRedactWebhookAnalyticsURL_RemovesSecrets_EVT223(t *testing.T) {
 	t.Parallel()
 
 	raw := "https://user:pass@hooks.example.com/path/secret-token?token=abc#frag"
@@ -21,7 +21,7 @@ func TestRedactWebhookAnalyticsURL_RemovesSecrets(t *testing.T) {
 		got)
 }
 
-func TestRedactWebhookAnalyticsURL_InvalidURLDoesNotEchoSecret(t *testing.T) {
+func TestRedactWebhookAnalyticsURL_InvalidURLDoesNotEchoSecret_INS031(t *testing.T) {
 	t.Parallel()
 
 	got := redactWebhookAnalyticsURL("://bad/secret-token?token=abc")

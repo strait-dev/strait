@@ -24,7 +24,7 @@ func artifactPath(t *testing.T, name string) string {
 	return p
 }
 
-func TestAuditDashboard_JSONValid(t *testing.T) {
+func TestAuditDashboard_JSONValid_OBS045(t *testing.T) {
 	t.Parallel()
 
 	raw, err := os.ReadFile(artifactPath(t, "audit-events.json"))

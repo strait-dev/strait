@@ -103,7 +103,7 @@ func TestCheckTriggerDailyCostBudgetUsesUTCDefault(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestCheckTriggerDailyCostBudgetRejectsAtLimit(t *testing.T) {
+func TestCheckTriggerDailyCostBudgetRejectsAtLimit_RUNS208(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{

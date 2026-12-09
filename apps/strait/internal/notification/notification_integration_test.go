@@ -671,7 +671,7 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 	require.Contains(t, deliveries[0].LastError, "disabled")
 }
 
-func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
+func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks_EVT180(t *testing.T) {
 	ctx := context.Background()
 	st := mustStore(t)
 	mustClean(t, ctx)
@@ -828,7 +828,7 @@ func TestWorkerSetsRetryOnFailureBelowMaxAttempts(t *testing.T) {
 	// After one failed attempt below max, status should be back to pending with a next_retry_at.
 }
 
-func TestDeleteChannelCascadesDeliveries(t *testing.T) {
+func TestDeleteChannelCascadesDeliveries_EVT181(t *testing.T) {
 	ctx := context.Background()
 	st := mustStore(t)
 	mustClean(t, ctx)

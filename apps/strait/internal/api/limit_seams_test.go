@@ -190,7 +190,7 @@ func TestLimitSeam_BulkTrigger_PerItemErrorReferencesItemIndex(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "item 2")
 }
 
-func TestLimitSeam_BulkTrigger_IdempotencyHitSkipsGate(t *testing.T) {
+func TestLimitSeam_BulkTrigger_IdempotencyHitSkipsGate_RUNS028(t *testing.T) {
 	t.Parallel()
 
 	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.RunStateCompleted}

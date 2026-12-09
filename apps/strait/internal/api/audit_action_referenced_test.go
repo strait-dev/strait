@@ -32,7 +32,7 @@ var auditActionReferenceAllowlist = map[string]string{
 	// hooks and are not yet wired to call sites.
 }
 
-// TestEveryAuditActionConstHasCallSite walks the full set of files that are
+// TestEveryAuditActionConstHasCallSite_REC011 walks the full set of files that are
 // allowed to emit audit events and asserts that every AuditAction* constant
 // defined in internal/domain/audit_actions.go is referenced by at least one
 // of them. This guards against "phantom" constants — entries that live in
@@ -47,7 +47,7 @@ var auditActionReferenceAllowlist = map[string]string{
 //
 // A constant that is emitted only from a file outside that set must be added
 // to auditActionReferenceAllowlist with a documented reason.
-func TestEveryAuditActionConstHasCallSite(t *testing.T) {
+func TestEveryAuditActionConstHasCallSite_REC011(t *testing.T) {
 	t.Parallel()
 
 	apiDir, err := filepath.Abs(".")

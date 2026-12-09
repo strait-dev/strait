@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestError_NullByteInMessage verifies that null bytes in error messages do not cause panics.
-func TestError_NullByteInMessage(t *testing.T) {
+// TestError_NullByteInMessage_DOM090 verifies that null bytes in error messages do not cause panics.
+func TestError_NullByteInMessage_DOM090(t *testing.T) {
 	t.Parallel()
 
 	err := New("message\x00with\x00nulls")
@@ -73,8 +73,8 @@ func TestError_SpecialCharsInMessage(t *testing.T) {
 	}
 }
 
-// FuzzErrorMessage fuzzes error creation and wrapping with arbitrary strings.
-func FuzzErrorMessage(f *testing.F) {
+// FuzzErrorMessage_DOM091 fuzzes error creation and wrapping with arbitrary strings.
+func FuzzErrorMessage_DOM091(f *testing.F) {
 	f.Add("simple")
 	f.Add("")
 	f.Add("\x00")

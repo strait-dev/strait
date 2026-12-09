@@ -17,7 +17,7 @@ import (
 
 // The relay holds its transaction while it publishes, so an unreachable Redis
 // has to cost it a bounded wait and nothing else.
-func TestIntegration_EVT269_RelayPassSurvivesAnUnreachableRedis(t *testing.T) {
+func TestIntegration_EVT269_RelayPassSurvivesAnUnreachableRedis_EVT207(t *testing.T) {
 	proxy, err := netfault.New(eventsRedis.Options().Addr)
 	require.NoError(t, err)
 	t.Cleanup(proxy.Close)

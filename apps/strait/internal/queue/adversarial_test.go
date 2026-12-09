@@ -114,7 +114,7 @@ func TestEnqueue_EmptyIdempotencyKey(t *testing.T) {
 		err, domain.ErrIdempotencyConflict)
 }
 
-func TestPriority_IntMin(t *testing.T) {
+func TestPriority_IntMin_RUNS190(t *testing.T) {
 	t.Parallel()
 
 	var capturedArgs []any

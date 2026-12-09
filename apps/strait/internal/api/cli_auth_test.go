@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleDeviceCode_Success(t *testing.T) {
+func TestHandleDeviceCode_Success_ACC067(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -263,11 +263,11 @@ func TestHandleDeviceToken_Approved(t *testing.T) {
 	)
 }
 
-// TestHandleDeviceToken_ApprovedButExpiredDuringExchange is the regression guard
+// TestHandleDeviceToken_ApprovedButExpiredDuringExchange_ACC068 is the regression guard
 // for the misleading-error race: when an approved code expires between the
 // expiry check and the atomic exchange, the store returns ErrDeviceCodeExpired
 // and the handler must report expired_token, not token_already_exchanged.
-func TestHandleDeviceToken_ApprovedButExpiredDuringExchange(t *testing.T) {
+func TestHandleDeviceToken_ApprovedButExpiredDuringExchange_ACC068(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -372,7 +372,7 @@ func TestHandleDeviceToken_AlreadyUsed(t *testing.T) {
 		resp["error"])
 }
 
-func TestHandleDeviceToken_InvalidGrantType(t *testing.T) {
+func TestHandleDeviceToken_InvalidGrantType_ACC069(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -600,7 +600,7 @@ func TestHandleApproveDeviceCode_RejectsDeviceCodeOnly(t *testing.T) {
 	)
 }
 
-func TestHandleApproveDeviceCode_LimitedCallerCannotGrantCLIScopes(t *testing.T) {
+func TestHandleApproveDeviceCode_LimitedCallerCannotGrantCLIScopes_ACC070(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

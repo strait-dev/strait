@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleHealth_PublicFields(t *testing.T) {
+func TestHandleHealth_PublicFields_REST135(t *testing.T) {
 	t.Parallel()
 	s := &Server{
 		version:   "v1.2.3",
@@ -59,7 +59,7 @@ func TestHandleHealth_PublicFields(t *testing.T) {
 	}
 }
 
-func TestHandleHealth_InternalSecret_ShowsDetails(t *testing.T) {
+func TestHandleHealth_InternalSecret_ShowsDetails_REST136(t *testing.T) {
 	t.Parallel()
 	reg := health.NewRegistry()
 	reg.Register(health.NewChecker("database", func(_ context.Context) error { return nil }))
@@ -227,7 +227,7 @@ func TestHandleHealthReady_InternalSecretShowsDetails(t *testing.T) {
 	}
 }
 
-func TestHandleHealth_DegradedSubsystem(t *testing.T) {
+func TestHandleHealth_DegradedSubsystem_REST137(t *testing.T) {
 	t.Parallel()
 	reg := health.NewRegistry()
 	reg.Register(health.NewChecker("database", func(_ context.Context) error { return nil }))

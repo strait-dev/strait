@@ -103,7 +103,7 @@ func TestHandleCreateWebhookSubscription_EncryptsSecret(t *testing.T) {
 	)
 }
 
-func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed(t *testing.T) {
+func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed_EVT072(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -126,7 +126,7 @@ func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed(t *testing.
 		w.Code)
 }
 
-func TestHandleRotateWebhookSecret_EncryptsSecret(t *testing.T) {
+func TestHandleRotateWebhookSecret_EncryptsSecret_EVT086(t *testing.T) {
 	t.Parallel()
 
 	var rotatedSecret string

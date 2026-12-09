@@ -11,7 +11,7 @@ import (
 
 var stringifyBenchmarkSink string
 
-func TestRenderTemplateVars(t *testing.T) {
+func TestRenderTemplateVars_PIPE043(t *testing.T) {
 	t.Parallel()
 	t.Run("simple string substitution", func(t *testing.T) {
 		t.Parallel()
@@ -359,7 +359,7 @@ func TestRenderTemplateVars(t *testing.T) {
 	})
 }
 
-func TestResolveVar(t *testing.T) {
+func TestResolveVar_PIPE045(t *testing.T) {
 	t.Parallel()
 	vars := map[string]any{
 		"name": "Alice",

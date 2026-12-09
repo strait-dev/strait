@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func FuzzEval(f *testing.F) {
+func FuzzEval_RULE056(f *testing.F) {
 	f.Add(
 		[]byte(`{"eq":[["type","order.created"]]}`),
 		[]byte(`{"type":"order.created","amount":42}`),

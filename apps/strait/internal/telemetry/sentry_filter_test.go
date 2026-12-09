@@ -26,7 +26,7 @@ func (e testStatusError) GetStatus() int {
 	return e.status
 }
 
-func TestBeforeSend_DropsRequestCancellation(t *testing.T) {
+func TestBeforeSend_DropsRequestCancellation_OBS033(t *testing.T) {
 	t.Parallel()
 
 	event := &sentry.Event{Request: &sentry.Request{URL: "https://api.example.test/v1/runs"}}
@@ -124,7 +124,7 @@ func TestBeforeSend_DropsResolvedTransientAndCircuitOpen(t *testing.T) {
 	}
 }
 
-func TestBeforeSend_SanitizesEvent(t *testing.T) {
+func TestBeforeSend_SanitizesEvent_OBS035(t *testing.T) {
 	t.Parallel()
 
 	event := &sentry.Event{
@@ -178,7 +178,7 @@ func TestBeforeSend_SanitizesEvent(t *testing.T) {
 		got.Breadcrumbs[0].Data["message"])
 }
 
-func TestSanitizeQueryString_RedactsCommonCredentialParameters(t *testing.T) {
+func TestSanitizeQueryString_RedactsCommonCredentialParameters_OBS031(t *testing.T) {
 	t.Parallel()
 
 	got := SanitizeQueryString("sig=signed&code=oauth-code&jwt=header.payload&session_id=cookievalue&sid=short&samlresponse=assertion&ticket=tgt&ok=1&tenant=prod")
@@ -240,7 +240,7 @@ func TestSentryTracesSamplerDropsHeavyTransactionsEarly(t *testing.T) {
 	)
 }
 
-func TestInitSentry_NoDSNNoop(t *testing.T) {
+func TestInitSentry_NoDSNNoop_OBS032(t *testing.T) {
 	t.Parallel()
 
 	shutdown, err := InitSentry(SentryConfig{Environment: "test"})

@@ -13,7 +13,7 @@ import (
 
 var metricNameRE = regexp.MustCompile(`^strait_[a-z0-9_]+$`)
 
-func TestMetricsPolicy_NamingConvention(t *testing.T) {
+func TestMetricsPolicy_NamingConvention_OBS021(t *testing.T) {
 	registered := registeredMetricNames(t)
 	for name := range registered {
 		assert.True(t,

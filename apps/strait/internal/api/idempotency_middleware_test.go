@@ -46,7 +46,7 @@ func isHexDigest(s string) bool {
 	return true
 }
 
-func TestIdempotencyMiddleware_NoHeader_PassThrough(t *testing.T) {
+func TestIdempotencyMiddleware_NoHeader_PassThrough_REST037(t *testing.T) {
 	t.Parallel()
 	called := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -69,7 +69,7 @@ func TestIdempotencyMiddleware_NoHeader_PassThrough(t *testing.T) {
 		Code)
 }
 
-func TestIdempotencyMiddleware_NewKey_ExecutesHandler(t *testing.T) {
+func TestIdempotencyMiddleware_NewKey_ExecutesHandler_REST038(t *testing.T) {
 	t.Parallel()
 	handlerCalls := 0
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -117,7 +117,7 @@ func TestIdempotencyMiddleware_NewKey_ExecutesHandler(t *testing.T) {
 		1)
 }
 
-func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse(t *testing.T) {
+func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse_REST039(t *testing.T) {
 	t.Parallel()
 	handlerCalls := 0
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
@@ -156,7 +156,7 @@ func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse(t *testing.T) {
 		body["id"])
 }
 
-func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay(t *testing.T) {
+func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay_REST058(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -192,7 +192,7 @@ func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay(t *testing.T) {
 	require.Empty(t, ms.TryAcquireIdempotencyKeyCalls())
 }
 
-func TestCreateAPIKeyRoute_DoesNotCacheRawSecretResponses(t *testing.T) {
+func TestCreateAPIKeyRoute_DoesNotCacheRawSecretResponses_REST059(t *testing.T) {
 	t.Parallel()
 
 	createCalls := 0
@@ -254,7 +254,7 @@ func TestCreateWebhookSubscriptionRoute_DoesNotCacheSigningSecretResponses(t *te
 	require.Empty(t, ms.TryAcquireIdempotencyKeyCalls())
 }
 
-func TestIdempotencyMiddleware_PendingKey_Returns409(t *testing.T) {
+func TestIdempotencyMiddleware_PendingKey_Returns409_REST042(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
@@ -281,7 +281,7 @@ func TestIdempotencyMiddleware_PendingKey_Returns409(t *testing.T) {
 		Code)
 }
 
-func TestIdempotencyMiddleware_KeyTooLong_Returns400(t *testing.T) {
+func TestIdempotencyMiddleware_KeyTooLong_Returns400_REST043(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
@@ -333,7 +333,7 @@ func TestIdempotencyMiddleware_XHeader_Works(t *testing.T) {
 		Code)
 }
 
-func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey(t *testing.T) {
+func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey_REST045(t *testing.T) {
 	t.Parallel()
 	var deleteCalled bool
 	ms := &APIStoreMock{
@@ -367,7 +367,7 @@ func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey(t *testing.T) {
 	require.Empty(t, ms.CompleteIdempotencyKeyCalls())
 }
 
-func TestIdempotencyMiddleware_KeyScopedToPath(t *testing.T) {
+func TestIdempotencyMiddleware_KeyScopedToPath_REST055(t *testing.T) {
 	t.Parallel()
 	var captured []string
 	ms := &APIStoreMock{
@@ -402,7 +402,7 @@ func TestIdempotencyMiddleware_KeyScopedToPath(t *testing.T) {
 	require.NotEqual(t, captured[1], captured[0])
 }
 
-func TestIdempotencyMiddleware_KeyScopedToEnvironment(t *testing.T) {
+func TestIdempotencyMiddleware_KeyScopedToEnvironment_REST057(t *testing.T) {
 	t.Parallel()
 
 	var capturedKeys []string
@@ -443,7 +443,7 @@ func TestIdempotencyMiddleware_KeyScopedToEnvironment(t *testing.T) {
 	require.NotEqual(t, capturedKeys[1], capturedKeys[0])
 }
 
-func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey(t *testing.T) {
+func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey_REST060(t *testing.T) {
 	rawKey := "raw-client-supplied-key"
 	var logs bytes.Buffer
 	prev := slog.Default()
@@ -474,7 +474,7 @@ func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey(t *testing.T) {
 	require.Contains(t, logText, "idempotency_key_hash")
 }
 
-func TestTriggerRoute_IdempotencyReplaySkipsDebounceMutation(t *testing.T) {
+func TestTriggerRoute_IdempotencyReplaySkipsDebounceMutation_REST062_RUNS031(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -532,13 +532,13 @@ func TestTriggerRoute_IdempotencyReplaySkipsBatchMutation(t *testing.T) {
 		1)
 }
 
-// TestIdempotencyMiddleware_LogsUnknownStoreStatus pins the visibility
+// TestIdempotencyMiddleware_LogsUnknownStoreStatus_REST052 pins the visibility
 // guarantee for the default branch: if the store ever returns a status
 // outside the documented set ("acquired" / "pending" / "completed"),
 // the middleware must log an error before falling through. Otherwise
 // a future store change that silently introduces a new status would
 // degrade idempotency to "no-op" with no operator-visible signal.
-func TestIdempotencyMiddleware_LogsUnknownStoreStatus(t *testing.T) {
+func TestIdempotencyMiddleware_LogsUnknownStoreStatus_REST052(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))

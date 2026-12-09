@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAppend(t *testing.T) {
+func TestAppend_REC048(t *testing.T) {
 	project := testutil.ID("record-append")
 
 	t.Run("REC-002 the first entry starts the chain from the genesis hash", func(t *testing.T) {

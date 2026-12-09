@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestApplyOutputTransform(t *testing.T) {
+func TestApplyOutputTransform_PIPE046_PIPE047(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name            string

@@ -285,9 +285,9 @@ func TestLogDrain_LevelFilterUnboundedArray(t *testing.T) {
 	}
 }
 
-// TestLogDrain_EndpointSSRF verifies that internal/private IP addresses
+// TestLogDrain_EndpointSSRF_EVT186 verifies that internal/private IP addresses
 // in the endpoint URL are rejected by the SSRF protection.
-func TestLogDrain_EndpointSSRF(t *testing.T) {
+func TestLogDrain_EndpointSSRF_EVT186(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -365,9 +365,9 @@ func TestLogDrain_UpdateWithoutAuthType(t *testing.T) {
 	)
 }
 
-// TestDeployment_CanaryPercentBoundary verifies the canary_percent boundary
+// TestDeployment_CanaryPercentBoundary_BUN065 verifies the canary_percent boundary
 // validation: 1-99 is valid, 0 and 100 are rejected, negative is rejected.
-func TestDeployment_CanaryPercentBoundary(t *testing.T) {
+func TestDeployment_CanaryPercentBoundary_BUN065(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -451,9 +451,9 @@ func TestDeployment_CanaryDurationOverflow(t *testing.T) {
 	// The server must not panic. It may accept or reject the extreme duration.
 }
 
-// TestDeployment_ManifestArbitraryJSON verifies that a very large manifest
+// TestDeployment_ManifestArbitraryJSON_BUN066 verifies that a very large manifest
 // does not crash the server.
-func TestDeployment_ManifestArbitraryJSON(t *testing.T) {
+func TestDeployment_ManifestArbitraryJSON_BUN066(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -487,9 +487,9 @@ func TestDeployment_ManifestArbitraryJSON(t *testing.T) {
 	// Must not panic. Large payloads may be rejected by the framework.
 }
 
-// TestDeployment_ConcurrentVersionPublish verifies that concurrent deployment
+// TestDeployment_ConcurrentVersionPublish_BUN072 verifies that concurrent deployment
 // version creation does not cause panics or data races.
-func TestDeployment_ConcurrentVersionPublish(t *testing.T) {
+func TestDeployment_ConcurrentVersionPublish_BUN072(t *testing.T) {
 	t.Parallel()
 
 	var createCount atomic.Int32

@@ -50,9 +50,9 @@ func TestReserveWorkerForQueue_AtomicDecrement(t *testing.T) {
 	require.EqualValues(t, 0, snap[0].SlotsAvailable)
 }
 
-// TestReserveWorkerForQueue_NoneAvailable verifies the negative path: no
+// TestReserveWorkerForQueue_NoneAvailable_WRK051 verifies the negative path: no
 // matching worker → ok=false, no slot mutation.
-func TestReserveWorkerForQueue_NoneAvailable(t *testing.T) {
+func TestReserveWorkerForQueue_NoneAvailable_WRK051(t *testing.T) {
 	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("a", "proj-a", "key", []string{"other"}, 4)
@@ -88,9 +88,9 @@ func TestReserveWorkerForQueue_PicksLeastLoaded(t *testing.T) {
 	require.Equal(t, "idle", id)
 }
 
-// TestReserveWorkerForQueue_DrainingExcluded verifies that draining workers
+// TestReserveWorkerForQueue_DrainingExcluded_WRK054 verifies that draining workers
 // are not picked, even when they have slots available.
-func TestReserveWorkerForQueue_DrainingExcluded(t *testing.T) {
+func TestReserveWorkerForQueue_DrainingExcluded_WRK054(t *testing.T) {
 	t.Parallel()
 	r := NewConnectionRegistry()
 	require.NoError(t, r.Register(makeWorker("draining", "proj-a", "key",

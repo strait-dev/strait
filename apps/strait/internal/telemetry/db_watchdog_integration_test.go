@@ -64,7 +64,7 @@ func captureLogger() (*slog.Logger, *safeBuffer) {
 	return slog.New(h), sb
 }
 
-func TestDBWatchdog_HappyPath_NoLongTxns(t *testing.T) {
+func TestDBWatchdog_HappyPath_NoLongTxns_OBS047(t *testing.T) {
 	tdb := getTestDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

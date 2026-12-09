@@ -13,7 +13,7 @@ func setRequiredRuntimeEnv(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 }
 
-func TestCORS_WildcardWithCredentials_Rejected(t *testing.T) {
+func TestCORS_WildcardWithCredentials_Rejected_CFG025(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
@@ -67,7 +67,7 @@ func TestCORS_EmptyOrigins_Allowed(t *testing.T) {
 		CORSAllowedOrigins)
 }
 
-func TestInternalSecret_TooShort_Rejected(t *testing.T) {
+func TestInternalSecret_TooShort_Rejected_CFG019(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
 	t.Setenv("INTERNAL_SECRET", "short-15-chars!") // exactly 15 chars
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
@@ -131,7 +131,7 @@ func TestCORS_Wildcard_RejectedInProduction(t *testing.T) {
 		err.Error())
 }
 
-func TestSSLMode_Disable_RejectedInProduction(t *testing.T) {
+func TestSSLMode_Disable_RejectedInProduction_CFG026(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=disable")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")

@@ -16,7 +16,7 @@ import (
 
 // Unit tests for BuildCompensationPlan.
 
-func TestCompensation_ReverseOrder(t *testing.T) {
+func TestCompensation_ReverseOrder_PIPE150(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a"},
@@ -42,7 +42,7 @@ func TestCompensation_ReverseOrder(t *testing.T) {
 	// b should be compensated before a (reverse order).
 }
 
-func TestCompensation_OnlyCompletedSteps(t *testing.T) {
+func TestCompensation_OnlyCompletedSteps_PIPE151(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a"},
@@ -148,7 +148,7 @@ func TestCompensation_SkipsStepsWithoutCompensation(t *testing.T) {
 	// Only a has compensation (b has none, c failed).
 }
 
-func TestCompensation_PassesOriginalOutput(t *testing.T) {
+func TestCompensation_PassesOriginalOutput_PIPE152(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a"},
@@ -168,7 +168,7 @@ func TestCompensation_PassesOriginalOutput(t *testing.T) {
 		))
 }
 
-func TestCompensation_DiamondDAG(t *testing.T) {
+func TestCompensation_DiamondDAG_PIPE153(t *testing.T) {
 	t.Parallel()
 	// A->(B,C)->D. D fails, compensate C, B, A in reverse order.
 	steps := []domain.WorkflowStep{
@@ -230,7 +230,7 @@ func TestCompensation_UnorderedDefinitionsUseTopologicalFallback(t *testing.T) {
 	}
 }
 
-func TestCompensation_NoCompensationNeeded(t *testing.T) {
+func TestCompensation_NoCompensationNeeded_PIPE154(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a"}, // no compensation_job_id
@@ -253,7 +253,7 @@ func TestCompensation_EmptySteps(t *testing.T) {
 	assert.Nil(t, plan)
 }
 
-func TestCompensation_TimeoutPropagated(t *testing.T) {
+func TestCompensation_TimeoutPropagated_PIPE155(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a", CompensationTimeoutSecs: 60},
@@ -461,7 +461,7 @@ func TestCompensation_HugeOutput(t *testing.T) {
 	)
 }
 
-func TestCompensation_ManySteps(t *testing.T) {
+func TestCompensation_ManySteps_PIPE156(t *testing.T) {
 	t.Parallel()
 	n := 100
 	steps := make([]domain.WorkflowStep, n)
@@ -502,7 +502,7 @@ func TestCompensation_ManySteps(t *testing.T) {
 	// Last should be step-000.
 }
 
-func TestCompensation_CompensationOfCompensation(t *testing.T) {
+func TestCompensation_CompensationOfCompensation_PIPE157(t *testing.T) {
 	t.Parallel()
 	// A compensation job itself could have compensation config.
 	// BuildCompensationPlan should not recurse -- it only looks at the original workflow steps.

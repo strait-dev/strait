@@ -18,7 +18,7 @@ import (
 // A request that only reads has no transaction to poison, so the scope itself
 // remembers that a statement failed. A handler that dropped the error must not
 // be able to answer as if it had read everything.
-func TestReadScopeRemembersAFailedStatement(t *testing.T) {
+func TestReadScopeRemembersAFailedStatement_DB100(t *testing.T) {
 	for name, mode := range map[string]pgx.QueryExecMode{
 		"prepared statements": pgx.QueryExecModeCacheStatement,
 		"simple protocol":     pgx.QueryExecModeSimpleProtocol,

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHashAPIKey(t *testing.T) {
+func TestHashAPIKey_CRY025(t *testing.T) {
 	t.Parallel()
 	key := "strait_abc123"
 	require.Equal(t, HashToken(TokenKindAPIKey, key), HashAPIKey(key))

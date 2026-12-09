@@ -42,7 +42,7 @@ func lockTimeoutStore(t *testing.T, timeout string) *store.Queries {
 	return store.New(pool)
 }
 
-func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
+func TestIdempotency_HotKey_ExactlyOneWinner_RUNS026(t *testing.T) {
 	ctx := context.Background()
 	cleanIdempotencyKeys(t, ctx)
 	q := mustStore(t)

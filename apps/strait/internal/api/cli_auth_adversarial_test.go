@@ -63,9 +63,9 @@ func TestGenerateUserCode_Format(t *testing.T) {
 		code, 8)
 }
 
-// TestGenerateUserCode_Alphabet verifies that all characters in the generated
+// TestGenerateUserCode_Alphabet_ACC073 verifies that all characters in the generated
 // user code belong to the allowed userCodeAlphabet.
-func TestGenerateUserCode_Alphabet(t *testing.T) {
+func TestGenerateUserCode_Alphabet_ACC073(t *testing.T) {
 	t.Parallel()
 
 	for range 1000 {

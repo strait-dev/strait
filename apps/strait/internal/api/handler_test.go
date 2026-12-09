@@ -1012,7 +1012,7 @@ func TestHandleTriggerJob_QueuesWhenDependenciesSatisfied(t *testing.T) {
 	require.False(t, createRunCalled)
 }
 
-func TestHandleTriggerJob_DisabledJob(t *testing.T) {
+func TestHandleTriggerJob_DisabledJob_RUNS003(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -1468,7 +1468,7 @@ func TestHandleReplayRun_Success(t *testing.T) {
 	// conflicts with active runs sharing the same key.
 }
 
-func TestHandleReplayRun_DisabledJob(t *testing.T) {
+func TestHandleReplayRun_DisabledJob_RUNS178(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
@@ -1506,7 +1506,7 @@ func TestHandleReplayRun_NonReplayableStatus(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleListDeadLetterRuns_Success(t *testing.T) {
+func TestHandleListDeadLetterRuns_Success_RUNS145(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, _ *domain.PageCursor) ([]domain.JobRun, error) {
@@ -2128,7 +2128,7 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 		resp["variables"]["API_URL"])
 }
 
-func TestHandleGetDebugBundle_Success(t *testing.T) {
+func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetDebugBundleFunc: func(_ context.Context, runID string) (*domain.DebugBundle, error) {
@@ -2164,7 +2164,7 @@ func TestHandleGetDebugBundle_Success(t *testing.T) {
 		1)
 }
 
-func TestHandleGetDebugBundle_RunNotFound(t *testing.T) {
+func TestHandleGetDebugBundle_RunNotFound_DBG030(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetDebugBundleFunc: func(_ context.Context, _ string) (*domain.DebugBundle, error) {
@@ -2206,7 +2206,7 @@ func TestHandleSetDebugMode_Success(t *testing.T) {
 	)
 }
 
-func TestHandleSetDebugMode_RunNotFound(t *testing.T) {
+func TestHandleSetDebugMode_RunNotFound_DBG003(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: runInOneProject,
@@ -2731,7 +2731,7 @@ func TestHandleTriggerJob_NullByteInPayload_DoesNotCrash(t *testing.T) {
 	// Should not return 500 -- 201 or 200 means null byte was stripped
 }
 
-func TestHandleTriggerJob_PastScheduledAt_Returns400(t *testing.T) {
+func TestHandleTriggerJob_PastScheduledAt_Returns400_RUNS053(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {

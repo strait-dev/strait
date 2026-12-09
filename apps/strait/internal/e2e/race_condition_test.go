@@ -90,10 +90,10 @@ func TestRace_ConcurrentEnqueueDequeueInterleaving(t *testing.T) {
 	// Dequeued should not exceed enqueued.
 }
 
-// TestRace_ConcurrentJobPauseAndTrigger pauses a job while a trigger is
+// TestRace_ConcurrentJobPauseAndTrigger_RUNS167 pauses a job while a trigger is
 // in flight. The trigger should either succeed (if it won the race) or
 // be rejected because the job is paused.
-func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
+func TestRace_ConcurrentJobPauseAndTrigger_RUNS167(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()

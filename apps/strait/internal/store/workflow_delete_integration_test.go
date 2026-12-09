@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDeleteWorkflow_DeletesTerminalRuns(t *testing.T) {
+func TestDeleteWorkflow_DeletesTerminalRuns_PIPE027(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

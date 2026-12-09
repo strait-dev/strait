@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleCreateRole(t *testing.T) {
+func TestHandleCreateRole_ACC109(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -340,7 +340,7 @@ func TestHandleRemoveMember_InvalidatesCache(t *testing.T) {
 	// This is fine — in production, API key auth sets project context.
 }
 
-func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
+func TestHandleAssignMember_InvalidatesCache_ACC119(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -369,7 +369,7 @@ func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *testing.T) {
+func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache_ACC112(t *testing.T) {
 	projectID := "proj-1"
 	roleID := "role-parent"
 	childRoleID := "role-child"
@@ -506,7 +506,7 @@ func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 	}
 }
 
-func TestHandleRemoveMember_NotFound(t *testing.T) {
+func TestHandleRemoveMember_NotFound_PROJ041(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}

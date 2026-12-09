@@ -14,7 +14,7 @@ import (
 	"strait/internal/domain"
 )
 
-func TestBuildSentryRelease(t *testing.T) {
+func TestBuildSentryRelease_OBS037(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

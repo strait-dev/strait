@@ -167,7 +167,7 @@ func TestHandleCreateWorkflow_SuccessWithSteps(t *testing.T) {
 	require.Equal(t, 2, createStepCalls)
 }
 
-func TestHandleCreateWorkflow_MissingFields(t *testing.T) {
+func TestHandleCreateWorkflow_MissingFields_PIPE002(t *testing.T) {
 	t.Parallel()
 	srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
 	w := httptest.NewRecorder()
@@ -177,7 +177,7 @@ func TestHandleCreateWorkflow_MissingFields(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleCreateWorkflow_InvalidStep(t *testing.T) {
+func TestHandleCreateWorkflow_InvalidStep_PIPE003(t *testing.T) {
 	t.Parallel()
 	srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
 	w := httptest.NewRecorder()
@@ -210,7 +210,7 @@ func TestHandleCreateWorkflow_RejectsUnknownStepType(t *testing.T) {
 			String(), "invalid step_type")
 }
 
-func TestHandleCreateWorkflow_CrossProjectBlockedBeforeCreate(t *testing.T) {
+func TestHandleCreateWorkflow_CrossProjectBlockedBeforeCreate_PIPE031(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -236,7 +236,7 @@ func TestHandleCreateWorkflow_CrossProjectBlockedBeforeCreate(t *testing.T) {
 	)
 }
 
-func TestHandleCreateWorkflow_RejectsCrossProjectJobStep(t *testing.T) {
+func TestHandleCreateWorkflow_RejectsCrossProjectJobStep_PIPE019(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -471,7 +471,7 @@ func TestHandleUpdateWorkflow_NotFound(t *testing.T) {
 			Code)
 }
 
-func TestHandleUpdateWorkflow_ActiveRunsReportedWithoutBreakingFlag(t *testing.T) {
+func TestHandleUpdateWorkflow_ActiveRunsReportedWithoutBreakingFlag_PIPE024(t *testing.T) {
 	t.Parallel()
 	var auditCalled bool
 	ms := &APIStoreMock{
@@ -741,7 +741,7 @@ func TestHandleUpdateWorkflow_CountActiveRunsError(t *testing.T) {
 	}
 }
 
-func TestHandleGetActiveVersions_ReturnsVersionBreakdown(t *testing.T) {
+func TestHandleGetActiveVersions_ReturnsVersionBreakdown_PIPE025(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
@@ -879,7 +879,7 @@ func TestHandleDeleteWorkflow(t *testing.T) {
 	})
 }
 
-func TestHandleTriggerWorkflow(t *testing.T) {
+func TestHandleTriggerWorkflow_PIPE055(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
@@ -1146,7 +1146,7 @@ func TestHandleGetWorkflowRun(t *testing.T) {
 	})
 }
 
-func TestHandlePauseWorkflowRun(t *testing.T) {
+func TestHandlePauseWorkflowRun_PIPE130(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
@@ -1178,7 +1178,7 @@ func TestHandlePauseWorkflowRun(t *testing.T) {
 	})
 }
 
-func TestHandleResumeWorkflowRun(t *testing.T) {
+func TestHandleResumeWorkflowRun_PIPE132(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
@@ -1239,7 +1239,7 @@ func TestHandleGetWorkflowRunLabels(t *testing.T) {
 		Labels["env"])
 }
 
-func TestHandleDryRunWorkflow(t *testing.T) {
+func TestHandleDryRunWorkflow_PIPE138(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
@@ -1447,7 +1447,7 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 	})
 }
 
-func TestHandleApproveWorkflowStep(t *testing.T) {
+func TestHandleApproveWorkflowStep_PIPE129(t *testing.T) {
 	t.Parallel()
 	t.Run("success publishes workflow hook on status transition", func(t *testing.T) {
 		t.Parallel()
@@ -1791,7 +1791,7 @@ func TestHandleListWorkflowStepRuns(t *testing.T) {
 	})
 }
 
-func TestHandleGetWorkflowRunGraph(t *testing.T) {
+func TestHandleGetWorkflowRunGraph_PIPE139(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
@@ -2793,7 +2793,7 @@ func TestHandleRetryWorkflowRun(t *testing.T) {
 	})
 }
 
-func TestHandleCreateWorkflow_SubWorkflowValidation(t *testing.T) {
+func TestHandleCreateWorkflow_SubWorkflowValidation_PIPE020(t *testing.T) {
 	t.Parallel()
 	t.Run("missing sub_workflow_id returns 400", func(t *testing.T) {
 		t.Parallel()

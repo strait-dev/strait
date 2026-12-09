@@ -224,7 +224,7 @@ func TestHandlerRollbackDeploymentVersion_HappyPath(t *testing.T) {
 	require.Equal(t, "dep-1", resp["id"])
 }
 
-func TestHandlerRollbackDeploymentVersion_MissingProjectID(t *testing.T) {
+func TestHandlerRollbackDeploymentVersion_MissingProjectID_BUN071(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -248,7 +248,7 @@ func TestHandlerRollbackDeploymentVersion_MissingEnvironment(t *testing.T) {
 		w.Code)
 }
 
-func TestHandlerRollbackDeploymentVersion_NotFound(t *testing.T) {
+func TestHandlerRollbackDeploymentVersion_NotFound_BUN070(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		RollbackDeploymentVersionFunc: func(_ context.Context, _, _, _, _ string) (*domain.DeploymentVersion, error) {

@@ -410,7 +410,7 @@ func seedWaitDelivery(t *testing.T, ms *mockDeliveryStore, triggerID, eventKey, 
 	}))
 }
 
-func TestWorker_DeliversSuccessfully(t *testing.T) {
+func TestWorker_DeliversSuccessfully_EVT089(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -477,7 +477,7 @@ func TestWorker_DeliversSuccessfully(t *testing.T) {
 	}
 }
 
-func TestWorker_ServerError_RetriesWithBackoff(t *testing.T) {
+func TestWorker_ServerError_RetriesWithBackoff_EVT092(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -585,7 +585,7 @@ func TestWorker_ClientError_DeadLetters(t *testing.T) {
 	}
 }
 
-func TestWorker_PayloadTooLarge_DeadLettersWithoutHTTPCall(t *testing.T) {
+func TestWorker_PayloadTooLarge_DeadLettersWithoutHTTPCall_EVT110(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32
@@ -724,7 +724,7 @@ func TestWithChExporter_NilExporter_NoPanic(t *testing.T) {
 	worker.processBatch(context.Background())
 }
 
-func TestExponentialWebhookBackoff(t *testing.T) {
+func TestExponentialWebhookBackoff_EVT097(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -754,7 +754,7 @@ func approxBackoff(t *testing.T, got, want time.Duration, label string) {
 			got > high)
 }
 
-func TestBackoffForRetryPolicy_Linear(t *testing.T) {
+func TestBackoffForRetryPolicy_Linear_EVT098(t *testing.T) {
 	t.Parallel()
 
 	approxBackoff(t, backoffForRetryPolicy(domain.WebhookRetryPolicyLinear, 1), 5*time.Second, "linear attempt 1")
@@ -856,7 +856,7 @@ func TestComputeIdempotencyKey_HMACDerivation(t *testing.T) {
 			deliveryID, 2))
 }
 
-func TestWebhookDeliveryPayloadMarshalers(t *testing.T) {
+func TestWebhookDeliveryPayloadMarshalers_EVT122(t *testing.T) {
 	t.Parallel()
 
 	fallback := marshalDeliveryFallbackPayload(&domain.WebhookDelivery{
@@ -1012,11 +1012,11 @@ func TestAttemptDelivery_WithSubscriptionID_AuthenticatesReplayAndIdempotencyKey
 	}
 }
 
-// TestAttemptDelivery_ReplayKeyStableAcrossRetries asserts that the new
+// TestAttemptDelivery_ReplayKeyStableAcrossRetries_CRY034 asserts that the new
 // X-Strait-Replay-Key header is identical across retries of the same delivery
 // row, unlike X-Strait-Idempotency-Key which intentionally changes per
 // attempt. This gives subscribers a stable dedup key that survives replays.
-func TestAttemptDelivery_ReplayKeyStableAcrossRetries(t *testing.T) {
+func TestAttemptDelivery_ReplayKeyStableAcrossRetries_CRY034(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
@@ -1266,7 +1266,7 @@ func TestDeliveryWorker_ConcurrencyZeroKeepsDefault(t *testing.T) {
 		concurrency)
 }
 
-func TestDeliveryWorker_TieredTimeout_InitialAttempt(t *testing.T) {
+func TestDeliveryWorker_TieredTimeout_InitialAttempt_EVT101(t *testing.T) {
 	t.Parallel()
 
 	// Server that never responds, forcing the client-side timeout to fire.
@@ -1482,7 +1482,7 @@ func TestWithHTTPTransport_DefaultValues(t *testing.T) {
 	)
 }
 
-func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime(t *testing.T) {
+func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime_EVT244(t *testing.T) {
 	// Not parallel: replaces package-level DNS resolver used by httputil.
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host == "internal.example.com" {
@@ -1521,7 +1521,7 @@ func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime(t *testing.T) {
 		got.LastError, "resolves to private")
 }
 
-func TestAttemptDelivery_RedactsSecretURLFromTransportError(t *testing.T) {
+func TestAttemptDelivery_RedactsSecretURLFromTransportError_EVT111(t *testing.T) {
 	t.Parallel()
 
 	rawURL := "https://user:password@example.com/hook/token-123?api_key=secret-value"
@@ -3746,7 +3746,7 @@ func TestNewEventNotifier_IsAlias(t *testing.T) {
 	)
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SignsHMAC(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SignsHMAC_EVT112(t *testing.T) {
 	t.Parallel()
 
 	var receivedSigHeader, receivedStraitSigHeader, receivedTimestamp string
@@ -3804,7 +3804,7 @@ func TestAttemptDelivery_WithSubscriptionID_SignsHMAC(t *testing.T) {
 	)
 }
 
-func TestAttemptDelivery_WithRunWebhookSecret_SignsHMAC(t *testing.T) {
+func TestAttemptDelivery_WithRunWebhookSecret_SignsHMAC_EVT138(t *testing.T) {
 	t.Parallel()
 
 	var receivedSigHeader, receivedStraitSigHeader, receivedTimestamp, receivedReplayKey string
@@ -3983,7 +3983,7 @@ func TestBreakerKey_EmptyOrgFallsBackToProject(t *testing.T) {
 	require.Equal(t, "org:org-1", batchTenantScope([]domain.WebhookDelivery{orgScoped}))
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodActive(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodActive_EVT116(t *testing.T) {
 	t.Parallel()
 
 	var receivedSig, receivedOldSig, receivedStraitOldSig string
@@ -4028,7 +4028,7 @@ func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodActive(t *
 	)
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodExpired(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodExpired_EVT117(t *testing.T) {
 	t.Parallel()
 
 	var receivedSig, receivedOldSig string
@@ -4065,7 +4065,7 @@ func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodExpired(t 
 	)
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SecretsLookupError(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SecretsLookupError_EVT118(t *testing.T) {
 	t.Parallel()
 
 	var requestReceived atomic.Bool
@@ -4152,7 +4152,7 @@ func TestAttemptDelivery_EmptyFields_NoConditionalHeaders(t *testing.T) {
 			Get("X-Job-ID"))
 }
 
-func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent(t *testing.T) {
+func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent_EVT120(t *testing.T) {
 	t.Parallel()
 
 	var headers http.Header
@@ -4240,7 +4240,7 @@ func TestBackoffForRetryPolicy_ExponentialCapsAt30Min(t *testing.T) {
 			(30*time.Minute)/5)
 }
 
-func TestBackoffForRetryPolicy_AttemptsZero_NormalizedToOne(t *testing.T) {
+func TestBackoffForRetryPolicy_AttemptsZero_NormalizedToOne_EVT099(t *testing.T) {
 	t.Parallel()
 
 	// Both should normalize to the same base; jitter +/- 20% means the

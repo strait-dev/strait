@@ -128,7 +128,7 @@ func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *w
 	}
 }
 
-func TestDeliveryWorker_AllowPrivateEndpointsWorksWithoutHTTPTransportOption(t *testing.T) {
+func TestDeliveryWorker_AllowPrivateEndpointsWorksWithoutHTTPTransportOption_EVT109(t *testing.T) {
 	ctx := context.Background()
 	st := mustStore(t)
 	mustClean(t, ctx)
@@ -395,9 +395,9 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 			Load(), int32(3))
 }
 
-// TestDeadLetterAfterMaxRetries verifies that a delivery is moved to "dead"
+// TestDeadLetterAfterMaxRetries_EVT095 verifies that a delivery is moved to "dead"
 // after exhausting all retry attempts, with the final state persisted.
-func TestDeadLetterAfterMaxRetries(t *testing.T) {
+func TestDeadLetterAfterMaxRetries_EVT095(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -762,9 +762,9 @@ func TestDeliveryStatusTracking(t *testing.T) {
 	}
 }
 
-// TestTimeoutHandlingWithSlowServer verifies that the worker correctly handles
+// TestTimeoutHandlingWithSlowServer_EVT102 verifies that the worker correctly handles
 // webhook endpoints that exceed the request timeout.
-func TestTimeoutHandlingWithSlowServer(t *testing.T) {
+func TestTimeoutHandlingWithSlowServer_EVT102(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -844,9 +844,9 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 	// or dead if max attempts were reached.
 }
 
-// TestClientErrorDeadLetters verifies that a 4xx response (non-retryable)
+// TestClientErrorDeadLetters_EVT093 verifies that a 4xx response (non-retryable)
 // immediately dead-letters the delivery without retrying.
-func TestClientErrorDeadLetters(t *testing.T) {
+func TestClientErrorDeadLetters_EVT093(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()

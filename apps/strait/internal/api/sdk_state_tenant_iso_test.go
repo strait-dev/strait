@@ -106,7 +106,7 @@ func sdkCtxForRun(runID string, attempt int) context.Context {
 	return ctx
 }
 
-func TestTenantIso_ListRunState_RejectsCrossProject(t *testing.T) {
+func TestTenantIso_ListRunState_RejectsCrossProject_ACC090(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
@@ -156,7 +156,7 @@ func TestTenantIso_ListRunState_RejectsCrossEnv(t *testing.T) {
 			StatusNotFound))
 }
 
-func TestTenantIso_SDKGetState_RejectsTerminalRun(t *testing.T) {
+func TestTenantIso_SDKGetState_RejectsTerminalRun_ACC088(t *testing.T) {
 	t.Parallel()
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{},

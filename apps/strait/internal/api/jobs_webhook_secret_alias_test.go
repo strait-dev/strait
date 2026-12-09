@@ -232,7 +232,7 @@ func TestHandleUpdateJob_WebhookSecretWinsOverEndpointSigningSecret(t *testing.T
 	requireEncryptedSecretPlaintext(t, enc, captured.EndpointSigningSecret, webhookSecret)
 }
 
-func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets(t *testing.T) {
+func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets_PROJ077(t *testing.T) {
 	t.Parallel()
 
 	var capturedAudit *domain.AuditEvent

@@ -62,7 +62,7 @@ func TestAdversarial_WorkerIDNamespaceAllowsSameIDAcrossProjects(t *testing.T) {
 	}
 }
 
-func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease(t *testing.T) {
+func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease_WRK100(t *testing.T) {
 	r := NewConnectionRegistry()
 	require.NoError(t, r.
 		Register(makeWorker("shared-worker",
@@ -85,9 +85,9 @@ func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease(t *testing.T) {
 	require.EqualValues(t, 2, available["proj-b"])
 }
 
-// TestAdversarial_SlotExhaustion verifies that dispatch beyond SlotsTotal causes
+// TestAdversarial_SlotExhaustion_WRK031 verifies that dispatch beyond SlotsTotal causes
 // slot count to clamp at 0 and does not go negative.
-func TestAdversarial_SlotExhaustion(t *testing.T) {
+func TestAdversarial_SlotExhaustion_WRK031(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 2)
 	require.NoError(t, r.
@@ -113,9 +113,9 @@ func TestAdversarial_SlotExhaustion(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// TestAdversarial_RegistrationMaxWorkerIDLen verifies that worker IDs longer than
+// TestAdversarial_RegistrationMaxWorkerIDLen_PROTO002_WRK026 verifies that worker IDs longer than
 // maxWorkerIDLen are caught by the stream handler validation, which enforces the limit.
-func TestAdversarial_RegistrationMaxWorkerIDLen(t *testing.T) {
+func TestAdversarial_RegistrationMaxWorkerIDLen_PROTO002_WRK026(t *testing.T) {
 	// maxWorkerIDLen is defined as 128 in stream.go.
 	longID := strings.Repeat("x", maxWorkerIDLen+1)
 	require.Greater(t, len(
@@ -129,8 +129,8 @@ func TestAdversarial_RegistrationMaxWorkerIDLen(t *testing.T) {
 	// Verify the constant is set correctly and that the validation is enforceable.
 }
 
-// TestAdversarial_MaxQueuesPerWorker verifies the constant is enforced.
-func TestAdversarial_MaxQueuesPerWorker(t *testing.T) {
+// TestAdversarial_MaxQueuesPerWorker_PROTO003_WRK027 verifies the constant is enforced.
+func TestAdversarial_MaxQueuesPerWorker_PROTO003_WRK027(t *testing.T) {
 	assert.Equal(t, 64, maxQueuesPerWorker)
 }
 
@@ -168,9 +168,9 @@ func TestAdversarial_SlotInflation(t *testing.T) {
 		snap[0].SlotsTotal)
 }
 
-// TestAdversarial_SendChannelDeadlock verifies that a full (blocked) SendCh does not
+// TestAdversarial_SendChannelDeadlock_WRK059 verifies that a full (blocked) SendCh does not
 // cause the registry or dispatch path to deadlock. The slot must be recoverable.
-func TestAdversarial_SendChannelDeadlock(t *testing.T) {
+func TestAdversarial_SendChannelDeadlock_WRK059(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
@@ -251,9 +251,9 @@ func TestAdversarial_ReconnectStorm_ByAPIKeyConsistency(t *testing.T) {
 		1)
 }
 
-// TestAdversarial_SnapshotDuringDrain verifies that SnapshotQueues handles a worker
+// TestAdversarial_SnapshotDuringDrain_WRK064 verifies that SnapshotQueues handles a worker
 // that transitions to draining mid-iteration without panicking.
-func TestAdversarial_SnapshotDuringDrain(t *testing.T) {
+func TestAdversarial_SnapshotDuringDrain_WRK064(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()

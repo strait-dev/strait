@@ -119,8 +119,8 @@ func TestAPIKeyFromContext_Missing(t *testing.T) {
 // metadata extraction and header parsing logic through a table-driven approach using
 // the exported helpers that cover the pure logic paths.
 
-// TestResolveAPIKey_MissingMetadata verifies that missing gRPC metadata returns Unauthenticated.
-func TestResolveAPIKey_MissingMetadata(t *testing.T) {
+// TestResolveAPIKey_MissingMetadata_WRK002 verifies that missing gRPC metadata returns Unauthenticated.
+func TestResolveAPIKey_MissingMetadata_WRK002(t *testing.T) {
 	// No metadata attached — resolveAPIKeyFromContext must return Unauthenticated.
 	ctx := context.Background()
 	_, err := resolveAPIKeyFromContext(ctx, nil)
@@ -152,7 +152,7 @@ func TestResolveAPIKey_MissingAuthorizationHeader(t *testing.T) {
 	)
 }
 
-func TestGRPCPeerHasAddress(t *testing.T) {
+func TestGRPCPeerHasAddress_WRK009(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -281,7 +281,7 @@ func TestResolveAPIKey_RejectsMalformedAPIKeyBeforeStoreLookup(t *testing.T) {
 	}
 }
 
-func TestResolveAPIKeyWithResolver_RejectsUnresolvedKeys(t *testing.T) {
+func TestResolveAPIKeyWithResolver_RejectsUnresolvedKeys_WRK004(t *testing.T) {
 	t.Parallel()
 
 	rawKey := "strait_" + strings.Repeat("a", 32)
@@ -365,7 +365,7 @@ func (f *fakeGRPCAuthLimiter) ResetScoped(_ context.Context, ip, _ string) {
 	f.resets = append(f.resets, ip)
 }
 
-func TestResolveAPIKeyFromContextWithLimit_BlockedBeforeStoreLookup(t *testing.T) {
+func TestResolveAPIKeyFromContextWithLimit_BlockedBeforeStoreLookup_WRK008(t *testing.T) {
 	t.Parallel()
 
 	limiter := &fakeGRPCAuthLimiter{blocked: true, retryAfter: 30 * time.Second}
@@ -407,7 +407,7 @@ func TestResolveAPIKeyFromContextWithLimit_RecordsMalformedAuthFailure(t *testin
 		limiter.resets)
 }
 
-func TestValidGRPCAPIKeyFormat_AllowsExpectedShape(t *testing.T) {
+func TestValidGRPCAPIKeyFormat_AllowsExpectedShape_WRK003(t *testing.T) {
 	t.Parallel()
 
 	rawKey := "strait_" + strings.Repeat("a", 64)
@@ -525,7 +525,7 @@ func TestValidateWorkerAPIKey_RequiresWorkersConnectScope(t *testing.T) {
 		s.Code())
 }
 
-func TestValidateWorkerAPIKey_AllowsWorkersConnectScope(t *testing.T) {
+func TestValidateWorkerAPIKey_AllowsWorkersConnectScope_WRK007(t *testing.T) {
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
@@ -534,7 +534,7 @@ func TestValidateWorkerAPIKey_AllowsWorkersConnectScope(t *testing.T) {
 	require.NoError(t, validateWorkerAPIKey(apiKey))
 }
 
-func TestAPIKeyAllowsWorkerConnections(t *testing.T) {
+func TestAPIKeyAllowsWorkerConnections_WRK006(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -638,7 +638,7 @@ func TestWorkerAPIKeyExpiresAt_UsesEarliestExpiryBoundary(t *testing.T) {
 		got.Equal(graceExpiresAt))
 }
 
-func TestWorkerAPIKeyExpiresAt_StoresDeadlineInContext(t *testing.T) {
+func TestWorkerAPIKeyExpiresAt_StoresDeadlineInContext_PROTO029(t *testing.T) {
 	expiresAt := time.Now().Add(5 * time.Minute)
 	ctx := withAPIKeyContext(context.Background(), &domain.APIKey{
 		ID:        "k",

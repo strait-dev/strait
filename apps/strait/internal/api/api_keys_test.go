@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleCreateAPIKey_Success(t *testing.T) {
+func TestHandleCreateAPIKey_Success_ACC025(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	var captured *domain.APIKey
@@ -222,7 +222,7 @@ func TestHandleListAPIKeys_StoreError(t *testing.T) {
 	)
 }
 
-func TestHandleRevokeAPIKey_Success(t *testing.T) {
+func TestHandleRevokeAPIKey_Success_ACC058(t *testing.T) {
 	t.Parallel()
 	var revokedID string
 	ms := &APIStoreMock{
@@ -480,7 +480,7 @@ func BenchmarkHashAPIKey(b *testing.B) {
 	}
 }
 
-func TestAPIKeyAuth_ValidKey(t *testing.T) {
+func TestAPIKeyAuth_ValidKey_ACC001(t *testing.T) {
 	t.Parallel()
 	rawKey := "strait_" + strings.Repeat("ab", 32)
 	wantHash := hashAPIKey(rawKey)
@@ -644,7 +644,7 @@ func TestAPIKeyAuth_RevokedKey(t *testing.T) {
 	require.Equal(t, "api key has been revoked", resp.Error.Message)
 }
 
-func TestAPIKeyAuth_InvalidKey(t *testing.T) {
+func TestAPIKeyAuth_InvalidKey_ACC007(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
@@ -663,7 +663,7 @@ func TestAPIKeyAuth_InvalidKey(t *testing.T) {
 		w.Code)
 }
 
-func TestAPIKeyAuth_MissingHeader(t *testing.T) {
+func TestAPIKeyAuth_MissingHeader_ACC003(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()

@@ -69,7 +69,7 @@ func TestHandleCreateNotificationChannel_SuccessWebhook(t *testing.T) {
 	)
 }
 
-func TestHandleCreateNotificationChannel_RejectsPrivateIP(t *testing.T) {
+func TestHandleCreateNotificationChannel_RejectsPrivateIP_EVT169(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -105,7 +105,7 @@ func TestHandleCreateNotificationChannel_RejectsMetadataEndpoint(t *testing.T) {
 			Code)
 }
 
-func TestHandleCreateNotificationChannel_RejectsMissingWebhookURL(t *testing.T) {
+func TestHandleCreateNotificationChannel_RejectsMissingWebhookURL_EVT170(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -225,7 +225,7 @@ func TestHandleCreateNotificationChannel_Email(t *testing.T) {
 	})
 }
 
-func TestHandleUpdateNotificationChannel_ValidatesNewConfig(t *testing.T) {
+func TestHandleUpdateNotificationChannel_ValidatesNewConfig_EVT172(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetNotificationChannelFunc: func(_ context.Context, id, projectID string) (*domain.NotificationChannel, error) {
@@ -419,7 +419,7 @@ func TestGlobalAllowPrivateEndpoints_ResetBetweenServers(t *testing.T) {
 // bearer secrets (Slack/Discord) and may include explicit secret fields.
 // The API must never echo them back to the caller verbatim.
 
-func TestHandleNotificationChannel_ConfigRedactedOnGet(t *testing.T) {
+func TestHandleNotificationChannel_ConfigRedactedOnGet_EVT171(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetNotificationChannelFunc: func(_ context.Context, id, projectID string) (*domain.NotificationChannel, error) {

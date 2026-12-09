@@ -173,7 +173,7 @@ func TestRunTenantScope(t *testing.T) {
 		assert.Equal(t, fx.run.ID, got.ID)
 	})
 
-	t.Run("REST-160 a scoped list carries summaries", func(t *testing.T) {
+	t.Run("REST-189 a scoped list carries summaries", func(t *testing.T) {
 		fx := seed(t)
 		_, err := testDB.Pool.Exec(ctx,
 			`UPDATE runs SET payload = '{"a":1}', result = '{"b":2}', execution_trace = '{"total_ms":3}' WHERE id = $1`, fx.run.ID)

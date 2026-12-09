@@ -72,7 +72,7 @@ func TestHandleGetEnvironment_NotFound(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleGetEnvironment_CrossProject(t *testing.T) {
+func TestHandleGetEnvironment_CrossProject_PROJ035(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{
@@ -96,7 +96,7 @@ func TestHandleGetEnvironment_CrossProject(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment(t *testing.T) {
+func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment_PROJ034(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
@@ -120,7 +120,7 @@ func TestHandleGetEnvironment_EnvironmentScopedCallerCannotReadOtherEnvironment(
 		))
 }
 
-func TestHandleListEnvironments_EmptyList(t *testing.T) {
+func TestHandleListEnvironments_EmptyList_PROJ036(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ListEnvironmentsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
@@ -301,7 +301,7 @@ func TestHandleUpdateEnvironment_EnvironmentScopedCallerCannotMutateOtherEnviron
 		))
 }
 
-func TestHandleDeleteEnvironment_StandardRejected(t *testing.T) {
+func TestHandleDeleteEnvironment_StandardRejected_PROJ023(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	ms := &APIStoreMock{

@@ -97,7 +97,7 @@ func TestCrossTenant_DeleteJob_WrongProject_NoOp(t *testing.T) {
 
 // CountQueuedRuns / CountActiveRuns tenant scoping
 
-func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation(t *testing.T) {
+func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation_DB007(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -214,7 +214,7 @@ func TestCrossTenant_DeleteEnvironment_OnlyAcceptsByID(t *testing.T) {
 
 // Empty-string / SQL meta hardening on project filters
 
-func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
+func TestCrossTenant_EmptyProjectID_ReturnsEmpty_DB005(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

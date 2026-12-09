@@ -13,7 +13,7 @@ import (
 
 // Parser tests.
 
-func TestParseTestSuite_ValidJSON(t *testing.T) {
+func TestParseTestSuite_ValidJSON_PIPE177(t *testing.T) {
 	t.Parallel()
 	data := []byte(`{
 		"tests": [{
@@ -91,7 +91,7 @@ func TestParseTestSuite_InvalidMockConfig(t *testing.T) {
 
 // FilterTests.
 
-func TestFilterTests_EmptyPattern(t *testing.T) {
+func TestFilterTests_EmptyPattern_PIPE180(t *testing.T) {
 	t.Parallel()
 	suite := &TestSuite{Tests: []TestCase{{Name: "a"}, {Name: "b"}}}
 	filtered := FilterTests(suite, "")
@@ -130,7 +130,7 @@ func TestRunner_HappyPath(t *testing.T) {
 	assert.Len(t, result.Assertions, 3)
 }
 
-func TestRunner_StepStatusAssertion_Fail(t *testing.T) {
+func TestRunner_StepStatusAssertion_Fail_PIPE179(t *testing.T) {
 	t.Parallel()
 	tc := TestCase{
 		Name:     "step fails",
@@ -219,7 +219,7 @@ func TestRunner_WorkflowStatus_Pass(t *testing.T) {
 
 // JUnit output tests.
 
-func TestOutput_JUnitXML_AllPass(t *testing.T) {
+func TestOutput_JUnitXML_AllPass_PIPE181(t *testing.T) {
 	t.Parallel()
 	results := []*TestResult{
 		{Name: "test1", Passed: true, DurationMS: 100, Assertions: []AssertionResult{{Passed: true}}},
@@ -333,7 +333,7 @@ func TestRunner_InvalidDurationFormat(t *testing.T) {
 	assert.False(t, result.Passed)
 }
 
-func TestValidate_NoName(t *testing.T) {
+func TestValidate_NoName_PIPE178(t *testing.T) {
 	t.Parallel()
 	suite := &TestSuite{Tests: []TestCase{{
 		Workflow:   "wf",

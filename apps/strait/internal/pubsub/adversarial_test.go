@@ -88,7 +88,7 @@ func TestSubscription_MessageOrdering_UnderConcurrentWrites(t *testing.T) {
 
 // 2. Subscriber crash/disconnect during message processing
 
-func TestSubscription_CloseWhileWriting(t *testing.T) {
+func TestSubscription_CloseWhileWriting_EVT211(t *testing.T) {
 	t.Parallel()
 
 	ch := make(chan []byte, 10)

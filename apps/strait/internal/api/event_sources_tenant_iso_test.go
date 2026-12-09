@@ -57,7 +57,7 @@ func TestTenantIso_EventSources_DeleteSub_RejectsCrossProject(t *testing.T) {
 		))
 }
 
-func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription(t *testing.T) {
+func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription_TRIG080(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

@@ -39,7 +39,7 @@ func TestUpsertDebouncePending(t *testing.T) {
 		IsZero())
 }
 
-func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
+func TestUpsertDebouncePending_UpsertReplaces_RUNS042(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -167,7 +167,7 @@ func TestListDueDebouncePending(t *testing.T) {
 	)
 }
 
-func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
+func TestListDueDebouncePending_FairAcrossProjects_RUNS048(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

@@ -203,7 +203,7 @@ func TestDeepSec_ListJobsFiltersEnvironmentScopedResults(t *testing.T) {
 	}
 }
 
-func TestDeepSec_BatchCreateRejectsInvalidCron(t *testing.T) {
+func TestDeepSec_BatchCreateRejectsInvalidCron_TRIG054(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

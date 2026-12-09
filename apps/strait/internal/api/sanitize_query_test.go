@@ -9,14 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSanitizeQueryRedactsExpandedKeys pins the broader
+// TestSanitizeQueryRedactsExpandedKeys_REST153 pins the broader
 // keyword-substring contract: any param name containing a known
 // credential keyword (case-insensitive) must have its value redacted.
 // The previous implementation only matched three exact keys
 // ("api_key", "token", "secret"), so common shapes like "access_token",
 // "client_secret", "apikey", "x-api-key", "signature", "jwt", and
 // "authorization" leaked the value into structured logs.
-func TestSanitizeQueryRedactsExpandedKeys(t *testing.T) {
+func TestSanitizeQueryRedactsExpandedKeys_REST153(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -65,7 +65,7 @@ func TestSanitizeQueryRedactsExpandedKeys(t *testing.T) {
 	}
 }
 
-func TestShouldLogRequest_AlwaysLogsErrorsAndSamplesSuccess(t *testing.T) {
+func TestShouldLogRequest_AlwaysLogsErrorsAndSamplesSuccess_REST154(t *testing.T) {
 	t.Parallel()
 	require.True(t, shouldLogRequest(500, ""))
 	require.True(t, shouldLogRequest(404, ""))

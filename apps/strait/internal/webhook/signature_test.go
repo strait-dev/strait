@@ -212,7 +212,7 @@ func TestValidateSignature_LargeBody(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestComputeHMACSHA256_KnownVector(t *testing.T) {
+func TestComputeHMACSHA256_KnownVector_EVT113(t *testing.T) {
 	t.Parallel()
 	// Pre-computed: HMAC-SHA256("test-secret", "hello world")
 	secret := "test-secret"
@@ -239,7 +239,7 @@ func TestComputeHMACSHA256_EmptySecret(t *testing.T) {
 	require.Len(t, got, 64)
 }
 
-func TestComputeHMACSHA256_DifferentSecretsProduceDifferentSignatures(t *testing.T) {
+func TestComputeHMACSHA256_DifferentSecretsProduceDifferentSignatures_CRY002(t *testing.T) {
 	t.Parallel()
 	body := []byte(`{"event":"test"}`)
 	sig1 := ComputeHMACSHA256("secret-a", body)

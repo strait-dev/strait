@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// FuzzWorkerRegistration feeds random WorkerRegistration-like inputs through the
+// FuzzWorkerRegistration_PROTO007_WRK033 feeds random WorkerRegistration-like inputs through the
 // in-memory registry validation path. It must never panic; only valid or error returns.
-func FuzzWorkerRegistration(f *testing.F) {
+func FuzzWorkerRegistration_PROTO007_WRK033(f *testing.F) {
 	// Seed corpus: edge cases the fuzzer should start from.
 	f.Add("", "", int32(0), int32(0))
 	f.Add("worker-1", "proj-a", int32(4), int32(4))

@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSSRF_AdversarialBypass is a comprehensive adversarial test that tries every
+// TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044 is a comprehensive adversarial test that tries every
 // known SSRF bypass technique against ValidateExternalURL. Each subtest represents
 // a real-world attack vector. If any of these pass (return nil), we have a bypass.
-func TestSSRF_AdversarialBypass(t *testing.T) {
+func TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -162,8 +162,8 @@ func TestSSRF_AdversarialBypass(t *testing.T) {
 	}
 }
 
-// TestSSRF_ValidURLsAccepted ensures we do not break legitimate external URLs.
-func TestSSRF_ValidURLsAccepted(t *testing.T) {
+// TestSSRF_ValidURLsAccepted_DISP032_DISP046 ensures we do not break legitimate external URLs.
+func TestSSRF_ValidURLsAccepted_DISP032_DISP046(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -195,8 +195,8 @@ func TestSSRF_ValidURLsAccepted(t *testing.T) {
 	}
 }
 
-// TestSSRF_BoundaryIPs tests IPs at the exact boundaries of private ranges.
-func TestSSRF_BoundaryIPs(t *testing.T) {
+// TestSSRF_BoundaryIPs_DISP028_DISP031 tests IPs at the exact boundaries of private ranges.
+func TestSSRF_BoundaryIPs_DISP028_DISP031(t *testing.T) {
 	t.Parallel()
 
 	type boundaryTest struct {
@@ -340,11 +340,11 @@ func TestSSRF_NonStandardIPDetection(t *testing.T) {
 	}
 }
 
-// FuzzValidateExternalURL fuzzes the SSRF validator with random URLs.
+// FuzzValidateExternalURL_DISP026 fuzzes the SSRF validator with random URLs.
 // It asserts two invariants:
 // 1. The function never panics.
 // 2. Any URL that is accepted must not contain a private/loopback IP literal.
-func FuzzValidateExternalURL(f *testing.F) {
+func FuzzValidateExternalURL_DISP026(f *testing.F) {
 	// Seed corpus with known bypass attempts.
 	seeds := []string{
 		"https://example.com/",

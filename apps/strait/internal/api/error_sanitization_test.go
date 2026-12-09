@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWriteTypedError_SanitizesRawError(t *testing.T) {
+func TestWriteTypedError_SanitizesRawError_REST083(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -68,7 +68,7 @@ func TestWriteTypedError_SanitizesRawError(t *testing.T) {
 	}
 }
 
-func TestWriteTypedError_PreservesKnownErrorTypes(t *testing.T) {
+func TestWriteTypedError_PreservesKnownErrorTypes_REST084(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
@@ -152,7 +152,7 @@ func TestWriteTypedError_Huma4xxKeepsPublicMessage(t *testing.T) {
 		String(), "job not found")
 }
 
-func FuzzWriteTypedError(f *testing.F) {
+func FuzzWriteTypedError_REST085(f *testing.F) {
 	f.Add("simple error")
 	f.Add("pq: relation \"users\" does not exist")
 	f.Add("open /etc/passwd: permission denied")

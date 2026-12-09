@@ -19,7 +19,7 @@ func newTestAuthLimiter(t *testing.T) (*AuthLimiter, *miniredis.Miniredis) {
 	return NewAuthLimiter(client, true), mr
 }
 
-func TestAuthLimiter_NotBlocked_BelowThreshold(t *testing.T) {
+func TestAuthLimiter_NotBlocked_BelowThreshold_ACC020(t *testing.T) {
 	t.Parallel()
 	limiter, _ := newTestAuthLimiter(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -50,7 +50,7 @@ func TestAuthLimiter_Blocked_At10(t *testing.T) {
 		lockout)
 }
 
-func TestAuthLimiter_Blocked_At25(t *testing.T) {
+func TestAuthLimiter_Blocked_At25_ACC021(t *testing.T) {
 	t.Parallel()
 	limiter, _ := newTestAuthLimiter(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

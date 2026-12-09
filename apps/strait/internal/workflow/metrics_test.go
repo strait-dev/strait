@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func TestWorkflowRuntimeMetrics_RecordStepLifecycle(t *testing.T) {
+func TestWorkflowRuntimeMetrics_RecordStepLifecycle_PIPE184(t *testing.T) {
 	reader := setupWorkflowRuntimeMetrics(t, 100)
 	ctx := context.Background()
 	startedAt := time.Date(2026, 5, 8, 10, 0, 0, 0, time.UTC)

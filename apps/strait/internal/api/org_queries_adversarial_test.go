@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestOrgQuery_EmptyOrgID verifies that an empty org ID in the URL path
+// TestOrgQuery_EmptyOrgID_ACC125 verifies that an empty org ID in the URL path
 // results in a 400 or 404 rather than leaking data.
-func TestOrgQuery_EmptyOrgID(t *testing.T) {
+func TestOrgQuery_EmptyOrgID_ACC125(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

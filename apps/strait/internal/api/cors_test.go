@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestCORS_AllowedOrigin(t *testing.T) {
+func TestCORS_AllowedOrigin_REST133(t *testing.T) {
 	t.Parallel()
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{

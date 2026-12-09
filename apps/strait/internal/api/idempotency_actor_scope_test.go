@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDifferentActorsHaveSeparateCacheEntries pins the new
+// TestDifferentActorsHaveSeparateCacheEntries_REST053 pins the new
 // composite-key shape: two callers in the same project who happen to
 // pick the same Idempotency-Key string must NOT share a cache entry.
 // Otherwise a low-privilege actor could read another actor's cached
 // response by guessing or reusing a key.
-func TestDifferentActorsHaveSeparateCacheEntries(t *testing.T) {
+func TestDifferentActorsHaveSeparateCacheEntries_REST053(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -187,7 +187,7 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 	require.NotEqual(t, acquireKeys[1], acquireKeys[0])
 }
 
-// TestAnonymousActorBypassesIdempotency pins the bypass behavior: when
+// TestAnonymousActorBypassesIdempotency_ACC132 pins the bypass behavior: when
 // actorFromContext returns the empty string (e.g. an internal-secret
 // request, or a misconfigured route that admits an unauthenticated
 // caller), the middleware skips dedupe entirely and runs the handler
@@ -197,7 +197,7 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 // disclosure risk. The conservative choice is to let every anonymous
 // request execute its handler; trusted internal paths carry their own
 // dedupe tokens or are naturally idempotent.
-func TestAnonymousActorBypassesIdempotency(t *testing.T) {
+func TestAnonymousActorBypassesIdempotency_ACC132(t *testing.T) {
 	t.Parallel()
 
 	var (

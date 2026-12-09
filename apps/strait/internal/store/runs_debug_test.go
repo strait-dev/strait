@@ -53,7 +53,7 @@ func (m *mockRows) RawValues() [][]byte  { return nil }
 
 func (m *mockRows) Conn() *pgx.Conn { return nil }
 
-func TestGetDebugBundle(t *testing.T) {
+func TestGetDebugBundle_DBG020(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	db := &mockDBTX{}
@@ -165,7 +165,7 @@ func TestGetDebugBundle(t *testing.T) {
 	)
 }
 
-func TestUpdateRunDebugMode(t *testing.T) {
+func TestUpdateRunDebugMode_DBG002(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()

@@ -195,9 +195,9 @@ func decodeDataCount(tb testing.TB, body []byte) int {
 	return len(arr)
 }
 
-// TestTenantIsolation_JobsNeverCrossProject verifies that listing jobs with
+// TestTenantIsolation_JobsNeverCrossProject_REST036 verifies that listing jobs with
 // project B key returns no jobs from project A.
-func TestTenantIsolation_JobsNeverCrossProject(t *testing.T) {
+func TestTenantIsolation_JobsNeverCrossProject_REST036(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -233,9 +233,9 @@ func TestTenantIsolation_JobsNeverCrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_RunsNeverCrossProject verifies that runs from project A
+// TestTenantIsolation_RunsNeverCrossProject_ACC134 verifies that runs from project A
 // are not visible when listing with project B context.
-func TestTenantIsolation_RunsNeverCrossProject(t *testing.T) {
+func TestTenantIsolation_RunsNeverCrossProject_ACC134(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -346,13 +346,13 @@ func TestTenantIsolation_EventTriggersNeverCrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_OIDCProjectHeaderSpoofing verifies that an OIDC-authed
+// TestTenantIsolation_OIDCProjectHeaderSpoofing_REST032 verifies that an OIDC-authed
 // request cannot spoof the project context via X-Project-Id to access another
 // project. Since OIDC auth trusts the header, the middleware should use the
 // project from the header and the store filters by it. This test verifies
 // that the internal secret auth path uses X-Project-Id as well, but the
 // important thing is the store receives the correct project ID.
-func TestTenantIsolation_OIDCProjectHeaderSpoofing(t *testing.T) {
+func TestTenantIsolation_OIDCProjectHeaderSpoofing_REST032(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -386,10 +386,10 @@ func TestTenantIsolation_OIDCProjectHeaderSpoofing(t *testing.T) {
 			"job-b")
 }
 
-// TestTenantIsolation_APIKeyProjectMismatch verifies that when project context
+// TestTenantIsolation_APIKeyProjectMismatch_REST033 verifies that when project context
 // is set, only that project's data is returned even if the underlying run
 // belongs to a different project.
-func TestTenantIsolation_APIKeyProjectMismatch(t *testing.T) {
+func TestTenantIsolation_APIKeyProjectMismatch_REST033(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -722,9 +722,9 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_RotateAPIKey_CrossProject verifies that rotating an API
+// TestTenantIsolation_RotateAPIKey_CrossProject_ACC050 verifies that rotating an API
 // key belonging to another project returns 404.
-func TestTenantIsolation_RotateAPIKey_CrossProject(t *testing.T) {
+func TestTenantIsolation_RotateAPIKey_CrossProject_ACC050(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()

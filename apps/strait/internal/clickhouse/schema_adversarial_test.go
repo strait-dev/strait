@@ -119,7 +119,7 @@ func TestSchemaDDL_DoesNotCreateRetiredModelUsageEvents(t *testing.T) {
 
 // Schema alterations are well-formed
 
-func TestSchemaAlterations_AreIdempotent(t *testing.T) {
+func TestSchemaAlterations_AreIdempotent_EVT229(t *testing.T) {
 	t.Parallel()
 
 	for _, alt := range schemaAlterations {

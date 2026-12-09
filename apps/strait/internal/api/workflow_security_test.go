@@ -173,9 +173,9 @@ func TestWorkflow_TriggerDisabledWorkflow(t *testing.T) {
 			String(), "disabled")
 }
 
-// TestWorkflow_StepOverrideInjection verifies that a step_ref with malicious
+// TestWorkflow_StepOverrideInjection_PIPE064 verifies that a step_ref with malicious
 // characters is handled safely by the create workflow endpoint.
-func TestWorkflow_StepOverrideInjection(t *testing.T) {
+func TestWorkflow_StepOverrideInjection_PIPE064(t *testing.T) {
 	t.Parallel()
 
 	malicious := []string{
@@ -246,9 +246,9 @@ func TestWorkflow_PayloadSchemaBypass(t *testing.T) {
 	}
 }
 
-// TestWorkflow_ConcurrentApprovalDecision fires concurrent approve requests for
+// TestWorkflow_ConcurrentApprovalDecision_PIPE117 fires concurrent approve requests for
 // the same step to verify at most one succeeds.
-func TestWorkflow_ConcurrentApprovalDecision(t *testing.T) {
+func TestWorkflow_ConcurrentApprovalDecision_PIPE117(t *testing.T) {
 	t.Parallel()
 
 	var approveCount atomic.Int64

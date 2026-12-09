@@ -78,10 +78,10 @@ func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 	}
 }
 
-// TestVerifyAuditChain_AcceptsAnchorBoundary seeds 5 events in epoch 0,
+// TestVerifyAuditChain_AcceptsAnchorBoundary_REC039 seeds 5 events in epoch 0,
 // rotates the signing key, then seeds 5 events in epoch 1. VerifyAuditChain
 // must succeed and span both epochs.
-func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
+func TestVerifyAuditChain_AcceptsAnchorBoundary_REC039(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
@@ -131,7 +131,7 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 	// 5 pre + 1 anchor + 5 post = 11.
 }
 
-func TestVerifyAuditChain_MissingNonzeroEpochKeyFailsClosed(t *testing.T) {
+func TestVerifyAuditChain_MissingNonzeroEpochKeyFailsClosed_REC040(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
@@ -256,10 +256,10 @@ func TestRotateAuditSigningKey_SerializedUnderContention(t *testing.T) {
 	)
 }
 
-// TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration drives 50
+// TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration_REC042 drives 50
 // concurrent rotations against one project. The head row lock serializes them,
 // so every rotation gets its own epoch and none fails.
-func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
+func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration_REC042(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
@@ -357,10 +357,10 @@ func TestVerifyAuditChain_RealPerEpochKeys(t *testing.T) {
 	assert.Equal(t, 7, result.EventsChecked)
 }
 
-// TestVerifyAuditChain_WrongEpochKey_Fails corrupts the stored key
+// TestVerifyAuditChain_WrongEpochKey_Fails_REC062 corrupts the stored key
 // material for epoch 1 and asserts that verification fails at the first
 // epoch-1 row (the anchor) because the recomputed HMAC no longer matches.
-func TestVerifyAuditChain_WrongEpochKey_Fails(t *testing.T) {
+func TestVerifyAuditChain_WrongEpochKey_Fails_REC062(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 

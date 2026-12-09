@@ -74,7 +74,7 @@ func newAPIKeyRotationWebhookTestServer(t *testing.T, enc Encryptor) (*Server, *
 	return srv, &captured
 }
 
-func TestCreateAPIKey_RotationWebhookSecret_ReturnedOnce(t *testing.T) {
+func TestCreateAPIKey_RotationWebhookSecret_ReturnedOnce_ACC052(t *testing.T) {
 	t.Parallel()
 
 	enc := roundTripEncryptor{}
@@ -193,7 +193,7 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 	))
 }
 
-func TestCreateAPIKey_RotationIntervalRequiresWebhookURL(t *testing.T) {
+func TestCreateAPIKey_RotationIntervalRequiresWebhookURL_ACC051(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := newAPIKeyRotationWebhookTestServer(t, roundTripEncryptor{})
@@ -251,7 +251,7 @@ func TestCreateAPIKey_RotationWebhookURL_RequiresEncryptor(t *testing.T) {
 	)
 }
 
-func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T) {
+func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs_ACC053(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

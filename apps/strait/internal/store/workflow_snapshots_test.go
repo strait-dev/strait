@@ -267,7 +267,7 @@ func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
 	})
 }
 
-func TestParseSnapshotDefinition_RoundTrip(t *testing.T) {
+func TestParseSnapshotDefinition_RoundTrip_PIPE028(t *testing.T) {
 	steps := []domain.WorkflowStep{
 		{
 			ID:                    "step-1",

@@ -17,11 +17,11 @@ import (
 // migrationsRelPath is the path to the migrations directory relative to this file.
 const migrationsRelPath = "../../migrations"
 
-// TestMigrationRoundtrip_EveryMigration applies each migration on its own: up, then its down,
+// TestMigrationRoundtrip_EveryMigration_DB070 applies each migration on its own: up, then its down,
 // then up again. After the down the schema equals the one before the migration, and after the
 // second up it equals the first up. It discovers the migrations from the embedded history, so a
 // new migration is covered the day it is added, with no test to write.
-func TestMigrationRoundtrip_EveryMigration(t *testing.T) {
+func TestMigrationRoundtrip_EveryMigration_DB070(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 

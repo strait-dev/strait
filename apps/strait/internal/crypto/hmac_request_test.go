@@ -22,7 +22,7 @@ func TestSignRequest(t *testing.T) {
 	assert.Empty(t, SignRequest(nil, "123", "run-1", body), "no key, no signature")
 }
 
-func FuzzSignRequest(f *testing.F) {
+func FuzzSignRequest_PROTO041(f *testing.F) {
 	f.Add("secret", "1234567890", "run-1", []byte(`{"hello":"world"}`))
 	f.Add("", "", "", []byte(nil))
 	f.Add("sec\x00ret", "ts\nnewline", "run.with.dots", []byte("\x00\x01\x02"))

@@ -44,7 +44,7 @@ func TestValidateWorkflowSteps_StepLimit(t *testing.T) {
 	})
 }
 
-func TestValidateWorkflowSteps_InvalidResourceClass(t *testing.T) {
+func TestValidateWorkflowSteps_InvalidResourceClass_PIPE016(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{{
@@ -57,7 +57,7 @@ func TestValidateWorkflowSteps_InvalidResourceClass(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestValidateWorkflowSteps_RejectsUnknownStepType(t *testing.T) {
+func TestValidateWorkflowSteps_RejectsUnknownStepType_PIPE004(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{{
@@ -72,7 +72,7 @@ func TestValidateWorkflowSteps_RejectsUnknownStepType(t *testing.T) {
 		t, err.Error(), "invalid step_type")
 }
 
-func TestValidateWorkflowSteps_RejectsOversizedSleepDuration(t *testing.T) {
+func TestValidateWorkflowSteps_RejectsOversizedSleepDuration_PIPE017(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{{
@@ -98,7 +98,7 @@ func TestValidateWorkflowSteps_AllowsMaxSleepDuration(t *testing.T) {
 	require.NoError(t, validateWorkflowSteps(steps))
 }
 
-func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL(t *testing.T) {
+func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL_PIPE018(t *testing.T) {
 	globalAllowPrivateEndpoints.Store(false)
 	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
 
@@ -159,7 +159,7 @@ func TestValidateWorkflowSteps_AllowsValidEventNotifyURL(t *testing.T) {
 	require.NoError(t, validateWorkflowSteps(steps))
 }
 
-func TestValidateWorkflowStepAcyclic_DuplicateDependencyIsNotCycle(t *testing.T) {
+func TestValidateWorkflowStepAcyclic_DuplicateDependencyIsNotCycle_PIPE012(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{

@@ -14,11 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID rejects empty and
+// TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID_ACC097 rejects empty and
 // non-UUID org_id parameters on the internal-secret listing path.
 // Without this gate, a bug or typo could silently dispatch a wide-open
 // store query against the unscoped path and leak rows.
-func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID(t *testing.T) {
+func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID_ACC097(t *testing.T) {
 	t.Parallel()
 
 	called := false

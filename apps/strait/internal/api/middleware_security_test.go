@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSecurityHeaders(t *testing.T) {
+func TestSecurityHeaders_REST131(t *testing.T) {
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -83,7 +83,7 @@ func TestSecurityHeaders(t *testing.T) {
 	})
 }
 
-func TestSecurityHeaders_StripsServerHeader(t *testing.T) {
+func TestSecurityHeaders_StripsServerHeader_REST132(t *testing.T) {
 	// Simulate a reverse proxy that sets a Server header.
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")

@@ -259,7 +259,7 @@ func TestRLS_LogDrains_CrossTenantIsolation(t *testing.T) {
 	require.Equal(t, 1, countB)
 }
 
-func TestRLS_JobMemory_CrossTenantIsolation(t *testing.T) {
+func TestRLS_JobMemory_CrossTenantIsolation_RUNS249(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 

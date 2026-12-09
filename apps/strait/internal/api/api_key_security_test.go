@@ -22,9 +22,9 @@ import (
 	"strait/internal/store"
 )
 
-// TestAPIKey_HashNeverReversible verifies that the SHA-256 hash of an API key
+// TestAPIKey_HashNeverReversible_ACC002 verifies that the SHA-256 hash of an API key
 // cannot be reversed to recover the original key.
-func TestAPIKey_HashNeverReversible(t *testing.T) {
+func TestAPIKey_HashNeverReversible_ACC002(t *testing.T) {
 	t.Parallel()
 
 	rawKey, err := generateAPIKey()
@@ -49,9 +49,9 @@ func TestAPIKey_HashNeverReversible(t *testing.T) {
 	require.NotEqual(t, hash3, hash)
 }
 
-// TestAPIKey_RotationGracePeriod verifies that an old key still works during
+// TestAPIKey_RotationGracePeriod_ACC040 verifies that an old key still works during
 // the grace period after rotation.
-func TestAPIKey_RotationGracePeriod(t *testing.T) {
+func TestAPIKey_RotationGracePeriod_ACC040(t *testing.T) {
 	t.Parallel()
 
 	graceExpiry := time.Now().Add(1 * time.Hour)
@@ -140,8 +140,8 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 	wg.Wait()
 }
 
-// TestAPIKey_RevocationImmediate verifies that a revoked key is immediately rejected.
-func TestAPIKey_RevocationImmediate(t *testing.T) {
+// TestAPIKey_RevocationImmediate_ACC009 verifies that a revoked key is immediately rejected.
+func TestAPIKey_RevocationImmediate_ACC009(t *testing.T) {
 	t.Parallel()
 
 	revokedAt := time.Now()
@@ -170,8 +170,8 @@ func TestAPIKey_RevocationImmediate(t *testing.T) {
 		t, w.Body.String(), "revoked")
 }
 
-// TestAPIKey_ExpiredKeyRejected verifies that an expired key returns 401.
-func TestAPIKey_ExpiredKeyRejected(t *testing.T) {
+// TestAPIKey_ExpiredKeyRejected_ACC011 verifies that an expired key returns 401.
+func TestAPIKey_ExpiredKeyRejected_ACC011(t *testing.T) {
 	t.Parallel()
 
 	expiredAt := time.Now().Add(-1 * time.Hour)
@@ -276,7 +276,7 @@ func TestAPIKey_BruteForceResistance(t *testing.T) {
 	}
 }
 
-func TestAPIKey_InvalidLookupOutcomesRejected(t *testing.T) {
+func TestAPIKey_InvalidLookupOutcomesRejected_ACC008(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -310,9 +310,9 @@ func TestAPIKey_InvalidLookupOutcomesRejected(t *testing.T) {
 	}
 }
 
-// TestAPIKey_NullByteInKey verifies that a null byte in the auth header is
+// TestAPIKey_NullByteInKey_ACC006 verifies that a null byte in the auth header is
 // handled without panic.
-func TestAPIKey_NullByteInKey(t *testing.T) {
+func TestAPIKey_NullByteInKey_ACC006(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -333,8 +333,8 @@ func TestAPIKey_NullByteInKey(t *testing.T) {
 	)
 }
 
-// TestAPIKey_EmptyBearerToken verifies that an empty bearer token is rejected.
-func TestAPIKey_EmptyBearerToken(t *testing.T) {
+// TestAPIKey_EmptyBearerToken_ACC005 verifies that an empty bearer token is rejected.
+func TestAPIKey_EmptyBearerToken_ACC005(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
@@ -405,7 +405,7 @@ func TestAPIKey_InvalidRotationInterval(t *testing.T) {
 	}
 }
 
-func TestHandleCreateAPIKey_RejectsEmptyScopes(t *testing.T) {
+func TestHandleCreateAPIKey_RejectsEmptyScopes_ACC026(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -431,7 +431,7 @@ func TestHandleCreateAPIKey_RejectsEmptyScopes(t *testing.T) {
 	)
 }
 
-func TestHandleCreateAPIKey_RejectsCrossOrgID(t *testing.T) {
+func TestHandleCreateAPIKey_RejectsCrossOrgID_ACC034(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -459,7 +459,7 @@ func TestHandleCreateAPIKey_RejectsCrossOrgID(t *testing.T) {
 		t, isHumaStatusError(err, http.StatusForbidden))
 }
 
-func TestHandleCreateAPIKey_EnvironmentScopedCallerCannotCreateProjectWideKey(t *testing.T) {
+func TestHandleCreateAPIKey_EnvironmentScopedCallerCannotCreateProjectWideKey_ACC033(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -545,7 +545,7 @@ func TestHandleRevokeAPIKey_EnvironmentScopedCallerCannotRevokeOtherEnvironment(
 		t, isHumaStatusError(err, http.StatusNotFound))
 }
 
-func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment(t *testing.T) {
+func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment_ACC049(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -613,9 +613,9 @@ func TestHandleRotateAPIKey_ScopelessKeyIsNotRotated(t *testing.T) {
 		t, isHumaStatusError(err, http.StatusBadRequest))
 }
 
-// FuzzAPIKeyAuth fuzzes Authorization headers to ensure the auth middleware
+// FuzzAPIKeyAuth_ACC018 fuzzes Authorization headers to ensure the auth middleware
 // does not panic on arbitrary input.
-func FuzzAPIKeyAuth(f *testing.F) {
+func FuzzAPIKeyAuth_ACC018(f *testing.F) {
 	f.Add("Bearer strait_abc123")
 	f.Add("Bearer ")
 	f.Add("")

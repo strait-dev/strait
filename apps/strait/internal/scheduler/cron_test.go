@@ -89,7 +89,7 @@ func TestNewCronScheduler(t *testing.T) {
 	require.NotNil(t, cs)
 }
 
-func TestCronExpressionWithTimezone(t *testing.T) {
+func TestCronExpressionWithTimezone_TRIG001(t *testing.T) {
 	t.Parallel()
 
 	got := cronExpressionWithTimezone("0 9 * * *", "America/New_York")
@@ -99,7 +99,7 @@ func TestCronExpressionWithTimezone(t *testing.T) {
 	)
 }
 
-func TestCronFireKey_TruncatesToMinute(t *testing.T) {
+func TestCronFireKey_TruncatesToMinute_TRIG023(t *testing.T) {
 	t.Parallel()
 
 	a := cronFireKey("job-1", time.Date(2026, 5, 16, 7, 35, 1, 0, time.UTC))
@@ -222,7 +222,7 @@ func TestTRIG003_UnreadableScheduleIsParked(t *testing.T) {
 	})
 }
 
-func TestCronScheduler_TriggerJob(t *testing.T) {
+func TestCronScheduler_TriggerJob_TRIG046(t *testing.T) {
 	t.Parallel()
 	var enqueued domain.JobRun
 	q := &mockQueue{
@@ -354,7 +354,7 @@ func TestCronScheduler_TriggerWorkflow_Success(t *testing.T) {
 	require.True(t, triggered)
 }
 
-func TestCronScheduler_TriggerJob_OverlapPolicyAllow(t *testing.T) {
+func TestCronScheduler_TriggerJob_OverlapPolicyAllow_TRIG037(t *testing.T) {
 	t.Parallel()
 	enqueued := false
 	q := &mockQueue{
@@ -800,7 +800,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilResultStillEnqueues(t *testin
 	require.True(t, enqueued)
 }
 
-func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelErrorDoesNotPreventEnqueue(t *testing.T) {
+func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelErrorDoesNotPreventEnqueue_TRIG040(t *testing.T) {
 	t.Parallel()
 	// Child cancel fails, but the run should still be enqueued.
 	enqueued := false

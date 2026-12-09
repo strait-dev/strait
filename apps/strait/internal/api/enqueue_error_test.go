@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleReplayRun_EnqueueThrottledReturns429(t *testing.T) {
+func TestHandleReplayRun_EnqueueThrottledReturns429_RUNS182(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
@@ -63,7 +63,7 @@ func TestHandleReplayRun_EnqueueThrottledReturns429(t *testing.T) {
 		body.Error.Code)
 }
 
-func TestHandleTriggerJob_EnqueueThrottledReturns429(t *testing.T) {
+func TestHandleTriggerJob_EnqueueThrottledReturns429_REST090(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRLSTxMiddleware_CommitFailureDoesNotLeakSuccessResponse(t *testing.T) {
+func TestRLSTxMiddleware_CommitFailureDoesNotLeakSuccessResponse_REST100(t *testing.T) {
 	t.Parallel()
 
 	commitErr := errors.New("commit failed")
@@ -317,7 +317,7 @@ func TestRLSTxMiddleware_SafeToRetryCommitFailureReturnsRetryable429(t *testing.
 	require.True(t, tx.commitCalled)
 }
 
-func TestRLSTxMiddleware_ServerErrorResponseRollsBackWithoutCommit(t *testing.T) {
+func TestRLSTxMiddleware_ServerErrorResponseRollsBackWithoutCommit_REST101(t *testing.T) {
 	t.Parallel()
 
 	tx := &fakeRLSTx{commitErr: errors.New("commit should not run")}

@@ -193,7 +193,7 @@ func TestDUR320_AnEnqueueOnAHeldTransactionKeepsTheLeaseWhenItCommits(t *testing
 		assert.Equal(t, []int{10}, ledger.statements(), "the next run spends the lease and asks the bucket for nothing")
 	})
 
-	t.Run("DUR-321 the enqueues of one held transaction spend the lease its first one took and wait for nothing", func(t *testing.T) {
+	t.Run("DUR-336 the enqueues of one held transaction spend the lease its first one took and wait for nothing", func(t *testing.T) {
 		t.Parallel()
 		ledger := &tokenLedger{}
 		b := leasedBackpressure(ledger.db())
@@ -214,7 +214,7 @@ func TestDUR320_AnEnqueueOnAHeldTransactionKeepsTheLeaseWhenItCommits(t *testing
 		assert.Equal(t, 7, b.leasedTokens("proj"), "the seven tokens the request did not spend are credited once, at the commit")
 	})
 
-	t.Run("DUR-321 a request that needs more than one lease takes the next one", func(t *testing.T) {
+	t.Run("DUR-336 a request that needs more than one lease takes the next one", func(t *testing.T) {
 		t.Parallel()
 		ledger := &tokenLedger{}
 		b := leasedBackpressure(ledger.db())

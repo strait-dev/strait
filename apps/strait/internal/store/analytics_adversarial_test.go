@@ -146,8 +146,8 @@ func TestJobMemoryQuotaError_Message(t *testing.T) {
 	}
 }
 
-// TestJobMemoryQuota_ExactlyAtPerKey verifies the per-key boundary where size == max.
-func TestJobMemoryQuota_ExactlyAtPerKey(t *testing.T) {
+// TestJobMemoryQuota_ExactlyAtPerKey_RUNS247 verifies the per-key boundary where size == max.
+func TestJobMemoryQuota_ExactlyAtPerKey_RUNS247(t *testing.T) {
 	t.Parallel()
 
 	// UpsertJobMemoryWithQuota checks: mem.SizeBytes > maxPerKey.

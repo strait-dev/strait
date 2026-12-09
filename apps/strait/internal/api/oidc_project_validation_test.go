@@ -40,9 +40,9 @@ func oidcProjectTestServer(t *testing.T, pubPEM []byte, ms *APIStoreMock) *Serve
 	return srv
 }
 
-// TestOIDC_ProjectHeaderValidUser verifies that a user with project access
+// TestOIDC_ProjectHeaderValidUser_ACC065 verifies that a user with project access
 // receives a 200 response when passing the X-Project-Id header.
-func TestOIDC_ProjectHeaderValidUser(t *testing.T) {
+func TestOIDC_ProjectHeaderValidUser_ACC065(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -78,9 +78,9 @@ func TestOIDC_ProjectHeaderValidUser(t *testing.T) {
 		w.Code)
 }
 
-// TestOIDC_ProjectHeaderNoAccess verifies that a user without project membership
+// TestOIDC_ProjectHeaderNoAccess_ACC064 verifies that a user without project membership
 // receives a 403 response.
-func TestOIDC_ProjectHeaderNoAccess(t *testing.T) {
+func TestOIDC_ProjectHeaderNoAccess_ACC064(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)

@@ -264,7 +264,7 @@ func TestAnomalyMonitor_NoSpike_NoAlert(t *testing.T) {
 	require.False(t, deliveryCalled)
 }
 
-func TestAnomalyMonitor_Cooldown_SkipsRecentlyAlerted(t *testing.T) {
+func TestAnomalyMonitor_Cooldown_SkipsRecentlyAlerted_INS076(t *testing.T) {
 	t.Parallel()
 
 	var deliveryCount int
@@ -334,7 +334,7 @@ func TestAnomalyMonitor_DefaultCooldownDeduplicatesTicks(t *testing.T) {
 		deliveryCount)
 }
 
-func TestAnomalyMonitor_Cooldown_AlertsAfter4Hours(t *testing.T) {
+func TestAnomalyMonitor_Cooldown_AlertsAfter4Hours_INS077(t *testing.T) {
 	t.Parallel()
 
 	var deliveryCount int
@@ -375,7 +375,7 @@ func TestAnomalyMonitor_Cooldown_AlertsAfter4Hours(t *testing.T) {
 		deliveryCount)
 }
 
-func TestAnomalyMonitor_CooldownKey_PerOrg(t *testing.T) {
+func TestAnomalyMonitor_CooldownKey_PerOrg_INS078(t *testing.T) {
 	t.Parallel()
 
 	var deliveries []*domain.NotificationDelivery
@@ -600,7 +600,7 @@ func TestAnomalyMonitor_MultipleOrgs_IndependentAlerts(t *testing.T) {
 	)
 }
 
-func TestAnomalyMonitor_Run_StopsOnContextCancel(t *testing.T) {
+func TestAnomalyMonitor_Run_StopsOnContextCancel_INS083(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -842,7 +842,7 @@ func TestAnomalyMonitor_3xSpike_NoEmail(t *testing.T) {
 	// At 3x (warning severity): only webhook should fire, not email.
 }
 
-func TestAnomalyMonitor_WebhookPayload_RedactsOrgWideAnomalyData(t *testing.T) {
+func TestAnomalyMonitor_WebhookPayload_RedactsOrgWideAnomalyData_INS082(t *testing.T) {
 	t.Parallel()
 
 	var deliveries []*domain.NotificationDelivery

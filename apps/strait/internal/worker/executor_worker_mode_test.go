@@ -294,9 +294,9 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 		"boom", call.fields["error"])
 }
 
-// TestExecuteWorkerMode_SuccessRoutesToHandleSuccess verifies that a worker
+// TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007 verifies that a worker
 // returning Status="success" transitions the run to completed.
-func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess(t *testing.T) {
+func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007(t *testing.T) {
 	t.Parallel()
 	successOpaque := struct{ tag string }{tag: "ok"}
 	dispatcher := &fakeWorkerDispatcher{
@@ -319,7 +319,7 @@ func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess(t *testing.T) {
 	requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy(t *testing.T) {
+func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy_WRK091(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -469,7 +469,7 @@ func TestExecuteWorkerMode_CanceledRunEndsTheCall(t *testing.T) {
 	}
 }
 
-func TestExecuteWorkerMode_SuccessPersistsWorkerOutput(t *testing.T) {
+func TestExecuteWorkerMode_SuccessPersistsWorkerOutput_WRK078(t *testing.T) {
 	t.Parallel()
 	successOpaque := struct{ tag string }{tag: "output"}
 	wantOutput := json.RawMessage(`{"answer":42}`)
@@ -605,10 +605,10 @@ func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	}
 }
 
-// TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault asserts that a worker
+// TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault_DISP112 asserts that a worker
 // reporting "failed" without an error_message gets a synthesized default,
 // so the run is still recorded with a non-empty error string.
-func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault(t *testing.T) {
+func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault_DISP112(t *testing.T) {
 	t.Parallel()
 	op := struct{ tag string }{tag: "fail-empty"}
 	dispatcher := &fakeWorkerDispatcher{
@@ -656,10 +656,10 @@ func TestExecuteWorkerMode_NilResultTreatedAsFailure(t *testing.T) {
 	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-// TestExecuteWorkerMode_UnknownStatusTreatedAsFailure asserts an unrecognized
+// TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081 asserts an unrecognized
 // status string (e.g. "in_progress" leaked from a future protocol version) is
 // treated as a failure rather than silently completed.
-func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure(t *testing.T) {
+func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 	t.Parallel()
 	op := struct{ tag string }{tag: "unknown"}
 	dispatcher := &fakeWorkerDispatcher{

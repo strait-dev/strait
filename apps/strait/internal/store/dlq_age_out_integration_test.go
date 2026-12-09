@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMaskOldDLQRows_MasksOnlyStale(t *testing.T) {
+func TestMaskOldDLQRows_MasksOnlyStale_RUNS143(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

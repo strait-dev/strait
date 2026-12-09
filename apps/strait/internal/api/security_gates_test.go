@@ -104,7 +104,7 @@ var secPentestCases = map[string]string{
 	"TestPentest_ScopeEscalation_ReadOnlyCannotWrite":     "TestSecurityScopeSweep",
 	"TestPentest_SSRF_InternalIPsRejected":                "TestSecurityOutboundURLFields",
 	"TestPentest_PayloadSizeLimit":                        "TestSecurityPayloadCaps",
-	"TestPentest_DuplicateSlug_Returns409":                "TestSecurityIntegerBoundaries",
+	"TestPentest_DuplicateSlug_Returns409_REST096":        "TestSecurityIntegerBoundaries",
 	"TestPentest_IntegerBoundaries":                       "TestSecurityIntegerBoundaries",
 	"TestPentest_TagLimits":                               "TestSecurityIntegerBoundaries",
 }

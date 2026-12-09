@@ -265,9 +265,9 @@ func TestSnooze_MaxTimestamp(t *testing.T) {
 	require.WithinDuration(t, time.Now().Add(maxSnoozeDelay), scheduled[0].at, time.Minute)
 }
 
-// TestSnooze_ConcurrentSnoozeAndResume verifies that concurrent snooze and
+// TestSnooze_ConcurrentSnoozeAndResume_RUNS172 verifies that concurrent snooze and
 // resume (re-queue) operations do not cause data races.
-func TestSnooze_ConcurrentSnoozeAndResume(t *testing.T) {
+func TestSnooze_ConcurrentSnoozeAndResume_RUNS172(t *testing.T) {
 	t.Parallel()
 
 	store := &mockExecutorStore{}

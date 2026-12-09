@@ -51,7 +51,7 @@ func TestNextRetryDelay_ZeroAttempt(t *testing.T) {
 	)
 }
 
-func TestNextRetryDelay_Jitter(t *testing.T) {
+func TestNextRetryDelay_Jitter_RUNS103(t *testing.T) {
 	t.Parallel()
 	seen := make(map[time.Duration]bool)
 	for range 100 {

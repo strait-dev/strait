@@ -350,7 +350,7 @@ func TestTenantIso_EventTrigger_Stream_RejectsCrossProject(t *testing.T) {
 	)
 }
 
-func TestTenantIso_EventTrigger_SendByPrefix_DropsForeignEnv(t *testing.T) {
+func TestTenantIso_EventTrigger_SendByPrefix_DropsForeignEnv_TRIG066(t *testing.T) {
 	t.Parallel()
 	own := domain.EventTrigger{
 		ID: "evt-own", EventKey: "user.signup.a", ProjectID: "proj-aaa",

@@ -49,7 +49,7 @@ func TestNormalizeExportFormat(t *testing.T) {
 	}
 }
 
-func TestExportJobs_JSON_ReturnsArray(t *testing.T) {
+func TestExportJobs_JSON_ReturnsArray_BUN019(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		StreamJobsFunc: func(_ context.Context, _ string, fn func(*domain.Job) error) error {
@@ -157,7 +157,7 @@ func TestExportRuns_MaxWindow90Days(t *testing.T) {
 	)
 }
 
-func TestExport_InvalidFormat_Returns400(t *testing.T) {
+func TestExport_InvalidFormat_Returns400_BUN020(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -411,7 +411,7 @@ func TestExportRuns_CSV_CommaInErrorMessage(t *testing.T) {
 		errorField)
 }
 
-func TestExportJobs_WebhookSecretSanitized(t *testing.T) {
+func TestExportJobs_WebhookSecretSanitized_BUN014(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		StreamJobsFunc: func(_ context.Context, _ string, fn func(*domain.Job) error) error {
@@ -496,7 +496,7 @@ func TestExportJobs_JSON_ValidStructure(t *testing.T) {
 	}
 }
 
-func TestExport_SQLInjectionInParams(t *testing.T) {
+func TestExport_SQLInjectionInParams_BUN021(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 

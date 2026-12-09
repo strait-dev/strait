@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestEndpointHealthScore_HealthLevel_Boundaries(t *testing.T) {
+func TestEndpointHealthScore_HealthLevel_Boundaries_INS037(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		score float64

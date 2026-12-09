@@ -12,11 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestBounds_Constants pins the worker-plane resource bounds. These caps are
+// TestBounds_Constants_PROTO005_PROTO038 pins the worker-plane resource bounds. These caps are
 // the only thing standing between a malicious or buggy worker and unbounded
 // memory / DB / pubsub-channel growth on the server. Any change to a cap
 // should be deliberate and reviewed.
-func TestBounds_Constants(t *testing.T) {
+func TestBounds_Constants_PROTO005_PROTO038(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -49,7 +49,7 @@ func TestBounds_Constants(t *testing.T) {
 	}
 }
 
-func TestDeepSecHandleAck_OversizedRunIDRejectedBeforeStore(t *testing.T) {
+func TestDeepSecHandleAck_OversizedRunIDRejectedBeforeStore_PROTO021(t *testing.T) {
 	t.Parallel()
 
 	svc := &workerService{}

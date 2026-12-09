@@ -481,7 +481,7 @@ func TestParseBracketParam(t *testing.T) {
 	}
 }
 
-func TestHandlePauseRun_HTTPRun_CanBePaused(t *testing.T) {
+func TestHandlePauseRun_HTTPRun_CanBePaused_RUNS162(t *testing.T) {
 	t.Parallel()
 
 	getCalls := 0
@@ -521,7 +521,7 @@ func TestHandlePauseRun_AlreadyPaused(t *testing.T) {
 		w.Code)
 }
 
-func TestHandlePauseRun_TerminalRun(t *testing.T) {
+func TestHandlePauseRun_TerminalRun_RUNS163(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -538,7 +538,7 @@ func TestHandlePauseRun_TerminalRun(t *testing.T) {
 			Code)
 }
 
-func TestHandleResumeRun_RequeuesRun(t *testing.T) {
+func TestHandleResumeRun_RequeuesRun_RUNS164(t *testing.T) {
 	t.Parallel()
 
 	getCalls := 0
@@ -565,7 +565,7 @@ func TestHandleResumeRun_RequeuesRun(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleResumeRun_NotPaused(t *testing.T) {
+func TestHandleResumeRun_NotPaused_RUNS165(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

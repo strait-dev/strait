@@ -16,7 +16,7 @@ import (
 
 // The signing secret, the URL query token, and a sealed value must not reach
 // the stored last_error or the logs, whatever way the delivery fails.
-func TestEVT248_WebhookSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
+func TestEVT248_WebhookSinkKeepsSecretsOutOfLastErrorAndLogs_EVT139(t *testing.T) {
 	// Not parallel: the test swaps the default logger.
 	const (
 		signing = "signing-secret-3c9e41"

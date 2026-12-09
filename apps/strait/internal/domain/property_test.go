@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestProperty_FSM_NoTerminalToTerminal verifies that no final state can move
+// TestProperty_FSM_NoTerminalToTerminal_DOM056 verifies that no final state can move
 // to another final state across random pairs.
-func TestProperty_FSM_NoTerminalToTerminal(t *testing.T) {
+func TestProperty_FSM_NoTerminalToTerminal_DOM056(t *testing.T) {
 	t.Parallel()
 
 	finals := FinalRunStates()

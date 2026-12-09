@@ -15,7 +15,7 @@ import (
 
 // API Key tests.
 
-func TestRequirePermission_APIKey_AllowsWildcard(t *testing.T) {
+func TestRequirePermission_APIKey_AllowsWildcard_ACC098(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -172,7 +172,7 @@ func TestRequirePermission_InternalSecret_WithActorHeaders(t *testing.T) {
 
 // Unknown actor type.
 
-func TestRequirePermission_UnknownActorType_Rejected(t *testing.T) {
+func TestRequirePermission_UnknownActorType_Rejected_ACC107(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -221,7 +221,7 @@ func TestRequirePermission_User_WithMatchingPermission(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_User_OIDCScopesDoNotBypassProjectRBAC(t *testing.T) {
+func TestRequirePermission_User_OIDCScopesDoNotBypassProjectRBAC_ACC081(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -326,7 +326,7 @@ func TestRequirePermission_User_MissingResourcePolicyDoesNotGrantAccess(t *testi
 		1)
 }
 
-func TestRequirePermission_User_ExplicitResourcePolicyGrantsAccess(t *testing.T) {
+func TestRequirePermission_User_ExplicitResourcePolicyGrantsAccess_ACC116(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -371,7 +371,7 @@ func TestRequirePermission_User_NoRole(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_User_DBError(t *testing.T) {
+func TestRequirePermission_User_DBError_ACC104(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -412,7 +412,7 @@ func TestRequirePermission_User_MissingProjectContext(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_User_CacheHit(t *testing.T) {
+func TestRequirePermission_User_CacheHit_ACC106(t *testing.T) {
 	t.Parallel()
 
 	var callCount atomic.Int32
@@ -469,7 +469,7 @@ func TestRequirePermission_User_MissingActorID(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_User_WildcardPermission(t *testing.T) {
+func TestRequirePermission_User_WildcardPermission_ACC105(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}

@@ -105,7 +105,7 @@ func TestCronScheduler_TriggerJob_NoTTL_NilExpiresAt(t *testing.T) {
 	assert.Nil(t, capturedRun.ExpiresAt)
 }
 
-func TestCronScheduler_TriggerWorkflow_WithTimezone(t *testing.T) {
+func TestCronScheduler_TriggerWorkflow_WithTimezone_TRIG027(t *testing.T) {
 	t.Parallel()
 
 	var triggered atomic.Int32

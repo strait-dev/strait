@@ -165,7 +165,7 @@ func TestIdempotency_EmptyHeaderSkipsLookup(t *testing.T) {
 	require.False(t, lookupCalled)
 }
 
-func TestIdempotency_MissCreatesNewRun(t *testing.T) {
+func TestIdempotency_MissCreatesNewRun_REST066(t *testing.T) {
 	t.Parallel()
 	var enqueued *domain.JobRun
 	ms := &APIStoreMock{
@@ -387,7 +387,7 @@ func TestIdempotency_ScopedPerJob(t *testing.T) {
 
 // Error handling.
 
-func TestIdempotency_StoreLookupError_Returns500(t *testing.T) {
+func TestIdempotency_StoreLookupError_Returns500_REST071(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -764,7 +764,7 @@ func TestIdempotency_WhitespaceOnlyKey(t *testing.T) {
 		t, lookupCalled)
 }
 
-func TestIdempotency_DisabledJobStillRejectsBeforeIdempotencyCheck(t *testing.T) {
+func TestIdempotency_DisabledJobStillRejectsBeforeIdempotencyCheck_REST069(t *testing.T) {
 	t.Parallel()
 	lookupCalled := false
 	ms := &APIStoreMock{
@@ -1090,7 +1090,7 @@ func TestIdempotency_SequentialTriggersReturnSameRun(t *testing.T) {
 
 // Idempotency + execution window.
 
-func TestIdempotency_ExecutionWindowDoesNotApplyOnHit(t *testing.T) {
+func TestIdempotency_ExecutionWindowDoesNotApplyOnHit_RUNS032(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -1125,7 +1125,7 @@ func TestIdempotency_ExecutionWindowDoesNotApplyOnHit(t *testing.T) {
 
 // Idempotency + dry run.
 
-func TestIdempotency_DryRunDoesNotCheckIdempotency(t *testing.T) {
+func TestIdempotency_DryRunDoesNotCheckIdempotency_REST073(t *testing.T) {
 	t.Parallel()
 	lookupCalled := false
 	ms := &APIStoreMock{
@@ -1279,7 +1279,7 @@ func TestIdempotency_MultipleJobsSameKeyIndependent(t *testing.T) {
 // DB unique constraint race: simulate what happens when two concurrent
 // requests both miss the app-level check but the DB rejects the second INSERT.
 
-func TestIdempotency_EnqueueUniqueViolation_RetriesLookup(t *testing.T) {
+func TestIdempotency_EnqueueUniqueViolation_RetriesLookup_REST070(t *testing.T) {
 	// When two concurrent requests both miss the idempotency check and both
 	// try to enqueue, the DB unique partial index rejects the second INSERT.
 	// The handler catches ErrIdempotencyConflict and retries the lookup,
@@ -1328,7 +1328,7 @@ func TestIdempotency_EnqueueUniqueViolation_RetriesLookup(t *testing.T) {
 
 // Bulk trigger does NOT support idempotency keys.
 
-func TestIdempotency_BulkTriggerPerItemIdempotencyKey(t *testing.T) {
+func TestIdempotency_BulkTriggerPerItemIdempotencyKey_REST074(t *testing.T) {
 	// Verify that bulk trigger supports per-item idempotency keys.
 	t.Parallel()
 	var capturedRuns []*domain.JobRun
@@ -1433,7 +1433,7 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 	}
 }
 
-func TestIdempotency_BulkTriggerConflictRetry(t *testing.T) {
+func TestIdempotency_BulkTriggerConflictRetry_RUNS242(t *testing.T) {
 	// When a bulk item hits ErrIdempotencyConflict on enqueue, the handler
 	// retries the lookup and returns the existing run.
 	t.Parallel()
@@ -1509,7 +1509,7 @@ func TestIdempotency_BulkTriggerHeaderIgnored(t *testing.T) {
 // Replay with idempotency key that already has an active run should fail
 // at the DB level (unique constraint).
 
-func TestIdempotency_ReplayGeneratesNewRunID(t *testing.T) {
+func TestIdempotency_ReplayGeneratesNewRunID_RUNS033(t *testing.T) {
 	// Replayed runs get a new ID and do NOT carry the original idempotency
 	// key, so they never conflict with the original or other active runs.
 	t.Parallel()
@@ -1607,7 +1607,7 @@ func TestIdempotency_TerminalRunAllowsKeyReuse(t *testing.T) {
 	}
 }
 
-func TestIdempotency_NonTerminalRunStillReturnsHit(t *testing.T) {
+func TestIdempotency_NonTerminalRunStillReturnsHit_REST067(t *testing.T) {
 	// Non-terminal runs should still return idempotency hits.
 	t.Parallel()
 	nonTerminalStatuses := []domain.RunStateName{
@@ -2231,7 +2231,7 @@ func TestIdempotency_DedupResponseIncludesIdempotencyHitFalse(t *testing.T) {
 
 // Body field idempotency_key is rejected for single trigger.
 
-func TestIdempotency_BodyFieldIdempotencyKeyRejected(t *testing.T) {
+func TestIdempotency_BodyFieldIdempotencyKeyRejected_REST072(t *testing.T) {
 	// TriggerRequest uses DisallowUnknownFields, so "idempotency_key" in the
 	// body is rejected as an unknown field. Idempotency keys for single
 	// triggers MUST be sent via HTTP headers (X-Idempotency-Key or

@@ -752,7 +752,7 @@ func TestPgQue_DequeueCatchesUpAcrossEmptyTickLag(t *testing.T) {
 	require.Equal(t, run.ID, claimed[0].ID)
 }
 
-func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates(t *testing.T) {
+func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates_RUNS192(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mustClean(t, ctx)

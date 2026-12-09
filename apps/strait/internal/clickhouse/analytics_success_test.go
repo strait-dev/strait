@@ -264,7 +264,7 @@ func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
 	}, got.HealthSummary)
 }
 
-func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
+func TestAnalyticsStore_GetCostAnalyticsSuccess_INS002(t *testing.T) {
 	t.Parallel()
 
 	state := &scriptedSQLState{
@@ -335,7 +335,7 @@ func TestAnalyticsStore_GetCostTrendsReportedCost(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 }
 
-func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
+func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	t.Parallel()
 
 	period := time.Date(2025, 2, 3, 4, 0, 0, 0, time.UTC)

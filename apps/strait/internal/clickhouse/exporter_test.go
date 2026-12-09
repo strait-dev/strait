@@ -118,7 +118,7 @@ func TestExporter_EnqueuesNewRecordTypes(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_InsertBatch_UnknownType_Warns(t *testing.T) {
+func TestExporter_InsertBatch_UnknownType_Warns_EVT221(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{

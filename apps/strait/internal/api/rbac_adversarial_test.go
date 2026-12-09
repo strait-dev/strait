@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestHasScope_WildcardBypass verifies that the wildcard scope grants access to every scope.
-func TestHasScope_WildcardBypass(t *testing.T) {
+// TestHasScope_WildcardBypass_ACC099 verifies that the wildcard scope grants access to every scope.
+func TestHasScope_WildcardBypass_ACC099(t *testing.T) {
 	t.Parallel()
 
 	scopes := []string{domain.ScopeAll}

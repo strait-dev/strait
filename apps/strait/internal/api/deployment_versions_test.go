@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCreateDeploymentVersion(t *testing.T) {
+func TestCreateDeploymentVersion_RUNS219(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -53,7 +53,7 @@ func TestCreateDeploymentVersion(t *testing.T) {
 	), response["status"])
 }
 
-func TestCreateDeploymentVersion_WithCanaryStrategy(t *testing.T) {
+func TestCreateDeploymentVersion_WithCanaryStrategy_BUN063(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -128,7 +128,7 @@ func intPtr(v int) *int {
 	return &v
 }
 
-func TestCreateDeploymentVersion_CanaryRequiresPercent(t *testing.T) {
+func TestCreateDeploymentVersion_CanaryRequiresPercent_BUN064(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -149,7 +149,7 @@ func TestCreateDeploymentVersion_CanaryRequiresPercent(t *testing.T) {
 		w.Code)
 }
 
-func TestCreateDeploymentVersion_DirectDefault(t *testing.T) {
+func TestCreateDeploymentVersion_DirectDefault_BUN062(t *testing.T) {
 	t.Parallel()
 
 	var captured *domain.DeploymentVersion

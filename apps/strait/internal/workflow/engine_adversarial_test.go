@@ -153,9 +153,9 @@ func TestWorkflowNesting_OverMaxDepth(t *testing.T) {
 		Error(), "nesting depth")
 }
 
-// TestWorkflowNesting_ZeroDepth verifies that WithMaxNestingDepth(0) is ignored
+// TestWorkflowNesting_ZeroDepth_PIPE143 verifies that WithMaxNestingDepth(0) is ignored
 // and the engine falls back to DefaultMaxNestingDepth.
-func TestWorkflowNesting_ZeroDepth(t *testing.T) {
+func TestWorkflowNesting_ZeroDepth_PIPE143(t *testing.T) {
 	t.Parallel()
 
 	engine := newTestEngine(&mockEngineStore{}, &mockEngineQueue{})
@@ -211,9 +211,9 @@ func TestWorkflowTrigger_HugePayload(t *testing.T) {
 	require.GreaterOrEqual(t, len(capturedPayload), 1<<20)
 }
 
-// TestWorkflowTrigger_NullPayload verifies that TriggerWorkflow handles a nil
+// TestWorkflowTrigger_NullPayload_PIPE062 verifies that TriggerWorkflow handles a nil
 // payload without errors.
-func TestWorkflowTrigger_NullPayload(t *testing.T) {
+func TestWorkflowTrigger_NullPayload_PIPE062(t *testing.T) {
 	t.Parallel()
 
 	ms := minimalWorkflowStore("wf-1", "proj-1", singleJobStep())

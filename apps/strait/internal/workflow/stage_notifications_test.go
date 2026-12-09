@@ -44,7 +44,7 @@ func (m *mockStageNotifierStore) CreateNotificationDelivery(_ context.Context, d
 	return nil
 }
 
-func TestStageNotification_OnStepCompleted(t *testing.T) {
+func TestStageNotification_OnStepCompleted_PIPE186(t *testing.T) {
 	t.Parallel()
 	store := &mockStageNotifierStore{
 		channels: []domain.NotificationChannel{

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInvalidTransitionError_Error(t *testing.T) {
+func TestInvalidTransitionError_Error_DOM058(t *testing.T) {
 	t.Parallel()
 	err := &InvalidTransitionError{Subject: "run", From: "queued", To: "completed"}
 	assert.Equal(t, "invalid transition: queued -> completed", err.Error())

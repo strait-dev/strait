@@ -33,7 +33,7 @@ func mockLookupHost(host string) ([]string, error) {
 	}
 }
 
-func TestValidateExternalURL(t *testing.T) {
+func TestValidateExternalURL_DISP019_DISP020_DISP023_DISP033_DISP037(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -199,7 +199,7 @@ func TestSanitizeHTTPClientError_Nil(t *testing.T) {
 	assert.Empty(t, SanitizeHTTPClientError(nil))
 }
 
-func TestValidateExternalURL_DNSResolvesToPrivate(t *testing.T) {
+func TestValidateExternalURL_DNSResolvesToPrivate_DISP048(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -240,7 +240,7 @@ func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 	assert.Contains(t, err.Error(), "no usable IP addresses")
 }
 
-func TestFirstPublicResolvedIP(t *testing.T) {
+func TestFirstPublicResolvedIP_DISP050(t *testing.T) {
 	t.Parallel()
 
 	got, err := firstPublicResolvedIP([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"})
@@ -297,7 +297,7 @@ func TestSafeDialContext_BlocksPrivateResolvedAddresses(t *testing.T) {
 	assert.NotContains(t, err.Error(), "10.0.0.5")
 }
 
-func TestSafeDialContext_BlocksPrivateLiteralAddresses(t *testing.T) {
+func TestSafeDialContext_BlocksPrivateLiteralAddresses_DISP029(t *testing.T) {
 	t.Parallel()
 
 	dial := SafeDialContext(false)
@@ -306,7 +306,7 @@ func TestSafeDialContext_BlocksPrivateLiteralAddresses(t *testing.T) {
 	assert.Contains(t, err.Error(), "blocked private")
 }
 
-func TestIsPrivateIP(t *testing.T) {
+func TestIsPrivateIP_DISP027_DISP038(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -345,7 +345,7 @@ func TestIsPrivateIP(t *testing.T) {
 	}
 }
 
-func TestIsPrivateIP_IPv4CompatibleIPv6(t *testing.T) {
+func TestIsPrivateIP_IPv4CompatibleIPv6_DISP041(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {

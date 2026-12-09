@@ -288,7 +288,7 @@ func TestIntegration_HandleTaskResult_Fallback_UsesRunFinalizerForSuccess(t *tes
 		run.Status)
 }
 
-func TestIntegration_HandleTaskResult_Fallback_InvalidSuccessOutputRoutesFailure(t *testing.T) {
+func TestIntegration_HandleTaskResult_Fallback_InvalidSuccessOutputRoutesFailure_WRK080(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -332,7 +332,7 @@ func TestIntegration_HandleTaskResult_Fallback_InvalidSuccessOutputRoutesFailure
 	)
 }
 
-func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTaskOpen(t *testing.T) {
+func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTaskOpen_WRK089(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -395,10 +395,10 @@ func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
 	)
 }
 
-// TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask asserts the
+// TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask_WRK079 asserts the
 // failure variant of the fallback path transitions the worker_tasks row to
 // "failed".
-func TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask(t *testing.T) {
+func TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask_WRK079(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -500,11 +500,11 @@ func TestIntegration_HandleTaskResult_Fallback_OwnershipMismatchRejects(t *testi
 	)
 }
 
-// TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects verifies
+// TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects_WRK085 verifies
 // that historical worker_tasks rows do not grant ownership after a disconnect
 // requeue. A stale worker result must not complete a run now owned by another
 // live assignment.
-func TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects(t *testing.T) {
+func TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects_WRK085(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -546,10 +546,10 @@ func TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects(t *testin
 	)
 }
 
-// TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat asserts that
+// TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat_WRK156 asserts that
 // repeating the fallback path (e.g. a duplicate late result) does not produce
 // inconsistent state.
-func TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat(t *testing.T) {
+func TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat_WRK156(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 

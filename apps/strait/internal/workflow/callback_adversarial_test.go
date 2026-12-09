@@ -442,7 +442,7 @@ func TestRecordStepWaitDuration_NormalWait(t *testing.T) {
 
 // 5. skipDependentSteps edge cases (callback_retry.go, 100% nominal)
 
-func TestSkipDependentSteps_NoDependents(t *testing.T) {
+func TestSkipDependentSteps_NoDependents_PIPE085(t *testing.T) {
 	t.Parallel()
 	skippedRefs := make(map[string]bool)
 	ms := &mockCallbackStore{
@@ -836,7 +836,7 @@ func TestApprovalAuditActor_EdgeCases(t *testing.T) {
 
 // 9. effectiveResourceClass and hasResourceClassCapacity
 
-func TestEffectiveResourceClass_Adversarial(t *testing.T) {
+func TestEffectiveResourceClass_Adversarial_PIPE078(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "small",
 		effectiveResourceClass(""))
@@ -964,7 +964,7 @@ func TestOnJobRunTerminal_OutputTransformApplied(t *testing.T) {
 		output)
 }
 
-func TestOnJobRunTerminal_NoOutputTransform(t *testing.T) {
+func TestOnJobRunTerminal_NoOutputTransform_PIPE048(t *testing.T) {
 	t.Parallel()
 	var storedFields map[string]any
 	ms := &mockCallbackStore{
@@ -1158,7 +1158,7 @@ func TestEmitEventIfConfigured_JobRunSourceType_EmptyJobRunID(t *testing.T) {
 
 // scheduleRunnableSteps concurrency key tests
 
-func TestScheduleRunnableSteps_ConcurrencyKeyBlocking(t *testing.T) {
+func TestScheduleRunnableSteps_ConcurrencyKeyBlocking_PIPE077(t *testing.T) {
 	t.Parallel()
 	var enqueuedSteps []string
 	ms := &mockCallbackStore{}
@@ -1286,7 +1286,7 @@ func TestScheduleRunnableSteps_ResourceClassCapacityExhausted(t *testing.T) {
 
 // scheduleRunnableSteps DependsOn parent outputs
 
-func TestScheduleRunnableSteps_NoDependsOn_NoParentOutputs(t *testing.T) {
+func TestScheduleRunnableSteps_NoDependsOn_NoParentOutputs_PIPE079(t *testing.T) {
 	t.Parallel()
 	var getStepOutputsCalled bool
 	ms := &mockCallbackStore{
@@ -1728,7 +1728,7 @@ func TestOnEventReceived_NilTrigger(t *testing.T) {
 		err)
 }
 
-func TestOnEventReceived_NonWorkflowStepSource(t *testing.T) {
+func TestOnEventReceived_NonWorkflowStepSource_PIPE108(t *testing.T) {
 	t.Parallel()
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)

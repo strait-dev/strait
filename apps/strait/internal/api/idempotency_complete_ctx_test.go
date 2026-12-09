@@ -13,13 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCompleteIdempotencyKeyUsesDetachedContext is the regression guard
+// TestCompleteIdempotencyKeyUsesDetachedContext_REST048 is the regression guard
 // for the bug we just fixed: when r.Context() is canceled (timeout
 // middleware, client disconnect) right as the handler returns 200, the
 // CompleteIdempotencyKey call must still receive a live context so the
 // cache write actually lands. Otherwise the next retry re-executes the
 // non-idempotent operation that already succeeded.
-func TestCompleteIdempotencyKeyUsesDetachedContext(t *testing.T) {
+func TestCompleteIdempotencyKeyUsesDetachedContext_REST048(t *testing.T) {
 	t.Parallel()
 
 	var (

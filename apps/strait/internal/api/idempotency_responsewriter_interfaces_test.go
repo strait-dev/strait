@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCaptureWriterImplementsFlusher verifies the type assertion that
+// TestCaptureWriterImplementsFlusher_REST065 verifies the type assertion that
 // SSE handlers rely on. httptest.ResponseRecorder is itself a Flusher,
 // so a captureWriter wrapping one must also satisfy http.Flusher.
-func TestCaptureWriterImplementsFlusher(t *testing.T) {
+func TestCaptureWriterImplementsFlusher_REST065(t *testing.T) {
 	t.Parallel()
 
 	rec := httptest.NewRecorder()

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleTestWebhook_TargetUnreachable(t *testing.T) {
+func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
 	// Not parallel: sets a package-level atomic (globalAllowPrivateEndpoints)
 	// that is also written by regression_security_test.go. Running serially
 	// avoids a data race between the Store(true) here and Store(false) there.

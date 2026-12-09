@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestOIDCVerify_ValidToken verifies that a correctly signed JWT with valid
+// TestOIDCVerify_ValidToken_ACC074 verifies that a correctly signed JWT with valid
 // claims passes verification and returns the expected subject.
-func TestOIDCVerify_ValidToken(t *testing.T) {
+func TestOIDCVerify_ValidToken_ACC074(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -59,10 +59,10 @@ func TestOIDCVerify_ExpiredToken(t *testing.T) {
 		err)
 }
 
-// TestOIDCVerify_ExpiryBoundary checks behaviour around the 30-second leeway.
+// TestOIDCVerify_ExpiryBoundary_ACC075 checks behaviour around the 30-second leeway.
 // A token expired 1s ago is within the 30s window and should be accepted.
 // A token expired 31s ago is outside the window and should be rejected.
-func TestOIDCVerify_ExpiryBoundary(t *testing.T) {
+func TestOIDCVerify_ExpiryBoundary_ACC075(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -116,8 +116,8 @@ func TestOIDCVerify_ExpiryBoundary(t *testing.T) {
 	})
 }
 
-// TestOIDCVerify_WrongIssuer verifies that a mismatched issuer is rejected.
-func TestOIDCVerify_WrongIssuer(t *testing.T) {
+// TestOIDCVerify_WrongIssuer_ACC076 verifies that a mismatched issuer is rejected.
+func TestOIDCVerify_WrongIssuer_ACC076(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -252,9 +252,9 @@ func TestOIDCVerify_NullBytesInClaims(t *testing.T) {
 	)
 }
 
-// TestNewOIDCVerifier_InvalidPEM verifies that an invalid PEM string is
+// TestNewOIDCVerifier_InvalidPEM_ACC079 verifies that an invalid PEM string is
 // rejected when creating a verifier.
-func TestNewOIDCVerifier_InvalidPEM(t *testing.T) {
+func TestNewOIDCVerifier_InvalidPEM_ACC079(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{

@@ -19,9 +19,9 @@ func TestClassifyError_HTTP399(t *testing.T) {
 	require.Equal(t, domain.FailureReasonNonRetryable, runFailureReason(err))
 }
 
-// TestClassifyError_RetryableClientStatuses holds that 408 and 425 ask to be
+// TestClassifyError_RetryableClientStatuses_DISP107 holds that 408 and 425 ask to be
 // tried again while the other client errors do not.
-func TestClassifyError_RetryableClientStatuses(t *testing.T) {
+func TestClassifyError_RetryableClientStatuses_DISP107(t *testing.T) {
 	t.Parallel()
 	for status, retried := range map[int]bool{408: true, 425: true, 429: true, 404: false, 409: false, 422: false} {
 		reason := runFailureReason(&domain.EndpointError{StatusCode: status})
@@ -52,8 +52,8 @@ func TestClassifyError_HTTP401(t *testing.T) {
 		got)
 }
 
-// TestClassifyError_HTTP403 verifies that status 403 is non_retryable.
-func TestClassifyError_HTTP403(t *testing.T) {
+// TestClassifyError_HTTP403_DISP096_RUNS111 verifies that status 403 is non_retryable.
+func TestClassifyError_HTTP403_DISP096_RUNS111(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 403, Body: "forbidden"}
 	got := runFailureReason(err)
@@ -87,8 +87,8 @@ func TestClassifyError_HTTP499(t *testing.T) {
 	)
 }
 
-// TestClassifyError_HTTP500 verifies that status 500 is a job error.
-func TestClassifyError_HTTP500(t *testing.T) {
+// TestClassifyError_HTTP500_RUNS113 verifies that status 500 is a job error.
+func TestClassifyError_HTTP500_RUNS113(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 500, Body: "internal server error"}
 	got := runFailureReason(err)
@@ -99,8 +99,8 @@ func TestClassifyError_HTTP500(t *testing.T) {
 	)
 }
 
-// TestClassifyError_HTTP600 verifies that status 600 is a job error.
-func TestClassifyError_HTTP600(t *testing.T) {
+// TestClassifyError_HTTP600_DISP100 verifies that status 600 is a job error.
+func TestClassifyError_HTTP600_DISP100(t *testing.T) {
 	t.Parallel()
 	err := &domain.EndpointError{StatusCode: 600, Body: "non-standard"}
 	got := runFailureReason(err)

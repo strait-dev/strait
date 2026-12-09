@@ -570,9 +570,9 @@ func TestService_DrainRunEvents_HTTPEndpoint(t *testing.T) {
 	require.Len(t, decoded, 2)
 }
 
-// TestService_DrainRunEvents_BasicAuth verifies basic auth credentials are
+// TestService_DrainRunEvents_BasicAuth_EVT191 verifies basic auth credentials are
 // sent correctly to the HTTP endpoint.
-func TestService_DrainRunEvents_BasicAuth(t *testing.T) {
+func TestService_DrainRunEvents_BasicAuth_EVT191(t *testing.T) {
 	var capturedUser, capturedPass string
 	var basicOK bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -155,10 +155,10 @@ func TestIntegration_DUR320_AnEnqueueOnAHeldTransactionFillsTheLeaseAtCommit(t *
 	})
 }
 
-// DUR-321: a request that enqueues several runs on its one transaction does not
+// DUR-336: a request that enqueues several runs on its one transaction does not
 // wait for its own lease refill. The refill is credited when the request commits,
 // so a second enqueue that waited for it would wait for the request to end.
-func TestIntegration_DUR321_ARequestThatEnqueuesSeveralRunsDoesNotWaitOnItsOwnRefill(t *testing.T) {
+func TestIntegration_DUR336_ARequestThatEnqueuesSeveralRunsDoesNotWaitOnItsOwnRefill(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)
@@ -209,9 +209,9 @@ func TestIntegration_DUR321_ARequestThatEnqueuesSeveralRunsDoesNotWaitOnItsOwnRe
 	assert.InDelta(t, 80, bucket(), 0.5, "the next run took a lease of its own")
 }
 
-// DUR-321: the lease a request keeps for its own later enqueues is not stranded
+// DUR-336: the lease a request keeps for its own later enqueues is not stranded
 // until the commit, so a request can use the whole bucket, and no more.
-func TestIntegration_DUR321_ARequestCanSpendTheWholeBucket(t *testing.T) {
+func TestIntegration_DUR336_ARequestCanSpendTheWholeBucket(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)

@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCaptureWriterAllowsUnderCap regression-tests the happy path:
+// TestCaptureWriterAllowsUnderCap_REST050 regression-tests the happy path:
 // a sub-cap response is memoized via CompleteIdempotencyKey as before.
-func TestCaptureWriterAllowsUnderCap(t *testing.T) {
+func TestCaptureWriterAllowsUnderCap_REST050(t *testing.T) {
 	t.Parallel()
 
 	var (

@@ -43,7 +43,7 @@ func TestHandleSDKResources_ValidPayload_InfoLevel(t *testing.T) {
 	)
 }
 
-func TestHandleSDKResources_MemoryWarn80(t *testing.T) {
+func TestHandleSDKResources_MemoryWarn80_RUNS252(t *testing.T) {
 	t.Parallel()
 
 	var captured atomic.Value

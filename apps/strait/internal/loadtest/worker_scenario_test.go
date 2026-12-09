@@ -263,9 +263,9 @@ func TestVerifyStraitDispatchSignature_MissingHeader(t *testing.T) {
 
 }
 
-// TestVerifyStraitDispatchSignature_IntegrationReceiver verifies end-to-end signing
+// TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063 verifies end-to-end signing
 // by spinning up a real HTTP server with a HMAC-verifying handler.
-func TestVerifyStraitDispatchSignature_IntegrationReceiver(t *testing.T) {
+func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) {
 	secret := "integration-test-secret"
 	var gotBody []byte
 	var handlerErr error

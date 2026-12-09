@@ -310,7 +310,7 @@ func TestSanitizeBreadcrumbData_RedactsNestedValues(t *testing.T) {
 	require.NotContains(t, details["error"].(string), "redis://")
 }
 
-func TestScrubSecrets_PostgresURL(t *testing.T) {
+func TestScrubSecrets_PostgresURL_OBS030(t *testing.T) {
 	t.Parallel()
 	input := "connection failed: postgres://admin:password@db.host.com:5432/mydb"
 	got := ScrubSecrets(input)
@@ -495,7 +495,7 @@ func initTestSentry(t *testing.T, collector *sentryEventCollector) {
 	})
 }
 
-func TestSentryHandler_ErrorLevel_CapturesCalled(t *testing.T) {
+func TestSentryHandler_ErrorLevel_CapturesCalled_OBS038(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
 

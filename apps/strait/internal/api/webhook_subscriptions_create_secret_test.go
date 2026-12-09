@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCreateWebhookSubscription_ServerGeneratesSecret(t *testing.T) {
+func TestCreateWebhookSubscription_ServerGeneratesSecret_EVT070(t *testing.T) {
 	t.Parallel()
 
 	var storedSecret string
@@ -51,7 +51,7 @@ func TestCreateWebhookSubscription_ServerGeneratesSecret(t *testing.T) {
 	)
 }
 
-func TestCreateWebhookSubscription_ClientSecretIgnored(t *testing.T) {
+func TestCreateWebhookSubscription_ClientSecretIgnored_EVT071(t *testing.T) {
 	t.Parallel()
 
 	var storedSecret string

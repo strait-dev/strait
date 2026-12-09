@@ -111,7 +111,7 @@ func TestTenantIsolation_UpdateCanaryDeployment_OwnProject(t *testing.T) {
 		w.Code)
 }
 
-func TestTenantIsolation_UpdateCanaryDeployment_CrossProject(t *testing.T) {
+func TestTenantIsolation_UpdateCanaryDeployment_CrossProject_RUNS228(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -169,7 +169,7 @@ func TestTenantIsolation_GetCanaryStatus_CrossProject(t *testing.T) {
 
 // B2: Compensation handlers.
 
-func TestTenantIsolation_CompensateWorkflowRun_OwnProject(t *testing.T) {
+func TestTenantIsolation_CompensateWorkflowRun_OwnProject_PIPE069_PIPE165(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

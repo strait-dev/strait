@@ -29,7 +29,7 @@ func TestNewService_ClientTimeout(t *testing.T) {
 	)
 }
 
-func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) {
+func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *testing.T) {
 	previousTransport := newServiceTransport
 	newServiceTransport = httputil.NewExternalTransport
 	t.Cleanup(func() {

@@ -96,7 +96,7 @@ func TestHandleCreateEventSource_MissingName(t *testing.T) {
 
 // handleListEventSources.
 
-func TestHandleListEventSources_Success(t *testing.T) {
+func TestHandleListEventSources_Success_TRIG055(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ms := &APIStoreMock{

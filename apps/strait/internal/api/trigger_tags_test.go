@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleTriggerJob_RejectsOversizedTags(t *testing.T) {
+func TestHandleTriggerJob_RejectsOversizedTags_RUNS008(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

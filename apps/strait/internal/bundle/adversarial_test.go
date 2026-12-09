@@ -59,8 +59,8 @@ func TestExportBundle_MissingSlugMapping(t *testing.T) {
 	assert.Equal(t, "step-1", missing.StepRef)
 }
 
-// TestExportBundle_NilMaps verifies nil maps do not cause panics.
-func TestExportBundle_NilMaps(t *testing.T) {
+// TestExportBundle_NilMaps_BUN004 verifies nil maps do not cause panics.
+func TestExportBundle_NilMaps_BUN004(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
@@ -79,8 +79,8 @@ func TestExportBundle_NilMaps(t *testing.T) {
 	assert.Empty(t, b.Resources.Jobs[0].EnvironmentSlug)
 }
 
-// TestExportBundle_LargeBundle verifies exporting 1000 jobs and 100 workflows.
-func TestExportBundle_LargeBundle(t *testing.T) {
+// TestExportBundle_LargeBundle_BUN016 verifies exporting 1000 jobs and 100 workflows.
+func TestExportBundle_LargeBundle_BUN016(t *testing.T) {
 	t.Parallel()
 
 	jobs := make([]domain.Job, 1000)
@@ -112,8 +112,8 @@ func TestExportBundle_LargeBundle(t *testing.T) {
 	assert.Equal(t, "slug-0", b.Resources.Workflows[0].Steps[0].JobSlug)
 }
 
-// FuzzExportBundle fuzzes the number of jobs and workflows passed to ExportBundle.
-func FuzzExportBundle(f *testing.F) {
+// FuzzExportBundle_BUN017 fuzzes the number of jobs and workflows passed to ExportBundle.
+func FuzzExportBundle_BUN017(f *testing.F) {
 	f.Add(0, 0)
 	f.Add(1, 0)
 	f.Add(0, 1)

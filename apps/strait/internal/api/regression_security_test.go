@@ -126,9 +126,9 @@ func TestRegression_CronExpressionLength(t *testing.T) {
 	}
 }
 
-// TestRegression_EndpointURLSSRF verifies that validateURL blocks localhost,
+// TestRegression_EndpointURLSSRF_REST092 verifies that validateURL blocks localhost,
 // cloud metadata endpoints, and private IP addresses.
-func TestRegression_EndpointURLSSRF(t *testing.T) {
+func TestRegression_EndpointURLSSRF_REST092(t *testing.T) {
 	t.Parallel()
 
 	blockedURLs := []struct {

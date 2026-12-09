@@ -102,7 +102,7 @@ func TestEnqueueThrottledBatchInTxTakesItsTokensTogether(t *testing.T) {
 		return tokens, runs
 	}
 
-	t.Run("DUR-321 a batch the bucket cannot hold is refused whole and takes no token", func(t *testing.T) {
+	t.Run("DUR-337 a batch the bucket cannot hold is refused whole and takes no token", func(t *testing.T) {
 		require.ErrorIs(t, enqueue(6), queue.ErrEnqueueThrottled)
 
 		tokens, runs := state()
@@ -110,7 +110,7 @@ func TestEnqueueThrottledBatchInTxTakesItsTokensTogether(t *testing.T) {
 		assert.Zero(t, runs)
 	})
 
-	t.Run("DUR-321 a batch the bucket holds takes exactly its size", func(t *testing.T) {
+	t.Run("DUR-337 a batch the bucket holds takes exactly its size", func(t *testing.T) {
 		require.NoError(t, enqueue(5))
 
 		tokens, runs := state()

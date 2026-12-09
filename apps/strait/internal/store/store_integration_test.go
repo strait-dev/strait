@@ -87,7 +87,7 @@ func TestWithTx_CommitsOnSuccess(t *testing.T) {
 		job.ID)
 }
 
-func TestWithTx_RollsBackOnError(t *testing.T) {
+func TestWithTx_RollsBackOnError_DB029(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
@@ -842,7 +842,7 @@ func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 }
 
 // A finished run stops answering for its key once the 24 hour window closes.
-func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
+func TestGetRunByIdempotencyKey_TerminalOutsideWindow_RUNS023(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -5562,7 +5562,7 @@ func TestListRunLineage(t *testing.T) {
 		RunStateCompleted,
 		lineage[2].Status,
 	)
-	// REST-160: a list carries summaries; the result is on the run.
+	// REST-189: a list carries summaries; the result is on the run.
 	assert.Empty(t, lineage[2].Result)
 	last, err := q.GetRun(ctx, lineage[2].ID)
 	require.NoError(t, err)
@@ -9265,7 +9265,7 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 	)
 }
 
-func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
+func TestListEventTriggersByProject_EnvironmentFilter_DB017(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

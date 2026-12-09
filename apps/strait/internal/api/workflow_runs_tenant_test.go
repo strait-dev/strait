@@ -117,7 +117,7 @@ func newWorkflowRunTestServerWithCallback(t *testing.T, s APIStore) *Server {
 
 // handleListWorkflowRuns tenant isolation.
 
-func TestTenantIsolation_ListWorkflowRuns_OwnProject(t *testing.T) {
+func TestTenantIsolation_ListWorkflowRuns_OwnProject_PIPE068(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowRunIsolationStore()
 	srv := newWorkflowRunTestServerWithCallback(t, ms)
@@ -181,7 +181,7 @@ func TestTenantIsolation_CancelWorkflowRun_OwnProject(t *testing.T) {
 	)
 }
 
-func TestTenantIsolation_CancelWorkflowRun_CrossProject(t *testing.T) {
+func TestTenantIsolation_CancelWorkflowRun_CrossProject_WFL105(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowRunIsolationStore()
 	srv := newWorkflowRunTestServerWithCallback(t, ms)

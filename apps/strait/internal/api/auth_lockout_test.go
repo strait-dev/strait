@@ -131,7 +131,7 @@ func TestRealIP_LockoutSpoofingRegression(t *testing.T) {
 	}
 }
 
-func TestAuthLockout_429AfterThreshold(t *testing.T) {
+func TestAuthLockout_429AfterThreshold_ACC019(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServerWithRedis(t, &APIStoreMock{})
@@ -160,7 +160,7 @@ func TestAuthLockout_429AfterThreshold(t *testing.T) {
 	assert.NotEmpty(t, w.Header().Get("Retry-After"))
 }
 
-func TestAuthLockout_DifferentIP_NotBlocked(t *testing.T) {
+func TestAuthLockout_DifferentIP_NotBlocked_ACC022(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServerWithRedis(t, &APIStoreMock{})
@@ -186,7 +186,7 @@ func TestAuthLockout_DifferentIP_NotBlocked(t *testing.T) {
 	)
 }
 
-func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures(t *testing.T) {
+func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures_ACC023(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServerWithRedis(t, &APIStoreMock{})
@@ -224,7 +224,7 @@ func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures(t *testing.
 		w.Code)
 }
 
-func TestAuthLockout_NoRedis_FailsOpen(t *testing.T) {
+func TestAuthLockout_NoRedis_FailsOpen_ACC024(t *testing.T) {
 	t.Parallel()
 
 	// Server without Redis -- auth limiter should fail open.

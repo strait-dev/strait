@@ -35,7 +35,7 @@ func newTestServerWithEncryption(t *testing.T, s APIStore, q *mockQueue) *Server
 	return srv
 }
 
-func TestHandleCreateSecret_Success(t *testing.T) {
+func TestHandleCreateSecret_Success_PROJ046(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
@@ -138,7 +138,7 @@ func TestHandleCreateSecret_MissingFields(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleListSecrets_Success(t *testing.T) {
+func TestHandleListSecrets_Success_PROJ048(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
@@ -161,7 +161,7 @@ func TestHandleListSecrets_Success(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleDeleteSecret_Success(t *testing.T) {
+func TestHandleDeleteSecret_Success_PROJ049(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {

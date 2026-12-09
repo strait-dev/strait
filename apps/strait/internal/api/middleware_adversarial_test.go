@@ -885,7 +885,7 @@ func TestHandleDeleteSecret_StoreError_Adversarial(t *testing.T) {
 
 // Additional edge cases for normalizeAPIError / defaultErrorCode
 
-func TestDefaultErrorCode_AllStatusCodes(t *testing.T) {
+func TestDefaultErrorCode_AllStatusCodes_REST082(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		status int

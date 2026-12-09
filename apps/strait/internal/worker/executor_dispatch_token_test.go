@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDispatch_IncludesRunTokenIssuer(t *testing.T) {
+func TestDispatch_IncludesRunTokenIssuer_DISP070(t *testing.T) {
 	t.Parallel()
 
 	var token string

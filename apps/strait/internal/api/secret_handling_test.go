@@ -109,9 +109,9 @@ func TestSecrets_APIKeyHashNeverInLog(t *testing.T) {
 	require.NotContains(t, logText, keyHash)
 }
 
-// TestSecrets_JWTKeyNotInErrors verifies that sending an invalid JWT to runTokenAuth
+// TestSecrets_JWTKeyNotInErrors_REST156 verifies that sending an invalid JWT to runTokenAuth
 // does not leak the signing key in the error response body.
-func TestSecrets_JWTKeyNotInErrors(t *testing.T) {
+func TestSecrets_JWTKeyNotInErrors_REST156(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
@@ -167,9 +167,9 @@ func TestSecrets_WebhookSecretIsServerGenerated(t *testing.T) {
 		64 || got[:6] != "whsec_")
 }
 
-// TestSecrets_APIKeyPrefixOnlyInLog verifies that log entries contain at most the
+// TestSecrets_APIKeyPrefixOnlyInLog_ACC149 verifies that log entries contain at most the
 // first 12 characters of an API key (the prefix) and never the full raw key.
-func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
+func TestSecrets_APIKeyPrefixOnlyInLog_ACC149(t *testing.T) {
 	t.Parallel()
 
 	handler := &capturingHandler{}
@@ -221,9 +221,9 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 	_ = prefix
 }
 
-// TestSecrets_PasswordFieldsNotSerialized verifies that domain objects with sensitive
+// TestSecrets_PasswordFieldsNotSerialized_PROJ066 verifies that domain objects with sensitive
 // fields tagged json:"-" properly omit those fields when marshaled to JSON.
-func TestSecrets_PasswordFieldsNotSerialized(t *testing.T) {
+func TestSecrets_PasswordFieldsNotSerialized_PROJ066(t *testing.T) {
 	t.Parallel()
 
 	// domain.APIKey has KeyHash tagged json:"-".

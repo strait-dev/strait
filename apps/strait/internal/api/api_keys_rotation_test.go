@@ -49,7 +49,7 @@ func TestRevokeAPIKey_RateLimited(t *testing.T) {
 	require.True(t, got429, "DELETE /v1/api-keys/{keyID} must be rate limited")
 }
 
-func TestHandleRotateAPIKey(t *testing.T) {
+func TestHandleRotateAPIKey_ACC039(t *testing.T) {
 	t.Parallel()
 
 	expiresAt := time.Now().Add(24 * time.Hour)
@@ -176,12 +176,12 @@ func TestHandleRotateAPIKey_GRPCEnabledRequiresPubSubBeforeRotating(t *testing.T
 	require.False(t, rotated)
 }
 
-// TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails is the regression guard for the
+// TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails_ACC047 is the regression guard for the
 // rotation ghost-row bug: rotation now goes through the atomic CreateRotatedAPIKeyScoped
 // transaction, so when marking the old key rotated fails the new key is rolled
 // back. The handler must return 500 without any compensating RevokeAPIKey call
 // (which previously could itself fail and leave an orphaned active key).
-func TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails(t *testing.T) {
+func TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails_ACC047(t *testing.T) {
 	t.Parallel()
 
 	expiresAt := time.Now().Add(24 * time.Hour)
@@ -216,7 +216,7 @@ func TestHandleRotateAPIKey_NoGhostKeyWhenMarkFails(t *testing.T) {
 		"atomic rotation rolls back; no compensating revoke should run")
 }
 
-func TestAPIKeyAuth_RejectsExpiredRotationGrace(t *testing.T) {
+func TestAPIKeyAuth_RejectsExpiredRotationGrace_ACC041(t *testing.T) {
 	t.Parallel()
 
 	past := time.Now().Add(-time.Minute)

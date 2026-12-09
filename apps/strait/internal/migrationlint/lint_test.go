@@ -15,7 +15,7 @@ import (
 // are tolerated. New migrations (> this number) must pass clean.
 const baselineCutoff = BaselineCutoff
 
-func TestLint_NewMigrationsPassClean(t *testing.T) {
+func TestLint_NewMigrationsPassClean_TOOL012_TOOL024(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	violations, err := LintDir(dir)
 	require.NoError(t, err)
@@ -63,19 +63,19 @@ type fmtErr struct{ msg string }
 
 func (e *fmtErr) Error() string { return e.msg }
 
-func TestLint_CreateIndexWithoutConcurrently(t *testing.T) {
+func TestLint_CreateIndexWithoutConcurrently_TOOL002(t *testing.T) {
 	sql := `CREATE INDEX idx_bad ON job_runs (id);`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleCreateIndexNonConcurrent)
 }
 
-func TestLint_CreateIndexConcurrentlyAccepted(t *testing.T) {
+func TestLint_CreateIndexConcurrentlyAccepted_TOOL001(t *testing.T) {
 	sql := `CREATE INDEX CONCURRENTLY idx_good ON job_runs (id);`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertNoRule(t, v, RuleCreateIndexNonConcurrent)
 }
 
-func TestLint_CreateIndexInTransactionalMigrationIsStillFlagged(t *testing.T) {
+func TestLint_CreateIndexInTransactionalMigrationIsStillFlagged_TOOL003(t *testing.T) {
 	// Even inside BEGIN/COMMIT the linter should still flag.
 	sql := `BEGIN;
 CREATE INDEX idx_bad ON job_runs (id);
@@ -90,7 +90,7 @@ func TestLint_CreateUniqueIndexWithoutConcurrently(t *testing.T) {
 	assertHasRule(t, v, RuleCreateUniqueNonConcurrent)
 }
 
-func TestLint_SetNotNull(t *testing.T) {
+func TestLint_SetNotNull_TOOL004(t *testing.T) {
 	sql := `ALTER TABLE users ALTER COLUMN email SET NOT NULL;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleSetNotNull)
@@ -108,13 +108,13 @@ func TestLint_AddColumnNullableAccepted(t *testing.T) {
 	assert.Empty(t, v)
 }
 
-func TestLint_DropColumn(t *testing.T) {
+func TestLint_DropColumn_TOOL005(t *testing.T) {
 	sql := `ALTER TABLE users DROP COLUMN old;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleDropColumn)
 }
 
-func TestLint_VacuumFull(t *testing.T) {
+func TestLint_VacuumFull_TOOL006(t *testing.T) {
 	sql := `VACUUM FULL job_runs;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleVacuumFull)
@@ -156,7 +156,7 @@ func TestLint_RenameTable(t *testing.T) {
 	assertHasRule(t, v, RuleRenameTable)
 }
 
-func TestLint_DropIndexBareFlagged(t *testing.T) {
+func TestLint_DropIndexBareFlagged_TOOL007(t *testing.T) {
 	sql := `DROP INDEX idx_bad;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleDropIndexNonConcurrent)
@@ -183,7 +183,7 @@ func TestLint_DropIndexConcurrentlyIfExistsAccepted(t *testing.T) {
 	assertNoRule(t, v, RuleDropIndexNonConcurrent)
 }
 
-func TestLint_SafetyOKBypass(t *testing.T) {
+func TestLint_SafetyOKBypass_TOOL008(t *testing.T) {
 	sql := `-- safety-ok: brand new table, no readers yet
 CREATE INDEX idx_new ON brand_new (id);`
 	v := LintFile("test.up.sql", []byte(sql))
@@ -201,14 +201,14 @@ CREATE INDEX idx_new ON unrelated (id);`
 	assert.NotEmpty(t, v)
 }
 
-func TestLint_MultiStatementFileReportsAllViolations(t *testing.T) {
+func TestLint_MultiStatementFileReportsAllViolations_TOOL009(t *testing.T) {
 	sql := `CREATE INDEX a ON t (c);
 VACUUM FULL t;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assert.GreaterOrEqual(t, len(v), 2)
 }
 
-func TestLint_PlpgsqlBlockNotMisparsed(t *testing.T) {
+func TestLint_PlpgsqlBlockNotMisparsed_TOOL010(t *testing.T) {
 	// A DO $$ BEGIN ... END $$ block containing CREATE INDEX should
 	// still be flagged since the command inside would still run non-
 	// concurrently.
@@ -238,7 +238,7 @@ func TestLint_LineNumbersAccurate(t *testing.T) {
 	assert.GreaterOrEqual(t, v[0].Line, 2)
 }
 
-func TestLintDir_MissingDir(t *testing.T) {
+func TestLintDir_MissingDir_TOOL011(t *testing.T) {
 	_, err := LintDir("/nope/not/here")
 	assert.Error(t, err)
 }
@@ -258,7 +258,7 @@ func TestLintDir_SortedOutput(t *testing.T) {
 	assert.Contains(t, v[0].File, "000001_a")
 }
 
-func TestLintPairs_AllRepoMigrationsArePaired(t *testing.T) {
+func TestLintPairs_AllRepoMigrationsArePaired_TOOL013(t *testing.T) {
 	dir := filepath.Join("..", "..", "migrations")
 	v, err := LintPairs(dir)
 	require.NoError(t, err)
@@ -337,9 +337,9 @@ func TestLintPairs_SortedOutput(t *testing.T) {
 	assert.Contains(t, v[0].File, "000001_a")
 }
 
-// FuzzLinterNoPanicOnGarbage asserts the linter never panics on arbitrary
+// FuzzLinterNoPanicOnGarbage_TOOL014 asserts the linter never panics on arbitrary
 // input.
-func FuzzLinterNoPanicOnGarbage(f *testing.F) {
+func FuzzLinterNoPanicOnGarbage_TOOL014(f *testing.F) {
 	f.Add("CREATE INDEX x ON y (z);")
 	f.Add("")
 	f.Add("$$$")

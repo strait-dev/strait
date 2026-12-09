@@ -210,7 +210,7 @@ func (m *mockDebounceTx) QueryRow(context.Context, string, ...any) pgx.Row {
 	return nil
 }
 
-func TestDebouncePoller_FiresDuePending(t *testing.T) {
+func TestDebouncePoller_FiresDuePending_RUNS043(t *testing.T) {
 	t.Parallel()
 
 	ds := &mockDebounceStore{
@@ -361,7 +361,7 @@ func TestDebouncePoller_SkipsPausedJob(t *testing.T) {
 	require.Len(t, ds.completed, 1)
 }
 
-func TestDebouncePoller_UsesPendingIDAsIdempotencyKey(t *testing.T) {
+func TestDebouncePoller_UsesPendingIDAsIdempotencyKey_RUNS044(t *testing.T) {
 	t.Parallel()
 
 	ds := &mockDebounceStore{
@@ -410,7 +410,7 @@ func TestDebouncePoller_DeletesPendingWhenRunAlreadyExists(t *testing.T) {
 	require.Empty(t, ds.restored)
 }
 
-func TestDebouncePoller_ReschedulesPendingWhenFireTimeProjectQuotaExceeded(t *testing.T) {
+func TestDebouncePoller_ReschedulesPendingWhenFireTimeProjectQuotaExceeded_RUNS047(t *testing.T) {
 	t.Parallel()
 
 	originalFireAt := time.Now().Add(-time.Second)

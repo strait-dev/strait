@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestExportBundle_BasicRoundTrip(t *testing.T) {
+func TestExportBundle_BasicRoundTrip_BUN001(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
@@ -69,7 +69,7 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 	}
 }
 
-func TestExportBundle_EmptyProject(t *testing.T) {
+func TestExportBundle_EmptyProject_BUN003(t *testing.T) {
 	t.Parallel()
 	b := mustExportBundle(t, "proj-empty", nil, nil, nil, nil, nil, nil)
 
@@ -91,7 +91,7 @@ func TestExportBundle_EnvironmentSlugResolution(t *testing.T) {
 	assert.Equal(t, "production", b.Resources.Jobs[0].EnvironmentSlug)
 }
 
-func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
+func TestMarshalUnmarshalYAML_RoundTrip_BUN024(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Version:         Version,
@@ -127,7 +127,7 @@ func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
 	require.Len(t, parsed.Resources.Workflows[0].Steps, 1)
 }
 
-func TestUnmarshalYAML_InvalidVersion(t *testing.T) {
+func TestUnmarshalYAML_InvalidVersion_BUN026(t *testing.T) {
 	t.Parallel()
 	data := []byte(`version: "99"
 source_project_id: proj-1
@@ -137,7 +137,7 @@ resources: {}
 	require.Error(t, err)
 }
 
-func TestUnmarshalYAML_MissingVersion(t *testing.T) {
+func TestUnmarshalYAML_MissingVersion_BUN025(t *testing.T) {
 	t.Parallel()
 	data := []byte(`source_project_id: proj-1
 resources: {}
@@ -146,13 +146,13 @@ resources: {}
 	require.Error(t, err)
 }
 
-func TestUnmarshalYAML_InvalidYAML(t *testing.T) {
+func TestUnmarshalYAML_InvalidYAML_BUN027(t *testing.T) {
 	t.Parallel()
 	_, err := UnmarshalYAML([]byte(`{not valid yaml`))
 	require.Error(t, err)
 }
 
-func TestComputeDiff_AllNew(t *testing.T) {
+func TestComputeDiff_AllNew_BUN038(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -175,7 +175,7 @@ func TestComputeDiff_AllNew(t *testing.T) {
 	assert.Equal(t, 3, creates)
 }
 
-func TestComputeDiff_AllExisting(t *testing.T) {
+func TestComputeDiff_AllExisting_BUN039(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -200,7 +200,7 @@ func TestComputeDiff_AllExisting(t *testing.T) {
 	assert.Equal(t, 3, updates)
 }
 
-func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
+func TestComputeDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -228,7 +228,7 @@ func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
 	assert.Equal(t, 1, creates)
 }
 
-func TestComputeDiff_DependencyOrder(t *testing.T) {
+func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -251,7 +251,7 @@ func TestComputeDiff_DependencyOrder(t *testing.T) {
 	assert.Equal(t, "webhook_subscription", diff[3].ResourceType)
 }
 
-func BenchmarkComputeDiffLargeBundle(b *testing.B) {
+func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
 	bundle := &Bundle{}
 	bundle.Resources.Environments = make([]EnvironmentSpec, 100)
 	for i := range bundle.Resources.Environments {
@@ -299,7 +299,7 @@ func TestDependencyOrder(t *testing.T) {
 	assert.Equal(t, "webhook_subscription", order[3])
 }
 
-func TestExportBundle_MultipleJobs(t *testing.T) {
+func TestExportBundle_MultipleJobs_BUN002(t *testing.T) {
 	t.Parallel()
 	jobs := make([]domain.Job, 10)
 	for i := range jobs {

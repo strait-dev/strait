@@ -78,7 +78,7 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 			thirdID)
 }
 
-func TestStreamJobs_CallbackError_StopsIteration(t *testing.T) {
+func TestStreamJobs_CallbackError_StopsIteration_BUN022(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -101,7 +101,7 @@ func TestStreamJobs_CallbackError_StopsIteration(t *testing.T) {
 	require.Equal(t, 3, visited)
 }
 
-func TestStreamJobs_EmptyProject_NoCallback(t *testing.T) {
+func TestStreamJobs_EmptyProject_NoCallback_BUN023(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

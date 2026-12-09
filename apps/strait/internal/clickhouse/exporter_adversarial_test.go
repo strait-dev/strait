@@ -18,7 +18,7 @@ import (
 
 // NewExporter edge cases
 
-func TestNewExporter_ZeroBatchSize(t *testing.T) {
+func TestNewExporter_ZeroBatchSize_EVT228(t *testing.T) {
 	t.Parallel()
 
 	e := NewExporter(&Client{}, ExporterConfig{Enabled: true, BatchSize: 0}, nil)
@@ -232,7 +232,7 @@ func TestExporter_FlushFailureRequeueHonorsByteCap(t *testing.T) {
 	}
 }
 
-func TestSanitizeRunEventRecord_DropsRawMessageAndMetadata(t *testing.T) {
+func TestSanitizeRunEventRecord_DropsRawMessageAndMetadata_EVT222(t *testing.T) {
 	t.Parallel()
 
 	rec := sanitizeRunEventRecord(RunEventRecord{

@@ -92,7 +92,7 @@ func TestGRPCListenAddress_DefaultsToLoopback(t *testing.T) {
 		grpcListenAddress(cfg))
 }
 
-func TestValidateGRPCPlaintextExposure_BlocksPublicBind(t *testing.T) {
+func TestValidateGRPCPlaintextExposure_BlocksPublicBind_WRK120(t *testing.T) {
 	t.Parallel()
 
 	cfg := testConfig()

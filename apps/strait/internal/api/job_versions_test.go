@@ -29,7 +29,7 @@ func makeVersionedJob(id string, version int) *domain.Job {
 	}
 }
 
-func TestTriggerJob_StampsJobVersion(t *testing.T) {
+func TestTriggerJob_StampsJobVersion_RUNS215(t *testing.T) {
 	t.Parallel()
 	var capturedRun *domain.JobRun
 
@@ -225,7 +225,7 @@ func TestCreateJob_ReturnsVersion(t *testing.T) {
 	require.InDelta(t, float64(1), resp["version"], 1e-9)
 }
 
-func TestUpdateJob_IncrementsVersion(t *testing.T) {
+func TestUpdateJob_IncrementsVersion_RUNS216(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {

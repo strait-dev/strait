@@ -171,7 +171,7 @@ func TestTimerDriver(t *testing.T) {
 		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
 	})
 
-	t.Run("PIPE-119 an approval that times out fails its step as an approval timeout", func(t *testing.T) {
+	t.Run("PIPE-119 APPR-084 an approval that times out fails its step as an approval timeout", func(t *testing.T) {
 		s := newTimerStack(t)
 		run := s.run(t, domain.WorkflowStep{
 			StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,

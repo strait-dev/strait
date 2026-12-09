@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestEval_DeeplyNestedPath tests a nested dot-separated path against a deeply nested payload.
-func TestEval_DeeplyNestedPath(t *testing.T) {
+// TestEval_DeeplyNestedPath_TRIG071 tests a nested dot-separated path against a deeply nested payload.
+func TestEval_DeeplyNestedPath_TRIG071(t *testing.T) {
 	t.Parallel()
 
 	parts := make([]string, maxFilterPathDepth)
@@ -59,8 +59,8 @@ func TestEval_HugeEqArray(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestEval_HugeHasArray tests that excessive has conditions fail closed.
-func TestEval_HugeHasArray(t *testing.T) {
+// TestEval_HugeHasArray_TRIG072 tests that excessive has conditions fail closed.
+func TestEval_HugeHasArray_TRIG072(t *testing.T) {
 	t.Parallel()
 
 	fields := make([]string, 100_000)
@@ -145,8 +145,8 @@ func TestEval_NullValueInPath(t *testing.T) {
 	assert.False(t, match)
 }
 
-// TestEval_EmptyFieldPath tests empty string as a field path.
-func TestEval_EmptyFieldPath(t *testing.T) {
+// TestEval_EmptyFieldPath_TRIG073 tests empty string as a field path.
+func TestEval_EmptyFieldPath_TRIG073(t *testing.T) {
 	t.Parallel()
 
 	// Empty paths are rejected before evaluation.
@@ -179,8 +179,8 @@ func TestEval_PathWithOnlyDots(t *testing.T) {
 	require.Error(t, err)
 }
 
-// FuzzEvalAdversarial fuzzes filter expressions and payloads for panics.
-func FuzzEvalAdversarial(f *testing.F) {
+// FuzzEvalAdversarial_TRIG075 fuzzes filter expressions and payloads for panics.
+func FuzzEvalAdversarial_TRIG075(f *testing.F) {
 	f.Add(`{"eq":[["type","deploy"]]}`, `{"type":"deploy"}`)
 	f.Add(`{"has":["a.b.c"]}`, `{"a":{"b":{"c":1}}}`)
 	f.Add(`{"ne":[["x","y"]]}`, `{"x":"z"}`)
@@ -215,8 +215,8 @@ func FuzzGetFieldDeepPath(f *testing.F) {
 	})
 }
 
-// TestEval_SpecialCharsInFieldNames tests field names containing braces and brackets.
-func TestEval_SpecialCharsInFieldNames(t *testing.T) {
+// TestEval_SpecialCharsInFieldNames_RULE057 tests field names containing braces and brackets.
+func TestEval_SpecialCharsInFieldNames_RULE057(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

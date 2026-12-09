@@ -332,7 +332,7 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 
 // dispatchToEndpoint tests.
 
-func TestDispatchToEndpoint_Success(t *testing.T) {
+func TestDispatchToEndpoint_Success_DISP001(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "run-1", r.Header.Get("X-Run-ID"))
@@ -355,7 +355,7 @@ func TestDispatchToEndpoint_Success(t *testing.T) {
 	)
 }
 
-func TestDispatchToEndpoint_SuccessWithTextBodyReturnsJSONString(t *testing.T) {
+func TestDispatchToEndpoint_SuccessWithTextBodyReturnsJSONString_DISP002(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -422,7 +422,7 @@ func TestDispatchToEndpoint_NonOKStatus(t *testing.T) {
 	)
 }
 
-func TestDispatchToEndpoint_EmptyBody(t *testing.T) {
+func TestDispatchToEndpoint_EmptyBody_DISP003(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

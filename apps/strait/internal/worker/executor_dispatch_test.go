@@ -484,7 +484,7 @@ func TestHTTPDispatchConcurrencyLimit(t *testing.T) {
 	}
 }
 
-func TestHTTPDispatch_InjectsTraceparentHeader(t *testing.T) {
+func TestHTTPDispatch_InjectsTraceparentHeader_DISP077(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
@@ -837,7 +837,7 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 			Get("Traceparent"))
 }
 
-func TestHTTPDispatch_RedactsEndpointURLFromClientErrors(t *testing.T) {
+func TestHTTPDispatch_RedactsEndpointURLFromClientErrors_DISP105(t *testing.T) {
 	t.Parallel()
 
 	rawURL := "https://user:pass@hooks.example.com/private/path?token=secret#frag"

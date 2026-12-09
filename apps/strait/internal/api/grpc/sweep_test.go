@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestConnectedWorkerRefs_IncludesAllConnectedWorkers(t *testing.T) {
+func TestConnectedWorkerRefs_IncludesAllConnectedWorkers_WRK073(t *testing.T) {
 	registry := NewConnectionRegistry()
 	active := &ConnectedWorker{
 		WorkerID:       "worker-active",
@@ -58,7 +58,7 @@ func TestConnectedWorkerRefs_IncludesAllConnectedWorkers(t *testing.T) {
 			!got[store.ActiveWorkerRef{WorkerID: "worker-draining", ProjectID: "project-1"}])
 }
 
-func TestSweepOnce_RecoversRequeuesEvictsAndDeletes(t *testing.T) {
+func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 	t.Parallel()
 
 	registry := NewConnectionRegistry()
@@ -99,7 +99,7 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes(t *testing.T) {
 	require.False(t, queries.deleteCutoff.IsZero())
 }
 
-func TestSweepOnce_RecoverErrorSkipsEvictAndDelete(t *testing.T) {
+func TestSweepOnce_RecoverErrorSkipsEvictAndDelete_WRK074(t *testing.T) {
 	t.Parallel()
 
 	queries := &fakeSweepQueries{recoverErr: errors.New("recover failed")}

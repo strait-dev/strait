@@ -12,13 +12,13 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
-// TestValidateRegistration covers every rejection branch in
+// TestValidateRegistration_WRK024_WRK028_WRK029_WRK030 covers every rejection branch in
 // validateRegistration plus a handful of accepted boundary cases. Slot-
 // count checks defend the dispatcher: PickWorkerForQueue ranks workers
 // by SlotsAvailable, so an unbounded value would let a malicious worker
 // monopolize a project's dispatch, and a negative or inconsistent value
 // could wedge it.
-func TestValidateRegistration(t *testing.T) {
+func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 	t.Parallel()
 
 	base := func() *workerv1.WorkerRegistration {

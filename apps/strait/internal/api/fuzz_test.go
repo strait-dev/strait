@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func FuzzDecodeJSON(f *testing.F) {
+func FuzzDecodeJSON_REST010(f *testing.F) {
 	f.Add([]byte(`{"key":"value"}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"nested":{"a":1}}`))

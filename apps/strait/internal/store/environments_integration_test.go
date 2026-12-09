@@ -285,7 +285,7 @@ func TestProvisionProjectStandardEnvironments(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	t.Run("PROJ-001 a new project has each standard environment exactly once", func(t *testing.T) {
+	t.Run("PROJ-001 PROJ-022 a new project has each standard environment exactly once", func(t *testing.T) {
 		project := &domain.Project{OrgID: "org-std-envs-" + newID(), Name: "P"}
 		_, err := q.ProvisionProject(ctx, project, nil)
 		require.NoError(t, err)
@@ -383,7 +383,7 @@ func TestEnvironmentVariablesEncryptedWithoutPlaintextCopy(t *testing.T) {
 	require.Equal(t, "super-secret-token", got["API_TOKEN"])
 }
 
-func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure(t *testing.T) {
+func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure_PROJ033(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -509,12 +509,12 @@ func TestGetResolvedEnvironmentVariables_NotFound(t *testing.T) {
 		ErrEnvironmentNotFound)
 }
 
-// TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound is the
+// TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound_PROJ029 is the
 // regression guard for the unscoped-resolve finding: resolving an environment
 // id while scoped to a different project must not return or decrypt that
 // environment's variables. The seed row is filtered by project_id so a snapshot
 // id leaked across tenants cannot recover another tenant's secrets.
-func TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound(t *testing.T) {
+func TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound_PROJ029(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")

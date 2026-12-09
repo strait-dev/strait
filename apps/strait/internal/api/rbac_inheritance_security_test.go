@@ -20,7 +20,7 @@ func rbacGrantCtx(scopes ...string) context.Context {
 	return ctx
 }
 
-func TestRBACInheritance_CreateRoleRequiresGrantOfInheritedParentPermissions(t *testing.T) {
+func TestRBACInheritance_CreateRoleRequiresGrantOfInheritedParentPermissions_ACC110(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {

@@ -53,7 +53,7 @@ func (f *failingHealthScoreStore) AtomicRecordHealthResult(
 	return &domain.EndpointHealthScore{}, nil
 }
 
-func TestHealthScorer_RecordResult_GetError(t *testing.T) {
+func TestHealthScorer_RecordResult_GetError_INS045(t *testing.T) {
 	t.Parallel()
 	store := &failingHealthScoreStore{getErr: errors.New("db connection lost")}
 	hs := NewHealthScorer(store)
@@ -131,7 +131,7 @@ func TestHealthScorer_ExactBoundaryScores(t *testing.T) {
 
 // Multiple endpoint isolation test.
 
-func TestHealthScorer_MultipleEndpoints_Isolated(t *testing.T) {
+func TestHealthScorer_MultipleEndpoints_Isolated_INS044(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -282,7 +282,7 @@ func TestHealthScorer_ScoreMonotonicallyIncreases_OnSuccesses(t *testing.T) {
 
 // Latency edge cases.
 
-func TestHealthScorer_LatencyExceedsTimeout(t *testing.T) {
+func TestHealthScorer_LatencyExceedsTimeout_INS040(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)

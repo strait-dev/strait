@@ -53,7 +53,7 @@ func TestValidate_Happy(t *testing.T) {
 		t, validConfig().Validate())
 }
 
-func TestValidate_RedisURLScheme(t *testing.T) {
+func TestValidate_RedisURLScheme_CFG031(t *testing.T) {
 	t.Parallel()
 
 	c := validConfig()
@@ -111,7 +111,7 @@ func TestValidate_WorkerCompletionWindow(t *testing.T) {
 	}
 }
 
-func TestValidate_PollVsHeartbeat(t *testing.T) {
+func TestValidate_PollVsHeartbeat_CFG015(t *testing.T) {
 	c := validConfig()
 	c.PollerInterval = 10 * time.Second
 	c.HeartbeatInterval = 10 * time.Second
@@ -246,7 +246,7 @@ func TestValidate_DLQPolicyValue(t *testing.T) {
 	)
 }
 
-func TestValidate_AbsurdDurationsCaught(t *testing.T) {
+func TestValidate_AbsurdDurationsCaught_CFG014(t *testing.T) {
 	c := validConfig()
 	c.DBStatementTimeout = 8 * 24 * time.Hour
 	err := c.Validate()
@@ -257,7 +257,7 @@ func TestValidate_AbsurdDurationsCaught(t *testing.T) {
 	)
 }
 
-func TestValidate_ZeroWorkerConcurrency(t *testing.T) {
+func TestValidate_ZeroWorkerConcurrency_CFG013(t *testing.T) {
 	c := validConfig()
 	c.WorkerConcurrency = 0
 	err := c.Validate()
@@ -268,7 +268,7 @@ func TestValidate_ZeroWorkerConcurrency(t *testing.T) {
 	)
 }
 
-func TestValidate_InvalidExecutionTraceMode(t *testing.T) {
+func TestValidate_InvalidExecutionTraceMode_CFG016(t *testing.T) {
 	c := validConfig()
 	c.ExecutionTraceMode = "always"
 	err := c.Validate()
@@ -279,7 +279,7 @@ func TestValidate_InvalidExecutionTraceMode(t *testing.T) {
 	)
 }
 
-func TestValidate_AccumulatesMultipleErrors(t *testing.T) {
+func TestValidate_AccumulatesMultipleErrors_CFG012(t *testing.T) {
 	c := validConfig()
 	c.WorkerConcurrency = 0
 	c.DBStatementTimeout = 0
@@ -297,7 +297,7 @@ func TestValidate_AccumulatesMultipleErrors(t *testing.T) {
 			"DB_STATEMENT_TIMEOUT") || !strings.Contains(msg, "DLQ_OVERFLOW_POLICY"))
 }
 
-func FuzzValidateNeverPanics(f *testing.F) {
+func FuzzValidateNeverPanics_CFG040(f *testing.F) {
 	f.Add(int64(0), int64(0), int64(0))
 	f.Add(int64(1e9), int64(1e9), int64(1e9))
 	f.Fuzz(func(t *testing.T, a, b, d int64) {
@@ -324,7 +324,7 @@ func setRequiredAuditEnv(t *testing.T) {
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "365")
 }
 
-func TestValidate_AuditRetentionNegative(t *testing.T) {
+func TestValidate_AuditRetentionNegative_CFG032(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "-1")
 

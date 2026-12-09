@@ -365,7 +365,7 @@ func TestExchangeDeviceCode_NotFound(t *testing.T) {
 		ErrDeviceCodeNotFound)
 }
 
-func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey(t *testing.T) {
+func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey_ACC072(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	q.SetSecretEncryptionKey("test-device-flow-key")

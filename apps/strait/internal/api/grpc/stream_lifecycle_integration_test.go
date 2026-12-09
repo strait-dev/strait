@@ -197,7 +197,7 @@ func (l *lifecycleConnectionLimit) RenewConnections(_ context.Context, refs []do
 	return make([]error, len(refs))
 }
 
-func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {
+func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker_WRK153(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -576,7 +576,7 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 	}
 }
 
-func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *testing.T) {
+func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker_WRK152(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -637,7 +637,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *
 	}
 }
 
-func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *testing.T) {
+func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration_WRK015(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()

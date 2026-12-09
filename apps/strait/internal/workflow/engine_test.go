@@ -268,7 +268,7 @@ func (s *nonBootstrapEngineStore) CreateWorkflowStepRun(ctx context.Context, sr 
 	return nil
 }
 
-func TestBootstrapWorkflowRunFallsBackWhenStoreHasNoBootstrapMethod(t *testing.T) {
+func TestBootstrapWorkflowRunFallsBackWhenStoreHasNoBootstrapMethod_PIPE061(t *testing.T) {
 	t.Parallel()
 
 	startedAt := time.Unix(1_704_067_200, 0).UTC()
@@ -374,7 +374,7 @@ func TestStartRootWorkflowStepsRespectsMaxParallelSteps(t *testing.T) {
 	assert.Equal(t, domain.StepWaiting, statuses["sr-b"])
 }
 
-func TestStartStepCostGateRequestsApproval(t *testing.T) {
+func TestStartStepCostGateRequestsApproval_PIPE080(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -487,7 +487,7 @@ func buildWfCtx(run *domain.WorkflowRun, steps []domain.WorkflowStep) *wfCtx {
 	return &wfCtx{run: run, steps: steps, stepByRef: byRef, stepIndex: stepIndex}
 }
 
-func TestTriggerWorkflow(t *testing.T) {
+func TestTriggerWorkflow_PIPE052_PIPE056_PIPE057_PIPE059(t *testing.T) {
 	t.Parallel()
 	t.Run("happy path starts root steps only", func(t *testing.T) {
 		t.Parallel()
@@ -892,7 +892,7 @@ func TestTriggerWorkflow_AppliesActiveCanaryRouting(t *testing.T) {
 				"wf-v2")
 }
 
-func TestTriggerWorkflow_SnapshotIDPopulated(t *testing.T) {
+func TestTriggerWorkflow_SnapshotIDPopulated_PIPE053(t *testing.T) {
 	t.Parallel()
 
 	var capturedRun *domain.WorkflowRun
@@ -1048,7 +1048,7 @@ func TestTriggerWorkflow_ConcurrencyLimitReached(t *testing.T) {
 		err.Error(), "max concurrent runs")
 }
 
-func TestMergePayloads(t *testing.T) {
+func TestMergePayloads_PIPE049(t *testing.T) {
 	t.Parallel()
 	t.Run("object merge with parent outputs", func(t *testing.T) {
 		t.Parallel()
@@ -1732,7 +1732,7 @@ func (m *mockCallbackStore) GetWorkflowRunsByParent(ctx context.Context, parentW
 	return nil, nil
 }
 
-func TestStepCallback_OnJobRunTerminal(t *testing.T) {
+func TestStepCallback_OnJobRunTerminal_PIPE070(t *testing.T) {
 	t.Parallel()
 	t.Run("nil run no-op", func(t *testing.T) {
 		t.Parallel()
@@ -1913,7 +1913,7 @@ func TestStepCallback_OnJobRunTerminal(t *testing.T) {
 	})
 }
 
-func TestStepCallback_OnJobRunTerminal_PausedWorkflowDoesNotScheduleChildren(t *testing.T) {
+func TestStepCallback_OnJobRunTerminal_PausedWorkflowDoesNotScheduleChildren_PIPE131(t *testing.T) {
 	t.Parallel()
 	enqueueCalled := false
 	ms := &mockCallbackStore{
@@ -2271,7 +2271,7 @@ func TestCancelRemainingSteps_Engine(t *testing.T) {
 	})
 }
 
-func TestStepCallback_OnJobRunTerminal_GetStepRunError(t *testing.T) {
+func TestStepCallback_OnJobRunTerminal_GetStepRunError_PIPE074(t *testing.T) {
 	t.Parallel()
 	ms := &mockCallbackStore{
 		getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
@@ -2452,7 +2452,7 @@ func TestStepCallback_OnJobRunTerminal_FanInStartsChildren(t *testing.T) {
 
 // A finished job run never moves again: the step's retry policy was spent inside the run, so a
 // failed run fails its step.
-func TestStepCallback_OnJobRunTerminal_FailedRunWithStepRetryPolicy(t *testing.T) {
+func TestStepCallback_OnJobRunTerminal_FailedRunWithStepRetryPolicy_PIPE100(t *testing.T) {
 	t.Parallel()
 	workflowFailed := 0
 	ms := &mockCallbackStore{
@@ -2720,7 +2720,7 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 	})
 }
 
-func TestStepCallback_ApproveStep(t *testing.T) {
+func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 	t.Parallel()
 	t.Run("empty_approver", func(t *testing.T) {
 		t.Parallel()
@@ -3132,7 +3132,7 @@ func TestStepCallback_ApproveStep(t *testing.T) {
 	})
 }
 
-func TestStepCallback_SkipStep(t *testing.T) {
+func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 	t.Parallel()
 	t.Run("step in pending status succeeds", func(t *testing.T) {
 		t.Parallel()
@@ -3825,7 +3825,7 @@ func TestStepCallback_SkipStep(t *testing.T) {
 	})
 }
 
-func TestStepCallback_ForceCompleteStep(t *testing.T) {
+func TestStepCallback_ForceCompleteStep_PIPE134(t *testing.T) {
 	t.Parallel()
 	t.Run("step in pending status succeeds", func(t *testing.T) {
 		t.Parallel()
@@ -4951,7 +4951,7 @@ func TestRetryWorkflowRun(t *testing.T) {
 	})
 }
 
-func TestTriggerSubWorkflow(t *testing.T) {
+func TestTriggerSubWorkflow_PIPE142(t *testing.T) {
 	t.Parallel()
 	t.Run("happy path triggers child workflow", func(t *testing.T) {
 		t.Parallel()
@@ -5051,7 +5051,7 @@ func TestTriggerSubWorkflow(t *testing.T) {
 	})
 }
 
-func TestStartSubWorkflowStep(t *testing.T) {
+func TestStartSubWorkflowStep_PIPE144(t *testing.T) {
 	t.Parallel()
 	t.Run("triggers sub-workflow and sets step running", func(t *testing.T) {
 		t.Parallel()
@@ -5569,7 +5569,7 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 
 // propagateToParent tests — exercised indirectly through OnJobRunTerminal.
 
-func TestPropagateToParent_ChildCompleted(t *testing.T) {
+func TestPropagateToParent_ChildCompleted_PIPE145(t *testing.T) {
 	t.Parallel()
 	// Flow: job run completed → step completed → fanIn (no children) →
 	// checkWorkflowCompletion (all terminal) → mark child completed →
@@ -5883,7 +5883,7 @@ func TestPropagateToParent_NoParent(t *testing.T) {
 	)
 }
 
-func TestPropagateToParent_ParentAlreadyTerminal(t *testing.T) {
+func TestPropagateToParent_ParentAlreadyTerminal_PIPE146_WFL097(t *testing.T) {
 	t.Parallel()
 	// When the parent workflow run is already terminal, propagation stops.
 	// GetStepRunByWorkflowRunAndRef should NOT be called.
@@ -5964,7 +5964,7 @@ func TestPropagateToParent_ParentAlreadyTerminal(t *testing.T) {
 	)
 }
 
-func TestApplyStepOverrides(t *testing.T) {
+func TestApplyStepOverrides_PIPE063(t *testing.T) {
 	t.Parallel()
 	t.Run("no overrides returns original steps", func(t *testing.T) {
 		t.Parallel()
@@ -6485,7 +6485,7 @@ func TestStartStep_WaitForEvent_DefaultTimeout(t *testing.T) {
 	)
 }
 
-func TestStartStep_WaitForEvent_StoreError(t *testing.T) {
+func TestStartStep_WaitForEvent_StoreError_PIPE106(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockEngineStore{
@@ -6938,7 +6938,7 @@ func TestStartStep_Sleep_CreatesTrigger(t *testing.T) {
 			Status)
 }
 
-func TestStartStep_Sleep_RejectsDurationAboveCap(t *testing.T) {
+func TestStartStep_Sleep_RejectsDurationAboveCap_PIPE111(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockEngineStore{
@@ -7291,7 +7291,7 @@ func TestEnqueueApprovalNotification_NoChannels(t *testing.T) {
 	)
 }
 
-func TestEnqueueApprovalNotification_StoreError(t *testing.T) {
+func TestEnqueueApprovalNotification_StoreError_PIPE187(t *testing.T) {
 	t.Parallel()
 	deliveryCalled := false
 	ms := &mockEngineStore{
@@ -7355,7 +7355,7 @@ func traceTestStore(capturedRun **domain.WorkflowRun) *mockEngineStore {
 	}
 }
 
-func TestTriggerWorkflow_CapturesTraceContext(t *testing.T) {
+func TestTriggerWorkflow_CapturesTraceContext_PIPE066(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
 
@@ -7592,7 +7592,7 @@ func TestTriggerWorkflow_TraceStateExactly512(t *testing.T) {
 
 // 4g. Workflow step trace propagation.
 
-func TestStartStep_PropagatesTraceContext(t *testing.T) {
+func TestStartStep_PropagatesTraceContext_PIPE067(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
 

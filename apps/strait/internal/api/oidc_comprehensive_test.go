@@ -197,9 +197,9 @@ func TestOIDCVerify_RejectsEdDSAToken(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestOIDCVerify_RejectsAlgNoneToken verifies that the "alg: none" attack
+// TestOIDCVerify_RejectsAlgNoneToken_ACC077 verifies that the "alg: none" attack
 // (unsigned JWT) is rejected.
-func TestOIDCVerify_RejectsAlgNoneToken(t *testing.T) {
+func TestOIDCVerify_RejectsAlgNoneToken_ACC077(t *testing.T) {
 	t.Parallel()
 
 	_, pubPEM := mustOIDCKeyPair(t)
@@ -363,9 +363,9 @@ func TestOIDCVerify_VeryLongSubject(t *testing.T) {
 
 // Unit tests: JWT structure attacks
 
-// TestOIDCVerify_TruncatedJWT verifies that JWTs with missing parts are
+// TestOIDCVerify_TruncatedJWT_ACC078 verifies that JWTs with missing parts are
 // rejected gracefully.
-func TestOIDCVerify_TruncatedJWT(t *testing.T) {
+func TestOIDCVerify_TruncatedJWT_ACC078(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -530,11 +530,11 @@ func TestOIDCAuth_BearerWithExtraSpaces(t *testing.T) {
 	// Should succeed — whitespace is trimmed
 }
 
-// TestOIDCAuth_StraitPrefixRoutesToAPIKey verifies that tokens starting with
+// TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080 verifies that tokens starting with
 // "strait_" are routed to API key auth, not OIDC. The API key lookup returns
 // an error (key not found), so we expect a non-200 response confirming the
 // request went through the API key path rather than OIDC verification.
-func TestOIDCAuth_StraitPrefixRoutesToAPIKey(t *testing.T) {
+func TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080(t *testing.T) {
 	t.Parallel()
 
 	_, pubPEM := mustOIDCKeyPair(t)

@@ -329,7 +329,7 @@ func TestMutationCoverage_TopologicalAndDependentHelperBranches(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a", "b", "c"}, dependents)
 }
 
-func TestMutationCoverage_ApprovalAuditActorBranches(t *testing.T) {
+func TestMutationCoverage_ApprovalAuditActorBranches_APPR023(t *testing.T) {
 	t.Parallel()
 
 	id, actorType := approvalAuditActor("system:scheduler")

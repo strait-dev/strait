@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleCreateSecret_DelegatesValueEncryptionToStore(t *testing.T) {
+func TestHandleCreateSecret_DelegatesValueEncryptionToStore_PROJ067(t *testing.T) {
 	t.Parallel()
 
 	apiEncryptor := &countingSecretEncryptor{}

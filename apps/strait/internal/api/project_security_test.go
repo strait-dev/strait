@@ -181,9 +181,9 @@ func TestProject_NameInjection(t *testing.T) {
 	}
 }
 
-// TestProject_SlugCollision verifies behavior when the store returns a
+// TestProject_SlugCollision_PROJ003 verifies behavior when the store returns a
 // duplicate error on project creation.
-func TestProject_SlugCollision(t *testing.T) {
+func TestProject_SlugCollision_PROJ003(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -233,9 +233,9 @@ func TestProject_QuotaManipulation(t *testing.T) {
 		w.Code)
 }
 
-// TestProject_SettingsUnknownField verifies that launch-inactive settings fields
+// TestProject_SettingsUnknownField_PROJ018 verifies that launch-inactive settings fields
 // are handled without panicking.
-func TestProject_SettingsUnknownField(t *testing.T) {
+func TestProject_SettingsUnknownField_PROJ018(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

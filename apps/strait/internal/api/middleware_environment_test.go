@@ -28,7 +28,7 @@ func TestRequireEnvironmentMatch_Match(t *testing.T) {
 	require.NoError(t, requireEnvironmentMatch(ctx, "env-prod"))
 }
 
-func TestRequireEnvironmentMatch_Mismatch(t *testing.T) {
+func TestRequireEnvironmentMatch_Mismatch_ACC013_REST034(t *testing.T) {
 	t.Parallel()
 	ctx := context.WithValue(context.Background(), ctxEnvironmentIDKey, "env-prod")
 	if err := requireEnvironmentMatch(ctx, "env-staging"); !errors.Is(err, errEnvironmentMismatch) {
@@ -38,7 +38,7 @@ func TestRequireEnvironmentMatch_Mismatch(t *testing.T) {
 	}
 }
 
-func TestRequireEnvironmentMatch_EnvScopedKeyVsEnvlessResource(t *testing.T) {
+func TestRequireEnvironmentMatch_EnvScopedKeyVsEnvlessResource_REST035(t *testing.T) {
 	t.Parallel()
 	// An env-bound key must NOT silently access env-less resources;
 	// otherwise an env-prod key could reach legacy/unset jobs.
@@ -53,7 +53,7 @@ func TestRequireEnvironmentMatch_EnvScopedKeyVsEnvlessResource(t *testing.T) {
 // handler-level enforcement: trigger and read paths surface 404 when an
 // environment-scoped key targets a job in a different environment.
 
-func TestHandleGetJob_EnvironmentMismatch_Returns404(t *testing.T) {
+func TestHandleGetJob_EnvironmentMismatch_Returns404_PROJ039(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {

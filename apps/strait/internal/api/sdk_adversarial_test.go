@@ -704,7 +704,7 @@ func TestRunTokenAuth_SubjectMismatch(t *testing.T) {
 		Load())
 }
 
-func TestRunTokenAuth_EmptySubject(t *testing.T) {
+func TestRunTokenAuth_EmptySubject_ACC087(t *testing.T) {
 	t.Parallel()
 	srv := newAuthTestServer(t)
 	var called atomic.Bool
@@ -1024,7 +1024,7 @@ func TestSDKMemory_TTLMaxInt(t *testing.T) {
 		Code)
 }
 
-func TestSDKMemory_KeyAtMaxLength(t *testing.T) {
+func TestSDKMemory_KeyAtMaxLength_RUNS250(t *testing.T) {
 	t.Parallel()
 	// Max memory key length is 256.
 	srv := newTestServer(t, &APIStoreMock{

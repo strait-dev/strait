@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// REST-160: every route that lists runs documents summaries, without the fields only the
+// REST-189: every route that lists runs documents summaries, without the fields only the
 // run detail returns.
-func TestOpenAPIRunListsReturnSummaries(t *testing.T) {
+func TestOpenAPIRunListsReturnSummaries_REST189(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()

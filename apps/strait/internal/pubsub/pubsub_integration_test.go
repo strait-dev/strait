@@ -168,7 +168,7 @@ func TestSubscription_CloseStopsReceiving(t *testing.T) {
 	}
 }
 
-func TestSubscribe_SlowConsumer(t *testing.T) {
+func TestSubscribe_SlowConsumer_EVT206(t *testing.T) {
 	pub := newPublisher(t)
 	ctx := context.Background()
 

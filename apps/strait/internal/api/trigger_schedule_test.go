@@ -43,7 +43,7 @@ func TestTriggerExpiryBaseUsesFutureSchedule(t *testing.T) {
 	}
 }
 
-func TestTriggerExpiresAtPriority(t *testing.T) {
+func TestTriggerExpiresAtPriority_RUNS057(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)

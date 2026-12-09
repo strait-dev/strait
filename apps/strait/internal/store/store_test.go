@@ -310,7 +310,7 @@ func TestUpdateRunStatus_IdempotentSameTarget(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestUpdateRunStatus_ConflictDifferentTarget(t *testing.T) {
+func TestUpdateRunStatus_ConflictDifferentTarget_RUNS093(t *testing.T) {
 	t.Parallel()
 
 	db := &mockDBTX{

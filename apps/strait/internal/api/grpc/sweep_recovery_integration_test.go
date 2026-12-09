@@ -41,7 +41,7 @@ func (f *sweepRecoveryFinalizer) FinalizeWorkerRunResult(ctx context.Context, ru
 	return domain.WorkerTaskStatusFailed, nil
 }
 
-func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *testing.T) {
+func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK075(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 

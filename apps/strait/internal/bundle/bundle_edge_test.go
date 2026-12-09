@@ -63,7 +63,7 @@ func TestExportBundle_WorkflowMultipleSteps(t *testing.T) {
 	assert.Len(t, b.Resources.Workflows[0].Steps[2].DependsOn, 1)
 }
 
-func TestExportBundle_EnvironmentWithNoVariables(t *testing.T) {
+func TestExportBundle_EnvironmentWithNoVariables_BUN012(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
 		{Name: "Empty", Slug: "empty", VariableKeys: nil},
@@ -89,7 +89,7 @@ func TestExportBundle_StandardEnvsPreserved(t *testing.T) {
 
 // Diff edge cases.
 
-func TestComputeDiff_MixedCreateAndUpdate(t *testing.T) {
+func TestComputeDiff_MixedCreateAndUpdate_BUN040(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -153,7 +153,7 @@ func TestMarshalYAML_LargeBundle(t *testing.T) {
 	assert.GreaterOrEqual(t, len(data), 1000)
 }
 
-func TestUnmarshalYAML_EmptyResources(t *testing.T) {
+func TestUnmarshalYAML_EmptyResources_BUN028(t *testing.T) {
 	t.Parallel()
 	data := []byte(`version: "1"
 exported_at: "2026-03-18T00:00:00Z"

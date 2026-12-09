@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
+func TestExecutor_EnvironmentOverride_Success_DISP015(t *testing.T) {
 	t.Parallel()
 	// The override server should receive the request, not the original.
 	overrideCalled := false
@@ -82,7 +82,7 @@ func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
 	)
 }
 
-func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing.T) {
+func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint_DISP016(t *testing.T) {
 	t.Parallel()
 
 	var overrideCalled atomic.Bool
@@ -153,7 +153,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 	}
 }
 
-func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal(t *testing.T) {
+func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal_DISP018(t *testing.T) {
 	t.Parallel()
 	// When env resolution fails, the original endpoint should be used.
 	originalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -232,7 +232,7 @@ func TestExecutor_UnopenedValuesSendNothing(t *testing.T) {
 	}
 }
 
-func TestExecutor_EnvironmentOverride_SSRFBlocked(t *testing.T) {
+func TestExecutor_EnvironmentOverride_SSRFBlocked_DISP017(t *testing.T) {
 	t.Parallel()
 	// Override to a private IP should be rejected; original endpoint used.
 	originalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

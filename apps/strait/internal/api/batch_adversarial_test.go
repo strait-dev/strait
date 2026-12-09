@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBatch_MixedValidInvalid(t *testing.T) {
+func TestBatch_MixedValidInvalid_REST078(t *testing.T) {
 	t.Parallel()
 
 	// Validate that tag validation catches the bad item in a mixed batch.
@@ -34,7 +34,7 @@ func TestBatch_MixedValidInvalid(t *testing.T) {
 	}
 }
 
-func TestBatch_AtMaxItems(t *testing.T) {
+func TestBatch_AtMaxItems_REST076(t *testing.T) {
 	t.Parallel()
 
 	// Simulate validating exactly the max number of tags per item (20 tags).
@@ -47,7 +47,7 @@ func TestBatch_AtMaxItems(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBatch_OverMaxItems(t *testing.T) {
+func TestBatch_OverMaxItems_REST077(t *testing.T) {
 	t.Parallel()
 
 	// One over the max tag count (21 tags).
@@ -61,7 +61,7 @@ func TestBatch_OverMaxItems(t *testing.T) {
 	assert.Contains(t, err.Error(), "too many tags")
 }
 
-func TestBatch_AllInvalid(t *testing.T) {
+func TestBatch_AllInvalid_REST080(t *testing.T) {
 	t.Parallel()
 
 	// Every item has an oversized tag key.
@@ -72,7 +72,7 @@ func TestBatch_AllInvalid(t *testing.T) {
 	}
 }
 
-func TestBatch_PerItemPayloadBomb(t *testing.T) {
+func TestBatch_PerItemPayloadBomb_REST079(t *testing.T) {
 	t.Parallel()
 
 	// A 5MB+ payload should be rejected by validatePayloadSize.

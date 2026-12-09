@@ -24,7 +24,7 @@ func TestLaunchInactiveRegionsEndpointNotRouted(t *testing.T) {
 	)
 }
 
-func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion(t *testing.T) {
+func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion_REST139(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

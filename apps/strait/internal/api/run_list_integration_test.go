@@ -68,8 +68,8 @@ func (f runListFixture) get(tb testing.TB, path string) *httptest.ResponseRecord
 	return rec
 }
 
-// REST-160: no list of runs carries a payload, result or execution trace; the run detail does.
-func TestIntegration_RunListsReturnSummaries(t *testing.T) {
+// REST-189: no list of runs carries a payload, result or execution trace; the run detail does.
+func TestIntegration_RunListsReturnSummaries_REST189(t *testing.T) {
 	f := newRunListFixture(t, getTriggerLimitTestDB(t), []byte(`{"order":"A-1"}`))
 
 	lists := map[string]string{

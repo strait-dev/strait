@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestHandleStraitJSONSchema_Returns200 verifies the schema endpoint returns 200.
-func TestHandleStraitJSONSchema_Returns200(t *testing.T) {
+// TestHandleStraitJSONSchema_Returns200_REST138 verifies the schema endpoint returns 200.
+func TestHandleStraitJSONSchema_Returns200_REST138(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 

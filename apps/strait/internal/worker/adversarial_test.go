@@ -177,7 +177,7 @@ func TestSnoozeRunFromExecuting_EmptyReason(t *testing.T) {
 
 // Adversarial handler tests.
 
-func TestHandleFailure_Retry_NotAtMaxAttempts(t *testing.T) {
+func TestHandleFailure_Retry_NotAtMaxAttempts_RUNS097(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)

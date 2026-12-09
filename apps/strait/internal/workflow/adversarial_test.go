@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateDAG_CycleDetection(t *testing.T) {
+func TestValidateDAG_CycleDetection_PIPE009(t *testing.T) {
 	t.Parallel()
 
 	steps := []domain.WorkflowStep{
@@ -25,7 +25,7 @@ func TestValidateDAG_CycleDetection(t *testing.T) {
 	require.Contains(t, err.Error(), "cycle")
 }
 
-func TestValidateDAG_SelfLoop(t *testing.T) {
+func TestValidateDAG_SelfLoop_PIPE007(t *testing.T) {
 	t.Parallel()
 
 	steps := []domain.WorkflowStep{
@@ -36,7 +36,7 @@ func TestValidateDAG_SelfLoop(t *testing.T) {
 	require.Contains(t, err.Error(), "depends on itself")
 }
 
-func TestValidateDAG_DisconnectedNodes(t *testing.T) {
+func TestValidateDAG_DisconnectedNodes_PIPE011(t *testing.T) {
 	t.Parallel()
 
 	// Two independent subgraphs are valid DAGs; both are roots.
@@ -49,7 +49,7 @@ func TestValidateDAG_DisconnectedNodes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestValidateDAG_DuplicateStepRefs(t *testing.T) {
+func TestValidateDAG_DuplicateStepRefs_PIPE006(t *testing.T) {
 	t.Parallel()
 
 	steps := []domain.WorkflowStep{
@@ -61,7 +61,7 @@ func TestValidateDAG_DuplicateStepRefs(t *testing.T) {
 	require.Contains(t, err.Error(), "duplicate step_ref")
 }
 
-func TestValidateDAG_EmptySteps(t *testing.T) {
+func TestValidateDAG_EmptySteps_PIPE005(t *testing.T) {
 	t.Parallel()
 
 	err := ValidateDAG(nil)
@@ -72,7 +72,7 @@ func TestValidateDAG_EmptySteps(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestValidateDAG_LargeGraph(t *testing.T) {
+func TestValidateDAG_LargeGraph_PIPE013(t *testing.T) {
 	t.Parallel()
 
 	// Build a linear chain of 100 steps.
@@ -89,7 +89,7 @@ func TestValidateDAG_LargeGraph(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestEvaluateCondition_TypeCoercion(t *testing.T) {
+func TestEvaluateCondition_TypeCoercion_PIPE034(t *testing.T) {
 	t.Parallel()
 
 	// String "42" compared with eq against number 42 via fmt.Sprint coercion.
@@ -105,7 +105,7 @@ func TestEvaluateCondition_TypeCoercion(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestEvaluateCondition_DeeplyNested(t *testing.T) {
+func TestEvaluateCondition_DeeplyNested_PIPE037(t *testing.T) {
 	t.Parallel()
 
 	// Build a 50-level deep all_of nesting, each wrapping a step_status check.
@@ -129,7 +129,7 @@ func TestEvaluateCondition_DeeplyNested(t *testing.T) {
 	require.True(t, ok)
 }
 
-func TestEvaluateCondition_UnknownType(t *testing.T) {
+func TestEvaluateCondition_UnknownType_PIPE035(t *testing.T) {
 	t.Parallel()
 
 	cond := json.RawMessage(`{"type":"xor","left":true,"right":false}`)
@@ -139,7 +139,7 @@ func TestEvaluateCondition_UnknownType(t *testing.T) {
 	require.Contains(t, err.Error(), "unknown condition type")
 }
 
-func TestRenderTemplateVars_DeeplyNested(t *testing.T) {
+func TestRenderTemplateVars_DeeplyNested_PIPE044(t *testing.T) {
 	t.Parallel()
 
 	// Build a 100-level nested variable path: a.b.c.d...

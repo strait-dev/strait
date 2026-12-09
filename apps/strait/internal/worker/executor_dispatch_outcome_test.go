@@ -58,7 +58,7 @@ func TestExecutor_Dispatch_Success(t *testing.T) {
 	)
 }
 
-func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled(t *testing.T) {
+func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled_DISP137(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t,
@@ -208,7 +208,7 @@ func TestExecutor_Dispatch_RetryOnFailure(t *testing.T) {
 	require.Equal(t, 2, attempt)
 }
 
-func TestExecutor_SmartRetry_ClientErrorSkipsRetry(t *testing.T) {
+func TestExecutor_SmartRetry_ClientErrorSkipsRetry_DISP095(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -259,7 +259,7 @@ func TestExecutor_SmartRetry_ServerErrorRetries(t *testing.T) {
 		calls[0].to)
 }
 
-func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
+func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint_DISP131(t *testing.T) {
 	t.Parallel()
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -297,7 +297,7 @@ func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
 			to)
 }
 
-func TestExecutor_Fallback_ClientErrorDoesNotUseFallback(t *testing.T) {
+func TestExecutor_Fallback_ClientErrorDoesNotUseFallback_DISP132(t *testing.T) {
 	t.Parallel()
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

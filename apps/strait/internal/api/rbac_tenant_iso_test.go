@@ -14,12 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTenantIso_RBAC_UpdateRole_RejectsCrossProject verifies that callers
+// TestTenantIso_RBAC_UpdateRole_RejectsCrossProject_PROJ045 verifies that callers
 // authenticated against proj-A cannot mutate a role owned by proj-B.
 // The regression path ignored the GetProjectRole error and silently proceeded
 // to UpdateProjectRole, allowing a cross-project write whenever the role id
 // was guessable.
-func TestTenantIso_RBAC_UpdateRole_RejectsCrossProject(t *testing.T) {
+func TestTenantIso_RBAC_UpdateRole_RejectsCrossProject_PROJ045(t *testing.T) {
 	t.Parallel()
 
 	updated := false

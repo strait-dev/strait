@@ -81,7 +81,7 @@ func TestCreateAPIKey_MaxLifetime_AutoCaps(t *testing.T) {
 	// generous check
 }
 
-func TestCreateAPIKey_MaxLifetime_AcceptsWithinLimit(t *testing.T) {
+func TestCreateAPIKey_MaxLifetime_AcceptsWithinLimit_ACC029(t *testing.T) {
 	t.Parallel()
 
 	srv := newAPIKeyTestServer(t, 90)
@@ -105,7 +105,7 @@ func TestCreateAPIKey_MaxLifetime_RejectsExceeding(t *testing.T) {
 		body, "exceeds project maximum")
 }
 
-func TestCreateAPIKey_NoMaxLifetime_RequiresExplicitExpiry(t *testing.T) {
+func TestCreateAPIKey_NoMaxLifetime_RequiresExplicitExpiry_ACC030(t *testing.T) {
 	t.Parallel()
 
 	srv := newAPIKeyTestServer(t, 0) // no limit
@@ -128,7 +128,7 @@ func TestCreateAPIKey_NoMaxLifetime_LongExpiry_Accepted(t *testing.T) {
 	)
 }
 
-func TestCreateAPIKey_QuotaLookupFailureFailsClosed(t *testing.T) {
+func TestCreateAPIKey_QuotaLookupFailureFailsClosed_ACC032(t *testing.T) {
 	t.Parallel()
 
 	createCalled := false
@@ -151,7 +151,7 @@ func TestCreateAPIKey_QuotaLookupFailureFailsClosed(t *testing.T) {
 	require.False(t, createCalled)
 }
 
-func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry(t *testing.T) {
+func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry_ACC048(t *testing.T) {
 	t.Parallel()
 
 	var created *domain.APIKey
@@ -256,7 +256,7 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 	require.False(t, createCalled)
 }
 
-func TestCreateAPIKey_Adversarial_ExpiresZero_Rejected(t *testing.T) {
+func TestCreateAPIKey_Adversarial_ExpiresZero_Rejected_ACC031(t *testing.T) {
 	t.Parallel()
 
 	srv := newAPIKeyTestServer(t, 90)

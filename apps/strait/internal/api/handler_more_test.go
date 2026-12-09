@@ -84,7 +84,7 @@ func TestHandleUpdateJob_InvalidBody(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleUpdateJob_InvalidCron(t *testing.T) {
+func TestHandleUpdateJob_InvalidCron_TRIG007(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -286,7 +286,7 @@ func TestHandleCancelRun_UpdateError(t *testing.T) {
 			Code)
 }
 
-func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
+func TestHandleCancelRun_PropagatesChildren_RUNS157(t *testing.T) {
 	t.Parallel()
 	getRunCalls := 0
 	updates := make(map[string]domain.RunStateName)
@@ -526,7 +526,7 @@ func TestHandleTriggerJob_PayloadValidationEnabled(t *testing.T) {
 		t, enqueued)
 }
 
-func TestHandleTriggerJob_PayloadValidationRejectsInvalidPayload(t *testing.T) {
+func TestHandleTriggerJob_PayloadValidationRejectsInvalidPayload_RUNS005(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -1197,7 +1197,7 @@ func TestHandleTriggerJob_ProjectQueuedQuotaExceeded(t *testing.T) {
 	require.False(t, enqueued)
 }
 
-func TestHandleTriggerJob_RateLimitExceeded(t *testing.T) {
+func TestHandleTriggerJob_RateLimitExceeded_RUNS198(t *testing.T) {
 	t.Parallel()
 	enqueued := false
 	ms := &APIStoreMock{
@@ -1224,7 +1224,7 @@ func TestHandleTriggerJob_RateLimitExceeded(t *testing.T) {
 	require.False(t, enqueued)
 }
 
-func TestHandleTriggerJob_DedupWindowReturnsExistingRun(t *testing.T) {
+func TestHandleTriggerJob_DedupWindowReturnsExistingRun_RUNS036(t *testing.T) {
 	t.Parallel()
 	enqueued := false
 	ms := &APIStoreMock{
@@ -1275,7 +1275,7 @@ func (fakeDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
 	return nil
 }
 
-func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard(t *testing.T) {
+func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard_RUNS039(t *testing.T) {
 	t.Parallel()
 	var findCalls int
 	enqueued := false
@@ -1315,7 +1315,7 @@ func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard(t *testing.T) {
 			String(), "run-winner")
 }
 
-func TestHandleTriggerJob_DelayedRunExpiresRelativeToScheduledAt(t *testing.T) {
+func TestHandleTriggerJob_DelayedRunExpiresRelativeToScheduledAt_RUNS056(t *testing.T) {
 	t.Parallel()
 	scheduledAt := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
 	ttlSecs := 60
@@ -1356,7 +1356,7 @@ func TestHandleTriggerJob_DelayedRunExpiresRelativeToScheduledAt(t *testing.T) {
 					Second)))
 }
 
-func TestHandleTriggerJob_ExecutionWindowDelaysRun(t *testing.T) {
+func TestHandleTriggerJob_ExecutionWindowDelaysRun_RUNS055(t *testing.T) {
 	t.Parallel()
 	var capturedRun *domain.JobRun
 	ms := &APIStoreMock{
@@ -1583,7 +1583,7 @@ func TestHandleListRunEvents_EmptyResult(t *testing.T) {
 		events)
 }
 
-func TestHandleListWebhookDeliveries_Success(t *testing.T) {
+func TestHandleListWebhookDeliveries_Success_EVT140(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	ms := &APIStoreMock{
@@ -1667,7 +1667,7 @@ func TestHandleListWebhookDeliveries_WithStatusFilter(t *testing.T) {
 	)
 }
 
-func TestHandleListWebhookDeliveries_EnvironmentScopeFiltersForeignDeliveries(t *testing.T) {
+func TestHandleListWebhookDeliveries_EnvironmentScopeFiltersForeignDeliveries_EVT141(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	ms := &APIStoreMock{
@@ -1838,7 +1838,7 @@ func TestHandleListWebhookDeliveries_NewRouteGroup(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleGetWebhookDelivery_Success(t *testing.T) {
+func TestHandleGetWebhookDelivery_Success_EVT142(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -1908,7 +1908,7 @@ func TestHandleGetWebhookDelivery_NotFound(t *testing.T) {
 			Code)
 }
 
-func TestHandleRetryWebhookDelivery_Success(t *testing.T) {
+func TestHandleRetryWebhookDelivery_Success_EVT143(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -1952,7 +1952,7 @@ func TestIsRetriableWebhookDeliveryStatus(t *testing.T) {
 	}
 }
 
-func TestHandleRetryWebhookDelivery_Conflict(t *testing.T) {
+func TestHandleRetryWebhookDelivery_Conflict_EVT144(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -2134,7 +2134,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 	})
 }
 
-func TestHandleTriggerJob_PriorityValidRange(t *testing.T) {
+func TestHandleTriggerJob_PriorityValidRange_RUNS009(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string

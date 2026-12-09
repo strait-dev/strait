@@ -50,7 +50,7 @@ func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, pub *m
 	return srv
 }
 
-func TestActorFromContext_WithUserHeader(t *testing.T) {
+func TestActorFromContext_WithUserHeader_ACC129(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.WithValue(context.Background(), ctxActorIDKey, "user_abc123")
@@ -95,7 +95,7 @@ func TestKnownActor_Roundtrip(t *testing.T) {
 	)
 }
 
-func TestActorSyncer_CalledOnSync(t *testing.T) {
+func TestActorSyncer_CalledOnSync_ACC131(t *testing.T) {
 	t.Parallel()
 
 	syncer := &mockActorSyncer{}
@@ -119,7 +119,7 @@ func TestNewServerWithActorSyncer(t *testing.T) {
 	require.NotNil(t, srv.actorSyncer)
 }
 
-func TestInternalSecretAuth_SetsActorFromHeaders(t *testing.T) {
+func TestInternalSecretAuth_SetsActorFromHeaders_ACC094(t *testing.T) {
 	t.Parallel()
 
 	var capturedActor string
@@ -186,7 +186,7 @@ func TestInternalSecretAuth_SetsActorFromHeaders(t *testing.T) {
 	)
 }
 
-func TestAPIKeyAuth_IgnoresActorHeaders(t *testing.T) {
+func TestAPIKeyAuth_IgnoresActorHeaders_ACC130(t *testing.T) {
 	t.Parallel()
 
 	var capturedActor string
@@ -230,7 +230,7 @@ func TestAPIKeyAuth_IgnoresActorHeaders(t *testing.T) {
 	// Verify actor is the API key, NOT the attacker headers.
 }
 
-func TestInternalSecretAuth_NoActorHeaders(t *testing.T) {
+func TestInternalSecretAuth_NoActorHeaders_ACC096(t *testing.T) {
 	t.Parallel()
 
 	var capturedActor string
@@ -296,7 +296,7 @@ func TestAPIKeyAuth_MissingAuthHeader(t *testing.T) {
 	)
 }
 
-func TestAPIKeyAuth_InvalidBearerPrefix(t *testing.T) {
+func TestAPIKeyAuth_InvalidBearerPrefix_ACC004(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)

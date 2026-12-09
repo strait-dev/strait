@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCallback_StepOutputInjection verifies that malicious output in a step
+// TestCallback_StepOutputInjection_PIPE050 verifies that malicious output in a step
 // result is stored verbatim without being interpreted or causing corruption.
-func TestCallback_StepOutputInjection(t *testing.T) {
+func TestCallback_StepOutputInjection_PIPE050(t *testing.T) {
 	t.Parallel()
 
 	maliciousPayloads := []string{
@@ -157,9 +157,9 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 		int32(3))
 }
 
-// TestCallback_OrphanedCallback verifies that a callback for a step whose
+// TestCallback_OrphanedCallback_PIPE073 verifies that a callback for a step whose
 // workflow run is gone writes nothing.
-func TestCallback_OrphanedCallback(t *testing.T) {
+func TestCallback_OrphanedCallback_PIPE073(t *testing.T) {
 	t.Parallel()
 
 	var written bool
@@ -191,9 +191,9 @@ func TestCallback_OrphanedCallback(t *testing.T) {
 	require.False(t, written)
 }
 
-// TestCallback_TerminalWorkflowCallback verifies that a callback for a step in
+// TestCallback_TerminalWorkflowCallback_PIPE090 verifies that a callback for a step in
 // a completed workflow does not advance the workflow further.
-func TestCallback_TerminalWorkflowCallback(t *testing.T) {
+func TestCallback_TerminalWorkflowCallback_PIPE090(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCallbackStore{
@@ -221,7 +221,7 @@ func TestCallback_TerminalWorkflowCallback(t *testing.T) {
 	// Should return nil since step is already terminal.
 }
 
-func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey(t *testing.T) {
+func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey_WFL083(t *testing.T) {
 	t.Parallel()
 
 	var scopedLookupProject string

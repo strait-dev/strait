@@ -18,11 +18,11 @@ import (
 	"strait/internal/testutil"
 )
 
-// TestIntegration_HandleTaskResult_OversizedRunIDRejected ensures a malicious
+// TestIntegration_HandleTaskResult_OversizedRunIDRejected_WRK083 ensures a malicious
 // worker cannot use an oversized RunId to amplify pubsub channel names or
 // blow up DB-key allocations: the result must be silently dropped before any
 // store call.
-func TestIntegration_HandleTaskResult_OversizedRunIDRejected(t *testing.T) {
+func TestIntegration_HandleTaskResult_OversizedRunIDRejected_WRK083(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -87,11 +87,11 @@ func TestIntegration_HandleTaskResult_OversizedErrorTruncated(t *testing.T) {
 	)
 }
 
-// TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
+// TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry_WRK032
 // verifies registration-size checks run before the stream mutates in-memory
 // worker state. These fields are SDK-controlled and otherwise persist in the
 // registry, audit payloads, and DB sync path.
-func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry(t *testing.T) {
+func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry_WRK032(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 

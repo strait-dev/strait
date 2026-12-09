@@ -16,7 +16,7 @@ import (
 
 // handleCreateLogDrain.
 
-func TestHandleCreateLogDrain_Success(t *testing.T) {
+func TestHandleCreateLogDrain_Success_EVT183(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		CreateLogDrainFunc: func(_ context.Context, drain *domain.LogDrain) error {
@@ -50,7 +50,7 @@ func TestHandleCreateLogDrain_Success(t *testing.T) {
 		Name)
 }
 
-func TestHandleCreateLogDrain_InvalidBody(t *testing.T) {
+func TestHandleCreateLogDrain_InvalidBody_EVT184(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -128,7 +128,7 @@ func TestHandleGetLogDrain_Success(t *testing.T) {
 		ID)
 }
 
-func TestHandleGetLogDrain_NotFound(t *testing.T) {
+func TestHandleGetLogDrain_NotFound_EVT185(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetLogDrainFunc: func(_ context.Context, _, _ string) (*domain.LogDrain, error) {
@@ -297,7 +297,7 @@ func TestHandleLogDrain_AuthConfigRedactedOnList(t *testing.T) {
 
 // handleBulkReplayRuns.
 
-func TestHandleBulkReplayRuns_Success(t *testing.T) {
+func TestHandleBulkReplayRuns_Success_RUNS183(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
@@ -358,7 +358,7 @@ func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
 	require.Equal(t, "skipped", first["status"])
 }
 
-func TestHandleBulkReplayRuns_NilJobReturnsItemFailure(t *testing.T) {
+func TestHandleBulkReplayRuns_NilJobReturnsItemFailure_RUNS184(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {

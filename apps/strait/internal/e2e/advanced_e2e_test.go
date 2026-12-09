@@ -630,7 +630,7 @@ func TestE2E_TriggerDisabledJob(t *testing.T) {
 	require.Contains(t, tw.Body.String(), "job is disabled")
 }
 
-func TestE2E_GetNonexistentRun(t *testing.T) {
+func TestE2E_GetNonexistentRun_REST086(t *testing.T) {
 	mustCleanAdv(t)
 	w := advDoReq(t, http.MethodGet, "/v1/runs/"+testutil.ID("nonexistent-id"), "")
 	require.Equal(t, http.
@@ -639,7 +639,7 @@ func TestE2E_GetNonexistentRun(t *testing.T) {
 	)
 }
 
-func TestE2E_CancelTerminalRun(t *testing.T) {
+func TestE2E_CancelTerminalRun_REST097(t *testing.T) {
 	mustCleanAdv(t)
 	projectID := testutil.ID(advUnique("proj-cancel-terminal"))
 	job := advCreateJob(t, projectID, advUnique("job-cancel-terminal"), "Cancel Terminal Job", "", 0)

@@ -150,7 +150,7 @@ func TestWebhookSubscriptions_EnvironmentScopedKeyRejected(t *testing.T) {
 	}
 }
 
-func TestHandleDeleteWebhookSubscription_NotFound(t *testing.T) {
+func TestHandleDeleteWebhookSubscription_NotFound_EVT087(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

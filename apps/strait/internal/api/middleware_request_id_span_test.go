@@ -15,11 +15,11 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-// TestAttachAuditContext_RequestIDOnSpan is the regression test for STR-529.
+// TestAttachAuditContext_RequestIDOnSpan_REST134 is the regression test for STR-529.
 // The chi RequestID middleware sets a request id on the request context;
 // attachAuditContext must in turn stamp that value onto the active OTel span
 // so trace explorers can pivot to the matching log line.
-func TestAttachAuditContext_RequestIDOnSpan(t *testing.T) {
+func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 	origTP := otel.GetTracerProvider()

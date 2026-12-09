@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAdaptiveConcurrency_TieredScaleUp_DeepQueue(t *testing.T) {
+func TestAdaptiveConcurrency_TieredScaleUp_DeepQueue_RUNS196(t *testing.T) {
 	t.Parallel()
 
 	// Queue > 1000: doubles concurrency (factor = 1.0).

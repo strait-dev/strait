@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSuccessfulDispatchSignals_WithEndpoint(t *testing.T) {
+func TestSuccessfulDispatchSignals_WithEndpoint_DISP129(t *testing.T) {
 	t.Parallel()
 
 	job := &domain.Job{
@@ -82,7 +82,7 @@ func TestSuccessfulDispatchSignals_SkipsCircuitSuccessWithoutEndpointOrFallback(
 	)
 }
 
-func TestExecutorCircuitSuccessSampling(t *testing.T) {
+func TestExecutorCircuitSuccessSampling_DISP130(t *testing.T) {
 	t.Parallel()
 
 	exec := &Executor{circuitSuccessSampleInterval: time.Hour}

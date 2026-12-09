@@ -92,10 +92,10 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	)
 }
 
-// TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns verifies that
+// TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns_WRK106 verifies that
 // disconnect cleanup requeues in-flight worker-mode runs and closes out their
 // worker_tasks rows instead of waiting for the generic stale-run reaper.
-func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns(t *testing.T) {
+func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns_WRK106(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 

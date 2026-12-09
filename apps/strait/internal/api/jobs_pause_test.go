@@ -971,7 +971,7 @@ func TestPauseJob_ReasonValidationBeforeGetJob(t *testing.T) {
 
 // Event source dispatch paused bypass.
 
-func TestEventDispatch_SkipsPausedJob(t *testing.T) {
+func TestEventDispatch_SkipsPausedJob_TRIG079(t *testing.T) {
 	t.Parallel()
 	var enqueueCalled bool
 	ms := &APIStoreMock{

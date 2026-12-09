@@ -17,7 +17,7 @@ import (
 
 // ListJobSLOs.
 
-func TestSLO_ListJobSLOs_HappyPath(t *testing.T) {
+func TestSLO_ListJobSLOs_HappyPath_INS053(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -965,7 +965,7 @@ func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
 
 // ReplayWebhookDelivery.
 
-func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath(t *testing.T) {
+func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -992,7 +992,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath(t *testing.T) {
 	)
 }
 
-func TestWebhookDelivery_ReplayWebhookDelivery_NotFound(t *testing.T) {
+func TestWebhookDelivery_ReplayWebhookDelivery_NotFound_EVT146(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

@@ -97,7 +97,7 @@ func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 	require.Empty(t, sig)
 }
 
-func TestAuditExport_EnvironmentScopedKeyRejected(t *testing.T) {
+func TestAuditExport_EnvironmentScopedKeyRejected_REC098(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -129,7 +129,7 @@ func TestAuditExport_EnvironmentScopedKeyRejected(t *testing.T) {
 		t, err.Error(), "project-wide key")
 }
 
-func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
+func TestAuditExport_CreatesDurableAuditEventBeforeStreaming_REC096(t *testing.T) {
 	t.Parallel()
 
 	var auditCreated atomic.Bool
@@ -165,7 +165,7 @@ func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
 			Load())
 }
 
-func TestAuditExport_AuditWriteFailurePreventsStreaming(t *testing.T) {
+func TestAuditExport_AuditWriteFailurePreventsStreaming_REC097(t *testing.T) {
 	t.Parallel()
 
 	var streamCalled atomic.Bool
@@ -191,7 +191,7 @@ func TestAuditExport_AuditWriteFailurePreventsStreaming(t *testing.T) {
 		Load())
 }
 
-func TestAuditExportCSV_EscapesFormulaCells(t *testing.T) {
+func TestAuditExportCSV_EscapesFormulaCells_REC102(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)

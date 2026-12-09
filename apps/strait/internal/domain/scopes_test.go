@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateScopes(t *testing.T) {
+func TestValidateScopes_ACC027(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {

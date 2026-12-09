@@ -34,7 +34,7 @@ func (s *refusingSinks) PublishInvalidate(context.Context, string, string, int64
 
 // A live update or an invalidation that Redis refuses costs only itself: the
 // pass commits its delivery rows and marks, so nothing is retried or lost.
-func TestEVT269_RelayPassSurvivesAFailedRedisPublish(t *testing.T) {
+func TestEVT269_RelayPassSurvivesAFailedRedisPublish_EVT207(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-outage-project")
 	first := testutil.ID("relay-outage-run-a")

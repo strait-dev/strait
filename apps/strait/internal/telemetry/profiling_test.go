@@ -30,7 +30,7 @@ func TestPyroscopeConfig_AuthToken(t *testing.T) {
 	})
 }
 
-func TestInitProfiling_EmptyEndpoint(t *testing.T) {
+func TestInitProfiling_EmptyEndpoint_OBS046(t *testing.T) {
 	shutdown, err := InitProfiling(ProfilingConfig{})
 	require.NoError(t,
 		err)

@@ -85,7 +85,7 @@ func TestPanicCleanupRunsAfterContextCancel(t *testing.T) {
 	)
 }
 
-func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
+func TestPanicCleanupStripsRequestTransactionFromDetachedContext_REST046(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -128,11 +128,11 @@ func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
 	require.False(t, deleteTxOK)
 }
 
-// TestNonSuccessCleanupSurvivesTimeout verifies the non-2xx
+// TestNonSuccessCleanupSurvivesTimeout_REST047 verifies the non-2xx
 // cleanup branch: when the handler returns a 500 after the request
 // context has been canceled (e.g. timeout middleware fired), the
 // DeleteIdempotencyKey call must still execute against a live ctx.
-func TestNonSuccessCleanupSurvivesTimeout(t *testing.T) {
+func TestNonSuccessCleanupSurvivesTimeout_REST047(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -293,10 +293,10 @@ func TestSuccessCompletionRunsInsideRLSTx(t *testing.T) {
 	require.True(t, completeOnRequestTx, "the key result must be saved on the request transaction")
 }
 
-// TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails pins that a
+// TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails_REST064 pins that a
 // failed commit needs no separate release: the pending row and the key result
 // were written on the request transaction and roll back with it.
-func TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails(t *testing.T) {
+func TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails_REST064(t *testing.T) {
 	t.Parallel()
 
 	tx := &rlsFakeTx{commitErr: errors.New("commit failed")}

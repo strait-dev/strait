@@ -127,7 +127,7 @@ func TestUpdateLogDrain_MixedValidInvalid(t *testing.T) {
 
 // UpdateEventSource: SQL injection vectors
 
-func TestUpdateEventSource_RejectsInjectedColumnName(t *testing.T) {
+func TestUpdateEventSource_RejectsInjectedColumnName_TRIG056(t *testing.T) {
 	t.Parallel()
 	assertEventSourceFieldError(t, map[string]any{
 		"name; DROP TABLE event_sources --": "x",

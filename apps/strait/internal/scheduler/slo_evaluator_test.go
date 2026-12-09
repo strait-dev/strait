@@ -290,7 +290,7 @@ func (h sloRunLogHandler) WithGroup(string) slog.Handler {
 	return h
 }
 
-func TestSLOEvaluator_RunZeroIntervalUsesDefaultWithoutPanic(t *testing.T) {
+func TestSLOEvaluator_RunZeroIntervalUsesDefaultWithoutPanic_INS067(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -609,7 +609,7 @@ func TestMetricValue(t *testing.T) {
 	}
 }
 
-func TestHasSLOData_SkipsIdleWindows(t *testing.T) {
+func TestHasSLOData_SkipsIdleWindows_INS059(t *testing.T) {
 	t.Parallel()
 	require.False(t, hasSLOData(domain.SLOMetricSuccessRate,
 
@@ -623,7 +623,7 @@ func TestHasSLOData_SkipsIdleWindows(t *testing.T) {
 			JobHealthStats{TotalRuns: 1}))
 }
 
-func TestSLOEvaluator_AdvisoryLockerNotAcquiredSkipsEvaluation(t *testing.T) {
+func TestSLOEvaluator_AdvisoryLockerNotAcquiredSkipsEvaluation_INS065(t *testing.T) {
 	t.Parallel()
 
 	locker := &testAdvisoryLocker{acquired: false}

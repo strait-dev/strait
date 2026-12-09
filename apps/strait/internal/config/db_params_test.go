@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestApplyDBRuntimeParams_Defaults(t *testing.T) {
+func TestApplyDBRuntimeParams_Defaults_CFG038(t *testing.T) {
 	cfg := &Config{
 		DBStatementTimeout:         30 * time.Second,
 		DBIdleInTransactionTimeout: 30 * time.Second,

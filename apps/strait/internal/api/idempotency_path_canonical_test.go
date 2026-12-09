@@ -13,11 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCanonicalizeIdempotencyPath is the unit-level table for the
+// TestCanonicalizeIdempotencyPath_REST056 is the unit-level table for the
 // canonicalization rules: same logical resource regardless of trailing
 // slash, double slashes, or dot segments. Case is preserved because route
 // matching is case-sensitive.
-func TestCanonicalizeIdempotencyPath(t *testing.T) {
+func TestCanonicalizeIdempotencyPath_REST056(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

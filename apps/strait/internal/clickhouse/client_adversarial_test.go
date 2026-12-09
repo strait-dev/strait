@@ -76,7 +76,7 @@ func TestNew_WithDatabase(t *testing.T) {
 
 // buildConnURL adversarial inputs
 
-func TestBuildConnURL_MalformedURL(t *testing.T) {
+func TestBuildConnURL_MalformedURL_EVT230(t *testing.T) {
 	t.Parallel()
 
 	_, err := buildConnURL("://broken", "db")

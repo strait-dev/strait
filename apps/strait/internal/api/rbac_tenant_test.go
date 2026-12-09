@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleGetRole_CrossProjectBlocked(t *testing.T) {
+func TestHandleGetRole_CrossProjectBlocked_ACC113(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -90,7 +90,7 @@ func TestHandleDeleteRole_CrossProjectBlocked(t *testing.T) {
 	require.False(t, deleteCalled)
 }
 
-func TestHandleDeleteSecret_CrossProjectBlocked(t *testing.T) {
+func TestHandleDeleteSecret_CrossProjectBlocked_PROJ050(t *testing.T) {
 	t.Parallel()
 
 	deleteCalled := false

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch(t *testing.T) {
+func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch_DISP049(t *testing.T) {
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {
 			return nil, fmt.Errorf("unexpected host lookup: %s", host)

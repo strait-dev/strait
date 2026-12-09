@@ -140,7 +140,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 	require.Equal(t, 1, queued)
 }
 
-func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
+func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit_RUNS200(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -212,7 +212,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 		Load())
 }
 
-func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testing.T) {
+func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs_RUNS207(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()

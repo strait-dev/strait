@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBulkTrigger_RateLimitCountsPendingBatchItems(t *testing.T) {
+func TestBulkTrigger_RateLimitCountsPendingBatchItems_RUNS203(t *testing.T) {
 	t.Parallel()
 
 	var enqueued atomic.Bool
@@ -144,7 +144,7 @@ func TestBulkTrigger_DailyCostBudgetAllIdempotencyHitsBypass(t *testing.T) {
 	}
 }
 
-func TestBulkTrigger_DailyCostBudgetCheckedOnceForNewBatch(t *testing.T) {
+func TestBulkTrigger_DailyCostBudgetCheckedOnceForNewBatch_RUNS243(t *testing.T) {
 	t.Parallel()
 
 	var budgetChecks atomic.Int64

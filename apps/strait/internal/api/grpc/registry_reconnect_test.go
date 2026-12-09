@@ -125,10 +125,10 @@ func TestRegistry_DeregisterZeroTokenIsNoop(t *testing.T) {
 	require.Len(t, r.Snapshot(), 1)
 }
 
-// TestRegistry_ReconnectStorm hammers the same workerID with many concurrent
+// TestRegistry_ReconnectStorm_WRK101 hammers the same workerID with many concurrent
 // reconnects. Final state must contain exactly one entry and have no
 // goroutine leak via stale revokeCh listeners.
-func TestRegistry_ReconnectStorm(t *testing.T) {
+func TestRegistry_ReconnectStorm_WRK101(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()

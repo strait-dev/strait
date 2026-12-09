@@ -290,10 +290,10 @@ func TestTOCTOU_BulkheadAcquireReleaseTiming(t *testing.T) {
 	// Verify active count.
 }
 
-// TestTOCTOU_ErrorClassificationStability verifies that runFailureReason returns
+// TestTOCTOU_ErrorClassificationStability_DISP106 verifies that runFailureReason returns
 // the same reason deterministically across 1000 invocations with no
 // race conditions in the classification logic.
-func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
+func TestTOCTOU_ErrorClassificationStability_DISP106(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {

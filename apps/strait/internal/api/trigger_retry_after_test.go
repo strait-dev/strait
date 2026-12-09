@@ -98,7 +98,7 @@ func TestTriggerLimitAPIError_UnknownErrorBecomes500(t *testing.T) {
 		se.GetStatus())
 }
 
-func TestTriggerLimitAPIError_RetryableDatabaseErrorBecomes429(t *testing.T) {
+func TestTriggerLimitAPIError_RetryableDatabaseErrorBecomes429_REST099(t *testing.T) {
 	out := triggerLimitAPIError(
 		fmt.Errorf("enqueue run in tx: failed to deallocate cached statement(s): %w", retryableAdmissionErr{}),
 		"failed to enqueue run",

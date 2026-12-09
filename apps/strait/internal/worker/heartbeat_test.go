@@ -61,7 +61,7 @@ func TestHeartbeatManagerRegisterClaim(t *testing.T) {
 	})
 }
 
-func TestHeartbeatManager_RegisterDeregister(t *testing.T) {
+func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {

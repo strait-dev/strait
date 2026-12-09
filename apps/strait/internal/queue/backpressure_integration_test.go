@@ -30,7 +30,7 @@ func TestBackpressure_FirstConsumeSucceeds(t *testing.T) {
 	))
 }
 
-func TestBackpressure_ExhaustionThrottles(t *testing.T) {
+func TestBackpressure_ExhaustionThrottles_RUNS195(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	mustClean(t, ctx)

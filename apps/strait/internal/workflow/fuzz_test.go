@@ -75,9 +75,9 @@ func FuzzValidateDAG(f *testing.F) {
 	})
 }
 
-// FuzzEvaluateCondition fuzzes condition evaluation with random JSON conditions
+// FuzzEvaluateCondition_PIPE042 fuzzes condition evaluation with random JSON conditions
 // and step status maps. It verifies the function never panics.
-func FuzzEvaluateCondition(f *testing.F) {
+func FuzzEvaluateCondition_PIPE042(f *testing.F) {
 	// Seed: step_status condition.
 	f.Add(
 		[]byte(`{"type":"step_status","step_ref":"step-1","status":"completed"}`),

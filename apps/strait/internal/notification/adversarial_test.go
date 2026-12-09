@@ -87,7 +87,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // 1. Malformed notification payloads
 
-func TestWebhookSender_MalformedPayloads(t *testing.T) {
+func TestWebhookSender_MalformedPayloads_EVT166(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -240,7 +240,7 @@ func TestWebhookSender_SpecialCharacterPayloads(t *testing.T) {
 
 // 2. Delivery failures (worker errors, timeouts, partial delivery)
 
-func TestWorker_DispatchUnsupportedChannelType(t *testing.T) {
+func TestWorker_DispatchUnsupportedChannelType_EVT175(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -289,7 +289,7 @@ func TestWorker_DispatchUnsupportedChannelType(t *testing.T) {
 		LastError, "unsupported channel type")
 }
 
-func TestWorker_RedactsSenderURLSecretsFromLastError(t *testing.T) {
+func TestWorker_RedactsSenderURLSecretsFromLastError_EVT178(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -388,7 +388,7 @@ func TestDiscordSender_RedactsWebhookURLInTransportError(t *testing.T) {
 	require.Contains(t, msg, "[redacted-url]")
 }
 
-func TestWorker_DispatchChannelNotFound(t *testing.T) {
+func TestWorker_DispatchChannelNotFound_EVT173(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -428,7 +428,7 @@ func TestWorker_DispatchChannelNotFound(t *testing.T) {
 	)
 }
 
-func TestWorker_DispatchSkipsDisabledChannel(t *testing.T) {
+func TestWorker_DispatchSkipsDisabledChannel_EVT174(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -487,7 +487,7 @@ func TestWorker_DispatchSkipsDisabledChannel(t *testing.T) {
 		LastError, "disabled")
 }
 
-func TestWorker_DispatchSenderError_RetriesWithBackoff(t *testing.T) {
+func TestWorker_DispatchSenderError_RetriesWithBackoff_EVT176(t *testing.T) {
 	t.Parallel()
 
 	var updates []*domain.NotificationDelivery
@@ -1259,7 +1259,7 @@ func TestEmailSender_ReportedCostAnomaly(t *testing.T) {
 	assert.Contains(t, mock.calls[0].Text, "A reported cost anomaly with high severity was detected.")
 }
 
-func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
+func TestEmailSender_InvalidPayloadJSON_EVT158(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{}

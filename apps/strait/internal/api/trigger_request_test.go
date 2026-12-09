@@ -158,7 +158,7 @@ func BenchmarkCanonicalizePayloadEmpty(b *testing.B) {
 	}
 }
 
-func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
+func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota_RUNS202(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{

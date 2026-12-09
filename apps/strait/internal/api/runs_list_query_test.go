@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewListRunsQuery_BuildsFilters(t *testing.T) {
+func TestNewListRunsQuery_BuildsFilters_REST127(t *testing.T) {
 	t.Parallel()
 
 	cursor := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)

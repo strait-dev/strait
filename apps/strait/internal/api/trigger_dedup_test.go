@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFindRecentDeduplicatedRunSkipsDisabledWindow(t *testing.T) {
+func TestFindRecentDeduplicatedRunSkipsDisabledWindow_RUNS038(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{

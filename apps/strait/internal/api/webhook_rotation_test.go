@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRotateWebhookSecret_Success(t *testing.T) {
+func TestRotateWebhookSecret_Success_EVT082(t *testing.T) {
 	t.Parallel()
 	var rotatedID, rotatedSecret string
 	var rotatedGrace time.Time
@@ -112,7 +112,7 @@ func TestRotateWebhookSecret_DefaultGracePeriod(t *testing.T) {
 	// Default is 60 minutes.
 }
 
-func TestRotateWebhookSecret_MaxGracePeriodExceeded(t *testing.T) {
+func TestRotateWebhookSecret_MaxGracePeriodExceeded_EVT083(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
@@ -136,7 +136,7 @@ func TestRotateWebhookSecret_MaxGracePeriodExceeded(t *testing.T) {
 		w.Code)
 }
 
-func TestRotateWebhookSecret_NotFound(t *testing.T) {
+func TestRotateWebhookSecret_NotFound_EVT084(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
@@ -182,7 +182,7 @@ func TestRotateWebhookSecret_WrongProject(t *testing.T) {
 		Code)
 }
 
-func TestRotateWebhookSecret_StoreError(t *testing.T) {
+func TestRotateWebhookSecret_StoreError_EVT085(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {

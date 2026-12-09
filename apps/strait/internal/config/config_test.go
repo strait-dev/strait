@@ -27,7 +27,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 }
 
-func TestLoad_Defaults(t *testing.T) {
+func TestLoad_Defaults_CFG001(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
@@ -175,7 +175,7 @@ func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 	})
 }
 
-func TestLoad_DefaultBooleans(t *testing.T) {
+func TestLoad_DefaultBooleans_CFG002(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
@@ -219,7 +219,7 @@ func TestLoad_DefaultBooleans(t *testing.T) {
 	)
 }
 
-func TestLoad_RequiredFields(t *testing.T) {
+func TestLoad_RequiredFields_CFG008(t *testing.T) {
 	tests := []struct {
 		name     string
 		setEnv   func(t *testing.T)
@@ -268,7 +268,7 @@ func TestLoad_RequiredFields(t *testing.T) {
 	}
 }
 
-func TestLoad_OverrideDefaults(t *testing.T) {
+func TestLoad_OverrideDefaults_CFG003(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("PORT", "9090")
 	t.Setenv("WORKER_CONCURRENCY", "20")
@@ -317,7 +317,7 @@ func TestLoad_OverrideDefaults(t *testing.T) {
 	require.Equal(t, 7*time.Second, cfg.EndpointCircuitSuccessSampleInterval)
 }
 
-func TestLoad_BackpressureDisabledAllowsZeroBucket(t *testing.T) {
+func TestLoad_BackpressureDisabledAllowsZeroBucket_CFG017(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("BACKPRESSURE_ENABLED", "false")
 	t.Setenv("BACKPRESSURE_DEFAULT_MAX_TOKENS", "0")
@@ -429,7 +429,7 @@ func TestLoad_BackpressureValidation(t *testing.T) {
 	}
 }
 
-func TestLoad_EncryptionKeyRotationConfig(t *testing.T) {
+func TestLoad_EncryptionKeyRotationConfig_CFG020(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("ENCRYPTION_KEY", "primary-key")
 	t.Setenv("ENCRYPTION_KEY_OLD", "old-key-1, old-key-2 , ,old-key-3")
@@ -503,7 +503,7 @@ func TestLoad_ValidConfig(t *testing.T) {
 	)
 }
 
-func TestLoad_WebhookConcurrencyDefault(t *testing.T) {
+func TestLoad_WebhookConcurrencyDefault_CFG004(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
@@ -540,7 +540,7 @@ func TestLoad_MaxBulkTriggerItemsDefault(t *testing.T) {
 	assert.Equal(t, 500, cfg.MaxBulkTriggerItems)
 }
 
-func TestLoad_DurationOverrides(t *testing.T) {
+func TestLoad_DurationOverrides_CFG005(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("HEARTBEAT_INTERVAL", "10s")
 	t.Setenv("REAPER_INTERVAL", "1m")
@@ -800,7 +800,7 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 	})
 }
 
-func TestLoad_OIDCValidation(t *testing.T) {
+func TestLoad_OIDCValidation_CFG028(t *testing.T) {
 	tests := []struct {
 		name     string
 		setEnv   func(t *testing.T)
@@ -871,7 +871,7 @@ func TestLoad_OIDCValidation(t *testing.T) {
 	})
 }
 
-func TestLoad_MigrationModeValidation(t *testing.T) {
+func TestLoad_MigrationModeValidation_CFG029(t *testing.T) {
 	validModes := []string{"auto", "manual", "validate"}
 	for _, mode := range validModes {
 		t.Run("valid_"+mode, func(t *testing.T) {
@@ -1017,7 +1017,7 @@ func TestRemovedEnvVarsSet_IgnoresUnsetAndEmpty(t *testing.T) {
 	assert.Equal(t, []string{"STRIPE_SECRET_KEY"}, got)
 }
 
-func TestParseCSVEnv(t *testing.T) {
+func TestParseCSVEnv_CFG007(t *testing.T) {
 	tests := []struct {
 		name  string
 		value string

@@ -17,7 +17,7 @@ import (
 // They are designed as no-op placeholders since ClickHouse is the primary data source.
 // We verify each returns the expected empty value without error.
 
-func TestGetRunTimeline(t *testing.T) {
+func TestGetRunTimeline_INS004(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -27,7 +27,7 @@ func TestGetRunTimeline(t *testing.T) {
 	require.Empty(t, result)
 }
 
-func TestGetRunDurationDistribution(t *testing.T) {
+func TestGetRunDurationDistribution_INS005(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -57,7 +57,7 @@ func TestGetRunSummary(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-func TestGetRunsByTrigger(t *testing.T) {
+func TestGetRunsByTrigger_INS006(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -67,7 +67,7 @@ func TestGetRunsByTrigger(t *testing.T) {
 	require.Empty(t, result)
 }
 
-func TestGetJobHistory(t *testing.T) {
+func TestGetJobHistory_INS007(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -107,7 +107,7 @@ func TestGetRunsByVersion(t *testing.T) {
 	require.Empty(t, result)
 }
 
-func TestGetJobCostRanking(t *testing.T) {
+func TestGetJobCostRanking_INS008(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -127,7 +127,7 @@ func TestGetTopFailingJobs(t *testing.T) {
 	require.Empty(t, result)
 }
 
-func TestGetTagSummary(t *testing.T) {
+func TestGetTagSummary_INS009(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -187,7 +187,7 @@ func TestGetWorkflowSummary(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-func TestGetWebhookDeliveryStats(t *testing.T) {
+func TestGetWebhookDeliveryStats_INS011(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -247,7 +247,7 @@ func TestGetCostForecast(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-func TestGetCostByTrigger(t *testing.T) {
+func TestGetCostByTrigger_INS003(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 

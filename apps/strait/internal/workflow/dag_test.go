@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateDAG(t *testing.T) {
+func TestValidateDAG_PIPE008(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string

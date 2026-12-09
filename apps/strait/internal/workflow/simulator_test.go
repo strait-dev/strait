@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSimulate_DryRun_LinearDAG(t *testing.T) {
+func TestSimulate_DryRun_LinearDAG_PIPE166(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job", ExpectedDurationSecs: 10},
@@ -103,7 +103,7 @@ func TestSimulate_DryRun_NonLinearConditionalBranches(t *testing.T) {
 	assert.NotNil(t, result.ExecutionPlan[2].ConditionMet)
 }
 
-func TestSimulate_CostEstimation(t *testing.T) {
+func TestSimulate_CostEstimation_PIPE167(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job", JobID: "job-1"},
@@ -122,7 +122,7 @@ func TestSimulate_CostEstimation(t *testing.T) {
 	)
 }
 
-func TestSimulate_FailureInjection_SingleStep(t *testing.T) {
+func TestSimulate_FailureInjection_SingleStep_PIPE168(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
@@ -189,7 +189,7 @@ func TestSimulate_DAGVisualizationData(t *testing.T) {
 		2)
 }
 
-func TestSimulate_EmptyPayload(t *testing.T) {
+func TestSimulate_EmptyPayload_PIPE170(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
@@ -274,7 +274,7 @@ func BenchmarkSimulateWorkflow_Chain1000(b *testing.B) {
 
 // ValidateSimulateRequest tests.
 
-func TestValidateSimulateRequest_Valid(t *testing.T) {
+func TestValidateSimulateRequest_Valid_PIPE169(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{{StepRef: "a"}}
 	req := &SimulateRequest{Mode: SimModeDryRun}

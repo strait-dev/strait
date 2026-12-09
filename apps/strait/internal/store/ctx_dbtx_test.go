@@ -60,7 +60,7 @@ func (f *fakeTx) Begin(ctx context.Context) (pgx.Tx, error) {
 	return &fakeTx{}, nil
 }
 
-func TestCtxAwareDBTX_NoContext_RoutesToPool(t *testing.T) {
+func TestCtxAwareDBTX_NoContext_RoutesToPool_DB035(t *testing.T) {
 	t.Parallel()
 
 	poolCalls := 0
@@ -134,7 +134,7 @@ func TestCtxAwareDBTX_BeginWithContextUsesAmbientTxSavepoint(t *testing.T) {
 	require.Equal(t, 0, poolBeginCalls)
 }
 
-func TestCtxAwareDBTX_BeginTxWithContextRejectsCustomOptions(t *testing.T) {
+func TestCtxAwareDBTX_BeginTxWithContextRejectsCustomOptions_DB034(t *testing.T) {
 	t.Parallel()
 
 	wrapper := &ctxAwareDBTX{pool: &mockDBTX{}}
@@ -145,7 +145,7 @@ func TestCtxAwareDBTX_BeginTxWithContextRejectsCustomOptions(t *testing.T) {
 		err)
 }
 
-func TestCtxAwareDBTX_ContextsAreIndependent(t *testing.T) {
+func TestCtxAwareDBTX_ContextsAreIndependent_DB036(t *testing.T) {
 	t.Parallel()
 
 	// A single ctxAwareDBTX instance serving two concurrent "requests" with
@@ -189,7 +189,7 @@ func TestCtxAwareDBTX_ContextsAreIndependent(t *testing.T) {
 	)
 }
 
-func TestCtxAwareDBTX_TxErrorPropagates(t *testing.T) {
+func TestCtxAwareDBTX_TxErrorPropagates_DB037(t *testing.T) {
 	t.Parallel()
 
 	sentinel := errors.New("tx blew up")

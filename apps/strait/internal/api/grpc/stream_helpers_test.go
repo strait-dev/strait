@@ -95,7 +95,7 @@ func (f *fakeWorkerAckQueries) UpdateWorkerTaskStatus(_ context.Context, taskID 
 	return nil
 }
 
-func TestHandleWorkerAck(t *testing.T) {
+func TestHandleWorkerAck_WRK065(t *testing.T) {
 	t.Parallel()
 
 	t.Run("nil and empty ack skip store", func(t *testing.T) {
@@ -228,7 +228,7 @@ func TestEnsureAPIKeyControlSubscriptions(t *testing.T) {
 	})
 }
 
-func TestWorkerRegistrationFromFirstMessage(t *testing.T) {
+func TestWorkerRegistrationFromFirstMessage_PROTO001(t *testing.T) {
 	t.Parallel()
 
 	reg := &workerv1.WorkerRegistration{WorkerId: "worker-1"}
@@ -370,7 +370,7 @@ func TestStartWorkerRecvLoop(t *testing.T) {
 	wg.Wait()
 }
 
-func TestListenForWorkerForceDisconnect(t *testing.T) {
+func TestListenForWorkerForceDisconnect_WRK154(t *testing.T) {
 	t.Parallel()
 
 	t.Run("disconnect signal closes stream", func(t *testing.T) {
@@ -475,7 +475,7 @@ func TestListenForAPIKeyRevocation(t *testing.T) {
 	})
 }
 
-func TestListenForAPIKeyExpiry(t *testing.T) {
+func TestListenForAPIKeyExpiry_WRK151(t *testing.T) {
 	t.Parallel()
 
 	t.Run("past deadline closes stream immediately", func(t *testing.T) {
@@ -638,7 +638,7 @@ func TestRecvWorkerRegistrationMessage(t *testing.T) {
 	})
 }
 
-func TestStreamDisconnectReason(t *testing.T) {
+func TestStreamDisconnectReason_WRK108(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -664,7 +664,7 @@ func TestStreamDisconnectReason(t *testing.T) {
 	}
 }
 
-func TestNewConnectedWorkerFromRegistration(t *testing.T) {
+func TestNewConnectedWorkerFromRegistration_PROTO031(t *testing.T) {
 	t.Parallel()
 
 	sendCh := make(chan *workerv1.ServerMessage, 1)

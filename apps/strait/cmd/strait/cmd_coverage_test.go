@@ -194,7 +194,7 @@ func TestParsePositiveInt(t *testing.T) {
 	}
 }
 
-func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction(t *testing.T) {
+func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction_DB067(t *testing.T) {
 	t.Parallel()
 
 	err := validateMigrationDatabaseURL("postgres://localhost/strait?sslmode=disable", "production", false)

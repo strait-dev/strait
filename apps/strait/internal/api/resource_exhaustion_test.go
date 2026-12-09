@@ -272,9 +272,9 @@ func TestDoS_WorkerPoolSaturation(t *testing.T) {
 	// All requests should have completed (either success or error, no hang).
 }
 
-// TestDoS_SSEConnectionLimitGlobal verifies that the SSE connection limiter
+// TestDoS_SSEConnectionLimitGlobal_EVT213 verifies that the SSE connection limiter
 // rejects new connections when the global limit is exceeded.
-func TestDoS_SSEConnectionLimitGlobal(t *testing.T) {
+func TestDoS_SSEConnectionLimitGlobal_EVT213(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{

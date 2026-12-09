@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUpdateWorkflowStepApproval(t *testing.T) {
+func TestUpdateWorkflowStepApproval_PIPE114(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -58,7 +58,7 @@ func TestUpdateWorkflowStepApproval(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
+func TestUpdateWorkflowStepApproval_RejectsStaleDecision_APPR026_PIPE118(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -100,7 +100,7 @@ func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
 	)
 }
 
-func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing.T) {
+func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner_APPR027(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -150,7 +150,7 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing
 	)
 }
 
-func TestListApprovalsPastReminderPoint(t *testing.T) {
+func TestListApprovalsPastReminderPoint_PIPE122(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -181,7 +181,7 @@ func TestListApprovalsPastReminderPoint(t *testing.T) {
 	)
 }
 
-func TestGetApprovalStats(t *testing.T) {
+func TestGetApprovalStats_PIPE124(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

@@ -23,7 +23,7 @@ func newDiscordChannel(webhookURL string) *domain.NotificationChannel {
 	}
 }
 
-func TestDiscordSender_Success(t *testing.T) {
+func TestDiscordSender_Success_EVT154(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -40,7 +40,7 @@ func TestDiscordSender_Success(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestDiscordSender_EmptyWebhookURL(t *testing.T) {
+func TestDiscordSender_EmptyWebhookURL_EVT155(t *testing.T) {
 	t.Parallel()
 	sender := NewDiscordSender(&http.Client{})
 	ch := newDiscordChannel("")

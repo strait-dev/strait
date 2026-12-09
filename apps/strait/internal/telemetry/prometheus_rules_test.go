@@ -27,11 +27,11 @@ type prometheusRuleDoc struct {
 	} `yaml:"groups"`
 }
 
-// TestPrometheusRules_MetricsExist guards against alert-rule / metric
+// TestPrometheusRules_MetricsExist_OBS044 guards against alert-rule / metric
 // drift: every metric name referenced in monitoring/prometheus-rules.yaml must
 // appear somewhere in the telemetry source tree. If a metric is renamed
 // or removed without updating the rules file, this test fails.
-func TestPrometheusRules_MetricsExist(t *testing.T) {
+func TestPrometheusRules_MetricsExist_OBS044(t *testing.T) {
 	doc := loadPrometheusRuleDoc(t)
 	registered := registeredMetricNames(t)
 

@@ -31,7 +31,7 @@ func testWfCtx(run *domain.WorkflowRun, steps []domain.WorkflowStep) *wfCtx {
 	return &wfCtx{run: run, steps: steps, stepByRef: stepByRef, stepIndex: stepIndex}
 }
 
-func TestHandleFailedStep_SkipDependentsPolicy(t *testing.T) {
+func TestHandleFailedStep_SkipDependentsPolicy_PIPE084(t *testing.T) {
 	t.Parallel()
 	skippedIDs := make(map[string]bool)
 	ms := &mockCallbackStore{
@@ -160,7 +160,7 @@ func TestHandleFailedStep_DefaultPolicy(t *testing.T) {
 	require.True(t, workflowFailed)
 }
 
-func TestCancelRemainingSteps(t *testing.T) {
+func TestCancelRemainingSteps_PIPE091(t *testing.T) {
 	t.Parallel()
 	canceledIDs := make(map[string]bool)
 	ms := &mockCallbackStore{
@@ -446,7 +446,7 @@ func BenchmarkAggregateChildStepOutputs(b *testing.B) {
 	}
 }
 
-func TestAggregateChildStepOutputs(t *testing.T) {
+func TestAggregateChildStepOutputs_PIPE147(t *testing.T) {
 	t.Parallel()
 	output := aggregateChildStepOutputs([]domain.WorkflowStepRun{
 		{StepRef: `step-"a"`, Output: json.RawMessage(`{"a":1}`)},
@@ -578,7 +578,7 @@ func TestDependentStepRefs_RootFanOut(t *testing.T) {
 	)
 }
 
-func TestDependentStepRefs_UnorderedDAGFallsBack(t *testing.T) {
+func TestDependentStepRefs_UnorderedDAGFallsBack_PIPE014(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "child", DependsOn: []string{"root"}},
@@ -669,7 +669,7 @@ func benchmarkSkipDependentFanOut(n int) []domain.WorkflowStep {
 	return steps
 }
 
-func TestEmitEventIfConfigured_ResolvesWaitingTrigger(t *testing.T) {
+func TestEmitEventIfConfigured_ResolvesWaitingTrigger_PIPE081(t *testing.T) {
 	t.Parallel()
 
 	var resolvedTriggerID string

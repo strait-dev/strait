@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHandleGetWorkflowRunTimeline_Success(t *testing.T) {
+func TestHandleGetWorkflowRunTimeline_Success_PIPE140(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	start := now.Add(-10 * time.Second)

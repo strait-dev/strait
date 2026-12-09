@@ -454,7 +454,7 @@ func TestExecutor_DegradedRecoveryDoesNotReenterOnStaleChannel(t *testing.T) {
 	}
 }
 
-func TestExecutor_Shutdown_NoInFlight(t *testing.T) {
+func TestExecutor_Shutdown_NoInFlight_WRK111(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()

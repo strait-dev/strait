@@ -63,7 +63,7 @@ func TestProjectRateLimit_NoRedis_FailsOpen(t *testing.T) {
 			Code)
 }
 
-func TestGlobalRateLimit_DoesNotThrottleHealthProbes(t *testing.T) {
+func TestGlobalRateLimit_DoesNotThrottleHealthProbes_REST104(t *testing.T) {
 	t.Parallel()
 
 	srv := NewServer(ServerDeps{
@@ -88,7 +88,7 @@ func TestGlobalRateLimit_DoesNotThrottleHealthProbes(t *testing.T) {
 	}
 }
 
-func TestGlobalRateLimit_StillThrottlesAPIRoutes(t *testing.T) {
+func TestGlobalRateLimit_StillThrottlesAPIRoutes_REST103(t *testing.T) {
 	t.Parallel()
 
 	srv := NewServer(ServerDeps{
@@ -155,7 +155,7 @@ func TestProjectRateLimit_DefaultFallback_UsesConfig(t *testing.T) {
 	// Fail-open: should be 200.
 }
 
-func TestProjectRateLimit_InternalSecret_NoRateLimit(t *testing.T) {
+func TestProjectRateLimit_InternalSecret_NoRateLimit_REST110(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
 		DefaultAPIKeyRateLimit:      1,
@@ -180,7 +180,7 @@ func TestProjectRateLimit_InternalSecret_NoRateLimit(t *testing.T) {
 	// No rate limit headers should be set.
 }
 
-func TestProjectRateLimit_Headers_SetWhenLimited(t *testing.T) {
+func TestProjectRateLimit_Headers_SetWhenLimited_REST111(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
 		DefaultAPIKeyRateLimit:      100,
@@ -295,7 +295,7 @@ func faultyRedis(t *testing.T) (*redis.Client, *netfault.Proxy) {
 	return client, proxy
 }
 
-func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit(t *testing.T) {
+func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit_REST109(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
 		DefaultAPIKeyRateLimit:      0,

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDocsRequestExamplesMatchRuntimeOpenAPI(t *testing.T) {
+func TestDocsRequestExamplesMatchRuntimeOpenAPI_REST147(t *testing.T) {
 	t.Parallel()
 
 	spec := fetchOpenAPISpec(t)

@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestOpenAPISchema_IncludesAuditAdminEndpoints is a drift guard asserting
+// TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146 is a drift guard asserting
 // the audit admin endpoints added in the audit hardening work (DLQ inspection,
 // per-project export cap, per-project audit retention) are registered with
 // Huma and therefore included in the runtime-generated OpenAPI spec served at
@@ -23,7 +23,7 @@ import (
 // (see huma_registry.go). No committed OpenAPI file exists — Huma is the
 // source of truth. If someone removes or renames these routes this test
 // must fail.
-func TestOpenAPISchema_IncludesAuditAdminEndpoints(t *testing.T) {
+func TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -179,7 +179,7 @@ func TestOpenAPISchema_DoesNotExposeLaunchInactiveRegionSurface(t *testing.T) {
 	}
 }
 
-func TestOpenAPISchema_TriggerJobIncludesTraceHeaders(t *testing.T) {
+func TestOpenAPISchema_TriggerJobIncludesTraceHeaders_REST143(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -275,7 +275,7 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 	}
 }
 
-// TestOpenAPISchema_ErrorEnvelope guards the error contract surfaced through
+// TestOpenAPISchema_ErrorEnvelope_REST142 guards the error contract surfaced through
 // /reference/openapi.json:
 //   - the canonical APIError schema is present with the full code enum
 //   - the canonical ErrorResponse envelope wraps APIError under "error"
@@ -284,7 +284,7 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 //
 // This is the regression guard that protects SDK codegen pipelines from
 // silently regenerating against the wrong shape.
-func TestOpenAPISchema_ErrorEnvelope(t *testing.T) {
+func TestOpenAPISchema_ErrorEnvelope_REST142(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 

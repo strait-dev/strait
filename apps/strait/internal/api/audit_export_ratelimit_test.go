@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
+func TestAuditExportRateLimit_BlocksAfterThreshold_REC101(t *testing.T) {
 	t.Parallel()
 
 	mr := miniredis.RunT(t)

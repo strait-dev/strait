@@ -54,7 +54,7 @@ func queueEngineBehaviorCases() []queueEngineBehaviorCase {
 	}
 }
 
-func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
+func TestPgQueBehavior_PriorityAndProjectIsolation_RUNS191(t *testing.T) {
 	for _, tc := range queueEngineBehaviorCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -277,7 +277,7 @@ func TestValidateCanary_Valid(t *testing.T) {
 		err)
 }
 
-func TestValidateCanary_SameVersions(t *testing.T) {
+func TestValidateCanary_SameVersions_RUNS227(t *testing.T) {
 	t.Parallel()
 	err := ValidateCanaryRequest("wf-1", 1, 1, 10)
 	assert.Error(t, err)

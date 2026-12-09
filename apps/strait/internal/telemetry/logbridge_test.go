@@ -79,7 +79,7 @@ func TestInitLogBridge_EmptyEnvironment(t *testing.T) {
 	_ = shutdown(ctx)
 }
 
-func TestTeeHandler_FansOut(t *testing.T) {
+func TestTeeHandler_FansOut_OBS029(t *testing.T) {
 	t.Parallel()
 
 	var buf1, buf2 bytes.Buffer

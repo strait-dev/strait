@@ -41,7 +41,7 @@ func TestCreateCanaryDeployment(t *testing.T) {
 		IsZero())
 }
 
-func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
+func TestCreateCanaryDeployment_DuplicateActive_RUNS222(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

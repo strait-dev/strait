@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func TestInitMetrics(t *testing.T) {
+func TestInitMetrics_OBS020(t *testing.T) {
 	t.Parallel()
 	metrics, handler, shutdown, err := InitMetrics("test-service", "test")
 	if err != nil {

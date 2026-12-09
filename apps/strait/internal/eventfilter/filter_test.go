@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEval(t *testing.T) {
+func TestEval_TRIG069(t *testing.T) {
 	validPayload := json.RawMessage(`{"type":"deploy","env":"prod","user":{"name":"alice","role":"admin"}}`)
 
 	tests := []struct {

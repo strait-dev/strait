@@ -50,7 +50,7 @@ func newMockClient(t *testing.T) (*http.Client, *httpmock.MockTransport) {
 	return client, transport
 }
 
-func TestWebhookSender_Success(t *testing.T) {
+func TestWebhookSender_Success_EVT162(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -146,7 +146,7 @@ func TestWebhookSender_NetworkErrorRedactsSecretURL(t *testing.T) {
 	require.Contains(t, errText, "connection refused")
 }
 
-func TestWebhookSender_HMACSignature(t *testing.T) {
+func TestWebhookSender_HMACSignature_EVT159(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -236,7 +236,7 @@ func TestWebhookSender_DeliveryIDHeaderIsPerDelivery(t *testing.T) {
 	require.Equal(t, []string{"del-1", "del-2"}, deliveryIDs)
 }
 
-func TestWebhookSender_HMACSignature_NoSecret(t *testing.T) {
+func TestWebhookSender_HMACSignature_NoSecret_EVT160(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -349,7 +349,7 @@ func TestWebhookSender_ContextCancellation(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestWebhookSender_EmptyURL(t *testing.T) {
+func TestWebhookSender_EmptyURL_EVT164(t *testing.T) {
 	t.Parallel()
 
 	sender := NewWebhookSender(nil)
@@ -456,7 +456,7 @@ func TestWebhookSender_RetriesOn503(t *testing.T) {
 		Load())
 }
 
-func TestWebhookSender_RetriesOn500(t *testing.T) {
+func TestWebhookSender_RetriesOn500_EVT161(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -582,7 +582,7 @@ func TestWebhookSender_ExhaustsRetries(t *testing.T) {
 		Load())
 }
 
-func TestWebhookSender_StatusBoundary200(t *testing.T) {
+func TestWebhookSender_StatusBoundary200_EVT163(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -725,7 +725,7 @@ func TestWebhookSender_DefaultRetryPolicy_429IsRetried(t *testing.T) {
 		int32(2))
 }
 
-func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) {
+func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime_EVT245(t *testing.T) {
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {
@@ -753,7 +753,7 @@ func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) {
 	require.GreaterOrEqual(t, lookups.Load(), int32(2))
 }
 
-func TestWebhookSender_BlocksPrivateEndpointByDefault(t *testing.T) {
+func TestWebhookSender_BlocksPrivateEndpointByDefault_EVT165(t *testing.T) {
 	t.Parallel()
 
 	var hits atomic.Int32

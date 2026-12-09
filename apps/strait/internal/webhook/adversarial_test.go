@@ -29,8 +29,8 @@ func adversarialStripeSignature(secret string, body []byte, ts int64) string {
 	return fmt.Sprintf("t=%s,v1=%s", tsStr, sig)
 }
 
-// TestSignature_NullBytesInPayload verifies that payloads containing null bytes validate correctly.
-func TestSignature_NullBytesInPayload(t *testing.T) {
+// TestSignature_NullBytesInPayload_CRY007 verifies that payloads containing null bytes validate correctly.
+func TestSignature_NullBytesInPayload_CRY007(t *testing.T) {
 	t.Parallel()
 
 	secret := "test-secret-null"
@@ -148,8 +148,8 @@ func FuzzStripeSignatureManipulation(f *testing.F) {
 	})
 }
 
-// TestSigning_NullBytesInBody verifies that signing works with null bytes.
-func TestSigning_NullBytesInBody(t *testing.T) {
+// TestSigning_NullBytesInBody_EVT114 verifies that signing works with null bytes.
+func TestSigning_NullBytesInBody_EVT114(t *testing.T) {
 	t.Parallel()
 	body := []byte("before\x00middle\x00\x00after")
 	sig := ComputeHMACSHA256("secret", body)

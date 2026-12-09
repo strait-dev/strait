@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSanitizeCSVCellHandlesFormatChars pins the contract for
+// TestSanitizeCSVCellHandlesFormatChars_REST155 pins the contract for
 // invisible Unicode format characters that hide formula injection from
 // human review: a cell that starts with a zero-width space, LRM/RLM,
 // ZWJ, soft hyphen, or combining mark, followed by =, +, -, or @, must
 // still be prefixed with a single quote so spreadsheet apps treat it as
 // text.
-func TestSanitizeCSVCellHandlesFormatChars(t *testing.T) {
+func TestSanitizeCSVCellHandlesFormatChars_REST155(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

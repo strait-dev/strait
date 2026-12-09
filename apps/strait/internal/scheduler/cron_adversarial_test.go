@@ -33,8 +33,8 @@ func FuzzCronExpressionReDoS(f *testing.F) {
 	})
 }
 
-// TestCron_ExtremelyLong verifies that a 10KB cron string is rejected without panic.
-func TestCron_ExtremelyLong(t *testing.T) {
+// TestCron_ExtremelyLong_TRIG002 verifies that a 10KB cron string is rejected without panic.
+func TestCron_ExtremelyLong_TRIG002(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("* ", 5000)

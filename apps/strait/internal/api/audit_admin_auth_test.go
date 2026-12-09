@@ -21,9 +21,9 @@ func TestRequireAdmin_InternalSecretCaller_Allowed(t *testing.T) {
 	require.NoError(t, srv.requireAdmin(ctx))
 }
 
-// TestRequireAdmin_APIKeyCaller_Rejected verifies that a context carrying
+// TestRequireAdmin_APIKeyCaller_Rejected_ACC095 verifies that a context carrying
 // API-key scopes is rejected with 403 even though the scopes are non-nil.
-func TestRequireAdmin_APIKeyCaller_Rejected(t *testing.T) {
+func TestRequireAdmin_APIKeyCaller_Rejected_ACC095(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 

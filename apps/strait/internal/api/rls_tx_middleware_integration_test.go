@@ -160,9 +160,9 @@ func TestProjectReadFailsWhenAStatementFailed(t *testing.T) {
 		wantStatus int
 		wantBody   bool
 	}{
-		{name: "REST-184 a success built over a failed statement is a 500", handler: ignoresFailure, wantStatus: http.StatusInternalServerError},
+		{name: "REST-190 a success built over a failed statement is a 500", handler: ignoresFailure, wantStatus: http.StatusInternalServerError},
 		{
-			name: "REST-184 a retryable failure asks the caller to retry",
+			name: "REST-190 a retryable failure asks the caller to retry",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				gone, cancel := context.WithCancel(r.Context())
 				cancel()
@@ -173,7 +173,7 @@ func TestProjectReadFailsWhenAStatementFailed(t *testing.T) {
 			wantStatus: http.StatusTooManyRequests,
 		},
 		{
-			name: "REST-185 the handler's own error answer is kept",
+			name: "REST-190 the handler's own error answer is kept",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				_, _ = routed.GetJob(r.Context(), "not-a-uuid")
 				respondError(w, r, http.StatusNotFound, "half a response")
@@ -182,7 +182,7 @@ func TestProjectReadFailsWhenAStatementFailed(t *testing.T) {
 			wantBody:   true,
 		},
 		{
-			name: "REST-185 a row that is not there is not a failure",
+			name: "REST-190 a row that is not there is not a failure",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				_, _ = routed.GetJob(r.Context(), testutil.ID("no-such-job"))
 				respondJSON(w, http.StatusOK, map[string]string{"half": "a response"})

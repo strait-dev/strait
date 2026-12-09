@@ -18,11 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestIntegration_Reconcile_CompletedUpdatesWorkerTask asserts that
+// TestIntegration_Reconcile_CompletedUpdatesWorkerTask_WRK141 asserts that
 // reconcileInFlightTasks transitions the worker_tasks row to "completed"
 // in addition to the run row — regression for the same-class bug as the
 // fallback path.
-func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
+func TestIntegration_Reconcile_CompletedUpdatesWorkerTask_WRK141(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -62,10 +62,10 @@ func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
 	require.True(t, result["recovered"])
 }
 
-// TestIntegration_Reconcile_FailedUpdatesWorkerTask asserts the failed/abandoned
+// TestIntegration_Reconcile_FailedUpdatesWorkerTask_WRK103 asserts the failed/abandoned
 // branch transitions the worker_tasks row to "failed" so it doesn't linger in
 // "assigned" after the run is requeued or dead-lettered.
-func TestIntegration_Reconcile_FailedUpdatesWorkerTask(t *testing.T) {
+func TestIntegration_Reconcile_FailedUpdatesWorkerTask_WRK103(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -88,7 +88,7 @@ func TestIntegration_Reconcile_FailedUpdatesWorkerTask(t *testing.T) {
 	)
 }
 
-func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
+func TestIntegration_Reconcile_CompletedUsesRunFinalizer_WRK102(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -135,7 +135,7 @@ func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
 		run.Status)
 }
 
-func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure(t *testing.T) {
+func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure_WRK104(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -220,10 +220,10 @@ func TestIntegration_Reconcile_FailedUsesRunFinalizer(t *testing.T) {
 		run.Status)
 }
 
-// TestIntegration_Reconcile_OwnershipMismatchSkips guards the adversarial path:
+// TestIntegration_Reconcile_OwnershipMismatchSkips_WRK105 guards the adversarial path:
 // a worker reporting an in-flight run it doesn't own (no matching worker_tasks
 // row) must NOT touch either the run or any worker_tasks row.
-func TestIntegration_Reconcile_OwnershipMismatchSkips(t *testing.T) {
+func TestIntegration_Reconcile_OwnershipMismatchSkips_WRK105(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 

@@ -15,13 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestAuditList_CrossTenantIsolation verifies that a caller querying
+// TestAuditList_CrossTenantIsolation_ACC138 verifies that a caller querying
 // the audit log for a project they don't own never sees the other
 // project's rows. The handler uses projectIDFromContext — the cross-
 // tenant query param path is not exposed, but we assert the store is
 // called with the authenticated project id, not whatever the caller
 // might have passed.
-func TestAuditList_CrossTenantIsolation(t *testing.T) {
+func TestAuditList_CrossTenantIsolation_ACC138(t *testing.T) {
 	t.Parallel()
 
 	var storeProjectID atomic.Value

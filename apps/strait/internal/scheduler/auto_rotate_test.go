@@ -95,7 +95,7 @@ func (m *mockAutoRotateStore) AppendAuditEvents(ctx context.Context, events ...*
 	return nil
 }
 
-func TestAutoRotateAPIKeys_RotatesExpiredKey(t *testing.T) {
+func TestAutoRotateAPIKeys_RotatesExpiredKey_ACC054(t *testing.T) {
 	t.Parallel()
 
 	var createdKey *domain.APIKey
@@ -190,7 +190,7 @@ func TestAutoRotateAPIKeys_RotatesExpiredKey(t *testing.T) {
 		webhookPayload["new_key_prefix"])
 }
 
-func TestAutoRotateAPIKeys_SkipsKeyWithoutWebhook(t *testing.T) {
+func TestAutoRotateAPIKeys_SkipsKeyWithoutWebhook_ACC056(t *testing.T) {
 	t.Parallel()
 
 	var created atomic.Int32
@@ -579,7 +579,7 @@ func TestNotifyRotationWebhook_BlocksPlaintextEvenWithPrivateEndpoints(t *testin
 		called.Load())
 }
 
-func TestAutoRotateAPIKeys_WebhookFailureRevokesNewKeyKeepsOldActive(t *testing.T) {
+func TestAutoRotateAPIKeys_WebhookFailureRevokesNewKeyKeepsOldActive_ACC055(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

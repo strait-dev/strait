@@ -16,7 +16,7 @@ import (
 
 // -- JSON decoding adversarial tests.
 
-func TestDecodeJSON_DeeplyNestedObject(t *testing.T) {
+func TestDecodeJSON_DeeplyNestedObject_REST015(t *testing.T) {
 	t.Parallel()
 	depth := 1000
 	buf := strings.Repeat(`{"a":`, depth) + `1` + strings.Repeat(`}`, depth)
@@ -27,7 +27,7 @@ func TestDecodeJSON_DeeplyNestedObject(t *testing.T) {
 	_ = srv.decodeJSON(r, &target)
 }
 
-func TestDecodeJSON_InvalidUTF8(t *testing.T) {
+func TestDecodeJSON_InvalidUTF8_REST013(t *testing.T) {
 	t.Parallel()
 	data := []byte{0xff, 0xfe, 0xfd}
 	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
@@ -38,7 +38,7 @@ func TestDecodeJSON_InvalidUTF8(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestDecodeJSON_NullBytes(t *testing.T) {
+func TestDecodeJSON_NullBytes_REST014(t *testing.T) {
 	t.Parallel()
 	data := []byte(`{"key` + "\x00" + `":"val"}`)
 	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
@@ -48,7 +48,7 @@ func TestDecodeJSON_NullBytes(t *testing.T) {
 	_ = srv.decodeJSON(r, &target)
 }
 
-func TestDecodeJSON_HugeArray(t *testing.T) {
+func TestDecodeJSON_HugeArray_REST016(t *testing.T) {
 	t.Parallel()
 	var sb strings.Builder
 	sb.WriteString("[")
@@ -66,7 +66,7 @@ func TestDecodeJSON_HugeArray(t *testing.T) {
 	_ = srv.decodeJSON(r, &target)
 }
 
-func TestDecodeJSON_EmptyBody(t *testing.T) {
+func TestDecodeJSON_EmptyBody_REST011(t *testing.T) {
 	t.Parallel()
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(""))
 	r.Header.Set("Content-Type", "application/json")
@@ -75,7 +75,7 @@ func TestDecodeJSON_EmptyBody(t *testing.T) {
 	_ = srv.decodeJSON(r, &target)
 }
 
-func TestDecodeJSON_BodyExceedsMaxSize(t *testing.T) {
+func TestDecodeJSON_BodyExceedsMaxSize_REST017(t *testing.T) {
 	t.Parallel()
 	data := strings.Repeat("x", 2*1024*1024)
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(data))
@@ -86,7 +86,7 @@ func TestDecodeJSON_BodyExceedsMaxSize(t *testing.T) {
 	require.Error(t, err)
 }
 
-func FuzzDecodeJSONAdversarial(f *testing.F) {
+func FuzzDecodeJSONAdversarial_REST028(f *testing.F) {
 	f.Add([]byte("\x00\x01\x02\x03"))
 	f.Add([]byte(`{"a":"\u0000"}`))
 	f.Add([]byte(`{"` + strings.Repeat("a", 1000) + `":1}`))
@@ -104,13 +104,13 @@ func FuzzDecodeJSONAdversarial(f *testing.F) {
 
 // -- Pagination adversarial tests.
 
-func TestPagination_NegativeLimit(t *testing.T) {
+func TestPagination_NegativeLimit_REST120(t *testing.T) {
 	t.Parallel()
 	_, _, err := parsePaginationFromStrings("-1", "")
 	require.Error(t, err)
 }
 
-func TestPagination_OverflowLimit(t *testing.T) {
+func TestPagination_OverflowLimit_REST119(t *testing.T) {
 	t.Parallel()
 	_, _, err := parsePaginationFromStrings(fmt.Sprintf("%d", math.MaxInt64), "")
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestPagination_ExtremeDateCursor(t *testing.T) {
 	require.NotNil(t, cursor)
 }
 
-func TestPagination_EmptyCursor(t *testing.T) {
+func TestPagination_EmptyCursor_REST118(t *testing.T) {
 	t.Parallel()
 	limit, cursor, err := parsePaginationFromStrings("", "")
 	require.NoError(t, err)
@@ -139,7 +139,7 @@ func TestPagination_MalformedCursor(t *testing.T) {
 	require.Error(t, err)
 }
 
-func FuzzPaginationParams(f *testing.F) {
+func FuzzPaginationParams_REST126(f *testing.F) {
 	f.Add("10", "2024-01-01T00:00:00Z")
 	f.Add("-1", "")
 	f.Add("0", "invalid")
@@ -299,7 +299,7 @@ func FuzzPayloadSchemaDepth(f *testing.F) {
 
 // -- ID format validation tests.
 
-func TestValidateIDFormat_PathTraversal(t *testing.T) {
+func TestValidateIDFormat_PathTraversal_REST031(t *testing.T) {
 	t.Parallel()
 	err := validateIDFormat("../../etc/passwd")
 	require.Error(t, err)

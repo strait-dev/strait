@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace(t *testing.T) {
+func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace_REST102(t *testing.T) {
 	t.Parallel()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1", nil)

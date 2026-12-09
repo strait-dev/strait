@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateWindowsAgainstRetention(t *testing.T) {
+func TestValidateWindowsAgainstRetention_TRIG051(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{

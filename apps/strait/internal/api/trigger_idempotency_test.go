@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTriggerIdempotencyKeyPrefersPrimaryHeader(t *testing.T) {
+func TestTriggerIdempotencyKeyPrefersPrimaryHeader_RUNS030(t *testing.T) {
 	t.Parallel()
 
 	key, err := triggerIdempotencyKey(&TriggerJobInput{

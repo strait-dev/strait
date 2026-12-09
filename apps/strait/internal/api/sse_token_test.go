@@ -195,7 +195,7 @@ func TestHandleCreateSSEToken_UserScopesRespectExplicitOIDCUpperBound(t *testing
 	)
 }
 
-func TestParseSSEToken_Valid(t *testing.T) {
+func TestParseSSEToken_Valid_ACC093(t *testing.T) {
 	t.Parallel()
 
 	srv := NewServer(ServerDeps{

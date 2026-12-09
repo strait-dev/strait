@@ -112,10 +112,10 @@ func TestEnvironment_VariableValueInjection(t *testing.T) {
 	}
 }
 
-// TestEnvironment_CircularParentID verifies that setting an environment's parent
+// TestEnvironment_CircularParentID_PROJ027 verifies that setting an environment's parent
 // to itself does not cause infinite loops. The store layer is responsible for
 // preventing this; we verify the API layer does not panic.
-func TestEnvironment_CircularParentID(t *testing.T) {
+func TestEnvironment_CircularParentID_PROJ027(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -166,9 +166,9 @@ func TestEnvironment_DeepParentChain(t *testing.T) {
 	)
 }
 
-// TestEnvironment_VariableOverrideResolution verifies that child environment
+// TestEnvironment_VariableOverrideResolution_PROJ028 verifies that child environment
 // variables override parent variables in resolution.
-func TestEnvironment_VariableOverrideResolution(t *testing.T) {
+func TestEnvironment_VariableOverrideResolution_PROJ028(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -212,7 +212,7 @@ func TestEnvironment_VariableOverrideResolution(t *testing.T) {
 			"API_KEY"))
 }
 
-func TestEnvironment_MetadataResponsesDoNotLeakVariableValues(t *testing.T) {
+func TestEnvironment_MetadataResponsesDoNotLeakVariableValues_PROJ031(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -307,7 +307,7 @@ func TestEnvironment_EnvironmentScopedCallerCannotCreateEnvironment(t *testing.T
 	require.Error(t, err)
 }
 
-func TestEnvironment_RejectsParentOutsideProject(t *testing.T) {
+func TestEnvironment_RejectsParentOutsideProject_PROJ026(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -362,7 +362,7 @@ func TestEnvironment_EnvironmentScopedCallerCannotSetOtherParent(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestEnvironment_VariablesRouteRequiresSecretsRead(t *testing.T) {
+func TestEnvironment_VariablesRouteRequiresSecretsRead_PROJ052(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -681,9 +681,9 @@ func TestSecret_DecryptionRoundTrip(t *testing.T) {
 		Body.String(), "token-value")
 }
 
-// TestSecret_CrossEnvironmentIsolation verifies that secrets created for one
+// TestSecret_CrossEnvironmentIsolation_PROJ051 verifies that secrets created for one
 // environment are not returned when listing for a different environment.
-func TestSecret_CrossEnvironmentIsolation(t *testing.T) {
+func TestSecret_CrossEnvironmentIsolation_PROJ051(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

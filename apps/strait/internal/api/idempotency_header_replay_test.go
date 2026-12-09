@@ -14,12 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCompleteCapturesHandlerHeaders pins the contract that the handler
+// TestCompleteCapturesHandlerHeaders_REST040 pins the contract that the handler
 // headers visible at WriteHeader time are persisted alongside the body.
 // Pre-fix CompleteIdempotencyKey only saw status + body, so replays
 // silently dropped Content-Type, Location, Set-Cookie, ETag, and any
 // custom header the handler set.
-func TestCompleteCapturesHandlerHeaders(t *testing.T) {
+func TestCompleteCapturesHandlerHeaders_REST040(t *testing.T) {
 	t.Parallel()
 
 	var (

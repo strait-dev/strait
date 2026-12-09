@@ -80,7 +80,7 @@ func TestSignWebhookRequest_SignatureHeaderFormat(t *testing.T) {
 	require.NotContains(t, sig, "t=")
 }
 
-func TestWebhookSignatureHeaderHelpers(t *testing.T) {
+func TestWebhookSignatureHeaderHelpers_CRY003(t *testing.T) {
 	t.Parallel()
 
 	var sigHex hmacSignatureHex
@@ -90,7 +90,7 @@ func TestWebhookSignatureHeaderHelpers(t *testing.T) {
 	assert.Equal(t, "sha256="+strings.Repeat("a", len(sigHex)), webhookSHA256SignatureHeader(sigHex))
 }
 
-func TestSignWebhookRequest_ReplacesExistingHeaderValues(t *testing.T) {
+func TestSignWebhookRequest_ReplacesExistingHeaderValues_CRY004_SDK064(t *testing.T) {
 	t.Parallel()
 
 	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)

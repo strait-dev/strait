@@ -24,9 +24,9 @@ import (
 	"strait/internal/store"
 )
 
-// TestEventSource_FilterExpressionInjection verifies that SQL-like injection patterns
+// TestEventSource_FilterExpressionInjection_TRIG074 verifies that SQL-like injection patterns
 // in filter expressions are treated as plain string comparisons and do not cause errors.
-func TestEventSource_FilterExpressionInjection(t *testing.T) {
+func TestEventSource_FilterExpressionInjection_TRIG074(t *testing.T) {
 	t.Parallel()
 
 	maliciousFilters := []json.RawMessage{
@@ -95,9 +95,9 @@ func TestEventSource_FilterExpressionNestedPaths(t *testing.T) {
 	}
 }
 
-// TestEventSource_SchemaValidationBypass verifies that arbitrary JSON in the schema
+// TestEventSource_SchemaValidationBypass_TRIG063 verifies that arbitrary JSON in the schema
 // field is accepted without causing server errors (schema is stored as raw JSON).
-func TestEventSource_SchemaValidationBypass(t *testing.T) {
+func TestEventSource_SchemaValidationBypass_TRIG063(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -122,7 +122,7 @@ func TestEventSource_SchemaValidationBypass(t *testing.T) {
 		w.Code)
 }
 
-func TestEventSource_CreateSignatureSecretRequiresEncryptor(t *testing.T) {
+func TestEventSource_CreateSignatureSecretRequiresEncryptor_TRIG059(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -178,10 +178,10 @@ func TestEventSource_UpdateSignatureSecretRequiresEncryptor(t *testing.T) {
 	)
 }
 
-// TestEventSource_SignatureVerificationEmpty verifies that when the event source
+// TestEventSource_SignatureVerificationEmpty_TRIG058 verifies that when the event source
 // requires signature verification but no encryptor is configured, the server
 // fails closed before dispatching subscriptions.
-func TestEventSource_SignatureVerificationEmpty(t *testing.T) {
+func TestEventSource_SignatureVerificationEmpty_TRIG058(t *testing.T) {
 	t.Parallel()
 
 	subscriptionsCalled := false
@@ -228,9 +228,9 @@ func TestEventSource_SignatureVerificationWrongAlgorithm(t *testing.T) {
 	}
 }
 
-// TestEventSource_SignatureVerificationReplay verifies that replaying a valid signature
+// TestEventSource_SignatureVerificationReplay_TRIG057 verifies that replaying a valid signature
 // from one payload with a different payload fails validation.
-func TestEventSource_SignatureVerificationReplay(t *testing.T) {
+func TestEventSource_SignatureVerificationReplay_TRIG057(t *testing.T) {
 	t.Parallel()
 
 	secret := "test-secret-key"
@@ -280,11 +280,11 @@ func TestEventSource_MissingSignatureHeaderDoesNotLeakName(t *testing.T) {
 		"401 must not echo the configured signature header name")
 }
 
-// TestEventSource_SignatureReplayReleasedOnDispatchFailure is the regression
+// TestEventSource_SignatureReplayReleasedOnDispatchFailure_TRIG060 is the regression
 // guard for the replay-guard premature-commit bug: the replay key is claimed
 // before dispatch, so when a dispatch step fails the key must be released, or a
 // retry would be rejected as a replay and the event silently dropped.
-func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
+func TestEventSource_SignatureReplayReleasedOnDispatchFailure_TRIG060(t *testing.T) {
 	t.Parallel()
 
 	secret := "replay-secret"
@@ -328,9 +328,9 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 		"replay key must be released when dispatch fails so a retry is not blocked")
 }
 
-// TestEventSource_DispatchWithNullPayload verifies dispatching with a null payload
+// TestEventSource_DispatchWithNullPayload_TRIG062 verifies dispatching with a null payload
 // does not crash the server.
-func TestEventSource_DispatchWithNullPayload(t *testing.T) {
+func TestEventSource_DispatchWithNullPayload_TRIG062(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

@@ -239,7 +239,7 @@ func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 		Results[1].Status)
 }
 
-func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL(t *testing.T) {
+func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL_RUNS244(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -403,7 +403,7 @@ func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 		String(), "results")
 }
 
-func TestHandleBulkTrigger_SingleItem(t *testing.T) {
+func TestHandleBulkTrigger_SingleItem_RUNS240(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
@@ -429,7 +429,7 @@ func TestHandleBulkTrigger_SingleItem(t *testing.T) {
 		Results[0].Status)
 }
 
-func TestHandleBulkCancel_Success(t *testing.T) {
+func TestHandleBulkCancel_Success_RUNS161(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
 		"run-1": {ProjectID: "proj-1", ID: "run-1", Status: domain.RunStateRunning},

@@ -636,7 +636,7 @@ func TestE2E_FullLifecycle(t *testing.T) {
 	))
 }
 
-func TestE2E_IdempotentTrigger(t *testing.T) {
+func TestE2E_IdempotentTrigger_RUNS019(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-idempotent-" + newID())
@@ -1041,7 +1041,7 @@ func TestE2E_Stats(t *testing.T) {
 	))
 }
 
-func TestE2E_AuthRequired(t *testing.T) {
+func TestE2E_AuthRequired_REST098(t *testing.T) {
 	mustClean(t)
 
 	w := httptest.NewRecorder()
@@ -1425,7 +1425,7 @@ func TestE2E_IdempotencyKeyHitReturnsOriginal(t *testing.T) {
 	)
 }
 
-func TestE2E_IdempotencyKeyPerJobScoping(t *testing.T) {
+func TestE2E_IdempotencyKeyPerJobScoping_RUNS024(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-idem-scope-" + newID())
@@ -1442,7 +1442,7 @@ func TestE2E_IdempotencyKeyPerJobScoping(t *testing.T) {
 	))
 }
 
-func TestE2E_IdempotencyKeyReusableAfterTerminal(t *testing.T) {
+func TestE2E_IdempotencyKeyReusableAfterTerminal_RUNS021(t *testing.T) {
 	// Terminal runs within 24h are returned as idempotency hits to prevent
 	// duplicate execution. The same idempotency key should return the
 	// original completed run (not create a new one).

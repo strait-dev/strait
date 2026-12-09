@@ -16,7 +16,7 @@ func (failingReader) Read([]byte) (int, error) {
 	return 0, errors.New("random failed")
 }
 
-func TestExitCodeWritesDefaultOpenAPIPath(t *testing.T) {
+func TestExitCodeWritesDefaultOpenAPIPath_REST140(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	var gotPath string

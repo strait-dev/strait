@@ -23,7 +23,7 @@ func newSlackChannel(webhookURL string) *domain.NotificationChannel {
 	}
 }
 
-func TestSlackSender_Success(t *testing.T) {
+func TestSlackSender_Success_EVT150(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -40,7 +40,7 @@ func TestSlackSender_Success(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestSlackSender_EmptyWebhookURL(t *testing.T) {
+func TestSlackSender_EmptyWebhookURL_EVT152(t *testing.T) {
 	t.Parallel()
 	sender := NewSlackSender(&http.Client{})
 	ch := newSlackChannel("")
@@ -67,7 +67,7 @@ func TestSlackSender_InvalidConfig(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestSlackSender_StatusBoundary200(t *testing.T) {
+func TestSlackSender_StatusBoundary200_EVT151(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -182,7 +182,7 @@ func TestSlackSender_Non2xxStatus(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestSlackSender_NetworkError(t *testing.T) {
+func TestSlackSender_NetworkError_EVT153(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 

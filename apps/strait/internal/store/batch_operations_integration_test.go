@@ -58,7 +58,7 @@ func TestCreateBatchOperation(t *testing.T) {
 	)
 }
 
-func TestFinalizeBatchOperation(t *testing.T) {
+func TestFinalizeBatchOperation_RUNS245(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

@@ -70,7 +70,7 @@ func (s *dependentsStack) runState(t *testing.T, runID string) domain.RunStateNa
 func TestJobDependentsCache(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("PIPE-096 a finished run of a job nothing depends on stops costing a query", func(t *testing.T) {
+	t.Run("PIPE-202 a finished run of a job nothing depends on stops costing a query", func(t *testing.T) {
 		s := newDependentsStack(t)
 		job := testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project})
 		run := s.finishedRun(t, job)
@@ -81,7 +81,7 @@ func TestJobDependentsCache(t *testing.T) {
 		}, 10*time.Second, 20*time.Millisecond)
 	})
 
-	t.Run("PIPE-096 a dependency added later releases the run that waits for it", func(t *testing.T) {
+	t.Run("PIPE-202 a dependency added later releases the run that waits for it", func(t *testing.T) {
 		s := newDependentsStack(t)
 		upstream := testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project})
 		downstream := testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project})
@@ -103,7 +103,7 @@ func TestJobDependentsCache(t *testing.T) {
 		assert.Positive(t, s.queriesFor(t, done), "the job has a dependent now, so it is looked up again")
 	})
 
-	t.Run("PIPE-096 a callback sharing the cache is answered by the same listener", func(t *testing.T) {
+	t.Run("PIPE-202 a callback sharing the cache is answered by the same listener", func(t *testing.T) {
 		s := newDependentsStack(t)
 		counter := &testutil.RoundTrips{ScopedOnly: true}
 		pool, err := s.db.TracedPool(ctx, counter)
@@ -121,7 +121,7 @@ func TestJobDependentsCache(t *testing.T) {
 		assert.Zero(t, s.queriesFor(t, run), "what one callback learns answers the other")
 	})
 
-	t.Run("PIPE-096 without a listener every finished run is looked up", func(t *testing.T) {
+	t.Run("PIPE-202 without a listener every finished run is looked up", func(t *testing.T) {
 		s := newTimerStack(t)
 		counter := &testutil.RoundTrips{ScopedOnly: true}
 		pool, err := s.db.TracedPool(ctx, counter)

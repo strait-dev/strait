@@ -1528,7 +1528,7 @@ func TestHandleEventTriggerStream_DropsForeignEnvironmentMessage(t *testing.T) {
 		))
 }
 
-func TestHandleEventTriggerStream_ForwardsMatchingEnvironmentMessage(t *testing.T) {
+func TestHandleEventTriggerStream_ForwardsMatchingEnvironmentMessage_TRIG089(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

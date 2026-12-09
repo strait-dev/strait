@@ -18,7 +18,7 @@ func makeTime(s string) *time.Time {
 	return &t
 }
 
-func TestDebugView_AllStepsIncluded(t *testing.T) {
+func TestDebugView_AllStepsIncluded_PIPE173(t *testing.T) {
 	t.Parallel()
 	wfRun := &domain.WorkflowRun{
 		ProjectID:  "proj-1",
@@ -151,7 +151,7 @@ func TestDebugView_StepTimingAccuracy(t *testing.T) {
 	)
 }
 
-func TestDebugView_NilRun(t *testing.T) {
+func TestDebugView_NilRun_PIPE174(t *testing.T) {
 	t.Parallel()
 	_, err := BuildDebugView(nil, nil, nil, nil)
 	assert.Error(t, err)
@@ -159,7 +159,7 @@ func TestDebugView_NilRun(t *testing.T) {
 
 // Compare tests.
 
-func TestCompare_IdenticalRuns(t *testing.T) {
+func TestCompare_IdenticalRuns_PIPE175(t *testing.T) {
 	t.Parallel()
 	runA := &domain.WorkflowRun{ProjectID: "proj-1", ID: "a", Status: domain.WfStatusCompleted}
 	runB := &domain.WorkflowRun{ProjectID: "proj-1", ID: "b", Status: domain.WfStatusCompleted}

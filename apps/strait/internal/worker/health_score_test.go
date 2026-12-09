@@ -143,7 +143,7 @@ func TestEWMA(t *testing.T) {
 	}
 }
 
-func TestHealthScorer_NewEndpoint_StartsHealthy(t *testing.T) {
+func TestHealthScorer_NewEndpoint_StartsHealthy_INS033(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -158,7 +158,7 @@ func TestHealthScorer_NewEndpoint_StartsHealthy(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_SuccessSequence_StaysHealthy(t *testing.T) {
+func TestHealthScorer_SuccessSequence_StaysHealthy_INS034(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -185,7 +185,7 @@ func TestHealthScorer_SuccessSequence_StaysHealthy(t *testing.T) {
 		90.0)
 }
 
-func TestHealthScorer_FailureSequence_BecomesUnhealthy(t *testing.T) {
+func TestHealthScorer_FailureSequence_BecomesUnhealthy_INS035(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -214,7 +214,7 @@ func TestHealthScorer_FailureSequence_BecomesUnhealthy(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_DegradedEndpoint(t *testing.T) {
+func TestHealthScorer_DegradedEndpoint_INS036(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -245,7 +245,7 @@ func TestHealthScorer_DegradedEndpoint(t *testing.T) {
 	// With 50% success rate, the composite score should be in the degraded range.
 }
 
-func TestHealthScorer_Recovery(t *testing.T) {
+func TestHealthScorer_Recovery_INS038(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -286,7 +286,7 @@ func TestHealthScorer_Recovery(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_TimeoutAffectsScore(t *testing.T) {
+func TestHealthScorer_TimeoutAffectsScore_INS039(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -362,7 +362,7 @@ func TestHealthScorer_TotalRequestsIncrement(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_SamplesRepeatedSuccesses(t *testing.T) {
+func TestHealthScorer_SamplesRepeatedSuccesses_INS043(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store, WithHealthSuccessSampleInterval(time.Hour))
@@ -439,7 +439,7 @@ func TestHealthScorer_SamplingIsPerEndpoint(t *testing.T) {
 	require.Equal(t, 2, store.recordCallCount())
 }
 
-func TestThrottledConcurrency(t *testing.T) {
+func TestThrottledConcurrency_INS051(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name           string
@@ -592,7 +592,7 @@ func TestHealthScorer_ZeroJobTimeout(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_ScoreClampedToRange(t *testing.T) {
+func TestHealthScorer_ScoreClampedToRange_INS042(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)

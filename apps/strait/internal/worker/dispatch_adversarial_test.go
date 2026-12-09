@@ -58,7 +58,7 @@ func TestDispatch_ExpiredTTL_StillDispatches(t *testing.T) {
 
 // dispatch: unreachable endpoint URL -- should fail/retry
 
-func TestDispatch_ConnectionRefused_Fails(t *testing.T) {
+func TestDispatch_ConnectionRefused_Fails_DISP101(t *testing.T) {
 	t.Parallel()
 
 	// Start a server and immediately close it to get a port that refuses connections.
@@ -169,7 +169,7 @@ func TestDispatch_ZeroMaxAttempts_ExecutesOnce(t *testing.T) {
 
 // dispatch: context cancellation during execution
 
-func TestDispatch_ContextCancellation_HandledGracefully(t *testing.T) {
+func TestDispatch_ContextCancellation_HandledGracefully_DISP088(t *testing.T) {
 	t.Parallel()
 
 	// Use a slow endpoint (delays briefly) and cancel the context before it returns.
@@ -421,7 +421,7 @@ func TestDispatch_CircuitBreakerOpen_ParksBehindGate(t *testing.T) {
 
 // dispatch: circuit breaker check error -- system failure
 
-func TestDispatch_CircuitBreakerCheckError_SystemFails(t *testing.T) {
+func TestDispatch_CircuitBreakerCheckError_SystemFails_DISP124(t *testing.T) {
 	t.Parallel()
 
 	st := &mockExecutorStore{}
@@ -447,7 +447,7 @@ func TestDispatch_CircuitBreakerCheckError_SystemFails(t *testing.T) {
 
 // dispatch: empty endpoint URL -- should fail on HTTP dispatch
 
-func TestDispatch_EmptyEndpointURL_Fails(t *testing.T) {
+func TestDispatch_EmptyEndpointURL_Fails_DISP013(t *testing.T) {
 	t.Parallel()
 
 	st := &mockExecutorStore{}
@@ -538,7 +538,7 @@ func TestDispatch_EmptyResponseBody_Completes(t *testing.T) {
 
 // dispatch: unknown execution mode -- system failure
 
-func TestDispatch_UnknownExecutionMode_SystemFails(t *testing.T) {
+func TestDispatch_UnknownExecutionMode_SystemFails_DISP012(t *testing.T) {
 	t.Parallel()
 
 	st := &mockExecutorStore{}
@@ -602,7 +602,7 @@ func TestDispatch_BulkheadFull_Snoozes(t *testing.T) {
 
 // dispatch: endpoint returns various 5xx status codes
 
-func TestDispatch_Endpoint503_RetriesWithAttemptsRemaining(t *testing.T) {
+func TestDispatch_Endpoint503_RetriesWithAttemptsRemaining_DISP099(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -679,7 +679,7 @@ func TestDispatch_AdaptiveTimeout_CompletesWithP95Stats(t *testing.T) {
 
 // dispatchToEndpoint: request build error with malformed URL
 
-func TestDispatchToEndpoint_MalformedURL_ReturnsError(t *testing.T) {
+func TestDispatchToEndpoint_MalformedURL_ReturnsError_DISP014(t *testing.T) {
 	t.Parallel()
 
 	e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{})}

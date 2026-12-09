@@ -52,7 +52,7 @@ func TestHandleCreateProject_Success(t *testing.T) {
 	)
 }
 
-func TestHandleCreateProject_MissingFields(t *testing.T) {
+func TestHandleCreateProject_MissingFields_PROJ002(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -149,7 +149,7 @@ func TestHandleCreateProject_StoreError(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleGetProject_Success(t *testing.T) {
+func TestHandleGetProject_Success_PROJ006(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	ms := &APIStoreMock{
@@ -208,7 +208,7 @@ func TestHandleGetProject_StoreError(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleListProjects_Success(t *testing.T) {
+func TestHandleListProjects_Success_PROJ007(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	ms := &APIStoreMock{
@@ -534,7 +534,7 @@ func TestProjectEndpoints_InternalSecret(t *testing.T) {
 		w.Code)
 }
 
-func TestGetProject_InternalSecret_CrossOrgForbidden(t *testing.T) {
+func TestGetProject_InternalSecret_CrossOrgForbidden_PROJ009(t *testing.T) {
 	t.Parallel()
 	orgs := map[string]string{
 		"proj-A": "org-A",

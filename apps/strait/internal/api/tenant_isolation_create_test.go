@@ -60,9 +60,9 @@ func TestCreateEnvironment_SameProjectAllowed(t *testing.T) {
 	)
 }
 
-// TestCreateWebhookSubscription_CrossProjectBlocked verifies that an API key
+// TestCreateWebhookSubscription_CrossProjectBlocked_EVT079 verifies that an API key
 // for project A cannot create a webhook subscription in project B.
-func TestCreateWebhookSubscription_CrossProjectBlocked(t *testing.T) {
+func TestCreateWebhookSubscription_CrossProjectBlocked_EVT079(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -83,9 +83,9 @@ func TestCreateWebhookSubscription_CrossProjectBlocked(t *testing.T) {
 	)
 }
 
-// TestCreateDeploymentVersion_CrossProjectBlocked verifies that an API key
+// TestCreateDeploymentVersion_CrossProjectBlocked_RUNS220 verifies that an API key
 // for project A cannot create a deployment version in project B.
-func TestCreateDeploymentVersion_CrossProjectBlocked(t *testing.T) {
+func TestCreateDeploymentVersion_CrossProjectBlocked_RUNS220(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -106,9 +106,9 @@ func TestCreateDeploymentVersion_CrossProjectBlocked(t *testing.T) {
 	)
 }
 
-// TestFinalizeDeploymentVersion_CrossProjectBlocked verifies that finalize
+// TestFinalizeDeploymentVersion_CrossProjectBlocked_BUN073 verifies that finalize
 // rejects cross-project requests.
-func TestFinalizeDeploymentVersion_CrossProjectBlocked(t *testing.T) {
+func TestFinalizeDeploymentVersion_CrossProjectBlocked_BUN073(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -490,9 +490,9 @@ func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
 	)
 }
 
-// TestCreateJob_CrossProjectBlocked verifies that an API key for project A
+// TestCreateJob_CrossProjectBlocked_ACC135 verifies that an API key for project A
 // cannot create a job in project B.
-func TestCreateJob_CrossProjectBlocked(t *testing.T) {
+func TestCreateJob_CrossProjectBlocked_ACC135(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

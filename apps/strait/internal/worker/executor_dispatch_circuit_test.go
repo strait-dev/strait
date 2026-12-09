@@ -81,7 +81,7 @@ func TestExecutor_CircuitBreaker_RecordsFailure(t *testing.T) {
 		Load())
 }
 
-func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey(t *testing.T) {
+func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey_DISP122(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -123,7 +123,7 @@ func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey(t *testing.T
 			1])
 }
 
-func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
+func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey_RUNS134(t *testing.T) {
 	t.Parallel()
 
 	var failureKey string
@@ -153,7 +153,7 @@ func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
 			1])
 }
 
-func TestExecutor_CircuitBreaker_RecordsSuccess(t *testing.T) {
+func TestExecutor_CircuitBreaker_RecordsSuccess_DISP119(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
