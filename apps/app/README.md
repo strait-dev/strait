@@ -185,7 +185,7 @@ secrets out of git.
 | `VITE_GOOGLE_CLIENT_ID` | Google One Tap (client-side) |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth |
 | `RESEND_API_KEY` | Email delivery through Resend |
-| `RESEND_SUPPORT_EMAIL` | Sender for auth, invitation, and help emails |
+| `RESEND_SUPPORT_EMAIL` | From address for auth, invitation, and organization emails. Required when `RESEND_API_KEY` is set to a real key; there is no default |
 | `VITE_SENTRY_DSN` | Sentry client-side DSN |
 | `VITE_SENTRY_ENVIRONMENT` | Sentry environment tag reported by the client |
 | `SENTRY_ORG` | Sentry organization slug, used when uploading sourcemaps |

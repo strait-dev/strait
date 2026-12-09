@@ -42,7 +42,7 @@ import {
   STRAIT_API_SCOPES,
 } from "@/lib/oauth-scopes";
 import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
-import { getResend } from "@/lib/resend.server";
+import { getFromEmail, getResend } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
 import {
   removeAllOrganizationMembers,
@@ -197,7 +197,7 @@ const createAuth = () => {
       sendResetPassword: async ({ user, url }) => {
         const { html, text } = resetPasswordEmail({ name: user.name, url });
         await resend.emails.send({
-          from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+          from: getFromEmail(),
           to: user.email,
           subject: "Reset your Strait password",
           html,
@@ -210,7 +210,7 @@ const createAuth = () => {
       sendVerificationEmail: async ({ user, url }) => {
         const { html, text } = confirmAccountEmail({ name: user.name, url });
         await resend.emails.send({
-          from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+          from: getFromEmail(),
           to: user.email,
           subject: "Verify your email for Strait",
           html,
@@ -279,7 +279,7 @@ const createAuth = () => {
             inviteLink,
           });
           await resend.emails.send({
-            from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+            from: getFromEmail(),
             to: data.email,
             subject: `You've been invited to ${data.organization.name}`,
             html,
@@ -291,7 +291,7 @@ const createAuth = () => {
         sendMagicLink: async ({ email, url }) => {
           const { html, text } = magicLinkEmail({ email, url });
           await resend.emails.send({
-            from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+            from: getFromEmail(),
             to: email,
             subject: "Sign in to Strait",
             html,

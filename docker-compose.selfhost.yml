@@ -38,7 +38,8 @@ x-dashboard-env: &dashboard-env
   SECRET_ENCRYPTION_KEY: ""
   AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
   BETTER_AUTH_URL: ${DASHBOARD_ORIGIN:-http://localhost:3000}
-  # Sign-up and password mail needs a real key.
+  # Sign-up and password mail needs a real key. With a real key the dashboard
+  # also needs RESEND_SUPPORT_EMAIL (the from address) from .env.selfhost.
   RESEND_API_KEY: ${RESEND_API_KEY:-re_selfhost_placeholder}
 
 services:

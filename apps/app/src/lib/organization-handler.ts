@@ -11,7 +11,7 @@ import {
 } from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
-import { getResend } from "@/lib/resend.server";
+import { getFromEmail, getResend } from "@/lib/resend.server";
 import type {
   ResendOrganizationDeletionCodeResponseSchema,
   VerifyOrganizationDeletionResponseSchema,
@@ -266,7 +266,7 @@ export const requestOrganizationDeletionServerFn = createServerFn({
     );
 
     await getResend().emails.send({
-      from: "Strait <noreply@strait.dev>",
+      from: getFromEmail(),
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
       ...organizationVerificationCodeEmail({
@@ -403,7 +403,7 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
     });
 
     await getResend().emails.send({
-      from: "Strait <hello@usestrait.com>",
+      from: getFromEmail(),
       to: context.user.email,
       subject: "Organization deleted successfully",
       ...organizationDeletedEmail({
@@ -479,7 +479,7 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
     );
 
     await getResend().emails.send({
-      from: "Strait <hello@usestrait.com>",
+      from: getFromEmail(),
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
       ...organizationVerificationCodeEmail({
@@ -566,7 +566,7 @@ export const deleteLastOrganizationWithTokenServerFn = createServerFn({
 
     try {
       await getResend().emails.send({
-        from: "Strait <hello@usestrait.com>",
+        from: getFromEmail(),
         to: context.user.email,
         subject: "Organization deleted successfully",
         ...organizationDeletedEmail({

@@ -20,6 +20,7 @@ vi.mock("pg", () => ({
 
 vi.mock("@/lib/resend.server", () => ({
   getResend: () => ({ emails: { send: vi.fn() } }),
+  getFromEmail: () => "noreply@example.com",
 }));
 
 // Set required env vars before importing auth.server

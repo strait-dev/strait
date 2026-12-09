@@ -19,6 +19,7 @@ vi.mock("pg", () => ({
 
 vi.mock("@/lib/resend.server", () => ({
   getResend: () => ({ emails: { send: vi.fn() } }),
+  getFromEmail: () => "noreply@example.com",
 }));
 
 vi.stubEnv("AUTH_DATABASE_URL", "postgresql://test:test@localhost/test");
