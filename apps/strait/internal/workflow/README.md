@@ -74,7 +74,9 @@ A step transition is one transaction (`transition.go`, `advance.go`):
    (`store.StepStartWrite`), so a chain costs one statement less per step.
    The runs take a project rate limit lease (`queue.WithTxEnd`), credited at commit and returned on
    rollback, so the project's `project_rate_limits` row is locked once per lease and not once per
-   step end.
+   step end. A step end tops the lease of its projects up before it begins (`prepareLeases`, with no
+   transaction held), so its transaction spends tokens from memory and does not hold the row until its
+   commit.
 5. Close the pipeline run when no step is open.
 6. Commit, then run what must not happen for a transaction that rolled back: metrics,
    notifications, audit entries, step decisions, hooks, and releasing waiting job runs.

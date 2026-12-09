@@ -315,3 +315,60 @@ func TestIntegration_DUR320_EnqueueInTxOnAReportingTransactionFillsTheLeaseAtCom
 		assert.Equal(t, 5, runs)
 	})
 }
+
+// A transaction that begins after PrepareLease spends tokens from the process lease: it takes none
+// from the bucket row, which it would otherwise lock until its commit.
+func TestIntegration_PrepareLeaseLetsATransitionSkipTheBucketRow(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+
+	projectID := newID()
+	job := mustCreateJob(t, ctx, st, projectID)
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens:    100,
+		DefaultRefillPerSec: 0,
+		LocalLeaseSize:      10,
+	}, true)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool, queue.WithBackpressureController(bp)),
+		queue.PgQueConfig{TickInterval: 10 * time.Millisecond, ConsumerName: "preplease-" + newID()})
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
+
+	bucket := func() float64 {
+		var tokens float64
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID).Scan(&tokens))
+		return tokens
+	}
+
+	q.PrepareLeases(ctx, []string{projectID})
+	require.InDelta(t, 90, bucket(), 0.5, "the prepared lease is one lease of ten")
+
+	// The bucket row is locked by another transaction for the whole of this one, so a transition
+	// that asked it for a token would wait.
+	blocker, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback(ctx) }()
+	_, err = blocker.Exec(ctx, `SELECT 1 FROM project_rate_limits WHERE project_id = $1 FOR UPDATE`, projectID)
+	require.NoError(t, err)
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	var onCommit []func()
+	txCtx := queue.WithTxEnd(store.ContextWithTx(ctx, tx), func(afterCommit, _ func()) bool {
+		onCommit = append(onCommit, afterCommit)
+		return true
+	})
+	locked, cancel := context.WithTimeout(txCtx, 2*time.Second)
+	defer cancel()
+	for range 4 {
+		require.NoError(t, q.EnqueueInTx(locked, tx, acceptedRun(job, "")), "a prepared lease needs no bucket row")
+	}
+	require.NoError(t, tx.Commit(ctx))
+	for _, hook := range onCommit {
+		hook()
+	}
+	require.NoError(t, blocker.Rollback(ctx))
+
+	assert.InDelta(t, 90, bucket(), 0.5, "four runs spent four tokens of the lease and none of the bucket")
+}

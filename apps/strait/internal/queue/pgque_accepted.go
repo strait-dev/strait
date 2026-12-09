@@ -44,6 +44,20 @@ func (q *PgQueQueue) CheckRunRoutes(ctx context.Context, tx store.DBTX, runs []*
 	return nil
 }
 
+// preparedLeaseTokens is how many tokens PrepareLeases leaves in a project's lease: more than
+// the runs of a typical step end need, and far below a whole lease, so that tokens a project
+// does not spend wait in memory only briefly.
+const preparedLeaseTokens = 8
+
+// PrepareLeases tops up the backpressure lease of each project, so that a transaction that
+// begins next takes its tokens from memory and does not lock the project's bucket row until
+// it commits. Call it holding no transaction.
+func (q *PgQueQueue) PrepareLeases(ctx context.Context, projectIDs []string) {
+	for _, projectID := range projectIDs {
+		q.runWriter.backpressure.PrepareLease(ctx, projectID, preparedLeaseTokens)
+	}
+}
+
 // PrepareRoutes sets up routes. Call it holding no transaction.
 func (q *PgQueQueue) PrepareRoutes(ctx context.Context, routeKeys []string) error {
 	for _, routeKey := range routeKeys {

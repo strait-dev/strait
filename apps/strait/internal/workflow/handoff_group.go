@@ -79,6 +79,7 @@ func (s *StepCallback) finishRun(ctx context.Context, run *domain.JobRun) error 
 }
 
 func (s *StepCallback) finishRunAlone(ctx context.Context, run *domain.JobRun) error {
+	s.prepareLeases(ctx, run)
 	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		return s.finishJobStep(ctx, run)
 	})
@@ -156,6 +157,7 @@ func (g *handoffGroup) lead(ctx context.Context, s *StepCallback, req *handoffRe
 // recordHandoffs records the ends of the group's job runs in one transaction.
 func (s *StepCallback) recordHandoffs(ctx context.Context, group []*handoffRequest) error {
 	runs := lo.Map(group, func(req *handoffRequest, _ int) *domain.JobRun { return req.run })
+	s.prepareLeases(ctx, runs...)
 	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		return s.finishJobSteps(ctx, runs)
 	})

@@ -142,6 +142,45 @@ func (b *Backpressure) TryConsumeNInTx(ctx context.Context, tx store.DBTX, proje
 	return b.tryConsumeInCallerTx(ctx, tx, projectID, n)
 }
 
+// PrepareLease tops the process lease of a project up to want tokens, in one
+// statement of its own. Call it holding no transaction: a transaction that
+// fills the lease keeps the bucket row locked until it commits, and every other
+// transaction of the project waits for that row meanwhile. A transaction that
+// begins after this finds the tokens in the lease and takes none from the row.
+//
+// It is best effort. The bucket is the authority, so a project it cannot give
+// tokens to (empty, or a database error) leaves the lease as it was and the
+// enqueue that needs a token asks the bucket itself and is throttled there.
+func (b *Backpressure) PrepareLease(ctx context.Context, projectID string, want int) {
+	if b == nil || !b.admits(projectID, 1, b.db) || b.cfg.LocalLeaseSize <= 1 {
+		return
+	}
+	want = min(want, b.localLeaseSize())
+	for {
+		b.mu.Lock()
+		if b.localLeases[projectID] >= want {
+			b.mu.Unlock()
+			return
+		}
+		refill := b.leaseRefills[projectID]
+		if refill == nil {
+			refill = &leaseRefill{done: make(chan struct{})}
+			b.leaseRefills[projectID] = refill
+			b.mu.Unlock()
+			granted, err := b.consumeLease(ctx, b.db, projectID)
+			if err != nil {
+				granted = 0
+			}
+			b.endLeaseRefill(projectID, refill, granted, err)
+			return
+		}
+		b.mu.Unlock()
+		if waitForLeaseRefill(ctx, refill) != nil {
+			return
+		}
+	}
+}
+
 func (b *Backpressure) tryConsumeInCallerTx(ctx context.Context, tx store.DBTX, projectID string, n int) error {
 	if !b.admits(projectID, n, tx) {
 		return nil

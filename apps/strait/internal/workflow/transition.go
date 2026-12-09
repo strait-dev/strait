@@ -8,6 +8,8 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	storepkg "strait/internal/store"
+
+	"github.com/samber/lo"
 )
 
 // A step transition is one transaction: it locks the workflow run, records the
@@ -53,6 +55,29 @@ func runTransaction(
 	}
 }
 
+// leasePreparer is a queue that tops up the rate limit lease of projects with no
+// transaction held.
+type leasePreparer interface {
+	PrepareLeases(ctx context.Context, projectIDs []string)
+}
+
+// prepareLeases tops up the rate limit lease of the projects of runs before a
+// transition begins. The transition spends tokens from the lease, so it does not
+// lock the project's bucket row until its commit, which every other transition
+// of the project would wait for.
+func (s *StepCallback) prepareLeases(ctx context.Context, runs ...*domain.JobRun) {
+	if s.effects != nil || heldTransaction(ctx) {
+		return
+	}
+	preparer, ok := s.runQueue().(leasePreparer)
+	if !ok {
+		return
+	}
+	preparer.PrepareLeases(ctx, lo.Uniq(lo.FilterMap(runs, func(run *domain.JobRun, _ int) (string, bool) {
+		return run.ProjectID, run.ProjectID != ""
+	})))
+}
+
 // txRunQueue creates job runs on a transaction the caller holds.
 type txRunQueue interface {
 	EnqueueInTx(ctx context.Context, tx storepkg.DBTX, run *domain.JobRun) error
@@ -86,6 +111,18 @@ type effects struct {
 	rolledBack []func()
 	// decisions are written together: a fan-out holds back one step per child.
 	decisions []*domain.WorkflowStepDecision
+}
+
+// leaseTokens makes the runs a transition enqueues share one lease from the project's bucket
+// instead of taking a token each: the bucket row stays locked until the commit, so a token per
+// run serializes every transition of a project on that row. What the lease leaves goes to the
+// process once the transition commits.
+func (e *effects) leaseTokens(ctx context.Context) context.Context {
+	return queue.WithTxEnd(ctx, func(afterCommit, afterRollback func()) bool {
+		e.run = append(e.run, func(context.Context) { afterCommit() })
+		e.rolledBack = append(e.rolledBack, afterRollback)
+		return true
+	})
 }
 
 func (e *effects) flush(ctx context.Context) {
@@ -122,15 +159,7 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 	err := runTransaction(ctx, db, e.queue, func(txCtx context.Context, q *storepkg.Queries) error {
 		// This runs again after a serialization failure or an unprepared route.
 		pending = &effects{}
-		// The runs this transition enqueues share one lease from the project's bucket instead of
-		// taking a token each: the bucket row stays locked until the commit, so a token per
-		// run serializes every transition of a project on that row. What the lease leaves goes
-		// to the process once the transition commits.
-		txCtx = queue.WithTxEnd(txCtx, func(afterCommit, afterRollback func()) bool {
-			pending.run = append(pending.run, func(context.Context) { afterCommit() })
-			pending.rolledBack = append(pending.rolledBack, afterRollback)
-			return true
-		})
+		txCtx = pending.leaseTokens(txCtx)
 		bound, err := e.bind(txCtx, q, pending)
 		if err != nil {
 			return err
@@ -189,6 +218,7 @@ func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context
 	var pending *effects
 	err := runTransaction(ctx, db, s.runQueue(), func(txCtx context.Context, q *storepkg.Queries) error {
 		pending = &effects{}
+		txCtx = pending.leaseTokens(txCtx)
 		bound, err := s.bind(txCtx, q, pending)
 		if err != nil {
 			return err
@@ -196,6 +226,11 @@ func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context
 		return fn(txCtx, bound)
 	})
 	if err != nil {
+		if pending != nil {
+			for _, fn := range pending.rolledBack {
+				fn()
+			}
+		}
 		return err
 	}
 	pending.flush(ctx)

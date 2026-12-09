@@ -279,3 +279,91 @@ func TestDUR320_AnEnqueueOnAHeldTransactionKeepsTheLeaseWhenItCommits(t *testing
 		assert.Zero(t, b.leasedTokens("proj"))
 	})
 }
+
+// PrepareLease fills the lease in one statement of its own, so that the transaction that begins
+// next spends tokens from memory and does not lock the bucket row until its commit.
+func TestBackpressure_PrepareLease(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a lease below the wanted tokens is topped up with a whole lease and every token is credited", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+
+		b.PrepareLease(context.Background(), "proj", 4)
+
+		assert.Equal(t, []int{10}, ledger.statements())
+		assert.Equal(t, 10, b.leasedTokens("proj"), "the caller spends none, so the whole lease is in memory")
+	})
+
+	t.Run("a lease that holds the wanted tokens asks the bucket for nothing", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		b := leasedBackpressure(ledger.db())
+		b.addLocalLease("proj", 6)
+
+		b.PrepareLease(context.Background(), "proj", 4)
+
+		assert.Empty(t, ledger.statements())
+		assert.Equal(t, 6, b.leasedTokens("proj"))
+	})
+
+	t.Run("callers that arrive while a refill runs wait for it and take no lease of their own", func(t *testing.T) {
+		t.Parallel()
+		var asked atomic.Int32
+		release := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		b := leasedBackpressure(&mockDBTX{
+			queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				asked.Add(1)
+				entered <- struct{}{}
+				<-release
+				return &mockRow{scanFn: func(dest ...any) error {
+					*(dest[0].(*int)) = 90
+					*(dest[1].(*int)) = 100
+					*(dest[2].(*int)) = 100
+					return nil
+				}}
+			},
+		})
+
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() { b.PrepareLease(context.Background(), "proj", 4) })
+		}
+		<-entered
+		time.Sleep(50 * time.Millisecond)
+		close(release)
+		wg.Wait()
+
+		assert.EqualValues(t, 1, asked.Load(), "one refill serves every caller")
+		assert.Equal(t, 10, b.leasedTokens("proj"))
+	})
+
+	t.Run("a bucket that refuses leaves the lease empty and does not fail the caller", func(t *testing.T) {
+		t.Parallel()
+		b := leasedBackpressure(&mockDBTX{
+			queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+			},
+		})
+
+		b.PrepareLease(context.Background(), "proj", 4)
+
+		assert.Zero(t, b.leasedTokens("proj"))
+		b.mu.Lock()
+		_, inFlight := b.leaseRefills["proj"]
+		b.mu.Unlock()
+		assert.False(t, inFlight, "a refused refill ends, so the next caller refills for itself")
+	})
+
+	t.Run("a controller that does not limit, or none, does nothing", func(t *testing.T) {
+		t.Parallel()
+		ledger := &tokenLedger{}
+		off := NewBackpressure(ledger.db(), BackpressureConfig{LocalLeaseSize: 10}, false)
+		off.PrepareLease(context.Background(), "proj", 4)
+		(*Backpressure)(nil).PrepareLease(context.Background(), "proj", 4)
+
+		assert.Empty(t, ledger.statements())
+	})
+}

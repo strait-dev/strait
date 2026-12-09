@@ -211,6 +211,13 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   process has one, so the bucket row is locked for that statement and the request holds one
   connection at a time. The enqueue spends the advance token first (`spendAdmitted`). A token the
   request does not spend is not returned: admission is stricter, never looser.
+- A transition that creates many runs over its life tops the lease up before it begins
+  (`PgQueQueue.PrepareLeases`, `Backpressure.PrepareLease`): when the process lease of a project holds
+  fewer than eight tokens, one statement of its own on the pool takes a whole lease and credits all of
+  it to memory. The workflow's step ends call it with no transaction held, so the transaction spends
+  lease tokens, takes none from the bucket row, and does not lock the row until its commit. It is
+  best effort: a bucket that cannot give tokens leaves the lease as it was, and the enqueue that
+  needs a token asks the bucket itself and is throttled there.
 - `project_rate_limits` has no index on `updated_at`, and its pages are filled to 50 percent: a take
   rewrites the one row of a project, and an index on any column it sets would make every take write a
   new entry. `SampleAvailableTokens` sorts the rows (one per project) once per sample instead.
