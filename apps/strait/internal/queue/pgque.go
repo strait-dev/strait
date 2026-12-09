@@ -114,7 +114,9 @@ type pgQueRouteState struct {
 	queueName     string
 	configured    atomic.Bool
 	lastForceTick time.Time
-	activeBatch   *pgQueActiveBatch
+	// lastLagProbe is when the consumer lag was last read for the metric after a batch with events.
+	lastLagProbe time.Time
+	activeBatch  *pgQueActiveBatch
 }
 
 type pgQueRouteCacheEntry struct {

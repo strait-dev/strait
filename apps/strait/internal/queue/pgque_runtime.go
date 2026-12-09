@@ -27,11 +27,7 @@ func (q *PgQueQueue) ForceTick(ctx context.Context, routeKey string) error {
 }
 
 func (q *PgQueQueue) forceTickQueue(ctx context.Context, queueName string) error {
-	client := q.pgque(q.db)
-	if err := client.forceNextTick(ctx, queueName); err != nil {
-		return err
-	}
-	return client.ticker(ctx, queueName)
+	return q.pgque(q.db).forceTick(ctx, queueName)
 }
 
 func (q *PgQueQueue) routeState(routeKey string) *pgQueRouteState {

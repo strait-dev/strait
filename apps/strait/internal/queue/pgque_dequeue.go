@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"strait/internal/domain"
 
@@ -336,6 +337,10 @@ func (q *PgQueQueue) clearAckedBatch(state *pgQueRouteState, batch *pgQueActiveB
 	}
 }
 
+// pgQueLagProbeInterval is the least time between two reads of the consumer lag that follow a
+// batch with events.
+const pgQueLagProbeInterval = time.Second
+
 // activeBatchLocked requires state.mu to be held by the caller. PgQue batches
 // are acked as a unit, so local reservations must mutate state.activeBatch
 // synchronously with receive/ack bookkeeping.
@@ -350,10 +355,15 @@ func (q *PgQueQueue) activeBatchLocked(ctx context.Context, state *pgQueRouteSta
 			return nil, err
 		}
 		if len(messages) > 0 {
-			if lag, lagErr := client.consumerLag(ctx, queueName); lagErr == nil {
-				recordPgQueConsumerLag(ctx, lag)
-			} else {
-				q.logBackgroundError(ctx, "consumer_lag", "pgque consumer lag probe failed", lagErr)
+			// The lag of a batch with events only feeds a gauge, so it is read once per interval and
+			// not once per batch: at light load that read was a round trip per claim.
+			if time.Since(state.lastLagProbe) >= pgQueLagProbeInterval {
+				state.lastLagProbe = time.Now()
+				if lag, lagErr := client.consumerLag(ctx, queueName); lagErr == nil {
+					recordPgQueConsumerLag(ctx, lag)
+				} else {
+					q.logBackgroundError(ctx, "consumer_lag", "pgque consumer lag probe failed", lagErr)
+				}
 			}
 			batch := &pgQueActiveBatch{BatchID: messages[0].BatchID, Messages: messages}
 			state.activeBatch = batch

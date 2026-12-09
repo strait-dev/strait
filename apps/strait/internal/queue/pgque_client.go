@@ -172,9 +172,10 @@ func (c pgQueClient) tickerAll(ctx context.Context) error {
 	return nil
 }
 
-func (c pgQueClient) forceNextTick(ctx context.Context, queueName string) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.force_next_tick($1)`, queueName); err != nil {
-		return fmt.Errorf("pgque force next tick: %w", err)
+// forceTick forces the queue's next tick and runs its ticker in one statement.
+func (c pgQueClient) forceTick(ctx context.Context, queueName string) error {
+	if _, err := c.db.Exec(ctx, `SELECT queue_force_tick($1)`, queueName); err != nil {
+		return fmt.Errorf("pgque force tick %s: %w", queueName, err)
 	}
 	return nil
 }

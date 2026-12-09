@@ -171,6 +171,11 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - **Receive with `queue_receive`**, never `pgque.receive`. Every process receives under one consumer name,
   and PgQue's own locking raises `does not see tick <NULL>` when another process moves the cursor meanwhile
   (`specs/sharedconsumer`).
+- **A forced tick is one statement.** `queue_force_tick` (migration 000061) runs PgQue's forced tick
+  and the ticker together with its caller's rights, so the application role needs no new grant.
+- **The lag read after a full batch is throttled.** It feeds only a gauge, so it runs at most once a
+  second (`pgQueLagProbeInterval`). The read after an empty batch decides whether to receive again and
+  is never skipped.
 - **The ready-event payload is read and written by hand** (`marshalPgQueReadyEventText`,
   `decodePgQueReadyEvent`): flat JSON of strings and integers. A new member of another kind needs the
   reader changed first, in a release before the writer.
