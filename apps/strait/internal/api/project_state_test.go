@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
+	"sync/atomic"
 	"testing"
 
 	"strait/internal/domain"
@@ -114,10 +116,22 @@ func TestUnwritableProjectGate(t *testing.T) {
 			{http.MethodPost, "/v1/runs/bulk-cancel", `{"run_ids":["run-1"]}`},
 		} {
 			ms := projectStateStore(store.ProjectState{Suspended: true}, nil)
+			// A lookup is a failure of this subtest, so the first one names its caller.
+			var lookup atomic.Pointer[string]
+			answer := ms.GetProjectStateFunc
+			ms.GetProjectStateFunc = func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
+				stack := string(debug.Stack())
+				lookup.CompareAndSwap(nil, &stack)
+				return answer(ctx, scope)
+			}
 			w := serve(t, ms, allowed.method, allowed.path, allowed.body)
 
 			assert.NotContains(t, w.Body.String(), "project is suspended", "%s %s", allowed.method, allowed.path)
-			assert.Empty(t, ms.GetProjectStateCalls(), "%s %s must not depend on the project state", allowed.method, allowed.path)
+			caller := ""
+			if stack := lookup.Load(); stack != nil {
+				caller = *stack
+			}
+			assert.Empty(t, ms.GetProjectStateCalls(), "%s %s must not depend on the project state; first lookup from:\n%s", allowed.method, allowed.path, caller)
 		}
 	})
 
