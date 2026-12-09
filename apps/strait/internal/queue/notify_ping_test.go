@@ -149,7 +149,7 @@ func TestDUR312_NotifierDetectsAHalfOpenListen(t *testing.T) {
 			t.Fatal("a notification after a ping was lost")
 		}
 		cancel()
-		<-done
+		assert.ErrorIs(t, <-done, context.Canceled, "the loop ends with the cancellation that stopped it")
 	})
 
 	t.Run("DUR-312 every LISTEN is followed by a wake so a missed notification is read", func(t *testing.T) {
