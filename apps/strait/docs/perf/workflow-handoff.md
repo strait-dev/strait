@@ -57,11 +57,59 @@ Before is v2 at bbc2a8170, after is v2 at cb11c4171.
 | Diamond | max sustainable load (runs/s) | 25 | 25 |
 | Diamond | handoff p99 at common load (ms) | 898 | 886 |
 
-## What did not move
+## What did not move in the first two changes
 
-The maximum sustainable load of the chain and the diamond did not change. Both are held by a
-handoff p99 of about one second at the lowest load, which is the same before and after and does not
-shrink with fewer statements, so the wait is not in the handoff transaction. The diamond start p99
-at the common load read 233 ms after against 76 ms before in a single run, which is noise until a
-repeat says otherwise. The chain and diamond gap to master in `capacity.md` is therefore not closed
-by this work.
+The first two changes did not move the maximum sustainable load of the chain and the diamond. Both
+were held by a handoff p99 of about one second at the lowest load, which was the same before and
+after and did not shrink with fewer statements, so the wait was not in the handoff transaction. The
+next section names it.
+
+## The one second wait
+
+Cause: a missed wake. A step end commits the next step's run and its ready event, and the commit
+wakes the executor. The claim that answers the wake forces a tick so the event becomes visible to
+`receive`, but a forced tick is rate limited to one per 50 ms per route. A claim that came within
+50 ms of the last forced tick skipped the tick, saw an empty queue, and spent the wake. The event
+then waited for the next poll, `POLLER_INTERVAL`, one second. A chain hits this on almost every
+step, because the step end that queues step N+1 arrives right behind the claim of step N.
+
+Fix, in `internal/queue`:
+
+- A claim that finds the forced tick gap not yet passed waits out the rest of it
+  (`PgQueConfig.ForcedTickGap`, default 10 ms) and then ticks, instead of skipping the tick.
+- A claim that returned fewer events than the receive window does not look for a second batch. The
+  second batch only held events that arrived later, and each of those woke the executor itself, so
+  the extra round trips only added latency.
+
+Engine transactions also lease project rate limit tokens now (`internal/workflow/transition.go` and
+`EnqueueInTx`). Every step end took one token from the project's `project_rate_limits` row, and the
+row lock held until commit serialized all of a project's transactions: 57 percent of lock waits in
+the diamond at 25 runs a second. A transaction now takes a lease of tokens at commit and spends it
+locally.
+
+Handoff p99 at the lowest load of each area, default configuration, one run each on the shared
+4 vCPU box (ms):
+
+| Area | Before | After |
+|---|---:|---:|
+| Chain of 50 steps | 1031 | 58 to 66 |
+| Diamond | 842 | 67 to 103 |
+
+Maximum sustainable load, default configuration:
+
+| Area | Unit | Before | After | Master |
+|---|---|---:|---:|---:|
+| Chain of 50 steps | chains/s | 0 | 8 | 0 |
+| Fan-out 1,000 wide | fan-outs started together | 4 | 4 | 2 |
+| Diamond | runs/s | 25 | 25 | 50 |
+
+The diamond is still short of master. After the changes Postgres CPU per unit (16.9 ms) is on par
+with master, but at 50 runs a second the handoff p99 reads about 2.8 s with the 50 connection
+pool, most of it idle in transaction. With `DB_MAX_CONNS=200` the diamond completes 184 units a
+second at a load of 50 with a handoff p99 of 905 ms and 1.7 percent shed, which is just outside the
+1 percent objective. Closing the rest is a pool and group commit matter, not a wake matter.
+
+Single chain latency, measured by `TestStepHandoffLatency` in `internal/crash` against real
+processes on the shared 4 vCPU box with the poll set to 30 s so only the wake can start a step:
+p50 28 to 51 ms, p99 63 to 143 ms over 50 handoffs. The target of 50 ms p99 is not reliably met
+there; the test bound is 250 ms p99, which the one second wait failed by a wide margin.
