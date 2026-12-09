@@ -66,6 +66,16 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return out.String(), nil
 }
 
+// statementTrack is what pg_stat_statements counts. "all" includes the statements a function runs,
+// so the RLS helpers and PgQue functions show; SYSBENCH_STATEMENT_TRACK=top counts only what a
+// client sent, which is the number of round trips.
+func statementTrack() string {
+	if track := os.Getenv("SYSBENCH_STATEMENT_TRACK"); track == "top" {
+		return track
+	}
+	return "all"
+}
+
 // startInfra (re)creates both containers and waits until they answer.
 func startInfra(ctx context.Context) (*infra, error) {
 	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
@@ -79,7 +89,7 @@ func startInfra(ctx context.Context) (*infra, error) {
 		"-c", "max_wal_senders=10",
 		"-c", "max_connections=400",
 		"-c", "shared_preload_libraries=pg_stat_statements",
-		"-c", "pg_stat_statements.track=all",
+		"-c", "pg_stat_statements.track="+statementTrack(),
 		"-c", "pg_stat_statements.max=10000",
 	); err != nil {
 		return nil, err
