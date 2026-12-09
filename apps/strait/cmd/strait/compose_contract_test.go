@@ -125,6 +125,71 @@ func TestSelfhostComposeStack(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "${RESEND_API_KEY:-re_selfhost_placeholder}", selfhost["strait-app"].Environment["RESEND_API_KEY"])
 	})
+
+	// The server refuses to start with a mail key and no from address, so its defaults
+	// are empty (the dashboard's placeholder key would make a stack without mail fail)
+	// and a value the operator sets in .env.selfhost reaches it.
+	t.Run("the mail key and from address reach the server, empty by default", func(t *testing.T) {
+		t.Parallel()
+		api := selfhost["strait"].Environment
+		for _, name := range []string{"RESEND_API_KEY", "RESEND_FROM_EMAIL"} {
+			assert.Empty(t, resolveCompose(t, api[name], nil), "%s defaults to empty so a stack without mail starts", name)
+			assert.Equal(t, "operator-"+name,
+				resolveCompose(t, api[name], map[string]string{name: "operator-" + name}), name)
+		}
+		assert.NotContains(t, api["RESEND_API_KEY"], "re_selfhost_placeholder")
+	})
+
+	t.Run("the API allows the dashboard origin unless CORS_ALLOWED_ORIGINS is set", func(t *testing.T) {
+		t.Parallel()
+		cors := selfhost["strait"].Environment["CORS_ALLOWED_ORIGINS"]
+		assert.Equal(t, "http://localhost:3000", resolveCompose(t, cors, nil))
+		assert.Equal(t, "https://dashboard.example.com",
+			resolveCompose(t, cors, map[string]string{"DASHBOARD_ORIGIN": "https://dashboard.example.com"}))
+		assert.Equal(t, "https://a.example.com,https://b.example.com",
+			resolveCompose(t, cors, map[string]string{
+				"DASHBOARD_ORIGIN":     "https://dashboard.example.com",
+				"CORS_ALLOWED_ORIGINS": "https://a.example.com,https://b.example.com",
+			}))
+		assert.Equal(t, "https://dashboard.example.com", resolveCompose(t, selfhost["strait-app"].Environment["BETTER_AUTH_URL"],
+			map[string]string{"DASHBOARD_ORIGIN": "https://dashboard.example.com"}), "the dashboard origin sets both sides")
+	})
+}
+
+// resolveCompose expands the ${NAME:-default} and ${NAME} forms a compose value uses, with env
+// as the variables of .env.selfhost. A default may hold another reference.
+func resolveCompose(t *testing.T, value string, env map[string]string) string {
+	t.Helper()
+	var out strings.Builder
+	for i := 0; i < len(value); i++ {
+		if !strings.HasPrefix(value[i:], "${") {
+			out.WriteByte(value[i])
+			continue
+		}
+		depth, end := 0, -1
+		for j := i; j < len(value) && end < 0; j++ {
+			switch {
+			case strings.HasPrefix(value[j:], "${"):
+				depth++
+				j++
+			case value[j] == '}':
+				depth--
+				if depth == 0 {
+					end = j
+				}
+			}
+		}
+		require.GreaterOrEqual(t, end, 0, "unterminated reference in %q", value)
+		name, fallback, hasDefault := strings.Cut(value[i+2:end], ":-")
+		require.NotContains(t, name, ":", "only the default form is resolved: %q", value)
+		if got := env[name]; got != "" {
+			out.WriteString(got)
+		} else if hasDefault {
+			out.WriteString(resolveCompose(t, fallback, env))
+		}
+		i = end
+	}
+	return out.String()
 }
 
 // The self-hosted server connects as roles that are not the database owner,

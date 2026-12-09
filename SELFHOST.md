@@ -47,7 +47,7 @@ from a browser. If you serve the dashboard from another address, for example beh
 `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together. To allow more than one origin, set `CORS_ALLOWED_ORIGINS` itself to a comma-separated list; it overrides `DASHBOARD_ORIGIN` for the API.
 
 Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in
-`.env.selfhost`; without a real key no verification mail is sent, so nobody can sign in to the
+`.env.selfhost`; both reach the dashboard and the API. Without a real key no verification mail is sent, so nobody can sign in to the
 dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification
 email, on a domain verified in your Resend account. It has no default: with a real key and no address,
 the API refuses to start and the dashboard answers every request with an error that names it. The API

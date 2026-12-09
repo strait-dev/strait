@@ -95,6 +95,12 @@ services:
       # when the dashboard is not served at http://localhost:3000, or
       # CORS_ALLOWED_ORIGINS for a list of several origins.
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-${DASHBOARD_ORIGIN:-http://localhost:3000}}
+      # Notification email. Both are empty unless set in .env.selfhost, and the
+      # server refuses to start with a key and no from address, so a stack
+      # without mail needs neither. These do not default to the dashboard's
+      # placeholder key.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
     depends_on:
       strait-roles:
         condition: service_completed_successfully
