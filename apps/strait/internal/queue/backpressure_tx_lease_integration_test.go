@@ -250,3 +250,68 @@ func TestIntegration_DUR321_ARequestCanSpendTheWholeBucket(t *testing.T) {
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&runs))
 	assert.Equal(t, bucket, runs)
 }
+
+// DUR-320: a caller that creates runs on its own transaction with EnqueueInTx, as a workflow
+// transition does, takes a lease once its transaction commits. A token per run would lock the
+// bucket row of the project until each commit, and every transition of the project would queue
+// behind it.
+func TestIntegration_DUR320_EnqueueInTxOnAReportingTransactionFillsTheLeaseAtCommit(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+
+	projectID := newID()
+	job := mustCreateJob(t, ctx, st, projectID)
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens:    100,
+		DefaultRefillPerSec: 0,
+		LocalLeaseSize:      10,
+	}, true)
+	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool, queue.WithBackpressureController(bp)),
+		queue.PgQueConfig{TickInterval: 10 * time.Millisecond, ConsumerName: "dur320d-" + newID()})
+	require.NoError(t, q.PrepareRouteForJob(ctx, job))
+
+	bucket := func() float64 {
+		var tokens float64
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID).Scan(&tokens))
+		return tokens
+	}
+	transition := func(commit bool) {
+		tx, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		var onCommit, onRollback []func()
+		txCtx := queue.WithTxEnd(store.ContextWithTx(ctx, tx), func(afterCommit, afterRollback func()) bool {
+			onCommit, onRollback = append(onCommit, afterCommit), append(onRollback, afterRollback)
+			return true
+		})
+		require.NoError(t, q.EnqueueInTx(txCtx, tx, acceptedRun(job, "")))
+		end, hooks := tx.Rollback, onRollback
+		if commit {
+			end, hooks = tx.Commit, onCommit
+		}
+		require.NoError(t, end(ctx))
+		for _, hook := range hooks {
+			hook()
+		}
+	}
+
+	t.Run("DUR-320 five committed transitions take one lease of ten from the bucket", func(t *testing.T) {
+		for range 5 {
+			transition(true)
+		}
+		assert.InDelta(t, 90, bucket(), 0.5, "five runs took one lease, not five separate tokens")
+	})
+
+	t.Run("DUR-320 a transition that rolls back returns its tokens and keeps no lease", func(t *testing.T) {
+		before := bucket()
+		for range 12 {
+			transition(false)
+		}
+		// The lease the five commits left is spent first, and nothing the rolled back ones took stays.
+		assert.InDelta(t, before, bucket(), 0.5)
+		var runs int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&runs))
+		assert.Equal(t, 5, runs)
+	})
+}
