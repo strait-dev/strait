@@ -142,8 +142,16 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 }
 
 // EnqueueInTx is Enqueue on the caller's transaction. An error leaves the transaction to be
-// rolled back.
+// rolled back. A caller that reports how its transaction ends (WithTxEnd) keeps the bucket lease
+// the enqueue takes, so its enqueues stop asking the bucket row for a token each.
 func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
+	leaseCtx, stored := leasesOnHeldTx(ctx)
+	err := q.enqueueInTx(leaseCtx, tx, run)
+	stored(err == nil)
+	return err
+}
+
+func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
 	ready := normalizePgQueEnqueueStatus(run)
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueInTx")
 	defer span.End()

@@ -72,6 +72,9 @@ A step transition is one transaction (`transition.go`, `advance.go`):
 4. Start the ready steps the run's limits and conditions allow. Plain job steps are enqueued
    together. A single step starts in the statement that creates its job run
    (`store.StepStartWrite`), so a chain costs one statement less per step.
+   The runs take a project rate limit lease (`queue.WithTxEnd`), credited at commit and returned on
+   rollback, so the project's `project_rate_limits` row is locked once per lease and not once per
+   step end.
 5. Close the pipeline run when no step is open.
 6. Commit, then run what must not happen for a transaction that rolled back: metrics,
    notifications, audit entries, step decisions, hooks, and releasing waiting job runs.

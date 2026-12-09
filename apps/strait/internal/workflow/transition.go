@@ -82,6 +82,8 @@ func (b boundQueue) EnqueueRuns(ctx context.Context, runs []*domain.JobRun) erro
 // effects are what a transition does once it has committed.
 type effects struct {
 	run []func(context.Context)
+	// rolledBack run when the transition ends without committing.
+	rolledBack []func()
 	// decisions are written together: a fan-out holds back one step per child.
 	decisions []*domain.WorkflowStepDecision
 }
@@ -120,6 +122,15 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 	err := runTransaction(ctx, db, e.queue, func(txCtx context.Context, q *storepkg.Queries) error {
 		// This runs again after a serialization failure or an unprepared route.
 		pending = &effects{}
+		// The runs this transition enqueues share one lease from the project's bucket instead of
+		// taking a token each: the bucket row stays locked until the commit, so a token per
+		// run serializes every transition of a project on that row. What the lease leaves goes
+		// to the process once the transition commits.
+		txCtx = queue.WithTxEnd(txCtx, func(afterCommit, afterRollback func()) bool {
+			pending.run = append(pending.run, func(context.Context) { afterCommit() })
+			pending.rolledBack = append(pending.rolledBack, afterRollback)
+			return true
+		})
 		bound, err := e.bind(txCtx, q, pending)
 		if err != nil {
 			return err
@@ -127,6 +138,11 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 		return fn(txCtx, bound)
 	})
 	if err != nil {
+		if pending != nil {
+			for _, fn := range pending.rolledBack {
+				fn()
+			}
+		}
 		return err
 	}
 	pending.flush(ctx)
