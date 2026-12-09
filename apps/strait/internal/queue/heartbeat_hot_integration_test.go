@@ -136,7 +136,14 @@ func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
 		}
 		take() // the first take inserts the bucket
 
-		const takes = 200
+		// A HOT update needs room on the page of the row. The fill factor leaves
+		// that room, and pruning makes more once the page is full, but pruning needs
+		// the cleanup lock of the page, which the server does not give while another
+		// process (a checkpoint, the background writer) holds a pin on it. A busy
+		// shared server then costs the one update that finds the page full its HOT
+		// chance. Few enough takes to fit in the room the fill factor leaves need no
+		// pruning, so the count depends on the index layout alone.
+		const takes = 40
 		before := tableUpdates(t, ctx, conn, "project_rate_limits")
 		for range takes {
 			take()

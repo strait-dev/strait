@@ -23,7 +23,12 @@ func TestWorkflowStepRunFinishIsHOT(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	const steps = 50
+	// A HOT update needs room on the page of the row, and the fill factor leaves a
+	// little. Pruning makes more once a page is full, but it needs the cleanup lock of
+	// the page, which a busy shared server does not always give. Few enough step runs
+	// to fit in the room the fill factor leaves need no pruning, so the count depends
+	// on the index layout alone.
+	const steps = 8
 	ids := make([]string, 0, steps)
 	for range steps {
 		_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-hot"), domain.StepRunning)

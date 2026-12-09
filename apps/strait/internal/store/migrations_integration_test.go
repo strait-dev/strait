@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/url"
 	"sort"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -122,6 +123,17 @@ func embeddedUpTo(t *testing.T, max uint) fstest.MapFS {
 
 const pgqueVendorVersion = 1
 
+// pgqueObjectChange matches a statement that creates, alters, drops, comments on, grants on or
+// empties an object of the pgque schema. A function of another schema that calls a pgque function
+// changes none of its objects, so it does not match.
+var pgqueObjectChange = regexp.MustCompile(
+	`(?is)\b(create|alter|drop|comment\s+on|grant|revoke|truncate)\b[^;$]*?\bpgque\s*\.`)
+
+// changesPgqueObjects reports whether the migration body holds a statement of that kind.
+func changesPgqueObjects(body string) bool {
+	return pgqueObjectChange.MatchString(body)
+}
+
 func TestDBFullDeploy(t *testing.T) {
 	ctx := context.Background()
 	pool, connStr := blankDatabase(t)
@@ -136,7 +148,7 @@ func TestDBFullDeploy(t *testing.T) {
 		for _, f := range files {
 			body, err := fs.ReadFile(migrations.FS, f.Path)
 			require.NoError(t, err)
-			touches := strings.Contains(strings.ToLower(string(body)), "pgque.")
+			touches := changesPgqueObjects(string(body))
 			if f.Version == pgqueVendorVersion {
 				vendorStem = f.Name
 				require.True(t, touches, "%s is the PgQue install", f.Name)
@@ -608,4 +620,22 @@ func TestDB088V1DatabaseIsRefused(t *testing.T) {
 
 		require.ErrorIs(t, store.New(pool).CheckMigrationState(ctx, nil), store.ErrMigrationV1Database)
 	})
+}
+
+func TestChangesPgqueObjects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want bool
+	}{
+		"create table":       {"CREATE TABLE pgque.extra (id int);", true},
+		"alter table":        {"ALTER TABLE pgque.queue ADD COLUMN x int;", true},
+		"drop function":      {"DROP FUNCTION IF EXISTS pgque.ticker(text);", true},
+		"grant":              {"GRANT EXECUTE ON FUNCTION pgque.ticker(text) TO app;", true},
+		"calls from a body":  {"CREATE FUNCTION queue_force_tick(p text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pgque.ticker(p); END; $$;", false},
+		"no pgque reference": {"CREATE TABLE jobs (id int);", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, changesPgqueObjects(tc.body))
+		})
+	}
 }
