@@ -111,6 +111,10 @@ commit-msg:
   commands:
     conventional_commits:
       # The header is the first line, at most 100 characters, as commitlint
-      # (config-conventional) checks it in CI.
-      run: "head -n 1 {1} | grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' && awk 'NR==1 { exit !(length($0) <= 100) }' {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message, header at most 100 characters' && exit 1)"
+      # (config-conventional) checks it in CI. perl counts characters, not
+      # bytes, whatever the locale: awk length() counts bytes in the C locale,
+      # so a header with accents or CJK text was measured longer than commitlint
+      # measures it. A character outside the BMP counts as two, as it does in
+      # the JavaScript string length commitlint uses.
+      run: "head -n 1 {1} | grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' && perl -CS -e 'my $h = <STDIN>; chomp $h; my $n = length $h; $n += () = $h =~ /[\\x{10000}-\\x{10FFFF}]/g; exit($n <= 100 ? 0 : 1)' < {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message, header at most 100 characters' && exit 1)"
       fail_text: "Commit message must follow Conventional Commits format: type(scope): message, with a header of at most 100 characters"
