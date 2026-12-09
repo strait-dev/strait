@@ -26,8 +26,8 @@ const (
 	wakeIdleClaims = 4
 )
 
-// nextWakePollGap is the gap after a poll that claimed claimed runs: wider while polls fill up,
-// back toward base as they do not.
+// nextWakePollGap is the gap after a poll that claimed the given number of runs: wider while polls
+// fill up, back toward base as they do not.
 func nextWakePollGap(gap, base, ceiling time.Duration, claimed int) time.Duration {
 	if base <= 0 {
 		return 0
