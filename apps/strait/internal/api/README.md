@@ -68,7 +68,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requirePermission`, and
    `refuseUnwritableProject` (a suspended or deleting project answers before any work).
 4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any
-   transaction; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
+   transaction, and a workflow trigger tops up the project's rate limit lease first
+   (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
+   lock the project's bucket row until it commits; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
    answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
    project set as the row level security scope.
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns

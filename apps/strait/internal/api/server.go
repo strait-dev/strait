@@ -661,7 +661,10 @@ type Server struct {
 	queue            queue.Queue
 	// enqueueAdmitter takes a project's enqueue token before the request
 	// transaction begins. Nil when the queue has no token bucket.
-	enqueueAdmitter            enqueueAdmitter
+	enqueueAdmitter enqueueAdmitter
+	// leasePreparer tops a project's rate limit lease up before a workflow trigger begins its
+	// transaction. Nil when the queue has no token bucket.
+	leasePreparer              leasePreparer
 	enqueueAdmissions          metric.Int64Counter
 	pubsub                     pubsub.Publisher
 	config                     *config.Config
@@ -964,6 +967,9 @@ func NewServer(deps ServerDeps) *Server {
 
 	// The instrument is a no-op when it cannot be made.
 	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total")
+	if preparer, ok := deps.Queue.(leasePreparer); ok {
+		srv.leasePreparer = preparer
+	}
 	if admitter, ok := deps.Queue.(enqueueAdmitter); ok {
 		srv.enqueueAdmitter = admitter
 		srv.enqueueAdmissions, _ = otel.Meter("strait").Int64Counter("strait_api_enqueue_admissions_total")

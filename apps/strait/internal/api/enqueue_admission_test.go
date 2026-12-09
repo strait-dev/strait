@@ -113,3 +113,75 @@ func (s *Server) withEnqueueAdmitter(a enqueueAdmitter) *Server {
 	s.enqueueAdmitter = a
 	return s
 }
+
+type fakeLeasePreparer struct {
+	projects chan []string
+}
+
+func (f *fakeLeasePreparer) PrepareLeases(_ context.Context, projectIDs []string) {
+	f.projects <- projectIDs
+}
+
+func TestIsWorkflowTriggerRequest(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPost, "/v1/workflows/wf-1/trigger", true},
+		{http.MethodPost, "/v1/workflows/wf-1/trigger/", true},
+		{http.MethodPost, "/v1/workflows//trigger", false},
+		{http.MethodPost, "/v1/workflows/wf-1/runs/trigger", false},
+		{http.MethodPost, "/v1/workflows/wf-1/trigger/bulk", false},
+		{http.MethodGet, "/v1/workflows/wf-1/trigger", false},
+		{http.MethodPost, "/v1/jobs/job-1/trigger", false},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequestWithContext(context.Background(), c.method, c.path, nil)
+		assert.Equal(t, c.want, isWorkflowTriggerRequest(req), "%s %s", c.method, c.path)
+	}
+}
+
+func TestPrepareLeaseBeforeTx(t *testing.T) {
+	t.Parallel()
+	request := func(path string, scopes ...string) *http.Request {
+		ctx := context.WithValue(context.Background(), ctxScopesKey, scopes)
+		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
+		ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
+		return httptest.NewRequestWithContext(ctx, http.MethodPost, path, nil)
+	}
+	serverWith := func(preparer *fakeLeasePreparer) *Server {
+		srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+		srv.leasePreparer = preparer
+		return srv
+	}
+
+	t.Run("a caller that may trigger workflows has the lease of its project topped up", func(t *testing.T) {
+		t.Parallel()
+		preparer := &fakeLeasePreparer{projects: make(chan []string, 1)}
+		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/workflows/wf-1/trigger", domain.ScopeWorkflowsTrigger), "proj-1")
+		assert.Equal(t, []string{"proj-1"}, <-preparer.projects)
+	})
+
+	t.Run("a caller that may not trigger workflows prepares nothing", func(t *testing.T) {
+		t.Parallel()
+		preparer := &fakeLeasePreparer{projects: make(chan []string, 1)}
+		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/workflows/wf-1/trigger", domain.ScopeJobsRead), "proj-1")
+		assert.Empty(t, preparer.projects)
+	})
+
+	t.Run("a request that does not trigger a workflow prepares nothing", func(t *testing.T) {
+		t.Parallel()
+		preparer := &fakeLeasePreparer{projects: make(chan []string, 1)}
+		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/jobs/job-1/trigger", domain.ScopeWorkflowsTrigger), "proj-1")
+		assert.Empty(t, preparer.projects)
+	})
+
+	t.Run("a server whose queue has no lease to prepare goes on", func(t *testing.T) {
+		t.Parallel()
+		assert.NotPanics(t, func() {
+			newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil).
+				prepareLeaseBeforeTx(request("/v1/workflows/wf-1/trigger", domain.ScopeWorkflowsTrigger), "proj-1")
+		})
+	})
+}

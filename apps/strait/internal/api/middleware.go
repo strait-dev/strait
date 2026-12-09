@@ -1140,6 +1140,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		if !proceed {
 			return
 		}
+		s.prepareLeaseBeforeTx(r, projectID)
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		tx, err := s.txPool.Begin(admissionCtx)
 		admissionCancel()

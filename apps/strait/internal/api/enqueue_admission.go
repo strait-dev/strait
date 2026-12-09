@@ -21,6 +21,43 @@ type enqueueAdmitter interface {
 	AdmitEnqueue(ctx context.Context, projectID string) error
 }
 
+// leasePreparer tops up a project's rate limit lease with no transaction held.
+type leasePreparer interface {
+	PrepareLeases(ctx context.Context, projectIDs []string)
+}
+
+// isWorkflowTriggerRequest reports whether r triggers a workflow, which creates the runs of its
+// first steps in the request's transaction.
+func isWorkflowTriggerRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/workflows/")
+	if !ok {
+		return false
+	}
+	workflowID, tail, ok := strings.Cut(rest, "/")
+	return ok && workflowID != "" && tail == "trigger"
+}
+
+// prepareLeaseBeforeTx tops up the project's rate limit lease for a request that triggers a
+// workflow, before the request begins its transaction. The request then spends tokens from the
+// process lease and takes none from the bucket row, which it would otherwise lock until it commits
+// while every other trigger of the project waits for the row and holds a connection meanwhile.
+//
+// Nothing is spent and nothing is refused here: the tokens stay the project's, in memory, and the
+// enqueue in the transaction still asks the bucket when the lease is empty. A caller without the
+// permission to trigger prepares nothing.
+func (s *Server) prepareLeaseBeforeTx(r *http.Request, projectID string) {
+	ctx := r.Context()
+	if s.leasePreparer == nil || !isWorkflowTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
+		return
+	}
+	prepareCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
+	defer cancel()
+	s.leasePreparer.PrepareLeases(prepareCtx, []string{projectID})
+}
+
 // isSingleTriggerRequest reports whether r triggers one run of a job.
 func isSingleTriggerRequest(r *http.Request) bool {
 	if r.Method != http.MethodPost {
