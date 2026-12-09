@@ -68,7 +68,7 @@ func TestEventKeyConflictKeepsTransactionUsable(t *testing.T) {
 	}
 	require.NoError(t, q.CreateEventTrigger(ctx, newTrigger("order.created")))
 
-	t.Run("EVT-078 a taken event key is refused and the transaction commits other work", func(t *testing.T) {
+	t.Run("REST-200 a taken event key is refused and the transaction commits other work", func(t *testing.T) {
 		commitsOtherWorkAfterRefusal(t,
 			func(ctx context.Context, txq *store.Queries) error {
 				return txq.CreateEventTrigger(ctx, newTrigger("order.created"))
@@ -93,7 +93,7 @@ func TestProjectSlugConflictKeepsTransactionUsable(t *testing.T) {
 	const org = "org-project-slug-tx"
 	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: testutil.ID("proj-slug-a-" + newID()), OrgID: org, Name: "a", Slug: "same"}))
 
-	t.Run("PROJ-081 a taken project slug is refused and the transaction commits other work", func(t *testing.T) {
+	t.Run("REST-201 a taken project slug is refused and the transaction commits other work", func(t *testing.T) {
 		otherID := testutil.ID("proj-slug-c-" + newID())
 		commitsOtherWorkAfterRefusal(t,
 			func(ctx context.Context, txq *store.Queries) error {
@@ -127,7 +127,7 @@ func TestEnvironmentDeleteConflictKeepsTransactionUsable(t *testing.T) {
 	child := &domain.Environment{ProjectID: projectID, Name: "child", Slug: "child", ParentID: parent.ID}
 	require.NoError(t, q.CreateEnvironment(ctx, projectScope, child))
 
-	t.Run("ENV-005 deleting an environment others inherit from is refused and the transaction commits other work", func(t *testing.T) {
+	t.Run("REST-202 deleting an environment others inherit from is refused and the transaction commits other work", func(t *testing.T) {
 		ctx := context.Background()
 		tx, err := testDB.Pool.Begin(ctx)
 		require.NoError(t, err)
@@ -160,7 +160,7 @@ func TestCreateConflictsKeepTransactionUsable(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: projectID, Name: "create conflicts"}))
 
-	t.Run("JOB-002 a taken job slug is refused and the transaction commits other work", func(t *testing.T) {
+	t.Run("REST-203 a taken job slug is refused and the transaction commits other work", func(t *testing.T) {
 		first := baseJob(newID(), projectID)
 		first.Slug = "taken"
 		require.NoError(t, q.CreateJob(ctx, first))
@@ -182,7 +182,7 @@ func TestCreateConflictsKeepTransactionUsable(t *testing.T) {
 		assert.Equal(t, 1, n, "the work after the refusal was committed")
 	})
 
-	t.Run("ENV-006 a taken environment slug is refused on create and rename, and the transaction commits other work", func(t *testing.T) {
+	t.Run("REST-204 a taken environment slug is refused on create and rename, and the transaction commits other work", func(t *testing.T) {
 		taken := &domain.Environment{ProjectID: projectID, Name: "taken", Slug: "taken"}
 		require.NoError(t, q.CreateEnvironment(ctx, projectScope, taken))
 		renamed := &domain.Environment{ProjectID: projectID, Name: "renamed", Slug: "renamed"}
@@ -209,7 +209,7 @@ func TestCreateConflictsKeepTransactionUsable(t *testing.T) {
 		assert.Equal(t, 1, n, "the work after the refusals was committed")
 	})
 
-	t.Run("SEC-002 a taken secret key is refused and the transaction commits other work", func(t *testing.T) {
+	t.Run("REST-205 a taken secret key is refused and the transaction commits other work", func(t *testing.T) {
 		env := &domain.Environment{ProjectID: projectID, Name: "secrets", Slug: "secrets"}
 		require.NoError(t, q.CreateEnvironment(ctx, projectScope, env))
 		newSecret := func(key string) *domain.JobSecret {

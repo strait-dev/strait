@@ -88,7 +88,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		return rec.Code, rec.Body.String()
 	}
 
-	t.Run("JOB-001 a job under a taken slug conflicts", func(t *testing.T) {
+	t.Run("REST-191 a job under a taken slug conflicts", func(t *testing.T) {
 		body := `{"project_id":"` + projectID + `","name":"dup","slug":"dup-job","endpoint_url":"https://example.com/hook"}`
 		code, resp := post("/v1/jobs", body)
 		require.Equal(t, http.StatusCreated, code, resp)
@@ -97,7 +97,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, resp)
 	})
 
-	t.Run("ENV-001 an environment under a taken slug conflicts", func(t *testing.T) {
+	t.Run("REST-192 an environment under a taken slug conflicts", func(t *testing.T) {
 		body := `{"project_id":"` + projectID + `","name":"qa","slug":"qa"}`
 		code, resp := post("/v1/environments", body)
 		require.Equal(t, http.StatusCreated, code, resp)
@@ -106,7 +106,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, resp)
 	})
 
-	t.Run("ENV-002 renaming an environment onto a taken slug conflicts", func(t *testing.T) {
+	t.Run("REST-193 renaming an environment onto a taken slug conflicts", func(t *testing.T) {
 		code, resp := post("/v1/environments", `{"project_id":"`+projectID+`","name":"other","slug":"other"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
 		id := jsonField(t, resp, "id")
@@ -115,7 +115,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	})
 
-	t.Run("ENV-003 deleting an environment others inherit from conflicts", func(t *testing.T) {
+	t.Run("REST-194 deleting an environment others inherit from conflicts", func(t *testing.T) {
 		code, resp := post("/v1/environments", `{"project_id":"`+projectID+`","name":"parent","slug":"parent"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
 		parent := jsonField(t, resp, "id")
@@ -126,7 +126,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	})
 
-	t.Run("ENV-004 deleting an environment jobs run in conflicts", func(t *testing.T) {
+	t.Run("REST-195 deleting an environment jobs run in conflicts", func(t *testing.T) {
 		code, resp := post("/v1/environments", `{"project_id":"`+projectID+`","name":"busy","slug":"busy"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
 		busy := jsonField(t, resp, "id")
@@ -137,7 +137,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	})
 
-	t.Run("SEC-001 a secret under a taken key conflicts", func(t *testing.T) {
+	t.Run("REST-196 a secret under a taken key conflicts", func(t *testing.T) {
 		code, resp := post("/v1/environments", `{"project_id":"`+projectID+`","name":"secrets","slug":"secrets"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
 		body := `{"project_id":"` + projectID + `","secret_key":"DUP_KEY","value":"v","environment":"secrets"}`
@@ -148,7 +148,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, resp)
 	})
 
-	t.Run("CAN-001 a second job canary conflicts", func(t *testing.T) {
+	t.Run("REST-197 a second job canary conflicts", func(t *testing.T) {
 		code, resp := post("/v1/jobs", `{"project_id":"`+projectID+`","name":"canary","slug":"canary-job","endpoint_url":"https://example.com/hook"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
 		jobID := jsonField(t, resp, "id")
@@ -163,7 +163,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, resp)
 	})
 
-	t.Run("OIDC-001 a second mapping of a claim value conflicts", func(t *testing.T) {
+	t.Run("REST-198 a second mapping of a claim value conflicts", func(t *testing.T) {
 		roles, err := api.admin.ListProjectRolesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, roles)
@@ -176,7 +176,7 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, resp)
 	})
 
-	t.Run("CAN-002 a second workflow canary conflicts", func(t *testing.T) {
+	t.Run("REST-199 a second workflow canary conflicts", func(t *testing.T) {
 		code, resp := post("/v1/workflows", `{"project_id":"`+projectID+`","name":"canary wf","slug":"canary-wf"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
 		workflowID := jsonField(t, resp, "id")
