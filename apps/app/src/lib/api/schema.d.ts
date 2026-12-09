@@ -4528,6 +4528,46 @@ export type paths = {
     patch?: never;
     trace?: never;
   };
+  "/v1/workflow-dead-letters": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List workflow dead letters
+     * @description Returns the workflow events of the project that failed on the first try and on ten retries, newest first. Requires the workflows:read scope and a key that is not bound to an environment.
+     */
+    get: operations["list-workflow-dead-letters"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/workflow-dead-letters/{deadLetterID}/replay": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Replay a workflow dead letter
+     * @description Removes the dead letter and tries its event again at once, with a fresh set of retries. Requires the workflows:write scope and a key that is not bound to an environment.
+     */
+    post: operations["replay-workflow-dead-letter"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/workflow-policies/{projectID}": {
     parameters: {
       query?: never;
@@ -5341,22 +5381,7 @@ export type components = {
        * @description Canonical Strait error code
        * @enum {string}
        */
-      code:
-        | "bad_request"
-        | "authentication_required"
-        | "forbidden"
-        | "not_found"
-        | "conflict"
-        | "invalid_run_state"
-        | "validation_failed"
-        | "rate_limited"
-        | "limit_exceeded"
-        | "enqueue_throttled"
-        | "internal_error"
-        | "service_unavailable"
-        | "service_degraded"
-        | "method_not_allowed"
-        | "gateway_timeout";
+      code: "bad_request" | "authentication_required" | "forbidden" | "not_found" | "conflict" | "invalid_run_state" | "validation_failed" | "rate_limited" | "limit_exceeded" | "enqueue_throttled" | "internal_error" | "service_unavailable" | "service_degraded" | "method_not_allowed" | "gateway_timeout";
       /**
        * Format: int64
        * @description The amount used when the call was refused
@@ -6986,13 +7011,7 @@ export type components = {
       /** Format: date-time */
       expires_at?: string;
       /** @enum {string} */
-      failure_reason?:
-        | "job_error"
-        | "system_error"
-        | "crash"
-        | "non_retryable"
-        | "unreachable"
-        | "code_changed";
+      failure_reason?: "job_error" | "system_error" | "crash" | "non_retryable" | "unreachable" | "code_changed";
       /** Format: date-time */
       finished_at?: string;
       /** Format: date-time */
@@ -7035,18 +7054,7 @@ export type components = {
       /** Format: date-time */
       started_at?: string;
       /** @enum {string} */
-      status:
-        | "scheduled"
-        | "queued"
-        | "running"
-        | "waiting"
-        | "paused"
-        | "completed"
-        | "failed"
-        | "timed_out"
-        | "expired"
-        | "canceled"
-        | "dead_letter";
+      status: "scheduled" | "queued" | "running" | "waiting" | "paused" | "completed" | "failed" | "timed_out" | "expired" | "canceled" | "dead_letter";
       tags?: {
         [key: string]: string;
       };
@@ -7671,13 +7679,7 @@ export type components = {
         /** Format: date-time */
         expires_at?: string;
         /** @enum {string} */
-        failure_reason?:
-          | "job_error"
-          | "system_error"
-          | "crash"
-          | "non_retryable"
-          | "unreachable"
-          | "code_changed";
+        failure_reason?: "job_error" | "system_error" | "crash" | "non_retryable" | "unreachable" | "code_changed";
         /** Format: date-time */
         finished_at?: string;
         /** Format: date-time */
@@ -7718,18 +7720,7 @@ export type components = {
         /** Format: date-time */
         started_at?: string;
         /** @enum {string} */
-        status:
-          | "scheduled"
-          | "queued"
-          | "running"
-          | "waiting"
-          | "paused"
-          | "completed"
-          | "failed"
-          | "timed_out"
-          | "expired"
-          | "canceled"
-          | "dead_letter";
+        status: "scheduled" | "queued" | "running" | "waiting" | "paused" | "completed" | "failed" | "timed_out" | "expired" | "canceled" | "dead_letter";
         tags?: {
           [key: string]: string;
         };
@@ -8767,6 +8758,24 @@ export type components = {
       received_at?: string;
       status: string;
     };
+    WorkflowDeadLetter: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://api.strait.dev/schemas/WorkflowDeadLetter.json
+       */
+      readonly $schema?: string;
+      /** Format: int64 */
+      attempts: number;
+      /** Format: date-time */
+      dead_at: string;
+      id: string;
+      kind: string;
+      last_error: string;
+      project_id: string;
+      subject_id: string;
+      workflow_run_id?: string;
+    };
     WorkflowGraphResponse: {
       /**
        * Format: uri
@@ -8877,17 +8886,7 @@ export type components = {
       /** Format: date-time */
       started_at?: string;
       /** @enum {string} */
-      status:
-        | "pending"
-        | "running"
-        | "paused"
-        | "completed"
-        | "failed"
-        | "timed_out"
-        | "canceled"
-        | "compensating"
-        | "compensated"
-        | "compensation_failed";
+      status: "pending" | "running" | "paused" | "completed" | "failed" | "timed_out" | "canceled" | "compensating" | "compensated" | "compensation_failed";
       tags?: {
         [key: string]: string;
       };
@@ -8946,12 +8945,7 @@ export type components = {
       stage_notifications?: unknown;
       step_ref: string;
       /** @enum {string} */
-      step_type?:
-        | "job"
-        | "approval"
-        | "sub_workflow"
-        | "wait_for_event"
-        | "sleep";
+      step_type?: "job" | "approval" | "sub_workflow" | "wait_for_event" | "sleep";
       sub_workflow_id?: string;
       /** Format: int64 */
       timeout_secs_override?: number;
@@ -16870,9 +16864,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["EventSubscription"][]
-            | null;
+          "application/json": components["schemas"]["EventSubscription"][] | null;
         };
       };
       /** @description Bad Request */
@@ -17143,9 +17135,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["DispatchEventResponse"]
-            | components["schemas"]["ErrorResponse"];
+          "application/json": components["schemas"]["DispatchEventResponse"] | components["schemas"]["ErrorResponse"];
         };
       };
     };
@@ -21128,9 +21118,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["NotificationChannel"][]
-            | null;
+          "application/json": components["schemas"]["NotificationChannel"][] | null;
         };
       };
       /** @description Bad Request */
@@ -21470,9 +21458,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["NotificationDelivery"][]
-            | null;
+          "application/json": components["schemas"]["NotificationDelivery"][] | null;
         };
       };
       /** @description Bad Request */
@@ -27171,9 +27157,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["CostHistoryEntry"][]
-            | null;
+          "application/json": components["schemas"]["CostHistoryEntry"][] | null;
         };
       };
       /** @description Bad Request */
@@ -27341,9 +27325,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["ProjectCostEntry"][]
-            | null;
+          "application/json": components["schemas"]["ProjectCostEntry"][] | null;
         };
       };
       /** @description Bad Request */
@@ -27852,9 +27834,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json":
-            | components["schemas"]["WebhookSubscription"][]
-            | null;
+          "application/json": components["schemas"]["WebhookSubscription"][] | null;
         };
       };
       /** @description Bad Request */
@@ -28409,6 +28389,150 @@ export interface operations {
       };
       /** @description Unauthorized */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  "list-workflow-dead-letters": {
+    parameters: {
+      query?: {
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PaginatedResponse"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  "replay-workflow-dead-letter": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        deadLetterID: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkflowDeadLetter"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown;
         };
