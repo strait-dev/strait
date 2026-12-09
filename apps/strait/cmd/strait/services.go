@@ -149,7 +149,7 @@ func connectPool(
 	instrument ...func(*pgxpool.Config),
 ) (*pgxpool.Pool, error) {
 	// The API answers a malformed id with 400 from what the first tracer records.
-	tracers := []pgx.QueryTracer{store.MalformedIDTracer{}}
+	tracers := []pgx.QueryTracer{store.RefusalTracer{}}
 	if cfg.DBTraceStatements {
 		tracers = append(tracers, otelpgx.NewTracer(), telemetry.SentryPGXTracer{})
 	}

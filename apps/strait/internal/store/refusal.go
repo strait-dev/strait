@@ -72,11 +72,6 @@ func ContextWithRefusals(ctx context.Context) (context.Context, *Refusals) {
 // statement, including those on a transaction.
 type RefusalTracer struct{}
 
-// MalformedIDTracer is the former name of RefusalTracer.
-//
-// Deprecated: use RefusalTracer.
-type MalformedIDTracer = RefusalTracer
-
 var (
 	_ pgx.QueryTracer = RefusalTracer{}
 	_ pgx.BatchTracer = RefusalTracer{}

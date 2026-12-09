@@ -36,7 +36,7 @@ func newAppRoleAPI(t *testing.T) appRoleAPI {
 }
 
 // newAppRoleAPIWithTracer is newAppRoleAPI on a pool that reports to tracer, as the
-// server's pool reports to store.MalformedIDTracer.
+// server's pool reports to store.RefusalTracer.
 func newAppRoleAPIWithTracer(t *testing.T, tracer pgx.QueryTracer) appRoleAPI {
 	t.Helper()
 	ctx := context.Background()
