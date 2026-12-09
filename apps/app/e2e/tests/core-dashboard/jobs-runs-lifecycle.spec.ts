@@ -92,10 +92,10 @@ test.describe("Jobs and runs lifecycle", () => {
 
     await expect(page.getByRole("region", { name: "Runs" })).toBeVisible();
     await expect(
-      page.getByRole("link", { name: completedRunId.slice(0, 8) }).first()
+      page.getByRole("link", { name: completedRunId.slice(-8) }).first()
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: failedRunId.slice(0, 8) }).first()
+      page.getByRole("link", { name: failedRunId.slice(-8) }).first()
     ).toBeVisible();
     await expect(page.getByText(/completed|succeeded/i).first()).toBeVisible();
     await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();

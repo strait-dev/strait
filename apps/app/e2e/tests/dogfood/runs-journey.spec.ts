@@ -18,7 +18,7 @@ test.describe("Dogfood runs journey", () => {
 
       await page.getByLabel("Search").fill(completed.run.id);
       await expect(
-        page.getByRole("link", { name: completed.run.id.slice(0, 8) }).first()
+        page.getByRole("link", { name: completed.run.id.slice(-8) }).first()
       ).toBeVisible({ timeout: 15_000 });
       await expect(
         page.getByText(/completed|succeeded/i).first()
@@ -27,7 +27,7 @@ test.describe("Dogfood runs journey", () => {
       await page.getByLabel("Search").fill(failed.run.id);
       const failedRow = page
         .getByRole("row", {
-          name: new RegExp(failed.run.id.slice(0, 8)),
+          name: new RegExp(failed.run.id.slice(-8)),
         })
         .first();
       await expect(failedRow).toBeVisible({ timeout: 15_000 });
@@ -41,7 +41,7 @@ test.describe("Dogfood runs journey", () => {
         .toMatch(/queued|running|waiting|completed|failed|dead_letter/);
 
       await page
-        .getByRole("link", { name: failed.run.id.slice(0, 8) })
+        .getByRole("link", { name: failed.run.id.slice(-8) })
         .first()
         .click();
       await expect(page).toHaveURL(new RegExp(`/app/runs/${failed.run.id}`));

@@ -52,7 +52,7 @@ test.describe("Workflow detail dashboard", () => {
 
     await expect(page.getByText("Total runs")).toBeVisible();
     await expect(
-      page.getByText(observedRun.id.slice(0, 8), { exact: true })
+      page.getByText(observedRun.id.slice(-8), { exact: true })
     ).toBeVisible();
     await expect(
       page.getByText(/running|completed|failed/i).first()
@@ -65,7 +65,7 @@ test.describe("Workflow detail dashboard", () => {
     await expect(
       page.getByRole("row", {
         name: new RegExp(
-          `${observedRun.id.slice(0, 8)}.*\\s(running|completed|failed)\\s`,
+          `${observedRun.id.slice(-8)}.*\\s(running|completed|failed)\\s`,
           "i"
         ),
       })
@@ -128,12 +128,12 @@ test.describe("Workflow detail dashboard", () => {
     );
 
     await expect(
-      page.getByText(failedRun.id.slice(0, 8), { exact: true })
+      page.getByText(failedRun.id.slice(-8), { exact: true })
     ).toBeVisible();
     await selectTab(page, "Recent runs");
     await expect(
       page.getByRole("row", {
-        name: new RegExp(`${failedRun.id.slice(0, 8)}.*\\sfailed\\s`, "i"),
+        name: new RegExp(`${failedRun.id.slice(-8)}.*\\sfailed\\s`, "i"),
       })
     ).toBeVisible();
   });

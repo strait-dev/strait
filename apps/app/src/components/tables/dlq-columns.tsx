@@ -4,6 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { RunSummary } from "@/hooks/api/types";
 import { EyeIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
 type DlqColumnActions = {
@@ -30,9 +31,10 @@ export const createDlqColumns = (
           actions.onView?.(row.original);
         }}
         size="xs"
+        title={row.original.id}
         variant="link"
       >
-        {row.original.id.slice(0, 8)}
+        {shortRunId(row.original.id)}
       </Button>
     ),
   },

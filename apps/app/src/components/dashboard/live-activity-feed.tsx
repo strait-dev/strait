@@ -14,6 +14,7 @@ import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
 
 function runToMessage(run: RunSummary): string {
   const jobId = run.job_id;
@@ -21,7 +22,7 @@ function runToMessage(run: RunSummary): string {
     case "completed":
       return `${jobId} completed`;
     case "running":
-      return `${jobId} started (${run.id.slice(0, 10)})`;
+      return `${jobId} started (${shortRunId(run.id)})`;
     case "failed":
       return `${jobId} failed: ${run.error || "unknown error"}`;
     case "timed_out":

@@ -24,8 +24,8 @@ test.describe("Runs list to detail navigation", () => {
   }) => {
     await page.goto("/app/runs", { waitUntil: "domcontentloaded" });
 
-    await page.getByLabel("Search").fill(runId.slice(0, 8));
-    const runLink = page.getByRole("link", { name: runId.slice(0, 8) }).first();
+    await page.getByLabel("Search").fill(runId);
+    const runLink = page.getByRole("link", { name: runId.slice(-8) }).first();
     await expect(runLink).toBeVisible({ timeout: 15_000 });
     await runLink.click();
 

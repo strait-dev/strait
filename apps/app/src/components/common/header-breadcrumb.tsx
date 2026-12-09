@@ -8,6 +8,7 @@ import {
 } from "@strait/ui/components/breadcrumb";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Fragment } from "react";
+import { shortRunId } from "@/lib/run-id";
 
 const ROUTE_LABELS: Record<string, string> = {
   app: "Home",
@@ -26,6 +27,18 @@ const ROUTE_LABELS: Record<string, string> = {
   usage: "Usage",
   new: "New",
 };
+
+/** Labels a path segment that looks like an id, shortening long ones. */
+function idSegmentLabel(segment: string, previous: string | undefined) {
+  if (segment.length <= 12) {
+    return segment;
+  }
+  // Run ids share their leading characters, so show their tail instead.
+  if (previous === "runs") {
+    return shortRunId(segment);
+  }
+  return `${segment.slice(0, 8)}...`;
+}
 
 const HeaderBreadcrumb = () => {
   const pathname = useRouterState({
@@ -65,9 +78,7 @@ const HeaderBreadcrumb = () => {
     }
 
     const label =
-      ROUTE_LABELS[segment] ??
-      // If it looks like an ID, show a truncated version
-      (segment.length > 12 ? `${segment.slice(0, 8)}...` : segment);
+      ROUTE_LABELS[segment] ?? idSegmentLabel(segment, segments[i - 1]);
 
     crumbs.push({ label, href, isPage });
   }

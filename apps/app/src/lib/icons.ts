@@ -30,6 +30,7 @@ import {
   CheckmarkCircle01Icon,
   Clock01Icon,
   Coins01Icon,
+  Copy01Icon,
   Delete02Icon,
   File01Icon,
   GitBranchIcon,
@@ -67,6 +68,7 @@ export const PauseActionIcon = PauseIcon;
 export const PlusIcon = Add01Icon;
 export const TrashIcon = Delete02Icon;
 export const RefreshIcon = Refresh01Icon;
+export const CopyIcon = Copy01Icon;
 export const SearchIcon = Search01Icon;
 export const PencilEditIcon = PencilEdit02Icon;
 

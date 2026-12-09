@@ -42,7 +42,7 @@ test.describe("Keyboard and accessibility interactions", () => {
         .getByRole("region", { name: "Dead letter queue" })
         .getByRole("table")
         .locator("tbody tr")
-        .filter({ hasText: run.id.slice(0, 8) })
+        .filter({ hasText: run.id.slice(-8) })
         .first();
       await expect(row).toBeVisible();
 

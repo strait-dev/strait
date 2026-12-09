@@ -59,7 +59,7 @@ test.describe("Job Lifecycle", () => {
     await page.goto("/app/runs", { waitUntil: "domcontentloaded" });
 
     await expect(page.getByRole("region", { name: "Runs" })).toBeVisible();
-    await expect(page.getByText(runId.slice(0, 8)).first()).toBeVisible({
+    await expect(page.getByText(runId.slice(-8)).first()).toBeVisible({
       timeout: 10_000,
     });
   });

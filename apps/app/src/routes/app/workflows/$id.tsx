@@ -22,7 +22,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { IdCell } from "@strait/ui/components/id-cell";
 import {
   Item,
   ItemActions,
@@ -52,6 +51,7 @@ import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { RunIdCell } from "@/components/common/run-id-cell";
 import WorkflowDAGFlow from "@/components/dashboard/workflow-dag-flow";
 import {
   RESOURCE_TABLE_CLASS_NAMES,
@@ -90,6 +90,7 @@ import {
   TagIcon,
   WorkflowIcon,
 } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -161,7 +162,7 @@ const workflowRunColumns: ColumnDef<WorkflowRun>[] = [
   {
     accessorKey: "id",
     header: "Run ID",
-    cell: ({ row }) => <IdCell id={row.original.id} length={8} />,
+    cell: ({ row }) => <RunIdCell id={row.original.id} />,
   },
   {
     accessorKey: "status",
@@ -474,8 +475,8 @@ function WorkflowDetailPage() {
                         status={run.status as WorkflowRunStatus}
                       />
                       <ItemContent>
-                        <ItemTitle className="font-mono">
-                          {run.id.slice(0, 8)}
+                        <ItemTitle className="font-mono" title={run.id}>
+                          {shortRunId(run.id)}
                         </ItemTitle>
                       </ItemContent>
                       <Badge size="xs" variant="outline">

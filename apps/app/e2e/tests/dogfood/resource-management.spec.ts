@@ -614,12 +614,12 @@ async function expectWorkflowRunVisible(
   // selectTab retries the click until the tab is selected, because a click
   // that lands before hydration is dropped.
   await selectTab(page, "Recent runs");
-  // The runs table shows the first eight characters of the id followed by an
-  // ellipsis, so match the row by that prefix and its status.
+  // The runs table shows the last eight characters of the id, so match the
+  // row by that suffix and its status.
   await expect(
     page.getByRole("row", {
       name: new RegExp(
-        `${workflowRunId.slice(0, 8)}.*\\s${options.status}\\s`,
+        `${workflowRunId.slice(-8)}.*\\s${options.status}\\s`,
         "i"
       ),
     })

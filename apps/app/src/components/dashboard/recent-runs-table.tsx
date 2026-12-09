@@ -25,6 +25,7 @@ import type {
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
 
 function formatDuration(
   startedAt: string | null,
@@ -75,9 +76,10 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
                   <Link
                     className="font-mono text-sm hover:underline"
                     params={{ id: run.id }}
+                    title={run.id}
                     to="/app/runs/$id"
                   >
-                    {run.id.slice(0, 12)}
+                    {shortRunId(run.id)}
                   </Link>
                 </TableCell>
                 <TableCell className="font-mono text-sm">
