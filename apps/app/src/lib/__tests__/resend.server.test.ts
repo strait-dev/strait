@@ -1,6 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const MISSING_FROM = /RESEND_FROM_EMAIL is required/;
+const BAD_FROM = /RESEND_FROM_EMAIL must be/;
+
+const resendSend = vi.fn();
+vi.mock("resend", () => ({
+  Resend: class {
+    emails = { send: resendSend };
+  },
+}));
 
 const clearEmailEnv = () => {
   vi.stubEnv("RESEND_API_KEY", "");
@@ -8,29 +19,38 @@ const clearEmailEnv = () => {
   vi.stubEnv("LOCAL_EMAIL_OUTBOX", "");
 };
 
-describe("getFromEmail", () => {
+const message = {
+  to: "user@example.com",
+  subject: "Hello",
+  html: "<p>Hello</p>",
+  text: "Hello",
+};
+
+describe("checkEmailConfig", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.resetModules();
   });
 
-  it("returns the operator setting, trimmed", async () => {
+  it("is ok for a real key with a from address", async () => {
     clearEmailEnv();
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
     vi.stubEnv("RESEND_FROM_EMAIL", "  Strait <noreply@mail.example.com> ");
 
-    const { getFromEmail } = await import("@/lib/resend.server");
+    const { checkEmailConfig } = await import("@/lib/resend.server");
 
-    expect(getFromEmail()).toBe("Strait <noreply@mail.example.com>");
+    expect(checkEmailConfig()).toEqual({ ok: true });
   });
 
-  it("throws a clear error when a real key is set and the sender is missing", async () => {
+  it("reports a missing sender for a real key instead of throwing", async () => {
     clearEmailEnv();
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
 
-    const { getFromEmail } = await import("@/lib/resend.server");
+    const { checkEmailConfig } = await import("@/lib/resend.server");
+    const status = checkEmailConfig();
 
-    expect(() => getFromEmail()).toThrow(MISSING_FROM);
+    expect(status.ok).toBe(false);
+    expect(status.ok ? "" : status.message).toMatch(MISSING_FROM);
   });
 
   it("treats a blank sender as missing", async () => {
@@ -38,40 +58,46 @@ describe("getFromEmail", () => {
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
     vi.stubEnv("RESEND_FROM_EMAIL", "   ");
 
-    const { getFromEmail } = await import("@/lib/resend.server");
+    const { checkEmailConfig } = await import("@/lib/resend.server");
+    const status = checkEmailConfig();
 
-    expect(() => getFromEmail()).toThrow(MISSING_FROM);
+    expect(status.ok ? "" : status.message).toMatch(MISSING_FROM);
   });
 
-  it("never falls back to a strait.dev address", async () => {
+  it.each([
+    "x",
+    "noreply",
+    "noreply@",
+    "a@example.com, b@example.com",
+    "Strait noreply@example.com",
+  ])("refuses %j, which the server refuses too, naming the setting", async (from) => {
     clearEmailEnv();
+    vi.stubEnv("RESEND_API_KEY", "re_real_key");
+    vi.stubEnv("RESEND_FROM_EMAIL", from);
 
-    const { getFromEmail } = await import("@/lib/resend.server");
+    const { checkEmailConfig } = await import("@/lib/resend.server");
+    const status = checkEmailConfig();
 
-    expect(getFromEmail()).not.toContain("strait.dev");
+    expect(status.ok).toBe(false);
+    expect(status.ok ? "" : status.message).toMatch(BAD_FROM);
   });
 
   it("does not require a sender when there is no key", async () => {
     clearEmailEnv();
 
-    const { getFromEmail, isEmailConfigured } = await import(
-      "@/lib/resend.server"
-    );
+    const { checkEmailConfig } = await import("@/lib/resend.server");
 
-    expect(isEmailConfigured()).toBe(false);
-    expect(() => getFromEmail()).not.toThrow();
+    expect(checkEmailConfig()).toEqual({ ok: true });
   });
 
   it("does not require a sender for the self-host placeholder key", async () => {
     clearEmailEnv();
-    vi.stubEnv("RESEND_API_KEY", "re_selfhost_placeholder");
-
-    const { getFromEmail, isEmailConfigured } = await import(
+    const { SELFHOST_PLACEHOLDER_KEY, checkEmailConfig } = await import(
       "@/lib/resend.server"
     );
+    vi.stubEnv("RESEND_API_KEY", SELFHOST_PLACEHOLDER_KEY);
 
-    expect(isEmailConfigured()).toBe(false);
-    expect(() => getFromEmail()).not.toThrow();
+    expect(checkEmailConfig()).toEqual({ ok: true });
   });
 
   it("does not require a sender when the local outbox is forced", async () => {
@@ -79,24 +105,111 @@ describe("getFromEmail", () => {
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
     vi.stubEnv("LOCAL_EMAIL_OUTBOX", "1");
 
-    const { getFromEmail } = await import("@/lib/resend.server");
+    const { checkEmailConfig } = await import("@/lib/resend.server");
 
-    expect(() => getFromEmail()).not.toThrow();
+    expect(checkEmailConfig()).toEqual({ ok: true });
+  });
+
+  it("works the setting out once and keeps the answer", async () => {
+    clearEmailEnv();
+    vi.stubEnv("RESEND_API_KEY", "re_real_key");
+
+    const { checkEmailConfig } = await import("@/lib/resend.server");
+    const first = checkEmailConfig();
+    vi.stubEnv("RESEND_FROM_EMAIL", "noreply@mail.example.com");
+
+    expect(checkEmailConfig()).toBe(first);
   });
 });
 
-describe("getResend", () => {
+describe("the self-host placeholder key", () => {
+  it("is the key the self-host compose file passes when the operator sets none", async () => {
+    const { SELFHOST_PLACEHOLDER_KEY } = await import("@/lib/resend.server");
+    const compose = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        "../../../../../docker-compose.selfhost.yml"
+      ),
+      "utf-8"
+    );
+
+    expect(compose).toContain(
+      `RESEND_API_KEY: \${RESEND_API_KEY:-${SELFHOST_PLACEHOLDER_KEY}}`
+    );
+  });
+});
+
+describe("sendEmail", () => {
+  let outbox: string;
+
+  beforeEach(() => {
+    outbox = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), "strait-mail-")),
+      "outbox.jsonl"
+    );
+    resendSend.mockReset();
+    resendSend.mockResolvedValue({ data: { id: "email_1" }, error: null });
+    clearEmailEnv();
+    vi.stubEnv("LOCAL_EMAIL_OUTBOX_PATH", outbox);
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.resetModules();
   });
 
-  it("fails when building the client for a real key without a sender", async () => {
-    clearEmailEnv();
+  const sent = () =>
+    fs
+      .readFileSync(outbox, "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+  it("supplies the operator's from address, trimmed", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_e2e_local");
+    vi.stubEnv("RESEND_FROM_EMAIL", "  Strait <noreply@mail.example.com> ");
+
+    const { sendEmail } = await import("@/lib/resend.server");
+    await sendEmail(message);
+
+    expect(sent()).toEqual([
+      expect.objectContaining({
+        from: "Strait <noreply@mail.example.com>",
+        to: "user@example.com",
+        subject: "Hello",
+      }),
+    ]);
+  });
+
+  it("never falls back to a strait.dev address", async () => {
+    const { sendEmail } = await import("@/lib/resend.server");
+    await sendEmail(message);
+
+    expect(sent()[0].from).not.toContain("strait.dev");
+  });
+
+  it("sends a real key's mail through Resend from the operator's address", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_real_key");
+    vi.stubEnv("RESEND_FROM_EMAIL", "noreply@mail.example.com");
+
+    const { sendEmail } = await import("@/lib/resend.server");
+    await expect(sendEmail(message)).resolves.toEqual({
+      data: { id: "email_1" },
+      error: null,
+    });
+
+    expect(resendSend).toHaveBeenCalledWith({
+      from: "noreply@mail.example.com",
+      ...message,
+    });
+  });
+
+  it("fails with the setting named when a real key has no sender, and sends nothing", async () => {
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
 
-    const { getResend } = await import("@/lib/resend.server");
+    const { sendEmail } = await import("@/lib/resend.server");
 
-    expect(() => getResend()).toThrow(MISSING_FROM);
+    await expect(sendEmail(message)).rejects.toThrow(MISSING_FROM);
+    expect(resendSend).not.toHaveBeenCalled();
   });
 });

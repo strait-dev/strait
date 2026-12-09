@@ -42,7 +42,7 @@ import {
   STRAIT_API_SCOPES,
 } from "@/lib/oauth-scopes";
 import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
-import { getFromEmail, getResend } from "@/lib/resend.server";
+import { sendEmail } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
 import {
   removeAllOrganizationMembers,
@@ -178,7 +178,6 @@ const createDefaultProject = async (
  */
 const createAuth = () => {
   const pool = getAuthPool();
-  const resend = getResend();
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const githubClientId = process.env.GITHUB_CLIENT_ID;
@@ -196,8 +195,7 @@ const createAuth = () => {
       requireEmailVerification: true,
       sendResetPassword: async ({ user, url }) => {
         const { html, text } = resetPasswordEmail({ name: user.name, url });
-        await resend.emails.send({
-          from: getFromEmail(),
+        await sendEmail({
           to: user.email,
           subject: "Reset your Strait password",
           html,
@@ -209,8 +207,7 @@ const createAuth = () => {
       sendOnSignUp: true,
       sendVerificationEmail: async ({ user, url }) => {
         const { html, text } = confirmAccountEmail({ name: user.name, url });
-        await resend.emails.send({
-          from: getFromEmail(),
+        await sendEmail({
           to: user.email,
           subject: "Verify your email for Strait",
           html,
@@ -278,8 +275,7 @@ const createAuth = () => {
             orgName: data.organization.name,
             inviteLink,
           });
-          await resend.emails.send({
-            from: getFromEmail(),
+          await sendEmail({
             to: data.email,
             subject: `You've been invited to ${data.organization.name}`,
             html,
@@ -290,8 +286,7 @@ const createAuth = () => {
       magicLink({
         sendMagicLink: async ({ email, url }) => {
           const { html, text } = magicLinkEmail({ email, url });
-          await resend.emails.send({
-            from: getFromEmail(),
+          await sendEmail({
             to: email,
             subject: "Sign in to Strait",
             html,

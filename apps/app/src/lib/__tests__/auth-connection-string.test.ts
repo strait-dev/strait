@@ -19,8 +19,7 @@ vi.mock("pg", () => ({
 }));
 
 vi.mock("@/lib/resend.server", () => ({
-  getResend: () => ({ emails: { send: vi.fn() } }),
-  getFromEmail: () => "noreply@example.com",
+  sendEmail: vi.fn(),
 }));
 
 describe("getAuthConnectionString", () => {

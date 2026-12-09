@@ -1,7 +1,7 @@
 import "../instrument.server";
 import { wrapFetchWithSentry } from "@sentry/tanstackstart-react";
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
-import { getFromEmail } from "@/lib/resend.server";
+import { checkEmailConfig } from "@/lib/resend.server";
 import { handleWellKnownOAuthRequest } from "@/lib/well-known-oauth.server";
 
 /**
@@ -22,33 +22,26 @@ const logAuthDbSource = () => {
 };
 
 /**
- * Refuse to serve when real mail is configured without a from address, so the
- * misconfiguration shows up at once instead of at the first sign-up email.
+ * Report a mail setting that cannot send, once, when the server starts. The
+ * answer is kept by the check, so a request never repeats it or fails for it:
+ * the container healthcheck probes /login and must keep getting an answer. The
+ * first email that is sent fails with the same message.
  */
-let emailConfigChecked = false;
-const assertEmailConfig = () => {
-  if (emailConfigChecked) {
-    return;
-  }
-  try {
-    getFromEmail();
-  } catch (error) {
+const logEmailConfig = () => {
+  const status = checkEmailConfig();
+  if (!status.ok) {
     console.error(
-      JSON.stringify({
-        msg: "email_config_invalid",
-        error: error instanceof Error ? error.message : String(error),
-      })
+      JSON.stringify({ msg: "email_config_invalid", error: status.message })
     );
-    throw error;
   }
-  emailConfigChecked = true;
 };
+
+logEmailConfig();
 
 export default createServerEntry(
   wrapFetchWithSentry({
     async fetch(request: Request) {
       logAuthDbSource();
-      assertEmailConfig();
       const wellKnownResponse = await handleWellKnownOAuthRequest(request);
       if (wellKnownResponse) {
         return wellKnownResponse;

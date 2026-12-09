@@ -5,26 +5,31 @@ import {
 } from "@/lib/local-email-outbox.server";
 
 /**
- * Lazily initialized Resend client singleton.
- *
- * Initialization is deferred so tests and deployments can inject env before
- * the first request.
- */
-let _resend: Resend | null = null;
-
-/**
  * The key the self-host stack passes when the operator has not set one. It
- * lets the dashboard start, but it is not a working Resend key.
+ * lets the dashboard start, but it is not a working Resend key. This is the one
+ * place the value is defined: `docker-compose.selfhost.yml` repeats it as the
+ * default of `RESEND_API_KEY`, and a test in `resend.server.test.ts` fails when
+ * the two differ.
  */
-const SELFHOST_PLACEHOLDER_KEY = "re_selfhost_placeholder";
+export const SELFHOST_PLACEHOLDER_KEY = "re_selfhost_placeholder";
 
 /** Used only when mail never leaves the machine (the local outbox). */
 const LOCAL_OUTBOX_FROM = "noreply@localhost";
 
+const ADDRESS = '[^\\s<>@,;"()\\[\\]]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+';
+const PLAIN_ADDRESS = new RegExp(`^${ADDRESS}$`);
+const NAMED_ADDRESS = new RegExp(
+  `^(?:"(?:[^"\\\\]|\\\\.)*"|[^<>"@,;]+?)\\s*<${ADDRESS}>$`
+);
+
+/** True for `noreply@example.com` and `Name <noreply@example.com>`, as the server accepts. */
+const isFromAddress = (from: string): boolean =>
+  PLAIN_ADDRESS.test(from) || NAMED_ADDRESS.test(from);
+
 /**
  * True when the dashboard is set up to send real mail through Resend.
  */
-export function isEmailConfigured(): boolean {
+function isEmailConfigured(): boolean {
   return (
     !shouldUseLocalEmailOutbox() &&
     process.env.RESEND_API_KEY !== SELFHOST_PLACEHOLDER_KEY
@@ -37,9 +42,14 @@ export function isEmailConfigured(): boolean {
  * mail is configured and the setting is missing, this throws instead of
  * sending from a domain the operator does not own.
  */
-export function getFromEmail(): string {
+function getFromEmail(): string {
   const from = process.env.RESEND_FROM_EMAIL?.trim();
   if (from) {
+    if (isEmailConfigured() && !isFromAddress(from)) {
+      throw new Error(
+        "RESEND_FROM_EMAIL must be an address like noreply@example.com or Name <noreply@example.com>."
+      );
+    }
     return from;
   }
   if (isEmailConfigured()) {
@@ -50,10 +60,41 @@ export function getFromEmail(): string {
   return LOCAL_OUTBOX_FROM;
 }
 
-export function getResend(): Resend {
+export type EmailConfigStatus = { ok: true } | { ok: false; message: string };
+
+let emailConfigStatus: EmailConfigStatus | null = null;
+
+/**
+ * Whether the mail setting can send. It is worked out once, when the server
+ * starts, and the answer is kept: a request never re-checks it or throws for
+ * it, so the health probe keeps answering. A setting that cannot send makes
+ * `sendEmail` throw the same message.
+ */
+export function checkEmailConfig(): EmailConfigStatus {
+  if (!emailConfigStatus) {
+    try {
+      getFromEmail();
+      emailConfigStatus = { ok: true };
+    } catch (error) {
+      emailConfigStatus = {
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+  return emailConfigStatus;
+}
+
+/**
+ * Lazily initialized Resend client singleton.
+ *
+ * Initialization is deferred so tests and deployments can inject env before
+ * the first request.
+ */
+let _resend: Resend | null = null;
+
+function getResend(): Resend {
   if (!_resend) {
-    // Fail when the client is built, before any mail is attempted.
-    getFromEmail();
     if (shouldUseLocalEmailOutbox()) {
       _resend = {
         emails: {
@@ -75,4 +116,25 @@ export function getResend(): Resend {
     _resend = new Resend(process.env.RESEND_API_KEY);
   }
   return _resend;
+}
+
+export type EmailMessage = {
+  to: string | string[];
+  subject: string;
+  html: string;
+  text?: string;
+};
+
+/**
+ * Sends one email from the operator's from address. Every email the dashboard
+ * sends goes through here, so no caller reads or passes the from address.
+ * Throws, naming the setting, when real mail is configured without a usable
+ * from address.
+ */
+export function sendEmail(message: EmailMessage) {
+  const status = checkEmailConfig();
+  if (!status.ok) {
+    return Promise.reject(new Error(status.message));
+  }
+  return getResend().emails.send({ from: getFromEmail(), ...message });
 }
