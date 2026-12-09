@@ -110,5 +110,7 @@ pre-push:
 commit-msg:
   commands:
     conventional_commits:
-      run: "grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message' && exit 1)"
-      fail_text: "Commit message must follow Conventional Commits format: type(scope): message"
+      # The header is the first line, at most 100 characters, as commitlint
+      # (config-conventional) checks it in CI.
+      run: "head -n 1 {1} | grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' && awk 'NR==1 { exit !(length($0) <= 100) }' {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message, header at most 100 characters' && exit 1)"
+      fail_text: "Commit message must follow Conventional Commits format: type(scope): message, with a header of at most 100 characters"
