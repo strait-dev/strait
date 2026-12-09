@@ -14,7 +14,7 @@ import {
   useNodesState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { StepRunStatus, WorkflowStepType } from "@/hooks/api/types";
 import { WorkflowIcon } from "@/lib/icons";
 
@@ -201,8 +201,15 @@ function buildNodesAndEdges(steps: WorkflowDAGFlowProps["steps"]): {
 }
 
 const WorkflowDAGFlow = ({ steps }: WorkflowDAGFlowProps) => {
-  const { nodes: initialNodes, edges: initialEdges } =
-    buildNodesAndEdges(steps);
+  // The parent maps API steps into a fresh array on every render. Keying the
+  // graph on the serialized steps keeps initialNodes and initialEdges stable,
+  // so the sync effect below only runs when the steps really change. A new
+  // array each render would set state on every commit and loop forever.
+  const stepsKey = JSON.stringify(steps);
+  const { nodes: initialNodes, edges: initialEdges } = useMemo(
+    () => buildNodesAndEdges(JSON.parse(stepsKey) as typeof steps),
+    [stepsKey]
+  );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
