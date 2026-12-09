@@ -50,7 +50,7 @@ ENV VITE_APP_VERSION=$VERSION \
     VITE_APP_COMMIT=$COMMIT \
     VITE_APP_DATE=$DATE
 
-RUN cd apps/app && bun run build:node && bun run build:migrate && find .output -name '*.map' -type f -delete
+RUN cd apps/app && bun run build && bun run build:migrate && find .output -name '*.map' -type f -delete
 
 FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e AS runtime
 WORKDIR /app

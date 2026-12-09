@@ -117,7 +117,7 @@ jobs:
           DISABLE_NGROK: "1"
           PORT: "5173"
         run: |
-          bun run build:node
+          bun run build
           nohup bun run start > /tmp/strait-app.log 2>&1 &
           echo "App PID: $!"
 

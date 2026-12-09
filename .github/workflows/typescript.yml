@@ -91,9 +91,9 @@ jobs:
         with:
           node: "true"
 
-      - name: Build Node target
+      - name: Build dashboard
         working-directory: apps/app
-        run: bun run build:node
+        run: bun run build
 
       - name: Build and smoke Docker image
         run: |
@@ -179,9 +179,3 @@ jobs:
 
           docker logs strait-app-ci-smoke || true
           exit 1
-
-      - name: Build Vercel target
-        working-directory: apps/app
-        run: |
-          rm -rf .output .vercel
-          bun run build:vercel

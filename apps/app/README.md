@@ -28,18 +28,12 @@ The app runs at `http://localhost:5173`.
 
 ## Deploy
 
-The dashboard is deployable on multiple hosting platforms. Docker is the
-portable self-host path and works on any host that can run a container, including
-Render, Railway, Fly.io, Cloud Run, VPS hosts, and k8s. Cloudflare Workers and
-Vercel are explicit hosted targets because they need platform-specific output.
+The dashboard is a Node server. Docker is the supported way to run it: the
+image works on any host that can run a container, such as a VPS, k8s, Render,
+Railway, Fly.io, or Cloud Run.
 
-| Target | Command | Output | Use case |
-|---|---|---|---|
-| Docker / Node | `bun run build:node` | `.output/server/index.mjs` | Self-hosting and Docker-capable platforms |
-| Vercel | `bun run build:vercel` | `.vercel/output` | Managed hosted dashboard |
-| Cloudflare Workers | `bun run build` | `dist/` | Worker-hosted dashboard with Hyperdrive |
-
-The canonical portable path is the Docker image:
+`bun run build` writes the server to `.output/server/index.mjs` and the static
+files to `.output/public/`.
 
 ```bash
 docker build -f apps/app/Dockerfile -t strait-app .
@@ -56,13 +50,8 @@ docker run --rm -p 3000:3000 \
   strait-app
 ```
 
-For the full self-hosted stack, see [SELFHOST.md](../../SELFHOST.md).
-
-### Deploy with Docker
-
-Use the Dockerfile for Render, Railway, Fly.io, Cloud Run, a VPS, k8s, or any
-host that supports container deployment. The image builds the portable Node
-server internally:
+For the full self-hosted stack (API, dashboard, PostgreSQL, and Redis in one
+Compose file), see [SELFHOST.md](../../SELFHOST.md).
 
 | Setting | Value |
 |---|---|
@@ -70,21 +59,8 @@ server internally:
 | Server entrypoint | `.output/server/index.mjs` |
 | Container command | `.output/server/index.mjs` |
 
-Use `bun run build:node` and `bun start` on direct Node hosts that run the app
-without Docker.
-
-### Deploy to Vercel
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fstrait-dev%2Fstrait&project-name=strait-app&repository-name=strait-app&root-directory=apps%2Fapp&install-command=cd+..%2F..+%26%26+bun+install+--frozen-lockfile&build-command=cd+..%2F..+%26%26+cd+apps%2Fapp+%26%26+bun+run+build%3Avercel&env=AUTH_DATABASE_URL%2CBETTER_AUTH_URL%2CBETTER_AUTH_SECRET%2CSTRAIT_API_URL%2COIDC_ISSUER%2COIDC_AUDIENCE%2COIDC_PRIVATE_KEY_PEM)
-
-Use Vercel as the managed convenience path. Keep these project settings:
-
-| Setting | Value |
-|---|---|
-| Root directory | `apps/app` |
-| Install command | `cd ../.. && bun install --frozen-lockfile` |
-| Build command | `cd ../.. && cd apps/app && bun run build:vercel` |
-| Output | Nitro/Vercel Build Output API (`.vercel/output`) |
+On a host that runs Node without Docker, run `bun run build` and then
+`bun start`.
 
 Required environment variables:
 
@@ -93,34 +69,10 @@ Required environment variables:
 | `AUTH_DATABASE_URL` | PostgreSQL connection string for Better Auth. |
 | `BETTER_AUTH_URL` | Public dashboard origin, for example `https://dashboard.example.com`. |
 | `BETTER_AUTH_SECRET` | 32+ character random string. Generate with `openssl rand -hex 32`. |
-| `STRAIT_API_URL` | Public Strait API base URL. A Vercel-hosted dashboard cannot call `localhost`. |
+| `STRAIT_API_URL` | Strait API base URL the dashboard server can reach. |
 | `OIDC_ISSUER` / `OIDC_AUDIENCE` / `OIDC_PRIVATE_KEY_PEM` | Required for dashboard-issued OIDC tokens. Must match the Go backend public key config. |
 
-Optional variables enable OAuth, email, Sentry, and PostHog. OAuth callback URLs must use the deployed dashboard origin from `BETTER_AUTH_URL`.
-
-### Deploy to Cloudflare Workers
-
-Use the Cloudflare target for Workers Builds or direct Wrangler deploys. This
-target uses TanStack Start's Cloudflare Worker entrypoint and the Cloudflare Vite
-plugin, so it produces `dist/` instead of Nitro Node output.
-
-| Setting | Value |
-|---|---|
-| Root directory | `apps/app` |
-| Install command | `bun install --frozen-lockfile` |
-| Build command | `bun run build` |
-| Preview deploy command | `bunx wrangler versions upload` |
-| Production deploy command | `bunx wrangler deploy` |
-| Worker config | `apps/app/wrangler.jsonc` |
-| Worker entrypoint | `@tanstack/react-start/server-entry` |
-
-Cloudflare Workers Builds can use the default `bun run build` command. That
-command is intentionally Cloudflare-safe because Workers Builds commonly runs it
-before `wrangler versions upload`.
-
-Required Cloudflare secrets are set in the Workers dashboard under Variables and
-Secrets. Non-secret defaults live in `wrangler.jsonc` so Cloudflare's deploy flow
-can prompt users to override them.
+Optional variables enable OAuth, email, Sentry, and PostHog. OAuth callback URLs must use the dashboard origin from `BETTER_AUTH_URL`.
 
 ## Tech Stack
 
@@ -197,10 +149,7 @@ src/
 | Command | Description |
 |---|---|
 | `bun dev` | Start dev server on port 5173 |
-| `bun run build` | Production build for Cloudflare Workers |
-| `bun run build:node` | Build Nitro `node-server` output |
-| `bun run build:vercel` | Build Vercel output |
-| `bun run build:cloudflare` | Build Cloudflare Worker output |
+| `bun run build` | Production build (Nitro `node-server` output in `.output/`) |
 | `bun start` | Start the built Node server |
 | `bun run test` | Run Vitest tests |
 | `bun run test:watch` | Run tests in watch mode |
@@ -216,7 +165,7 @@ src/
 | `bun run biome:format` / `biome:write` / `biome:fix:unsafe` | Additional Biome format/fix variants |
 | `bun run clean` | Remove build output and `node_modules` |
 | `bun run preview` | Preview a production build locally |
-| `bun run deploy` | Build for Vercel and upload Sentry sourcemaps |
+| `bun run deploy` | Build and upload Sentry sourcemaps |
 
 ## Environment Variables
 
