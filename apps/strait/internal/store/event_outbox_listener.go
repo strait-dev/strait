@@ -114,9 +114,11 @@ func (l *OutboxListener) Wait(ctx context.Context, timeout time.Duration) error 
 		if woken {
 			return l.Keepalive(ctx)
 		}
-		// A round trip after a quiet wait also finds a session that died
-		// without the socket noticing.
-		if err := l.ping(ctx); err != nil {
+		// A round trip after a session has been quiet for PingInterval also finds one
+		// that died without the socket noticing. A shorter wait than that is not
+		// a reason to ask: the relay waits a few times a second while idle, and each
+		// round trip is a transaction the database counts.
+		if err := l.Keepalive(ctx); err != nil {
 			return err
 		}
 		if !time.Now().Before(deadline) {
