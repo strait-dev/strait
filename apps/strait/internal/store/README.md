@@ -125,15 +125,17 @@ created by Strait v1 is refused.
 - **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and
   takes no queue-style locks (`sweeps.go`; `specs/retention`).
 - **Lists page by keyset** on a unique last column (`keyset.go`), never by timestamp alone.
-- **Ids are UUIDv7 `uuid` columns; `""` in Go is `NULL`** (`dbscan.NilIfEmptyString`). A malformed id fails
-  the statement with `22P02`, which the API turns into a 400.
-- **A constraint violation must not abort the request transaction.** The request middleware commits after
-  a 4xx, so a unique, foreign key or check violation that a handler maps to a 4xx would leave the
-  transaction aborted (`25P02`) and the commit would fail as a 500. A create that can collide uses
-  `ON CONFLICT DO NOTHING` and reads `pgx.ErrNoRows` (or `RowsAffected() == 0`) as the sentinel error; a write
-  that has no such clause (`projects`, environment update and delete) runs through `q.isolated`, which opens a
-  savepoint only when a transaction is already open. `conflict_tx_integration_test.go` and the API's
-  `conflict_commit_integration_test.go` prove each site, and a new create that maps a violation adds its row there.
+- **Ids are UUIDv7 `uuid` columns; `""` in Go is `NULL`** (`dbscan.NilIfEmptyString`). A malformed id in a path is
+  answered 404 by the router before any statement runs; one that reaches a statement from a query, a header or a
+  body fails it with `22P02` (or `22021` for a NUL byte), which the API turns into a 400.
+- **A constraint violation is the caller's mistake, and the API says so.** A unique or foreign key violation
+  fails the statement and aborts the request transaction, which the API rolls back on every 4xx. The store keeps
+  no handling of its own for that: no `ON CONFLICT DO NOTHING` that hides a violation, no savepoint. The pool's
+  `RefusalTracer` records the first refusal of the request (`refusal.go`), and the API answers a 500 over it with
+  409 (a duplicate, or a row still referenced) or 400 (a reference to a row that does not exist), naming no
+  constraint. A store call returns a sentinel error only where the handler needs a message that names the
+  conflict ("a job with this slug already exists"), and it maps the violation to that sentinel by the name of
+  the index (`violatesUnique` and the names in `pg_errors.go`), never by "any unique violation".
 - **A migration is never edited once applied,** and each has an up and a down file
   (`docs/contributing/migrations.md`).
 

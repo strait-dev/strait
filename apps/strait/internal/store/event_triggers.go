@@ -34,14 +34,13 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 				notify_url, notify_status, trigger_type, sent_by, filter_expr
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
-			ON CONFLICT DO NOTHING
 			RETURNING id, project_id, trigger_type, status, expires_at
 		),
 		timer AS (` + timerInsert(`SELECT CASE WHEN trigger_type = 'sleep' THEN 'sleep' ELSE 'event_timeout' END, id, project_id, expires_at
 			FROM created WHERE status = 'waiting'`) + `)
 		SELECT 1 FROM created`
 
-	tag, err := q.db.Exec(
+	if _, err := q.db.Exec(
 		ctx,
 		query,
 		trigger.ID,
@@ -65,14 +64,11 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 		defaultIfEmpty(trigger.TriggerType, "event"),
 		defaultIfEmpty(trigger.SentBy, ""),
 		dbscan.NilIfEmptyRawMessage(trigger.FilterExpr),
-	)
-	if err != nil {
+	); err != nil {
+		if violatesUnique(err, eventKeyUniqueIndex) {
+			return fmt.Errorf("event key already exists in project: %w", ErrEventKeyConflict)
+		}
 		return fmt.Errorf("create event trigger: %w", err)
-	}
-	// A taken event key skips the insert instead of raising a unique violation,
-	// which would abort the request transaction the API commits after the 409.
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("event key already exists in project: %w", ErrEventKeyConflict)
 	}
 
 	return nil

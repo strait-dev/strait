@@ -158,14 +158,14 @@ func bindScope(ctx context.Context, scope TenantScope) (projectID, environmentID
 
 // checkScopeID refuses a tenant id that is not a hyphenated UUID, or is the nil
 // UUID that marks rows with no project. It reports the refusal the same way
-// MalformedIDTracer does, so the API still answers "invalid".
+// RefusalTracer does, so the API still answers "invalid".
 func checkScopeID(ctx context.Context, id string) error {
 	parsed, err := uuid.Parse(id)
 	if err == nil && len(id) == len(uuid.Nil.String()) && parsed != uuid.Nil {
 		return nil
 	}
-	if ids := MalformedIDsFromContext(ctx); ids != nil {
-		ids.record(id, true)
+	if refusals := RefusalsFromContext(ctx); refusals != nil {
+		refusals.record(RefusalMalformedID)
 	}
 	return &domain.InvalidIDError{Reason: domain.IDBadCharacter}
 }

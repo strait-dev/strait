@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"strait/internal/crypto"
 	"strait/internal/dbscan"
@@ -83,15 +82,12 @@ func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env
 		err := q.db.QueryRow(ctx, `
 			INSERT INTO environments (id, project_id, name, slug, parent_environment_id, is_standard, kms_key_arn)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)
-			ON CONFLICT (project_id, slug) DO NOTHING
 			RETURNING created_at, updated_at`,
 			env.ID, env.ProjectID, env.Name, env.Slug, dbscan.NilIfEmptyString(env.ParentID),
 			env.IsStandard, dbscan.NilIfEmptyString(env.KMSKeyARN),
 		).Scan(&env.CreatedAt, &env.UpdatedAt)
 		if err != nil {
-			// A taken slug skips the insert instead of raising a unique
-			// violation, which would abort the request transaction.
-			if errors.Is(err, pgx.ErrNoRows) || isEnvironmentSlugConflict(err) {
+			if violatesUnique(err, environmentSlugIndex) {
 				return ErrEnvironmentSlugTaken
 			}
 			return err
@@ -343,17 +339,6 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 	return envs, nil
 }
 
-// isEnvironmentSlugConflict reports a unique violation on the (project_id,
-// slug) key. Only the slug key maps to ErrEnvironmentSlugTaken, so another
-// unique violation is never reported as a slug conflict.
-func isEnvironmentSlugConflict(err error) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
-		return false
-	}
-	return pgErr.ConstraintName == "" || strings.Contains(pgErr.ConstraintName, "slug")
-}
-
 // UpdateEnvironment writes env's name, slug, parent, and key ARN. A non-nil
 // env.Variables replaces the environment's variables; nil leaves them.
 func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error {
@@ -396,7 +381,7 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrEnvironmentNotFound
 			}
-			if isEnvironmentSlugConflict(err) {
+			if violatesUnique(err, environmentSlugIndex) {
 				return ErrEnvironmentSlugTaken
 			}
 			return err
@@ -417,9 +402,7 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 	}
 
 	if env.ParentID == "" && env.Variables == nil {
-		// A slug another environment holds raises a unique violation, which
-		// must not abort the request transaction.
-		err = q.isolated(ctx, update)
+		err = update(ctx, q)
 	} else {
 		err = q.atomically(ctx, update)
 	}
@@ -506,14 +489,7 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 
 	// Prevent deletion of standard environments.
 	query := `DELETE FROM environments WHERE id = $1 AND ` + environmentInScope() + ` AND is_standard = FALSE`
-	var tag pgconn.CommandTag
-	// A child or a job that still points at the environment raises a foreign key
-	// violation, which must not abort the request transaction.
-	err = q.isolated(ctx, func(ctx context.Context, q *Queries) error {
-		var execErr error
-		tag, execErr = q.db.Exec(ctx, query, id, projectID, environmentID)
-		return execErr
-	})
+	tag, err := q.db.Exec(ctx, query, id, projectID, environmentID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {

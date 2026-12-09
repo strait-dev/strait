@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -77,26 +76,7 @@ func (q *Queries) CreateProject(ctx context.Context, project *domain.Project) er
 			return fmt.Errorf("create project: %w", err)
 		}
 	}
-	// A slug another live project of the organization holds raises a unique
-	// violation, which must not abort a transaction the caller holds.
-	err := q.isolated(ctx, func(ctx context.Context, q *Queries) error {
-		return q.insertProject(ctx, project, orgID)
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrProjectOrgMismatch
-		}
-		if isProjectSlugConflict(err) {
-			return ErrProjectSlugTaken
-		}
-		return fmt.Errorf("create project: %w", err)
-	}
-	return nil
-}
-
-// insertProject writes the row CreateProject describes.
-func (q *Queries) insertProject(ctx context.Context, project *domain.Project, orgID string) error {
-	return q.db.QueryRow(ctx, `
+	err := q.db.QueryRow(ctx, `
 		INSERT INTO projects (id, org_id, name, slug, created_at, updated_at, deleted_at)
 		VALUES ($1, NULLIF($2, '')::uuid, $3, NULLIF($4, ''), CURRENT_TIMESTAMP, NOW(), NULL)
 		ON CONFLICT (id) DO UPDATE SET
@@ -108,11 +88,16 @@ func (q *Queries) insertProject(ctx context.Context, project *domain.Project, or
 		RETURNING created_at, updated_at`,
 		project.ID, orgID, project.Name, project.Slug,
 	).Scan(&project.CreatedAt, &project.UpdatedAt)
-}
-
-func isProjectSlugConflict(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_projects_org_slug_live"
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrProjectOrgMismatch
+		}
+		if violatesUnique(err, projectSlugLiveIndex) {
+			return ErrProjectSlugTaken
+		}
+		return fmt.Errorf("create project: %w", err)
+	}
+	return nil
 }
 
 // ProvisionProject creates a project with its organization, standard
@@ -181,7 +166,7 @@ func (q *Queries) writeProvisionedProject(ctx context.Context, project *domain.P
 		RETURNING suspended_at, created_at, updated_at`
 	}
 	if err := q.db.QueryRow(ctx, query, args...).Scan(&project.SuspendedAt, &project.CreatedAt, &project.UpdatedAt); err != nil {
-		if isProjectSlugConflict(err) {
+		if violatesUnique(err, projectSlugLiveIndex) {
 			return ErrProjectSlugTaken
 		}
 		return fmt.Errorf("write project: %w", err)

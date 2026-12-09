@@ -47,7 +47,9 @@ A run token works for one claim of one run. Once the run has been handed out aga
 
 All API errors use the envelope described in [Error Envelope](#error-envelope). SDKs branch on `error.code`; operators should quote `request_id` when reporting failures.
 
-Ids are UUIDs. A request that carries an id that is not a UUID, in the path, the query, a header or the body, is answered with `400` and code `bad_request`.
+Ids are UUIDs. A path that names an id that is not a UUID is answered with `404` and code `not_found`, as for an id that does not exist. An id that is not a UUID in the query, a header or the body is answered with `400` and code `bad_request`.
+
+A request that repeats a unique value, such as a slug or a name that is already taken, is answered with `409` and code `conflict`. So is a request that removes a resource other resources still use. A request that names a resource that does not exist, such as an `environment_id` or `group_id` with no match, is answered with `400` and code `bad_request`. In each case nothing is written.
 
 ## Pagination
 
@@ -167,12 +169,12 @@ Every error response follows the same shape:
 
 |Code|HTTP Status|Description|
 |---|---|---|
-|`bad_request`|400|Malformed JSON, invalid value, or other request-level problem.|
+|`bad_request`|400|Malformed JSON, invalid value, a reference to a resource that does not exist, or other request-level problem.|
 |`authentication_required`|401|Missing or invalid authentication.|
 |`forbidden`|403|Authenticated but insufficient permissions.|
 |`not_found`|404|The requested resource or route does not exist.|
 |`method_not_allowed`|405|The route exists but not for this method. The `Allow` header lists the methods it accepts.|
-|`conflict`|409|Idempotency key conflict: a run with this key already exists.|
+|`conflict`|409|A unique value is already taken, a resource is still in use, or an idempotency key conflict: a run with this key already exists.|
 |`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`, `send_event`).|
 |`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
 |`rate_limited`|429|Too many requests. Wait and retry.|

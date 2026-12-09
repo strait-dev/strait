@@ -124,14 +124,11 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 	err = q.db.QueryRow(ctx, `
 		INSERT INTO secrets (id, project_id, environment_id, scope_kind, scope_id, name, value_sealed, key_version)
 		VALUES ($1, $2, NULLIF($3, '')::uuid, $4, NULLIF($5, '')::uuid, $6, $7, $8)
-		ON CONFLICT DO NOTHING
 		RETURNING created_at, updated_at`,
 		secret.ID, projectID, target, kind, secret.JobID, secret.SecretKey, envelope, keyVersion,
 	).Scan(&secret.CreatedAt, &secret.UpdatedAt)
 	if err != nil {
-		// A taken key skips the insert instead of raising a unique violation,
-		// which would abort the request transaction.
-		if errors.Is(err, pgx.ErrNoRows) {
+		if violatesUnique(err, secretNameUniqueIndex) {
 			return ErrJobSecretExists
 		}
 		return fmt.Errorf("create secret: %w", err)

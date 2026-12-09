@@ -45,29 +45,13 @@ func (q *Queries) CreateJobCanary(ctx context.Context, scope ProjectScope, canar
 		FROM jobs j
 		JOIN job_versions v ON v.job_id = j.id AND v.version = $3::int
 		WHERE j.id = $1::uuid AND j.project_id = $2::uuid AND j.version = $4::int AND v.version <> j.version
-		ON CONFLICT DO NOTHING
 		RETURNING `+jobCanaryColumns,
 		canary.JobID, projectID, canary.SourceVersion, canary.TargetVersion, canary.TrafficPct))
 	switch {
 	case errors.Is(err, ErrCanaryNotFound):
-		// No row is either a pair the job lacks or a second active canary, which
-		// is skipped instead of raising a unique violation that would abort the
-		// request transaction.
-		var pairExists bool
-		if existsErr := q.db.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM jobs j
-				JOIN job_versions v ON v.job_id = j.id AND v.version = $3::int
-				WHERE j.id = $1::uuid AND j.project_id = $2::uuid AND j.version = $4::int AND v.version <> j.version
-			)`,
-			canary.JobID, projectID, canary.SourceVersion, canary.TargetVersion).Scan(&pairExists); existsErr != nil {
-			return fmt.Errorf("create job canary: %w", existsErr)
-		}
-		if pairExists {
-			return ErrCanaryAlreadyActive
-		}
 		return ErrJobVersionNotFound
+	case violatesUnique(err, jobCanaryActiveIndex):
+		return ErrCanaryAlreadyActive
 	case err != nil:
 		return fmt.Errorf("create job canary: %w", err)
 	}

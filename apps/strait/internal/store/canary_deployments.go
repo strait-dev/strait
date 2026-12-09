@@ -34,7 +34,6 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 			traffic_pct, status, auto_promote_config
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT DO NOTHING
 		RETURNING created_at, updated_at`
 
 	err := q.db.QueryRow(ctx, query,
@@ -48,9 +47,7 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 		canary.AutoPromote,
 	).Scan(&canary.CreatedAt, &canary.UpdatedAt)
 	if err != nil {
-		// A second active canary skips the insert instead of raising a unique
-		// violation, which would abort the request transaction.
-		if errors.Is(err, pgx.ErrNoRows) {
+		if violatesUnique(err, workflowCanaryActiveIndex) {
 			return ErrCanaryAlreadyActive
 		}
 		return fmt.Errorf("create canary deployment: %w", err)

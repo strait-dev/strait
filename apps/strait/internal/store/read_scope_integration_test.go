@@ -304,7 +304,7 @@ func TestReadScopeOnAScopedPool(t *testing.T) {
 func TestReadScopeReportsMalformedIDs(t *testing.T) {
 	ctx := context.Background()
 	projectID := testutil.ID("read-scope-malformed")
-	db := store.RoutedDBForTest(store.NewWithContextRouting(rlsPool(t, ctx, store.MalformedIDTracer{}, pgx.QueryExecModeCacheStatement)))
+	db := store.RoutedDBForTest(store.NewWithContextRouting(rlsPool(t, ctx, store.RefusalTracer{}, pgx.QueryExecModeCacheStatement)))
 
 	for _, tt := range []struct {
 		name string
@@ -315,13 +315,13 @@ func TestReadScopeReportsMalformedIDs(t *testing.T) {
 		{name: "REST-181 refused before it is sent", sql: `SELECT id::text FROM jobs WHERE id = ANY($1::uuid[])`, arg: []string{"not-a-uuid"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			reporting, ids := store.ContextWithMalformedIDs(ctx)
+			reporting, refusals := store.ContextWithRefusals(ctx)
 			scoped, _ := store.ContextWithReadScope(reporting, projectID, time.Second)
 
 			var id string
 			err := db.QueryRow(scoped, tt.sql, tt.arg).Scan(&id)
 			require.Error(t, err)
-			assert.True(t, ids.Seen(), "the malformed id was not recorded: %v", err)
+			assert.Equal(t, store.RefusalMalformedID, refusals.Reason(), "the malformed id was not recorded: %v", err)
 		})
 	}
 }

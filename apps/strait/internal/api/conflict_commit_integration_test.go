@@ -22,8 +22,8 @@ import (
 )
 
 // newConflictAPI is the API as a deployment runs it, with secrets sealing on:
-// the application role under row level security, and one request transaction
-// per mutating request.
+// the application role under row level security, one request transaction per
+// mutating request, and a pool that reports refused statements to the request.
 func newConflictAPI(t *testing.T) appRoleAPI {
 	t.Helper()
 	ctx := context.Background()
@@ -32,6 +32,7 @@ func newConflictAPI(t *testing.T) appRoleAPI {
 
 	cfg, err := pgxpool.ParseConfig(db.ConnStr)
 	require.NoError(t, err)
+	cfg.ConnConfig.Tracer = store.RefusalTracer{}
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, `SET ROLE strait_app`)
 		return err

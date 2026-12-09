@@ -79,26 +79,6 @@ func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Q
 	}
 }
 
-// isolated runs fn so that a statement of it that fails leaves the transaction
-// of the caller usable. In an open transaction fn runs in a savepoint, which an
-// error from fn rolls back: a unique, foreign key or check violation aborts a
-// whole transaction, and a handler that maps the violation to a 4xx may still
-// run statements on the request transaction before it answers, which an
-// aborted one refuses. Outside a transaction a failed statement aborts nothing,
-// and fn runs as it is.
-//
-// Prefer ON CONFLICT DO NOTHING where the meaning allows it: it costs no round
-// trip, and the savepoint costs two.
-func (q *Queries) isolated(ctx context.Context, fn func(ctx context.Context, q *Queries) error) error {
-	if !q.joinsOpenTx(ctx) {
-		return fn(ctx, q)
-	}
-	if _, ok := q.db.(TxBeginner); !ok {
-		return fn(ctx, q)
-	}
-	return q.RunInTx(ctx, fn)
-}
-
 // joinsOpenTx reports whether a Begin on this handle opens a savepoint.
 func (q *Queries) joinsOpenTx(ctx context.Context) bool {
 	switch unbound(q.db).(type) {

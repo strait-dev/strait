@@ -178,11 +178,23 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+				return &mockRow{scanFn: func(...any) error {
+					return &pgconn.PgError{Code: "23505", ConstraintName: "jobs_project_id_slug_key"}
+				}}
 			},
 		}
 		err := New(db).CreateJob(context.Background(), &domain.Job{Slug: "duplicate"})
 		require.ErrorIs(t, err, ErrJobSlugConflict)
+
+		// A unique violation of another index is no slug conflict.
+		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error {
+				return &pgconn.PgError{Code: "23505", ConstraintName: "idx_jobs_version_id"}
+			}}
+		}
+		err = New(db).CreateJob(context.Background(), &domain.Job{Slug: "other"})
+		require.NotErrorIs(t, err, ErrJobSlugConflict)
+		require.ErrorContains(t, err, "create job")
 
 		createErr := errors.New("insert failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {

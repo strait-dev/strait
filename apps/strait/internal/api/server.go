@@ -1323,6 +1323,10 @@ func respondJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func respondError(w http.ResponseWriter, r *http.Request, status int, errInput any) {
+	// A 500 over a statement the database refused is the caller's mistake.
+	if status == http.StatusInternalServerError && respondRefusal(w, r) {
+		return
+	}
 	var requestID string
 	if r != nil {
 		requestID = chimw.GetReqID(r.Context())
