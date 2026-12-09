@@ -1,0 +1,113 @@
+package config
+
+import (
+	"testing"
+
+	"strait/internal/domain"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func setMinimalLoadEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
+	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")
+	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+	setRequiredRuntimeEnv(t)
+}
+
+// A list setting is split on commas, so a stray comma makes an empty entry. The rule is the
+// same one the private allowlist uses: blanks are dropped, not carried into the policy.
+func TestCORSBlankOriginsAreDropped(t *testing.T) {
+	t.Run("CFG-047 a lone comma is an empty list", func(t *testing.T) {
+		setMinimalLoadEnv(t)
+		t.Setenv("CORS_ALLOWED_ORIGINS", ",")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Empty(t, cfg.CORSAllowedOrigins)
+	})
+
+	t.Run("CFG-047 blanks and spaces around origins are dropped", func(t *testing.T) {
+		setMinimalLoadEnv(t)
+		t.Setenv("CORS_ALLOWED_ORIGINS", " https://a.example , ,https://b.example,")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"https://a.example", "https://b.example"}, cfg.CORSAllowedOrigins)
+	})
+
+	t.Run("CFG-047 a wildcard next to a blank is still judged as a wildcard", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.CORSAllowedOrigins = []string{"", "*"}
+		cfg.CORSAllowCredentials = true
+		var configErr *domain.ConfigError
+		require.ErrorAs(t, validateCORSConfig(cfg), &configErr)
+		assert.Equal(t, "CORS_ALLOWED_ORIGINS", configErr.Field)
+	})
+}
+
+func TestRouteRateLimitMultiplierZeroIsRefused(t *testing.T) {
+	for _, multiplier := range []int{0, -1} {
+		t.Run("CFG-048 a multiplier below one is refused with the range in the message", func(t *testing.T) {
+			cfg := validConfig()
+			cfg.RouteRateLimitMultiplier = multiplier
+			var configErr *domain.ConfigError
+			require.ErrorAs(t, validateRouteRateLimitConfig(cfg), &configErr, multiplier)
+			assert.Equal(t, "ROUTE_RATE_LIMIT_MULTIPLIER", configErr.Field)
+			assert.Contains(t, configErr.Message, "between 1 and 1000")
+		})
+	}
+
+	t.Run("CFG-048 an unset variable loads with the default of one", func(t *testing.T) {
+		setMinimalLoadEnv(t)
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, 1, cfg.RouteRateLimitMultiplier)
+	})
+
+	t.Run("CFG-048 an explicit zero from the environment is refused", func(t *testing.T) {
+		setMinimalLoadEnv(t)
+		t.Setenv("ROUTE_RATE_LIMIT_MULTIPLIER", "0")
+		_, err := Load()
+		require.Error(t, err)
+		assert.Equal(t, "ROUTE_RATE_LIMIT_MULTIPLIER", loadErrorField(t, err))
+	})
+}
+
+func TestResendFromEmailShape(t *testing.T) {
+	t.Run("CFG-049 a plain address or a named address is accepted", func(t *testing.T) {
+		for _, from := range []string{
+			"noreply@mail.example.com",
+			"Strait <noreply@mail.example.com>",
+			`"Strait, Inc." <noreply@mail.example.com>`,
+			"  noreply@mail.example.com  ",
+		} {
+			cfg := validConfig()
+			cfg.ResendAPIKey = "re_example_key"
+			cfg.ResendFromEmail = from
+			require.NoError(t, validateEmailConfig(cfg), from)
+		}
+	})
+
+	t.Run("CFG-049 anything else is refused and the field is named", func(t *testing.T) {
+		for _, from := range []string{
+			"x", "noreply", "noreply@", "@example.com", "noreply@localhost", "Strait <>", "Strait <x>",
+			"a@example.com, b@example.com", "Strait noreply@example.com", "<noreply@example.com> extra",
+			"Strait <noreply@example.com", "noreply@example.com>",
+		} {
+			for _, key := range []string{"re_example_key", ""} {
+				cfg := validConfig()
+				cfg.ResendAPIKey = key
+				cfg.ResendFromEmail = from
+				var configErr *domain.ConfigError
+				require.ErrorAs(t, validateEmailConfig(cfg), &configErr, "%q with key %q", from, key)
+				assert.Equal(t, "RESEND_FROM_EMAIL", configErr.Field, from)
+			}
+		}
+	})
+
+	t.Run("CFG-049 no address and no key is allowed", func(t *testing.T) {
+		cfg := validConfig()
+		require.NoError(t, validateEmailConfig(cfg))
+	})
+}

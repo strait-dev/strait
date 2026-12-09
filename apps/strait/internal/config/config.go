@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -173,8 +174,8 @@ type Config struct {
 
 	// RouteRateLimitMultiplier scales the fixed per-route limits, such as the 30 job creations
 	// a minute per address. A test backend that serves a whole suite from one address sets it so
-	// the suite's own setup calls are not refused. Load refuses a value above 1 unless
-	// STRAIT_ENV is development, dev, or test, so a deployment cannot loosen its limits with it.
+	// the suite's own setup calls are not refused. Load refuses a value below 1, and a value above 1
+	// unless STRAIT_ENV is development, dev, or test, so a deployment cannot loosen its limits with it.
 	RouteRateLimitMultiplier int `env:"ROUTE_RATE_LIMIT_MULTIPLIER" default:"1"`
 
 	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT" default:"30s"`
@@ -488,9 +489,10 @@ func Load() (*Config, error) {
 
 // validateLoaded runs the post-load validation gauntlet on a populated
 // Config: required fields, enumerated values, URL parsing,
-// CORS policy, and audit subsystem invariants. It mutates cfg in two
-// well-defined cases to match the pre-refactor behavior of Load. Returns a
-// *domain.ConfigError pinpointing the offending field, or nil on success.
+// CORS policy, and audit subsystem invariants. It mutates cfg in a few
+// well-defined cases (the pre-refactor behavior of Load, and the blank CORS
+// origins it drops). Returns a *domain.ConfigError pinpointing the offending
+// field, or nil on success.
 func validateLoaded(cfg *Config) error {
 	validators := []func(*Config) error{
 		validateRequiredConfig,
@@ -706,7 +708,20 @@ func validateEncryptionConfig(cfg *Config) error {
 	return nil
 }
 
+// dropBlankEntries trims each entry of a comma-separated setting and drops the ones that are
+// empty, so a stray comma never becomes an empty rule.
+func dropBlankEntries(entries []string) []string {
+	kept := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if trimmed := strings.TrimSpace(entry); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	return kept
+}
+
 func validateCORSConfig(cfg *Config) error {
+	cfg.CORSAllowedOrigins = dropBlankEntries(cfg.CORSAllowedOrigins)
 	for _, origin := range cfg.CORSAllowedOrigins {
 		if origin == "*" && cfg.CORSAllowCredentials {
 			return &domain.ConfigError{
@@ -745,7 +760,7 @@ const maxRouteRateLimitMultiplier = 1000
 func validateRouteRateLimitConfig(cfg *Config) error {
 	multiplier := cfg.RouteRateLimitMultiplier
 	switch {
-	case multiplier < 0 || multiplier > maxRouteRateLimitMultiplier:
+	case multiplier < 1 || multiplier > maxRouteRateLimitMultiplier:
 		return &domain.ConfigError{
 			Field:   "ROUTE_RATE_LIMIT_MULTIPLIER",
 			Message: fmt.Sprintf("must be between 1 and %d", maxRouteRateLimitMultiplier),
@@ -843,10 +858,31 @@ func validateOperatorAlertConfig(cfg *Config) error {
 // validateEmailConfig refuses a Resend key with no from address. There is no
 // default sender: a default would send as a domain the operator does not own.
 func validateEmailConfig(cfg *Config) error {
-	if cfg.ResendAPIKey != "" && strings.TrimSpace(cfg.ResendFromEmail) == "" {
+	from := strings.TrimSpace(cfg.ResendFromEmail)
+	if cfg.ResendAPIKey != "" && from == "" {
 		return &domain.ConfigError{Field: "RESEND_FROM_EMAIL", Message: "is required when RESEND_API_KEY is set"}
 	}
+	if from != "" && !isFromAddress(from) {
+		return &domain.ConfigError{
+			Field:   "RESEND_FROM_EMAIL",
+			Message: "must be an address like noreply@example.com or Name <noreply@example.com>",
+		}
+	}
 	return nil
+}
+
+// isFromAddress reports whether from is one address, with or without a display name, on a
+// domain with a dot. It is the form Resend takes in its from field.
+func isFromAddress(from string) bool {
+	parsed, err := mail.ParseAddress(from)
+	if err != nil {
+		return false
+	}
+	if from != parsed.Address && !strings.HasSuffix(from, "<"+parsed.Address+">") {
+		return false
+	}
+	_, domainPart, found := strings.Cut(parsed.Address, "@")
+	return found && strings.Contains(domainPart, ".") && !strings.HasSuffix(domainPart, ".")
 }
 
 func validateWorkerStreamConfig(cfg *Config) error {

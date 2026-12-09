@@ -19,7 +19,7 @@ func TestRouteRateLimitMultiplierIsRefusedOutsideTestEnvironments(t *testing.T) 
 		wantErr     bool
 	}{
 		{name: "CFG-045 the default multiplier is accepted in production", environment: "production", multiplier: 1},
-		{name: "CFG-045 an unset multiplier is accepted in production", environment: "production"},
+		{name: "CFG-045 a multiplier of one is accepted in staging", environment: "staging", multiplier: 1},
 		{name: "CFG-045 a larger multiplier is refused in production", environment: "production", multiplier: 50, wantErr: true},
 		{name: "CFG-045 a larger multiplier is refused in staging", environment: "staging", multiplier: 2, wantErr: true},
 		{name: "CFG-045 a larger multiplier is refused when the environment is empty", environment: "", multiplier: 2, wantErr: true},

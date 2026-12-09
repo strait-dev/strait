@@ -169,7 +169,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
 | `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
-| `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per address. For a test backend that serves a whole suite from one address. The server refuses to start with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
+| `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per address. For a test backend that serves a whole suite from one address. The server refuses to start with a value below `1` or above `1000`, and with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
 | `DEFAULT_API_KEY_RATE_LIMIT` | `0` | Requests per API key window for a key whose project has no configured limit. `0` turns the limit off. |
 | `DEFAULT_API_KEY_RATE_WINDOW_SECS` | `60` | Default API key rate-limit window in seconds. |
 | `MAX_BULK_TRIGGER_ITEMS` | `500` | Max items in one bulk trigger request. |
@@ -190,7 +190,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `CORS_ALLOWED_ORIGINS` | - | Comma-separated list of browser origins that may call the API. Empty denies all cross-origin access, except when `STRAIT_ENV` is `development` or `test`, where an empty list allows every origin. The wildcard `*` is accepted only in `development` or `test`. |
+| `CORS_ALLOWED_ORIGINS` | - | Comma-separated list of browser origins that may call the API. Blank entries and spaces around an origin are dropped. Empty denies all cross-origin access, except when `STRAIT_ENV` is `development` or `test`, where an empty list allows every origin. The wildcard `*` is accepted only in `development` or `test`. |
 | `CORS_ALLOW_CREDENTIALS` | `false` | Whether CORS requests may include credentials. |
 | `TRUSTED_PROXIES` | - | CIDR or IP list allowed to provide `X-Forwarded-For`. Leave empty unless Strait is behind trusted load balancers. |
 | `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and database URLs without TLS are allowed only when this is `development` or `test`, or for local database hosts with `DATABASE_ALLOW_INSECURE_LOCAL`. |
@@ -301,7 +301,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | Variable | Default | Description |
 |---|---|---|
 | `RESEND_API_KEY` | - | API key for the Resend email service. Setting it turns on the email notification channel. Without it, creating an email channel is rejected with `email transport is not configured`, and any existing email delivery ends `failed` with that reason. |
-| `RESEND_FROM_EMAIL` | - | From address for every email: the server's notification emails and the dashboard's own (sign-in, password reset, invitations, organization notices). Required when `RESEND_API_KEY` is set: the server refuses to start without it and the dashboard answers every request with an error that names it, because there is no default sender. The address must belong to a domain verified in Resend. A display name works, for example `Strait <noreply@example.com>`. |
+| `RESEND_FROM_EMAIL` | - | From address for every email: the server's notification emails and the dashboard's own (sign-in, password reset, invitations, organization notices). Required when `RESEND_API_KEY` is set: the server refuses to start without it and the dashboard answers every request with an error that names it, because there is no default sender. The address must belong to a domain verified in Resend. A display name works, for example `Strait <noreply@example.com>`. The value must be a plain address or `Name <address>`; anything else refuses startup, naming `RESEND_FROM_EMAIL`. |
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS webhook URLs. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs. Job dispatch injects decrypted secrets and the run-token JWT, so enable this to reject plaintext HTTP endpoints. |
 | `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. |
