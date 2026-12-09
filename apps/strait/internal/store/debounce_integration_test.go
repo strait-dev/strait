@@ -34,12 +34,9 @@ func TestUpsertDebouncePending(t *testing.T) {
 	}
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		d))
-	require.NotEqual(t, "",
-
-		d.ID)
+	require.NotEmpty(t, d.ID)
 	require.False(t, d.CreatedAt.
 		IsZero())
-
 }
 
 func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
@@ -111,7 +108,7 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 
 		job.ID, "replace-key",
 	).Scan(&rowCount))
-	require.EqualValues(t, 1, rowCount)
+	require.Equal(t, 1, rowCount)
 
 	var payload json.RawMessage
 	var priority int
@@ -127,8 +124,7 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 	require.True(t, jsonEqual(payload,
 		json.RawMessage(`{"v":2}`),
 	))
-	require.EqualValues(t, 10, priority)
-
+	require.Equal(t, 10, priority)
 }
 
 func TestListDueDebouncePending(t *testing.T) {
@@ -169,7 +165,6 @@ func TestListDueDebouncePending(t *testing.T) {
 
 		items[0].DebounceKey,
 	)
-
 }
 
 func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
@@ -193,7 +188,6 @@ func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
 		}
 		require.NoError(t, q.UpsertDebouncePending(ctx,
 			d))
-
 	}
 	projectBPending := &domain.DebouncePending{
 		JobID:       jobB.ID,
@@ -227,7 +221,6 @@ func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
 		projectACount,
 
 		5)
-
 }
 
 func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
@@ -280,7 +273,6 @@ func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
 	require.False(t, ok ||
 		claimed !=
 			nil)
-
 }
 
 func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
@@ -321,7 +313,6 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	require.False(t, ok ||
 		claimed !=
 			nil)
-
 }
 
 func TestCompleteDebouncePending_DeletesOnlyUnchangedClaim(t *testing.T) {
@@ -355,7 +346,6 @@ func TestCompleteDebouncePending_DeletesOnlyUnchangedClaim(t *testing.T) {
 	completed, err = q.CompleteDebouncePending(ctx, due.ID, updated.FireAt)
 	require.NoError(t, err)
 	require.True(t, completed)
-
 }
 
 func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
@@ -390,8 +380,7 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 
 	items, err := q.ListDueDebouncePending(ctx)
 	require.NoError(t, err)
-	require.Len(t, items, 0)
-
+	require.Empty(t, items)
 }
 
 func TestDeleteDebouncePending(t *testing.T) {
@@ -423,7 +412,6 @@ func TestDeleteDebouncePending(t *testing.T) {
 
 			item.ID,
 		)
-
 	}
 }
 

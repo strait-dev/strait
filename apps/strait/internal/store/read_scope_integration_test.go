@@ -51,6 +51,7 @@ func TestReadScope(t *testing.T) {
 }
 
 func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
+	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, testDB.CleanTables(ctx))
 
@@ -95,7 +96,7 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 
 		assert.Equal(t, []string{projectA}, visibleProjects(t, moved))
 		_, err := q.GetJob(moved, jobB.ID)
-		assert.ErrorIs(t, err, store.ErrJobNotFound)
+		require.ErrorIs(t, err, store.ErrJobNotFound)
 		require.NoError(t, store.WithTx(moved, db.(store.TxBeginner), func(tx *store.Queries) error {
 			_, err := tx.GetJob(moved, jobA.ID)
 			return err
@@ -130,7 +131,7 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 	t.Run("DB-089 a transaction opened under the scope is held to the project", func(t *testing.T) {
 		err := q.RunInTx(scoped, func(ctx context.Context, tx *store.Queries) error {
 			_, err := tx.GetJob(ctx, jobB.ID)
-			assert.ErrorIs(t, err, store.ErrJobNotFound)
+			require.ErrorIs(t, err, store.ErrJobNotFound)
 			assert.Equal(t, []string{projectA}, visibleProjects(t, ctx))
 			return nil
 		})
@@ -160,8 +161,8 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 	})
 
 	t.Run("DB-090 the project context cannot be changed without a transaction", func(t *testing.T) {
-		assert.ErrorIs(t, q.SetProjectContext(scoped, projectB), store.ErrReadScopeFixed)
-		assert.ErrorIs(t, q.EnterPlatformScope(scoped), store.ErrReadScopeFixed)
+		require.ErrorIs(t, q.SetProjectContext(scoped, projectB), store.ErrReadScopeFixed)
+		require.ErrorIs(t, q.EnterPlatformScope(scoped), store.ErrReadScopeFixed)
 		assert.Equal(t, []string{projectA}, visibleProjects(t, scoped))
 	})
 
@@ -206,7 +207,7 @@ func testReadScope(t *testing.T, mode pgx.QueryExecMode) {
 		require.ErrorAs(t, err, &pgErr)
 
 		err = db.QueryRow(scoped, `SELECT 1 WHERE false`).Scan(&n)
-		assert.ErrorIs(t, err, pgx.ErrNoRows)
+		require.ErrorIs(t, err, pgx.ErrNoRows)
 
 		assert.Equal(t, []string{projectA}, visibleProjects(t, scoped))
 	})
@@ -279,8 +280,8 @@ func TestReadScopeOnAScopedPool(t *testing.T) {
 			ownTrips.Reset()
 			platformTrips.Reset()
 			assert.ElementsMatch(t, tc.want, visible(t, tc.ctx))
-			assert.Equal(t, tc.own, int64(ownTrips.Count()), "round trips on the path's pool")
-			assert.Equal(t, tc.platform, int64(platformTrips.Count()), "round trips on the platform pool")
+			assert.Equal(t, tc.own, ownTrips.Count(), "round trips on the path's pool")
+			assert.Equal(t, tc.platform, platformTrips.Count(), "round trips on the platform pool")
 		})
 	}
 

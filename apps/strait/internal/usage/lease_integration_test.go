@@ -38,7 +38,7 @@ func leasingNode(t *testing.T, limits string, opts usage.LeaseOptions) (*usage.S
 	wg.Go(func() { done <- svc.RunLeases(ctx) })
 	stop := sync.OnceFunc(func() {
 		cancel()
-		assert.NoError(t, <-done)
+		require.NoError(t, <-done)
 		wg.Wait()
 	})
 	t.Cleanup(stop)
@@ -110,7 +110,8 @@ func TestUsageLeases(t *testing.T) {
 					if errors.As(err, &over) {
 						return
 					}
-					if !assert.NoError(t, err) {
+					if err != nil {
+						t.Errorf("unexpected error: %v", err)
 						return
 					}
 					admitted.Add(1)

@@ -26,10 +26,7 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 	}
 	require.NoError(t, q.UpsertWorkflowPolicy(ctx,
 		policy))
-	require.NotEqual(t, "",
-
-		policy.ID,
-	)
+	require.NotEmpty(t, policy.ID)
 	require.False(t, policy.
 		CreatedAt.
 		IsZero())
@@ -37,10 +34,10 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("project-workflow-policy")))
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		MaxFanOut,
 	)
-	require.EqualValues(t, 5, got.
+	require.Equal(t, 5, got.
 		MaxDepth)
 	require.True(t, got.RequireApprovalForDeploy)
 	require.False(t, len(got.
@@ -50,7 +47,6 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 		ForbiddenStepTypes[0] !=
 		"dangerous",
 	)
-
 }
 
 func TestUpsertWorkflowPolicy_Update(t *testing.T) {
@@ -120,13 +116,12 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 
 	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("project-workflow-policy-update")))
 	require.NoError(t, err)
-	require.EqualValues(t, 20, got.
+	require.Equal(t, 20, got.
 		MaxFanOut,
 	)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		MaxDepth,
 	)
-
 }
 
 func TestGetWorkflowPolicyByProject_NotFound(t *testing.T) {
@@ -137,5 +132,4 @@ func TestGetWorkflowPolicyByProject_NotFound(t *testing.T) {
 	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")))
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }

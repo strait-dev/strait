@@ -89,6 +89,5 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 			run.
 				Status,
 		)
-
 	}
 }

@@ -24,7 +24,6 @@ func mustCleanAdv(t *testing.T) {
 	require.NoError(t, testEnv.
 		DB.CleanTables(
 		ctx))
-
 }
 
 func advAuthedReq(method, path, body string, projectID ...string) *http.Request {
@@ -126,26 +125,25 @@ func TestE2E_JobVersioning_IncrementOnUpdate(t *testing.T) {
 	projectID := testutil.ID(advUnique("proj-ver-inc"))
 	job := advCreateJob(t, projectID, advUnique("job-ver-inc"), "Versioned Job", "", 0)
 	jobID := job["id"].(string)
-	require.EqualValues(t, 1, int(job["version"].(float64)))
+	require.Equal(t, 1, int(job["version"].(float64)))
 
 	w1 := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Versioned Job V2"}`)
 	require.Equal(t, http.
 		StatusOK,
 		w1.Code)
-	require.EqualValues(t, 2, int(advDecodeMap(t, w1)["version"].(float64)))
+	require.Equal(t, 2, int(advDecodeMap(t, w1)["version"].(float64)))
 
 	gw := advDoReq(t, http.MethodGet, "/v1/jobs/"+jobID, "")
 	require.Equal(t, http.
 		StatusOK,
 		gw.Code)
-	require.EqualValues(t, 2, int(advDecodeMap(t, gw)["version"].(float64)))
+	require.Equal(t, 2, int(advDecodeMap(t, gw)["version"].(float64)))
 
 	w2 := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Versioned Job V3"}`)
 	require.Equal(t, http.
 		StatusOK,
 		w2.Code)
-	require.EqualValues(t, 3, int(advDecodeMap(t, w2)["version"].(float64)))
-
+	require.Equal(t, 3, int(advDecodeMap(t, w2)["version"].(float64)))
 }
 
 func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
@@ -173,7 +171,7 @@ func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 	versions := advDecodeSlice(t, vw)
 	require.Len(t, versions, 3, "every version is listed, the current one included")
 	for i, name := range []string{"History V3", "History V2", "History Base"} {
-		require.EqualValues(t, 3-i, int(versions[i]["version"].(float64)))
+		require.Equal(t, 3-i, int(versions[i]["version"].(float64)))
 		require.Equal(t, name, versions[i]["name"].(string))
 	}
 }
@@ -190,7 +188,7 @@ func TestE2E_JobVersioning_RunStamped(t *testing.T) {
 	require.Equal(t, http.
 		StatusOK,
 		r1.Code)
-	require.EqualValues(t, 1, int(advDecodeMap(t, r1)["job_version"].(float64)))
+	require.Equal(t, 1, int(advDecodeMap(t, r1)["job_version"].(float64)))
 
 	if w := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Stamped Job V2"}`); w.Code != http.StatusOK {
 		require.Failf(t, "test failure",
@@ -204,8 +202,7 @@ func TestE2E_JobVersioning_RunStamped(t *testing.T) {
 	require.Equal(t, http.
 		StatusOK,
 		r2.Code)
-	require.EqualValues(t, 2, int(advDecodeMap(t, r2)["job_version"].(float64)))
-
+	require.Equal(t, 2, int(advDecodeMap(t, r2)["job_version"].(float64)))
 }
 
 func TestE2E_APIKey_CreateAndList(t *testing.T) {
@@ -274,7 +271,6 @@ func TestE2E_APIKey_Authenticate(t *testing.T) {
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
-
 }
 
 func TestE2E_APIKey_Revoke(t *testing.T) {
@@ -305,7 +301,6 @@ func TestE2E_APIKey_Revoke(t *testing.T) {
 		StatusUnauthorized,
 
 		w.Code)
-
 }
 
 func TestE2E_BulkTrigger(t *testing.T) {
@@ -354,7 +349,6 @@ func TestE2E_BulkTrigger(t *testing.T) {
 	require.Len(t, runIDs,
 
 		5)
-
 }
 
 func TestE2E_BulkTrigger_Validation(t *testing.T) {
@@ -368,7 +362,6 @@ func TestE2E_BulkTrigger_Validation(t *testing.T) {
 		StatusUnprocessableEntity,
 
 		w.Code)
-
 }
 
 func TestE2E_BulkCancel(t *testing.T) {
@@ -399,7 +392,6 @@ func TestE2E_BulkCancel(t *testing.T) {
 		require.Equal(t, string(domain.
 			RunStateCanceled,
 		), advDecodeMap(t, rw)["status"].(string))
-
 	}
 }
 
@@ -426,7 +418,6 @@ func TestE2E_BulkCancel_PartialFailure(t *testing.T) {
 	resp := advDecodeMap(t, bw)
 	require.False(t, int(
 		resp["canceled"].(float64)) != 1 || int(resp["skipped"].(float64)) != 1)
-
 }
 
 func TestE2E_CancelPropagation(t *testing.T) {
@@ -471,7 +462,6 @@ func TestE2E_CancelPropagation(t *testing.T) {
 	require.Equal(t, string(domain.
 		RunStateCanceled,
 	), advDecodeMap(t, chw)["status"].(string))
-
 }
 
 func TestE2E_EventLogging(t *testing.T) {
@@ -503,7 +493,6 @@ func TestE2E_EventLogging(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestE2E_EventFiltering(t *testing.T) {
@@ -538,7 +527,6 @@ func TestE2E_EventFiltering(t *testing.T) {
 		require.Equal(t, "error",
 
 			evt["level"])
-
 	}
 }
 
@@ -573,7 +561,6 @@ func TestE2E_RunTTL(t *testing.T) {
 			Second ||
 		delta > 5*time.Second,
 	)
-
 }
 
 func TestE2E_CronJob(t *testing.T) {
@@ -640,8 +627,7 @@ func TestE2E_TriggerDisabledJob(t *testing.T) {
 		StatusBadRequest,
 		tw.
 			Code)
-	require.True(t, strings.Contains(tw.Body.String(), "job is disabled"))
-
+	require.Contains(t, tw.Body.String(), "job is disabled")
 }
 
 func TestE2E_GetNonexistentRun(t *testing.T) {
@@ -651,7 +637,6 @@ func TestE2E_GetNonexistentRun(t *testing.T) {
 		StatusNotFound,
 		w.Code,
 	)
-
 }
 
 func TestE2E_CancelTerminalRun(t *testing.T) {

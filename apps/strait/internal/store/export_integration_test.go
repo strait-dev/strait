@@ -48,7 +48,6 @@ func TestStreamJobs_CallbackPerRow(t *testing.T) {
 
 	for _, id := range streamed {
 		require.True(t, created[id])
-
 	}
 }
 
@@ -77,7 +76,6 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 		order[1] != secondID ||
 		order[2] !=
 			thirdID)
-
 }
 
 func TestStreamJobs_CallbackError_StopsIteration(t *testing.T) {
@@ -99,9 +97,8 @@ func TestStreamJobs_CallbackError_StopsIteration(t *testing.T) {
 		}
 		return nil
 	})
-	require.True(t, errors.Is(err, sentinel))
-	require.EqualValues(t, 3, visited)
-
+	require.ErrorIs(t, err, sentinel)
+	require.Equal(t, 3, visited)
 }
 
 func TestStreamJobs_EmptyProject_NoCallback(t *testing.T) {
@@ -119,7 +116,6 @@ func TestStreamJobs_EmptyProject_NoCallback(t *testing.T) {
 			return nil
 		}))
 	require.False(t, called)
-
 }
 
 // StreamRuns: time-window filtering + boundary inclusivity
@@ -135,7 +131,7 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 	// Create three runs. Their created_at timestamps come from Postgres
 	// NOW() at insert time. We then fetch them back to get the exact
 	// timestamps for boundary calculations.
-	var runIDs []string
+	runIDs := make([]string, 0, 3)
 	for range 3 {
 		r := baseRun(job, newID())
 		require.NoError(t, q.CreateRun(ctx,
@@ -182,7 +178,6 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 	require.Len(t, visited,
 
 		3)
-
 }
 
 func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
@@ -196,7 +191,6 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 		r := baseRun(job, newID())
 		require.NoError(t, q.CreateRun(ctx,
 			r))
-
 	}
 
 	sentinel := errors.New("boom")
@@ -210,9 +204,8 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 			}
 			return nil
 		})
-	require.True(t, errors.Is(err, sentinel))
-	require.EqualValues(t, 2, visited)
-
+	require.ErrorIs(t, err, sentinel)
+	require.Equal(t, 2, visited)
 }
 
 // StreamWorkflows: callback iteration sanity
@@ -252,7 +245,6 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 
 	for _, id := range visited {
 		require.True(t, created[id])
-
 	}
 }
 
@@ -273,7 +265,6 @@ func TestCountProjectsByOrg_CrossOrgIsolation(t *testing.T) {
 			OrgID: orgA,
 		}
 		require.NoError(t, q.CreateProject(ctx, p))
-
 	}
 	for range 2 {
 		p := &domain.Project{
@@ -282,21 +273,19 @@ func TestCountProjectsByOrg_CrossOrgIsolation(t *testing.T) {
 			OrgID: orgB,
 		}
 		require.NoError(t, q.CreateProject(ctx, p))
-
 	}
 
 	countA, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgA))
 	require.NoError(t, err)
-	require.EqualValues(t, 3, countA)
+	require.Equal(t, 3, countA)
 
 	countB, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgB))
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countB)
+	require.Equal(t, 2, countB)
 
 	countEmpty, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, "org-empty-"+newID()))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countEmpty)
-
+	require.Equal(t, 0, countEmpty)
 }
 
 func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
@@ -322,8 +311,7 @@ func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
 
 	count, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgID))
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 // GetLogDrain cross-tenant guard

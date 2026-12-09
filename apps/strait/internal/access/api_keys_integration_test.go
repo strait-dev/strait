@@ -59,7 +59,8 @@ func TestDeadKeyPurge(t *testing.T) {
 		require.NoError(t, err)
 		return key.ID
 	}
-	var kept, purged []string
+	kept := make([]string, 0, 4)
+	purged := make([]string, 0, 3)
 	for _, column := range []string{"revoked_at", "expires_at", "grace_expires_at"} {
 		kept = append(kept, age(column, 89))
 		purged = append(purged, age(column, 91))

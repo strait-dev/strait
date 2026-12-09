@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -62,10 +61,8 @@ func TestDeleteWorkflowRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 
 	for _, id := range deletedIDs {
 		_, err := q.GetWorkflowRun(ctx, id)
-		require.True(t, errors.Is(err, store.
-			ErrWorkflowRunNotFound,
-		))
-
+		require.ErrorIs(t, err, store.
+			ErrWorkflowRunNotFound)
 	}
 	if _, err := q.GetWorkflowRun(ctx, active.ID); err != nil {
 		require.Failf(t, "test failure",

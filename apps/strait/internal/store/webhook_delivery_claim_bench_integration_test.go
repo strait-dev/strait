@@ -42,10 +42,12 @@ func BenchmarkClaimDueWebhookDeliveries(b *testing.B) {
 		for name, seed := range map[string]func(*testing.B, string){
 			// 20,000 rows, all due, spread over the hosts.
 			"due": func(b *testing.B, projectID string) {
+				b.Helper()
 				insert(b, projectID, "due", hosts, 20000, "-1 minute")
 			},
 			// The hosts wait for a retry an hour away; one other host is due.
 			"waiting": func(b *testing.B, projectID string) {
+				b.Helper()
 				insert(b, projectID, "wait", hosts, 20000, "1 hour")
 				insert(b, projectID, "due", 1, 200, "-1 minute")
 			},

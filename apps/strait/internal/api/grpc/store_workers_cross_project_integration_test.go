@@ -103,7 +103,6 @@ func TestIntegration_RegisterWorker_SameIDAcrossProjectsCreatesSeparateRows(t *t
 			queue: "queue-b", hostname: "host-b", version: "9.9.9",
 
 			status: string(domain.WorkerStatusDraining)}), got[1])
-
 }
 
 // TestIntegration_RegisterWorker_SameProjectStillUpserts confirms the
@@ -148,7 +147,6 @@ func TestIntegration_RegisterWorker_SameProjectStillUpserts(t *testing.T) {
 	assert.Equal(t, string(domain.
 		WorkerStatusDraining,
 	), gotStatus)
-
 }
 
 func TestIntegration_WorkerTasksReferenceProjectScopedWorker(t *testing.T) {
@@ -176,7 +174,6 @@ func TestIntegration_WorkerTasksReferenceProjectScopedWorker(t *testing.T) {
 	require.Error(t,
 		err,
 	)
-
 }
 
 // TestIntegration_GetWorkerProjectByID_NotFoundIsClean confirms the lookup
@@ -194,5 +191,4 @@ func TestIntegration_GetWorkerProjectByID_NotFoundIsClean(t *testing.T) {
 	require.False(t,
 		ok,
 	)
-
 }

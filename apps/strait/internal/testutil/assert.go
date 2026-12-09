@@ -17,31 +17,31 @@ import (
 	"github.com/samber/lo"
 )
 
-func AssertRunStatus(t testing.TB, ctx context.Context, s store.Store, runID string, expected domain.RunStateName) {
-	t.Helper()
+func AssertRunStatus(tb testing.TB, ctx context.Context, s store.Store, runID string, expected domain.RunStateName) {
+	tb.Helper()
 
 	run, err := s.GetRun(ctx, runID)
 	if err != nil {
-		t.Fatalf("GetRun(%q) error = %v", runID, err)
+		tb.Fatalf("GetRun(%q) error = %v", runID, err)
 	}
 
 	if run.Status != expected {
-		t.Fatalf("run %q status = %q, want %q", runID, run.Status, expected)
+		tb.Fatalf("run %q status = %q, want %q", runID, run.Status, expected)
 	}
 }
 
-func AssertRunCompleted(t testing.TB, ctx context.Context, s store.Store, runID string) {
-	t.Helper()
-	AssertRunStatus(t, ctx, s, runID, domain.RunStateCompleted)
+func AssertRunCompleted(tb testing.TB, ctx context.Context, s store.Store, runID string) {
+	tb.Helper()
+	AssertRunStatus(tb, ctx, s, runID, domain.RunStateCompleted)
 }
 
-func AssertRunFailed(t testing.TB, ctx context.Context, s store.Store, runID string) {
-	t.Helper()
-	AssertRunStatus(t, ctx, s, runID, domain.RunStateFailed)
+func AssertRunFailed(tb testing.TB, ctx context.Context, s store.Store, runID string) {
+	tb.Helper()
+	AssertRunStatus(tb, ctx, s, runID, domain.RunStateFailed)
 }
 
-func WaitForStatus(t testing.TB, ctx context.Context, s store.Store, runID string, status domain.RunStateName, timeout time.Duration) *domain.JobRun {
-	t.Helper()
+func WaitForStatus(tb testing.TB, ctx context.Context, s store.Store, runID string, status domain.RunStateName, timeout time.Duration) *domain.JobRun {
+	tb.Helper()
 
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
@@ -57,23 +57,23 @@ func WaitForStatus(t testing.TB, ctx context.Context, s store.Store, runID strin
 
 		select {
 		case <-ctx.Done():
-			t.Fatalf("WaitForStatus(%q) canceled waiting for %q: %v", runID, status, ctx.Err())
+			tb.Fatalf("WaitForStatus(%q) canceled waiting for %q: %v", runID, status, ctx.Err())
 		case <-deadline.C:
 			if err != nil {
-				t.Fatalf("WaitForStatus(%q) timed out after %s waiting for %q; last GetRun error: %v", runID, timeout, status, err)
+				tb.Fatalf("WaitForStatus(%q) timed out after %s waiting for %q; last GetRun error: %v", runID, timeout, status, err)
 			}
-			t.Fatalf("WaitForStatus(%q) timed out after %s: last status = %q, want %q", runID, timeout, run.Status, status)
+			tb.Fatalf("WaitForStatus(%q) timed out after %s: last status = %q, want %q", runID, timeout, run.Status, status)
 		case <-ticker.C:
 		}
 	}
 }
 
-func AssertEventExists(t testing.TB, ctx context.Context, s store.Store, runID string, eventType string) {
-	t.Helper()
+func AssertEventExists(tb testing.TB, ctx context.Context, s store.Store, runID string, eventType string) {
+	tb.Helper()
 
 	events, err := s.ListEvents(ctx, runID, 10000, nil)
 	if err != nil {
-		t.Fatalf("ListEvents(%q) error = %v", runID, err)
+		tb.Fatalf("ListEvents(%q) error = %v", runID, err)
 	}
 
 	if lo.ContainsBy(events, func(event domain.RunEvent) bool {
@@ -82,40 +82,40 @@ func AssertEventExists(t testing.TB, ctx context.Context, s store.Store, runID s
 		return
 	}
 
-	t.Fatalf("expected event type %q for run %q, got %d events", eventType, runID, len(events))
+	tb.Fatalf("expected event type %q for run %q, got %d events", eventType, runID, len(events))
 }
 
-func JSONEqual(t testing.TB, a, b []byte) {
-	t.Helper()
+func JSONEqual(tb testing.TB, a, b []byte) {
+	tb.Helper()
 
 	var va any
 	if err := json.Unmarshal(a, &va); err != nil {
-		t.Fatalf("invalid JSON A: %v\nA: %s", err, string(a))
+		tb.Fatalf("invalid JSON A: %v\nA: %s", err, string(a))
 	}
 
 	var vb any
 	if err := json.Unmarshal(b, &vb); err != nil {
-		t.Fatalf("invalid JSON B: %v\nB: %s", err, string(b))
+		tb.Fatalf("invalid JSON B: %v\nB: %s", err, string(b))
 	}
 
 	ca, err := json.Marshal(va)
 	if err != nil {
-		t.Fatalf("marshal normalized JSON A: %v", err)
+		tb.Fatalf("marshal normalized JSON A: %v", err)
 	}
 	cb, err := json.Marshal(vb)
 	if err != nil {
-		t.Fatalf("marshal normalized JSON B: %v", err)
+		tb.Fatalf("marshal normalized JSON B: %v", err)
 	}
 
 	if !bytes.Equal(ca, cb) {
-		t.Fatalf("JSON mismatch:\nA: %s\nB: %s\nNormalized A: %s\nNormalized B: %s", string(a), string(b), string(ca), string(cb))
+		tb.Fatalf("JSON mismatch:\nA: %s\nB: %s\nNormalized A: %s\nNormalized B: %s", string(a), string(b), string(ca), string(cb))
 	}
 }
 
-func AssertHTTPStatus(t testing.TB, w *httptest.ResponseRecorder, expected int) {
-	t.Helper()
+func AssertHTTPStatus(tb testing.TB, w *httptest.ResponseRecorder, expected int) {
+	tb.Helper()
 
 	if w.Code != expected {
-		t.Fatalf("HTTP status = %d, want %d; body: %s", w.Code, expected, w.Body.String())
+		tb.Fatalf("HTTP status = %d, want %d; body: %s", w.Code, expected, w.Body.String())
 	}
 }

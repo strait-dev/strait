@@ -126,12 +126,10 @@ func TestOrganizationListsSpanItsProjects(t *testing.T) {
 
 	orgID := uuid.Must(uuid.NewV7()).String()
 	projects := []string{testutil.ID("org-lists-a"), testutil.ID("org-lists-b")}
-	jobs := make([]string, 0, len(projects))
 	for _, id := range projects {
 		require.NoError(t, api.admin.CreateProject(ctx, &domain.Project{ID: id, OrgID: orgID, Name: id}))
 		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &id})
 		testutil.MustCreateRun(t, ctx, api.admin, job, nil)
-		jobs = append(jobs, job.ID)
 	}
 
 	for _, list := range []string{"jobs", "runs"} {

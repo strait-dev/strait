@@ -276,13 +276,13 @@ func TestSweepWindows(t *testing.T) {
 
 	t.Run("a sweep needs a system scope", func(t *testing.T) {
 		_, err := q.SweepReadyEvents(ctx, store.SystemScope{}, 1)
-		assert.ErrorIs(t, err, store.ErrMissingScope)
+		require.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.SweepParkedRuns(ctx, store.SystemScope{}, 1)
-		assert.ErrorIs(t, err, store.ErrMissingScope)
+		require.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.SweepDeadLetterEvents(ctx, store.SystemScope{}, 1)
-		assert.ErrorIs(t, err, store.ErrMissingScope)
+		require.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.ListRetentionProjects(ctx, store.SystemScope{})
-		assert.ErrorIs(t, err, store.ErrMissingScope)
+		require.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.ListPurgeableProjects(ctx, store.SystemScope{}, time.Now())
 		assert.ErrorIs(t, err, store.ErrMissingScope)
 	})
@@ -428,14 +428,17 @@ func TestRunDeletesLeaveNoRows(t *testing.T) {
 		delete func(t *testing.T, job *domain.Job, run *domain.JobRun)
 	}{
 		{name: "run retention", delete: func(t *testing.T, job *domain.Job, _ *domain.JobRun) {
+			t.Helper()
 			deleted, err := retainFor(ctx, q, job.ProjectID, 0)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, deleted)
 		}},
 		{name: "a dead-letter purge", delete: func(t *testing.T, _ *domain.Job, run *domain.JobRun) {
+			t.Helper()
 			require.NoError(t, q.PurgeDLQRun(ctx, scopedProject(run.ProjectID), run.ID))
 		}},
 		{name: "a job delete", delete: func(t *testing.T, job *domain.Job, _ *domain.JobRun) {
+			t.Helper()
 			require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 		}},
 	} {

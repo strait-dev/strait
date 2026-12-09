@@ -72,8 +72,7 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaPreventsInsert(t *testing.T)
 
 	count, err := st.CountProjectQueuedRuns(ctx, project.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestCronScheduler_LoadJobs_SkipsInvalidStoredJobTimezone(t *testing.T) {
@@ -111,7 +110,6 @@ func TestCronScheduler_LoadJobs_SkipsInvalidStoredJobTimezone(t *testing.T) {
 		require.NoError(t, st.
 			CreateJob(
 				ctx, job))
-
 	}
 
 	// Both are due from an hour ago, so both have a missed time to fire.

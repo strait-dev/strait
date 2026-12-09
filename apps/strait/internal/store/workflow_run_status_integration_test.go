@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -23,7 +22,7 @@ func TestUpdateWorkflowRunStatus_RunNotFound_ReturnsErrWorkflowRunNotFound(t *te
 
 	nonExistentID := newID()
 	err := q.UpdateWorkflowRunStatus(ctx, nonExistentID, domain.WfStatusPending, domain.WfStatusRunning, nil)
-	assert.True(t, errors.Is(err, store.ErrWorkflowRunNotFound),
+	assert.ErrorIs(t, err, store.ErrWorkflowRunNotFound,
 		"expected ErrWorkflowRunNotFound for missing run, got: %v", err)
 }
 
@@ -57,7 +56,7 @@ func TestUpdateWorkflowRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 		"finished_at": time.Now().UTC(),
 	})
 	require.Error(t, err, "expected an error when from status does not match actual status")
-	assert.False(t, errors.Is(err, store.ErrWorkflowRunNotFound),
+	assert.NotErrorIs(t, err, store.ErrWorkflowRunNotFound,
 		"conflict error must not be ErrWorkflowRunNotFound, got: %v", err)
 }
 

@@ -31,9 +31,7 @@ func TestCreateWebhookSubscription(t *testing.T) {
 		Active:     true,
 	}
 	require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-	require.NotEqual(t, "",
-
-		sub.ID)
+	require.NotEmpty(t, sub.ID)
 	require.False(t, sub.CreatedAt.
 		IsZero())
 
@@ -58,7 +56,6 @@ func TestCreateWebhookSubscription(t *testing.T) {
 
 	for i, et := range got.EventTypes {
 		require.Equal(t, sub.EventTypes[i], et)
-
 	}
 	require.Equal(t, sub.Secret,
 
@@ -68,7 +65,6 @@ func TestCreateWebhookSubscription(t *testing.T) {
 
 		got.
 			Active)
-
 }
 
 func TestCreateWebhookSubscriptionWithOrgLimit_ConcurrentCreatesCannotExceedLimit(t *testing.T) {
@@ -145,7 +141,6 @@ func TestCreateWebhookSubscriptionWithOrgLimit_ConcurrentCreatesCannotExceedLimi
 
 		count,
 	)
-
 }
 
 func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t *testing.T) {
@@ -164,7 +159,6 @@ func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t
 			Name:  projectID},
 		),
 		)
-
 	}
 
 	for _, projectID := range []string{projectA, projectB} {
@@ -177,7 +171,6 @@ func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t
 			Active:     true,
 		}
 		require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-
 	}
 
 	var count int
@@ -186,8 +179,7 @@ func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t
 		count, err = txq.CountWebhookSubscriptionsByOrg(ctx, orgID)
 	})
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProjectRLS(t *testing.T) {
@@ -206,7 +198,6 @@ func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProject
 			Name:  projectID},
 		),
 		)
-
 	}
 
 	existing := &domain.WebhookSubscription{
@@ -232,10 +223,8 @@ func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProject
 	runAsProject(t, ctx, projectA, false, func(txq *store.Queries) {
 		err = txq.CreateWebhookSubscriptionWithOrgLimit(ctx, candidate, orgID, 1)
 	})
-	require.True(t, errors.Is(err, store.
-		ErrWebhookEndpointLimitExceeded,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookEndpointLimitExceeded)
 }
 
 func TestWebhookDeliverySubscriptionPayloadRoundTrip(t *testing.T) {
@@ -289,7 +278,6 @@ func TestWebhookDeliverySubscriptionPayloadRoundTrip(t *testing.T) {
 	require.True(t, jsonPayloadEqual(
 		replay.Payload,
 		payload))
-
 }
 
 func jsonPayloadEqual(a, b json.RawMessage) bool {
@@ -323,7 +311,6 @@ func TestCreateWebhookSubscription_CustomID(t *testing.T) {
 
 		sub.ID,
 	)
-
 }
 
 func TestGetWebhookSubscription_NotFound(t *testing.T) {
@@ -332,10 +319,8 @@ func TestGetWebhookSubscription_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetWebhookSubscription(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }
 
 func TestListWebhookSubscriptions(t *testing.T) {
@@ -356,7 +341,6 @@ func TestListWebhookSubscriptions(t *testing.T) {
 			Active:     true,
 		}
 		require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-
 	}
 
 	// Create an inactive subscription (excluded from list).
@@ -389,14 +373,12 @@ func TestListWebhookSubscriptions(t *testing.T) {
 			s.ProjectID,
 		)
 		require.True(t, s.Active)
-
 	}
 
 	// Empty project.
 	empty, err := q.ListWebhookSubscriptions(ctx, testutil.ID("proj-ws-empty-"+newID()))
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestDeleteWebhookSubscription(t *testing.T) {
@@ -416,10 +398,8 @@ func TestDeleteWebhookSubscription(t *testing.T) {
 
 	// Should be gone.
 	_, err := q.GetWebhookSubscription(ctx, sub.ID)
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }
 
 func TestDeleteWebhookSubscription_WithDeliveriesDetachesHistory(t *testing.T) {
@@ -455,14 +435,13 @@ func TestDeleteWebhookSubscription_WithDeliveriesDetachesHistory(t *testing.T) {
 	}
 	gotDelivery, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(sub.ProjectID), delivery.ID)
 	require.NoError(t, err)
-	require.Equal(t, "", gotDelivery.
+	require.Empty(t, gotDelivery.
 		SubscriptionID,
 	)
 	require.Equal(t, sub.ProjectID,
 
 		gotDelivery.
 			ProjectID)
-
 }
 
 func TestDeleteWebhookSubscription_NotFound(t *testing.T) {
@@ -471,8 +450,6 @@ func TestDeleteWebhookSubscription_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.DeleteWebhookSubscription(ctx, scopedProject(newID()), newID())
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }

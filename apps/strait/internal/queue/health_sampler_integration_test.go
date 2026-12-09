@@ -89,7 +89,6 @@ func TestHealthSampler_SurvivesDroppedPartition(t *testing.T) {
 
 		sampler.
 			Iterations(), int64(3))
-
 }
 
 func TestHealthSampler_OldestQueuedAgeObservedAfterEnqueue(t *testing.T) {
@@ -114,7 +113,6 @@ func TestHealthSampler_OldestQueuedAgeObservedAfterEnqueue(t *testing.T) {
 
 	// We cannot inspect the histogram directly without an OTEL SDK, but
 	// SampleOnce must return cleanly and increment iterations.
-
 }
 
 func TestHealthSampler_ManyPartitionsRecorded(t *testing.T) {

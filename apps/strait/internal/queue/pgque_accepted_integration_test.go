@@ -39,7 +39,7 @@ func TestTRIG047_AcceptedBatchCreatesClaimableRunsInFewRoundTrips(t *testing.T) 
 	st := mustStore(t)
 
 	projects := []string{newID(), newID()}
-	var runs []*domain.JobRun
+	runs := make([]*domain.JobRun, 0, 10*len(projects))
 	for _, projectID := range projects {
 		for range 10 {
 			job := mustCreateJob(t, ctx, st, projectID)
@@ -167,5 +167,5 @@ func TestTRIG047_AcceptedBatchWakesExecutorsOnCommit(t *testing.T) {
 		return q.EnqueueAcceptedBatchInTx(txCtx, tx, runs)
 	}))
 
-	assert.EqualValues(t, 1, countQueueWakeNotifications(t, ctx, listener))
+	assert.Equal(t, 1, countQueueWakeNotifications(t, ctx, listener))
 }

@@ -108,8 +108,8 @@ func (c *statementCounter) top(limit int) []string {
 func (c *statementCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // countingAppRolePool is appRoleScopedPool with every statement counted.
-func countingAppRolePool(t testing.TB, db *testutil.TestDB, counter *statementCounter) platformDefaultPool {
-	t.Helper()
+func countingAppRolePool(tb testing.TB, db *testutil.TestDB, counter *statementCounter) platformDefaultPool {
+	tb.Helper()
 	cfg := db.Pool.Config()
 	cfg.MaxConns = 10
 	cfg.ConnConfig.Tracer = counter
@@ -118,8 +118,8 @@ func countingAppRolePool(t testing.TB, db *testutil.TestDB, counter *statementCo
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	require.NoError(tb, err)
+	tb.Cleanup(pool.Close)
 	return platformDefaultPool{store.NewScopedPool(pool, pool, false)}
 }
 

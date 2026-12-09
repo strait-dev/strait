@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +64,6 @@ func TestRotateWebhookSecret_ReplacesCurrentKeepsPrevious(t *testing.T) {
 		Round(time.
 			Second,
 		)))
-
 }
 
 func TestRotateWebhookSecret_ChainedRotation_LatestTwoSecretsRetained(t *testing.T) {
@@ -96,7 +94,6 @@ func TestRotateWebhookSecret_ChainedRotation_LatestTwoSecretsRetained(t *testing
 
 		previous,
 	)
-
 }
 
 func TestRotateWebhookSecret_NotFound_ReturnsErr(t *testing.T) {
@@ -105,10 +102,8 @@ func TestRotateWebhookSecret_NotFound_ReturnsErr(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.RotateWebhookSecret(ctx, scopedProject(newID()), testutil.ID("sub-does-not-exist-"+newID()), "secret-x", time.Now().Add(time.Hour))
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }
 
 func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent(t *testing.T) {
@@ -136,8 +131,7 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 	wg.Wait()
 
 	for _, e := range errs {
-		require.Nil(t, e)
-
+		require.NoError(t, e)
 	}
 
 	current, previous, _, err := q.GetWebhookSubscriptionSecrets(ctx, sub.ID)
@@ -147,8 +141,5 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 		current !=
 			"secret-race-b",
 	)
-	require.NotEqual(t, "",
-
-		previous)
-
+	require.NotEmpty(t, previous)
 }

@@ -154,7 +154,7 @@ func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
 			return nil
 		}))
 
-		assert.ErrorIs(t, <-second, domain.ErrWorkflowRunLimit)
+		require.ErrorIs(t, <-second, domain.ErrWorkflowRunLimit)
 		assert.Equal(t, 1, f.workflowRuns(t, ctx, wf.ID))
 	})
 }
@@ -365,6 +365,7 @@ func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
 
 	runs := map[string]string{"parent": parent, "child": child, "grandchild": grandchild}
 	states := func(t *testing.T) map[string]domain.RunStateName {
+		t.Helper()
 		got := make(map[string]domain.RunStateName, len(runs))
 		for name, id := range runs {
 			run, err := f.st.GetRun(ctx, id)

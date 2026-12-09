@@ -25,10 +25,9 @@ func TestGetCostAnalytics_Empty(t *testing.T) {
 	require.EqualValues(t, 0, result.
 		TotalSpendMicrousd,
 	)
-	require.EqualValues(t, 0, result.
+	require.Equal(t, 0, result.
 		RunCount,
 	)
-
 }
 
 func TestGetCostAnalytics_MaterializedPath(t *testing.T) {
@@ -41,7 +40,6 @@ func TestGetCostAnalytics_MaterializedPath(t *testing.T) {
 	result, err := q.GetCostAnalyticsScoped(ctx, scopedProject(testutil.ID("project-cost-analytics-mat")), now.Add(-48*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-
 }
 
 func TestGetCostTrends_Live(t *testing.T) {
@@ -53,10 +51,7 @@ func TestGetCostTrends_Live(t *testing.T) {
 	// Short period triggers live path.
 	points, err := q.GetCostTrendsScoped(ctx, scopedProject(testutil.ID("project-cost-trends-live")), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, points,
-		0,
-	)
-
+	require.Empty(t, points)
 }
 
 func TestGetCostTrends_Materialized(t *testing.T) {
@@ -68,10 +63,7 @@ func TestGetCostTrends_Materialized(t *testing.T) {
 	// Long period triggers materialized path.
 	points, err := q.GetCostTrendsScoped(ctx, scopedProject(testutil.ID("project-cost-trends-mat")), now.Add(-48*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, points,
-		0,
-	)
-
+	require.Empty(t, points)
 }
 
 func TestGetTopCosts_Empty(t *testing.T) {
@@ -82,8 +74,7 @@ func TestGetTopCosts_Empty(t *testing.T) {
 	now := time.Now().UTC()
 	items, err := q.GetTopCostsScoped(ctx, scopedProject(testutil.ID("project-top-costs")), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, items, 0)
-
+	require.Empty(t, items)
 }
 
 func TestAggregateCostStatsHourly(t *testing.T) {
@@ -94,7 +85,6 @@ func TestAggregateCostStatsHourly(t *testing.T) {
 	// Should succeed even with no data.
 	hour := time.Now().UTC().Truncate(time.Hour)
 	require.NoError(t, q.AggregateCostStatsHourly(ctx, hour))
-
 }
 
 func TestGetCostOutliers_Empty(t *testing.T) {
@@ -105,8 +95,5 @@ func TestGetCostOutliers_Empty(t *testing.T) {
 	now := time.Now().UTC()
 	outliers, err := q.GetCostOutliersScoped(ctx, scopedProject(testutil.ID("project-cost-outliers")), now.Add(-1*time.Hour), now, 2.0)
 	require.NoError(t, err)
-	require.Len(t, outliers,
-
-		0)
-
+	require.Empty(t, outliers)
 }

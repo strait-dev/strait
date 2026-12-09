@@ -30,41 +30,41 @@ type runListFixture struct {
 	dead      *domain.JobRun
 }
 
-func newRunListFixture(t testing.TB, db *testutil.TestDB, payload []byte) runListFixture {
-	t.Helper()
+func newRunListFixture(tb testing.TB, db *testutil.TestDB, payload []byte) runListFixture {
+	tb.Helper()
 	ctx := context.Background()
-	require.NoError(t, db.CleanTables(ctx))
+	require.NoError(tb, db.CleanTables(ctx))
 
-	q := store.NewWithContextRouting(appRoleScopedPool(t, db))
+	q := store.NewWithContextRouting(appRoleScopedPool(tb, db))
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  q,
 		Queue:  &mockQueue{},
 	})
-	closeOnCleanup(t, srv)
+	closeOnCleanup(tb, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	_, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, $2)`, projectID, "run list project")
-	require.NoError(t, err)
-	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
+	require.NoError(tb, err)
+	job := testutil.MustCreateJob(tb, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
 
 	completed, deadLetter := domain.RunStateCompleted, domain.RunStateDeadLetter
-	parent := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed, Payload: payload})
-	child := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed, Payload: payload, ParentRunID: &parent.ID})
-	dead := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &deadLetter, Payload: payload})
+	parent := testutil.MustCreateRun(tb, ctx, q, job, &testutil.RunOpts{Status: &completed, Payload: payload})
+	child := testutil.MustCreateRun(tb, ctx, q, job, &testutil.RunOpts{Status: &completed, Payload: payload, ParentRunID: &parent.ID})
+	dead := testutil.MustCreateRun(tb, ctx, q, job, &testutil.RunOpts{Status: &deadLetter, Payload: payload})
 
 	_, err = db.Pool.Exec(ctx, `UPDATE runs SET result = '{"ok":true}', execution_trace = '{"total_ms":5}',
 		metadata = '{"team":"infra"}' WHERE project_id = $1`, projectID)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
 	return runListFixture{srv: srv, projectID: projectID, parent: parent, child: child, dead: dead}
 }
 
-func (f runListFixture) get(t testing.TB, path string) *httptest.ResponseRecorder {
-	t.Helper()
+func (f runListFixture) get(tb testing.TB, path string) *httptest.ResponseRecorder {
+	tb.Helper()
 	rec := httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, authedProjectRequest(http.MethodGet, path, "", f.projectID))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(tb, http.StatusOK, rec.Code, rec.Body.String())
 	return rec
 }
 

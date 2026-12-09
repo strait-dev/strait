@@ -76,7 +76,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, testDB.
 		CleanTables(ctx))
-
 }
 
 func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectID string) *domain.Job {

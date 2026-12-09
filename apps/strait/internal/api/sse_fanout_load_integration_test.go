@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -86,6 +87,7 @@ type sseFanoutClient struct {
 }
 
 func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window time.Duration) {
+	t.Helper()
 	ctx := t.Context()
 	redisEnv, err := testutil.SetupSharedTestRedis(ctx, "api-sse-fanout")
 	require.NoError(t, err)
@@ -175,7 +177,7 @@ func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window ti
 			needle := []byte(`"sent_ns":`)
 			for {
 				line, err := reader.ReadSlice('\n')
-				if err != nil && err != bufio.ErrBufferFull {
+				if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 					return
 				}
 				idx := bytes.Index(line, needle)

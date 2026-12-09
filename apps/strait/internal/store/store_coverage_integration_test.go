@@ -109,7 +109,6 @@ func TestBulkCancelWorkflowRuns(t *testing.T) {
 	require.Equal(t, "canceled by user (bulk)",
 
 		got1.Error)
-
 }
 
 func TestBulkCancelWorkflowRuns_SkipsEveryTerminalStatus(t *testing.T) {
@@ -135,7 +134,6 @@ func TestBulkCancelWorkflowRuns_SkipsEveryTerminalStatus(t *testing.T) {
 	ids := make([]string, 0, len(terminalStatuses)+1)
 	wantStatusByID := make(map[string]domain.WorkflowRunStatus, len(terminalStatuses))
 	for _, status := range terminalStatuses {
-		status := status
 		run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
 			ProjectID: new(projectID),
 			Status:    &status,
@@ -173,7 +171,6 @@ func TestBulkCancelWorkflowRuns_SkipsEveryTerminalStatus(t *testing.T) {
 		require.Equal(t, "terminal must be immutable",
 
 			got.Error)
-
 	}
 
 	gotRunning, err := q.GetWorkflowRun(ctx, running.ID)
@@ -182,7 +179,6 @@ func TestBulkCancelWorkflowRuns_SkipsEveryTerminalStatus(t *testing.T) {
 		WfStatusCanceled,
 		gotRunning.
 			Status)
-
 }
 
 func TestBulkCancelWorkflowRuns_EmptyIDs(t *testing.T) {
@@ -192,10 +188,7 @@ func TestBulkCancelWorkflowRuns_EmptyIDs(t *testing.T) {
 
 	canceled, err := q.BulkCancelWorkflowRunsScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), []string{}, time.Now().UTC())
 	require.NoError(t, err)
-	require.Len(t, canceled,
-
-		0)
-
+	require.Empty(t, canceled)
 }
 
 func TestListWorkflowRunLabels(t *testing.T) {
@@ -214,9 +207,7 @@ func TestListWorkflowRunLabels(t *testing.T) {
 	// Empty labels initially.
 	labels, err := q.ListWorkflowRunLabels(ctx, run.ID)
 	require.NoError(t, err)
-	require.Len(t, labels,
-		0,
-	)
+	require.Empty(t, labels)
 
 	// Create labels.
 	want := map[string]string{"env": "staging", "team": "infra"}
@@ -242,7 +233,6 @@ func TestListWorkflowRunLabels(t *testing.T) {
 
 		labels["env"],
 	)
-
 }
 
 func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
@@ -291,7 +281,6 @@ func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
 	require.Len(t, limited,
 
 		1)
-
 }
 
 func TestListWorkflowStepDecisions(t *testing.T) {
@@ -381,7 +370,6 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 	require.Equal(t, "missing_input",
 
 		detailsMap["reason"])
-
 }
 
 func TestListOrphanedStepRuns(t *testing.T) {
@@ -447,7 +435,6 @@ func TestListOrphanedStepRuns(t *testing.T) {
 		RunStateCompleted,
 		orphaned[0].JobStatus,
 	)
-
 }
 
 // Job operations
@@ -489,7 +476,6 @@ func TestDeleteExpiredJobMemory(t *testing.T) {
 
 		remaining[0].
 			MemoryKey)
-
 }
 
 // Event operations
@@ -504,7 +490,7 @@ func TestGetEventTriggerStats(t *testing.T) {
 	// Empty stats should return zero counts.
 	stats, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, stats.
+	require.Equal(t, 0, stats.
 		TotalCount,
 	)
 
@@ -547,16 +533,15 @@ func TestGetEventTriggerStats(t *testing.T) {
 
 	stats, err = q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
-	require.EqualValues(t, 2, stats.
+	require.Equal(t, 2, stats.
 		TotalCount,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		WaitingCount,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		ReceivedCount,
 	)
-
 }
 
 // Audit events: StreamAuditEvents
@@ -621,8 +606,7 @@ func TestStreamAuditEvents(t *testing.T) {
 	err = q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{From: from, To: to}, func(_ *domain.AuditEvent) error {
 		return wantErr
 	})
-	require.True(t, errors.Is(err, wantErr))
-
+	require.ErrorIs(t, err, wantErr)
 }
 
 // TestGetAuditEvent verifies tenant-isolated single-event reads.
@@ -655,16 +639,13 @@ func TestGetAuditEvent(t *testing.T) {
 
 	// Cross-tenant must surface as ErrAuditEventNotFound, never the row.
 	_, err = q.GetAuditEvent(ctx, projectB, ev.ID)
-	require.True(t, errors.Is(err, store.
-		ErrAuditEventNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrAuditEventNotFound)
 
 	// Unknown id.
 	_, err = q.GetAuditEvent(ctx, projectA, testutil.ID("ev-does-not-exist"))
-	require.True(t, errors.Is(err, store.
-		ErrAuditEventNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrAuditEventNotFound)
 }
 
 // Store utilities
@@ -679,7 +660,6 @@ func TestAdvisoryXactLock(t *testing.T) {
 		return txQ.AdvisoryXactLock(ctx, 42)
 	})
 	require.NoError(t, err)
-
 }
 
 func TestReindexIndexConcurrently_EmptyName(t *testing.T) {
@@ -688,7 +668,6 @@ func TestReindexIndexConcurrently_EmptyName(t *testing.T) {
 
 	err := q.ReindexIndexConcurrently(ctx, "")
 	require.Error(t, err)
-
 }
 
 func TestReindexIndexConcurrently_ValidIndex(t *testing.T) {
@@ -698,7 +677,6 @@ func TestReindexIndexConcurrently_ValidIndex(t *testing.T) {
 	// jobs_pkey is a well-known index that always exists after migrations.
 	err := q.ReindexIndexConcurrently(ctx, "jobs_pkey")
 	require.NoError(t, err)
-
 }
 
 // CRUD: DeleteRunState
@@ -738,7 +716,6 @@ func TestDeleteRunState(t *testing.T) {
 	))
 
 	// Deleting a non-existent key should not error.
-
 }
 
 // Circuit breaker: RecordEndpointCircuitSuccess
@@ -768,7 +745,6 @@ func TestRecordEndpointCircuitSuccess(t *testing.T) {
 	// Calling on a new endpoint should also work (upsert).
 	newEndpoint := "https://example.com/circuit-new-" + covID()
 	require.NoError(t, q.RecordEndpointCircuitSuccess(ctx, newEndpoint))
-
 }
 
 // Webhook operations
@@ -782,9 +758,8 @@ func TestGetWebhookSubscription(t *testing.T) {
 
 	// Not found.
 	_, err := q.GetWebhookSubscription(ctx, testutil.ID("nonexistent-id"))
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 
 	// Create a subscription.
 	sub := &domain.WebhookSubscription{
@@ -809,7 +784,6 @@ func TestGetWebhookSubscription(t *testing.T) {
 		got.Secret,
 	)
 	require.True(t, got.Active)
-
 }
 
 func TestResetStuckWebhookDeliveries(t *testing.T) {
@@ -856,7 +830,6 @@ func TestResetStuckWebhookDeliveries(t *testing.T) {
 	reset, err := q.ResetStuckWebhookDeliveries(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, reset)
-
 }
 
 // Health: AtomicRecordHealthResult
@@ -885,9 +858,9 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 	require.EqualValues(t, 1, result.
 		TotalRequests,
 	)
-	require.EqualValues(t, 42.0,
+	require.InDelta(t, 42.0,
 		result.
-			LastLatencyMs,
+			LastLatencyMs, 1e-9,
 	)
 
 	// Second call should update (upsert).
@@ -902,16 +875,15 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 	require.EqualValues(t, 2, result2.
 		TotalRequests,
 	)
-	require.EqualValues(t, 55.0,
+	require.InDelta(t, 55.0,
 		result2.
-			LastLatencyMs,
+			LastLatencyMs, 1e-9,
 	)
 	require.False(t, result2.
 		HealthScore <
 		0 ||
 		result2.HealthScore >
 			100)
-
 }
 
 // SLO: PruneSLOEvaluationsBefore
@@ -968,10 +940,7 @@ func TestGetCostOutliers_EmptyResult(t *testing.T) {
 
 	outliers, err := q.GetCostOutliersScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), from, to, 2.0)
 	require.NoError(t, err)
-	require.Len(t, outliers,
-
-		0)
-
+	require.Empty(t, outliers)
 }
 
 // ScanAll generic helper
@@ -998,5 +967,4 @@ func TestScanAll(t *testing.T) {
 		2)
 	require.False(t, results[0].ID ==
 		"" || results[1].ID == "")
-
 }

@@ -27,6 +27,7 @@ func BenchmarkReapStale1000(b *testing.B) {
 }
 
 func benchmarkReapStale(b *testing.B, maxAttempts int) {
+	b.Helper()
 	const stale = 1000
 	ctx := context.Background()
 	tdb := schedulerIntegrationDB(b, ctx)
@@ -69,7 +70,7 @@ func benchmarkReapStale(b *testing.B, maxAttempts int) {
 	b.ReportMetric(float64(trips)/float64(b.N), "rt/op")
 }
 
-// seedStaleRuns leaves count runs, spread over jobs jobs of one project, running
+// seedStaleRuns leaves count runs, spread over jobs of one project, running
 // with a heartbeat ten minutes old.
 func seedStaleRuns(tb testing.TB, ctx context.Context, tdb *testutil.TestDB, maxAttempts, jobs, count int) {
 	tb.Helper()

@@ -51,7 +51,7 @@ func TestLoadQueue_EnqueueThroughput(t *testing.T) {
 		`{"project_id":"%s","name":"queue-enq","slug":"queue-enq-%d","endpoint_url":"https://example.com/enq","max_attempts":3,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -63,7 +63,6 @@ func TestLoadQueue_EnqueueThroughput(t *testing.T) {
 		require.NoError(t, testQueue.
 			Enqueue(ctx,
 				run))
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Enqueued %d items in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -79,7 +78,7 @@ func TestLoadQueue_DequeueThroughput(t *testing.T) {
 		`{"project_id":"%s","name":"queue-deq","slug":"queue-deq-%d","endpoint_url":"https://example.com/deq","max_attempts":3,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -90,7 +89,6 @@ func TestLoadQueue_DequeueThroughput(t *testing.T) {
 		require.NoError(t, testQueue.
 			Enqueue(ctx,
 				run))
-
 	}
 
 	start := time.Now()
@@ -101,7 +99,6 @@ func TestLoadQueue_DequeueThroughput(t *testing.T) {
 		t, dequeued,
 		volume/
 			2)
-
 }
 
 func TestLoadQueue_ConcurrentEnqueue(t *testing.T) {
@@ -113,7 +110,7 @@ func TestLoadQueue_ConcurrentEnqueue(t *testing.T) {
 		`{"project_id":"%s","name":"queue-cenq","slug":"queue-cenq-%d","endpoint_url":"https://example.com/cenq","max_attempts":3,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -148,7 +145,6 @@ func TestLoadQueue_ConcurrentEnqueue(t *testing.T) {
 
 		failCount,
 		int64(total)/10)
-
 }
 
 func TestLoadQueue_ConcurrentDequeue(t *testing.T) {
@@ -161,7 +157,7 @@ func TestLoadQueue_ConcurrentDequeue(t *testing.T) {
 		`{"project_id":"%s","name":"queue-cdeq","slug":"queue-cdeq-%d","endpoint_url":"https://example.com/cdeq","max_attempts":3,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -172,7 +168,6 @@ func TestLoadQueue_ConcurrentDequeue(t *testing.T) {
 		require.NoError(t, testQueue.
 			Enqueue(ctx,
 				run))
-
 	}
 
 	const workers = 10
@@ -208,7 +203,7 @@ func TestLoadQueue_EnqueueDequeueInterleaved(t *testing.T) {
 		`{"project_id":"%s","name":"queue-inter","slug":"queue-inter-%d","endpoint_url":"https://example.com/inter","max_attempts":3,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -267,7 +262,7 @@ func TestLoadQueue_FSMTransitionThroughput(t *testing.T) {
 		`{"project_id":"%s","name":"queue-fsm","slug":"queue-fsm-%d","endpoint_url":"https://example.com/fsm","max_attempts":3,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -279,7 +274,6 @@ func TestLoadQueue_FSMTransitionThroughput(t *testing.T) {
 		require.NoError(t, testQueue.
 			Enqueue(ctx,
 				run))
-
 	}
 
 	dequeuedRuns := dequeueRunsEventually(t, testQueue, volume)

@@ -32,9 +32,7 @@ func TestCreateAPIKey(t *testing.T) {
 		RotationWebhookURL: "https://example.com/rotate",
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
-	require.NotEqual(t, "",
-
-		key.ID)
+	require.NotEmpty(t, key.ID)
 	require.False(t, key.CreatedAt.
 		IsZero())
 
@@ -84,7 +82,6 @@ func TestCreateAPIKey(t *testing.T) {
 		got.
 			RotationWebhookURL,
 	)
-
 }
 
 func TestCreateAPIKey_DuplicateHash(t *testing.T) {
@@ -99,7 +96,6 @@ func TestCreateAPIKey_DuplicateHash(t *testing.T) {
 	key2 := &domain.APIKey{ProjectID: testutil.ID("proj-dup-hash"), Name: "k2", KeyHash: hash, KeyPrefix: "sk_2", Scopes: []string{"read"}}
 	require.Error(t, q.CreateAPIKey(ctx,
 		key2))
-
 }
 
 func TestGetAPIKeyByHash(t *testing.T) {
@@ -125,7 +121,6 @@ func TestGetAPIKeyByHash(t *testing.T) {
 	// Not found.
 	_, err = q.GetAPIKeyByHash(ctx, "missing-hash-"+newID())
 	require.Error(t, err)
-
 }
 
 func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
@@ -157,7 +152,6 @@ func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
 	require.EqualValues(t, 2, revoked.
 		CacheVersion,
 	)
-
 }
 
 func TestGetAPIKeyByID_NotFound(t *testing.T) {
@@ -167,7 +161,6 @@ func TestGetAPIKeyByID_NotFound(t *testing.T) {
 
 	_, err := q.GetAPIKeyByID(ctx, scopedProject(newID()), newID())
 	require.Error(t, err)
-
 }
 
 func TestListAPIKeysByProject(t *testing.T) {
@@ -212,7 +205,6 @@ func TestListAPIKeysByProject(t *testing.T) {
 			Before(
 				keys[i].CreatedAt,
 			))
-
 	}
 
 	// Cursor pagination.
@@ -224,7 +216,6 @@ func TestListAPIKeysByProject(t *testing.T) {
 	page2, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
-
 }
 
 func TestListAPIKeysByOrg(t *testing.T) {
@@ -274,7 +265,6 @@ func TestListAPIKeysByOrg(t *testing.T) {
 		require.Equal(t, orgID,
 
 			k.OrgID)
-
 	}
 }
 
@@ -303,7 +293,6 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 	for _, key := range []*domain.APIKey{key1, key2} {
 		require.NoError(t, admin.
 			CreateAPIKey(ctx, key))
-
 	}
 
 	tx, err := testDB.Pool.Begin(ctx)
@@ -335,7 +324,6 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 	require.Len(t, orgScoped,
 
 		2)
-
 }
 
 func TestRevokeAPIKey(t *testing.T) {
@@ -360,7 +348,7 @@ func TestRevokeAPIKey(t *testing.T) {
 	// Revoked keys excluded from list.
 	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(key.ProjectID), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, keys, 0)
+	require.Empty(t, keys)
 	require.Error(t, q.RevokeAPIKey(ctx,
 		scopedProject(key.ProjectID), key.ID),
 	)
@@ -371,7 +359,6 @@ func TestRevokeAPIKey(t *testing.T) {
 	// Double revoke returns error.
 
 	// Revoke nonexistent.
-
 }
 
 func TestTouchAPIKeyLastUsed(t *testing.T) {
@@ -401,7 +388,6 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	require.NotNil(t, after.
 		LastUsedAt,
 	)
-
 }
 
 func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
@@ -453,7 +439,6 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 	))
 
 	// Marking an already-revoked key returns error.
-
 }
 
 func TestListAPIKeysDueRotation(t *testing.T) {
@@ -514,10 +499,8 @@ func TestListAPIKeysDueRotation(t *testing.T) {
 		require.NotEqual(t, noRot.
 			ID, k.ID,
 		)
-
 	}
 	require.True(t, found)
-
 }
 
 func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
@@ -553,7 +536,6 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 		require.NotEqual(t, key.
 			ID, due.ID,
 		)
-
 	}
 }
 
@@ -611,5 +593,4 @@ func TestListAPIKeysExpiringSoon(t *testing.T) {
 		ID])
 	require.False(t, ids[far.
 		ID])
-
 }

@@ -60,7 +60,6 @@ func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
 		json.Unmarshal(run.
 			Result, &result))
 	require.True(t, result["recovered"])
-
 }
 
 // TestIntegration_Reconcile_FailedUpdatesWorkerTask asserts the failed/abandoned
@@ -87,7 +86,6 @@ func TestIntegration_Reconcile_FailedUpdatesWorkerTask(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
@@ -135,7 +133,6 @@ func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
 			RunStateRunning,
 
 		run.Status)
-
 }
 
 func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure(t *testing.T) {
@@ -174,7 +171,6 @@ func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure(t *testing.T)
 
 		task.Status,
 	)
-
 }
 
 func TestIntegration_Reconcile_FailedUsesRunFinalizer(t *testing.T) {
@@ -222,7 +218,6 @@ func TestIntegration_Reconcile_FailedUsesRunFinalizer(t *testing.T) {
 			RunStateRunning,
 
 		run.Status)
-
 }
 
 // TestIntegration_Reconcile_OwnershipMismatchSkips guards the adversarial path:
@@ -260,7 +255,6 @@ func TestIntegration_Reconcile_OwnershipMismatchSkips(t *testing.T) {
 			RunStateRunning,
 
 		run.Status)
-
 }
 
 func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.T) {
@@ -315,7 +309,6 @@ func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.
 			RunStateRunning,
 
 		run.Status)
-
 }
 
 // TestIntegration_Reconcile_UnknownStatusIgnored asserts that a malformed
@@ -342,7 +335,6 @@ func TestIntegration_Reconcile_UnknownStatusIgnored(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_Reconcile_NilAndEmptyEntries asserts the loop tolerates
@@ -371,7 +363,6 @@ func TestIntegration_Reconcile_NilAndEmptyEntries(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 // countingDLQStore counts the calls the dead-letter cap makes to its store, so that a test can

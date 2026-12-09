@@ -27,14 +27,11 @@ func TestCreateJobDependency(t *testing.T) {
 	}
 	require.NoError(t, q.CreateJobDependency(ctx,
 		dep))
-	require.NotEqual(t, "",
-
-		dep.ID)
+	require.NotEmpty(t, dep.ID)
 	require.Equal(t, "completed",
 
 		dep.
 			Condition)
-
 }
 
 func TestCreateJobDependency_SelfDependency(t *testing.T) {
@@ -50,7 +47,6 @@ func TestCreateJobDependency_SelfDependency(t *testing.T) {
 	}
 	require.Error(t, q.CreateJobDependency(ctx,
 		dep))
-
 }
 
 func TestListJobDependencies(t *testing.T) {
@@ -70,13 +66,11 @@ func TestListJobDependencies(t *testing.T) {
 		}
 		require.NoError(t, q.CreateJobDependency(ctx,
 			dep))
-
 	}
 
 	deps, err := q.ListJobDependencies(ctx, job.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, deps, 2)
-
 }
 
 func TestDeleteJobDependency(t *testing.T) {
@@ -98,8 +92,7 @@ func TestDeleteJobDependency(t *testing.T) {
 
 	deps, err := q.ListJobDependencies(ctx, job.ID, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, deps, 0)
-
+	require.Empty(t, deps)
 }
 
 func TestListDependentsByDependencyJob(t *testing.T) {
@@ -119,7 +112,6 @@ func TestListDependentsByDependencyJob(t *testing.T) {
 		}
 		require.NoError(t, q.CreateJobDependency(ctx,
 			dep))
-
 	}
 
 	dependents, err := q.ListDependentsByDependencyJob(ctx, depJob.ID)
@@ -131,8 +123,7 @@ func TestListDependentsByDependencyJob(t *testing.T) {
 	// Empty case.
 	empty, err := q.ListDependentsByDependencyJob(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListWaitingRunsByJobIDs(t *testing.T) {
@@ -156,7 +147,6 @@ func TestListWaitingRunsByJobIDs(t *testing.T) {
 	nilRuns, err := q.ListWaitingRunsByJobIDs(ctx, []string{}, 100)
 	require.NoError(t, err)
 	require.Nil(t, nilRuns)
-
 }
 
 func TestAreJobDependenciesSatisfied_NoDeps(t *testing.T) {
@@ -172,5 +162,4 @@ func TestAreJobDependenciesSatisfied_NoDeps(t *testing.T) {
 	satisfied, err := q.AreJobDependenciesSatisfied(ctx, run)
 	require.NoError(t, err)
 	require.True(t, satisfied)
-
 }

@@ -40,7 +40,6 @@ func TestCreateWorkflowRunLabels(t *testing.T) {
 	require.Equal(t, "us-east-1",
 
 		got["region"])
-
 }
 
 func TestCreateWorkflowRunLabels_Upsert(t *testing.T) {
@@ -67,7 +66,6 @@ func TestCreateWorkflowRunLabels_Upsert(t *testing.T) {
 	require.Equal(t, "production",
 
 		got["env"])
-
 }
 
 func TestCreateWorkflowRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
@@ -133,7 +131,6 @@ func TestCreateWorkflowRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
 
 		xminAfterUpdate,
 	)
-
 }
 
 func TestCreateWorkflowRunLabels_EmptyLabels(t *testing.T) {
@@ -143,7 +140,6 @@ func TestCreateWorkflowRunLabels_EmptyLabels(t *testing.T) {
 	require.NoError(t, q.CreateWorkflowRunLabels(ctx, newID(), map[string]string{}))
 
 	// Should be a no-op.
-
 }
 
 func TestListWorkflowRunLabels_Empty(t *testing.T) {
@@ -153,6 +149,5 @@ func TestListWorkflowRunLabels_Empty(t *testing.T) {
 
 	got, err := q.ListWorkflowRunLabels(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, got, 0)
-
+	require.Empty(t, got)
 }

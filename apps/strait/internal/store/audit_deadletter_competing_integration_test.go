@@ -46,7 +46,8 @@ func TestDeleteAuditDeadletterOlderThanWithAudit_CompetingReapers(t *testing.T) 
 			wg.Go(func() {
 				for {
 					got, err := q.DeleteAuditDeadletterOlderThanWithAudit(ctx, cutoff, 30)
-					if !assert.NoError(t, err) {
+					if err != nil {
+						t.Errorf("unexpected error: %v", err)
 						return
 					}
 					n := lo.Sum(lo.Values(got))

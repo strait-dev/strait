@@ -43,5 +43,4 @@ func TestIntegration_ListStepsByWorkflow_ReturnsMoreThanFiveHundredSteps(t *test
 	steps, err := q.ListStepsByWorkflow(ctx, wf.ID)
 	require.NoError(t, err)
 	require.Len(t, steps, stepCount)
-
 }

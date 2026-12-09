@@ -36,7 +36,7 @@ func TestChainedWorkflowRunIsCreatedOncePerSourceRun(t *testing.T) {
 	t.Run("RUNS-236 a second chained run of the same source run is refused", func(t *testing.T) {
 		source := testutil.ID("source-run-1")
 		require.NoError(t, create(wf.ID, domain.TriggerJobCompletion, source))
-		assert.ErrorIs(t, create(wf.ID, domain.TriggerJobCompletion, source), domain.ErrChainAlreadyStarted)
+		require.ErrorIs(t, create(wf.ID, domain.TriggerJobCompletion, source), domain.ErrChainAlreadyStarted)
 		assert.ErrorIs(t, create(wf.ID, domain.TriggerJobFailure, source), domain.ErrChainAlreadyStarted,
 			"a failure chain and a success chain of one run are one chain")
 	})

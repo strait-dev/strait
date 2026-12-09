@@ -29,6 +29,7 @@ func BenchmarkComplete1(b *testing.B) { benchmarkComplete(b, 1) }
 func BenchmarkComplete32(b *testing.B) { benchmarkComplete(b, 32) }
 
 func benchmarkComplete(b *testing.B, concurrency int) {
+	b.Helper()
 	ctx := context.Background()
 	env := mustEnv(b)
 	require.NoError(b, env.Clean(ctx))
@@ -103,6 +104,7 @@ func benchmarkComplete(b *testing.B, concurrency int) {
 // benchWindow is the default of WORKER_COMPLETION_WINDOW, or the one named in the environment
 // to compare windows.
 func benchWindow(b *testing.B) time.Duration {
+	b.Helper()
 	window, err := time.ParseDuration(cmp.Or(os.Getenv("WORKER_COMPLETION_WINDOW"), "1ms"))
 	require.NoError(b, err)
 	return window

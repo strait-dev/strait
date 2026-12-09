@@ -42,7 +42,6 @@ func TestSnoozeRunWithLock_HappyPath(t *testing.T) {
 		RunStateQueued,
 		got.Status,
 	)
-
 }
 
 // Snoozing a claimed run ends its claim: the next ready generation, no slot and
@@ -95,10 +94,8 @@ func TestSnoozeRunWithLock_RunNotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.SnoozeRunWithLock(ctx, newID(), domain.RunStateRunning, domain.RunStateQueued, nil)
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 // TestSnoozeRunWithLock_StatusConflictReturnsConflict verifies a row that
@@ -116,10 +113,8 @@ func TestSnoozeRunWithLock_StatusConflictReturnsConflict(t *testing.T) {
 		run))
 
 	err := q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
-	require.True(t, errors.Is(err, store.
-		ErrRunConflict,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunConflict)
 }
 
 // TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked verifies that when
@@ -150,9 +145,7 @@ func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 		run.ID).Scan(&locked))
 
 	snoozeErr := q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
-	require.True(t, errors.Is(snoozeErr,
-		store.ErrRunLocked,
-	))
+	require.ErrorIs(t, snoozeErr, store.ErrRunLocked)
 
 	// Status must NOT have transitioned while the lock was held.
 	got, err := q.GetRun(ctx, run.ID)
@@ -161,7 +154,6 @@ func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 		RunStateRunning,
 		got.
 			Status)
-
 }
 
 // TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner is the regression
@@ -208,8 +200,8 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 			t.Logf("unexpected error: %v", err)
 		}
 	}
-	require.EqualValues(t, 1, winners)
-	require.EqualValues(t, 0, other)
+	require.Equal(t, 1, winners)
+	require.Equal(t, 0, other)
 	require.Equal(t, n-1,
 
 		locked+
@@ -221,7 +213,6 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 		RunStateQueued,
 		got.Status,
 	)
-
 }
 
 // TestSnoozeRunWithLock_RacesWithCompletion simulates the original
@@ -263,7 +254,6 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 				!errors.Is(err,
 					store.ErrRunConflict,
 				))
-
 		})
 		wg.Go(func() {
 			<-start
@@ -272,10 +262,8 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 				completionWins.Add(1)
 				return
 			}
-			assert.True(t, errors.Is(err, store.
-				ErrRunConflict,
-			))
-
+			assert.ErrorIs(t, err, store.
+				ErrRunConflict)
 		})
 	}
 	close(start)
@@ -296,7 +284,6 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 			got.Status != domain.
 				RunStateCompleted,
 		)
-
 	}
 }
 
@@ -350,6 +337,5 @@ func TestSnoozeRunWithLock_HighContention_NoDeadlock(t *testing.T) {
 			got.Status !=
 				domain.RunStateQueued,
 		)
-
 	}
 }

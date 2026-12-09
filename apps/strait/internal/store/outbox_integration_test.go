@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -43,7 +42,6 @@ func TestListQuarantinedOutbox_ReturnsNewestFirst(t *testing.T) {
 		rows[0].
 			Error)
 	require.Nil(t, rows[0].RetryOfOutboxID)
-
 }
 
 func TestListQuarantinedOutbox_PaginatesWithCompositeCursor(t *testing.T) {
@@ -76,7 +74,6 @@ func TestListQuarantinedOutbox_PaginatesWithCompositeCursor(t *testing.T) {
 
 		secondPage[0].ID,
 	)
-
 }
 
 func TestGetQuarantinedOutbox_ReturnsStoredRow(t *testing.T) {
@@ -100,7 +97,6 @@ func TestGetQuarantinedOutbox_ReturnsStoredRow(t *testing.T) {
 	require.Nil(t, row.
 		RetryOfOutboxID,
 	)
-
 }
 
 func TestGetQuarantinedOutbox_NotFound(t *testing.T) {
@@ -110,10 +106,8 @@ func TestGetQuarantinedOutbox_NotFound(t *testing.T) {
 
 	q := mustStore(t)
 	_, err := q.GetQuarantinedOutbox(ctx, testutil.ID("project-outbox-missing"), testutil.ID("missing"))
-	require.True(t, errors.Is(err, store.
-		ErrOutboxRowNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrOutboxRowNotFound)
 }
 
 func TestRetryQuarantinedOutbox_CopiesEnqueueFieldsAndTracksLineage(t *testing.T) {
@@ -164,7 +158,7 @@ func TestRetryQuarantinedOutbox_CopiesEnqueueFieldsAndTracksLineage(t *testing.T
 		nil ||
 		!cloned.ScheduledAt.
 			Equal(scheduledAt))
-	require.EqualValues(t, 7, cloned.
+	require.Equal(t, 7, cloned.
 		Priority,
 	)
 	require.False(t, cloned.
@@ -197,7 +191,6 @@ func TestRetryQuarantinedOutbox_CopiesEnqueueFieldsAndTracksLineage(t *testing.T
 	require.Nil(t, source.
 		RetryOfOutboxID,
 	)
-
 }
 
 func TestRetryQuarantinedOutbox_ConflictsWhenActiveCloneExists(t *testing.T) {
@@ -214,15 +207,11 @@ func TestRetryQuarantinedOutbox_ConflictsWhenActiveCloneExists(t *testing.T) {
 
 	first, err := q.RetryQuarantinedOutbox(ctx, job.ProjectID, testutil.ID("outbox-source"))
 	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		first.ID)
+	require.NotEmpty(t, first.ID)
 
 	_, err = q.RetryQuarantinedOutbox(ctx, job.ProjectID, testutil.ID("outbox-source"))
-	require.True(t, errors.Is(err, store.
-		ErrOutboxRowConflict,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrOutboxRowConflict)
 }
 
 func TestPurgeQuarantinedOutbox_RemovesOnlyTargetedRow(t *testing.T) {
@@ -251,7 +240,6 @@ func TestPurgeQuarantinedOutbox_RemovesOnlyTargetedRow(t *testing.T) {
 		rows[0].ID !=
 			testutil.ID("outbox-keep"),
 	)
-
 }
 
 func TestPurgeQuarantinedOutbox_RejectsNonQuarantinedRow(t *testing.T) {
@@ -279,10 +267,8 @@ func TestPurgeQuarantinedOutbox_RejectsNonQuarantinedRow(t *testing.T) {
 	require.NoError(t, tx.Commit(ctx))
 
 	_, err = q.PurgeQuarantinedOutbox(ctx, job.ProjectID, testutil.ID("outbox-pending"))
-	require.True(t, errors.Is(err, store.
-		ErrOutboxRowConflict,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrOutboxRowConflict)
 }
 
 func TestListAndGetQuarantinedOutbox_IncludeRetryLineage(t *testing.T) {
@@ -313,7 +299,6 @@ func TestListAndGetQuarantinedOutbox_IncludeRetryLineage(t *testing.T) {
 		nil ||
 		*row.RetryOfOutboxID !=
 			lineage)
-
 }
 
 func writeQuarantinedOutboxRow(t *testing.T, ctx context.Context, projectID, jobID, id string, consumedAt time.Time, errText string) {
@@ -369,7 +354,6 @@ func writeCustomQuarantinedOutboxRow(
 			"force consumed_at: %v", err)
 	}
 	require.NoError(t, tx.Commit(ctx))
-
 }
 
 func TestArchiveConsumedOutboxBatch_PreservesQuarantinedRows(t *testing.T) {
@@ -436,8 +420,7 @@ func TestArchiveConsumedOutboxBatch_PreservesQuarantinedRows(t *testing.T) {
 		`SELECT COUNT(*) FROM enqueue_outbox WHERE id = $1`,
 
 		testutil.ID("consumed-1")).Scan(&hotCount))
-	assert.EqualValues(t, 0, hotCount)
-
+	assert.Equal(t, 0, hotCount)
 }
 
 // The relay reads this for every batch that holds a run event, so a failure here

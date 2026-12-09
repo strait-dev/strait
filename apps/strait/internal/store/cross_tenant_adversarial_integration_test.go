@@ -11,7 +11,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,7 +44,6 @@ func TestCrossTenant_GetJob_WrongProjectID_NoLeakThroughStore(t *testing.T) {
 	require.Equal(t, jobA.ID,
 
 		got.ID)
-
 }
 
 // ListRunsByProject with a mismatched projectID returns empty
@@ -63,7 +61,6 @@ func TestCrossTenant_ListRunsByProject_WrongProject_Empty(t *testing.T) {
 		r := baseRun(jobA, newID())
 		require.NoError(t, q.CreateRun(ctx,
 			r))
-
 	}
 
 	// Querying project B should return no runs even though the data is
@@ -71,13 +68,12 @@ func TestCrossTenant_ListRunsByProject_WrongProject_Empty(t *testing.T) {
 	// in the query itself (application-level filter).
 	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(projB), nil, nil, nil, nil, nil, nil, nil, nil, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, runs, 0)
+	require.Empty(t, runs)
 
 	// Own project still sees its runs.
 	own, err := q.ListRunsByProjectScoped(ctx, scopedProject(projA), nil, nil, nil, nil, nil, nil, nil, nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, own, 3)
-
 }
 
 // DeleteJob cross-tenant guard
@@ -118,7 +114,6 @@ func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation(t *testing.T) 
 		r.Status = domain.RunStateQueued
 		require.NoError(t, q.CreateRun(ctx,
 			r))
-
 	}
 	// One queued run in B.
 	r := baseRun(jobB, newID())
@@ -128,17 +123,16 @@ func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation(t *testing.T) 
 
 	countA, err := q.CountProjectQueuedRuns(ctx, projA)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countA)
+	require.Equal(t, 2, countA)
 
 	countB, err := q.CountProjectQueuedRuns(ctx, projB)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, countB)
+	require.Equal(t, 1, countB)
 
 	// Non-existent project must return 0, not leak.
 	countEmpty, err := q.CountProjectQueuedRuns(ctx, testutil.ID("proj-doesnotexist-"+newID()))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countEmpty)
-
+	require.Equal(t, 0, countEmpty)
 }
 
 // Webhook subscription cross-tenant isolation via RLS
@@ -178,7 +172,6 @@ func TestCrossTenant_GetWebhookSubscription_WrongProject_RLSBlocks(t *testing.T)
 		require.Equal(t, subID,
 
 			got.ID)
-
 	})
 
 	// Wrong project: RLS policy excludes the row, so the store method
@@ -217,18 +210,9 @@ func TestCrossTenant_DeleteEnvironment_OnlyAcceptsByID(t *testing.T) {
 	require.Equal(t, env.ID,
 
 		got.ID)
-
 }
 
 // Empty-string / SQL meta hardening on project filters
-
-// requireNotAUUID asserts that the database refused a bound id value.
-func requireNotAUUID(t *testing.T, err error) {
-	t.Helper()
-	var pgErr *pgconn.PgError
-	require.ErrorAs(t, err, &pgErr)
-	require.Equal(t, "22P02", pgErr.Code)
-}
 
 func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
 	ctx := context.Background()
@@ -241,7 +225,6 @@ func TestCrossTenant_EmptyProjectID_ReturnsEmpty(t *testing.T) {
 	jobs, err := q.ListJobs(ctx, store.ProjectScope{}, 100, nil)
 	require.ErrorIs(t, err, store.ErrMissingScope)
 	require.Empty(t, jobs)
-
 }
 
 func TestCrossTenant_SQLMetaInProjectID_ReturnsEmpty(t *testing.T) {
@@ -259,5 +242,4 @@ func TestCrossTenant_SQLMetaInProjectID_ReturnsEmpty(t *testing.T) {
 	var invalid *domain.InvalidIDError
 	require.ErrorAs(t, err, &invalid)
 	require.Empty(t, jobs)
-
 }

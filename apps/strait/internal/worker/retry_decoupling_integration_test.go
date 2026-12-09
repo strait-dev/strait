@@ -97,7 +97,7 @@ func TestRetry_DequeueRespectsRetryTimer(t *testing.T) {
 
 	batch, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.Len(t, batch, 0)
+	require.Empty(t, batch)
 
 	time.Sleep(3 * time.Second)
 
@@ -115,7 +115,7 @@ func TestRetry_DequeueRespectsRetryTimer(t *testing.T) {
 
 		var dequeueErr error
 		batch2, dequeueErr = q.DequeueN(ctx, 1)
-		require.Nil(t, dequeueErr)
+		require.NoError(t, dequeueErr)
 
 		if len(batch2) == 0 {
 			time.Sleep(50 * time.Millisecond)

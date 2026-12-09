@@ -23,6 +23,7 @@ import (
 func TestExecutorResumesTheParentOfAChildItEnds(t *testing.T) {
 	answering := func(status int) func(t *testing.T) string {
 		return func(t *testing.T) string {
+			t.Helper()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(`{"ok":true}`))

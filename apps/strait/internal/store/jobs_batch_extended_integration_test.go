@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -29,10 +28,8 @@ func TestJobs_DeleteJob_HappyPath(t *testing.T) {
 	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestJobs_DeleteJob_NotFound(t *testing.T) {
@@ -41,10 +38,8 @@ func TestJobs_DeleteJob_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.DeleteJob(ctx, scopedProject(newID()), newID())
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestJobs_DeleteJob_BlockedByActiveRuns(t *testing.T) {
@@ -59,10 +54,8 @@ func TestJobs_DeleteJob_BlockedByActiveRuns(t *testing.T) {
 		run))
 
 	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobHasActiveRuns,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobHasActiveRuns)
 }
 
 // BulkCountExecutingRunsByOrg.
@@ -84,13 +77,11 @@ func TestJobs_BulkCountExecutingRunsByOrg_HappyPath(t *testing.T) {
 		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			run))
-
 	}
 
 	counts, err := q.BulkCountExecutingRunsByOrg(ctx, []string{orgID})
 	require.NoError(t, err)
-	require.EqualValues(t, 3, counts[orgID])
-
+	require.Equal(t, 3, counts[orgID])
 }
 
 func TestJobs_BulkCountExecutingRunsByOrg_EmptyInput(t *testing.T) {
@@ -100,10 +91,7 @@ func TestJobs_BulkCountExecutingRunsByOrg_EmptyInput(t *testing.T) {
 
 	counts, err := q.BulkCountExecutingRunsByOrg(ctx, []string{})
 	require.NoError(t, err)
-	require.Len(t, counts,
-		0,
-	)
-
+	require.Empty(t, counts)
 }
 
 func TestJobs_BulkCountExecutingRunsByOrg_NoExecuting(t *testing.T) {
@@ -125,8 +113,7 @@ func TestJobs_BulkCountExecutingRunsByOrg_NoExecuting(t *testing.T) {
 
 	counts, err := q.BulkCountExecutingRunsByOrg(ctx, []string{orgID})
 	require.NoError(t, err)
-	require.EqualValues(t, 0, counts[orgID])
-
+	require.Equal(t, 0, counts[orgID])
 }
 
 // ListOrgsWithExecutingRuns.
@@ -153,7 +140,6 @@ func TestJobs_ListOrgsWithExecutingRuns_HappyPath(t *testing.T) {
 
 	found := slices.Contains(orgs, orgID)
 	require.True(t, found)
-
 }
 
 func TestJobs_ListOrgsWithExecutingRuns_EmptyWhenNone(t *testing.T) {
@@ -163,8 +149,7 @@ func TestJobs_ListOrgsWithExecutingRuns_EmptyWhenNone(t *testing.T) {
 
 	orgs, err := q.ListOrgsWithExecutingRuns(ctx)
 	require.NoError(t, err)
-	require.Len(t, orgs, 0)
-
+	require.Empty(t, orgs)
 }
 
 func TestJobs_ListOrgsWithExecutingRuns_Distinct(t *testing.T) {
@@ -184,7 +169,6 @@ func TestJobs_ListOrgsWithExecutingRuns_Distinct(t *testing.T) {
 		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			run))
-
 	}
 
 	orgs, err := q.ListOrgsWithExecutingRuns(ctx)
@@ -196,8 +180,7 @@ func TestJobs_ListOrgsWithExecutingRuns_Distinct(t *testing.T) {
 			count++
 		}
 	}
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 // UpdateProjectDefaultRegion.
@@ -222,7 +205,6 @@ func TestJobs_UpdateProjectDefaultRegion_HappyPath(t *testing.T) {
 		quota.
 			DefaultRegion,
 	)
-
 }
 
 func TestJobs_UpdateProjectDefaultRegion_Upsert(t *testing.T) {
@@ -247,7 +229,6 @@ func TestJobs_UpdateProjectDefaultRegion_Upsert(t *testing.T) {
 		quota.
 			DefaultRegion,
 	)
-
 }
 
 // UpdateProjectMaxKeyLifetimeDays.
@@ -266,10 +247,9 @@ func TestJobs_UpdateProjectMaxKeyLifetimeDays_HappyPath(t *testing.T) {
 	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
-	require.EqualValues(t, 90, quota.
+	require.Equal(t, 90, quota.
 		MaxKeyLifetimeDays,
 	)
-
 }
 
 func TestJobs_UpdateProjectMaxKeyLifetimeDays_Upsert(t *testing.T) {
@@ -287,10 +267,9 @@ func TestJobs_UpdateProjectMaxKeyLifetimeDays_Upsert(t *testing.T) {
 
 	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
-	require.EqualValues(t, 60, quota.
+	require.Equal(t, 60, quota.
 		MaxKeyLifetimeDays,
 	)
-
 }
 
 func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.T) {
@@ -355,9 +334,7 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 
 		regionXminAfterUpdate,
 	)
-	require.False(t, regionVersionAfterUpdate <=
-		regionVersionBefore,
-	)
+	require.Greater(t, regionVersionAfterUpdate, regionVersionBefore)
 	require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
 		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(90)}))
 
@@ -366,7 +343,7 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(90)}))
 
 	lifetimeXminAfterNoOp, lifetimeVersionAfterNoOp, _, lifetimeAfterNoOp := quotaState()
-	require.EqualValues(t, 90, lifetimeAfterNoOp)
+	require.Equal(t, 90, lifetimeAfterNoOp)
 	require.Equal(t, lifetimeXminBefore,
 
 		lifetimeXminAfterNoOp,
@@ -379,15 +356,12 @@ func TestJobs_UpdateProjectQuotaSettings_SameValueNoOpDoesNotRewrite(t *testing.
 		domain.ProjectSettingsPatch{MaxKeyLifetimeDays: new(60)}))
 
 	lifetimeXminAfterUpdate, lifetimeVersionAfterUpdate, _, lifetimeAfterUpdate := quotaState()
-	require.EqualValues(t, 60, lifetimeAfterUpdate)
+	require.Equal(t, 60, lifetimeAfterUpdate)
 	require.NotEqual(t, lifetimeXminBefore,
 
 		lifetimeXminAfterUpdate,
 	)
-	require.False(t, lifetimeVersionAfterUpdate <=
-		lifetimeVersionBefore,
-	)
-
+	require.Greater(t, lifetimeVersionAfterUpdate, lifetimeVersionBefore)
 }
 
 // InsertBatchBufferItem.
@@ -409,12 +383,9 @@ func TestBatch_InsertBatchBufferItem_HappyPath(t *testing.T) {
 	}
 	require.NoError(t, q.InsertBatchBufferItem(ctx,
 		item))
-	require.NotEqual(t, "",
-
-		item.ID)
+	require.NotEmpty(t, item.ID)
 	require.False(t, item.CreatedAt.
 		IsZero())
-
 }
 
 func TestBatch_InsertBatchBufferItem_CustomID(t *testing.T) {
@@ -440,7 +411,6 @@ func TestBatch_InsertBatchBufferItem_CustomID(t *testing.T) {
 
 		item.ID,
 	)
-
 }
 
 func TestBatch_InsertBatchBufferItem_MultipleItems(t *testing.T) {
@@ -461,13 +431,11 @@ func TestBatch_InsertBatchBufferItem_MultipleItems(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	count, err := q.CountBatchBufferItems(ctx, job.ID, "key-1")
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 // CountBatchBufferItems.
@@ -479,8 +447,7 @@ func TestBatch_CountBatchBufferItems_Empty(t *testing.T) {
 
 	count, err := q.CountBatchBufferItems(ctx, newID(), "key-1")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func TestBatch_CountBatchBufferItems_FiltersByBatchKey(t *testing.T) {
@@ -500,17 +467,15 @@ func TestBatch_CountBatchBufferItems_FiltersByBatchKey(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	countAlpha, err := q.CountBatchBufferItems(ctx, job.ID, "alpha")
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countAlpha)
+	require.Equal(t, 2, countAlpha)
 
 	countBeta, err := q.CountBatchBufferItems(ctx, job.ID, "beta")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, countBeta)
-
+	require.Equal(t, 1, countBeta)
 }
 
 // DrainBatchBuffer.
@@ -532,7 +497,6 @@ func TestBatch_DrainBatchBuffer_HappyPath(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	drained, err := q.DrainBatchBuffer(ctx, job.ID, "drain-key", 10)
@@ -544,8 +508,7 @@ func TestBatch_DrainBatchBuffer_HappyPath(t *testing.T) {
 	// Buffer should be empty after drain.
 	count, err := q.CountBatchBufferItems(ctx, job.ID, "drain-key")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func TestBatch_DrainBatchBuffer_LimitRespected(t *testing.T) {
@@ -565,7 +528,6 @@ func TestBatch_DrainBatchBuffer_LimitRespected(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	drained, err := q.DrainBatchBuffer(ctx, job.ID, "lim-key", 2)
@@ -575,8 +537,7 @@ func TestBatch_DrainBatchBuffer_LimitRespected(t *testing.T) {
 		2)
 
 	remaining, _ := q.CountBatchBufferItems(ctx, job.ID, "lim-key")
-	require.EqualValues(t, 3, remaining)
-
+	require.Equal(t, 3, remaining)
 }
 
 // A drain never steps over rows another drain holds: it waits, so a batch is
@@ -599,7 +560,6 @@ func TestBatch_DrainBatchBuffer_WaitsForRowsAConcurrentDrainHolds(t *testing.T) 
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	tx, err := testDB.Pool.Begin(ctx)
@@ -641,7 +601,7 @@ func TestBatch_DrainBatchBuffer_WaitsForRowsAConcurrentDrainHolds(t *testing.T) 
 
 	remaining, err := q.CountBatchBufferItems(ctx, job.ID, "locked-key")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, remaining)
+	require.Equal(t, 0, remaining)
 }
 
 func TestBatch_DrainBatchBuffer_EmptyBuffer(t *testing.T) {
@@ -651,10 +611,7 @@ func TestBatch_DrainBatchBuffer_EmptyBuffer(t *testing.T) {
 
 	drained, err := q.DrainBatchBuffer(ctx, newID(), "empty-key", 10)
 	require.NoError(t, err)
-	require.Len(t, drained,
-
-		0)
-
+	require.Empty(t, drained)
 }
 
 // ListFlushableBatches.
@@ -681,7 +638,6 @@ func TestBatch_ListFlushableBatches_ByMaxSize(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	batches, err := q.ListFlushableBatches(ctx)
@@ -691,12 +647,10 @@ func TestBatch_ListFlushableBatches_ByMaxSize(t *testing.T) {
 	for _, b := range batches {
 		if b.JobID == job.ID && b.BatchKey == "flush-key" {
 			found = true
-			require.EqualValues(t, 2, b.ItemCount)
-
+			require.Equal(t, 2, b.ItemCount)
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestBatch_ListFlushableBatches_EmptyWhenNotReady(t *testing.T) {
@@ -728,7 +682,6 @@ func TestBatch_ListFlushableBatches_EmptyWhenNotReady(t *testing.T) {
 		require.NotEqual(t, job.
 			ID, b.JobID,
 		)
-
 	}
 }
 
@@ -795,7 +748,6 @@ func TestEvents_ListEventsAsc_WithCursor(t *testing.T) {
 	require.Len(t, events,
 		2,
 	)
-
 }
 
 func TestEvents_ListEventsAsc_EmptyRun(t *testing.T) {
@@ -805,10 +757,7 @@ func TestEvents_ListEventsAsc_EmptyRun(t *testing.T) {
 
 	events, err := q.ListEventsAsc(ctx, newID(), 10, nil, "")
 	require.NoError(t, err)
-	require.Len(t, events,
-		0,
-	)
-
+	require.Empty(t, events)
 }
 
 // DeleteProject (exercises private deleteProjectRows indirectly).
@@ -824,10 +773,8 @@ func TestProjects_DeleteProject_HappyPath(t *testing.T) {
 	require.NoError(t, q.DeleteProject(ctx, scopedProject(projectID)))
 
 	_, err := q.GetProject(ctx, scopedProject(projectID))
-	require.True(t, errors.Is(err, store.
-		ErrProjectNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrProjectNotFound)
 }
 
 func TestProjects_DeleteProject_NotFound(t *testing.T) {
@@ -836,10 +783,8 @@ func TestProjects_DeleteProject_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.DeleteProject(ctx, scopedProject(testutil.ID("nonexistent-project-"+newID())))
-	require.True(t, errors.Is(err, store.
-		ErrProjectNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrProjectNotFound)
 }
 
 func TestProjects_DeleteProject_DisablesJobs(t *testing.T) {
@@ -858,7 +803,6 @@ func TestProjects_DeleteProject_DisablesJobs(t *testing.T) {
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
 	require.False(t, got.Enabled)
-
 }
 
 // ListJobsByOrg.
@@ -881,7 +825,6 @@ func TestJobs_ListJobsByOrg_HappyPath(t *testing.T) {
 	jobs, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 3)
-
 }
 
 func TestJobs_ListJobsByOrg_EmptyOrg(t *testing.T) {
@@ -891,8 +834,7 @@ func TestJobs_ListJobsByOrg_EmptyOrg(t *testing.T) {
 
 	jobs, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, "nonexistent-org-"+newID()), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, jobs, 0)
-
+	require.Empty(t, jobs)
 }
 
 func TestJobs_ListJobsByOrg_WithCursor(t *testing.T) {
@@ -920,7 +862,6 @@ func TestJobs_ListJobsByOrg_WithCursor(t *testing.T) {
 	paged, err := q.ListJobsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, paged, len(allJobs)-1)
-
 }
 
 // ListRunsByOrg.
@@ -944,7 +885,6 @@ func TestJobs_ListRunsByOrg_HappyPath(t *testing.T) {
 	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 2)
-
 }
 
 func TestJobs_ListRunsByOrg_Empty(t *testing.T) {
@@ -954,8 +894,7 @@ func TestJobs_ListRunsByOrg_Empty(t *testing.T) {
 
 	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, "nonexistent-org-"+newID()), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, runs, 0)
-
+	require.Empty(t, runs)
 }
 
 func TestJobs_ListRunsByOrg_ExcludesDeletedProjects(t *testing.T) {
@@ -976,8 +915,7 @@ func TestJobs_ListRunsByOrg_ExcludesDeletedProjects(t *testing.T) {
 
 	runs, err := q.ListRunsByOrg(ctx, scopedOrg(ctx, q, orgID), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, runs, 0)
-
+	require.Empty(t, runs)
 }
 
 func TestJobs_ListRunsByOrg_ExcludesRetentionMaskedRuns(t *testing.T) {
@@ -1005,7 +943,6 @@ func TestJobs_ListRunsByOrg_ExcludesRetentionMaskedRuns(t *testing.T) {
 	require.Len(t, runs, 1)
 	require.Equal(t, visibleRun.
 		ID, runs[0].ID)
-
 }
 
 // Suppress unused import warning.

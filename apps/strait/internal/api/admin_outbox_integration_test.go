@@ -35,7 +35,6 @@ func getAdminOutboxTestDB(t *testing.T) *testutil.TestDB {
 		require.NoError(
 			t,
 			err)
-
 	})
 	require.False(t,
 
@@ -57,7 +56,6 @@ func cleanAdminOutboxTables(t *testing.T, ctx context.Context) {
 	require.NoError(
 		t,
 		getAdminOutboxTestDB(t).CleanTables(ctx))
-
 }
 
 func newAdminOutboxPgQueQueue(t *testing.T) *queue.PgQueQueue {
@@ -106,7 +104,6 @@ func writeAdminOutboxEntry(t *testing.T, ctx context.Context, entry queue.Outbox
 	require.NoError(
 		t,
 		tx.Commit(ctx))
-
 }
 
 func TestAdminOutboxGet_ReturnsQuarantinedRowFromRealFlusherState(t *testing.T) {
@@ -178,8 +175,8 @@ func TestAdminOutboxGet_ReturnsQuarantinedRowFromRealFlusherState(t *testing.T) 
 
 		row.ConsumedAt.
 			IsZero())
-	require.NotEqual(
-		t, "", row.
+	require.NotEmpty(
+		t, row.
 			Error)
 	require.Equal(t,
 
@@ -204,5 +201,4 @@ func TestAdminOutboxGet_ReturnsQuarantinedRowFromRealFlusherState(t *testing.T) 
 			"integration" ||
 			gotMeta["kind"] != "admin-readback",
 	)
-
 }

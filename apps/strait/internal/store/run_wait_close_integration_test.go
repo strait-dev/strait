@@ -21,8 +21,8 @@ import (
 // seedEventWaits gives a run `open` event waits that wait and `closed` ones that have ended, the
 // shape of a parent that fans out and loops. The statistics are refreshed so the planner sees the
 // skew.
-func seedEventWaits(t testing.TB, ctx context.Context, projectID, runID string, open, closed int) {
-	t.Helper()
+func seedEventWaits(tb testing.TB, ctx context.Context, projectID, runID string, open, closed int) {
+	tb.Helper()
 	for _, tc := range []struct {
 		prefix, status string
 		count          int
@@ -32,10 +32,10 @@ func seedEventWaits(t testing.TB, ctx context.Context, projectID, runID string, 
 			SELECT $4::text || '-' || $2::text || '-' || g, $4::text || '-key-' || $2::text || '-' || g, $1::uuid, 'event', $2::uuid, $5::text,
 			       now() + interval '1 hour'
 			FROM generate_series(1, $3::int) g`, projectID, runID, tc.count, tc.prefix, tc.status)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 	}
 	_, err := testDB.Pool.Exec(ctx, `ANALYZE event_triggers`)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 }
 
 // moveCapture records the last statement a pool sends that contains a marker.
@@ -66,32 +66,32 @@ type eventTriggerAccess struct {
 
 // explainEventTriggerAccess runs move in a transaction it rolls back, to capture the statement
 // the move sends, and then explains that statement with its real arguments against the same data.
-func explainEventTriggerAccess(t testing.TB, ctx context.Context, move func(q *store.Queries) error) eventTriggerAccess {
-	t.Helper()
+func explainEventTriggerAccess(tb testing.TB, ctx context.Context, move func(q *store.Queries) error) eventTriggerAccess {
+	tb.Helper()
 	capture := &moveCapture{marker: "run_wait_close"}
 	pool, err := testDB.TracedPool(ctx, capture)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	defer pool.Close()
 
 	tx, err := pool.Begin(ctx)
-	require.NoError(t, err)
-	require.NoError(t, move(store.New(tx)))
-	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(tb, err)
+	require.NoError(tb, move(store.New(tx)))
+	require.NoError(tb, tx.Rollback(ctx))
 	capture.mu.Lock()
 	sqlText, args := capture.sql, capture.args
 	capture.mu.Unlock()
-	require.NotEmpty(t, sqlText, "the move sent no statement with the wait close effect")
+	require.NotEmpty(tb, sqlText, "the move sent no statement with the wait close effect")
 
 	tx, err = testDB.Pool.Begin(ctx)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	defer func() { _ = tx.Rollback(ctx) }()
 	var planJSON []byte
-	require.NoError(t, tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sqlText, args...).Scan(&planJSON))
+	require.NoError(tb, tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sqlText, args...).Scan(&planJSON))
 
 	var plans []struct {
 		Plan map[string]any `json:"Plan"`
 	}
-	require.NoError(t, json.Unmarshal(planJSON, &plans))
+	require.NoError(tb, json.Unmarshal(planJSON, &plans))
 	var access eventTriggerAccess
 	var walk func(node map[string]any)
 	walk = func(node map[string]any) {

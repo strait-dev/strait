@@ -76,7 +76,6 @@ func TestPgQue_ConstructsQueue(t *testing.T) {
 	require.NotNil(t,
 
 		mustPgQueQueue(t))
-
 }
 
 func TestPgQue_EnqueueInTxRollbackLeavesNoClaimableEvent(t *testing.T) {
@@ -101,10 +100,7 @@ func TestPgQue_EnqueueInTxRollbackLeavesNoClaimableEvent(t *testing.T) {
 
 	claimed, err := q.DequeueN(ctx, 10)
 	require.NoError(t, err)
-	require.Len(t, claimed,
-
-		0)
-
+	require.Empty(t, claimed)
 }
 
 func TestPgQue_EnqueueInTxWorkerRunOnFreshRouteIsClaimable(t *testing.T) {
@@ -156,7 +152,6 @@ func TestPgQue_EnqueueInTxWorkerRunOnFreshRouteIsClaimable(t *testing.T) {
 		1)
 	require.Equal(t, run.ID, claimed[0].ID)
 	assertCurrentGenerationActiveClaim(t, ctx, run.ID)
-
 }
 
 func TestPgQue_EnqueueReadyRunRecordsEmitMarker(t *testing.T) {
@@ -189,12 +184,11 @@ func TestPgQue_EnqueueReadyRunRecordsEmitMarker(t *testing.T) {
 		WHERE emit.run_id = $1`,
 
 		run.ID).Scan(&markers))
-	require.EqualValues(t, 1, markers)
+	require.Equal(t, 1, markers)
 
 	repaired, err := q.ReconcileReadyRuns(ctx, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, repaired)
-
 }
 
 func TestPgQue_ReconcileReadyRunsReemitsUnmarkedReadyRunOnce(t *testing.T) {
@@ -217,9 +211,7 @@ func TestPgQue_ReconcileReadyRunsReemitsUnmarkedReadyRunOnce(t *testing.T) {
 
 	claimed, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.Len(t, claimed,
-
-		0)
+	require.Empty(t, claimed)
 
 	repaired, err := q.ReconcileReadyRuns(ctx, 10)
 	require.NoError(t, err)
@@ -253,7 +245,6 @@ func TestPgQue_CreatesRouteIdempotently(t *testing.T) {
 		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	var routeRows, queueRows int
@@ -262,7 +253,7 @@ func TestPgQue_CreatesRouteIdempotently(t *testing.T) {
 		`SELECT COUNT(*) FROM strait_pgque_routes WHERE route_key = 'http'`,
 	).Scan(&routeRows),
 	)
-	require.EqualValues(t, 1, routeRows)
+	require.Equal(t, 1, routeRows)
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
 		`
@@ -271,8 +262,7 @@ func TestPgQue_CreatesRouteIdempotently(t *testing.T) {
 		JOIN strait_pgque_routes r ON r.queue_name = q.queue_name
 		WHERE r.route_key = 'http'`,
 	).Scan(&queueRows))
-	require.EqualValues(t, 1, queueRows)
-
+	require.Equal(t, 1, queueRows)
 }
 
 func TestPgQue_MaintainRotatesEventTables(t *testing.T) {
@@ -399,7 +389,6 @@ func TestPgQue_MaintainRotatesEventTables(t *testing.T) {
 	require.NotEqual(t, beforeTable,
 
 		afterTable)
-
 }
 
 func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
@@ -469,10 +458,7 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 
 	duplicate, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.Len(t, duplicate,
-
-		0)
-
+	require.Empty(t, duplicate)
 }
 
 func TestPgQue_ActivateDueRunsQueuesDelayedRunOnce(t *testing.T) {
@@ -580,7 +566,7 @@ func TestPgQue_ActivateDueRunsPromotesReadyRetries(t *testing.T) {
 	promoted, err = q.ActivateDueRuns(ctx, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, promoted)
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx, listener))
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx, listener))
 
 	state, after := pgQueRunState(t, ctx, run.ID)
 	require.Equal(t, domain.RunStateQueued, state)
@@ -674,7 +660,6 @@ func TestPgQue_DequeueWindowDoesNotLoseUnseenBatchMessages(t *testing.T) {
 		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 	require.NoError(t, q.ForceTick(ctx,
 		"http"))
@@ -699,7 +684,6 @@ func TestPgQue_DequeueWindowDoesNotLoseUnseenBatchMessages(t *testing.T) {
 		}
 	}
 	require.Len(t, seen, want)
-
 }
 
 func TestPgQue_DequeueNFillsCapacityAcrossReceiveWindows(t *testing.T) {
@@ -855,7 +839,6 @@ func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates(t *testing.T)
 		require.Failf(t, "test failure", "timed out waiting for concurrent dequeue: claimed %d of %d", len(seen), want)
 	}
 	require.Len(t, seen, want)
-
 }
 
 func TestPgQue_DequeueUsesTheCurrentPriority(t *testing.T) {
@@ -896,7 +879,7 @@ func TestPgQue_DequeueUsesTheCurrentPriority(t *testing.T) {
 	require.Equal(t, low.ID,
 
 		claimed[0].ID)
-	require.EqualValues(t, 100, claimed[0].
+	require.Equal(t, 100, claimed[0].
 		Priority)
 }
 
@@ -988,7 +971,6 @@ func TestPgQue_SlotsEnforceLimitedConcurrency(t *testing.T) {
 	for _, run := range runs {
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 	pgQueLimitJob(t, ctx, job.ID, 1)
 
@@ -1018,7 +1000,6 @@ func TestPgQue_SlotsEnforceLimitedConcurrency(t *testing.T) {
 	require.NotEqual(t, claimed[0].ID,
 		next[0].ID,
 	)
-
 }
 
 func TestPgQue_ConcurrentLimitedClaimsAdmitTheLimit(t *testing.T) {
@@ -1034,7 +1015,6 @@ func TestPgQue_ConcurrentLimitedClaimsAdmitTheLimit(t *testing.T) {
 			run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 			require.NoError(t, q.Enqueue(ctx,
 				run))
-
 		}
 		pgQueLimitJob(t, ctx, job.ID, 1)
 		require.NoError(t, q.ForceTick(ctx,
@@ -1106,10 +1086,7 @@ func TestPgQue_StaleGenerationEventIsIgnored(t *testing.T) {
 
 	claimed, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.Len(t, claimed,
-
-		0)
-
+	require.Empty(t, claimed)
 }
 
 func TestPgQue_DequeueNForWorkerQueuesFiltersByEnvironment(t *testing.T) {
@@ -1147,7 +1124,6 @@ func TestPgQue_DequeueNForWorkerQueuesFiltersByEnvironment(t *testing.T) {
 	require.False(t, len(prodBatch) !=
 		1 || prodBatch[0].ID !=
 		prodRun.ID)
-
 }
 
 func TestPgQue_ReconcileReadyRunsPreservesWorkerEnvironmentRoutes(t *testing.T) {
@@ -1196,9 +1172,7 @@ func TestPgQue_ReconcileReadyRunsPreservesWorkerEnvironmentRoutes(t *testing.T) 
 		EnvironmentID: stagingEnvID,
 	}})
 	require.NoError(t, err)
-	require.Len(t, beforeRepair,
-
-		0)
+	require.Empty(t, beforeRepair)
 
 	repaired, err := q.ReconcileReadyRuns(ctx, 10)
 	require.NoError(t, err)
@@ -1306,7 +1280,7 @@ func TestPgQue_WorkerEnvironmentClaimsAreUniqueAndComplete(t *testing.T) {
 
 	claimedByRun := make(map[string]string, runsPerEnvironment*2)
 	for result := range results {
-		require.Nil(t, result.
+		require.NoError(t, result.
 			err)
 		require.Len(t, result.runs,
 
@@ -1378,7 +1352,6 @@ func TestPgQue_WorkerEnvironmentClaimsAreUniqueAndComplete(t *testing.T) {
 		distinctClaimedRuns !=
 			runsPerEnvironment*
 				2)
-
 }
 
 func TestPgQue_MaxConcurrencyEnforced(t *testing.T) {
@@ -1396,7 +1369,6 @@ func TestPgQue_MaxConcurrencyEnforced(t *testing.T) {
 	for _, run := range runs {
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 	pgQueLimitJob(t, ctx, job.ID, 1)
 
@@ -1405,7 +1377,6 @@ func TestPgQue_MaxConcurrencyEnforced(t *testing.T) {
 	require.Len(t, claimed,
 
 		1)
-
 }
 
 // TestPgQue_EnqueueUsesTheTransactionOnItsContext covers a caller that holds a transaction, as an API

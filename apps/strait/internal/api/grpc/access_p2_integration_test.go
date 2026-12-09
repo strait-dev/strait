@@ -4,7 +4,6 @@ package grpc
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -107,7 +106,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 
 		select {
 		case err := <-done:
-			require.True(t, errors.Is(err, errAPIKeyExpired), "got %v", err)
+			require.ErrorIs(t, err, errAPIKeyExpired, "got %v", err)
 		case <-time.After(5 * time.Second):
 			require.Fail(t, "the stream stayed open after the grace deadline")
 		}

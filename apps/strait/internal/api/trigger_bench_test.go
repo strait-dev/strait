@@ -43,6 +43,7 @@ func BenchmarkTrigger(b *testing.B) {
 }
 
 func benchmarkTriggerRequests(b *testing.B, quota bool) {
+	b.Helper()
 	const callers = 64
 	ctx := context.Background()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "api-trigger-bench")

@@ -31,12 +31,10 @@ func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 	var errs, acquired, pending int64
 	var wg conc.WaitGroup
 	for round := range rounds {
-		round := round
 		// Cycle through a small set of hot keys per round so contention is
 		// real but does not deadlock against itself across rounds.
 		keys := []string{"hot-a", "hot-b", "hot-c", "hot-d"}
 		for i := range concurrent {
-			i := i
 			wg.Go(func() {
 				key := keys[(i+round)%len(keys)]
 				status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
@@ -65,7 +63,6 @@ func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 			pending)
 
 	// Exactly len(keys) acquisitions; rest are pending replays.
-
 }
 
 // TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry walks the full
@@ -118,7 +115,7 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 	for range concurrent {
 		wg.Go(func() {
 			s, _, _, _, e := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)
-			assert.Nil(t, e)
+			require.NoError(t, e)
 
 			switch s {
 			case store.IdempotencyAcquired:
@@ -133,5 +130,4 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 	require.EqualValues(t, concurrent-
 		1,
 		pending)
-
 }

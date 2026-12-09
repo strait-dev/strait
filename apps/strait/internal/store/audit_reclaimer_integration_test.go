@@ -38,7 +38,6 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 		}
 		require.NoError(t, q.CreateAuditEventDeadletter(ctx, ev, "db down",
 			i))
-
 	}
 
 	// List should return all 3.
@@ -54,7 +53,6 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 		require.NoError(t, q.DeleteAuditEventDeadletter(ctx, ids[i],
 			ev.ProjectID,
 		))
-
 	}
 
 	// DLQ should be empty.
@@ -65,6 +63,5 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	vc, err := q.VerifyAuditChain(ctx, testutil.ID("proj-reclaim"))
 	require.NoError(t, err)
 	assert.True(t, vc.Valid)
-	assert.EqualValues(t, 3, vc.EventsChecked)
-
+	assert.Equal(t, 3, vc.EventsChecked)
 }

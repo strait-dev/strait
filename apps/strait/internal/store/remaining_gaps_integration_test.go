@@ -142,7 +142,6 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 			}
 			require.NoError(t, q.CreateEnvironment(ctx,
 				scopedProject(env.ProjectID), env))
-
 		}
 	}
 
@@ -161,11 +160,11 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 
 	countA, err := q.CountEnvironmentsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 4, countA)
+	require.Equal(t, 4, countA)
 
 	countB, err := q.CountEnvironmentsByOrg(ctx, orgB)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, countB)
+	require.Equal(t, 1, countB)
 
 	// Soft-delete one of org A's projects: its 2 environments must drop
 	// from the count because the subquery excludes deleted_at IS NOT NULL
@@ -180,13 +179,12 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 
 	countA, err = q.CountEnvironmentsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countA)
+	require.Equal(t, 2, countA)
 
 	// Empty org returns zero.
 	countEmpty, err := q.CountEnvironmentsByOrg(ctx, "org-empty-"+newID())
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countEmpty)
-
+	require.Equal(t, 0, countEmpty)
 }
 
 // CountWebhookSubscriptionsByOrg
@@ -246,11 +244,11 @@ func TestCountWebhookSubscriptionsByOrg_CrossOrgAndActiveFilter(t *testing.T) {
 
 	countA, err := q.CountWebhookSubscriptionsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countA)
+	require.Equal(t, 2, countA)
 
 	countB, err := q.CountWebhookSubscriptionsByOrg(ctx, orgB)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, countB)
+	require.Equal(t, 1, countB)
 
 	// Soft-delete project A to prove the subquery excludes its
 	// subscriptions from the org count.
@@ -264,6 +262,5 @@ func TestCountWebhookSubscriptionsByOrg_CrossOrgAndActiveFilter(t *testing.T) {
 
 	countA, err = q.CountWebhookSubscriptionsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countA)
-
+	require.Equal(t, 0, countA)
 }

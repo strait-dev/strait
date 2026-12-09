@@ -45,7 +45,7 @@ func TestClaimDueWebhookDeliveries_CompetingNodes(t *testing.T) {
 
 	t.Run("EVT-132 nodes that claim and settle at once deliver every row once", func(t *testing.T) {
 		f := newClaimFixture(t)
-		var all []string
+		all := make([]string, 0, 6*25)
 		for i := range 6 {
 			all = append(all, f.due(fmt.Sprintf("https://h%d.example.com/hook", i), 25)...)
 		}
@@ -58,7 +58,8 @@ func TestClaimDueWebhookDeliveries_CompetingNodes(t *testing.T) {
 				idle := 0
 				for idle < 3 {
 					got, err := f.q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 9, PerHost: 4})
-					if !assert.NoError(t, err) {
+					if err != nil {
+						t.Errorf("unexpected error: %v", err)
 						return
 					}
 					if len(got) == 0 {
@@ -72,7 +73,7 @@ func TestClaimDueWebhookDeliveries_CompetingNodes(t *testing.T) {
 						return &d
 					})
 					written, err := f.q.UpdateClaimedWebhookDeliveries(ctx, batch)
-					assert.NoError(t, err)
+					require.NoError(t, err)
 					assert.Len(t, written, len(batch), "an outcome was lost under a live lease")
 					settled.add(written...)
 				}
@@ -163,7 +164,7 @@ func TestWebhookDeliveryWriters_NeverWaitOnEachOther(t *testing.T) {
 
 	t.Run("EVT-132 claims, outcomes, stuck resets and cleanup running at once raise no deadlock and lose no delivery", func(t *testing.T) {
 		f := newClaimFixture(t)
-		var all []string
+		all := make([]string, 0, 6*40)
 		for i := range 6 {
 			all = append(all, f.due(fmt.Sprintf("https://w%d.example.com/hook", i), 40)...)
 		}
@@ -177,7 +178,8 @@ func TestWebhookDeliveryWriters_NeverWaitOnEachOther(t *testing.T) {
 			idle := 0
 			for idle < 4 {
 				got, err := f.q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 12, PerHost: 6})
-				if !assert.NoError(t, err) {
+				if err != nil {
+					t.Errorf("unexpected error: %v", err)
 					return
 				}
 				if len(got) == 0 {
@@ -191,7 +193,7 @@ func TestWebhookDeliveryWriters_NeverWaitOnEachOther(t *testing.T) {
 					return &d
 				})
 				written, err := f.q.UpdateClaimedWebhookDeliveries(ctx, batch)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				settled.add(written...)
 			}
 		}

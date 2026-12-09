@@ -32,7 +32,7 @@ func TestMaskOldDLQRows_MasksOnlyStale(t *testing.T) {
 
 	// Insert 3 DLQ rows: one old, one borderline, one fresh.
 	ages := []time.Duration{48 * time.Hour, 26 * time.Hour, 1 * time.Hour}
-	var ids []string
+	ids := make([]string, 0, len(ages))
 	for _, age := range ages {
 		id := newID()
 		_, err := testDB.Pool.Exec(ctx, `
@@ -74,7 +74,7 @@ func TestMaskOldDLQRows_MaskedRunLeavesDLQDepth(t *testing.T) {
 
 	depth, err := q.DLQDepth(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, depth)
+	require.Equal(t, 1, depth)
 
 	masked, err := q.MaskOldDLQRows(ctx, 24*time.Hour, 100)
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestMaskOldDLQRows_MaskedRunLeavesDLQDepth(t *testing.T) {
 
 	depth, err = q.DLQDepth(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, depth)
+	require.Equal(t, 0, depth)
 }
 
 func TestMaskOldDLQRows_Idempotent(t *testing.T) {
@@ -107,7 +107,6 @@ func TestMaskOldDLQRows_Idempotent(t *testing.T) {
 
 		1 || second !=
 		0)
-
 }
 
 func TestMaskOldDLQRows_RespectsLimit(t *testing.T) {
@@ -132,5 +131,4 @@ func TestMaskOldDLQRows_RespectsLimit(t *testing.T) {
 
 	second, _ := q.MaskOldDLQRows(ctx, 24*time.Hour, 3)
 	assert.EqualValues(t, 3, second)
-
 }

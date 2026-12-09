@@ -39,7 +39,7 @@ func TestCountCronJobsByOrg(t *testing.T) {
 	// No cron jobs yet.
 	count, err := q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Equal(t, 0, count)
 
 	// Create two cron jobs in our org.
 	for range 2 {
@@ -47,7 +47,6 @@ func TestCountCronJobsByOrg(t *testing.T) {
 		job.Cron = "*/5 * * * *"
 		require.NoError(t, q.CreateJob(ctx,
 			job))
-
 	}
 
 	// Create a non-cron job in our org.
@@ -78,13 +77,12 @@ func TestCountCronJobsByOrg(t *testing.T) {
 
 	count, err = q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
+	require.Equal(t, 3, count)
 
 	// Other org has its own count.
 	otherCount, err := q.CountCronJobsByOrg(ctx, otherOrgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, otherCount)
-
+	require.Equal(t, 1, otherCount)
 }
 
 func TestCountEnvironmentsByProject(t *testing.T) {
@@ -98,7 +96,7 @@ func TestCountEnvironmentsByProject(t *testing.T) {
 	// No environments yet.
 	count, err := q.CountEnvironmentsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Equal(t, 0, count)
 
 	// Create two environments in our project.
 	for i := range 2 {
@@ -110,7 +108,6 @@ func TestCountEnvironmentsByProject(t *testing.T) {
 		_ = i
 		require.NoError(t, q.CreateEnvironment(ctx,
 			scopedProject(env.ProjectID), env))
-
 	}
 
 	// Create one in another project.
@@ -124,8 +121,7 @@ func TestCountEnvironmentsByProject(t *testing.T) {
 
 	count, err = q.CountEnvironmentsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestCountWebhookSubscriptionsByProject(t *testing.T) {
@@ -139,7 +135,7 @@ func TestCountWebhookSubscriptionsByProject(t *testing.T) {
 	// No subscriptions yet.
 	count, err := q.CountWebhookSubscriptionsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Equal(t, 0, count)
 
 	// Create two active subscriptions.
 	for range 2 {
@@ -151,7 +147,6 @@ func TestCountWebhookSubscriptionsByProject(t *testing.T) {
 			Active:     true,
 		}
 		require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-
 	}
 
 	// Create an inactive subscription in our project (should not count).
@@ -176,8 +171,7 @@ func TestCountWebhookSubscriptionsByProject(t *testing.T) {
 
 	count, err = q.CountWebhookSubscriptionsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestDeactivateExcessEnvironments(t *testing.T) {
@@ -215,8 +209,7 @@ func TestDeactivateExcessEnvironments(t *testing.T) {
 	// Counting should reflect only the remaining active ones.
 	count, err := q.CountEnvironmentsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 func TestDeactivateExcessEnvironments_PreservesStandardEnvironments(t *testing.T) {
@@ -272,9 +265,8 @@ func TestDeactivateExcessEnvironments_PreservesStandardEnvironments(t *testing.T
 		}
 		customCount++
 	}
-	require.EqualValues(t, 3, standardCount)
-	require.EqualValues(t, 2, customCount)
-
+	require.Equal(t, 3, standardCount)
+	require.Equal(t, 2, customCount)
 }
 
 func TestDeactivateExcessCronJobs(t *testing.T) {
@@ -309,8 +301,7 @@ func TestDeactivateExcessCronJobs(t *testing.T) {
 
 	count, err := q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
@@ -396,7 +387,6 @@ func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
 
 			cron ==
 				"")
-
 	}
 	assertCronCleared("jobs", oldJob.ID, true)
 	assertCronCleared("workflows", oldWorkflow.ID, true)
@@ -439,8 +429,7 @@ func TestDeactivateExcessWebhookSubscriptions(t *testing.T) {
 
 	count, err := q.CountWebhookSubscriptionsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestDeactivateExcessLogDrains_DisablesOldest(t *testing.T) {
@@ -499,7 +488,6 @@ func TestDeactivateExcessLogDrains_DisablesOldest(t *testing.T) {
 
 			enabled,
 		)
-
 	}
 }
 
@@ -558,7 +546,6 @@ func TestDeactivateExcessNotificationChannelsByProject_DisablesOldest(t *testing
 
 			enabled,
 		)
-
 	}
 }
 
@@ -617,6 +604,5 @@ func TestDeactivateExcessWebhookSubscriptions_DisablesOldest(t *testing.T) {
 
 			active,
 		)
-
 	}
 }

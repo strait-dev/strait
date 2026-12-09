@@ -67,15 +67,14 @@ func TestAuditDeadletter_RoundTrip(t *testing.T) {
 
 		lastErr,
 	)
-	assert.EqualValues(t, 3, retryCount)
+	assert.Equal(t, 3, retryCount)
 
 	// Round-trip via the main chain is unaffected — deadletter does not
 	// participate in the signed chain.
 	vc, err := q.VerifyAuditChain(ctx, testutil.ID("proj-dlq"))
 	require.NoError(t, err)
 	assert.True(t, vc.Valid)
-	assert.EqualValues(t, 0, vc.EventsChecked)
-
+	assert.Equal(t, 0, vc.EventsChecked)
 }
 
 // TestAuditDeadletter_AttemptCountIncrement asserts the per-row attempt
@@ -111,12 +110,10 @@ func TestAuditDeadletter_AttemptCountIncrement(t *testing.T) {
 	// Three increments → attempt_count = 3.
 	for range 3 {
 		require.NoError(t, q.IncrementAuditDeadletterAttempt(ctx, testutil.ID("dlq-attempt-1")))
-
 	}
 	_, _, infos, err = q.ListAuditEventsDeadletterWithAttempts(ctx, 100)
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, infos[0].AttemptCount)
-
+	assert.Equal(t, 3, infos[0].AttemptCount)
 }
 
 // TestAuditDeadletter_MarkReclaimed_PersistsMarker asserts the
@@ -155,7 +152,6 @@ func TestAuditDeadletter_MarkReclaimed_PersistsMarker(t *testing.T) {
 			nil ||
 		*infos[0].ReclaimedEventID !=
 			testutil.ID("ev-new-1"))
-
 }
 
 func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
@@ -208,7 +204,7 @@ func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
 
 	var replayed, skipped int
 	for result := range results {
-		require.Nil(t, result.
+		require.NoError(t, result.
 			err)
 
 		if result.replayed {
@@ -232,13 +228,12 @@ func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
 	`,
 
 		ev.ProjectID, ev.Action).Scan(&chainRows, &dlqRows))
-	require.EqualValues(t, 1, chainRows)
-	require.EqualValues(t, 0, dlqRows)
+	require.Equal(t, 1, chainRows)
+	require.Equal(t, 0, dlqRows)
 
 	vc, err := q.VerifyAuditChain(ctx, ev.ProjectID)
 	require.NoError(t, err)
 	require.True(t, vc.Valid)
-
 }
 
 func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T) {
@@ -297,7 +292,6 @@ func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T
 		1 ||
 		dlqRows !=
 			0)
-
 }
 
 func TestListAuditEventsDeadletterByProject_PaginatesSameQueuedAtRows(t *testing.T) {
@@ -343,7 +337,6 @@ func TestListAuditEventsDeadletterByProject_PaginatesSameQueuedAtRows(t *testing
 	for i, want := range ids {
 		require.Equal(t, want,
 			got[i])
-
 	}
 }
 
@@ -405,7 +398,6 @@ func TestDropAuditEventDeadletterWithAudit_InsertsAuditAndDeletesRow(t *testing.
 		0 ||
 		auditRows !=
 			1)
-
 }
 
 // TestAuditDeadletter_DeleteOlderThan_PerProjectCounts asserts the
@@ -429,7 +421,6 @@ func TestAuditDeadletter_DeleteOlderThan_PerProjectCounts(t *testing.T) {
 		}
 		require.NoError(t, q.CreateAuditEventDeadletter(ctx, ev, "x",
 			0))
-
 	}
 	mk(testutil.ID("old-a-1"), testutil.ID("proj-a"), old)
 	mk(testutil.ID("old-a-2"), testutil.ID("proj-a"), old)
@@ -454,7 +445,6 @@ func TestAuditDeadletter_DeleteOlderThan_PerProjectCounts(t *testing.T) {
 	count, err := q.CountAuditEventsDeadletter(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, count)
-
 }
 
 func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t *testing.T) {
@@ -483,7 +473,6 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t 
 		}
 		require.NoError(t, q.CreateAuditEventDeadletter(ctx, ev, "x",
 			0))
-
 	}
 	mk(testutil.ID("old-a-with-audit-1"), testutil.ID("proj-retention-a"), old)
 	mk(testutil.ID("old-a-with-audit-2"), testutil.ID("proj-retention-a"), old)
@@ -567,14 +556,13 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_WritesMarkersBeforeDeleting(t 
 			"proj-retention-b marker dropped_count = %v, want %v", got, want)
 	}
 	for _, marker := range markers {
-		assert.EqualValues(t, 30, marker.
-			maxAgeDays,
+		assert.InDelta(t, 30, marker.
+			maxAgeDays, 1e-9,
 		)
 		assert.Equal(t, "max_age_exceeded",
 
 			marker.reason,
 		)
-
 	}
 }
 
@@ -609,7 +597,7 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_RollsBackWhenMarkerFails(t *te
 
 	_, err = q.DeleteAuditDeadletterOlderThanWithAudit(ctx, time.Now().UTC().Add(-30*24*time.Hour), 30)
 	require.Error(t, err)
-	require.True(t, errors.Is(err, forced))
+	require.ErrorIs(t, err, forced)
 
 	var dlqRows, markerRows int
 	require.NoError(t, testDB.
@@ -624,9 +612,8 @@ func TestAuditDeadletter_DeleteOlderThanWithAudit_RollsBackWhenMarkerFails(t *te
 	).Scan(&dlqRows,
 		&markerRows),
 	)
-	require.EqualValues(t, 1, dlqRows)
-	require.EqualValues(t, 0, markerRows)
-
+	require.Equal(t, 1, dlqRows)
+	require.Equal(t, 0, markerRows)
 }
 
 func TestAuditDeadletter_DeleteOlderThan_SkipsZeroCreatedAtRows(t *testing.T) {
@@ -651,12 +638,9 @@ func TestAuditDeadletter_DeleteOlderThan_SkipsZeroCreatedAtRows(t *testing.T) {
 
 	dropped, err := q.DeleteAuditDeadletterOlderThan(ctx, time.Now().UTC().Add(-30*24*time.Hour))
 	require.NoError(t, err)
-	require.Len(t, dropped,
-
-		0)
+	require.Empty(t, dropped)
 
 	count, err := q.CountAuditEventsDeadletter(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
-
 }

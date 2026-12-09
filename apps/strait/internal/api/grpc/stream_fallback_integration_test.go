@@ -195,7 +195,6 @@ func TestIntegration_HandleTaskResult_Fallback_SuccessUpdatesWorkerTask(t *testi
 		"result",
 
 		result["worker"])
-
 }
 
 func TestIntegration_HandleTaskResult_Fallback_DoesNotCompleteTaskWhenRunUpdateFails(t *testing.T) {
@@ -233,7 +232,6 @@ func TestIntegration_HandleTaskResult_Fallback_DoesNotCompleteTaskWhenRunUpdateF
 
 		got.Status,
 	)
-
 }
 
 func TestIntegration_HandleTaskResult_Fallback_UsesRunFinalizerForSuccess(t *testing.T) {
@@ -288,7 +286,6 @@ func TestIntegration_HandleTaskResult_Fallback_UsesRunFinalizerForSuccess(t *tes
 			RunStateRunning,
 
 		run.Status)
-
 }
 
 func TestIntegration_HandleTaskResult_Fallback_InvalidSuccessOutputRoutesFailure(t *testing.T) {
@@ -333,7 +330,6 @@ func TestIntegration_HandleTaskResult_Fallback_InvalidSuccessOutputRoutesFailure
 
 		task.Status,
 	)
-
 }
 
 func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTaskOpen(t *testing.T) {
@@ -361,7 +357,6 @@ func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTaskOpen(t *t
 
 		task.
 			Status)
-
 }
 
 func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
@@ -398,7 +393,6 @@ func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
 
 		task.AcceptedAt,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask asserts the
@@ -430,7 +424,6 @@ func TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask(t *testin
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_Fallback_ProjectMismatchRejects guards the
@@ -463,7 +456,6 @@ func TestIntegration_HandleTaskResult_Fallback_ProjectMismatchRejects(t *testing
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_Fallback_OwnershipMismatchRejects guards
@@ -506,7 +498,6 @@ func TestIntegration_HandleTaskResult_Fallback_OwnershipMismatchRejects(t *testi
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects verifies
@@ -553,7 +544,6 @@ func TestIntegration_HandleTaskResult_Fallback_ClosedAssignmentRejects(t *testin
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat asserts that
@@ -591,7 +581,6 @@ func TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat(t *testing.T) 
 
 		got.
 			Status)
-
 }
 
 func TestIntegration_HandleTaskResult_AnswerToAnEndedCall(t *testing.T) {

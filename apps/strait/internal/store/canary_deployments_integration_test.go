@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -36,14 +35,10 @@ func TestCreateCanaryDeployment(t *testing.T) {
 	}
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
-	require.NotEqual(t, "",
-
-		canary.ID,
-	)
+	require.NotEmpty(t, canary.ID)
 	require.False(t, canary.
 		CreatedAt.
 		IsZero())
-
 }
 
 func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
@@ -76,10 +71,8 @@ func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
 		Status:        "active",
 	}
 	err := q.CreateCanaryDeployment(ctx, dup)
-	require.True(t, errors.Is(err, store.
-		ErrCanaryAlreadyActive,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrCanaryAlreadyActive)
 }
 
 func TestGetActiveCanaryDeployment(t *testing.T) {
@@ -108,16 +101,14 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	require.Equal(t, canary.
 		ID, got.ID,
 	)
-	require.EqualValues(t, 15, got.
+	require.Equal(t, 15, got.
 		TrafficPct,
 	)
 
 	// Not found.
 	_, err = q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), newID())
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 }
 
 func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
@@ -145,16 +136,14 @@ func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
 
 	got, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 50, got.
+	require.Equal(t, 50, got.
 		TrafficPct,
 	)
 
 	// Not found.
 	err = q.UpdateCanaryDeploymentTraffic(ctx, scopedProject(projectID), newID(), 50)
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 }
 
 func TestCompleteCanaryDeployment(t *testing.T) {
@@ -181,14 +170,11 @@ func TestCompleteCanaryDeployment(t *testing.T) {
 
 	// Should now be not found (no longer active).
 	_, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 
 	// Not found.
 	err = q.CompleteCanaryDeployment(ctx, scopedProject(projectID), newID(), "completed")
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 }

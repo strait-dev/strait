@@ -56,7 +56,6 @@ func TestUpdateWorkflowStepApproval(t *testing.T) {
 	// Not found.
 	err = q.UpdateWorkflowStepApproval(ctx, newID(), "approved", "user-a", &now, "")
 	require.Error(t, err)
-
 }
 
 func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
@@ -85,9 +84,8 @@ func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
 	))
 
 	err := q.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusRejected, "user-b", &now, "late rejection")
-	require.True(t, errors.Is(err, store.
-		ErrRunConflict,
-	))
+	require.ErrorIs(t, err, store.
+		ErrRunConflict)
 
 	got, err := q.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
 	require.NoError(t, err)
@@ -100,7 +98,6 @@ func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
 
 		got.ApprovedBy,
 	)
-
 }
 
 func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing.T) {
@@ -125,7 +122,6 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing
 	var conflicts int64
 	var wg conc.WaitGroup
 	for i := range contenders {
-		i := i
 		wg.Go(func() {
 			now := time.Now().UTC()
 			err := q.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusApproved, "user-"+newID(), &now, "")
@@ -152,7 +148,6 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing
 
 		got.Status,
 	)
-
 }
 
 func TestListApprovalsPastReminderPoint(t *testing.T) {
@@ -184,7 +179,6 @@ func TestListApprovalsPastReminderPoint(t *testing.T) {
 	require.Equal(t, approval.
 		ID, approvals[0].ID,
 	)
-
 }
 
 func TestGetApprovalStats(t *testing.T) {
@@ -224,20 +218,19 @@ func TestGetApprovalStats(t *testing.T) {
 	to := now.Add(1 * time.Hour)
 	stats, err := q.GetApprovalStatsScoped(ctx, scopedProject(projectID), from, to)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		TotalRequested,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		TotalPending,
 	)
 
 	// Empty range.
 	emptyStats, err := q.GetApprovalStatsScoped(ctx, scopedProject(projectID), now.Add(-2*time.Hour), now.Add(-1*time.Hour))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, emptyStats.
+	require.Equal(t, 0, emptyStats.
 		TotalRequested,
 	)
-
 }
 
 func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
@@ -256,7 +249,6 @@ func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
 	// Not found.
 	_, err = q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, "nonexistent-ref")
 	require.Error(t, err)
-
 }
 
 func TestGetWorkflowStepApprovalByStepRunID_NotFound(t *testing.T) {
@@ -267,7 +259,6 @@ func TestGetWorkflowStepApprovalByStepRunID_NotFound(t *testing.T) {
 	got, err := q.GetWorkflowStepApprovalByStepRunID(ctx, newID())
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 // mustCreateWorkflowStepFixtureApproval helper is intentionally not added;

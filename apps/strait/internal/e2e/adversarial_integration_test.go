@@ -59,7 +59,6 @@ func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 	require.Equal(t, injectionName,
 
 		gotName)
-
 }
 
 // TestAdversarial_ConcurrentDequeueSameRun verifies that when a single run is
@@ -90,7 +89,6 @@ func TestAdversarial_ConcurrentDequeueSameRun(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 1, gotRun.
 		Load())
-
 }
 
 // TestAdversarial_TagSpecialCharsFullPipeline verifies that jobs with unicode,
@@ -135,7 +133,6 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 	require.Len(t, jobs,
 		1,
 	)
-
 }
 
 // TestAdversarial_CronOverlapSkipConcurrent verifies that a cron job with
@@ -180,14 +177,11 @@ func TestAdversarial_CronOverlapSkipConcurrent(t *testing.T) {
 	req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{}`)
 	w2 := httptest.NewRecorder()
 	testServer.ServeHTTP(w2, req)
-	require.False(t, w2.Code >=
-		500,
-	)
+	require.Less(t, w2.Code, 500)
 
 	// The server should either skip (returning 200 with existing run info or a
 	// specific skip status) or return a conflict. Any 2xx/4xx is valid; only a
 	// 5xx would indicate a bug.
-
 }
 
 // TestAdversarial_EventTriggerAdversarialKeys creates an event trigger with
@@ -227,7 +221,6 @@ func TestAdversarial_EventTriggerAdversarialKeys(t *testing.T) {
 	require.Equal(t, trigger.
 		ID, got.
 		ID)
-
 }
 
 // TestAdversarial_JobMemoryQuotaConcurrentWrites verifies that concurrent
@@ -281,7 +274,6 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 		totalSize,
 		maxPerJob,
 	)
-
 }
 
 // TestAdversarial_BudgetEnforcementConcurrentSpend sets up a project and
@@ -317,7 +309,6 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	require.Equal(t, created.
 		Load(),
 		int32(len(runs)))
-
 }
 
 // TestAdversarial_WebhookSubscriptionURLReal verifies that creating a webhook
@@ -349,6 +340,5 @@ func TestAdversarial_WebhookSubscriptionURLReal(t *testing.T) {
 			w.Code ==
 				http.StatusOK,
 		)
-
 	}
 }

@@ -45,10 +45,10 @@ func TestCreateBatchOperation(t *testing.T) {
 
 		got.JobID,
 	)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		ItemCount,
 	)
-	require.EqualValues(t, 0, got.
+	require.Equal(t, 0, got.
 		CreatedCount,
 	)
 	require.False(t, got.CreatedAt.
@@ -56,7 +56,6 @@ func TestCreateBatchOperation(t *testing.T) {
 	require.Nil(t, got.
 		FinishedAt,
 	)
-
 }
 
 func TestFinalizeBatchOperation(t *testing.T) {
@@ -81,11 +80,10 @@ func TestFinalizeBatchOperation(t *testing.T) {
 
 	got, err := q.GetBatchOperation(ctx, scopedProject(op.ProjectID), op.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, got.
+	require.Equal(t, 3, got.
 		CreatedCount,
 	)
 	require.NotNil(t, got.FinishedAt)
-
 }
 
 func TestGetBatchOperation_NotFound(t *testing.T) {
@@ -96,7 +94,6 @@ func TestGetBatchOperation_NotFound(t *testing.T) {
 	_, err := q.GetBatchOperation(ctx, scopedProject(testutil.ID("nonexistent-project")), newID())
 	require.Error(t, err)
 	require.ErrorIs(t, err, store.ErrBatchOperationNotFound)
-
 }
 
 func TestListBatchOperations(t *testing.T) {
@@ -133,7 +130,6 @@ func TestListBatchOperations(t *testing.T) {
 	page2, err := q.ListBatchOperations(ctx, scopedProject(job.ProjectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
-
 }
 
 func TestListBatchOperations_CrossProject(t *testing.T) {
@@ -171,5 +167,4 @@ func TestListBatchOperations_CrossProject(t *testing.T) {
 
 		ops[0].ProjectID,
 	)
-
 }

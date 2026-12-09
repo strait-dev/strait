@@ -107,7 +107,7 @@ func TestSessions(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.NotEmpty(t, actor.RoleID)
-		assert.NoError(t, may(actor, domain.ScopeJobsRead))
+		require.NoError(t, may(actor, domain.ScopeJobsRead))
 		assert.ErrorIs(t, may(actor, domain.ScopeJobsWrite), access.ErrForbidden)
 	})
 

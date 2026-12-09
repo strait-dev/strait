@@ -59,7 +59,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 			got, err := st.GetRun(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, domain.RunStateQueued, got.Status, "run %s is requeued for its retry", id)
-			assert.EqualValues(t, 2, got.Attempt, "run %s moved exactly once", id)
+			assert.Equal(t, 2, got.Attempt, "run %s moved exactly once", id)
 
 			require.NotNil(t, got.NextRetryAt, "run %s has its retry scheduled", id)
 

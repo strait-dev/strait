@@ -65,6 +65,7 @@ type planeProject struct {
 // their own profile. It does nothing when the variable is unset, and it cannot run together with
 // go test -cpuprofile.
 func profileWindow(b *testing.B, name string) func() {
+	b.Helper()
 	dir := os.Getenv("STRAIT_PLANE_PROFILE_DIR")
 	if dir == "" {
 		return func() {}
@@ -95,6 +96,7 @@ func heapInUse() uint64 {
 }
 
 func benchmarkWorkerPlane(b *testing.B, streams int) {
+	b.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	b.Cleanup(cancel)
 	require.NoError(b, grpcTestEnv.Clean(ctx))

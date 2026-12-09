@@ -81,7 +81,7 @@ func TestAppRolePrivileges(t *testing.T) {
 		})
 	})
 
-	trim := func(f recordFixture, t *testing.T, tx pgx.Tx, project string, through int) error {
+	trim := func(t *testing.T, f recordFixture, tx pgx.Tx, project string, through int) error {
 		t.Helper()
 		var deleted int64
 		return tx.QueryRow(f.ctx, `SELECT record_trim($1::uuid, $2)`, project, through).Scan(&deleted)
@@ -94,7 +94,7 @@ func TestAppRolePrivileges(t *testing.T) {
 		f.appendAt(t, project, daysAgo(400))
 
 		f.asAppRole(t, project, func(tx pgx.Tx) {
-			assertSQLState(t, trim(f, t, tx, project, 1), checkViolation)
+			assertSQLState(t, trim(t, f, tx, project, 1), checkViolation)
 		})
 	})
 
@@ -104,7 +104,7 @@ func TestAppRolePrivileges(t *testing.T) {
 		f.exec(t, anchor, project, 1)
 
 		f.asAppRole(t, project, func(tx pgx.Tx) {
-			assertSQLState(t, trim(f, t, tx, project, 1), checkViolation)
+			assertSQLState(t, trim(t, f, tx, project, 1), checkViolation)
 		})
 	})
 
@@ -115,7 +115,7 @@ func TestAppRolePrivileges(t *testing.T) {
 		f.exec(t, `INSERT INTO record_legal_holds (project_id, reason) VALUES ($1, 'dispute')`, project)
 
 		f.asAppRole(t, project, func(tx pgx.Tx) {
-			assertSQLState(t, trim(f, t, tx, project, 1), checkViolation)
+			assertSQLState(t, trim(t, f, tx, project, 1), checkViolation)
 		})
 	})
 
@@ -125,7 +125,7 @@ func TestAppRolePrivileges(t *testing.T) {
 		f.exec(t, anchor, project, 1)
 
 		f.asAppRole(t, testutil.ID("record-privileges-other"), func(tx pgx.Tx) {
-			assertSQLState(t, trim(f, t, tx, project, 1), insufficientPrivilege)
+			assertSQLState(t, trim(t, f, tx, project, 1), insufficientPrivilege)
 		})
 	})
 }

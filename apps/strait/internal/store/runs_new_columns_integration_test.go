@@ -46,7 +46,6 @@ func TestCreateRun_WithBatchIDAndConcurrencyKey(t *testing.T) {
 		got.
 			ConcurrencyKey,
 	)
-
 }
 
 func TestCreateRun_NilBatchIDAndConcurrencyKey(t *testing.T) {
@@ -64,12 +63,11 @@ func TestCreateRun_NilBatchIDAndConcurrencyKey(t *testing.T) {
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		BatchID)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		ConcurrencyKey,
 	)
-
 }
 
 func TestListRunsByProject_TriggeredByFilter(t *testing.T) {
@@ -98,7 +96,6 @@ func TestListRunsByProject_TriggeredByFilter(t *testing.T) {
 	require.Equal(t, domain.
 		TriggerManual,
 		runs[0].TriggeredBy)
-
 }
 
 func TestListRunsByProject_PayloadContainsFilter(t *testing.T) {
@@ -125,7 +122,6 @@ func TestListRunsByProject_PayloadContainsFilter(t *testing.T) {
 
 		runs[0].
 			ID)
-
 }
 
 func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T) {
@@ -212,5 +208,4 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 	require.Len(t, runs, 1)
 	require.Equal(t, wantRun.
 		ID, runs[0].ID)
-
 }

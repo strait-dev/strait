@@ -111,7 +111,7 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 		ReceiveWindow: 100,
 	})
 
-	var runIDs []string
+	runIDs := make([]string, 0, 2)
 	for _, path := range []string{"/fail", "/redirect"} {
 		job := &domain.Job{
 			ID:                    uuid.Must(uuid.NewV7()).String(),
@@ -188,7 +188,7 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, runTokens, 2, "both calls were sent")
-	forbidden := []string{signingSecret, sealed, runTokenKey, jobSecret, urlSecret, redirectToken}
+	forbidden := append(make([]string, 0, 6+len(runTokens)+len(signatures)), signingSecret, sealed, runTokenKey, jobSecret, urlSecret, redirectToken)
 	forbidden = append(forbidden, runTokens...)
 	forbidden = append(forbidden, signatures...)
 	for _, value := range forbidden {

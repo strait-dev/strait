@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +53,6 @@ func TestE2E_JobGroup_CreateAndGet(t *testing.T) {
 
 			"project_id",
 		))
-
 }
 
 func TestE2E_JobGroup_ListByProject(t *testing.T) {
@@ -93,7 +91,6 @@ func TestE2E_JobGroup_ListByProject(t *testing.T) {
 	require.Len(t, groups,
 
 		2)
-
 }
 
 func TestE2E_JobGroup_Update(t *testing.T) {
@@ -126,7 +123,6 @@ func TestE2E_JobGroup_Update(t *testing.T) {
 			t, updated,
 			"description",
 		))
-
 }
 
 func TestE2E_JobGroup_DeleteAndListJobs(t *testing.T) {
@@ -162,10 +158,7 @@ func TestE2E_JobGroup_DeleteAndListJobs(t *testing.T) {
 		w.Code)
 
 	jobs := mustDecodeList(t, w)
-	require.Len(t, jobs,
-		0,
-	)
-
+	require.Empty(t, jobs)
 }
 
 func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {
@@ -206,7 +199,6 @@ func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {
 	require.Len(t, jobs,
 		2,
 	)
-
 }
 
 func TestE2E_JobDependency_CreateAndList(t *testing.T) {
@@ -238,7 +230,6 @@ func TestE2E_JobDependency_CreateAndList(t *testing.T) {
 	require.Equal(t, asString(t, dep,
 		"id"), asString(t, deps[0],
 		"id"))
-
 }
 
 func TestE2E_JobDependency_Delete(t *testing.T) {
@@ -269,10 +260,7 @@ func TestE2E_JobDependency_Delete(t *testing.T) {
 		w.Code)
 
 	deps := mustDecodeList(t, w)
-	require.Len(t, deps,
-		0,
-	)
-
+	require.Empty(t, deps)
 }
 
 func TestE2E_JobDependency_SelfReferenceRejected(t *testing.T) {
@@ -288,7 +276,6 @@ func TestE2E_JobDependency_SelfReferenceRejected(t *testing.T) {
 		StatusBadRequest,
 		w.
 			Code)
-
 }
 
 func TestE2E_JobDependency_InvalidConditionRejected(t *testing.T) {
@@ -304,7 +291,6 @@ func TestE2E_JobDependency_InvalidConditionRejected(t *testing.T) {
 		StatusBadRequest,
 		w.
 			Code)
-
 }
 
 // requireEnvironmentVariables asserts that the API names the variables an environment resolves
@@ -400,7 +386,6 @@ func TestE2E_Environment_ListByProject(t *testing.T) {
 	require.Len(t, envs,
 		2,
 	)
-
 }
 
 func TestE2E_Environment_Inheritance(t *testing.T) {
@@ -452,7 +437,6 @@ func TestE2E_Environment_Delete(t *testing.T) {
 		StatusNotFound,
 		w.Code,
 	)
-
 }
 
 func TestE2E_Environment_Update(t *testing.T) {
@@ -570,19 +554,18 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 		w.Code)
 
 	health := mustDecodeObject(t, w)
-	require.EqualValues(t, 3, asInt(t, health,
+	require.Equal(t, 3, asInt(t, health,
 		"total_runs",
 	))
-	require.EqualValues(t, 1, asInt(t, health,
+	require.Equal(t, 1, asInt(t, health,
 		"completed_runs",
 	))
-	require.EqualValues(t, 1, asInt(t, health,
+	require.Equal(t, 1, asInt(t, health,
 		"failed_runs",
 	))
-	require.EqualValues(t, 1, asInt(t, health,
+	require.Equal(t, 1, asInt(t, health,
 		"canceled_runs",
 	))
-
 }
 
 func TestE2E_JobHealth_InvalidWindow(t *testing.T) {
@@ -597,7 +580,6 @@ func TestE2E_JobHealth_InvalidWindow(t *testing.T) {
 		StatusBadRequest,
 		w.
 			Code)
-
 }
 
 func TestE2E_BatchCreateJobs(t *testing.T) {
@@ -623,7 +605,6 @@ func TestE2E_BatchCreateJobs(t *testing.T) {
 	require.Len(t, createdRaw,
 
 		3)
-
 }
 
 func TestE2E_BatchEnableDisable(t *testing.T) {
@@ -642,7 +623,7 @@ func TestE2E_BatchEnableDisable(t *testing.T) {
 		w.Code)
 
 	disableResp := mustDecodeObject(t, w)
-	require.EqualValues(t, 2, asInt(t, disableResp,
+	require.Equal(t, 2, asInt(t, disableResp,
 
 		"updated",
 	))
@@ -662,7 +643,7 @@ func TestE2E_BatchEnableDisable(t *testing.T) {
 		w.Code)
 
 	enableResp := mustDecodeObject(t, w)
-	require.EqualValues(t, 2, asInt(t, enableResp,
+	require.Equal(t, 2, asInt(t, enableResp,
 		"updated",
 	))
 
@@ -672,7 +653,6 @@ func TestE2E_BatchEnableDisable(t *testing.T) {
 		w.Code)
 	require.True(t, asBool(t, mustDecodeObject(t, w),
 		"enabled"))
-
 }
 
 func TestE2E_BatchCreateJobs_PartialFailure(t *testing.T) {
@@ -703,7 +683,6 @@ func TestE2E_BatchCreateJobs_PartialFailure(t *testing.T) {
 	require.Len(t, errorsRaw,
 
 		1)
-
 }
 
 func TestE2E_BatchCreateJobs_AllInvalid(t *testing.T) {
@@ -722,7 +701,6 @@ func TestE2E_BatchCreateJobs_AllInvalid(t *testing.T) {
 	require.Len(t, errorsRaw,
 
 		2)
-
 }
 
 func TestE2E_Secret_CreateAndList(t *testing.T) {
@@ -742,10 +720,8 @@ func TestE2E_Secret_CreateAndList(t *testing.T) {
 	)
 
 	secret := mustDecodeObject(t, w)
-	require.NotEqual(t, "",
-
-		asString(t, secret,
-			"id"),
+	require.NotEmpty(t, asString(t, secret,
+		"id"),
 	)
 
 	w = doRequest(t, http.MethodGet, "/v1/secrets/?job_id="+jobID+"&environment=dev", "", projectID)
@@ -797,10 +773,7 @@ func TestE2E_Secret_Delete(t *testing.T) {
 		w.Code)
 
 	secrets := mustDecodeList(t, w)
-	require.Len(t, secrets,
-
-		0)
-
+	require.Empty(t, secrets)
 }
 
 func TestE2E_Secret_DefaultEnvironment(t *testing.T) {
@@ -826,7 +799,6 @@ func TestE2E_Secret_DefaultEnvironment(t *testing.T) {
 	require.Len(t, secrets,
 
 		1)
-
 }
 
 func TestE2E_DryRun_ValidPayload(t *testing.T) {
@@ -848,12 +820,9 @@ func TestE2E_DryRun_ValidPayload(t *testing.T) {
 		asString(t, jobObj,
 			"id"),
 	)
-	require.NotEqual(t, "",
-
-		asString(t, resp,
-			"payload_hash",
-		))
-
+	require.NotEmpty(t, asString(t, resp,
+		"payload_hash",
+	))
 }
 
 func TestE2E_DryRun_InvalidPayload(t *testing.T) {
@@ -876,10 +845,7 @@ func TestE2E_DryRun_InvalidPayload(t *testing.T) {
 		StatusBadRequest,
 		w.
 			Code)
-	require.True(t, strings.Contains(w.Body.String(),
-		"payload validation failed",
-	))
-
+	require.Contains(t, w.Body.String(), "payload validation failed")
 }
 
 func TestE2E_CloneJob(t *testing.T) {
@@ -913,7 +879,6 @@ func TestE2E_CloneJob(t *testing.T) {
 		asString(t, clone,
 			"project_id",
 		))
-
 }
 
 func TestE2E_CloneJob_NotFound(t *testing.T) {
@@ -924,7 +889,6 @@ func TestE2E_CloneJob_NotFound(t *testing.T) {
 		StatusNotFound,
 		w.Code,
 	)
-
 }
 
 // publishRunEvents runs one relay pass over what the test committed, which is

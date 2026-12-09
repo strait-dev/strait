@@ -44,5 +44,4 @@ func TestIntegration_CreateJob_DefaultsEmptyQueueName(t *testing.T) {
 
 		got.Queue,
 	)
-
 }

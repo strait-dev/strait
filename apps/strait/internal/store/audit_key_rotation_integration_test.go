@@ -36,7 +36,7 @@ func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 
 	newEpoch, err := q.RotateAuditSigningKey(ctx, projectID, "actor-rotator")
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, newEpoch)
+	assert.Equal(t, 1, newEpoch)
 
 	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 1000, nil, nil, nil, true)
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestRotateAuditSigningKey_EmitsAnchor(t *testing.T) {
 	a := anchors[0]
 	assert.Equal(t, "audit_signing_key", a.ResourceType)
 	assert.Equal(t, "epoch-1", a.ResourceID)
-	assert.EqualValues(t, 1, a.RotationEpoch)
+	assert.Equal(t, 1, a.RotationEpoch)
 
 	var details map[string]any
 	require.NoError(t, json.
@@ -98,7 +98,7 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 	// Rotate → anchor row under epoch 1.
 	newEpoch, err := q.RotateAuditSigningKey(ctx, projectID, "actor-boundary")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, newEpoch)
+	require.Equal(t, 1, newEpoch)
 
 	// Epoch 1: 5 more events. The append must assign the current
 	// rotation epoch automatically; callers should not need to know the
@@ -114,10 +114,9 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 			Details:      json.RawMessage(`{"post":true}`),
 		}
 		require.NoError(t, q.AppendAuditEvents(ctx, ev))
-		require.EqualValues(t, 1, ev.
+		require.Equal(t, 1, ev.
 			RotationEpoch,
 		)
-
 	}
 
 	result, err := q.VerifyAuditChain(ctx, projectID)
@@ -125,12 +124,11 @@ func TestVerifyAuditChain_AcceptsAnchorBoundary(t *testing.T) {
 	require.True(t, result.
 		Valid,
 	)
-	assert.EqualValues(t, 11, result.
+	assert.Equal(t, 11, result.
 		EventsChecked,
 	)
 
 	// 5 pre + 1 anchor + 5 post = 11.
-
 }
 
 func TestVerifyAuditChain_MissingNonzeroEpochKeyFailsClosed(t *testing.T) {
@@ -204,11 +202,9 @@ func TestVerifyAuditChain_ForgedAnchor_Fails(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.
 		Valid)
-	assert.NotEqual(t, "",
-		result.
-			BrokenAtID,
+	assert.NotEmpty(t, result.
+		BrokenAtID,
 	)
-
 }
 
 // TestRotateAuditSigningKey_SerializedUnderContention asserts that two
@@ -245,9 +241,8 @@ func TestRotateAuditSigningKey_SerializedUnderContention(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	require.LessOrEqual(t,
-		len(errs),
-		0)
+	require.Empty(t,
+		errs)
 	require.Len(t, epochs,
 		2,
 	)
@@ -259,7 +254,6 @@ func TestRotateAuditSigningKey_SerializedUnderContention(t *testing.T) {
 	require.True(t, result.
 		Valid,
 	)
-
 }
 
 // TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration drives 50
@@ -297,9 +291,8 @@ func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	require.LessOrEqual(t,
-		len(errs),
-		0)
+	require.Empty(t,
+		errs)
 	require.Len(t, epochs,
 		n,
 	)
@@ -331,7 +324,6 @@ func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration(t *testing.T) {
 	require.True(t, result.
 		Valid,
 	)
-
 }
 
 // TestVerifyAuditChain_RealPerEpochKeys asserts that entries verify under the
@@ -362,7 +354,7 @@ func TestVerifyAuditChain_RealPerEpochKeys(t *testing.T) {
 	result, err := verifier.VerifyAuditChain(ctx, projectID)
 	require.NoError(t, err)
 	require.True(t, result.Valid, result.Error)
-	assert.EqualValues(t, 7, result.EventsChecked)
+	assert.Equal(t, 7, result.EventsChecked)
 }
 
 // TestVerifyAuditChain_WrongEpochKey_Fails corrupts the stored key
@@ -413,7 +405,6 @@ func TestVerifyAuditChain_WrongEpochKey_Fails(t *testing.T) {
 	// fails (returned with result.Valid=false). Both are acceptable
 	// negative outcomes — they prove the verifier actually consults the
 	// per-epoch stored key.
-
 }
 
 // TestRotateAuditSigningKey_StoresDistinctKeyPerEpoch asserts that two
@@ -480,8 +471,7 @@ func TestRotateAuditSigningKey_StoresDistinctKeyPerEpoch(t *testing.T) {
 
 		projectID).Scan(
 		&count))
-	assert.EqualValues(t, 3, count)
-
+	assert.Equal(t, 3, count)
 }
 
 // TestBootstrapKey_PerProjectUniqueness asserts that the per-epoch key
@@ -535,7 +525,6 @@ func TestBootstrapKey_PerProjectUniqueness(t *testing.T) {
 		}
 	}
 	require.False(t, sameAsGlobalA)
-
 }
 
 func TestAuditEpochKeys_DeriveFromAuditSigningRootNotEnvelopeKey(t *testing.T) {
@@ -575,7 +564,6 @@ func TestAuditEpochKeys_DeriveFromAuditSigningRootNotEnvelopeKey(t *testing.T) {
 	require.Equal(t, string(
 		expectedA,
 	), string(keyA))
-
 }
 
 func TestAuditSigningKeyDecryptsWithOldEnvelopeKey(t *testing.T) {
@@ -643,7 +631,6 @@ func TestRotateAuditSigningKey_WritesCreatedBy(t *testing.T) {
 
 		*createdBy,
 	)
-
 }
 
 // TestStoreAuditSigningKey_RejectsTooShortMaterial: material shorter than an
@@ -660,9 +647,6 @@ func TestStoreAuditSigningKey_RejectsTooShortMaterial(t *testing.T) {
 		VALUES ($1, $2, $3)
 	`, testutil.ID("proj-short-key"), 1, []byte{0x00, 0x01, 0x02, 0x03})
 	require.Error(t, err)
-	assert.True(t, strings.Contains(err.
-		Error(),
-		"audit_signing_keys_key_material_length",
-	))
-
+	assert.Contains(t, err.
+		Error(), "audit_signing_keys_key_material_length")
 }

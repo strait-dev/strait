@@ -73,7 +73,6 @@ func TestCreateDeviceCode(t *testing.T) {
 		storedDeviceCode,
 	)
 	require.Equal(t, storedDeviceCodeForTest(deviceCode), storedDeviceCode)
-
 }
 
 func TestGetDeviceCodeByDeviceCode_NotFound(t *testing.T) {
@@ -82,10 +81,8 @@ func TestGetDeviceCodeByDeviceCode_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetDeviceCodeByDeviceCode(ctx, "nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestGetDeviceCodeByUserCode(t *testing.T) {
@@ -119,7 +116,6 @@ func TestGetDeviceCodeByUserCode(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 func TestGetDeviceCodeByUserCode_NotFoundForNonPendingRows(t *testing.T) {
@@ -224,7 +220,6 @@ func TestApproveDeviceCode(t *testing.T) {
 		1 || got.
 		Scopes[0] != "read",
 	)
-
 }
 
 func TestApproveDeviceCodeByUserCode(t *testing.T) {
@@ -286,7 +281,6 @@ func TestApproveDeviceCodeByUserCode(t *testing.T) {
 	require.True(t, strings.HasPrefix(storedRawAPIKey,
 		"enc:v1:"),
 	)
-
 }
 
 func TestApproveDeviceCode_NotFound(t *testing.T) {
@@ -296,10 +290,8 @@ func TestApproveDeviceCode_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.ApproveDeviceCode(ctx, "nonexistent", newID(), "key", testutil.ID("project-missing"), []string{"read"})
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestApproveDeviceCodeByUserCode_NotFound(t *testing.T) {
@@ -309,10 +301,8 @@ func TestApproveDeviceCodeByUserCode_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.ApproveDeviceCodeByUserCode(ctx, "missing-user-code", newID(), "key", testutil.ID("project-missing"), []string{"read"})
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestExchangeDeviceCode(t *testing.T) {
@@ -350,7 +340,7 @@ func TestExchangeDeviceCode(t *testing.T) {
 
 		got.Status,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		RawAPIKey,
 	)
 
@@ -362,7 +352,6 @@ func TestExchangeDeviceCode(t *testing.T) {
 		"USER-2",
 	).Scan(&storedRawAPIKey))
 	require.Nil(t, storedRawAPIKey)
-
 }
 
 func TestExchangeDeviceCode_NotFound(t *testing.T) {
@@ -372,10 +361,8 @@ func TestExchangeDeviceCode_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.ExchangeDeviceCode(ctx, "nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey(t *testing.T) {
@@ -397,7 +384,6 @@ func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey(t *testing.T) {
 	assert.Contains(t, err.
 		Error(), "not encrypted",
 	)
-
 }
 
 func TestApproveDeviceCode_RequiresSecretEncryptionKey(t *testing.T) {
@@ -429,7 +415,6 @@ func TestApproveDeviceCode_RequiresSecretEncryptionKey(t *testing.T) {
 	).Scan(&storedRawAPIKey),
 	)
 	require.Nil(t, storedRawAPIKey)
-
 }
 
 func TestCleanupExpiredDeviceCodes(t *testing.T) {
@@ -454,7 +439,6 @@ func TestCleanupExpiredDeviceCodes(t *testing.T) {
 	deleted, err := q.CleanupExpiredDeviceCodes(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
-
 }
 
 // TestExchangeDeviceCode_ExpiredReturnsExpiredError guards the race-window

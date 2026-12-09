@@ -19,6 +19,7 @@ import (
 	"strait/internal/testutil"
 	"strait/internal/workflow"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -159,14 +160,12 @@ func TestPipelineRowsE2E(t *testing.T) {
 			runIDs = append(runIDs, asString(t, run, "id"))
 		}
 
-		var wg sync.WaitGroup
+		var wg conc.WaitGroup
 		for _, id := range runIDs {
 			for _, ref := range []string{"A", "B"} {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					rig.finishJobStep(t, id, ref, domain.RunStateCompleted)
-				}()
+				})
 			}
 		}
 		wg.Wait()
@@ -260,22 +259,19 @@ func TestPipelineRowsE2E(t *testing.T) {
 		})
 		wfID := asString(t, wf, "id")
 
-		var wg sync.WaitGroup
+		var wg conc.WaitGroup
 		runIDs := make(chan string, 40)
 		for i := range 20 {
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/workflows/"+wfID, mustJSON(t, map[string]any{"description": "edit " + string(rune('a'+i))}))
 				assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			}()
-			go func() {
-				defer wg.Done()
+			})
+			wg.Go(func() {
 				w := wfDoReq(t, rig.srv, http.MethodPost, "/v1/workflows/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}))
 				if assert.Equal(t, http.StatusCreated, w.Code, w.Body.String()) {
 					runIDs <- asString(t, mustDecodeObject(t, w), "id")
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		close(runIDs)

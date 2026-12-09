@@ -94,7 +94,6 @@ func wfEnsureProject(t *testing.T, projectID string) {
 			projectID,
 			Name: projectID,
 		}))
-
 }
 
 func wfCreateJob(t *testing.T, srv *api.Server, projectID, name, slug string) map[string]any {
@@ -250,7 +249,6 @@ func TestE2E_WorkflowRetryFromFailed(t *testing.T) {
 		Status !=
 		domain.
 			StepRunning)
-
 }
 
 func TestE2E_WorkflowSkipStep(t *testing.T) {
@@ -287,7 +285,6 @@ func TestE2E_WorkflowSkipStep(t *testing.T) {
 		WfStatusCompleted,
 
 		run.Status)
-
 }
 
 func TestE2E_WorkflowForceCompleteStep(t *testing.T) {
@@ -325,7 +322,6 @@ func TestE2E_WorkflowForceCompleteStep(t *testing.T) {
 	require.Equal(t, "value",
 
 		output["key"])
-
 }
 
 func TestE2E_WorkflowClone(t *testing.T) {
@@ -388,7 +384,6 @@ func TestE2E_WorkflowClone(t *testing.T) {
 	require.Len(t, origSteps,
 
 		len(cloneSteps))
-
 }
 
 func TestE2E_WorkflowRunLabels(t *testing.T) {
@@ -414,9 +409,7 @@ func TestE2E_WorkflowRunLabels(t *testing.T) {
 	emptyLabelsBody := mustDecodeObject(t, emptyResp)
 	emptyLabels, ok := emptyLabelsBody["labels"].(map[string]any)
 	require.True(t, ok)
-	require.Len(t, emptyLabels,
-
-		0)
+	require.Empty(t, emptyLabels)
 	require.NoError(t, testStore.
 		CreateWorkflowRunLabels(ctx, runID,
 			map[string]string{
@@ -435,7 +428,6 @@ func TestE2E_WorkflowRunLabels(t *testing.T) {
 		"test" ||
 		labels["owner"] !=
 			"e2e")
-
 }
 
 func TestE2E_WorkflowTemplateSubstitution(t *testing.T) {
@@ -463,10 +455,7 @@ func TestE2E_WorkflowTemplateSubstitution(t *testing.T) {
 	require.NoError(t, err)
 
 	stepA := findStepRunByRef(t, stepRuns, "A")
-	require.NotEqual(t, "",
-
-		stepA.JobRunID,
-	)
+	require.NotEmpty(t, stepA.JobRunID)
 
 	jobRun, err := testStore.GetRun(ctx, stepA.JobRunID)
 	require.NoError(t, err)
@@ -483,7 +472,6 @@ func TestE2E_WorkflowTemplateSubstitution(t *testing.T) {
 	require.Equal(t, "resolved_value",
 
 		payload["value"])
-
 }
 
 func TestE2E_WorkflowStepOverrides(t *testing.T) {
@@ -511,5 +499,4 @@ func TestE2E_WorkflowStepOverrides(t *testing.T) {
 	require.Equal(t, "A",
 
 		stepRuns[0].StepRef)
-
 }

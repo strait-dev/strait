@@ -41,7 +41,6 @@ func TestEventTriggerLoadCreate(t *testing.T) {
 		}
 		require.NoError(t, testStore.
 			CreateEventTrigger(ctx, trigger))
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d triggers in %v (%.0f/sec)", count, elapsed, float64(count)/elapsed.Seconds())
@@ -72,7 +71,6 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 		}
 		require.NoError(t, testStore.
 			CreateEventTrigger(ctx, triggers[i]))
-
 	}
 
 	var wg conc.WaitGroup
@@ -104,5 +102,4 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 
 		failures,
 		0)
-
 }

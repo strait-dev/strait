@@ -33,7 +33,6 @@ func TestNewQueueNotifier(t *testing.T) {
 
 	ch := notifier.Wake()
 	require.NotNil(t, ch)
-
 }
 
 func TestNewQueueNotifier_NilLogger(t *testing.T) {
@@ -45,7 +44,6 @@ func TestNewQueueNotifier_NilLogger(t *testing.T) {
 
 	notifier := queue.NewQueueNotifier(testDB.ConnStr, nil)
 	require.NotNil(t, notifier)
-
 }
 
 func TestQueueNotifier_WakeReceivesNotification(t *testing.T) {
@@ -213,10 +211,9 @@ func TestQueueNotifyTrigger_SingleEnqueueEmitsOneWake(t *testing.T) {
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
 		run))
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func TestQueueNotifyTrigger_BatchEnqueueEmitsOneWake(t *testing.T) {
@@ -241,10 +238,9 @@ func TestQueueNotifyTrigger_BatchEnqueueEmitsOneWake(t *testing.T) {
 	require.Equal(t, int64(
 		len(runs)),
 		inserted)
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testing.T) {
@@ -270,7 +266,6 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	listener := listenQueueWake(t, ctx)
@@ -284,10 +279,9 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 
 			"update delayed runs to queued: %v", err)
 	}
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
@@ -317,10 +311,9 @@ func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 
 			"update run to executing: %v", err)
 	}
-	require.EqualValues(t, 0, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 0, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func listenQueueWake(t *testing.T, ctx context.Context) *pgx.Conn {

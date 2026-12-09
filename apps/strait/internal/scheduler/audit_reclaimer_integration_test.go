@@ -35,7 +35,6 @@ func seedDLQ(t *testing.T, ctx context.Context, q *store.Queries, projectID stri
 		require.NoError(t, q.CreateAuditEventDeadletter(
 			ctx, ev, "seed",
 			0))
-
 	}
 }
 
@@ -61,8 +60,7 @@ func TestReclaimAuditDeadletter_ReplaysIntoChain(t *testing.T) {
 	vc, err := q.VerifyAuditChain(ctx, projectID)
 	require.NoError(t, err)
 	assert.True(t, vc.Valid)
-	assert.EqualValues(t, 5, vc.EventsChecked)
-
+	assert.Equal(t, 5, vc.EventsChecked)
 }
 
 func TestReclaimAuditDeadletter_RespectsBatchCap(t *testing.T) {
@@ -85,7 +83,6 @@ func TestReclaimAuditDeadletter_RespectsBatchCap(t *testing.T) {
 	count, err := q.CountAuditEventsDeadletter(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 400, count)
-
 }
 
 type failingReplayStore struct {
@@ -114,5 +111,4 @@ func TestReclaimAuditDeadletter_PermanentFailure_LeavesInDLQ(t *testing.T) {
 	count, err := q.CountAuditEventsDeadletter(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count)
-
 }

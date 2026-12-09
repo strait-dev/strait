@@ -32,7 +32,7 @@ func TestDLQDepth_CountsVisibleDeadLetters(t *testing.T) {
 		job))
 
 	// Transition 3 runs straight to dead_letter.
-	var ids []string
+	ids := make([]string, 0, 3)
 	for range 3 {
 		r := baseRun(job, newID())
 		r.Status = domain.RunStateDeadLetter
@@ -45,20 +45,19 @@ func TestDLQDepth_CountsVisibleDeadLetters(t *testing.T) {
 
 	depth, err := q.DLQDepth(ctx, projectID, job.ID)
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, depth)
+	assert.Equal(t, 3, depth)
 
 	// A masked row leaves the depth.
 	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET visible_until = NOW() WHERE id = $1`, ids[0])
 	require.NoError(t, err)
 
 	depth, _ = q.DLQDepth(ctx, projectID, job.ID)
-	assert.EqualValues(t, 2, depth)
+	assert.Equal(t, 2, depth)
 
 	// Project-level aggregate.
 	pd, err := q.DLQDepthByProject(ctx, projectID)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, pd)
-
+	assert.Equal(t, 2, pd)
 }
 
 func TestDLQDepth_FollowsStateMoves(t *testing.T) {
@@ -82,15 +81,14 @@ func TestDLQDepth_FollowsStateMoves(t *testing.T) {
 
 	depth, err := q.DLQDepth(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, depth)
+	require.Equal(t, 1, depth)
 
 	_, err = replayInStore(ctx, q, job, run.ID)
 	require.NoError(t, err)
 
 	depth, err = q.DLQDepth(ctx, job.ProjectID, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, depth)
-
+	require.Equal(t, 0, depth)
 }
 
 func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
@@ -128,7 +126,6 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 			run.ID,
 		)
 		require.NoError(t, err)
-
 	}
 
 	got, err := q.MaskOldestDLQRow(ctx, projectID, job.ID)
@@ -139,14 +136,13 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 
 	// Depth drops by one.
 	depth, _ := q.DLQDepth(ctx, projectID, job.ID)
-	assert.EqualValues(t, 2, depth)
+	assert.Equal(t, 2, depth)
 
 	// Calling again picks the next oldest.
 	got2, _ := q.MaskOldestDLQRow(ctx, projectID, job.ID)
 	assert.Equal(t, middle.
 		ID,
 		got2)
-
 }
 
 func TestDLQDepth_MissingRowReturnsZero(t *testing.T) {
@@ -156,6 +152,5 @@ func TestDLQDepth_MissingRowReturnsZero(t *testing.T) {
 
 	depth, err := q.DLQDepth(ctx, testutil.ID("no-project"), testutil.ID("no-job"))
 	require.NoError(t, err)
-	assert.EqualValues(t, 0, depth)
-
+	assert.Equal(t, 0, depth)
 }

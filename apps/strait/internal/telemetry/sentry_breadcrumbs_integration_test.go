@@ -23,5 +23,4 @@ func TestIntegrationSentryBreadcrumbChainStaysOnContextHub(t *testing.T) {
 	require.False(t, breadcrumbs[0].Category !=
 		"queue.claim" || breadcrumbs[1].Category != "worker.dispatch" || breadcrumbs[2].Category !=
 		"worker.dispatch")
-
 }

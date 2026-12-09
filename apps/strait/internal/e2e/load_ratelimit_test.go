@@ -23,7 +23,7 @@ func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 		`{"project_id":"%s","name":"rl-burst","slug":"rl-burst-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -59,7 +59,7 @@ func TestLoadRateLimit_SustainedRead(t *testing.T) {
 		`{"project_id":"%s","name":"rl-read","slug":"rl-read-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -88,7 +88,6 @@ func TestLoadRateLimit_SustainedRead(t *testing.T) {
 	assert.GreaterOrEqual(
 		t, successes.
 			Load(), total.Load()/2)
-
 }
 
 func TestLoadRateLimit_MixedBurstReadWrite(t *testing.T) {
@@ -99,7 +98,7 @@ func TestLoadRateLimit_MixedBurstReadWrite(t *testing.T) {
 		`{"project_id":"%s","name":"rl-mix","slug":"rl-mix-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 

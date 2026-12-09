@@ -302,7 +302,7 @@ func TestMoveRuns(t *testing.T) {
 	t.Run("a batch that moves every row is one round trip", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-batch-trips")
-		var moves []store.RunMove
+		moves := make([]store.RunMove, 0, 20)
 		for range 20 {
 			run, claim := batchRun(t, ctx, q, project)
 			move := completion(run, claim)

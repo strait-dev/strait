@@ -219,7 +219,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		first := newBudgetFixture(t)
 		org, second := orgBudgets(t, first, 3*price)
 		own := first.projectBudget(t, domain.CostPeriodDay, 100*price, domain.CostBudgetBlock)
-		var claims []usage.RunClaim
+		claims := make([]usage.RunClaim, 0, 16)
 		for range 8 {
 			claims = append(claims, first.claim(t), second.claim(t))
 		}
@@ -244,7 +244,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		assert.EqualValues(t, 3, admitted.Load())
 		assert.EqualValues(t, 13, refused.Load())
 		assert.Equal(t, counterRow{reserved: 3 * price}, counter(t, org.ID))
-		assert.LessOrEqual(t, counter(t, own.ID).reserved, int64(3*price))
+		assert.LessOrEqual(t, counter(t, own.ID).reserved, 3*price)
 		assertCountersMatchLedger(t)
 	})
 
@@ -296,7 +296,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 				switch err := budgets.Admit(ctx, claim); {
 				case err == nil:
 					admitted.Add(1)
-					assert.NoError(t, settleRunPriceErr(ctx, claim, price))
+					require.NoError(t, settleRunPriceErr(ctx, claim, price))
 				case errors.Is(err, usage.ErrBudgetExhausted):
 					refused.Add(1)
 				default:
@@ -332,7 +332,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 				recorded, err := costs.RecordCostEvent(ctx, &usage.CostRecord{
 					ProjectID: claim.ProjectID, RunID: claim.RunID, ComputeCostMicro: price, CreatedAt: time.Now(),
 				}, "strait:cost_recorded:"+claim.RunID, "http")
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				assert.True(t, recorded)
 			})
 		}
@@ -357,7 +357,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		for i, claim := range claims {
 			wg.Go(func() {
 				if i == len(claims)/2 {
-					assert.NoError(t, store.New(testDB.Pool).DeleteCostBudget(ctx, f.scope, budget.ID))
+					require.NoError(t, store.New(testDB.Pool).DeleteCostBudget(ctx, f.scope, budget.ID))
 				}
 				_, err := costs.RecordCostEvent(ctx, &usage.CostRecord{
 					ProjectID: claim.ProjectID, RunID: claim.RunID, ComputeCostMicro: price, CreatedAt: time.Now(),
@@ -433,7 +433,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		})
 		require.NoError(t, err)
 		budgets := newPGBudgets()
-		var claims []usage.RunClaim
+		claims := make([]usage.RunClaim, 0, 24)
 		for range 12 {
 			claims = append(claims, f.claim(t), other.claim(t))
 		}
@@ -441,7 +441,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		var wg conc.WaitGroup
 		for i, claim := range claims {
 			wg.Go(func() {
-				assert.NoError(t, budgets.Admit(ctx, claim))
+				require.NoError(t, budgets.Admit(ctx, claim))
 				switch i % 6 {
 				case 0:
 					settleRunPrice(ctx, t, claim, int64(100+i))
@@ -449,18 +449,18 @@ func TestBudgetCountersPostgres(t *testing.T) {
 					requeue(t, claim)
 				case 2:
 					_, err := reportCost(ctx, t, budgets, claim, int64(7+i))
-					assert.NoError(t, err)
+					require.NoError(t, err)
 				case 3:
 					settleRunPrice(ctx, t, claim, int64(100+i))
 					settleRunPrice(ctx, t, claim, int64(100+i))
 				case 4:
 					_, err := testDB.Pool.Exec(ctx, `DELETE FROM runs WHERE id = $1`, claim.RunID)
-					assert.NoError(t, err)
+					require.NoError(t, err)
 				}
 				if i%12 == 0 {
 					// A dropped counter is seeded again while costs are still being written. Two
 					// drops stay within the seeds one claim allows itself.
-					assert.NoError(t, dropCounter(ctx, org.ID))
+					require.NoError(t, dropCounter(ctx, org.ID))
 				}
 				if i%7 == 0 {
 					_, err := budgets.ReleaseHeld(ctx)

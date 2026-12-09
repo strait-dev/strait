@@ -86,11 +86,10 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 				workerID, domain.AuditActionWorkerDisconnected,
 			).Scan(&auditCount),
 	)
-	assert.EqualValues(t, 1,
+	assert.Equal(t, 1,
 
 		auditCount,
 	)
-
 }
 
 // TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns verifies that
@@ -155,7 +154,6 @@ func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns(t *testing.T) {
 		) != 1 || readyQueue.
 			runIDs[0] != runID,
 	)
-
 }
 
 // TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns verifies
@@ -197,8 +195,7 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 			RunStateRunning,
 
 		run.Status)
-	require.Equal(t,
-		"",
+	require.Empty(t,
 		run.Error,
 	)
 
@@ -214,10 +211,8 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 	)
 	require.Nil(t, task.
 		FinishedAt)
-	require.Len(t, readyQueue.
-		runIDs,
-		0)
-
+	require.Empty(t, readyQueue.
+		runIDs)
 }
 
 // TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue verifies the
@@ -327,7 +322,6 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 			svc.handleTaskResult(ctx, workerID,
 				projectID,
 				tr))
-
 	}
 
 	task, err := q.GetWorkerTask(ctx, taskID)
@@ -437,5 +431,4 @@ func TestIntegration_CleanupRegistration_StaleReconnectDoesNotRequeue(t *testing
 
 		worker.Status,
 	)
-
 }

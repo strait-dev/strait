@@ -43,6 +43,7 @@ func BenchmarkRunCost(b *testing.B) {
 // were in. A backend waiting for a row lock shows as Lock/transactionid or Lock/tuple, which is
 // how a row every caller updates shows up. The returned function stops the sampler and prints.
 func sampleWaits(b *testing.B, ctx context.Context) func() {
+	b.Helper()
 	if os.Getenv("STRAIT_BENCH_WAITS") != "on" {
 		return func() {}
 	}
@@ -108,7 +109,7 @@ func sampleWaits(b *testing.B, ctx context.Context) func() {
 			key
 			n int
 		}
-		var all []entry
+		all := make([]entry, 0, len(counts))
 		for k, n := range counts {
 			all = append(all, entry{k, n})
 		}
@@ -124,6 +125,7 @@ func sampleWaits(b *testing.B, ctx context.Context) func() {
 }
 
 func benchmarkRunCost(b *testing.B, budget bool) {
+	b.Helper()
 	callers := 64
 	if n, err := strconv.Atoi(os.Getenv("STRAIT_BENCH_CALLERS")); err == nil && n > 0 {
 		callers = n

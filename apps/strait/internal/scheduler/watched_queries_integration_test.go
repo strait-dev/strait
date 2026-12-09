@@ -17,7 +17,6 @@ func TestDefaultWatchedQueriesExplainAgainstCurrentSchema(t *testing.T) {
 	q := store.New(tdb.Pool)
 
 	for _, watched := range DefaultWatchedQueries() {
-		watched := watched
 		t.Run(watched.Name, func(t *testing.T) {
 			_, err := q.Explain(ctx, watched.SQL)
 			require.NoError(t, err, "Explain(%s)", watched.Name)

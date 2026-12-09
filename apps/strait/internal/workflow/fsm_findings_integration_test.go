@@ -43,7 +43,7 @@ func TestWaitTimeoutMovesAreInTheStepTable(t *testing.T) {
 
 		after := s.step(t, run.ID, "ok").Status
 		assert.Equal(t, domain.StepFailed, after)
-		assert.NoError(t, domain.ValidateStepTransition(before, after))
+		require.NoError(t, domain.ValidateStepTransition(before, after))
 		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
 	})
 }

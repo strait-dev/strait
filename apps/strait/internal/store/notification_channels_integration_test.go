@@ -30,9 +30,7 @@ func TestCreateNotificationChannel(t *testing.T) {
 		Enabled:     true,
 	}
 	require.NoError(t, q.CreateNotificationChannel(ctx, ch))
-	require.NotEqual(t, "",
-
-		ch.ID)
+	require.NotEmpty(t, ch.ID)
 	require.False(t, ch.CreatedAt.
 		IsZero())
 	require.False(t, ch.UpdatedAt.
@@ -56,7 +54,6 @@ func TestCreateNotificationChannel(t *testing.T) {
 		got.Name,
 	)
 	require.True(t, got.Enabled)
-
 }
 
 func TestCreateNotificationChannel_CustomID(t *testing.T) {
@@ -77,7 +74,6 @@ func TestCreateNotificationChannel_CustomID(t *testing.T) {
 	require.Equal(t, customID,
 
 		ch.ID)
-
 }
 
 func TestCreateNotificationChannel_InvalidEncryptionKeyFailsClosed(t *testing.T) {
@@ -119,7 +115,6 @@ func TestUpdateNotificationChannel_InvalidEncryptionKeyFailsClosed(t *testing.T)
 	q.SetSecretEncryptionKey("short")
 	ch.Config = []byte(`{"url":"https://example.com/hooks/updated"}`)
 	require.Error(t, q.UpdateNotificationChannel(ctx, ch))
-
 }
 
 func TestGetNotificationChannel_NotFound(t *testing.T) {
@@ -128,10 +123,8 @@ func TestGetNotificationChannel_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetNotificationChannel(ctx, newID(), testutil.ID("proj-missing"))
-	require.True(t, errors.Is(err, store.
-		ErrNotificationChannelNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrNotificationChannelNotFound)
 }
 
 func TestListNotificationChannels(t *testing.T) {
@@ -151,7 +144,6 @@ func TestListNotificationChannels(t *testing.T) {
 			Enabled:     true,
 		}
 		require.NoError(t, q.CreateNotificationChannel(ctx, ch))
-
 	}
 
 	// Disabled channel also appears in ListNotificationChannels (but not ListEnabled).
@@ -185,7 +177,6 @@ func TestListNotificationChannels(t *testing.T) {
 
 			ch.ProjectID,
 		)
-
 	}
 }
 
@@ -221,7 +212,6 @@ func TestListEnabledNotificationChannels(t *testing.T) {
 		1)
 	require.Equal(t, enabled.
 		ID, channels[0].ID)
-
 }
 
 func TestListEnabledNotificationChannelsByProjectIDs(t *testing.T) {
@@ -268,8 +258,7 @@ func TestListEnabledNotificationChannelsByProjectIDs(t *testing.T) {
 	// Empty input.
 	empty, err := q.ListEnabledNotificationChannelsByProjectIDs(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestUpdateNotificationChannel(t *testing.T) {
@@ -308,7 +297,6 @@ func TestUpdateNotificationChannel(t *testing.T) {
 		got.
 			ChannelType)
 	require.False(t, got.Enabled)
-
 }
 
 func TestUpdateNotificationChannel_NotFound(t *testing.T) {
@@ -348,10 +336,8 @@ func TestDeleteNotificationChannel(t *testing.T) {
 	require.NoError(t, q.DeleteNotificationChannel(ctx, ch.ID, projectID))
 
 	_, err := q.GetNotificationChannel(ctx, ch.ID, projectID)
-	require.True(t, errors.Is(err, store.
-		ErrNotificationChannelNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrNotificationChannelNotFound)
 }
 
 func TestDeleteNotificationChannel_NotFound(t *testing.T) {
@@ -390,12 +376,9 @@ func TestCreateNotificationDelivery(t *testing.T) {
 		MaxAttempts: 3,
 	}
 	require.NoError(t, q.CreateNotificationDelivery(ctx, d))
-	require.NotEqual(t, "",
-
-		d.ID)
+	require.NotEmpty(t, d.ID)
 	require.False(t, d.CreatedAt.
 		IsZero())
-
 }
 
 func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
@@ -424,7 +407,6 @@ func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
 			DedupeKey:   "budget:org-1:80:2026-05-16:" + projectID + ":" + ch.ID,
 		}
 		require.NoError(t, q.CreateNotificationDelivery(ctx, d))
-
 	}
 
 	var count int
@@ -434,8 +416,7 @@ func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
 
 		"budget:org-1:80:2026-05-16:"+
 			projectID+":"+ch.ID).Scan(&count))
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestClaimPendingNotificationDeliveries(t *testing.T) {
@@ -483,10 +464,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 
 		found.
 			Status)
-	require.NotEqual(t, "",
-
-		found.ClaimToken,
-	)
+	require.NotEmpty(t, found.ClaimToken)
 	require.NotNil(t, found.
 		LeaseExpiry,
 	)
@@ -500,7 +478,6 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 			ID,
 			s.ChannelID,
 		)
-
 	}
 }
 
@@ -549,7 +526,6 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	updated2, err := q.UpdateClaimedNotificationDelivery(ctx, &claimed[0])
 	require.NoError(t, err)
 	require.False(t, updated2)
-
 }
 
 func TestListNotificationDeliveries(t *testing.T) {
@@ -588,7 +564,6 @@ func TestListNotificationDeliveries(t *testing.T) {
 			MaxAttempts: 3,
 		}
 		require.NoError(t, q.CreateNotificationDelivery(ctx, d))
-
 	}
 
 	// Other project delivery.
@@ -613,13 +588,11 @@ func TestListNotificationDeliveries(t *testing.T) {
 
 			d.ProjectID,
 		)
-
 	}
 
 	for i := 1; i < len(deliveries); i++ {
 		require.False(t, deliveries[i-1].
 			CreatedAt.Before(deliveries[i].CreatedAt))
-
 	}
 
 	// Cursor pagination.
@@ -631,5 +604,4 @@ func TestListNotificationDeliveries(t *testing.T) {
 	page2, err := q.ListNotificationDeliveriesScoped(ctx, scopedProject(projectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
-
 }

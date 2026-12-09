@@ -34,6 +34,7 @@ func BenchmarkOutboxWAL(b *testing.B) {
 }
 
 func benchmarkOutboxWAL(b *testing.B, withAnalytics bool) {
+	b.Helper()
 	const size = 100
 	ctx := context.Background()
 	require.NoError(b, eventsDB.CleanTables(ctx))

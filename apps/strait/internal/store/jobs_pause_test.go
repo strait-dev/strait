@@ -36,7 +36,6 @@ func TestPauseJob_Success(t *testing.T) {
 		got.
 			PauseReason,
 	)
-
 }
 
 func TestPauseJob_NotFound(t *testing.T) {
@@ -46,7 +45,6 @@ func TestPauseJob_NotFound(t *testing.T) {
 
 	err := q.PauseJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"), "reason")
 	require.Error(t, err)
-
 }
 
 func TestResumeJob_Success(t *testing.T) {
@@ -64,10 +62,9 @@ func TestResumeJob_Success(t *testing.T) {
 	require.Nil(t, got.
 		PausedAt,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		PauseReason,
 	)
-
 }
 
 func TestPauseJob_SkipsDuplicateSameReasonWrite(t *testing.T) {
@@ -127,7 +124,6 @@ func TestPauseJob_SkipsDuplicateSameReasonWrite(t *testing.T) {
 
 		changedXmin,
 	)
-
 }
 
 func TestResumeJob_SkipsDuplicateWrite(t *testing.T) {
@@ -169,7 +165,6 @@ func TestResumeJob_SkipsDuplicateWrite(t *testing.T) {
 	)
 	require.True(t, duplicateUpdatedAt.
 		Equal(resumedUpdatedAt))
-
 }
 
 func TestResumeJob_NotFound(t *testing.T) {
@@ -179,7 +174,6 @@ func TestResumeJob_NotFound(t *testing.T) {
 
 	err := q.ResumeJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"))
 	require.Error(t, err)
-
 }
 
 func TestCreateJob_DefaultPausedFalse(t *testing.T) {
@@ -195,10 +189,9 @@ func TestCreateJob_DefaultPausedFalse(t *testing.T) {
 	require.Nil(t, got.
 		PausedAt,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		PauseReason,
 	)
-
 }
 
 func TestUpdateJob_PreservesPauseState(t *testing.T) {
@@ -227,7 +220,6 @@ func TestUpdateJob_PreservesPauseState(t *testing.T) {
 
 		got.PauseReason,
 	)
-
 }
 
 func TestListCronJobs_ExcludesPausedJobs(t *testing.T) {
@@ -260,7 +252,6 @@ func TestListCronJobs_ExcludesPausedJobs(t *testing.T) {
 	for _, j := range jobsAfter {
 		require.NotEqual(t, job.
 			ID, j.ID)
-
 	}
 }
 
@@ -286,7 +277,6 @@ func TestListCronJobs_ResumedJobReappears(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestListCronJobs_MixedPausedAndActive(t *testing.T) {
@@ -316,7 +306,6 @@ func TestListCronJobs_MixedPausedAndActive(t *testing.T) {
 	}
 	require.False(t, foundPaused)
 	require.True(t, foundActive)
-
 }
 
 func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
@@ -338,7 +327,6 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 		for _, j := range jobs {
 			require.NotEqual(t, job.
 				ID, j.ID)
-
 		}
 	}
 	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
@@ -356,7 +344,6 @@ func TestListCronJobs_LongPauseNoCronAccumulation(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestGroupPause_ExcludesCronJobs(t *testing.T) {
@@ -387,7 +374,6 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 	for _, j := range jobs {
 		require.NotEqual(t, job.
 			ID, j.ID)
-
 	}
 	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
@@ -405,7 +391,6 @@ func TestGroupPause_ExcludesCronJobs(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
@@ -481,5 +466,4 @@ func TestPauseJobsByGroup_SkipsDuplicateGroupPauseWrites(t *testing.T) {
 
 		duplicateResumeXmin,
 	)
-
 }

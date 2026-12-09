@@ -74,6 +74,5 @@ func TestIntegration_CompensationRunsTrackTerminalJobResult(t *testing.T) {
 
 	remaining, err := q.CountIncompleteCompensationRuns(ctx, wfRun.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, remaining)
-
+	require.Equal(t, 0, remaining)
 }

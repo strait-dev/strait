@@ -169,7 +169,6 @@ func seedGRPCAPIKeyWithExpiry(t *testing.T, ctx context.Context, q *store.Querie
 				Name: "worker-key", KeyHash: hashGRPCAPIKey(rawKey), KeyPrefix: "strait", Scopes: []string{"*"},
 
 				ExpiresAt: expiresAt}))
-
 }
 
 // lifecycleConnectionLimit is an in-memory ConnectionLimit that tracks active

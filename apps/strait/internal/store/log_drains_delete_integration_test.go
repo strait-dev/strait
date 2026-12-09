@@ -59,10 +59,8 @@ func TestDeleteLogDrain_NotFound_ReturnsErr(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.DeleteLogDrain(ctx, testutil.ID("drain-does-not-exist"), testutil.ID("proj-"+newID()))
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 }
 
 func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
@@ -90,5 +88,4 @@ func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
 		ID,
 		got.ID,
 	)
-
 }

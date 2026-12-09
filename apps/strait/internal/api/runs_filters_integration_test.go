@@ -35,7 +35,6 @@ func getRunsFilterTestDB(t *testing.T) *testutil.TestDB {
 		require.NoError(
 			t,
 			err)
-
 	})
 	require.False(t,
 
@@ -58,7 +57,6 @@ func cleanRunsFilterTables(t *testing.T, ctx context.Context) {
 		t,
 		getRunsFilterTestDB(t).CleanTables(
 			ctx))
-
 }
 
 func createRunsFilterJob(t *testing.T, ctx context.Context, st *store.Queries, projectID string, mode domain.ExecutionMode) *domain.Job {
@@ -126,7 +124,6 @@ func createRunsFilterRun(t *testing.T, ctx context.Context, st *store.Queries, j
 				RunStateRunning,
 				status, fields,
 			))
-
 	}
 
 	return run
@@ -181,7 +178,6 @@ func TestHandleListRuns_TagFilterComposesWithOtherFilters(t *testing.T) {
 		matching.
 			ID, runs[0].
 			ID)
-
 }
 
 func TestHandleListRuns_StatusesMultiValueFiltersResults(t *testing.T) {
@@ -224,5 +220,4 @@ func TestHandleListRuns_StatusesMultiValueFiltersResults(t *testing.T) {
 		slices.
 			Equal(gotIDs,
 				wantIDs))
-
 }

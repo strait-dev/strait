@@ -627,7 +627,7 @@ func TestTimerDriver(t *testing.T) {
 			`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'strait-timers' AND pid <> pg_backend_pid()`)
 		require.NoError(t, err)
 
-		assert.Error(t, session.Wait(ctx, 2*time.Second), "the leader sees its session gone")
+		require.Error(t, session.Wait(ctx, 2*time.Second), "the leader sees its session gone")
 		require.Eventually(t, func() bool {
 			standby, leads, err := store.LeadTimers(ctx, url)
 			if err == nil && leads {

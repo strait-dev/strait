@@ -59,7 +59,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, testDB.
 		CleanTables(ctx))
-
 }
 
 func newID() string {
@@ -98,6 +97,7 @@ func stampDeliveryProject(t *testing.T, ctx context.Context, d *domain.WebhookDe
 }
 
 func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *webhook.DeliveryWorker, st *store.Queries, projectID, deliveryID string) {
+	t.Helper()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Helper()
@@ -149,7 +149,6 @@ func TestDeliveryWorker_AllowPrivateEndpointsWorksWithoutHTTPTransportOption(t *
 	require.EqualValues(t, 1, received.
 		Load(),
 	)
-
 }
 
 func TestDeliveryWorker_AllowPrivateEndpointsOrderInsensitiveWithHTTPTransport(t *testing.T) {
@@ -194,7 +193,6 @@ func TestDeliveryWorker_AllowPrivateEndpointsOrderInsensitiveWithHTTPTransport(t
 			require.EqualValues(t, 1, received.
 				Load(),
 			)
-
 		})
 	}
 }
@@ -238,7 +236,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 	require.NoError(t, st.CreateWebhookDelivery(ctx,
 		d))
 	stampDeliveryProject(t, ctx, d)
-	require.NotEqual(t, "", d.
+	require.NotEmpty(t, d.
 		ID)
 
 	worker := webhook.NewDeliveryWorker(st, slog.Default(), webhook.WithConcurrency(2))
@@ -307,8 +305,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 
 		got.Status)
 	require.NotNil(t, got.DeliveredAt)
-	require.EqualValues(t, 1, got.Attempts)
-
+	require.Equal(t, 1, got.Attempts)
 }
 
 // TestRetryFlowWithRealPersistence verifies that a failed delivery is retried
@@ -375,7 +372,6 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 			got.NextRetryAt = &resetTime
 			require.NoError(t, st.UpdateWebhookDelivery(ctx,
 				got))
-
 		}
 
 		// Need a fresh worker since the old one has been shut down.
@@ -397,7 +393,6 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 
 		callCount.
 			Load(), int32(3))
-
 }
 
 // TestDeadLetterAfterMaxRetries verifies that a delivery is moved to "dead"
@@ -453,7 +448,6 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 		got.NextRetryAt = &resetTime
 		require.NoError(t, st.UpdateWebhookDelivery(ctx,
 			got))
-
 	}
 
 	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
@@ -466,10 +460,9 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 
 		got.Attempts,
 	)
-	require.NotEqual(t, "", got.
+	require.NotEmpty(t, got.
 		LastError,
 	)
-
 }
 
 func waitForWebhookAttempt(t *testing.T, ctx context.Context, st *store.Queries, projectID, deliveryID string, attempts int) *domain.WebhookDelivery {
@@ -594,7 +587,6 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 		require.Equal(t, domain.WebhookStatusDelivered,
 
 			got.Status)
-
 	}
 }
 
@@ -616,7 +608,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 		Active:     true,
 	}
 	require.NoError(t, st.CreateWebhookSubscription(ctx, sub))
-	require.NotEqual(t, "", sub.
+	require.NotEmpty(t, sub.
 		ID)
 	require.False(t, sub.CreatedAt.
 		IsZero())
@@ -671,7 +663,6 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	// Get deleted should return error.
 	_, err = st.GetWebhookSubscription(ctx, sub.ID)
 	require.Error(t, err)
-
 }
 
 // TestDeliveryStatusTracking verifies that the full lifecycle of a delivery
@@ -707,7 +698,7 @@ func TestDeliveryStatusTracking(t *testing.T) {
 	require.Equal(t, domain.WebhookStatusPending,
 
 		got.Status)
-	require.EqualValues(t, 0, got.Attempts)
+	require.Equal(t, 0, got.Attempts)
 	require.Nil(t, got.
 		DeliveredAt,
 	)
@@ -752,9 +743,9 @@ func TestDeliveryStatusTracking(t *testing.T) {
 	require.Equal(t, domain.WebhookStatusDelivered,
 
 		got.Status)
-	require.EqualValues(t, 1, got.Attempts)
+	require.Equal(t, 1, got.Attempts)
 	require.NotNil(t, got.DeliveredAt)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		LastError,
 	)
 
@@ -768,7 +759,6 @@ func TestDeliveryStatusTracking(t *testing.T) {
 		require.NotEqual(t, d.ID,
 
 			p.ID)
-
 	}
 }
 
@@ -842,7 +832,7 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 			domain.
 				WebhookStatusDead,
 	)
-	require.NotEqual(t, "", got.
+	require.NotEmpty(t, got.
 		LastError,
 	)
 	require.GreaterOrEqual(t,
@@ -852,7 +842,6 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 
 	// After a timeout, the delivery should still be pending (retryable)
 	// or dead if max attempts were reached.
-
 }
 
 // TestClientErrorDeadLetters verifies that a 4xx response (non-retryable)
@@ -915,7 +904,7 @@ func TestClientErrorDeadLetters(t *testing.T) {
 
 		got.
 			Status)
-	require.EqualValues(t, 1, got.Attempts)
+	require.Equal(t, 1, got.Attempts)
 	require.EqualValues(t, 1, callCount.
 		Load())
 	require.False(t, got.LastStatusCode ==
@@ -926,5 +915,4 @@ func TestClientErrorDeadLetters(t *testing.T) {
 	)
 
 	// 4xx errors are not retryable, so only 1 attempt should have been made.
-
 }

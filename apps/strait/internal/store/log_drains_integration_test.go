@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -79,7 +78,6 @@ func TestCreateLogDrain(t *testing.T) {
 		IsZero())
 	require.False(t, got.UpdatedAt.
 		IsZero())
-
 }
 
 func TestGetLogDrain_NotFound(t *testing.T) {
@@ -88,10 +86,8 @@ func TestGetLogDrain_NotFound(t *testing.T) {
 	st := mustStore(t)
 
 	_, err := st.GetLogDrainScoped(ctx, scopedProject(testutil.ID("project-nonexistent")), newID())
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 }
 
 func TestListLogDrains(t *testing.T) {
@@ -132,7 +128,6 @@ func TestListLogDrains(t *testing.T) {
 			ID)
 
 	// Ordered by created_at DESC: d2 first
-
 }
 
 func TestListLogDrains_CrossProject(t *testing.T) {
@@ -161,7 +156,6 @@ func TestListLogDrains_CrossProject(t *testing.T) {
 	)
 	require.Equal(t, drainA.
 		ID, drains[0].ID)
-
 }
 
 func TestUpdateLogDrain(t *testing.T) {
@@ -198,7 +192,6 @@ func TestUpdateLogDrain(t *testing.T) {
 		After(original.
 			UpdatedAt,
 		))
-
 }
 
 func TestDeleteLogDrain(t *testing.T) {
@@ -218,13 +211,10 @@ func TestDeleteLogDrain(t *testing.T) {
 	))
 
 	_, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 
 	err = st.DeleteLogDrain(ctx, drain.ID, drain.ProjectID)
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 }

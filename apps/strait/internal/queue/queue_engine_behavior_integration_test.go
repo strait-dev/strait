@@ -49,7 +49,6 @@ func queueEngineBehaviorCases() []queueEngineBehaviorCase {
 				require.NoError(t, pq.ForceTick(ctx,
 					"http"),
 				)
-
 			},
 		},
 	}
@@ -70,7 +69,6 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 			for _, run := range []*domain.JobRun{low, high} {
 				require.NoError(t, q.Enqueue(ctx,
 					run))
-
 			}
 			if tc.afterEnqueue != nil {
 				tc.afterEnqueue(t, ctx, q)
@@ -91,7 +89,6 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 			for _, run := range []*domain.JobRun{projectRunA, projectRunB} {
 				require.NoError(t, q.Enqueue(ctx,
 					run))
-
 			}
 			if tc.afterEnqueue != nil {
 				tc.afterEnqueue(t, ctx, q)
@@ -108,7 +105,6 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 
 					run.ProjectID,
 				)
-
 			}
 		})
 	}
@@ -128,7 +124,6 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 				require.NoError(t, q.Enqueue(ctx,
 					&domain.JobRun{ID: newID(), JobID: job.
 						ID, ProjectID: job.ProjectID}))
-
 			}
 			if tc.afterEnqueue != nil {
 				tc.afterEnqueue(t, ctx, q)

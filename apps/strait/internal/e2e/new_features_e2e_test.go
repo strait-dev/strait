@@ -56,7 +56,6 @@ func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 	require.Equal(t, runID,
 
 		asString(t, runs[0], "id"))
-
 }
 
 func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
@@ -93,7 +92,6 @@ func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 	original, err := testStore.GetRun(context.Background(), runID)
 	require.NoError(t, err)
 	require.Equal(t, domain.RunStateDeadLetter, original.Status)
-
 }
 
 func TestE2E_DLQ_ReplayNonDLQRun_Fails(t *testing.T) {
@@ -118,7 +116,6 @@ func TestE2E_DLQ_ReplayNonDLQRun_Fails(t *testing.T) {
 		StatusConflict,
 		w.Code,
 	)
-
 }
 
 func TestE2E_DLQ_FeatureFlag_Disabled(t *testing.T) {
@@ -129,7 +126,6 @@ func TestE2E_DLQ_FeatureFlag_Disabled(t *testing.T) {
 		StatusNotFound,
 		w.
 			Code)
-
 }
 
 func TestE2E_DebugBundle_GetBundle(t *testing.T) {
@@ -159,7 +155,6 @@ func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 	require.Equal(t, runID,
 
 		asString(t, run, "id"))
-
 }
 
 func TestE2E_DebugBundle_NotFound(t *testing.T) {
@@ -168,7 +163,6 @@ func TestE2E_DebugBundle_NotFound(t *testing.T) {
 		StatusNotFound,
 		w.Code,
 	)
-
 }
 
 func TestE2E_Debug_SetDebugMode(t *testing.T) {
@@ -216,7 +210,6 @@ func TestE2E_Debug_SetDebugMode(t *testing.T) {
 	require.False(t, asBool(t, run,
 		"debug_mode",
 	))
-
 }
 
 func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
@@ -254,18 +247,15 @@ func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
 		asString(t, contRun,
 			"continuation_of",
 		))
-	require.EqualValues(t, 1, asInt(t, contRun,
+	require.Equal(t, 1, asInt(t, contRun,
 		"lineage_depth",
 	))
 
 	payload := contRun["payload"]
 	payloadBytes, _ := json.Marshal(payload)
-	require.NotEqual(t, "",
-
-		string(
-			payloadBytes,
-		))
-
+	require.NotEmpty(t, string(
+		payloadBytes,
+	))
 }
 
 func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
@@ -305,7 +295,6 @@ func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 	require.Equal(t, "data",
 
 		p["original"])
-
 }
 
 func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
@@ -333,7 +322,6 @@ func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 		StatusConflict,
 		w.Code,
 	)
-
 }
 
 func TestE2E_RunContinuation_Lineage(t *testing.T) {
@@ -372,7 +360,6 @@ func TestE2E_RunContinuation_Lineage(t *testing.T) {
 
 	lineage := mustDecodeList(t, w)
 	require.GreaterOrEqual(t, len(lineage), 2)
-
 }
 
 func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
@@ -412,5 +399,4 @@ func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
 
 		asString(t,
 			run, "status"))
-
 }

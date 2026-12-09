@@ -57,7 +57,6 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 		Equal(*first.
 			LastUsedAt,
 		))
-
 }
 
 // TestTouchAPIKeyLastUsed_ReissuesAfterCooldown verifies that once the
@@ -100,7 +99,6 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 		After(*first.
 			LastUsedAt,
 		))
-
 }
 
 // TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate is the regression
@@ -128,11 +126,9 @@ func TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate(t *testing.T) {
 	for range burst {
 		require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 			key.ID))
-
 	}
 
 	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.LastUsedAt)
-
 }

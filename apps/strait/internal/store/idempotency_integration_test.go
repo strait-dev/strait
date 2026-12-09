@@ -38,7 +38,6 @@ func TestIdempotency_TryAcquire_NewKey_Acquired(t *testing.T) {
 
 		0 || body !=
 		nil)
-
 }
 
 func TestIdempotency_TryAcquire_Pending_ReturnsPending(t *testing.T) {
@@ -65,7 +64,6 @@ func TestIdempotency_TryAcquire_Pending_ReturnsPending(t *testing.T) {
 
 		status,
 	)
-
 }
 
 func TestIdempotency_TryAcquire_Completed_ReturnsCachedResponse(t *testing.T) {
@@ -94,7 +92,7 @@ func TestIdempotency_TryAcquire_Completed_ReturnsCachedResponse(t *testing.T) {
 		IdempotencyComplete,
 
 		status)
-	require.EqualValues(t, 201, code)
+	require.Equal(t, 201, code)
 
 	// Postgres reformats JSONB on ingestion (adds a space after colons
 	// and reorders keys), so byte-equal comparison is too strict. Parse
@@ -108,7 +106,6 @@ func TestIdempotency_TryAcquire_Completed_ReturnsCachedResponse(t *testing.T) {
 	require.True(t, reflect.
 		DeepEqual(got, want),
 	)
-
 }
 
 func TestIdempotency_TryAcquire_ExpiredReacquire(t *testing.T) {
@@ -135,7 +132,6 @@ func TestIdempotency_TryAcquire_ExpiredReacquire(t *testing.T) {
 		IdempotencyAcquired,
 
 		status)
-
 }
 
 func TestIdempotency_TryAcquire_RaceBetweenGoroutines(t *testing.T) {
@@ -189,7 +185,6 @@ func TestIdempotency_TryAcquire_RaceBetweenGoroutines(t *testing.T) {
 	require.EqualValues(t, goroutines-
 		1,
 		pending.Load())
-
 }
 
 // CompleteIdempotencyKey
@@ -220,7 +215,7 @@ func TestIdempotency_Complete_UpdatesRow(t *testing.T) {
 		IdempotencyComplete,
 
 		status)
-	require.EqualValues(t, 200, code)
+	require.Equal(t, 200, code)
 
 	var got any
 	require.NoError(t, json.
@@ -228,7 +223,6 @@ func TestIdempotency_Complete_UpdatesRow(t *testing.T) {
 	require.Equal(t, "ok",
 		got,
 	)
-
 }
 
 func TestIdempotency_Complete_NotFound_NoError(t *testing.T) {
@@ -243,7 +237,6 @@ func TestIdempotency_Complete_NotFound_NoError(t *testing.T) {
 	// correct behavior for an idempotent retry path.
 	err := q.CompleteIdempotencyKey(ctx, scopedProject(testutil.ID("proj-missing-"+newID())), "key-missing", 200, nil, []byte(`"ok"`))
 	require.NoError(t, err)
-
 }
 
 // DeleteIdempotencyKey
@@ -273,7 +266,6 @@ func TestIdempotency_Delete_RemovesRow(t *testing.T) {
 		IdempotencyAcquired,
 
 		status)
-
 }
 
 func TestIdempotency_Delete_NotFound_Zero(t *testing.T) {
@@ -284,7 +276,6 @@ func TestIdempotency_Delete_NotFound_Zero(t *testing.T) {
 	rows, err := q.DeleteIdempotencyKey(ctx, scopedProject(testutil.ID("proj-missing-"+newID())), "key-missing")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, rows)
-
 }
 
 // CleanExpiredIdempotencyKeys
@@ -329,6 +320,5 @@ func TestIdempotency_CleanExpired_DeletesOnlyExpired(t *testing.T) {
 		`SELECT COUNT(*) FROM idempotency_keys WHERE project_id = $1`,
 
 		projectID).Scan(&remaining))
-	require.EqualValues(t, 10, remaining)
-
+	require.Equal(t, 10, remaining)
 }

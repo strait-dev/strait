@@ -107,8 +107,8 @@ func TestApproveDeviceCodeRaceNoOrphans_ACC071(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	require.EqualValues(t, 1, errsOK)
-	require.EqualValues(t, 1, errsNG)
+	require.Equal(t, 1, errsOK)
+	require.Equal(t, 1, errsNG)
 
 	var keyCount int
 	require.NoError(
@@ -118,7 +118,7 @@ func TestApproveDeviceCodeRaceNoOrphans_ACC071(t *testing.T) {
 				ctx, `SELECT COUNT(*) FROM api_keys WHERE project_id = $1`,
 
 				projectID).Scan(&keyCount))
-	require.EqualValues(t, 1, keyCount)
+	require.Equal(t, 1, keyCount)
 
 	var approvedCount int
 	require.NoError(
@@ -128,8 +128,7 @@ func TestApproveDeviceCodeRaceNoOrphans_ACC071(t *testing.T) {
 				ctx, `SELECT COUNT(*) FROM cli_device_codes WHERE user_code = $1 AND status = 'approved'`,
 
 				userCode).Scan(&approvedCount))
-	require.EqualValues(t, 1, approvedCount)
-
+	require.Equal(t, 1, approvedCount)
 }
 
 // The CLI asks for a code before it knows a project, a signed-in user approves

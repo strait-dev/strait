@@ -232,7 +232,7 @@ var (
 func seedTrickle(b *testing.B, ctx context.Context, q *store.Queries, url string, shape trickleShape) []store.OutboxLogDrainRun {
 	b.Helper()
 	require.NoError(b, testDB.CleanTables(ctx))
-	var jobs []*domain.Job
+	jobs := make([]*domain.Job, 0, shape.drains)
 	for range shape.drains {
 		projectID := testutil.ID("load-" + newID())
 		require.NoError(b, q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-" + projectID, Name: "load"}))
@@ -270,6 +270,7 @@ func BenchmarkLogDrainTrickle(b *testing.B) {
 }
 
 func benchTrickle(b *testing.B, shape trickleShape) {
+	b.Helper()
 	ctx := context.Background()
 	system := store.NewSystemScope("log-drain-load")
 	for b.Loop() {

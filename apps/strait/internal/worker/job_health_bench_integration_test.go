@@ -68,13 +68,7 @@ func BenchmarkJobHealthAtCacheBoundary(b *testing.B) {
 		require.NoError(b, queries.CreateJob(ctx, job))
 		jobIDs[i] = job.ID
 	}
-	_, err = dbPool.Exec(ctx, `
-		INSERT INTO runs (project_id, definition_id, state, failure_reason, created_at, started_at, finished_at)
-		SELECT j.project_id, j.id, CASE WHEN g % 20 = 0 THEN 'failed' ELSE 'completed' END,
-			CASE WHEN g % 20 = 0 THEN 'job_error' END, t.at, t.at, t.at + (g % 17) * interval '250 milliseconds'
-		FROM jobs j
-		CROSS JOIN generate_series(1, $1::int) g
-		CROSS JOIN LATERAL (SELECT now() - g * (interval '23 hours' / $1::int) AS at) t`, runsPerJob)
+	_, err = dbPool.Exec(ctx, "\n\t\tINSERT INTO runs (project_id, definition_id, state, failure_reason, created_at, started_at, finished_at)\n\t\tSELECT j.project_id, j.id, CASE WHEN g % 20 = 0 THEN 'failed' ELSE 'completed' END,\n\t\t\tCASE WHEN g % 20 = 0 THEN 'job_error' END, t.at, t.at + (g % 17) * interval '250 milliseconds'\n\t\tFROM jobs j\n\t\tCROSS JOIN generate_series(1, $1::int) g\n\t\tCROSS JOIN LATERAL (SELECT now() - g * (interval '23 hours' / $1::int) AS at)", runsPerJob)
 	require.NoError(b, err)
 	seedJobHealthReadModel(b, ctx, dbPool)
 	_, err = dbPool.Exec(ctx, `ANALYZE`)

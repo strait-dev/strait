@@ -115,10 +115,10 @@ func TestHandoffGroup(t *testing.T) {
 
 		for i, err := range failed {
 			if i == 5 {
-				assert.Error(t, err, "the refused end reports its failure to its own caller")
+				require.Error(t, err, "the refused end reports its failure to its own caller")
 				continue
 			}
-			assert.NoError(t, err, "child %d", i)
+			require.NoError(t, err, "child %d", i)
 			assert.Equal(t, domain.StepCompleted, s.step(t, run.ID, fmt.Sprintf("c%03d", i)).Status)
 		}
 		assert.Equal(t, domain.StepRunning, s.step(t, run.ID, "c005").Status, "the refused end changed nothing")

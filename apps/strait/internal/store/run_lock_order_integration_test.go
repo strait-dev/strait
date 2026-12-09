@@ -139,6 +139,7 @@ func TestRunLockOrder(t *testing.T) {
 			return moveAll(ctx, heap, completion(high, highClaim), completion(low, lowClaim))
 		}},
 		{name: "a reaper batch", write: func(t *testing.T, low, high *domain.JobRun, lowClaim, highClaim int64) func() error {
+			t.Helper()
 			return moveAll(ctx, heap, silentRequeue(t, ctx, high, highClaim), silentRequeue(t, ctx, low, lowClaim))
 		}},
 		{name: "a heartbeat batch", write: func(_ *testing.T, low, high *domain.JobRun, _, _ int64) func() error {
@@ -167,9 +168,11 @@ func TestRunLockOrder(t *testing.T) {
 	t.Run("RUNS-268 the silence fence takes the run before its attempt", func(t *testing.T) {
 		silent := map[string]func(t *testing.T, run *domain.JobRun, claim int64) func() error{
 			"batch": func(t *testing.T, run *domain.JobRun, claim int64) func() error {
+				t.Helper()
 				return moveAll(ctx, q, silentRequeue(t, ctx, run, claim))
 			},
 			"single": func(t *testing.T, run *domain.JobRun, _ int64) func() error {
+				t.Helper()
 				since := store.WithRunSilentSince(ctx, run.ID, heartbeatOf(t, ctx, run.ID))
 				return func() error {
 					return q.UpdateRunStatus(since, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{"attempt": 2})

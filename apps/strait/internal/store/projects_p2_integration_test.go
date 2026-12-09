@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -65,7 +64,7 @@ func TestIntegration_PROJ024_EnvironmentSlugIsUniquePerProject(t *testing.T) {
 	dup := &domain.Environment{ProjectID: projectID, Name: "Staging again", Slug: "staging"}
 	err := q.CreateEnvironment(ctx, scopedProject(dup.ProjectID), dup)
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, store.ErrEnvironmentSlugTaken), "got %v", err)
+	require.ErrorIs(t, err, store.ErrEnvironmentSlugTaken, "got %v", err)
 
 	other := &domain.Environment{ProjectID: testutil.ID("proj-024-other-" + newID()), Name: "Staging", Slug: "staging"}
 	assert.NoError(t, q.CreateEnvironment(ctx, scopedProject(other.ProjectID), other), "the same slug in another project is allowed")
@@ -74,7 +73,7 @@ func TestIntegration_PROJ024_EnvironmentSlugIsUniquePerProject(t *testing.T) {
 	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(second.ProjectID), second))
 	second.Slug = "staging"
 	err = q.UpdateEnvironment(ctx, scopedProject(second.ProjectID), second)
-	assert.True(t, errors.Is(err, store.ErrEnvironmentSlugTaken), "renaming onto a taken slug: %v", err)
+	assert.ErrorIs(t, err, store.ErrEnvironmentSlugTaken, "renaming onto a taken slug: %v", err)
 }
 
 func TestIntegration_PROJ047_DuplicateSecretNameInOneScope(t *testing.T) {
@@ -94,12 +93,12 @@ func TestIntegration_PROJ047_DuplicateSecretNameInOneScope(t *testing.T) {
 
 	require.NoError(t, q.CreateJobSecret(ctx, scopedProject(projectID), mk(jobA.ID, "v1")))
 	err := q.CreateJobSecret(ctx, scopedProject(projectID), mk(jobA.ID, "v2"))
-	assert.True(t, errors.Is(err, store.ErrJobSecretExists), "same job scope: %v", err)
+	require.ErrorIs(t, err, store.ErrJobSecretExists, "same job scope: %v", err)
 	assert.NoError(t, q.CreateJobSecret(ctx, scopedProject(projectID), mk(jobB.ID, "v3")), "the same name in another job scope is a different secret")
 
 	require.NoError(t, q.CreateJobSecret(ctx, scopedProject(projectID), mk("", "env-wide")))
 	err = q.CreateJobSecret(ctx, scopedProject(projectID), mk("", "env-wide-2"))
-	assert.True(t, errors.Is(err, store.ErrJobSecretExists), "same environment scope: %v", err)
+	require.ErrorIs(t, err, store.ErrJobSecretExists, "same environment scope: %v", err)
 
 	got, err := q.ListJobSecretsByJob(ctx, scopedProject(projectID), jobA.ID, env.ID)
 	require.NoError(t, err)

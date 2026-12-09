@@ -28,10 +28,9 @@ func TestLoadStore_CreateJobThroughput(t *testing.T) {
 			`{"project_id":"%s","name":"store-job-%d","slug":"store-job-%d-%d","endpoint_url":"https://example.com/store","max_attempts":1,"timeout_secs":30}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			w.Code)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d jobs in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -75,7 +74,6 @@ func TestLoadStore_ConcurrentJobCreation(t *testing.T) {
 			Load(), total/
 			10,
 	)
-
 }
 
 func TestLoadStore_EventTriggerThroughput(t *testing.T) {
@@ -100,7 +98,6 @@ func TestLoadStore_EventTriggerThroughput(t *testing.T) {
 		require.NoError(t, testStore.
 			CreateEventTrigger(ctx,
 				trigger))
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d event triggers in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -116,7 +113,7 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 		`{"project_id":"%s","name":"store-trans","slug":"store-trans-%d","endpoint_url":"https://example.com/trans","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -165,7 +162,7 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 		`{"project_id":"%s","name":"store-ctrans","slug":"store-ctrans-%d","endpoint_url":"https://example.com/ctrans","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 

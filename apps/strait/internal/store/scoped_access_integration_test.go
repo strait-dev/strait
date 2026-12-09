@@ -142,8 +142,8 @@ func TestScopedListCursor(t *testing.T) {
 	q := mustStore(t)
 	a, b := newScopedTenant(t, ctx, q), newScopedTenant(t, ctx, q)
 
-	var envs []*domain.Environment
-	var groups []*domain.JobGroup
+	envs := make([]*domain.Environment, 0, 3)
+	groups := make([]*domain.JobGroup, 0, 3)
 	for range 3 {
 		envs = append(envs, newScopedEnvironment(t, ctx, q, a, nil))
 		groups = append(groups, newScopedGroup(t, ctx, q, a))

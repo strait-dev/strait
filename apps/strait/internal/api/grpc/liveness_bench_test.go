@@ -44,6 +44,7 @@ func (c *countingConnectionLimit) RenewConnections(_ context.Context, refs []dom
 }
 
 func benchmarkWorkerLiveness(b *testing.B, count int) {
+	b.Helper()
 	ctx := context.Background()
 	require.NoError(b, grpcTestEnv.Clean(ctx))
 

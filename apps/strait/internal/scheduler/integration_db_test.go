@@ -24,15 +24,15 @@ func newIntegrationDBOnce() *integrationDBOnce {
 	return &integrationDBOnce{}
 }
 
-func schedulerIntegrationDB(t testing.TB, ctx context.Context) *testutil.TestDB {
-	t.Helper()
+func schedulerIntegrationDB(tb testing.TB, ctx context.Context) *testutil.TestDB {
+	tb.Helper()
 	schedulerTestDBOnce.once.Do(func() {
 		schedulerTestDBOnce.db, schedulerTestDBOnce.err = testutil.SetupSharedTestDB(ctx, "../../migrations", "scheduler")
 	})
-	require.Nil(t, schedulerTestDBOnce.
+	require.NoError(tb, schedulerTestDBOnce.
 		err,
 	)
-	require.False(t, schedulerTestDBOnce.
+	require.False(tb, schedulerTestDBOnce.
 		db ==
 		nil || schedulerTestDBOnce.
 		db.Pool == nil)

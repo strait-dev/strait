@@ -136,7 +136,7 @@ func TestIntegration_DelayedPoller_RespectsPerTickBound(t *testing.T) {
 	})
 
 	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 6)
-	require.EqualValues(t, 2, intCountRunsByStatus(t, ctx,
+	require.Equal(t, 2, intCountRunsByStatus(t, ctx,
 		st, job.ID,
 		domain.RunStateScheduled,
 	))
@@ -170,7 +170,7 @@ func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 	})
 
 	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 2)
-	require.EqualValues(t, 3, intCountRunsByStatus(t, ctx,
+	require.Equal(t, 3, intCountRunsByStatus(t, ctx,
 		st, job.ID,
 		domain.RunStateScheduled,
 	))

@@ -50,7 +50,6 @@ func TestRace_DoubleDequeue(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 1, gotRun.
 		Load())
-
 }
 
 // TestRace_ConcurrentEnqueueDequeueInterleaving runs 10 enqueue and 10 dequeue
@@ -89,7 +88,6 @@ func TestRace_ConcurrentEnqueueDequeueInterleaving(t *testing.T) {
 			Load(), int32(half))
 
 	// Dequeued should not exceed enqueued.
-
 }
 
 // TestRace_ConcurrentJobPauseAndTrigger pauses a job while a trigger is
@@ -130,7 +128,6 @@ func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
 
 	// Trigger either succeeded (201), was blocked by pause (400 "job is
 	// disabled/paused"), or hit a conflict (409).
-
 }
 
 // TestRace_AdvisoryLockContention puts heavy concurrent pressure on
@@ -174,7 +171,6 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 		totalSize,
 		maxPerJob,
 	)
-
 }
 
 // TestRace_PubSubSubscribeUnsubscribe concurrently subscribes, publishes, and
@@ -249,9 +245,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 	for range readers {
 		wg.Go(func() {
 			w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID, "")
-			assert.False(t, w.Code >=
-				500)
-
+			assert.Less(t, w.Code, 500)
 		})
 	}
 
@@ -298,9 +292,7 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	for range requestors {
 		wg.Go(func() {
 			w := doSDKRequest(t, http.MethodGet, "/v1/jobs/", rawKey, "")
-			assert.False(t, w.Code >=
-				500)
-
+			assert.Less(t, w.Code, 500)
 		})
 	}
 
@@ -432,5 +424,4 @@ func TestRace_CircuitBreakerStateFlip(t *testing.T) {
 	state, err := testStore.GetEndpointCircuitState(ctx, endpointURL)
 	require.NoError(t, err)
 	require.NotNil(t, state)
-
 }

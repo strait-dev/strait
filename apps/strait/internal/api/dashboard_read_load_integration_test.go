@@ -46,47 +46,47 @@ type dashboardReadHarness struct {
 	pool       *pgxpool.Pool
 }
 
-func newDashboardReadHarness(t testing.TB, poolSize, runsPerJob, workflowRuns int) *dashboardReadHarness {
-	t.Helper()
+func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, workflowRuns int) *dashboardReadHarness {
+	tb.Helper()
 	ctx := context.Background()
 	logger, output := slog.Default(), log.Writer()
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	log.SetOutput(io.Discard)
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		slog.SetDefault(logger)
 		log.SetOutput(output)
 	})
 
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "api-dashboard-read")
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Cleanup(context.Background()) })
-	require.NoError(t, db.CleanTables(ctx))
+	require.NoError(tb, err)
+	tb.Cleanup(func() { db.Cleanup(context.Background()) })
+	require.NoError(tb, db.CleanTables(ctx))
 
 	setup := store.New(db.Pool)
 	projectID := testutil.ID("dash-read")
-	require.NoError(t, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-dash-read", Name: projectID}))
+	require.NoError(tb, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-dash-read", Name: projectID}))
 	_, err = db.Pool.Exec(ctx,
 		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 100000000, 100000000)`, projectID)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
 	states := []domain.RunStateName{
 		domain.RunStateCompleted, domain.RunStateCompleted, domain.RunStateCompleted, domain.RunStateCompleted,
 		domain.RunStateFailed, domain.RunStateQueued, domain.RunStateRunning, domain.RunStateCanceled,
 	}
-	h := &dashboardReadHarness{t: t, projectID: projectID, pool: db.Pool}
+	h := &dashboardReadHarness{t: tb, projectID: projectID, pool: db.Pool}
 	var seeding conc.WaitGroup
 	jobs := make([]*domain.Job, 5)
 	for j := range jobs {
-		jobs[j] = testutil.MustCreateJob(t, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
+		jobs[j] = testutil.MustCreateJob(tb, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 		seeding.Go(func() {
 			for i := range runsPerJob {
 				state := states[i%len(states)]
-				run := testutil.MustCreateRun(t, ctx, setup, jobs[j], &testutil.RunOpts{Status: &state})
+				run := testutil.MustCreateRun(tb, ctx, setup, jobs[j], &testutil.RunOpts{Status: &state})
 				if i == 0 && j == 0 {
 					h.runID = run.ID
 				}
 				if i%3 == 0 {
-					testutil.MustCreateEvent(t, ctx, setup, run.ID, nil)
+					testutil.MustCreateEvent(tb, ctx, setup, run.ID, nil)
 				}
 			}
 		})
@@ -94,28 +94,28 @@ func newDashboardReadHarness(t testing.TB, poolSize, runsPerJob, workflowRuns in
 	seeding.Wait()
 	h.jobID = jobs[0].ID
 
-	workflow := testutil.MustCreateWorkflow(t, ctx, setup, &testutil.WorkflowOpts{ProjectID: &projectID})
+	workflow := testutil.MustCreateWorkflow(tb, ctx, setup, &testutil.WorkflowOpts{ProjectID: &projectID})
 	h.workflowID = workflow.ID
 	steps := make([]*domain.WorkflowStep, 4)
 	for i := range steps {
-		step := testutil.MustCreateWorkflowStep(t, ctx, setup, workflow.ID, &testutil.WorkflowStepOpts{JobID: &jobs[i%len(jobs)].ID})
+		step := testutil.MustCreateWorkflowStep(tb, ctx, setup, workflow.ID, &testutil.WorkflowStepOpts{JobID: &jobs[i%len(jobs)].ID})
 		steps[i] = step
 	}
 	for i := range workflowRuns {
-		wfRun := testutil.MustCreateWorkflowRun(t, ctx, setup, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
+		wfRun := testutil.MustCreateWorkflowRun(tb, ctx, setup, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
 		for _, step := range steps {
-			testutil.MustCreateWorkflowStepRun(t, ctx, setup, wfRun.ID, step.ID, nil)
+			testutil.MustCreateWorkflowStepRun(tb, ctx, setup, wfRun.ID, step.ID, nil)
 		}
 		if i == 0 {
 			h.wfRunID = wfRun.ID
 		}
 	}
 	_, err = db.Pool.Exec(ctx, `ANALYZE`)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
 	serve := func(pool *pgxpool.Pool) *Server {
 		meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool})
-		require.NoError(t, err)
+		require.NoError(tb, err)
 		srv := NewServer(ServerDeps{
 			Config: &config.Config{
 				InternalSecret:                       "test-secret-value",
@@ -136,27 +136,27 @@ func newDashboardReadHarness(t testing.TB, poolSize, runsPerJob, workflowRuns in
 			TxPool:      pool,
 			PoolStatter: loadPoolStatter{pool},
 		})
-		t.Cleanup(srv.Close)
+		tb.Cleanup(srv.Close)
 		return srv
 	}
 
 	// The load runs on a pool of the size of an API pool; the count runs on its own pool, whose
 	// connections carry the tracer.
 	poolConfig, err := store.NewPoolConfig(&config.Config{DatabaseURL: db.ConnStr, DBMaxConns: int32(poolSize), DBMinConns: int32(poolSize / 5)})
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	require.NoError(tb, err)
+	tb.Cleanup(pool.Close)
 	h.srv = serve(pool)
 
 	h.roundTrip = &testutil.RoundTrips{ScopedOnly: true}
 	countConfig, err := pgxpool.ParseConfig(db.ConnStr)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	countConfig.MaxConns = 4
 	countConfig.ConnConfig.Tracer = h.roundTrip
 	countPool, err := pgxpool.NewWithConfig(ctx, countConfig)
-	require.NoError(t, err)
-	t.Cleanup(countPool.Close)
+	require.NoError(tb, err)
+	tb.Cleanup(countPool.Close)
 	h.counted = serve(countPool)
 	return h
 }

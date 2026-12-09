@@ -151,7 +151,7 @@ func TestOrganizationLimitsSpanEveryProject(t *testing.T) {
 			case nil:
 				created++
 			default:
-				assert.ErrorIs(t, err, store.ErrEnvironmentLimitExceeded)
+				require.ErrorIs(t, err, store.ErrEnvironmentLimitExceeded)
 				refused++
 			}
 		}

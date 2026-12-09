@@ -58,7 +58,7 @@ func mustEnv(t *testing.T, ctx context.Context) *testutil.TestEnv {
 	testRedisOnce.Do(func() {
 		testRedis, testRedisErr = testutil.SetupSharedTestRedis(ctx, "store")
 	})
-	require.Nil(t, testRedisErr)
+	require.NoError(t, testRedisErr)
 
 	env := &testutil.TestEnv{DB: testDB, Redis: testRedis}
 	require.NoError(t, env.
@@ -85,7 +85,6 @@ func TestWithTx_CommitsOnSuccess(t *testing.T) {
 	require.Equal(t, jobID,
 
 		job.ID)
-
 }
 
 func TestWithTx_RollsBackOnError(t *testing.T) {
@@ -101,14 +100,12 @@ func TestWithTx_RollsBackOnError(t *testing.T) {
 		}
 		return wantErr
 	})
-	require.True(t, errors.Is(err, wantErr))
+	require.ErrorIs(t, err, wantErr)
 
 	q := mustStore(t)
 	_, err = q.GetJob(ctx, jobID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
@@ -155,17 +152,16 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 			require.Failf(t, "test failure", "UpsertJobMemoryWithQuota() error = %v", err)
 		}
 	}
-	require.EqualValues(t, 1, successes)
-	require.EqualValues(t, 1, quotaErrors)
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, quotaErrors)
 
 	total, err := q.SumJobMemorySizeBytes(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 8, total)
+	require.Equal(t, 8, total)
 
 	items, err := q.ListJobMemory(ctx, job.ID)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-
 }
 
 func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T) {
@@ -240,14 +236,13 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 	got, err := q.GetJobMemory(ctx, job.ID, "profile")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		SizeBytes,
 	)
 
 	total, err := q.SumJobMemorySizeBytes(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 10, total)
-
+	require.Equal(t, 10, total)
 }
 
 func TestCreateJob(t *testing.T) {
@@ -258,9 +253,7 @@ func TestCreateJob(t *testing.T) {
 	job := baseJob(newID(), testutil.ID("project-create-job"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NotEqual(t, "",
-
-		job.ID)
+	require.NotEmpty(t, job.ID)
 	require.False(t, job.CreatedAt.
 		IsZero())
 	require.False(t, job.UpdatedAt.
@@ -285,7 +278,6 @@ func TestCreateJob_CustomID(t *testing.T) {
 
 		job.ID,
 	)
-
 }
 
 func TestGetJob(t *testing.T) {
@@ -309,10 +301,8 @@ func TestGetJob_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetJob(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestGetJobBySlug(t *testing.T) {
@@ -340,10 +330,8 @@ func TestGetJobBySlug_NotFound(t *testing.T) {
 		job))
 
 	_, err := q.GetJobBySlug(ctx, scopedProject(job.ProjectID), "does-not-exist")
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestEndpointCircuitState_OpensAndBlocksDispatch(t *testing.T) {
@@ -382,7 +370,6 @@ func TestEndpointCircuitState_OpensAndBlocksDispatch(t *testing.T) {
 
 		state.State,
 	)
-
 }
 
 func TestEndpointCircuitState_NewEndpointDoesNotCreateCircuitRow(t *testing.T) {
@@ -399,7 +386,6 @@ func TestEndpointCircuitState_NewEndpointDoesNotCreateCircuitRow(t *testing.T) {
 	state, err := q.GetEndpointCircuitState(ctx, endpoint)
 	require.NoError(t, err)
 	require.Nil(t, state)
-
 }
 
 func TestEndpointCircuitState_ExpiredOpenCircuitResetsOnDispatch(t *testing.T) {
@@ -428,13 +414,12 @@ func TestEndpointCircuitState_ExpiredOpenCircuitResetsOnDispatch(t *testing.T) {
 
 		state.State,
 	)
-	require.EqualValues(t, 0, state.
+	require.Equal(t, 0, state.
 		ConsecutiveFailures,
 	)
 	require.Nil(t, state.
 		HalfOpenUntil,
 	)
-
 }
 
 func TestEndpointCircuitState_ClosesAfterSuccess(t *testing.T) {
@@ -459,7 +444,7 @@ func TestEndpointCircuitState_ClosesAfterSuccess(t *testing.T) {
 
 		state.State,
 	)
-	require.EqualValues(t, 0, state.
+	require.Equal(t, 0, state.
 		ConsecutiveFailures,
 	)
 
@@ -467,7 +452,6 @@ func TestEndpointCircuitState_ClosesAfterSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Nil(t, retryAt)
-
 }
 
 func TestListJobs(t *testing.T) {
@@ -483,7 +467,6 @@ func TestListJobs(t *testing.T) {
 		job.MaxAttempts = i + 1
 		require.NoError(t, q.CreateJob(ctx,
 			job))
-
 	}
 
 	jobs, err := q.ListJobs(ctx, scopedProject(projectID), 10000, nil)
@@ -505,7 +488,6 @@ func TestListJobs_FiltersByProject(t *testing.T) {
 		job := baseJob(newID(), targetProject)
 		require.NoError(t, q.CreateJob(ctx,
 			job))
-
 	}
 
 	other := baseJob(newID(), otherProject)
@@ -523,7 +505,6 @@ func TestListJobs_FiltersByProject(t *testing.T) {
 			job.
 				ProjectID,
 		)
-
 	}
 }
 
@@ -562,7 +543,6 @@ func TestListJobsByTag(t *testing.T) {
 	jobs, err = q.ListJobsByTag(ctx, scopedProject(projectID), "team", "", 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
-
 }
 
 func TestUpdateJob(t *testing.T) {
@@ -592,7 +572,6 @@ func TestUpdateJob(t *testing.T) {
 			EndpointURL !=
 			"https://example.com/new-endpoint",
 	)
-
 }
 
 func TestDeleteJob(t *testing.T) {
@@ -606,10 +585,8 @@ func TestDeleteJob(t *testing.T) {
 	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestDeleteJob_RemovesJobMemory(t *testing.T) {
@@ -634,10 +611,7 @@ func TestDeleteJob_RemovesJobMemory(t *testing.T) {
 
 	memories, err := q.ListJobMemory(ctx, job.ID)
 	require.NoError(t, err)
-	require.Len(t, memories,
-
-		0)
-
+	require.Empty(t, memories)
 }
 
 func TestListCronJobs(t *testing.T) {
@@ -673,7 +647,6 @@ func TestListCronJobs(t *testing.T) {
 		ID,
 		jobs[0].ID,
 	)
-
 }
 
 func TestCreateRun(t *testing.T) {
@@ -704,7 +677,7 @@ func TestCreateRun(t *testing.T) {
 	run.IdempotencyKey = newID()
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.EqualValues(t, 1, run.
+	require.Equal(t, 1, run.
 		Attempt)
 	require.Equal(t, domain.
 		TriggerManual,
@@ -738,7 +711,6 @@ func TestCreateRun_Delayed(t *testing.T) {
 		RunStateScheduled,
 		run.
 			Status)
-
 }
 
 func TestGetRun(t *testing.T) {
@@ -783,10 +755,8 @@ func TestGetRun_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetRun(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestGetRunByIdempotencyKey(t *testing.T) {
@@ -816,7 +786,6 @@ func TestGetRunByIdempotencyKey_NotFound(t *testing.T) {
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, "missing-key")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 func TestGetRunByIdempotencyKey_FinishedRunKeepsItsKey(t *testing.T) {
@@ -867,19 +836,9 @@ func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 	).Scan(
 		&newExists, &indexDef))
 	require.True(t, newExists)
-	assert.True(t, strings.Contains(indexDef,
-
-		"(definition_id, idempotency_key)",
-	),
-	)
-	assert.True(t, strings.Contains(indexDef,
-
-		"idempotency_key IS NOT NULL",
-	))
-	assert.False(t, strings.Contains(
-		indexDef,
-		"status"))
-
+	assert.Contains(t, indexDef, "(definition_id, idempotency_key)")
+	assert.Contains(t, indexDef, "idempotency_key IS NOT NULL")
+	assert.NotContains(t, indexDef, "status")
 }
 
 // A finished run stops answering for its key once the 24 hour window closes.
@@ -901,7 +860,6 @@ func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 // A finished run answers for its key inside the window.
@@ -926,7 +884,6 @@ func TestGetRunByIdempotencyKey_TerminalInsideWindow(t *testing.T) {
 	require.Equal(t, run.ID,
 
 		got.ID)
-
 }
 
 func TestCreateRun_IdempotencyConflict_ActiveRun(t *testing.T) {
@@ -947,10 +904,8 @@ func TestCreateRun_IdempotencyConflict_ActiveRun(t *testing.T) {
 	second := baseRun(job, newID())
 	second.IdempotencyKey = key
 	err := q.CreateRun(ctx, second)
-	require.True(t, errors.Is(err, domain.
-		ErrIdempotencyConflict,
-	))
-
+	require.ErrorIs(t, err, domain.
+		ErrIdempotencyConflict)
 }
 
 func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
@@ -990,7 +945,6 @@ func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		second,
 	))
-
 }
 
 func TestIdempotencyIndex_UniquePerJobAndKey(t *testing.T) {
@@ -1017,10 +971,8 @@ func TestIdempotencyIndex_UniquePerJobAndKey(t *testing.T) {
 	runA2 := baseRun(jobA, newID())
 	runA2.IdempotencyKey = key
 	err := q.CreateRun(ctx, runA2)
-	require.True(t, errors.Is(err, domain.
-		ErrIdempotencyConflict,
-	))
-
+	require.ErrorIs(t, err, domain.
+		ErrIdempotencyConflict)
 }
 
 func TestIdempotencyIndex_NullKeyAllowsDuplicates(t *testing.T) {
@@ -1038,7 +990,6 @@ func TestIdempotencyIndex_NullKeyAllowsDuplicates(t *testing.T) {
 	run2 := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run2))
-
 }
 
 func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
@@ -1091,7 +1042,6 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 			run2.IdempotencyKey = key
 			require.NoError(t, q.CreateRun(ctx,
 				run2))
-
 		})
 	}
 }
@@ -1107,7 +1057,6 @@ func TestListRunsByJob(t *testing.T) {
 		run.Priority = i
 		require.NoError(t, q.CreateRun(ctx,
 			run))
-
 	}
 
 	runs, err := q.ListRunsByJob(ctx, job.ID, 2, 1)
@@ -1163,7 +1112,6 @@ func TestListRunsByProject(t *testing.T) {
 			run.Status !=
 				domain.RunStateQueued,
 		)
-
 	}
 
 	firstPage, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), nil, nil, nil, nil, nil, nil, nil, nil, 2, nil)
@@ -1180,7 +1128,6 @@ func TestListRunsByProject(t *testing.T) {
 	require.Len(t, secondPage,
 
 		1)
-
 }
 
 func TestListRunsByProject_MetadataFilter(t *testing.T) {
@@ -1230,7 +1177,6 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 	require.Len(t, keyOnly,
 
 		2)
-
 }
 
 func TestUpdateRunStatus(t *testing.T) {
@@ -1263,7 +1209,6 @@ func TestUpdateRunStatus(t *testing.T) {
 	require.False(t, got.StartedAt ==
 		nil || !got.StartedAt.
 		Equal(startedAt))
-
 }
 
 func TestUpdateRunStatusMergesMetadata(t *testing.T) {
@@ -1303,7 +1248,6 @@ func TestUpdateRunStatusMergesMetadata(t *testing.T) {
 	require.False(t, len(listed) != 1 ||
 		listed[0].ID !=
 			run.ID)
-
 }
 
 func TestUpdateRunStatusReturningOld(t *testing.T) {
@@ -1329,7 +1273,6 @@ func TestUpdateRunStatusReturningOld(t *testing.T) {
 		RunStateRunning,
 		got.
 			Status)
-
 }
 
 func TestUpdateRunStatus_InvalidTransition(t *testing.T) {
@@ -1345,7 +1288,6 @@ func TestUpdateRunStatus_InvalidTransition(t *testing.T) {
 
 	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateCompleted, domain.RunStateRunning, nil)
 	require.Error(t, err)
-
 }
 
 func TestUpdateRunStatus_OptimisticLock(t *testing.T) {
@@ -1359,10 +1301,8 @@ func TestUpdateRunStatus_OptimisticLock(t *testing.T) {
 		run))
 
 	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
-	require.True(t, errors.Is(err, store.
-		ErrRunConflict,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunConflict)
 }
 
 func TestUpdateRunStatus_WithFields(t *testing.T) {
@@ -1407,7 +1347,6 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 		nil ||
 		!got.FinishedAt.
 			Equal(finishedAt))
-
 }
 
 func TestUpdateHeartbeat(t *testing.T) {
@@ -1446,10 +1385,8 @@ func TestUpdateHeartbeat_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.UpdateHeartbeat(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestListChildRuns(t *testing.T) {
@@ -1486,7 +1423,6 @@ func TestListChildRuns(t *testing.T) {
 			ID, child.
 			ParentRunID,
 		)
-
 	}
 
 	assertTimesAsc(t, extractRunCreatedAt(children))
@@ -1607,7 +1543,6 @@ func TestDeleteRetainedRuns_BatchCleansSideRows(t *testing.T) {
 			countRunRowsByIDs(t, ctx, table,
 				runIDs),
 		)
-
 	}
 
 	deleted, err = retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
@@ -1618,7 +1553,6 @@ func TestDeleteRetainedRuns_BatchCleansSideRows(t *testing.T) {
 		require.EqualValues(t, 0, countRunRowsByIDs(t,
 			ctx, table,
 			runIDs))
-
 	}
 }
 
@@ -1725,7 +1659,6 @@ func TestInsertEvent(t *testing.T) {
 	require.True(t, jsonEqual(got.Data,
 		event.
 			Data))
-
 }
 
 func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
@@ -1778,7 +1711,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		activeRun.
 			Attempt,
 	))
-	require.EqualValues(t, 1, checkpoint.
+	require.Equal(t, 1, checkpoint.
 		Sequence,
 	)
 
@@ -2054,10 +1987,8 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		"iteration":         q.CreateRunIterationForActiveRun(ctx, &domain.RunIteration{RunID: terminalRun.ID, Iteration: 1}, terminalRun.Attempt),
 		"ensure":            q.EnsureRunActiveForAttempt(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.Attempt),
 	} {
-		require.True(t, errors.Is(err, store.
-			ErrRunConflict,
-		))
-
+		require.ErrorIs(t, err, store.
+			ErrRunConflict)
 	}
 }
 
@@ -2081,7 +2012,6 @@ func TestListEvents(t *testing.T) {
 		require.NoError(t, q.InsertEvent(
 			ctx, event,
 		))
-
 	}
 
 	events, err := q.ListEvents(ctx, run.ID, 10000, nil)
@@ -2095,7 +2025,6 @@ func TestListEvents(t *testing.T) {
 
 			event.RunID,
 		)
-
 	}
 
 	assertEventTimesAsc(t, events)
@@ -2198,7 +2127,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	require.NoError(t, testDB.
 		CleanTables(ctx),
 	)
-
 }
 
 func TestRunCheckpoints(t *testing.T) {
@@ -2222,9 +2150,7 @@ func TestRunCheckpoints(t *testing.T) {
 	require.Len(t, checkpoints,
 
 		2)
-	require.False(t, checkpoints[0].Sequence <=
-		checkpoints[1].Sequence)
-
+	require.Greater(t, checkpoints[0].Sequence, checkpoints[1].Sequence)
 }
 
 func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
@@ -2261,7 +2187,6 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 
 	checkpoints, err := q.ListRunCheckpoints(ctx, run.ID, checkpointCount, nil)
@@ -2277,7 +2202,6 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 	}
 	for sequence := 1; sequence <= checkpointCount; sequence++ {
 		require.True(t, seen[sequence])
-
 	}
 }
 
@@ -2345,7 +2269,6 @@ func TestRunOutputsRemainActive(t *testing.T) {
 		1)
 	require.True(t, jsonEqual(outputs[0].Value,
 		json.RawMessage(`{"name":"leo2"}`)))
-
 }
 
 func TestUpdateRunMetadata(t *testing.T) {
@@ -2383,7 +2306,6 @@ func TestUpdateRunMetadata(t *testing.T) {
 			"infra" ||
 		stored.
 			Metadata["region"] != "eu")
-
 }
 
 func TestAPIKey_CRUD(t *testing.T) {
@@ -2402,9 +2324,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 		ExpiresAt: &expiresAt,
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key1))
-	require.NotEqual(t, "",
-
-		key1.ID)
+	require.NotEmpty(t, key1.ID)
 	require.False(t, key1.CreatedAt.
 		IsZero())
 
@@ -2467,7 +2387,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 
 	none, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(testutil.ID("project-api-key-none")), 10000, nil)
 	require.NoError(t, err)
-	require.Len(t, none, 0)
+	require.Empty(t, none)
 	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key1.ProjectID), key1.
 		ID))
 
@@ -2486,7 +2406,6 @@ func TestAPIKey_CRUD(t *testing.T) {
 	require.Error(t, q.RevokeAPIKey(ctx,
 		scopedProject(key1.ProjectID), key1.
 			ID))
-
 }
 
 func TestAPIKey_TouchLastUsed(t *testing.T) {
@@ -2520,7 +2439,6 @@ func TestAPIKey_TouchLastUsed(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		newID(),
 	))
-
 }
 
 func TestWebhookDelivery_CRUD(t *testing.T) {
@@ -2545,10 +2463,8 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 		NextRetryAt:    &nextRetry,
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, delivery1))
-	require.NotEqual(t, "",
-
-		delivery1.
-			ID)
+	require.NotEmpty(t, delivery1.
+		ID)
 	require.False(t, delivery1.
 		CreatedAt.
 		IsZero() || delivery1.
@@ -2646,8 +2562,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 
 	none, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "pending", 0, nil)
 	require.NoError(t, err)
-	require.Len(t, none, 0)
-
+	require.Empty(t, none)
 }
 
 func TestWebhookDelivery_PendingRetries(t *testing.T) {
@@ -2742,10 +2657,7 @@ func TestWebhookDelivery_PendingRetries(t *testing.T) {
 
 	nonePending, err := q.ListPendingWebhookRetries(ctx)
 	require.NoError(t, err)
-	require.Len(t, nonePending,
-
-		0)
-
+	require.Empty(t, nonePending)
 }
 
 func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
@@ -2760,15 +2672,13 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 
 	enqueued, err := q.EnqueueRunWebhook(ctx, job, run, 7)
 	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		enqueued.
-			ID)
+	require.NotEmpty(t, enqueued.
+		ID)
 	require.Equal(t, run.ID,
 
 		enqueued.
 			RunID)
-	require.Equal(t, "", enqueued.
+	require.Empty(t, enqueued.
 		EventTriggerID,
 	)
 	require.Equal(t, job.WebhookURL,
@@ -2785,7 +2695,7 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 
 		enqueued.
 			Status)
-	require.EqualValues(t, 7, enqueued.
+	require.Equal(t, 7, enqueued.
 		MaxAttempts,
 	)
 	require.NotNil(t, enqueued.
@@ -2867,7 +2777,6 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 
 		pendingRun[0].WebhookSecret,
 	)
-
 }
 
 func TestJobGroup_CRUD(t *testing.T) {
@@ -2936,9 +2845,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 
 	emptyJobs, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyJobs,
-
-		0)
+	require.Empty(t, emptyJobs)
 
 	group.Name = "Core Jobs Updated"
 	group.Slug = "core-jobs-updated"
@@ -2987,10 +2894,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 
 	emptyGroups, err := q.ListJobGroups(ctx, scopedProject(testutil.ID("project-job-group-empty")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyGroups,
-
-		0)
-
+	require.Empty(t, emptyGroups)
 }
 
 func TestJobDependency_CRUD(t *testing.T) {
@@ -3066,13 +2970,10 @@ func TestJobDependency_CRUD(t *testing.T) {
 
 	emptyDeps, err := q.ListJobDependencies(ctx, depJobA.ID, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyDeps,
-
-		0)
+	require.Empty(t, emptyDeps)
 	require.ErrorIs(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		newID(),
 	), store.ErrJobDependencyNotFound)
-
 }
 
 func TestEnvironment_CRUD(t *testing.T) {
@@ -3180,10 +3081,7 @@ func TestEnvironment_CRUD(t *testing.T) {
 
 	emptyEnvs, err := q.ListEnvironments(ctx, scopedProject(testutil.ID("project-environment-empty")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyEnvs,
-
-		0)
-
+	require.Empty(t, emptyEnvs)
 }
 
 func TestEnvironment_InheritanceResolution(t *testing.T) {
@@ -3233,7 +3131,6 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 
 	for k, v := range want {
 		require.Equal(t, v, resolved[k])
-
 	}
 
 	rootOnly, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(parent.ProjectID), parent.ID)
@@ -3246,7 +3143,6 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 
 	for k, v := range parent.Variables {
 		require.Equal(t, v, rootOnly[k])
-
 	}
 
 	if _, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(newID()), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
@@ -3359,22 +3255,22 @@ func TestGetJobHealthStats(t *testing.T) {
 	require.NoError(t, testutil.RollUpRuns(ctx, testDB.Pool))
 	stats, err := q.GetJobHealthStats(ctx, job.ID, since)
 	require.NoError(t, err)
-	require.EqualValues(t, 7, stats.
+	require.Equal(t, 7, stats.
 		TotalRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		CompletedRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		FailedRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		TimedOutRuns,
 	)
-	require.EqualValues(t, 2, stats.
+	require.Equal(t, 2, stats.
 		CrashedRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		CanceledRuns,
 	)
 
@@ -3417,7 +3313,6 @@ func TestGetJobHealthStats(t *testing.T) {
 		CrashedRuns !=
 		0 || emptyStats.
 		CanceledRuns != 0)
-
 }
 
 func TestBatchUpdateJobsEnabled(t *testing.T) {
@@ -3463,7 +3358,6 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	updated, err = q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), nil, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, updated)
-
 }
 
 func TestWorkflow_CRUD(t *testing.T) {
@@ -3480,11 +3374,9 @@ func TestWorkflow_CRUD(t *testing.T) {
 		Enabled:     true,
 	}
 	require.NoError(t, q.CreateWorkflow(ctx, workflow))
-	require.NotEqual(t, "",
-
-		workflow.
-			ID)
-	require.EqualValues(t, 1, workflow.
+	require.NotEmpty(t, workflow.
+		ID)
+	require.Equal(t, 1, workflow.
 		Version,
 	)
 	require.False(t, workflow.
@@ -3591,8 +3483,7 @@ func TestWorkflow_CRUD(t *testing.T) {
 
 	empty, err := q.ListWorkflowsScoped(ctx, scopedProject(testutil.ID("project-workflow-empty")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
@@ -3633,7 +3524,6 @@ func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-
 }
 
 func TestWorkflowStep_CRUD(t *testing.T) {
@@ -3662,9 +3552,7 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWorkflowStep(ctx,
 		step))
-	require.NotEqual(t, "",
-
-		step.ID)
+	require.NotEmpty(t, step.ID)
 	require.False(t, step.CreatedAt.
 		IsZero())
 	require.Equal(t, domain.
@@ -3727,7 +3615,7 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 
 	steps, err = q.ListStepsByWorkflow(ctx, workflow.ID)
 	require.NoError(t, err)
-	require.Len(t, steps, 0)
+	require.Empty(t, steps)
 
 	if _, err := q.GetWorkflowStep(ctx, step.ID); !errors.Is(err, store.ErrWorkflowStepNotFound) {
 		require.Failf(t, "test failure",
@@ -3737,8 +3625,7 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 
 	empty, err := q.ListStepsByWorkflow(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestWorkflowStepLookupScopesThroughParentWorkflowUnderRLS(t *testing.T) {
@@ -3801,13 +3688,10 @@ func TestWorkflowStepLookupScopesThroughParentWorkflowUnderRLS(t *testing.T) {
 
 		foreignSteps, err := txq.ListStepsByWorkflow(ctx, workflowB.ID)
 		require.NoError(t, err)
-		require.Len(t, foreignSteps,
-
-			0)
+		require.Empty(t, foreignSteps)
 		require.NoError(t, txq.
 			DeleteStepsByWorkflow(ctx, workflowB.
 				ID))
-
 	})
 
 	foreignAfterDelete, err := q.GetWorkflowStep(ctx, stepB.ID)
@@ -3816,7 +3700,6 @@ func TestWorkflowStepLookupScopesThroughParentWorkflowUnderRLS(t *testing.T) {
 		ID,
 		foreignAfterDelete.
 			ID)
-
 }
 
 func TestWorkflowRun_CRUD(t *testing.T) {
@@ -3841,9 +3724,7 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWorkflowRun(ctx,
 		run1))
-	require.NotEqual(t, "",
-
-		run1.ID)
+	require.NotEmpty(t, run1.ID)
 	require.Equal(t, domain.
 		WfStatusPending,
 		run1.
@@ -4036,7 +3917,6 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 			WfStatusCompleted,
 
 		map[string]any{"bad_field": "x"}))
-
 }
 
 func TestWorkflowStepRun_CRUD(t *testing.T) {
@@ -4083,9 +3963,7 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		DepsRequired:   0,
 	}
 	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
-	require.NotEqual(t, "",
-
-		sr.ID)
+	require.NotEmpty(t, sr.ID)
 	require.Equal(t, domain.
 		StepPending,
 		sr.Status,
@@ -4170,7 +4048,6 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		sr.ID, domain.
 			StepCompleted,
 		map[string]any{"bad_field": "x"}))
-
 }
 
 func TestWorkflowStepRun_TargetedListings(t *testing.T) {
@@ -4192,7 +4069,6 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 	for _, step := range steps {
 		require.NoError(t, q.CreateWorkflowStep(ctx,
 			step))
-
 	}
 
 	run := &domain.WorkflowRun{WorkflowID: workflow.ID, ProjectID: workflow.ProjectID}
@@ -4211,7 +4087,6 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 	}
 	for i := range seed {
 		require.NoError(t, q.CreateWorkflowStepRun(ctx, &seed[i]))
-
 	}
 
 	running, err := q.ListRunningStepRunsByWorkflowRun(ctx, run.ID, 100)
@@ -4244,7 +4119,6 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 			StepPending ||
 		statuses["d"] != domain.
 			StepWaiting)
-
 }
 
 func TestWorkflowStepRun_GetOutputs(t *testing.T) {
@@ -4326,8 +4200,7 @@ func TestWorkflowStepRun_GetOutputs(t *testing.T) {
 
 	empty, err := q.GetStepOutputs(ctx, run.ID, []string{"missing"})
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func mustCreateJob(t *testing.T, ctx context.Context, q *store.Queries, projectID string) *domain.Job {
@@ -4391,7 +4264,6 @@ func assertJobEqual(t *testing.T, want, got *domain.Job) {
 
 		want.PayloadSchema,
 	))
-
 }
 
 func assertRunEqual(t *testing.T, want, got *domain.JobRun) {
@@ -4440,7 +4312,6 @@ func assertTimePtrEqual(t *testing.T, field string, want, got *time.Time) {
 		nil,
 	)
 	require.True(t, want.Equal(*got))
-
 }
 
 func extractJobCreatedAt(jobs []domain.Job) []time.Time {
@@ -4467,7 +4338,6 @@ func assertTimesDesc(t *testing.T, times []time.Time) {
 	for i := 1; i < len(times); i++ {
 		require.False(t, times[i-
 			1].Before(times[i]))
-
 	}
 }
 
@@ -4477,7 +4347,6 @@ func assertTimesAsc(t *testing.T, times []time.Time) {
 	for i := 1; i < len(times); i++ {
 		require.False(t, times[i].Before(
 			times[i-1]))
-
 	}
 }
 
@@ -4488,7 +4357,6 @@ func assertEventTimesAsc(t *testing.T, events []domain.RunEvent) {
 		require.False(t, events[i].CreatedAt.
 			Before(events[i-
 				1].CreatedAt))
-
 	}
 }
 
@@ -4548,8 +4416,7 @@ func TestQuota_CountProjectQueuedRuns(t *testing.T) {
 
 	count, err := q.CountProjectQueuedRuns(ctx, job.ProjectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestQuota_CountProjectActiveRuns(t *testing.T) {
@@ -4590,8 +4457,7 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 
 	count, err := q.CountProjectActiveRuns(ctx, job.ProjectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestQuota_GetProjectQuota(t *testing.T) {
@@ -4629,7 +4495,6 @@ func TestQuota_GetProjectQuota(t *testing.T) {
 	missing, err := q.GetProjectQuota(ctx, scopedProject(testutil.ID("project-quota-missing")))
 	require.NoError(t, err)
 	require.Nil(t, missing)
-
 }
 
 func TestRunMgmt_ListStaleRuns(t *testing.T) {
@@ -4782,7 +4647,6 @@ func TestRunMgmt_ListDueRuns(t *testing.T) {
 
 		runs[0].
 			ID)
-
 }
 
 func TestRunMgmt_ListExpiredRuns(t *testing.T) {
@@ -4923,7 +4787,6 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 	missing, err := q.FindRecentRunByPayload(ctx, job.ID, json.RawMessage(`{"kind":"other"}`), since)
 	require.NoError(t, err)
 	require.Nil(t, missing)
-
 }
 
 func TestAnalytics_CountRunsForJobSince(t *testing.T) {
@@ -4975,8 +4838,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 
 	count, err := q.CountRunsForJobSince(ctx, job.ID, since)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestEvents_ListEventsByRunFiltered(t *testing.T) {
@@ -4998,7 +4860,6 @@ func TestEvents_ListEventsByRunFiltered(t *testing.T) {
 	for i := range events {
 		require.NoError(t, q.InsertEvent(
 			ctx, events[i]))
-
 	}
 
 	allForRun, err := q.ListEventsByRunFiltered(ctx, run.ID, "", "", 100, nil)
@@ -5026,7 +4887,6 @@ func TestEvents_ListEventsByRunFiltered(t *testing.T) {
 		1)
 	require.Equal(t, events[0].ID, infoLogs[0].
 		ID)
-
 }
 
 func TestWorkflowRunLabels_CRUD(t *testing.T) {
@@ -5077,8 +4937,7 @@ func TestWorkflowRunLabels_CRUD(t *testing.T) {
 	// Empty for unknown run
 	empty, err := q.ListWorkflowRunLabels(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestWorkflowStepApproval_CRUD(t *testing.T) {
@@ -5162,7 +5021,6 @@ func TestWorkflowStepApproval_CRUD(t *testing.T) {
 	missing, err := q.GetWorkflowStepApprovalByStepRunID(ctx, newID())
 	require.NoError(t, err)
 	require.Nil(t, missing)
-
 }
 
 func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
@@ -5201,10 +5059,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.Equal(t, "processing",
 
 		firstClaim[0].Status)
-	require.NotEqual(t, "",
-
-		firstClaim[0].ClaimToken,
-	)
+	require.NotEmpty(t, firstClaim[0].ClaimToken)
 	require.NotNil(t, firstClaim[0].LeaseExpiry)
 
 	secondClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, time.Minute)
@@ -5216,7 +5071,6 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 			ID, s.
 			ChannelID,
 		)
-
 	}
 
 	expiringDelivery := &domain.NotificationDelivery{
@@ -5299,7 +5153,7 @@ func TestCountRunningWorkflowRuns(t *testing.T) {
 	// No runs yet
 	count, err := q.CountRunningWorkflowRuns(ctx, wf.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Equal(t, 0, count)
 
 	// Create pending run (not running)
 	wfRun1 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
@@ -5320,8 +5174,7 @@ func TestCountRunningWorkflowRuns(t *testing.T) {
 
 	count, err = q.CountRunningWorkflowRuns(ctx, wf.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestGetStepRunByWorkflowRunAndRef(t *testing.T) {
@@ -5354,7 +5207,6 @@ func TestGetStepRunByWorkflowRunAndRef(t *testing.T) {
 
 		got.StepRef,
 	)
-
 }
 
 func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
@@ -5407,14 +5259,12 @@ func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
 
 	// Verify the completed run is gone
 	_, err = q.GetWorkflowRun(ctx, wfRun.ID)
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowRunNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrWorkflowRunNotFound)
 
 	// Verify the running run still exists
 	_, err = q.GetWorkflowRun(ctx, wfRun2.ID)
 	require.NoError(t, err)
-
 }
 
 func TestGetWorkflowRunsByParent(t *testing.T) {
@@ -5451,8 +5301,7 @@ func TestGetWorkflowRunsByParent(t *testing.T) {
 	// Empty for unknown parent
 	empty, err := q.GetWorkflowRunsByParent(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListDeadLetterRuns(t *testing.T) {
@@ -5496,7 +5345,6 @@ func TestListDeadLetterRuns(t *testing.T) {
 
 		runs[0].Status,
 	)
-
 }
 
 func TestSumRunCostMicrousd(t *testing.T) {
@@ -5525,7 +5373,6 @@ func TestSumRunCostMicrousd(t *testing.T) {
 	require.EqualValues(t, 3500,
 		total,
 	)
-
 }
 
 func TestSumProjectDailyCostMicrousd(t *testing.T) {
@@ -5555,7 +5402,6 @@ func TestSumProjectDailyCostMicrousd(t *testing.T) {
 	emptyTotal, err := q.SumProjectDailyCostMicrousd(ctx, testutil.ID("project-nonexistent"), "UTC")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, emptyTotal)
-
 }
 
 func TestIncrementStepRunAttempt(t *testing.T) {
@@ -5593,7 +5439,6 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 	// Optimistic lock: trying to increment to 3 again should fail (current is 3, expects 2)
 
 	// Unknown step run should fail
-
 }
 
 func TestListCronWorkflows(t *testing.T) {
@@ -5665,7 +5510,6 @@ func TestListCronWorkflows(t *testing.T) {
 	require.Equal(t, wf1.ID,
 
 		cronWfs[0].ID)
-
 }
 
 func TestListRunLineage(t *testing.T) {
@@ -5725,7 +5569,6 @@ func TestListRunLineage(t *testing.T) {
 	assert.JSONEq(t, `{"lineage":true}`, string(last.Result))
 
 	// Should be ordered by lineage_depth ASC (run1 first)
-
 }
 
 // Store integration tests for untested methods + edge cases
@@ -5775,10 +5618,8 @@ func TestGetDebugBundle(t *testing.T) {
 
 	// Nonexistent run
 	_, err = q.GetDebugBundle(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestGetDebugBundle_EmptyCollections(t *testing.T) {
@@ -5795,21 +5636,14 @@ func TestGetDebugBundle_EmptyCollections(t *testing.T) {
 		Run)
 	require.NotNil(t, bundle.
 		Events)
-	require.Len(t, bundle.Events,
-
-		0)
+	require.Empty(t, bundle.Events)
 	require.NotNil(t, bundle.
 		Checkpoints,
 	)
-	require.Len(t, bundle.Checkpoints,
-
-		0)
+	require.Empty(t, bundle.Checkpoints)
 	require.NotNil(t, bundle.
 		Outputs)
-	require.Len(t, bundle.Outputs,
-
-		0)
-
+	require.Empty(t, bundle.Outputs)
 }
 
 func TestUpdateRunDebugMode(t *testing.T) {
@@ -5844,10 +5678,8 @@ func TestUpdateRunDebugMode(t *testing.T) {
 
 	// Nonexistent run
 	err = q.UpdateRunDebugMode(ctx, scopedProject(newID()), newID(), true)
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestCreateWorkflowVersionSnapshot(t *testing.T) {
@@ -5895,10 +5727,8 @@ func TestCreateWorkflowVersionSnapshot(t *testing.T) {
 
 	// Snapshot nonexistent workflow
 	err = q.CreateWorkflowVersionSnapshot(ctx, newID(), 1)
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWorkflowNotFound)
 }
 
 func TestListStepsByWorkflowVersion_Empty(t *testing.T) {
@@ -5909,8 +5739,7 @@ func TestListStepsByWorkflowVersion_Empty(t *testing.T) {
 	// No snapshot exists for this workflow/version
 	steps, err := q.ListStepsByWorkflowVersion(ctx, newID(), 99)
 	require.NoError(t, err)
-	require.Len(t, steps, 0)
-
+	require.Empty(t, steps)
 }
 
 func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
@@ -5934,7 +5763,7 @@ func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
 	// Update workflow to v2
 	wf.Name = "wf-multi-v2"
 	require.NoError(t, q.UpdateWorkflow(ctx, wf))
-	require.EqualValues(t, 2, wf.
+	require.Equal(t, 2, wf.
 		Version,
 	)
 
@@ -5961,7 +5790,6 @@ func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
 	require.Len(t, v2Steps,
 
 		2)
-
 }
 
 func TestUpsertRunOutput_Dedicated(t *testing.T) {
@@ -6012,7 +5840,6 @@ func TestUpsertRunOutput_Dedicated(t *testing.T) {
 		json.RawMessage(`42`)))
 	require.True(t, jsonEqual(outputs[0].Schema,
 		json.RawMessage(`{"type":"number"}`)))
-
 }
 
 func TestListRunOutputs_Dedicated(t *testing.T) {
@@ -6034,7 +5861,6 @@ func TestListRunOutputs_Dedicated(t *testing.T) {
 		}
 		require.NoError(t, q.UpsertRunOutput(ctx,
 			out))
-
 	}
 
 	outputs, err := q.ListRunOutputs(ctx, run.ID, 100, nil)
@@ -6058,8 +5884,7 @@ func TestListRunOutputs_Dedicated(t *testing.T) {
 	// Empty for unknown run
 	empty, err := q.ListRunOutputs(ctx, newID(), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestRunOutput_NullSchema(t *testing.T) {
@@ -6090,7 +5915,6 @@ func TestRunOutput_NullSchema(t *testing.T) {
 	require.True(t, jsonEqual(outputs[0].Value,
 		json.RawMessage(`{"data":"hello"}`)),
 	)
-
 }
 
 func TestRunOutput_LargeValue(t *testing.T) {
@@ -6131,7 +5955,6 @@ func TestRunOutput_LargeValue(t *testing.T) {
 		json.RawMessage(largeJSON.
 			String())),
 	)
-
 }
 
 func TestListJobsByGroup(t *testing.T) {
@@ -6155,7 +5978,6 @@ func TestListJobsByGroup(t *testing.T) {
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET group_id = $1 WHERE id = $2`, group.ID, job.ID)
 		require.NoError(t, err)
-
 	}
 
 	// Create a job NOT in the group
@@ -6174,8 +5996,7 @@ func TestListJobsByGroup(t *testing.T) {
 	// Nonexistent group returns empty
 	empty, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListJobsByGroup_Pagination(t *testing.T) {
@@ -6197,7 +6018,6 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET group_id = $1 WHERE id = $2`, group.ID, job.ID)
 		require.NoError(t, err)
-
 	}
 
 	// Page 1: limit=2
@@ -6217,7 +6037,6 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 			require.NotEqual(t, j2.
 				ID,
 				j1.ID)
-
 		}
 	}
 
@@ -6226,7 +6045,6 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 	page3, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &domain.PageCursor{CreatedAt: cursor2})
 	require.NoError(t, err)
 	require.Len(t, page3, 1)
-
 }
 
 func TestGetWorkflowBySlug(t *testing.T) {
@@ -6266,22 +6084,19 @@ func TestGetWorkflowBySlug(t *testing.T) {
 		got.Description,
 	)
 	require.True(t, got.Enabled)
-	require.EqualValues(t, 300, got.
+	require.Equal(t, 300, got.
 		TimeoutSecs,
 	)
 
 	// Nonexistent slug
 	_, err = q.GetWorkflowBySlug(ctx, projectID, "nonexistent-slug")
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrWorkflowNotFound)
 
 	// Wrong project
 	_, err = q.GetWorkflowBySlug(ctx, testutil.ID("wrong-project"), "my-workflow-slug")
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWorkflowNotFound)
 }
 
 func TestListWorkflowRunsByProject(t *testing.T) {
@@ -6370,8 +6185,7 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 	// Different project should be empty
 	empty, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), nil, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestWorkflowVersionSnapshot(t *testing.T) {
@@ -6397,7 +6211,6 @@ func TestWorkflowVersionSnapshot(t *testing.T) {
 
 		steps[0].
 			StepRef)
-
 }
 
 func TestCreateProjectRole(t *testing.T) {
@@ -6413,12 +6226,9 @@ func TestCreateProjectRole(t *testing.T) {
 	}
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
-	require.NotEqual(t, "",
-
-		role.ID)
+	require.NotEmpty(t, role.ID)
 	require.False(t, role.CreatedAt.
 		IsZero())
-
 }
 
 func TestCreateProjectRole_DuplicateName(t *testing.T) {
@@ -6441,7 +6251,6 @@ func TestCreateProjectRole_DuplicateName(t *testing.T) {
 	}
 	err := q.CreateProjectRole(ctx, role2)
 	require.Error(t, err)
-
 }
 
 func TestListProjectRoles(t *testing.T) {
@@ -6457,13 +6266,11 @@ func TestListProjectRoles(t *testing.T) {
 		}
 		require.NoError(t, q.CreateProjectRole(ctx,
 			role))
-
 	}
 
 	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(testutil.ID("proj-list-roles")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, 3)
-
 }
 
 func TestDeleteProjectRole_SystemProtected(t *testing.T) {
@@ -6481,11 +6288,9 @@ func TestDeleteProjectRole_SystemProtected(t *testing.T) {
 		role))
 
 	err := q.DeleteProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
-	require.True(t, errors.Is(err, store.
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestAssignMemberRole_Upsert(t *testing.T) {
@@ -6534,7 +6339,6 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 		ID,
 		got.RoleID,
 	)
-
 }
 
 func TestGetUserPermissions(t *testing.T) {
@@ -6561,7 +6365,6 @@ func TestGetUserPermissions(t *testing.T) {
 	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-perms")), "user-perms")
 	require.NoError(t, err)
 	require.Len(t, perms, 3)
-
 }
 
 func TestGetUserPermissionsWithVersion(t *testing.T) {
@@ -6590,8 +6393,7 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 	require.False(t, len(perms) != 1 ||
 		perms[0] != "jobs:read",
 	)
-	require.False(t, version <=
-		0)
+	require.Positive(t, version)
 
 	role.Permissions = []string{"jobs:read", "jobs:write"}
 	require.NoError(t, q.UpdateProjectRole(ctx,
@@ -6600,10 +6402,7 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 	perms, updatedVersion, err := q.GetUserPermissionsWithVersionScoped(ctx, scopedProject(testutil.ID("proj-perms-version")), "user-perms-version")
 	require.NoError(t, err)
 	require.Len(t, perms, 2)
-	require.False(t, updatedVersion <=
-		version,
-	)
-
+	require.Greater(t, updatedVersion, version)
 }
 
 func TestGetUserPermissions_NoRole(t *testing.T) {
@@ -6614,7 +6413,6 @@ func TestGetUserPermissions_NoRole(t *testing.T) {
 	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-no-role")), "unknown-user")
 	require.NoError(t, err)
 	require.Nil(t, perms)
-
 }
 
 func TestCreateProjectRole_RejectsCrossProjectParent(t *testing.T) {
@@ -6637,11 +6435,9 @@ func TestCreateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 		ParentRoleID: foreign.ID,
 	}
 	err := q.CreateProjectRole(ctx, local)
-	require.True(t, errors.Is(err, store.
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
@@ -6667,11 +6463,9 @@ func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 
 	local.ParentRoleID = foreign.ID
 	err := q.UpdateProjectRole(ctx, scopedProject(local.ProjectID), local)
-	require.True(t, errors.Is(err, store.
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
@@ -6722,7 +6516,6 @@ func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
 		Contains(
 			perms, "rbac:manage",
 		))
-
 }
 
 func TestResourcePolicy_CRUD(t *testing.T) {
@@ -6739,9 +6532,7 @@ func TestResourcePolicy_CRUD(t *testing.T) {
 	}
 	require.NoError(t, q.CreateResourcePolicy(
 		ctx, p))
-	require.NotEqual(t, "",
-
-		p.ID)
+	require.NotEmpty(t, p.ID)
 
 	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), "user-pol")
 	require.NoError(t, err)
@@ -6764,7 +6555,6 @@ func TestResourcePolicy_CRUD(t *testing.T) {
 	actions2, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), "user-pol")
 	require.NoError(t, err)
 	require.Nil(t, actions2)
-
 }
 
 func TestUpsertKnownActor(t *testing.T) {
@@ -6788,7 +6578,6 @@ func TestUpsertKnownActor(t *testing.T) {
 
 		actor.Name,
 	)
-
 }
 
 func TestUpsertKnownActor_PreservesExisting(t *testing.T) {
@@ -6817,7 +6606,6 @@ func TestUpsertKnownActor_PreservesExisting(t *testing.T) {
 
 		actor.
 			Email)
-
 }
 
 func TestGetKnownActor_NotFound(t *testing.T) {
@@ -6828,7 +6616,6 @@ func TestGetKnownActor_NotFound(t *testing.T) {
 	actor, err := q.GetKnownActor(ctx, "nonexistent")
 	require.NoError(t, err)
 	require.Nil(t, actor)
-
 }
 
 func TestCreateJob_SetsVersionID(t *testing.T) {
@@ -6840,10 +6627,7 @@ func TestCreateJob_SetsVersionID(t *testing.T) {
 	job.CreatedBy = "user-creator"
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NotEqual(t, "",
-
-		job.VersionID,
-	)
+	require.NotEmpty(t, job.VersionID)
 	require.Equal(t, "user-creator",
 
 		job.CreatedBy,
@@ -6861,7 +6645,6 @@ func TestCreateJob_SetsVersionID(t *testing.T) {
 
 		got.CreatedBy,
 	)
-
 }
 
 func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
@@ -6882,11 +6665,7 @@ func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
 
 		job.VersionID,
 	)
-	require.NotEqual(t, "",
-
-		job.VersionID,
-	)
-
+	require.NotEmpty(t, job.VersionID)
 }
 
 func TestCreateWorkflow_SetsVersionID(t *testing.T) {
@@ -6902,10 +6681,7 @@ func TestCreateWorkflow_SetsVersionID(t *testing.T) {
 		CreatedBy: "user-wf-creator",
 	}
 	require.NoError(t, q.CreateWorkflow(ctx, w))
-	require.NotEqual(t, "",
-
-		w.VersionID,
-	)
+	require.NotEmpty(t, w.VersionID)
 	require.Equal(t, domain.
 		VersionPolicyPin,
 
@@ -6923,7 +6699,6 @@ func TestCreateWorkflow_SetsVersionID(t *testing.T) {
 
 		got.CreatedBy,
 	)
-
 }
 
 func TestUpdateWorkflow_GeneratesNewVersionID(t *testing.T) {
@@ -6948,12 +6723,8 @@ func TestUpdateWorkflow_GeneratesNewVersionID(t *testing.T) {
 
 		w.VersionID,
 	)
-	require.NotEqual(t, "",
-
-		w.VersionID,
-	)
-	require.EqualValues(t, 2, w.Version)
-
+	require.NotEmpty(t, w.VersionID)
+	require.Equal(t, 2, w.Version)
 }
 
 func TestCreateJob_DefaultVersionPolicy(t *testing.T) {
@@ -6972,7 +6743,6 @@ func TestCreateJob_DefaultVersionPolicy(t *testing.T) {
 
 		got.VersionPolicy,
 	)
-
 }
 
 func TestDeleteResourcePolicy_NotFound(t *testing.T) {
@@ -6981,10 +6751,8 @@ func TestDeleteResourcePolicy_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, _, err := q.DeleteResourcePolicy(ctx, testutil.ID("proj-missing"), testutil.ID("nonexistent-policy-id"))
-	require.True(t, errors.Is(err, store.
-		ErrResourcePolicyNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrResourcePolicyNotFound)
 }
 
 func TestRemoveMemberRole_NotFound(t *testing.T) {
@@ -6993,10 +6761,8 @@ func TestRemoveMemberRole_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.RemoveMemberRole(ctx, testutil.ID("proj-nonexistent"), "user-nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrMemberNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrMemberNotFound)
 }
 
 func TestUpdateProjectRole(t *testing.T) {
@@ -7029,7 +6795,6 @@ func TestUpdateProjectRole(t *testing.T) {
 
 		2,
 	)
-
 }
 
 func TestUpdateProjectRole_SystemRoleBlocked(t *testing.T) {
@@ -7048,11 +6813,9 @@ func TestUpdateProjectRole_SystemRoleBlocked(t *testing.T) {
 
 	role.Name = "hacked"
 	err := q.UpdateProjectRole(ctx, scopedProject(role.ProjectID), role)
-	require.True(t, errors.Is(err, store.
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestListProjectMembers(t *testing.T) {
@@ -7076,7 +6839,6 @@ func TestListProjectMembers(t *testing.T) {
 		}
 		require.NoError(t, q.AssignMemberRole(ctx,
 			m))
-
 	}
 
 	members, err := q.ListProjectMembersScoped(ctx, scopedProject(testutil.ID("proj-list-members")), 100, nil)
@@ -7084,7 +6846,6 @@ func TestListProjectMembers(t *testing.T) {
 	require.Len(t, members,
 
 		3)
-
 }
 
 func TestListJobsByTag_KeyOnly(t *testing.T) {
@@ -7105,8 +6866,7 @@ func TestListJobsByTag_KeyOnly(t *testing.T) {
 	// Key doesn't exist
 	jobs2, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-key")), "missing", "", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, jobs2, 0)
-
+	require.Empty(t, jobs2)
 }
 
 func TestListJobsByTag_KeyValue(t *testing.T) {
@@ -7131,7 +6891,6 @@ func TestListJobsByTag_KeyValue(t *testing.T) {
 
 		jobs[0].
 			ID)
-
 }
 
 func TestListWorkflowsByTag(t *testing.T) {
@@ -7157,10 +6916,7 @@ func TestListWorkflowsByTag(t *testing.T) {
 	// Wrong value
 	workflows2, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "wrong", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows2,
-
-		0)
-
+	require.Empty(t, workflows2)
 }
 
 func TestJobEmptyTags(t *testing.T) {
@@ -7178,7 +6934,6 @@ func TestJobEmptyTags(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got.
 		Tags)
-
 }
 
 // Test hardening: RBAC store
@@ -7202,11 +6957,9 @@ func TestDeleteProjectRole_CustomRole(t *testing.T) {
 
 	// Verify it's gone.
 	_, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
-	require.True(t, errors.Is(err, store.
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestGetMemberRole_Exists(t *testing.T) {
@@ -7243,7 +6996,6 @@ func TestGetMemberRole_Exists(t *testing.T) {
 		got.
 			GrantedBy,
 	)
-
 }
 
 func TestGetMemberRole_NotExists(t *testing.T) {
@@ -7254,7 +7006,6 @@ func TestGetMemberRole_NotExists(t *testing.T) {
 	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-nonexistent")), "user-nonexistent")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 func TestCreateResourcePolicy_Upsert(t *testing.T) {
@@ -7289,7 +7040,6 @@ func TestCreateResourcePolicy_Upsert(t *testing.T) {
 	require.Len(t, actions,
 
 		2)
-
 }
 
 func TestResourcePolicy_ProjectScopedLookupAndDelete(t *testing.T) {
@@ -7307,7 +7057,6 @@ func TestResourcePolicy_ProjectScopedLookupAndDelete(t *testing.T) {
 		}
 		require.NoError(t, q.CreateResourcePolicy(
 			ctx, p))
-
 	}
 
 	a, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-scope-a")), "job", testutil.ID("shared-job"), 10, nil)
@@ -7345,10 +7094,7 @@ func TestListResourcePolicies_Empty(t *testing.T) {
 	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-empty")), "job", testutil.ID("nonexistent"), 50, nil)
 	require.NoError(t, err)
 	require.NotNil(t, policies)
-	require.Len(t, policies,
-
-		0)
-
+	require.Empty(t, policies)
 }
 
 func TestListResourcePolicies_MultipleUsers(t *testing.T) {
@@ -7366,7 +7112,6 @@ func TestListResourcePolicies_MultipleUsers(t *testing.T) {
 		}
 		require.NoError(t, q.CreateResourcePolicy(
 			ctx, p))
-
 	}
 
 	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-multi")), "workflow", testutil.ID("wf-1"), 50, nil)
@@ -7374,7 +7119,6 @@ func TestListResourcePolicies_MultipleUsers(t *testing.T) {
 	require.Len(t, policies,
 
 		3)
-
 }
 
 func TestGetResourcePolicies_WrongUser(t *testing.T) {
@@ -7395,7 +7139,6 @@ func TestGetResourcePolicies_WrongUser(t *testing.T) {
 	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-wrong")), "job", testutil.ID("job-1"), "user-b")
 	require.NoError(t, err)
 	require.Nil(t, actions)
-
 }
 
 func TestListProjectRoles_EmptyProject(t *testing.T) {
@@ -7405,8 +7148,7 @@ func TestListProjectRoles_EmptyProject(t *testing.T) {
 
 	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(testutil.ID("proj-no-roles")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, roles, 0)
-
+	require.Empty(t, roles)
 }
 
 func TestGetUserPermissions_WildcardRole(t *testing.T) {
@@ -7434,7 +7176,6 @@ func TestGetUserPermissions_WildcardRole(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, len(perms) != 1 ||
 		perms[0] != "*")
-
 }
 
 func TestCreateProjectRole_IDAutoGenerated(t *testing.T) {
@@ -7449,10 +7190,7 @@ func TestCreateProjectRole_IDAutoGenerated(t *testing.T) {
 	}
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
-	require.NotEqual(t, "",
-
-		role.ID)
-
+	require.NotEmpty(t, role.ID)
 }
 
 func TestUpdateProjectRole_NameChange(t *testing.T) {
@@ -7483,7 +7221,6 @@ func TestUpdateProjectRole_NameChange(t *testing.T) {
 
 		got.Description,
 	)
-
 }
 
 // Test hardening: Actors
@@ -7519,7 +7256,6 @@ func TestUpsertKnownActor_UpdateEmail(t *testing.T) {
 	)
 
 	// Name should be preserved (empty string in second upsert).
-
 }
 
 func TestUpsertKnownActor_BothEmpty(t *testing.T) {
@@ -7548,7 +7284,6 @@ func TestUpsertKnownActor_BothEmpty(t *testing.T) {
 	require.Equal(t, "Bob",
 
 		got.Name)
-
 }
 
 func TestUpsertKnownActor_SyncedAtUpdates(t *testing.T) {
@@ -7574,7 +7309,6 @@ func TestUpsertKnownActor_SyncedAtUpdates(t *testing.T) {
 	require.False(t, got2.SyncedAt.
 		Before(got1.
 			SyncedAt))
-
 }
 
 func TestGetKnownActor_AllFields(t *testing.T) {
@@ -7601,12 +7335,11 @@ func TestGetKnownActor_AllFields(t *testing.T) {
 			Name)
 	require.False(t, got.SyncedAt.
 		IsZero())
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		AvatarURL,
 	)
 
 	// AvatarURL is not set via upsert, so it should be empty.
-
 }
 
 // Test hardening: Jobs with new fields
@@ -7637,10 +7370,9 @@ func TestCreateJob_UpdatedByEmpty(t *testing.T) {
 
 		got.CreatedBy,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		UpdatedBy,
 	)
-
 }
 
 func TestUpdateJob_SetsUpdatedBy(t *testing.T) {
@@ -7668,7 +7400,6 @@ func TestUpdateJob_SetsUpdatedBy(t *testing.T) {
 		got.
 			UpdatedBy,
 	)
-
 }
 
 func TestUpdateJob_VersionIncrements(t *testing.T) {
@@ -7679,23 +7410,22 @@ func TestUpdateJob_VersionIncrements(t *testing.T) {
 	job := baseJob(newID(), testutil.ID("proj-ver-inc"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.EqualValues(t, 1, job.
+	require.Equal(t, 1, job.
 		Version)
 
 	job.Name = "Update 1"
 	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, _ := q.GetJob(ctx, job.ID)
-	require.EqualValues(t, 2, got.
+	require.Equal(t, 2, got.
 		Version)
 
 	got.Name = "Update 2"
 	require.NoError(t, q.UpdateJob(ctx, scopedProject(got.ProjectID), got))
 
 	got2, _ := q.GetJob(ctx, job.ID)
-	require.EqualValues(t, 3, got2.
+	require.Equal(t, 3, got2.
 		Version)
-
 }
 
 func TestCreateJob_RefusesAVersionPolicyOtherThanPin(t *testing.T) {
@@ -7718,10 +7448,8 @@ func TestDeleteJob_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.DeleteJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"))
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestDeleteJob_NoRunsSuccess(t *testing.T) {
@@ -7735,10 +7463,8 @@ func TestDeleteJob_NoRunsSuccess(t *testing.T) {
 	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestDeleteJob_ActiveRunsBlocked(t *testing.T) {
@@ -7757,10 +7483,8 @@ func TestDeleteJob_ActiveRunsBlocked(t *testing.T) {
 		run))
 
 	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobHasActiveRuns,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobHasActiveRuns)
 }
 
 func TestDeleteJob_CompletedRunsAllowed(t *testing.T) {
@@ -7816,10 +7540,7 @@ func TestListJobs_IncludesNewFields(t *testing.T) {
 	jobs, err := q.ListJobs(ctx, scopedProject(projID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	require.NotEqual(t, "",
-
-		jobs[0].VersionID,
-	)
+	require.NotEmpty(t, jobs[0].VersionID)
 	require.Equal(t, "list-creator",
 
 		jobs[0].CreatedBy,
@@ -7827,7 +7548,6 @@ func TestListJobs_IncludesNewFields(t *testing.T) {
 	require.False(t, jobs[0].
 		Tags ==
 		nil || jobs[0].Tags["env"] != "prod")
-
 }
 
 func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
@@ -7844,10 +7564,7 @@ func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
 
 	got, err := q.GetJobBySlug(ctx, scopedProject(projID), job.Slug)
 	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		got.VersionID,
-	)
+	require.NotEmpty(t, got.VersionID)
 	require.Equal(t, domain.
 		VersionPolicyPin,
 
@@ -7856,7 +7573,6 @@ func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
 	require.Equal(t, "premium",
 
 		got.Tags["tier"])
-
 }
 
 // Test hardening: Workflows with new fields
@@ -7882,7 +7598,6 @@ func TestCreateWorkflow_TagsPersisted(t *testing.T) {
 		"core" ||
 		got.Tags["env"] != "staging",
 	)
-
 }
 
 func TestUpdateWorkflow_TagsUpdated(t *testing.T) {
@@ -7939,7 +7654,6 @@ func TestUpdateWorkflow_SetsUpdatedBy(t *testing.T) {
 
 		got.UpdatedBy,
 	)
-
 }
 
 // Test hardening: Tags queries
@@ -7968,8 +7682,7 @@ func TestListJobsByTag_MultipleTagsOnJob(t *testing.T) {
 	// Search for non-existent tag.
 	jobs3, err := q.ListJobsByTag(ctx, scopedProject(projID), "missing", "", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, jobs3, 0)
-
+	require.Empty(t, jobs3)
 }
 
 func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
@@ -8005,7 +7718,6 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 	require.Equal(t, jobB.ID,
 
 		jobsB[0].ID)
-
 }
 
 func TestListJobsByTag_SpecialCharsInTagValue(t *testing.T) {
@@ -8022,7 +7734,6 @@ func TestListJobsByTag_SpecialCharsInTagValue(t *testing.T) {
 	jobs, err := q.ListJobsByTag(ctx, scopedProject(projID), "note", "hello world: special & chars <> 🚀", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-
 }
 
 func TestListWorkflowsByTag_KeyOnly(t *testing.T) {
@@ -8046,7 +7757,6 @@ func TestListWorkflowsByTag_KeyOnly(t *testing.T) {
 	require.Len(t, workflows,
 
 		1)
-
 }
 
 func TestListRunsByProjectFilteredByTag(t *testing.T) {
@@ -8099,7 +7809,6 @@ func TestListRunsByProjectFilteredByTag(t *testing.T) {
 
 		runs[0].
 			ID)
-
 }
 
 func TestListWorkflowRunsByTag(t *testing.T) {
@@ -8139,7 +7848,6 @@ func TestListWorkflowRunsByTag(t *testing.T) {
 	require.Equal(t, wfRun.
 		ID,
 		runs[0].ID)
-
 }
 
 func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
@@ -8221,7 +7929,6 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 	require.False(t, len(resource) !=
 		1 || resource[0].ID !=
 		ev2.ID)
-
 }
 
 func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
@@ -8267,7 +7974,6 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 			require.NotEqual(t, p2.
 				ID,
 				p1.ID)
-
 		}
 	}
 
@@ -8282,7 +7988,6 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 		ids[1] ||
 		ranged[1].
 			ID != ids[2])
-
 }
 
 func TestTagPolicy_CreateListDelete(t *testing.T) {
@@ -8313,7 +8018,7 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	cursor := list[len(list)-1].CreatedAt
 	next, err := q.ListTagPoliciesScoped(ctx, scopedProject(projectID), "job", userID, 10, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
-	require.Len(t, next, 0)
+	require.Empty(t, next)
 
 	deletedProjectID, deletedUserID, err := q.DeleteTagPolicy(ctx, projectID, p1.ID)
 	require.NoError(t, err)
@@ -8324,10 +8029,8 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	)
 
 	_, _, err = q.DeleteTagPolicy(ctx, projectID, p1.ID)
-	require.True(t, errors.Is(err, store.
-		ErrTagPolicyNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrTagPolicyNotFound)
 }
 
 func TestTagPolicy_DeleteIsProjectScoped(t *testing.T) {
@@ -8367,7 +8070,6 @@ func TestTagPolicy_GetActions(t *testing.T) {
 	for _, p := range policies {
 		require.NoError(t, q.CreateTagPolicy(ctx,
 			p))
-
 	}
 
 	tags := map[string]string{"team": "payments", "env": "prod"}
@@ -8383,12 +8085,11 @@ func TestTagPolicy_GetActions(t *testing.T) {
 
 		delete(want, action)
 	}
-	require.Len(t, want, 0)
+	require.Empty(t, want)
 
 	none, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", userID, map[string]string{"team": "core"})
 	require.NoError(t, err)
 	require.Nil(t, none)
-
 }
 
 func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
@@ -8410,11 +8111,9 @@ func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
 	for _, role := range roles {
 		seen[role.Name] = true
 		require.True(t, role.IsSystem)
-
 	}
 	for name := range domain.SystemRolePermissions {
 		require.True(t, seen[name])
-
 	}
 }
 
@@ -8436,7 +8135,6 @@ func TestGetAPIKeyByID(t *testing.T) {
 			key.
 				KeyHash,
 	)
-
 }
 
 func TestMarkAPIKeyRotated(t *testing.T) {
@@ -8465,7 +8163,6 @@ func TestMarkAPIKeyRotated(t *testing.T) {
 		nil ||
 		!got.GraceExpiresAt.
 			Equal(grace))
-
 }
 
 func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
@@ -8483,10 +8180,7 @@ func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
 		oldKey.
 			ID, newKey, grace,
 	))
-	require.NotEqual(t, "",
-
-		newKey.ID,
-	)
+	require.NotEmpty(t, newKey.ID)
 
 	oldStored, err := q.GetAPIKeyByID(ctx, scopedProject(oldKey.ProjectID), oldKey.ID)
 	require.NoError(t, err)
@@ -8500,7 +8194,6 @@ func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
 	require.Nil(t, newStored.
 		RevokedAt,
 	)
-
 }
 
 func TestCreateRotatedAPIKey_RollsBackNewKeyWhenOldKeyCannotBeLinked(t *testing.T) {
@@ -8517,10 +8210,7 @@ func TestCreateRotatedAPIKey_RollsBackNewKeyWhenOldKeyCannotBeLinked(t *testing.
 			Add(time.
 				Hour)),
 	)
-	require.NotEqual(t, "",
-
-		newKey.ID,
-	)
+	require.NotEmpty(t, newKey.ID)
 
 	if _, err := q.GetAPIKeyByID(ctx, scopedProject(newKey.ProjectID), newKey.ID); err == nil {
 		require.Fail(t,
@@ -8572,7 +8262,6 @@ func TestGetJobAtVersion(t *testing.T) {
 			EndpointURL !=
 			job.EndpointURL,
 	)
-
 }
 
 func TestGetJobVersionByVersionID(t *testing.T) {
@@ -8595,14 +8284,13 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, versions, 2)
 	first := versions[1]
-	require.NotEqual(t, "", first.VersionID)
+	require.NotEmpty(t, first.VersionID)
 
 	got, err := q.GetJobVersionByVersionID(ctx, scopedProject(job.ProjectID), job.ID, first.VersionID)
 	require.NoError(t, err)
 	require.Equal(t, first.ID, got.ID)
 	require.Equal(t, 1, got.Version)
 	require.Equal(t, "job-version-id-v1", got.Name)
-
 }
 
 func TestListWorkflowVersions(t *testing.T) {
@@ -8664,7 +8352,6 @@ func TestListWorkflowVersions(t *testing.T) {
 	require.False(t, versions[0].Version !=
 		2 ||
 		versions[1].Version != 1)
-
 }
 
 func TestGetWorkflowVersionByVersionID(t *testing.T) {
@@ -8700,10 +8387,7 @@ func TestGetWorkflowVersionByVersionID(t *testing.T) {
 	require.Len(t, versions,
 
 		1)
-	require.NotEqual(t, "",
-
-		versions[0].VersionID,
-	)
+	require.NotEmpty(t, versions[0].VersionID)
 
 	got, err := q.GetWorkflowVersionByVersionID(ctx, wf.ID, versions[0].VersionID)
 	require.NoError(t, err)
@@ -8714,7 +8398,6 @@ func TestGetWorkflowVersionByVersionID(t *testing.T) {
 		got.Version !=
 			wf.Version,
 	)
-
 }
 
 func TestRetryWebhookDelivery(t *testing.T) {
@@ -8768,7 +8451,6 @@ func TestRetryWebhookDelivery(t *testing.T) {
 		DeliveredAt !=
 		nil,
 	)
-
 }
 
 func TestListPendingWebhookRetries(t *testing.T) {
@@ -8794,7 +8476,6 @@ func TestListPendingWebhookRetries(t *testing.T) {
 	failedDue := &domain.WebhookDelivery{RunID: run.ID, JobID: job.ID, WebhookURL: job.WebhookURL, Status: domain.WebhookStatusFailed, Attempts: 1, MaxAttempts: 5, NextRetryAt: &past}
 	for _, d := range []*domain.WebhookDelivery{due, notDue, failedDue} {
 		require.NoError(t, q.CreateWebhookDelivery(ctx, d))
-
 	}
 
 	pending, err := q.ListPendingWebhookRetries(ctx)
@@ -8802,7 +8483,6 @@ func TestListPendingWebhookRetries(t *testing.T) {
 	require.False(t, len(pending) !=
 		1 || pending[0].ID !=
 		due.ID)
-
 }
 
 func TestClaimDueWebhookDeliveries_LeaseAndTokenBoundUpdate(t *testing.T) {
@@ -8846,15 +8526,11 @@ func TestClaimDueWebhookDeliveries_LeaseAndTokenBoundUpdate(t *testing.T) {
 
 	claimedAgain, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
-	require.Len(t, claimedAgain,
-
-		0)
+	require.Empty(t, claimedAgain)
 
 	listed, err := q.ListPendingWebhookRetries(ctx)
 	require.NoError(t, err)
-	require.Len(t, listed,
-		0,
-	)
+	require.Empty(t, listed)
 
 	wrongToken := claimed[0]
 	wrongToken.ClaimToken = "wrong-token"
@@ -8902,7 +8578,6 @@ func TestClaimDueWebhookDeliveries_LeaseAndTokenBoundUpdate(t *testing.T) {
 		got.
 			NextRetryAt !=
 			nil)
-
 }
 
 func TestDeleteOldWebhookDeliveries(t *testing.T) {
@@ -8927,7 +8602,6 @@ func TestDeleteOldWebhookDeliveries(t *testing.T) {
 	pendingOld := &domain.WebhookDelivery{RunID: run.ID, JobID: job.ID, WebhookURL: job.WebhookURL, Status: domain.WebhookStatusPending, Attempts: 1, MaxAttempts: 3}
 	for _, d := range []*domain.WebhookDelivery{deliveredOld, deadOld, deliveredRecent, pendingOld} {
 		require.NoError(t, q.CreateWebhookDelivery(ctx, d))
-
 	}
 
 	old := time.Now().UTC().Add(-48 * time.Hour)
@@ -8955,7 +8629,7 @@ func TestDeleteOldWebhookDeliveries(t *testing.T) {
 
 	deleted, err := q.DeleteOldWebhookDeliveries(ctx, time.Now().UTC().Add(-24*time.Hour), 10)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, deleted)
+	require.Equal(t, 2, deleted)
 
 	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deliveredOld.ID); err == nil {
 		require.Fail(t,
@@ -9014,7 +8688,6 @@ func TestPauseJobsByGroup(t *testing.T) {
 	)
 	require.False(t, gotOut.
 		Paused)
-
 }
 
 func TestResumeJobsByGroup(t *testing.T) {
@@ -9049,7 +8722,6 @@ func TestResumeJobsByGroup(t *testing.T) {
 		gotB.
 			Paused,
 	)
-
 }
 
 func TestGetPerformanceAnalytics(t *testing.T) {
@@ -9102,7 +8774,7 @@ func TestGetPerformanceAnalytics(t *testing.T) {
 		Throughput.
 		TimedOut !=
 		1)
-	require.EqualValues(t, 24, analytics.
+	require.Equal(t, 24, analytics.
 		Throughput.
 		PeriodHours,
 	)
@@ -9133,7 +8805,6 @@ func TestGetPerformanceAnalytics(t *testing.T) {
 		SuccessRate >
 		0.51,
 	)
-
 }
 
 func TestGetJobHealthStats_RecentWindow(t *testing.T) {
@@ -9152,7 +8823,6 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 	for _, run := range []*domain.JobRun{runRecentCompleted, runRecentFailed, runOldCompleted} {
 		require.NoError(t, pq.Enqueue(ctx,
 			run))
-
 	}
 
 	recentStartA := now.Add(-8 * time.Minute)
@@ -9194,7 +8864,6 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 		stats.SuccessRate >
 			50.01,
 	)
-
 }
 
 func TestEventTriggerCreateAndGetByEventKey(t *testing.T) {
@@ -9239,7 +8908,6 @@ func TestEventTriggerCreateAndGetByEventKey(t *testing.T) {
 
 		trigger.
 			RequestPayload))
-
 }
 
 func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
@@ -9279,7 +8947,6 @@ func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
 		ID,
 		got.ID,
 	)
-
 }
 
 func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
@@ -9344,7 +9011,6 @@ func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
 		ID !=
 		triggerB.ID,
 	)
-
 }
 
 func TestEventTriggerCreate_RejectsDuplicateEventKeyWithinProject(t *testing.T) {
@@ -9377,11 +9043,9 @@ func TestEventTriggerCreate_RejectsDuplicateEventKeyWithinProject(t *testing.T) 
 		first))
 
 	err := q.CreateEventTrigger(ctx, &second)
-	require.True(t, errors.Is(err, store.
-		ErrEventKeyConflict,
-	))
-	require.False(t, strings.Contains(err.Error(), eventKey))
-
+	require.ErrorIs(t, err, store.
+		ErrEventKeyConflict)
+	require.NotContains(t, err.Error(), eventKey)
 }
 
 func TestEventTriggerGetByStepRunID(t *testing.T) {
@@ -9415,7 +9079,6 @@ func TestEventTriggerGetByStepRunID(t *testing.T) {
 	require.Equal(t, trigger.
 		ID, got.
 		ID)
-
 }
 
 func TestEventTriggerGetByJobRunID(t *testing.T) {
@@ -9447,7 +9110,6 @@ func TestEventTriggerGetByJobRunID(t *testing.T) {
 	require.Equal(t, trigger.
 		ID, got.
 		ID)
-
 }
 
 func TestUpdateEventTriggerStatus(t *testing.T) {
@@ -9491,7 +9153,6 @@ func TestUpdateEventTriggerStatus(t *testing.T) {
 
 		got.Error,
 	)
-
 }
 
 func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
@@ -9507,9 +9168,8 @@ func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusReceived, "evt-cas-conflict-"+newID(), now, &receivedAt, nil)
 
 	err := q.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by stale request")
-	require.True(t, errors.Is(err, store.
-		ErrEventTriggerConflict,
-	))
+	require.ErrorIs(t, err, store.
+		ErrEventTriggerConflict)
 
 	got, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
 	require.NoError(t, err)
@@ -9519,7 +9179,6 @@ func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 
 		got.
 			Status)
-
 }
 
 func TestSetEventTriggerSentBy(t *testing.T) {
@@ -9542,7 +9201,6 @@ func TestSetEventTriggerSentBy(t *testing.T) {
 		got.
 			SentBy,
 	)
-
 }
 
 func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
@@ -9564,7 +9222,6 @@ func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
 
 		got.NotifyStatus,
 	)
-
 }
 
 func TestListEventTriggersByProject_Filters(t *testing.T) {
@@ -9606,7 +9263,6 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 
 		bySourceType[0].SourceType,
 	)
-
 }
 
 func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
@@ -9658,7 +9314,6 @@ func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
 	require.Equal(t, prod.ID,
 
 		filtered[0].ID)
-
 }
 
 func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
@@ -9711,7 +9366,6 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		require.NoError(t, q.CreateEventTrigger(ctx,
 			trigger),
 		)
-
 	}
 
 	all, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
@@ -9731,7 +9385,6 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		1 || prod.
 		ReceivedCount !=
 		1)
-
 }
 
 func TestListEventTriggersByKeyPrefix_ProjectScoping(t *testing.T) {
@@ -9784,7 +9437,6 @@ func TestListEventTriggersByProject_Cursor(t *testing.T) {
 
 		list[0].
 			ID)
-
 }
 
 func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
@@ -9822,7 +9474,6 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	require.False(t, !seenStep ||
 		!seenJob,
 	)
-
 }
 
 func TestCancelEventTriggersByWorkflowRun_WaitingOnly(t *testing.T) {
@@ -9858,7 +9509,6 @@ func TestCancelEventTriggersByWorkflowRun_WaitingOnly(t *testing.T) {
 		gotReceived.
 			Status,
 	)
-
 }
 
 func TestCancelEventTriggerByJobRun_WaitingOnly(t *testing.T) {
@@ -9892,7 +9542,6 @@ func TestCancelEventTriggerByJobRun_WaitingOnly(t *testing.T) {
 		gotReceived.
 			Status,
 	)
-
 }
 
 func TestCountEventTriggersFinishedBefore(t *testing.T) {
@@ -9914,7 +9563,6 @@ func TestCountEventTriggersFinishedBefore(t *testing.T) {
 	count, err := q.CountEventTriggersFinishedBefore(ctx, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count)
-
 }
 
 func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
@@ -9969,7 +9617,6 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 		require.NoError(t, q.CreateEventTrigger(ctx,
 			trigger),
 		)
-
 	}
 
 	allProject, err := q.CountEventTriggersFinishedBeforeForProject(ctx, scopedProject(projectID), now.Add(-time.Hour))
@@ -10126,7 +9773,6 @@ func TestBatchReceiveEventTriggers(t *testing.T) {
 		nil ||
 		!gotB.ReceivedAt.
 			Equal(receivedAt))
-
 }
 
 func TestReceiveEventAndRequeueRun(t *testing.T) {
@@ -10208,7 +9854,6 @@ func TestReceiveEventAndRequeueRun(t *testing.T) {
 		ResponsePayload,
 
 		payload))
-
 }
 
 func TestCountActiveEventTriggersByProject(t *testing.T) {
@@ -10229,8 +9874,7 @@ func TestCountActiveEventTriggersByProject(t *testing.T) {
 
 	count, err := q.CountActiveEventTriggersByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestAdvisoryLockTryAndRelease(t *testing.T) {
@@ -10245,7 +9889,6 @@ func TestAdvisoryLockTryAndRelease(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestAdvisoryLockConcurrentAcrossConnections(t *testing.T) {
@@ -10287,7 +9930,6 @@ func TestAdvisoryLockConcurrentAcrossConnections(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestRunWithAdvisoryLockPinsAndReleasesConnection(t *testing.T) {
@@ -10338,7 +9980,6 @@ func TestRunWithAdvisoryLockPinsAndReleasesConnection(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestRunWithAdvisoryLockReportsNotAcquired(t *testing.T) {
@@ -10361,7 +10002,6 @@ func TestRunWithAdvisoryLockReportsNotAcquired(t *testing.T) {
 		require.NoError(t, heldByConn.
 			ReleaseAdvisoryLock(ctx,
 				lockID))
-
 	}()
 
 	ran := false
@@ -10372,7 +10012,6 @@ func TestRunWithAdvisoryLockReportsNotAcquired(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, acquired)
 	require.False(t, ran)
-
 }
 
 func TestRunWithAdvisoryLockReleasesAfterPanic(t *testing.T) {
@@ -10384,7 +10023,6 @@ func TestRunWithAdvisoryLockReleasesAfterPanic(t *testing.T) {
 	func() {
 		defer func() {
 			require.NotNil(t, recover())
-
 		}()
 		_, _ = q.RunWithAdvisoryLock(ctx, lockID, func(context.Context) error {
 			panic("locked section failed")
@@ -10397,7 +10035,6 @@ func TestRunWithAdvisoryLockReleasesAfterPanic(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestAdvisoryLockXactLockWithinTransaction(t *testing.T) {
@@ -10420,7 +10057,6 @@ func TestAdvisoryLockXactLockWithinTransaction(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *store.Queries, projectID string, status domain.RunStateName) (*domain.Job, *domain.JobRun) {

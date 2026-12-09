@@ -273,7 +273,7 @@ func BenchmarkStepFanIn(b *testing.B) {
 				h.callback.WithHandoffGroups()
 			}
 			children := make([]string, width)
-			refs := []string{"root"}
+			refs := append(make([]string, 0, 1+len(children)+1), "root")
 			deps := map[string][]string{}
 			for i := range children {
 				children[i] = fmt.Sprintf("c%03d", i)

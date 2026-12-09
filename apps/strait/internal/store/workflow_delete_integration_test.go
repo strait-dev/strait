@@ -57,7 +57,6 @@ func TestDeleteWorkflow_DeletesTerminalRuns(t *testing.T) {
 	gotTrigger, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
 	require.NoError(t, err)
 	require.Nil(t, gotTrigger)
-
 }
 
 func TestDeleteWorkflow_RejectsActiveRuns(t *testing.T) {

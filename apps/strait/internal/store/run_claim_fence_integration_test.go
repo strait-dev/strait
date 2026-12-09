@@ -102,7 +102,7 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 	t.Run("ACC-089 a holder writes under its own claim", func(t *testing.T) {
 		run, held := claimedRun(t)
 		for name, write := range sdkWrites(q, run) {
-			assert.NoError(t, write(held), name)
+			require.NoError(t, write(held), name)
 		}
 		assert.NoError(t, q.UpdateHeartbeatForActiveRun(held, scopedProject(run.ProjectID), run.ID, 1))
 		assert.NoError(t, complete(held, run.ID, domain.RunStateRunning))
@@ -113,10 +113,10 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 		fresh := reclaim(t, run.ID)
 
 		for name, write := range sdkWrites(q, run) {
-			assert.ErrorIs(t, write(stale), store.ErrRunConflict, name)
+			require.ErrorIs(t, write(stale), store.ErrRunConflict, name)
 		}
-		assert.ErrorIs(t, complete(stale, run.ID, domain.RunStateRunning), store.ErrRunConflict)
-		assert.ErrorIs(t, q.UpdateRunStatusForActiveRun(stale, run.ID, domain.RunStateRunning, domain.RunStateFailed,
+		require.ErrorIs(t, complete(stale, run.ID, domain.RunStateRunning), store.ErrRunConflict)
+		require.ErrorIs(t, q.UpdateRunStatusForActiveRun(stale, run.ID, domain.RunStateRunning, domain.RunStateFailed,
 			map[string]any{"failure_reason": domain.FailureReasonJobError}, 1), store.ErrRunConflict)
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
@@ -129,9 +129,9 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(held, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil))
 
 		for name, write := range sdkWrites(q, run) {
-			assert.NoError(t, write(held), name)
+			require.NoError(t, write(held), name)
 		}
-		assert.Error(t, complete(held, run.ID, domain.RunStateRunning))
+		require.Error(t, complete(held, run.ID, domain.RunStateRunning))
 
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
@@ -143,10 +143,10 @@ func TestSDKWritesAreFencedByTheClaim(t *testing.T) {
 	t.Run("ACC-089 a paused and resumed run refuses the claim it was paused under", func(t *testing.T) {
 		run, held := claimedRun(t)
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStatePaused, nil))
-		assert.ErrorIs(t, complete(held, run.ID, domain.RunStateRunning), store.ErrRunConflict)
+		require.ErrorIs(t, complete(held, run.ID, domain.RunStateRunning), store.ErrRunConflict)
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStatePaused, domain.RunStateQueued, nil))
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
-		assert.ErrorIs(t, complete(held, run.ID, domain.RunStateRunning), store.ErrRunConflict)
+		require.ErrorIs(t, complete(held, run.ID, domain.RunStateRunning), store.ErrRunConflict)
 		assert.ErrorIs(t, q.EnsureRunActiveForAttempt(held, scopedProject(run.ProjectID), run.ID, 1), store.ErrRunConflict)
 	})
 }

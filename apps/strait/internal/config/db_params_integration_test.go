@@ -66,7 +66,6 @@ func TestApplyDBRuntimeParams_ActualSession(t *testing.T) {
 		assert.Equal(t, c.want,
 			got,
 		)
-
 	}
 }
 
@@ -105,5 +104,4 @@ func TestApplyDBRuntimeParams_ZeroLeavesDefaults(t *testing.T) {
 	assert.Equal(t, "0", val)
 
 	// Server default is "0" which pg formats as "0".
-
 }

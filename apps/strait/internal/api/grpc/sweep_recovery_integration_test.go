@@ -72,7 +72,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *te
 
 	finalizer := &sweepRecoveryFinalizer{q: q}
 	recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
-	require.EqualValues(t, 1,
+	require.Equal(t, 1,
 		finalizer.
 			called)
 
@@ -103,7 +103,6 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *te
 
 		task.
 			Status)
-
 }
 
 func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure(t *testing.T) {
@@ -141,7 +140,6 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 
 		task.Status,
 	)
-
 }
 
 type failingFinalizer struct{}

@@ -51,7 +51,6 @@ func TestRBAC_UserHasProjectAccess_WithRole(t *testing.T) {
 	has, err := q.UserHasProjectAccess(ctx, userID, projectID)
 	require.NoError(t, err)
 	require.True(t, has)
-
 }
 
 func TestRBAC_UserHasProjectAccess_NoRole(t *testing.T) {
@@ -66,7 +65,6 @@ func TestRBAC_UserHasProjectAccess_NoRole(t *testing.T) {
 	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), projectID)
 	require.NoError(t, err)
 	require.False(t, has)
-
 }
 
 func TestRBAC_UserHasProjectAccess_NonexistentProject(t *testing.T) {
@@ -77,7 +75,6 @@ func TestRBAC_UserHasProjectAccess_NonexistentProject(t *testing.T) {
 	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), testutil.ID("nonexistent-"+newID()))
 	require.NoError(t, err)
 	require.False(t, has)
-
 }
 
 // AggregateHourlyStats.
@@ -112,7 +109,6 @@ func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
 		hour))
 
 	// Verify by calling again (idempotent).
-
 }
 
 func TestAnalytics_AggregateHourlyStats_EmptyHour(t *testing.T) {
@@ -124,7 +120,6 @@ func TestAnalytics_AggregateHourlyStats_EmptyHour(t *testing.T) {
 	hour := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	require.NoError(t, q.AggregateHourlyStats(ctx,
 		hour))
-
 }
 
 func TestAnalytics_AggregateHourlyStats_Idempotent(t *testing.T) {
@@ -136,7 +131,6 @@ func TestAnalytics_AggregateHourlyStats_Idempotent(t *testing.T) {
 	for range 3 {
 		require.NoError(t, q.AggregateHourlyStats(ctx,
 			hour))
-
 	}
 }
 
@@ -163,7 +157,6 @@ func TestJobMemory_DeleteJobMemory_HappyPath(t *testing.T) {
 	got, err := q.GetJobMemory(ctx, job.ID, "session")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 func TestJobMemory_DeleteJobMemory_NonexistentKey(t *testing.T) {
@@ -177,7 +170,6 @@ func TestJobMemory_DeleteJobMemory_NonexistentKey(t *testing.T) {
 	))
 
 	// Deleting a nonexistent key should not error.
-
 }
 
 func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
@@ -209,14 +201,13 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 
 	totalBefore, err := q.SumJobMemorySizeBytes(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 6, totalBefore)
+	require.Equal(t, 6, totalBefore)
 	require.NoError(t, q.DeleteJobMemory(ctx, job.
 		ID, "key-a"))
 
 	totalAfter, err := q.SumJobMemorySizeBytes(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, totalAfter)
-
+	require.Equal(t, 3, totalAfter)
 }
 
 // SetProjectContext / EnterPlatformScope.
@@ -227,7 +218,6 @@ func TestStore_SetProjectContext_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 	require.NoError(t, q.SetProjectContext(ctx,
 		testutil.ID("project-ctx-"+newID())))
-
 }
 
 func TestStore_EnterPlatformScope_HappyPath(t *testing.T) {
@@ -239,7 +229,6 @@ func TestStore_EnterPlatformScope_HappyPath(t *testing.T) {
 			newID()),
 	))
 	require.NoError(t, q.EnterPlatformScope(ctx))
-
 }
 
 func TestStore_EnterPlatformScope_WithoutSet(t *testing.T) {
@@ -249,7 +238,6 @@ func TestStore_EnterPlatformScope_WithoutSet(t *testing.T) {
 	require.NoError(t, q.EnterPlatformScope(ctx))
 
 	// Clearing without setting should not error.
-
 }
 
 // SetAuditSigningKey.
@@ -279,11 +267,7 @@ func TestStore_SetAuditSigningKey_HappyPath(t *testing.T) {
 		Details:      json.RawMessage(`{}`),
 	}
 	require.NoError(t, q.AppendAuditEvents(ctx, ev))
-	require.NotEqual(t, "",
-
-		ev.Signature,
-	)
-
+	require.NotEmpty(t, ev.Signature)
 }
 
 // VerifyAuditChain.
@@ -314,7 +298,6 @@ func TestAudit_VerifyAuditChain_ValidChain(t *testing.T) {
 			Details:      json.RawMessage(`{}`),
 		}
 		require.NoError(t, q.AppendAuditEvents(ctx, ev))
-
 	}
 
 	result, err := q.VerifyAuditChain(ctx, projectID)
@@ -348,10 +331,9 @@ func TestAudit_VerifyAuditChain_EmptyChain(t *testing.T) {
 	require.True(t, result.
 		Valid,
 	)
-	require.EqualValues(t, 0, result.
+	require.Equal(t, 0, result.
 		EventsChecked,
 	)
-
 }
 
 func TestAudit_VerifyAuditChain_NoSigningKey(t *testing.T) {
@@ -363,7 +345,6 @@ func TestAudit_VerifyAuditChain_NoSigningKey(t *testing.T) {
 
 	_, err := q.VerifyAuditChain(ctx, testutil.ID("any-project"))
 	require.Error(t, err)
-
 }
 
 // Suppress unused import warning.

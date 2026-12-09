@@ -88,7 +88,6 @@ func TestDoS_RedisMemoryPressure(t *testing.T) {
 
 				30*time.
 					Second).Err())
-
 	}
 	require.NoError(t, client.
 		Ping(
@@ -125,9 +124,7 @@ func TestDoS_AdvisoryLockExhaustion(t *testing.T) {
 	// Verify the system is still operational.
 	projectID := testutil.ID("proj-lock-exhaust-" + newID())
 	job := createJob(t, projectID, "Lock Exhaust", "lock-exhaust-"+newID())
-	require.NotEqual(t, "",
-
-		asString(t, job, "id"))
+	require.NotEmpty(t, asString(t, job, "id"))
 
 	// Release all locks.
 	for _, lockID := range acquired {
@@ -189,7 +186,6 @@ func TestDoS_ConcurrentSSEConnections(t *testing.T) {
 
 		leaked,
 		20)
-
 }
 
 // TestDoS_CacheEvictionStorm rapidly sets and deletes keys in Redis to
@@ -226,7 +222,6 @@ func TestDoS_CacheEvictionStorm(t *testing.T) {
 			ctx).Err())
 
 	// Verify Redis is still operational.
-
 }
 
 // TestDoS_WebhookDeliveryQueueOverflow creates many pending webhook deliveries
@@ -264,7 +259,6 @@ func TestDoS_WebhookDeliveryQueueOverflow(t *testing.T) {
 		}
 		require.NoError(t, testStore.
 			CreateWebhookDelivery(ctx, delivery))
-
 	}
 
 	// Verify all deliveries were created.
@@ -278,12 +272,9 @@ func TestDoS_WebhookDeliveryQueueOverflow(t *testing.T) {
 
 	// Verify the system is still operational after creating many deliveries.
 	newRun := triggerJob(t, jobID, `{"payload":{"after_overflow":true}}`, "")
-	require.NotEqual(t, "",
-
-		asString(t, newRun,
-			"id"),
+	require.NotEmpty(t, asString(t, newRun,
+		"id"),
 	)
-
 }
 
 // Ensure imports are used.

@@ -70,5 +70,4 @@ func TestEventTriggerBench_SeedAndQuery(t *testing.T) {
 	waiting, err := testStore.ListEventTriggersByKeyPrefixScoped(ctx, testutil.AccessProjectScope(testutil.ID("bench-proj")), "bench:verify:")
 	require.NoError(t, err)
 	require.NotEmpty(t, waiting)
-
 }

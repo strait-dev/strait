@@ -55,8 +55,7 @@ func TestCreateLogDrainWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
 
 	count, err := q.CountLogDrainsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestCreateNotificationChannelWithProjectLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -89,8 +88,7 @@ func TestCreateNotificationChannelWithProjectLimit_SerializesConcurrentCreates(t
 
 	count, err := q.CountNotificationChannelsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -129,8 +127,7 @@ func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T)
 
 	count, err := q.CountEnvironmentsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -166,8 +163,7 @@ func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T
 
 	count, err := q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
@@ -219,8 +215,7 @@ func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
 
 	count, err := q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 func assertConcurrentLimitResults(t *testing.T, errs <-chan error, wantSuccesses int, limitErr error) {
@@ -245,5 +240,4 @@ func assertConcurrentLimitResults(t *testing.T, errs <-chan error, wantSuccesses
 	require.NotEqual(t, 0,
 		rejections,
 	)
-
 }

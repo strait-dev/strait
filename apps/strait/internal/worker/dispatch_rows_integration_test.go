@@ -44,13 +44,13 @@ func newDispatchNode(t *testing.T, env *testutil.TestEnv, client *http.Client) *
 
 // dequeuedRun enqueues a run for job and moves it to running, the state the
 // executor expects when it is handed a claimed run.
-func dequeuedRun(t testing.TB, env *testutil.TestEnv, job *domain.Job) *domain.JobRun {
-	t.Helper()
+func dequeuedRun(tb testing.TB, env *testutil.TestEnv, job *domain.Job) *domain.JobRun {
+	tb.Helper()
 	ctx := context.Background()
-	q := newWorkerQueue(t, env)
+	q := newWorkerQueue(tb, env)
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
-	require.NoError(t, q.Enqueue(ctx, run))
-	require.NoError(t, store.New(env.DB.Pool).UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+	require.NoError(tb, q.Enqueue(ctx, run))
+	require.NoError(tb, store.New(env.DB.Pool).UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
 	run.Status = domain.RunStateRunning
 	run.Attempt = 1
 	return run

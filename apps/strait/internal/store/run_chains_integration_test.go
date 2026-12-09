@@ -187,7 +187,7 @@ func TestRunChainLedger(t *testing.T) {
 	t.Run("RUNS-236 a claim takes at most its limit, oldest due first", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-ledger-limit")
-		var ids []string
+		ids := make([]string, 0, 3)
 		for range 3 {
 			job := chainJob(t, ctx, q, project, "next-job", "")
 			run := runningRunOf(t, ctx, q, job)

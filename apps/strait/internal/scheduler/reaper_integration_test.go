@@ -148,7 +148,6 @@ func TestIntegration_MonitorQueueDepth_WithItems(t *testing.T) {
 	r := scheduler.NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
 	r.ReapOnce(ctx)
 	require.True(t, called.Load())
-
 }
 
 func TestIntegration_MonitorQueueDepth_Empty(t *testing.T) {
@@ -207,7 +206,6 @@ func TestIntegration_MonitorDLQDepth_WithFailedRuns(t *testing.T) {
 	r := scheduler.NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
 	r.ReapOnce(ctx)
 	require.True(t, called.Load())
-
 }
 
 func TestIntegration_MonitorDLQDepth_Empty(t *testing.T) {
@@ -299,7 +297,6 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 	r.ReapOnce(ctx)
 	require.EqualValues(t, 1, completedCalls.
 		Load())
-
 }
 
 func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
@@ -332,7 +329,6 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 	r.ReapOnce(ctx)
 	require.EqualValues(t, 1, failedCalls.
 		Load())
-
 }
 
 func TestIntegration_ReapOrphanedStepRuns_NoOrphans(t *testing.T) {
@@ -365,7 +361,6 @@ func TestIntegration_ReapStuckWebhookDeliveries_ResetsStuck(t *testing.T) {
 	require.EqualValues(t, 3, resetCount.
 		Load(),
 	)
-
 }
 
 func TestIntegration_ReapStuckWebhookDeliveries_NoneStuck(t *testing.T) {

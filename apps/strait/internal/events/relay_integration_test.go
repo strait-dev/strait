@@ -243,8 +243,9 @@ func TestRelayWake(t *testing.T) {
 		f.run(t, relay)
 		f.waitPublished(t, 10*time.Second)
 
-		var order []string
-		for _, envelope := range sinks.envelopes(t) {
+		envelopes := sinks.envelopes(t)
+		order := make([]string, 0, len(envelopes))
+		for _, envelope := range envelopes {
 			order = append(order, envelope.Record.RunID)
 		}
 		assert.Equal(t, []string{"run-1", "run-2", "run-3"}, order)
@@ -491,8 +492,9 @@ func TestRelayOrderOnPostgres(t *testing.T) {
 
 		require.NoError(t, relay.Drain(f.ctx))
 
-		var states []string
-		for _, envelope := range sinks.envelopes(t) {
+		envelopes := sinks.envelopes(t)
+		states := make([]string, 0, len(envelopes))
+		for _, envelope := range envelopes {
 			require.Equal(t, run.ID, envelope.Record.RunID)
 			states = append(states, envelope.Record.State)
 		}

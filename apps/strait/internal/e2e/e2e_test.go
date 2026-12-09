@@ -140,11 +140,10 @@ func mustClean(t *testing.T) {
 		context.Background()))
 	require.NoError(t, resetE2EHarness(context.
 		Background()))
-
 }
 
-func newIsolatedQueue(t testing.TB) *queue.PgQueQueue {
-	t.Helper()
+func newIsolatedQueue(tb testing.TB) *queue.PgQueQueue {
+	tb.Helper()
 
 	q := queue.NewPgQueQueue(testEnv.DB.Pool, queue.NewPostgresRunWriter(testEnv.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
@@ -152,7 +151,7 @@ func newIsolatedQueue(t testing.TB) *queue.PgQueQueue {
 		ReceiveWindow: 100,
 		RunAdmission:  e2eRunAdmission(),
 	})
-	t.Cleanup(startTicker(q))
+	tb.Cleanup(startTicker(q))
 	return q
 }
 
@@ -178,52 +177,48 @@ func e2eRunAdmission() queue.RunAdmission {
 	return queue.UsageRunAdmission(svc)
 }
 
-func primeHTTPQueue(t testing.TB, q *queue.PgQueQueue) {
-	t.Helper()
+func primeHTTPQueue(tb testing.TB, q *queue.PgQueQueue) {
+	tb.Helper()
 
 	run, err := q.Dequeue(context.Background())
-	require.NoError(t, err)
-	require.Nil(t, run)
-
+	require.NoError(tb, err)
+	require.Nil(tb, run)
 }
 
-func primeWorkerQueue(t testing.TB, q *queue.PgQueQueue, refs []domain.WorkerQueueRef) {
-	t.Helper()
+func primeWorkerQueue(tb testing.TB, q *queue.PgQueQueue, refs []domain.WorkerQueueRef) {
+	tb.Helper()
 
 	claimed, err := q.DequeueNForWorkerQueues(context.Background(), 1, refs)
-	require.NoError(t, err)
-	require.Len(t, claimed,
-
-		0)
-
+	require.NoError(tb, err)
+	require.Empty(tb, claimed)
 }
 
-func dequeueRunEventually(t testing.TB, q *queue.PgQueQueue) *domain.JobRun {
-	t.Helper()
+func dequeueRunEventually(tb testing.TB, q *queue.PgQueQueue) *domain.JobRun {
+	tb.Helper()
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		run, err := q.Dequeue(context.Background())
-		require.NoError(t, err)
+		require.NoError(tb, err)
 
 		if run != nil {
 			return run
 		}
-		require.False(t, time.
+		require.False(tb, time.
 			Now().After(deadline))
 
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func dequeueRunsEventually(t testing.TB, q *queue.PgQueQueue, want int) []domain.JobRun {
-	t.Helper()
+func dequeueRunsEventually(tb testing.TB, q *queue.PgQueQueue, want int) []domain.JobRun {
+	tb.Helper()
 
 	deadline := time.Now().Add(5 * time.Second)
 	runs := make([]domain.JobRun, 0, want)
 	for len(runs) < want {
 		batch, err := q.DequeueN(context.Background(), want-len(runs))
-		require.NoError(t, err)
+		require.NoError(tb, err)
 
 		if len(batch) > 0 {
 			runs = append(runs, batch...)
@@ -237,14 +232,14 @@ func dequeueRunsEventually(t testing.TB, q *queue.PgQueQueue, want int) []domain
 	return runs
 }
 
-func dequeueWorkerRunsEventually(t testing.TB, q *queue.PgQueQueue, want int, refs []domain.WorkerQueueRef) []domain.JobRun {
-	t.Helper()
+func dequeueWorkerRunsEventually(tb testing.TB, q *queue.PgQueQueue, want int, refs []domain.WorkerQueueRef) []domain.JobRun {
+	tb.Helper()
 
 	deadline := time.Now().Add(3 * time.Second)
 	seen := make(map[string]domain.JobRun, want)
 	for len(seen) < want {
 		claimed, err := q.DequeueNForWorkerQueues(context.Background(), want-len(seen), refs)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 
 		for _, run := range claimed {
 			seen[run.ID] = run
@@ -252,7 +247,7 @@ func dequeueWorkerRunsEventually(t testing.TB, q *queue.PgQueQueue, want int, re
 		if len(seen) >= want {
 			break
 		}
-		require.False(t, time.
+		require.False(tb, time.
 			Now().After(deadline))
 
 		time.Sleep(20 * time.Millisecond)
@@ -396,17 +391,14 @@ func TestE2E_CreateJob(t *testing.T) {
 
 	projectID := testutil.ID("proj-create-" + newID())
 	resp := createJob(t, projectID, "create-job", "create-job-"+newID())
-	require.NotEqual(t, "",
-
-		asString(t, resp,
-			"id"))
-	require.EqualValues(t, 1, asInt(t, resp,
+	require.NotEmpty(t, asString(t, resp,
+		"id"))
+	require.Equal(t, 1, asInt(t, resp,
 		"version",
 	))
 	require.True(t, asBool(t, resp,
 		"enabled"),
 	)
-
 }
 
 func TestE2E_GetJob(t *testing.T) {
@@ -435,11 +427,8 @@ func TestE2E_GetJob(t *testing.T) {
 	require.Equal(t, slug,
 
 		asString(t, resp, "slug"))
-	require.NotEqual(t, "",
-
-		asString(t, resp,
-			"endpoint_url"))
-
+	require.NotEmpty(t, asString(t, resp,
+		"endpoint_url"))
 }
 
 func TestE2E_ListJobs(t *testing.T) {
@@ -459,7 +448,6 @@ func TestE2E_ListJobs(t *testing.T) {
 	require.Len(t, resp,
 		3,
 	)
-
 }
 
 func TestE2E_ListJobsByTag(t *testing.T) {
@@ -499,7 +487,6 @@ func TestE2E_ListJobsByTag(t *testing.T) {
 
 		asString(t, tags,
 			"team"))
-
 }
 
 func TestE2E_UpdateJob(t *testing.T) {
@@ -519,10 +506,9 @@ func TestE2E_UpdateJob(t *testing.T) {
 
 		asString(t, resp,
 			"name"))
-	require.EqualValues(t, 2, asInt(t, resp,
+	require.Equal(t, 2, asInt(t, resp,
 		"version",
 	))
-
 }
 
 func TestE2E_DeleteJob(t *testing.T) {
@@ -543,7 +529,6 @@ func TestE2E_DeleteJob(t *testing.T) {
 		StatusNotFound,
 		w.Code,
 	)
-
 }
 
 func TestE2E_TriggerJob(t *testing.T) {
@@ -554,10 +539,8 @@ func TestE2E_TriggerJob(t *testing.T) {
 	jobID := asString(t, job, "id")
 
 	resp := triggerJob(t, jobID, `{"payload":{"k":"v"}}`, "")
-	require.NotEqual(t, "",
-
-		asString(t, resp,
-			"id"))
+	require.NotEmpty(t, asString(t, resp,
+		"id"))
 	require.Equal(t, string(domain.
 		RunStateQueued,
 	), asString(t, resp,
@@ -602,12 +585,11 @@ func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 			"project_id"))
 
 	payload := asObject(t, run, "payload")
-	require.EqualValues(t, 42,
+	require.Equal(t, 42,
 		int(payload["answer"].(float64)))
-	require.EqualValues(t, 1, asInt(t, run,
+	require.Equal(t, 1, asInt(t, run,
 		"job_version",
 	))
-
 }
 
 func TestE2E_FullLifecycle(t *testing.T) {
@@ -649,10 +631,9 @@ func TestE2E_FullLifecycle(t *testing.T) {
 		w.Code)
 
 	stats := mustDecodeObject(t, w)
-	require.EqualValues(t, 1, asInt(t, stats,
+	require.Equal(t, 1, asInt(t, stats,
 		"queued",
 	))
-
 }
 
 func TestE2E_IdempotentTrigger(t *testing.T) {
@@ -680,7 +661,6 @@ func TestE2E_IdempotentTrigger(t *testing.T) {
 	require.Len(t, runs,
 		1,
 	)
-
 }
 
 func TestE2E_DelayedRun(t *testing.T) {
@@ -715,7 +695,6 @@ func TestE2E_DelayedRun(t *testing.T) {
 		scheduledAt.
 			Sub(parsedScheduled) > time.
 			Second)
-
 }
 
 func TestE2E_PriorityOrdering(t *testing.T) {
@@ -735,14 +714,13 @@ func TestE2E_PriorityOrdering(t *testing.T) {
 	_ = run5
 
 	dequeued := dequeueRunEventually(t, q)
-	require.EqualValues(t, 10,
+	require.Equal(t, 10,
 		dequeued.
 			Priority,
 	)
 	require.Equal(t, asString(t, run10,
 		"id"),
 		dequeued.ID)
-
 }
 
 func TestE2E_ListRunsByProject(t *testing.T) {
@@ -763,7 +741,6 @@ func TestE2E_ListRunsByProject(t *testing.T) {
 	require.Len(t, runs,
 		2,
 	)
-
 }
 
 func TestE2E_ListRunsFilterByStatus(t *testing.T) {
@@ -796,7 +773,6 @@ func TestE2E_ListRunsFilterByStatus(t *testing.T) {
 
 		asString(t,
 			runs[0], "id"))
-
 }
 
 func TestE2E_ReplayRun(t *testing.T) {
@@ -857,7 +833,6 @@ func TestE2E_ReplayRun(t *testing.T) {
 	require.Len(t, runs,
 		2,
 	)
-
 }
 
 func TestE2E_ListRunsPagination(t *testing.T) {
@@ -896,7 +871,6 @@ func TestE2E_ListRunsPagination(t *testing.T) {
 		"id"), asString(t,
 		page1[0], "id",
 	))
-
 }
 
 func TestE2E_RunEvents(t *testing.T) {
@@ -959,7 +933,6 @@ func TestE2E_RunAnnotations(t *testing.T) {
 		asString(t, metadata,
 			"region",
 		) != "eu")
-
 }
 
 func TestE2E_ListRunsFilterByMetadata(t *testing.T) {
@@ -1011,7 +984,6 @@ func TestE2E_ListRunsFilterByMetadata(t *testing.T) {
 	require.Len(t, runs,
 		2,
 	)
-
 }
 
 func TestE2E_Health(t *testing.T) {
@@ -1028,7 +1000,6 @@ func TestE2E_Health(t *testing.T) {
 	require.Equal(t, "ok",
 
 		asString(t, resp, "status"))
-
 }
 
 func TestE2E_HealthReady(t *testing.T) {
@@ -1040,7 +1011,6 @@ func TestE2E_HealthReady(t *testing.T) {
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
-
 }
 
 func TestE2E_Stats(t *testing.T) {
@@ -1060,16 +1030,15 @@ func TestE2E_Stats(t *testing.T) {
 		w.Code)
 
 	stats := mustDecodeObject(t, w)
-	require.EqualValues(t, 1, asInt(t, stats,
+	require.Equal(t, 1, asInt(t, stats,
 		"queued",
 	))
-	require.EqualValues(t, 1, asInt(t, stats,
+	require.Equal(t, 1, asInt(t, stats,
 		"scheduled",
 	))
-	require.EqualValues(t, 0, asInt(t, stats,
+	require.Equal(t, 0, asInt(t, stats,
 		"running",
 	))
-
 }
 
 func TestE2E_AuthRequired(t *testing.T) {
@@ -1082,7 +1051,6 @@ func TestE2E_AuthRequired(t *testing.T) {
 		StatusUnauthorized,
 
 		w.Code)
-
 }
 
 func TestE2E_AuthInvalidSecret(t *testing.T) {
@@ -1097,7 +1065,6 @@ func TestE2E_AuthInvalidSecret(t *testing.T) {
 		StatusUnauthorized,
 
 		w.Code)
-
 }
 
 func TestE2E_APIKeyLifecycle(t *testing.T) {
@@ -1138,7 +1105,6 @@ func TestE2E_APIKeyLifecycle(t *testing.T) {
 		StatusUnauthorized,
 
 		revokedW.Code)
-
 }
 
 // Test hardening: E2E tests for new features
@@ -1192,7 +1158,6 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 		StatusForbidden,
 		triggerW.
 			Code)
-
 }
 
 func TestE2E_EmptyScopesRejected(t *testing.T) {
@@ -1205,7 +1170,6 @@ func TestE2E_EmptyScopesRejected(t *testing.T) {
 		StatusBadRequest,
 		kw.
 			Code)
-
 }
 
 func TestE2E_JobVersionID(t *testing.T) {
@@ -1215,9 +1179,7 @@ func TestE2E_JobVersionID(t *testing.T) {
 	created := createJob(t, projectID, "VID Job", "vid-job-"+newID())
 
 	vid1 := asString(t, created, "version_id")
-	require.NotEqual(t, "",
-
-		vid1)
+	require.NotEmpty(t, vid1)
 	require.NoError(t, uuid.Validate(vid1))
 
 	jobID := asString(t, created, "id")
@@ -1229,13 +1191,10 @@ func TestE2E_JobVersionID(t *testing.T) {
 
 	updated := mustDecodeObject(t, uw)
 	vid2 := asString(t, updated, "version_id")
-	require.NotEqual(t, "",
-
-		vid2)
+	require.NotEmpty(t, vid2)
 	require.NotEqual(t, vid2,
 
 		vid1)
-
 }
 
 func TestE2E_VersionPolicyDefault(t *testing.T) {
@@ -1248,7 +1207,6 @@ func TestE2E_VersionPolicyDefault(t *testing.T) {
 	require.Equal(t, "pin",
 
 		policy)
-
 }
 
 func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
@@ -1257,7 +1215,7 @@ func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 	projectID := testutil.ID("proj-ver-inc-e2e-" + newID())
 	created := createJob(t, projectID, "Inc Job", "inc-job-"+newID())
 	jobID := asString(t, created, "id")
-	require.EqualValues(t, 1, asInt(t, created,
+	require.Equal(t, 1, asInt(t, created,
 		"version",
 	))
 
@@ -1268,7 +1226,7 @@ func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 		uw1.Code)
 
 	r1 := mustDecodeObject(t, uw1)
-	require.EqualValues(t, 2, asInt(t, r1,
+	require.Equal(t, 2, asInt(t, r1,
 		"version",
 	))
 
@@ -1279,10 +1237,9 @@ func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 		uw2.Code)
 
 	r2 := mustDecodeObject(t, uw2)
-	require.EqualValues(t, 3, asInt(t, r2,
+	require.Equal(t, 3, asInt(t, r2,
 		"version",
 	))
-
 }
 
 func TestE2E_JobCreatedBy(t *testing.T) {
@@ -1312,7 +1269,6 @@ func TestE2E_JobCreatedBy(t *testing.T) {
 
 		createdBy,
 	)
-
 }
 
 func TestE2E_RolesLifecycle(t *testing.T) {
@@ -1333,9 +1289,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 
 	created := mustDecodeObject(t, cw)
 	roleID := asString(t, created, "id")
-	require.NotEqual(t, "",
-
-		roleID)
+	require.NotEmpty(t, roleID)
 
 	// List roles.
 	lw := doRequest(t, http.MethodGet, "/v1/roles", "", projectID)
@@ -1408,7 +1362,6 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 		StatusNotFound,
 		gw2.
 			Code)
-
 }
 
 func TestE2E_TagFilteringWorkflows(t *testing.T) {
@@ -1442,7 +1395,6 @@ func TestE2E_TagFilteringWorkflows(t *testing.T) {
 	require.Len(t, filtered,
 
 		1)
-
 }
 
 func TestE2E_IdempotencyKeyHitReturnsOriginal(t *testing.T) {
@@ -1471,7 +1423,6 @@ func TestE2E_IdempotencyKeyHitReturnsOriginal(t *testing.T) {
 	require.Len(t, runs,
 		1,
 	)
-
 }
 
 func TestE2E_IdempotencyKeyPerJobScoping(t *testing.T) {
@@ -1489,7 +1440,6 @@ func TestE2E_IdempotencyKeyPerJobScoping(t *testing.T) {
 	), asString(t, runA,
 		"id",
 	))
-
 }
 
 func TestE2E_IdempotencyKeyReusableAfterTerminal(t *testing.T) {
@@ -1542,7 +1492,6 @@ func TestE2E_IdempotencyKeyReusableAfterTerminal(t *testing.T) {
 	require.Len(t, runs,
 		1,
 	)
-
 }
 
 func TestE2E_IdempotencyKeyTooLong(t *testing.T) {
@@ -1561,7 +1510,6 @@ func TestE2E_IdempotencyKeyTooLong(t *testing.T) {
 		StatusBadRequest,
 		w.
 			Code)
-
 }
 
 func TestE2E_IdempotencyBulkPerItem(t *testing.T) {
@@ -1670,7 +1618,6 @@ func TestAnalyticsEndpoint_ReturnsMetrics(t *testing.T) {
 	require.GreaterOrEqual(t, asInt(t, throughput,
 		"completed"),
 		1)
-
 }
 
 func TestAnalyticsEndpoint_PeriodHoursParam(t *testing.T) {
@@ -1696,7 +1643,6 @@ func TestAnalyticsEndpoint_PeriodHoursParam(t *testing.T) {
 		require.Equal(t, http.
 			StatusOK,
 			w.Code)
-
 	}
 
 	for _, path := range []string{
@@ -1711,7 +1657,6 @@ func TestAnalyticsEndpoint_PeriodHoursParam(t *testing.T) {
 			StatusBadRequest,
 			w.
 				Code)
-
 	}
 }
 
@@ -1738,9 +1683,7 @@ func TestAnalyticsEndpoint_EmptyData(t *testing.T) {
 	resp := mustDecodeObject(t, w)
 	slowest, ok := resp["slowest_jobs"].([]any)
 	require.True(t, ok)
-	require.Len(t, slowest,
-
-		0)
+	require.Empty(t, slowest)
 
 	throughput := asObject(t, resp, "throughput")
 	require.False(t, asInt(t, throughput,
@@ -1757,7 +1700,6 @@ func TestAnalyticsEndpoint_EmptyData(t *testing.T) {
 
 		"canceled") != 0,
 	)
-
 }
 
 func TestBulkCancel_WithChildRuns(t *testing.T) {
@@ -1802,7 +1744,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 		w.Code)
 
 	resp := mustDecodeObject(t, w)
-	require.EqualValues(t, 3, asInt(t, resp,
+	require.Equal(t, 3, asInt(t, resp,
 		"canceled",
 	))
 
@@ -1816,7 +1758,6 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 		), asString(t,
 			mustDecodeObject(t, gw),
 			"status"))
-
 	}
 
 	for _, runID := range childRunIDs {
@@ -1829,7 +1770,6 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 		), asString(t,
 			mustDecodeObject(t, gw),
 			"status"))
-
 	}
 }
 
@@ -1906,7 +1846,6 @@ func TestSDK_LogAndProgress(t *testing.T) {
 	}
 	require.True(t, foundLog)
 	require.True(t, foundProgress)
-
 }
 
 func TestDebugMode_CapturesTrace(t *testing.T) {
@@ -1953,8 +1892,7 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 
 	trace, ok := run["execution_trace"].(map[string]any)
 	require.True(t, ok)
-	require.False(t, asInt(t, trace,
+	require.Positive(t, asInt(t, trace,
 		"total_ms",
-	) <= 0)
-
+	))
 }

@@ -110,7 +110,7 @@ func TestReplayOfADeadLetter(t *testing.T) {
 				succeeded++
 				continue
 			}
-			assert.ErrorIs(t, err, store.ErrRunAlreadyReplayed)
+			require.ErrorIs(t, err, store.ErrRunAlreadyReplayed)
 		}
 		assert.Equal(t, 1, succeeded)
 		var replays int

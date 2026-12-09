@@ -70,8 +70,8 @@ func (p platformDefaultPool) Acquire(ctx context.Context) (*pgxpool.Conn, error)
 // security forced, the role a deployment connects as. Tests pass it to
 // store.NewWithContextRouting and as ServerDeps.TxPool. Fixtures that need the
 // owner role keep using db.Pool.
-func appRoleScopedPool(t testing.TB, db *testutil.TestDB) platformDefaultPool {
-	t.Helper()
+func appRoleScopedPool(tb testing.TB, db *testutil.TestDB) platformDefaultPool {
+	tb.Helper()
 	cfg := db.Pool.Config()
 	cfg.MaxConns = 10
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
@@ -79,7 +79,7 @@ func appRoleScopedPool(t testing.TB, db *testutil.TestDB) platformDefaultPool {
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	require.NoError(tb, err)
+	tb.Cleanup(pool.Close)
 	return platformDefaultPool{store.NewScopedPool(pool, pool, false)}
 }

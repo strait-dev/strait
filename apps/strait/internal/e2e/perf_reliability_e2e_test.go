@@ -81,7 +81,6 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 	require.Len(t, deliveries,
 
 		1)
-
 }
 
 func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
@@ -118,9 +117,8 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 
 		d.Status,
 	)
-	require.EqualValues(t, 0, d.
+	require.Equal(t, 0, d.
 		Attempts)
-
 }
 
 func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
@@ -149,7 +147,6 @@ func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
 				domain.RunStateDeadLetter,
 
 				map[string]any{"failure_reason": domain.FailureReasonJobError}))
-
 	}
 
 	body := fmt.Sprintf(`{"run_ids":["%s","%s"]}`, runIDs[0], runIDs[1])
@@ -173,7 +170,7 @@ func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, domain.RunStateQueued, replay.Status)
 		require.Equal(t, runID, replay.ReplayOfRunID)
-		require.EqualValues(t, 1, replay.Attempt)
+		require.Equal(t, 1, replay.Attempt)
 	}
 }
 
@@ -196,7 +193,6 @@ func TestE2E_APIResponsesIncludeSecurityHeaders(t *testing.T) {
 
 		w.Header().
 			Get("Referrer-Policy"))
-
 }
 
 type alwaysOpenBreaker struct {

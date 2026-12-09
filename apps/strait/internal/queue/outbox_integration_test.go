@@ -26,7 +26,7 @@ func TestOutbox_WriteInTxHappyPath(t *testing.T) {
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	entries := []queue.OutboxEntry{{
 		ProjectID: job.ProjectID,
@@ -43,8 +43,7 @@ func TestOutbox_WriteInTxHappyPath(t *testing.T) {
 	// Verify the row is present and unconsumed.
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, count)
-
+	assert.Equal(t, 1, count)
 }
 
 func TestOutbox_RollbackLeavesNothing(t *testing.T) {
@@ -63,8 +62,7 @@ func TestOutbox_RollbackLeavesNothing(t *testing.T) {
 	require.NoError(t, tx.Rollback(ctx))
 
 	count, _ := st.CountUnconsumedOutbox(ctx)
-	assert.EqualValues(t, 0, count)
-
+	assert.Equal(t, 0, count)
 }
 
 func TestOutbox_IdempotentOnIDConflict(t *testing.T) {
@@ -85,11 +83,9 @@ func TestOutbox_IdempotentOnIDConflict(t *testing.T) {
 					ProjectID: job.ProjectID,
 					JobID:     job.ID}}))
 		require.NoError(t, tx.Commit(ctx))
-
 	}
 	count, _ := st.CountUnconsumedOutbox(ctx)
-	assert.EqualValues(t, 1, count)
-
+	assert.Equal(t, 1, count)
 }
 
 func TestOutbox_ClaimMarkCycle(t *testing.T) {
@@ -116,7 +112,7 @@ func TestOutbox_ClaimMarkCycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, rows, 3)
 
-	var ids []string
+	ids := make([]string, 0, len(rows))
 	for _, r := range rows {
 		ids = append(ids, r.ID)
 	}
@@ -126,8 +122,7 @@ func TestOutbox_ClaimMarkCycle(t *testing.T) {
 
 	// All consumed now.
 	count, _ := st.CountUnconsumedOutbox(ctx)
-	assert.EqualValues(t, 0, count)
-
+	assert.Equal(t, 0, count)
 }
 
 func TestOutbox_OldestAge(t *testing.T) {
@@ -151,7 +146,6 @@ func TestOutbox_OldestAge(t *testing.T) {
 		age, 50*
 			time.Millisecond,
 	)
-
 }
 
 func TestOutbox_ValidationErrors(t *testing.T) {
@@ -159,7 +153,7 @@ func TestOutbox_ValidationErrors(t *testing.T) {
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	cases := []queue.OutboxEntry{
 		{JobID: testutil.ID("j1")},     // missing project
@@ -168,21 +162,19 @@ func TestOutbox_ValidationErrors(t *testing.T) {
 	for _, e := range cases {
 		assert.Error(t, queue.WriteOutboxInTx(ctx, tx,
 			[]queue.OutboxEntry{e}))
-
 	}
 }
 
 func TestOutbox_EmptyWriteNoOp(t *testing.T) {
 	ctx := context.Background()
 	tx, _ := testDB.Pool.Begin(ctx)
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	assert.NoError(t, queue.
 		WriteOutboxInTx(ctx,
 			tx, nil))
 	assert.NoError(t, queue.
 		WriteOutboxInTx(ctx,
 			tx, []queue.OutboxEntry{}))
-
 }
 
 func TestOutbox_ConcurrentFlushersDoNotDuplicate(t *testing.T) {
@@ -194,7 +186,7 @@ func TestOutbox_ConcurrentFlushersDoNotDuplicate(t *testing.T) {
 
 	// Write 20 entries.
 	tx, _ := testDB.Pool.Begin(ctx)
-	var entries []queue.OutboxEntry
+	entries := make([]queue.OutboxEntry, 0, 20)
 	for range 20 {
 		entries = append(entries, queue.OutboxEntry{
 			ProjectID: job.ProjectID, JobID: job.ID,

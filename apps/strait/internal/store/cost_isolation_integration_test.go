@@ -252,6 +252,7 @@ func TestCostBudgetCountersAreScoped(t *testing.T) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	windows := []domain.CostBudgetWindow{{Budget: budget, From: today, To: today.AddDate(0, 0, 1)}}
 	seeded := func(t *testing.T) bool {
+		t.Helper()
 		counters, err := q.ReadCostBudgetCounters(ctx, owner, windows)
 		require.NoError(t, err)
 		_, ok := counters[budget.ID]

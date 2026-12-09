@@ -28,7 +28,7 @@ func TestTRIG025_ShardedLeaderFiresEveryScheduleOnceAndKeepsEveryProjectUnderIts
 	)
 	f := newTrigCronFixture(t, ctx)
 
-	projectIDs := []string{f.job.ProjectID}
+	projectIDs := append(make([]string, 0, 1+(projects-1)), f.job.ProjectID)
 	for range projects - 1 {
 		project := &domain.Project{
 			ID:    testutil.ID("cron-shard-" + uuid.Must(uuid.NewV7()).String()),

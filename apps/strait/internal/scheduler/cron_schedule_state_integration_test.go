@@ -4,7 +4,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -189,7 +188,7 @@ func TestTRIG011_TRIG012_RunsInFlightSurviveScheduleChanges(t *testing.T) {
 	t.Run("TRIG-012 deleting the job is refused while runs are in flight", func(t *testing.T) {
 		err := f.st.DeleteJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID)
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, store.ErrJobHasActiveRuns))
+		require.ErrorIs(t, err, store.ErrJobHasActiveRuns)
 		assert.Equal(t, 2, f.activeRuns(t, ctx), "the in-flight runs are untouched")
 	})
 

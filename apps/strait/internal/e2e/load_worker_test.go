@@ -27,7 +27,7 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 		`{"project_id":"%s","name":"worker-bulk","slug":"worker-bulk-%d","endpoint_url":"https://example.com/bulk","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -37,11 +37,10 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 	for i := range volume {
 		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			resp.Code,
 		)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Triggered %d runs in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -55,7 +54,7 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 		`{"project_id":"%s","name":"worker-conc","slug":"worker-conc-%d","endpoint_url":"https://example.com/conc","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -91,7 +90,6 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 		failures.
 			Load(), total/
 			10)
-
 }
 
 func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
@@ -103,14 +101,14 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 		`{"project_id":"%s","name":"worker-hb","slug":"worker-hb-%d","endpoint_url":"https://example.com/hb","max_attempts":1,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
 	trigResp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger", `{"payload":{}}`)
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		trigResp.
 			Code)
@@ -156,7 +154,7 @@ func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 		`{"project_id":"%s","name":"worker-list","slug":"worker-list-%d","endpoint_url":"https://example.com/list","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -176,7 +174,7 @@ func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 			path += "&cursor=" + cursor
 		}
 		resp := doRequest(t, "GET", path, "", projectID)
-		require.EqualValues(t, 200,
+		require.Equal(t, 200,
 
 			resp.Code,
 		)

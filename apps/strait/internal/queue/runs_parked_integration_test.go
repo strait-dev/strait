@@ -31,7 +31,7 @@ func (s *limitedRunSet) enqueueWithPriority(t *testing.T, priority int) string {
 // behind is claimed too.
 func (s *limitedRunSet) claimAll(t *testing.T) []domain.JobRun {
 	t.Helper()
-	var claimed []domain.JobRun
+	claimed := make([]domain.JobRun, 0, 4*100)
 	for range 4 {
 		claimed = append(claimed, s.claim(t, 100)...)
 	}
@@ -277,7 +277,7 @@ func TestRunsParkedWorkerRoute(t *testing.T) {
 	refs := []domain.WorkerQueueRef{{ProjectID: set.job.ProjectID, QueueName: "reports"}}
 	claim := func() []string {
 		t.Helper()
-		var claimed []domain.JobRun
+		claimed := make([]domain.JobRun, 0, 6*10)
 		for range 6 {
 			runs, err := set.q.DequeueNForWorkerQueues(set.ctx, 10, refs)
 			require.NoError(t, err)

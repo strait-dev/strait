@@ -271,7 +271,6 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 		got.
 			EndpointSigningSecret,
 	)
-
 }
 
 func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
@@ -295,7 +294,7 @@ func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
 	var poisoned int
 	require.NoError(t, testDB.Pool.QueryRow(ctx,
 		`SELECT count(*) FROM job_versions WHERE job_id = $1 AND name = $2`, job.ID, "stale").Scan(&poisoned))
-	require.EqualValues(t, 0, poisoned)
+	require.Equal(t, 0, poisoned)
 
 	current, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -306,7 +305,6 @@ func TestUpdateJob_StaleVersionDoesNotCreateSnapshot(t *testing.T) {
 		1,
 		current.Version,
 	)
-
 }
 
 func TestUpdateJob_StaleVersionDoesNotBlockFutureSnapshot(t *testing.T) {
@@ -344,5 +342,4 @@ func TestUpdateJob_StaleVersionDoesNotBlockFutureSnapshot(t *testing.T) {
 	require.Equal(t, winnerVersion+
 		1, current.
 		Version)
-
 }

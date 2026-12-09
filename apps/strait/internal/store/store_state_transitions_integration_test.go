@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -159,7 +158,6 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 		WfStatusCompleted,
 		got.
 			Status)
-
 }
 
 func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T) {
@@ -201,7 +199,6 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T
 
 		got.
 			Error)
-
 }
 
 func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
@@ -225,8 +222,7 @@ func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	require.Error(t, err)
 
 	var te *domain.InvalidTransitionError
-	require.True(t, errors.As(err, &te))
-
+	require.ErrorAs(t, err, &te)
 }
 
 func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
@@ -250,8 +246,7 @@ func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
 	require.Error(t, err)
 
 	var te *domain.InvalidTransitionError
-	require.True(t, errors.As(err, &te))
-
+	require.ErrorAs(t, err, &te)
 }
 
 func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
@@ -307,8 +302,8 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 			conflicts++
 		}
 	}
-	require.EqualValues(t, 1, successes)
-	require.EqualValues(t, 1, conflicts)
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, conflicts)
 
 	// Final state must be terminal.
 	got, err := q.GetWorkflowRun(ctx, run.ID)
@@ -321,7 +316,6 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 			domain.
 				WfStatusFailed,
 	)
-
 }
 
 func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
@@ -354,7 +348,6 @@ func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
 	// This might fail with conflict because from=pending but current=running.
 	// The implementation checks: if rows affected == 0 and current == target, returns nil.
 	// But here from=pending, current=running, target=running -- it should return nil (idempotent).
-
 }
 
 // 2. Step run status transitions
@@ -404,7 +397,6 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 		StepCompleted,
 		got.Status,
 	)
-
 }
 
 func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
@@ -449,7 +441,6 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 
 		got.Error,
 	)
-
 }
 
 func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
@@ -508,7 +499,6 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 
 	for err := range errCh {
 		require.NoError(t, err)
-
 	}
 
 	gotA, err := q.GetWorkflowStepRun(ctx, srA.ID)
@@ -524,7 +514,6 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 		StepFailed,
 		gotB.Status,
 	)
-
 }
 
 func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
@@ -576,8 +565,8 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 			conflicts++
 		}
 	}
-	require.EqualValues(t, 1, successes)
-	require.EqualValues(t, 1, conflicts)
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, conflicts)
 
 	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
 	require.NoError(t, err)
@@ -588,7 +577,6 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 			domain.
 				StepFailed,
 	)
-
 }
 
 func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
@@ -621,7 +609,6 @@ func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
 		StepRunning,
 		got.Status,
 	)
-
 }
 
 func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
@@ -691,10 +678,9 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 	require.Equal(t, domain.
 		StepRunning,
 		status)
-	require.EqualValues(t, 2, attempt)
+	require.Equal(t, 2, attempt)
 	require.True(t, gotStartedAt.
 		Equal(startedAt))
-
 }
 
 func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
@@ -720,8 +706,7 @@ func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
 	require.Error(t, err)
 
 	var fe *domain.FieldError
-	require.True(t, errors.As(err, &fe))
-
+	require.ErrorAs(t, err, &fe)
 }
 
 // 3. Dequeue race conditions
@@ -737,7 +722,6 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 		run := &domain.JobRun{ID: stID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	var (
@@ -767,7 +751,6 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 
 	for err := range errCh {
 		require.NoError(t, err)
-
 	}
 
 	// One caller reserves a whole batch, so the others may come back empty and
@@ -804,13 +787,11 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 		run := &domain.JobRun{ID: stID(), JobID: jobA.ID, ProjectID: projA}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 	for range 5 {
 		run := &domain.JobRun{ID: stID(), JobID: jobB.ID, ProjectID: projB}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	// DequeueNByProject should only return runs from project A.
@@ -825,7 +806,6 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 
 			dequeued[i].ProjectID,
 		)
-
 	}
 
 	// Project B runs should still be queued.
@@ -834,7 +814,6 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 	require.Len(t, dequeuedB,
 
 		5)
-
 }
 
 func TestDequeue_EmptyQueueReturnsEmptySlice(t *testing.T) {
@@ -844,10 +823,7 @@ func TestDequeue_EmptyQueueReturnsEmptySlice(t *testing.T) {
 
 	dequeued, err := q.DequeueN(ctx, 10)
 	require.NoError(t, err)
-	require.Len(t, dequeued,
-
-		0)
-
+	require.Empty(t, dequeued)
 }
 
 func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
@@ -869,7 +845,6 @@ func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	dequeued, err := q.DequeueN(ctx, 3)
@@ -888,7 +863,6 @@ func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
 	}
 	require.False(t, !priorities[10] ||
 		!priorities[5] || !priorities[0])
-
 }
 
 // 4. Audit event creation
@@ -910,9 +884,7 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 		Details:      json.RawMessage(`{"name":"test-job"}`),
 	}
 	require.NoError(t, q.AppendAuditEvents(ctx, ev))
-	require.NotEqual(t, "",
-
-		ev.ID)
+	require.NotEmpty(t, ev.ID)
 	require.False(t, ev.CreatedAt.
 		IsZero())
 
@@ -929,7 +901,6 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 
 		events[0].Action,
 	)
-
 }
 
 func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
@@ -948,7 +919,6 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 	}
 	for i := range events {
 		require.NoError(t, q.AppendAuditEvents(ctx, &events[i]))
-
 	}
 
 	// Filter by actor.
@@ -975,7 +945,6 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 
 		byBoth[0].Action,
 	)
-
 }
 
 func TestAuditEvent_StreamAuditEvents(t *testing.T) {
@@ -996,7 +965,6 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 			Details:      json.RawMessage(fmt.Sprintf(`{"index":%d}`, i)),
 		}
 		require.NoError(t, q.AppendAuditEvents(ctx, ev))
-
 	}
 
 	from := time.Now().UTC().Add(-1 * time.Hour)
@@ -1016,7 +984,6 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 	for i := 1; i < len(streamed); i++ {
 		require.False(t, streamed[i].CreatedAt.
 			Before(streamed[i-1].CreatedAt))
-
 	}
 }
 
@@ -1037,7 +1004,6 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 	}
 	for _, ev := range []*domain.AuditEvent{ev1, ev2} {
 		require.NoError(t, q.AppendAuditEvents(ctx, ev))
-
 	}
 
 	from := time.Now().UTC().Add(-1 * time.Hour)
@@ -1056,7 +1022,6 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 
 		streamed[0].ActorID,
 	)
-
 }
 
 func TestAuditEvent_LargePayload(t *testing.T) {
@@ -1126,5 +1091,4 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 		string(events[0].Details))
 
 	// Empty details should be stored as {}.
-
 }

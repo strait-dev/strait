@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -43,7 +42,6 @@ func TestCreateProject(t *testing.T) {
 		IsZero())
 	require.False(t, got.UpdatedAt.
 		IsZero())
-
 }
 
 func TestCreateProject_Upsert(t *testing.T) {
@@ -64,7 +62,6 @@ func TestCreateProject_Upsert(t *testing.T) {
 
 		got.Name,
 	)
-
 }
 
 func TestCreateProject_UpsertPreservesOrgID(t *testing.T) {
@@ -85,7 +82,6 @@ func TestCreateProject_UpsertPreservesOrgID(t *testing.T) {
 	require.Equal(t, "org-preserve",
 
 		got.OrgID)
-
 }
 
 func TestGetProject_NotFound(t *testing.T) {
@@ -94,10 +90,8 @@ func TestGetProject_NotFound(t *testing.T) {
 	st := mustStore(t)
 
 	_, err := st.GetProject(ctx, scopedProject(testutil.ID("nonexistent-project")))
-	require.True(t, errors.Is(err, store.
-		ErrProjectNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrProjectNotFound)
 }
 
 func TestListProjectsByOrg(t *testing.T) {
@@ -111,7 +105,6 @@ func TestListProjectsByOrg(t *testing.T) {
 	for i, org := range []string{orgA, orgA, orgB} {
 		p := &domain.Project{ID: newID(), OrgID: org, Name: "Project " + string(rune('A'+i))}
 		require.NoError(t, st.CreateProject(ctx, p))
-
 	}
 
 	got, err := st.ListProjectsByOrg(ctx, scopedOrg(ctx, st, orgA))
@@ -122,7 +115,6 @@ func TestListProjectsByOrg(t *testing.T) {
 		require.Equal(t, orgA,
 			p.
 				OrgID)
-
 	}
 }
 
@@ -133,8 +125,7 @@ func TestListProjectsByOrg_Empty(t *testing.T) {
 
 	got, err := st.ListProjectsByOrg(ctx, scopedOrg(ctx, st, "org-empty"))
 	require.NoError(t, err)
-	require.Len(t, got, 0)
-
+	require.Empty(t, got)
 }
 
 func TestDeleteProject(t *testing.T) {
@@ -147,20 +138,16 @@ func TestDeleteProject(t *testing.T) {
 	require.NoError(t, st.DeleteProject(ctx, scopedProject(p.ID)))
 
 	_, err := st.GetProject(ctx, scopedProject(p.ID))
-	require.True(t, errors.Is(err, store.
-		ErrProjectNotFound,
-	))
+	require.ErrorIs(t, err, store.
+		ErrProjectNotFound)
 
 	count, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, p.OrgID))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Equal(t, 0, count)
 
 	projects, err := st.ListProjectsByOrg(ctx, scopedOrg(ctx, st, p.OrgID))
 	require.NoError(t, err)
-	require.Len(t, projects,
-
-		0)
-
+	require.Empty(t, projects)
 }
 
 func TestDeleteProject_DisablesWorkflows(t *testing.T) {
@@ -190,7 +177,6 @@ func TestDeleteProject_DisablesWorkflows(t *testing.T) {
 
 		wf.ID).Scan(&enabled))
 	require.False(t, enabled)
-
 }
 
 func TestDeleteProject_RecreateRevivesProject(t *testing.T) {
@@ -215,8 +201,7 @@ func TestDeleteProject_RecreateRevivesProject(t *testing.T) {
 
 	count, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, "org-revive"))
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestDeleteProject_NonExistent(t *testing.T) {
@@ -225,10 +210,8 @@ func TestDeleteProject_NonExistent(t *testing.T) {
 	st := mustStore(t)
 
 	err := st.DeleteProject(ctx, scopedProject(testutil.ID("nonexistent-project")))
-	require.True(t, errors.Is(err, store.
-		ErrProjectNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrProjectNotFound)
 }
 
 func TestCountProjectsByOrg(t *testing.T) {
@@ -240,7 +223,6 @@ func TestCountProjectsByOrg(t *testing.T) {
 	for range 3 {
 		p := &domain.Project{ID: newID(), OrgID: org, Name: "P"}
 		require.NoError(t, st.CreateProject(ctx, p))
-
 	}
 	// Different org
 	p := &domain.Project{ID: newID(), OrgID: "org-other", Name: "P"}
@@ -248,12 +230,11 @@ func TestCountProjectsByOrg(t *testing.T) {
 
 	count, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, org))
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
+	require.Equal(t, 3, count)
 
 	count2, err := st.CountProjectsByOrg(ctx, scopedOrg(ctx, st, "org-other"))
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count2)
-
+	require.Equal(t, 1, count2)
 }
 
 // A caller allowed into a sibling project writes its settings from inside its

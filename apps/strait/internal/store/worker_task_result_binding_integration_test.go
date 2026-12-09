@@ -54,7 +54,6 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 			)
 			require.NoError(t, err)
 			require.False(t, marked)
-
 		})
 	}
 
@@ -80,7 +79,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 
 		task.
 			Status)
-	require.EqualValues(t, 3, task.
+	require.Equal(t, 3, task.
 		Attempt)
 	require.NotNil(t, task.
 		Result,
@@ -100,7 +99,6 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 			Output, &payload,
 		))
 	require.True(t, payload["ok"])
-
 }
 
 func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHandoffs(t *testing.T) {
@@ -140,9 +138,7 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 
 	claimedAgain, err := q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(-5*time.Minute), 10)
 	require.NoError(t, err)
-	require.Len(t, claimedAgain,
-
-		0)
+	require.Empty(t, claimedAgain)
 	require.NoError(t, q.ResetWorkerTaskFinalizingToResultReceived(ctx, taskID))
 
 	task, err := q.GetWorkerTask(ctx, taskID)
@@ -152,7 +148,6 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 
 		task.
 			Status)
-
 }
 
 func TestIntegration_MarkWorkerTaskResultReceived_SkipsDuplicateHandoffWrites(t *testing.T) {
@@ -194,7 +189,6 @@ func TestIntegration_MarkWorkerTaskResultReceived_SkipsDuplicateHandoffWrites(t 
 
 		duplicateReceivedXmin,
 	)
-
 }
 
 func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testing.T) {
@@ -290,7 +284,6 @@ func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testin
 	)
 	require.True(t, duplicateFinishedAt.
 		Equal(finishedAt))
-
 }
 
 func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Queries, attempt int) (projectID, workerID, runID, taskID string) {

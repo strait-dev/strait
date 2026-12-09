@@ -69,6 +69,7 @@ func BenchmarkHandleTriggerJobEnvelope(b *testing.B) {
 	closeOnCleanup(b, srv)
 
 	serve := func(b *testing.B, method, path, body string, want int) {
+		b.Helper()
 		req := httptest.NewRequestWithContext(counter.Scope(ctx), method, path, strings.NewReader(body))
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", projectID)
@@ -80,6 +81,7 @@ func BenchmarkHandleTriggerJobEnvelope(b *testing.B) {
 		require.Equal(b, want, rec.Code, rec.Body.String())
 	}
 	trigger := func(b *testing.B) {
+		b.Helper()
 		serve(b, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1}}`, http.StatusCreated)
 	}
 	// The first trigger creates the queue route, and the runs fill the list read.
@@ -93,9 +95,11 @@ func BenchmarkHandleTriggerJobEnvelope(b *testing.B) {
 	}{
 		{name: "write_trigger", op: trigger},
 		{name: "read_job", op: func(b *testing.B) {
+			b.Helper()
 			serve(b, http.MethodGet, "/v1/jobs/"+job.ID, "", http.StatusOK)
 		}},
 		{name: "read_runs", op: func(b *testing.B) {
+			b.Helper()
 			serve(b, http.MethodGet, "/v1/runs?limit=50", "", http.StatusOK)
 		}},
 	} {

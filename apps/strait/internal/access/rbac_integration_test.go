@@ -79,7 +79,7 @@ func TestProjectRoles(t *testing.T) {
 		wg.Wait()
 
 		assert.Equal(t, 1, f.count(t, `SELECT COUNT(*) FROM project_member_roles WHERE project_id = $1`, project.ID))
-		assert.True(t, (errAlice == nil) != (errBob == nil), "alice: %v, bob: %v", errAlice, errBob)
+		assert.NotEqual(t, (errAlice == nil), (errBob == nil), "alice: %v, bob: %v", errAlice, errBob)
 	})
 
 	t.Run("ACC-122 a user outside the organization gets no project role", func(t *testing.T) {

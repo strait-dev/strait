@@ -58,7 +58,8 @@ func TestClaimPendingNotificationDeliveries_CompetingNodes(t *testing.T) {
 				idle := 0
 				for idle < 3 {
 					got, err := q.ClaimPendingNotificationDeliveries(ctx, 11, time.Minute)
-					if !assert.NoError(t, err) {
+					if err != nil {
+						t.Errorf("unexpected error: %v", err)
 						return
 					}
 					if len(got) == 0 {
@@ -68,7 +69,7 @@ func TestClaimPendingNotificationDeliveries_CompetingNodes(t *testing.T) {
 					idle = 0
 					for _, d := range got {
 						ok, err := settle(q, d)
-						assert.NoError(t, err)
+						require.NoError(t, err)
 						assert.True(t, ok, "an outcome was lost under a live lease")
 						settled.add(d.ID)
 					}

@@ -46,6 +46,7 @@ func BenchmarkTriggerOneProject(b *testing.B) {
 }
 
 func benchmarkTrigger(b *testing.B, limits string) {
+	b.Helper()
 	const callers = 64
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

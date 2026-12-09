@@ -54,9 +54,8 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	start := time.Now()
 	hm.flush(parentCtx)
 	elapsed := time.Since(start)
-	require.False(t, elapsed >=
-		6*
-			time.Second,
+	require.Less(t, elapsed, 6*
+		time.Second,
 	)
 
 	// flush creates its own 5s timeout derived from parentCtx.
@@ -72,11 +71,9 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	start = time.Now()
 	hm.flush(freshCtx)
 	elapsed = time.Since(start)
-	require.False(t, elapsed >=
-		2*
-			time.Second,
+	require.Less(t, elapsed, 2*
+		time.Second,
 	)
-
 }
 
 func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
@@ -103,16 +100,14 @@ func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
 
 			hm.consecutiveFailures,
 		)
-
 	}
 
 	// 1 successful flush resets the counter.
 	hm.flush(ctx)
-	require.EqualValues(t, 0,
+	require.Equal(t, 0,
 
 		hm.consecutiveFailures,
 	)
-
 }
 
 func TestHeartbeat_FlushWithEmptyActiveSet(t *testing.T) {
@@ -128,7 +123,6 @@ func TestHeartbeat_FlushWithEmptyActiveSet(t *testing.T) {
 
 	hm.flush(context.Background())
 	require.False(t, called)
-
 }
 
 func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {

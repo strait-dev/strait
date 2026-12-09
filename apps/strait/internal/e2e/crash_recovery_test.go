@@ -38,7 +38,6 @@ func TestCrashRecovery_MigrationIdempotency(t *testing.T) {
 			err, migrate.
 				ErrNoChange,
 		))
-
 }
 
 // TestCrashRecovery_TransactionIsolation verifies that concurrent reads see a
@@ -84,7 +83,6 @@ func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 		RunStateRunning,
 		got.
 			Status)
-
 }
 
 // TestCrashRecovery_AdvisoryLockTimeout acquires an advisory lock in one
@@ -118,7 +116,6 @@ func TestCrashRecovery_AdvisoryLockTimeout(t *testing.T) {
 		))
 
 	// Clean up.
-
 }
 
 // TestCrashRecovery_ProjectQuotaAtomicity performs concurrent quota reads and
@@ -163,7 +160,6 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 		quota.
 			MaxQueuedRuns >
 			109)
-
 }
 
 // TestCrashRecovery_JobDependencyRace creates and deletes the same job
@@ -215,7 +211,6 @@ func TestCrashRecovery_JobDependencyRace(t *testing.T) {
 
 		count, 1,
 	)
-
 }
 
 // TestCrashRecovery_WorkflowRunVersionUpdate creates a workflow run while a
@@ -283,7 +278,6 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, version,
 		1)
-
 }
 
 // TestCrashRecovery_PubSubLossResilience publishes messages to Redis, flushes
@@ -312,7 +306,6 @@ func TestCrashRecovery_PubSubLossResilience(t *testing.T) {
 				fmt.
 					Sprintf("msg-%d", i)).
 			Err())
-
 	}
 
 	// Read some messages.
@@ -386,14 +379,12 @@ func TestCrashRecovery_ExporterFlushRetry(t *testing.T) {
 				fmt.
 					Sprintf(`{"record":%d}`,
 						i)).Err())
-
 	}
 	require.NoError(t, client.
 		Ping(
 			ctx).Err())
 
 	// Verify Redis is still healthy.
-
 }
 
 // Ensure imports are used.

@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"regexp"
 	"testing"
 
@@ -49,8 +48,9 @@ func TestRunStateChecksMatchDomain(t *testing.T) {
 			check.table, check.constraint,
 		).Scan(&definition), check.constraint)
 
-		var got []string
-		for _, match := range runCheckLiteral.FindAllStringSubmatch(definition, -1) {
+		matches := runCheckLiteral.FindAllStringSubmatch(definition, -1)
+		got := make([]string, 0, len(matches))
+		for _, match := range matches {
 			got = append(got, match[1])
 		}
 		assert.ElementsMatch(t, check.want, got, check.constraint)
@@ -69,7 +69,7 @@ func TestRunStateChecksRejectBadRows(t *testing.T) {
 		t.Helper()
 		_, err := testDB.Pool.Exec(ctx, statement, run.ID)
 		var pgErr *pgconn.PgError
-		require.True(t, errors.As(err, &pgErr), "%s: error = %v", statement, err)
+		require.ErrorAs(t, err, &pgErr, "%s: error = %v", statement, err)
 		assert.Equal(t, "23514", pgErr.Code, statement)
 	}
 

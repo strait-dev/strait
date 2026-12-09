@@ -39,5 +39,4 @@ func activateE2ERun(t *testing.T, runID string) {
 				RunStateQueued, domain.RunStateRunning,
 
 			map[string]any{"started_at": time.Now().UTC()}))
-
 }

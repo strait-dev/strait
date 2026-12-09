@@ -79,7 +79,6 @@ func TestPublishSubscribe_MultipleMessages(t *testing.T) {
 		require.NoError(t, pub.Publish(ctx,
 			"test:multi",
 			[]byte(msg)))
-
 	}
 
 	for i, want := range messages {
@@ -139,7 +138,6 @@ func TestPublish_NoSubscribers(t *testing.T) {
 		[]byte("echo")))
 
 	// Publishing with zero subscribers must not return an error.
-
 }
 
 func TestSubscription_CloseStopsReceiving(t *testing.T) {
@@ -192,7 +190,6 @@ func TestSubscribe_SlowConsumer(t *testing.T) {
 
 			[]byte(msg),
 		))
-
 	}
 
 	// Drain the channel — we should receive fewer than total because
@@ -210,8 +207,7 @@ drain:
 			break drain
 		}
 	}
-	assert.False(t, received >=
-		total)
+	assert.Less(t, received, total)
 	assert.NotEqual(t, 0, received)
 
 	t.Logf("received %d/%d messages (buffer=64)", received, total)
@@ -225,5 +221,4 @@ func TestRedisPublisher_Close(t *testing.T) {
 		Background()).Err())
 
 	// Underlying client should be closed — operations should fail.
-
 }

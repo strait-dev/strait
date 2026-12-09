@@ -26,7 +26,7 @@ func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
 		`{"project_id":"%s","name":"pipe-full","slug":"pipe-full-%d","endpoint_url":"https://example.com/pipe","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -37,11 +37,10 @@ func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
 	for i := range volume {
 		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			resp.Code,
 		)
-
 	}
 	triggerElapsed := time.Since(start)
 
@@ -82,7 +81,7 @@ func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
 		`{"project_id":"%s","name":"pipe-conc","slug":"pipe-conc-%d","endpoint_url":"https://example.com/pipe","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -142,7 +141,7 @@ func TestLoadPipeline_MultiJobParallel(t *testing.T) {
 			`{"project_id":"%s","name":"multi-%d","slug":"multi-%d-%d","endpoint_url":"https://example.com/multi","max_attempts":1,"timeout_secs":30}`,
 			projectID, j, time.Now().UnixNano(), j,
 		))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			w.Code)
 
@@ -198,7 +197,7 @@ func TestLoadPipeline_FailureRecovery(t *testing.T) {
 		`{"project_id":"%s","name":"pipe-fail","slug":"pipe-fail-%d","endpoint_url":"https://example.com/fail","max_attempts":3,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 

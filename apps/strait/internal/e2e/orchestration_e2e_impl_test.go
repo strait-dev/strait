@@ -322,17 +322,16 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 				runStore := store.New(testEnv.DB.Pool)
 				run, err := runStore.GetRun(ctx, id)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 
 				jobObj, err := runStore.GetJob(ctx, run.JobID)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 
 				jobObj.Queue = queueName
 				result, err := dispatcher.WorkerDispatch(dispatchCtx, run, jobObj)
 				assert.NoError(t, err)
 				assert.NoError(t, dispatcher.
 					CompleteWorkerTask(ctx, result, domain.WorkerTaskStatusCompleted))
-
 			})
 		}
 	}
@@ -377,7 +376,6 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	assert.LessOrEqual(t,
 
 		delta, leakTolerance)
-
 }
 
 // TestEndToEndHTTPMode verifies the HTTP-mode execution path:
@@ -486,7 +484,6 @@ func TestEndToEndHTTPMode(t *testing.T) {
 		// Simulate executor success path: advance run to completed.
 
 		// Record run cost.
-
 	}
 	assert.Equal(t, int64(
 		runCount), sigOK.Load())
@@ -512,5 +509,4 @@ func TestEndToEndHTTPMode(t *testing.T) {
 	assert.Equal(t, expectedCost,
 
 		totalCost)
-
 }

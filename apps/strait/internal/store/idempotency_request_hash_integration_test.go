@@ -51,7 +51,7 @@ func TestIdempotencyKeyHoldsItsRequestHash(t *testing.T) {
 
 		status, body = acquire(t, "done", "hash-a", time.Hour)
 		assert.Equal(t, store.IdempotencyComplete, status)
-		assert.Equal(t, `{"id":"1"}`, string(body))
+		assert.JSONEq(t, `{"id":"1"}`, string(body))
 	})
 
 	t.Run("a claim without a hash is not compared", func(t *testing.T) {

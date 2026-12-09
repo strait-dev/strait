@@ -18,17 +18,16 @@ func TestGetEventTriggerStats_Empty(t *testing.T) {
 
 	stats, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(testutil.ID("project-event-trigger-stats-empty")))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, stats.
+	require.Equal(t, 0, stats.
 		TotalCount,
 	)
-	require.EqualValues(t, 0, stats.
+	require.Equal(t, 0, stats.
 		WaitingCount,
 	)
-	require.EqualValues(t, 0, stats.
+	require.Equal(t, 0, stats.
 		ReceivedCount,
 	)
-	require.EqualValues(t, 0, stats.
-		AvgWaitDuration,
+	require.InDelta(t, 0, stats.
+		AvgWaitDuration, 1e-9,
 	)
-
 }

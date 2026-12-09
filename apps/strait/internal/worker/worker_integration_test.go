@@ -35,8 +35,8 @@ var (
 	testEnvErr  error
 )
 
-func mustEnv(t testing.TB) *testutil.TestEnv {
-	t.Helper()
+func mustEnv(tb testing.TB) *testutil.TestEnv {
+	tb.Helper()
 	testEnvOnce.Do(func() {
 		ctx := context.Background()
 		testEnv, testEnvErr = testutil.SetupSharedTestEnv(ctx, "../../migrations", "worker")
@@ -44,7 +44,7 @@ func mustEnv(t testing.TB) *testutil.TestEnv {
 			log.Fatalf("setup test env: %v", testEnvErr)
 		}
 	})
-	require.Nil(t, testEnvErr)
+	require.NoError(tb, testEnvErr)
 
 	return testEnv
 }
@@ -53,7 +53,6 @@ func mustCleanEnv(t *testing.T, ctx context.Context) {
 	t.Helper()
 	env := mustEnv(t)
 	require.NoError(t, env.Clean(ctx))
-
 }
 
 func newID() string {
@@ -66,8 +65,8 @@ const (
 	integrationSigningValue = "integration-endpoint-signing-secret"
 )
 
-func mustCreateJob(t testing.TB, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
-	t.Helper()
+func mustCreateJob(tb testing.TB, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
+	tb.Helper()
 	job := &domain.Job{
 		ID:          newID(),
 		ProjectID:   projectID,
@@ -80,7 +79,7 @@ func mustCreateJob(t testing.TB, ctx context.Context, st *store.Queries, project
 
 		EndpointSigningSecret: integrationSigningValue,
 	}
-	require.NoError(t, st.CreateJob(ctx,
+	require.NoError(tb, st.CreateJob(ctx,
 		job))
 
 	return job
@@ -89,15 +88,15 @@ func mustCreateJob(t testing.TB, ctx context.Context, st *store.Queries, project
 // newWorkerQueue returns a queue of the test's own consumer. Every queue of one test shares that
 // consumer, as processes share one in production: a consumer registered after an event was ticked
 // never sees it.
-func newWorkerQueue(t testing.TB, env *testutil.TestEnv) *queue.PgQueQueue {
-	t.Helper()
+func newWorkerQueue(tb testing.TB, env *testutil.TestEnv) *queue.PgQueQueue {
+	tb.Helper()
 	q := queue.NewPgQueQueue(env.DB.Pool, queue.NewPostgresRunWriter(env.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
-		ConsumerName:  "worker-" + t.Name(),
+		ConsumerName:  "worker-" + tb.Name(),
 		ReceiveWindow: 100,
 	})
 	tickerCtx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	tb.Cleanup(cancel)
 	go q.RunTicker(tickerCtx)
 	return q
 }
@@ -504,7 +503,6 @@ func TestHeartbeatWithRealRedis(t *testing.T) {
 	got, err := st.GetRun(ctx, dequeued.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.HeartbeatAt)
-
 }
 
 // TestDispatchWithRealQueue verifies the executor dequeues from the real
@@ -539,7 +537,6 @@ func TestDispatchWithRealQueue(t *testing.T) {
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	exec, _ := newExecutor(t, env, srv.URL, 4, srv.Client())
@@ -570,7 +567,6 @@ func TestDispatchWithRealQueue(t *testing.T) {
 
 				got.
 					Status)
-
 		}
 		if allDone {
 			break
@@ -628,7 +624,6 @@ func TestConcurrentJobExecution(t *testing.T) {
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	poolSize := 4
@@ -661,7 +656,6 @@ func TestConcurrentJobExecution(t *testing.T) {
 
 		observed,
 		int32(2))
-
 }
 
 // TestFailedJobHandling verifies that when the endpoint returns an error,
@@ -725,9 +719,8 @@ func TestFailedJobHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		if got.Status == domain.RunStateDeadLetter {
-			require.NotEqual(t, "",
-				got.
-					Error)
+			require.NotEmpty(t, got.
+				Error)
 			require.NotNil(t, got.FinishedAt)
 
 			return

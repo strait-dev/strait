@@ -205,7 +205,7 @@ func TestStepTransitionRoundTrips(t *testing.T) {
 		_, callback := newWorkflowStack(store.New(pool), q, slog.New(slog.DiscardHandler))
 		run := s.run(t, jobStep("a"), jobStep("b", "a"), jobStep("c", "b"))
 
-		var trips []int64
+		trips := make([]int64, 0, 2)
 		for _, ref := range []string{"a", "b"} {
 			step := s.step(t, run.ID, ref)
 			s.completeRun(t, step.JobRunID)
@@ -229,7 +229,7 @@ func TestStepTransitionRoundTrips(t *testing.T) {
 		q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "round-trips"})
 		_, callback := newWorkflowStack(store.New(pool), q, slog.New(slog.DiscardHandler))
 		// The default resource class lets 50 steps of one run be running.
-		steps := []domain.WorkflowStep{jobStep("root")}
+		steps := append(make([]domain.WorkflowStep, 0, 71), jobStep("root"))
 		for i := range 70 {
 			steps = append(steps, jobStep(fmt.Sprintf("child%02d", i), "root"))
 		}
@@ -309,7 +309,7 @@ func TestStepTransitionUsesOneConnection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTimerStack(t)
-			steps := []domain.WorkflowStep{jobStep("root")}
+			steps := append(make([]domain.WorkflowStep, 0, 1+children), jobStep("root"))
 			for i := range children {
 				steps = append(steps, jobStep(fmt.Sprintf("child%d", i), "root"))
 			}

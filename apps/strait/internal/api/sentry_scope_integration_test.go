@@ -38,5 +38,4 @@ func TestIntegrationSentryRunMetadataCarriesRequestScope(t *testing.T) {
 		"POST /v1/jobs/{jobID}/trigger",
 
 		got[domain.RunMetadataSentryRoute])
-
 }

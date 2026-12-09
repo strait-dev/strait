@@ -57,7 +57,7 @@ func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 
 			switch status {
 			case store.IdempotencyAcquired:
@@ -74,7 +74,6 @@ func TestIdempotency_HotKey_ExactlyOneWinner(t *testing.T) {
 	require.EqualValues(t, n-1,
 
 		pending)
-
 }
 
 func TestIdempotency_HotKey_BoundedLockTimeout(t *testing.T) {
@@ -109,7 +108,6 @@ func TestIdempotency_HotKey_BoundedLockTimeout(t *testing.T) {
 			Since(start),
 		5*time.Second,
 	)
-
 }
 
 func TestIdempotency_DifferentKeys_NoSerialization(t *testing.T) {
@@ -123,15 +121,13 @@ func TestIdempotency_DifferentKeys_NoSerialization(t *testing.T) {
 	var wg conc.WaitGroup
 	start := time.Now()
 	for i := range n {
-		i := i
 		wg.Go(func() {
 			key := fmt.Sprintf("key-%d", i)
 			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			assert.Equal(t, store.IdempotencyAcquired,
 
 				status)
-
 		})
 	}
 	wg.Wait()
@@ -140,7 +136,6 @@ func TestIdempotency_DifferentKeys_NoSerialization(t *testing.T) {
 			Since(start),
 		5*time.Second,
 	)
-
 }
 
 func TestIdempotency_ExpiredKeyContention(t *testing.T) {
@@ -168,7 +163,7 @@ func TestIdempotency_ExpiredKeyContention(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 
 			switch status {
 			case store.IdempotencyAcquired:
@@ -185,7 +180,6 @@ func TestIdempotency_ExpiredKeyContention(t *testing.T) {
 	require.EqualValues(t, n-1,
 
 		pending)
-
 }
 
 func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
@@ -212,11 +206,11 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			status, rs, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 
 			if status == store.IdempotencyComplete {
 				atomic.AddInt64(&completed, 1)
-				assert.EqualValues(t, 201, rs)
+				assert.Equal(t, 201, rs)
 				assert.False(t, !bytes.
 					Contains(body,
 						[]byte(`"ok"`)) ||
@@ -227,7 +221,6 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 				)
 
 				// JSONB normalizes whitespace; check structural equivalence.
-
 			} else {
 				atomic.AddInt64(&other, 1)
 			}
@@ -235,5 +228,4 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 	}
 	wg.Wait()
 	require.EqualValues(t, n, completed)
-
 }

@@ -26,14 +26,13 @@ func TestCreateJob_WithNewColumns(t *testing.T) {
 	require.NoError(t, err)
 
 	assertJobEqual(t, job, got)
-	require.EqualValues(t, 5, got.
+	require.Equal(t, 5, got.
 		MaxConcurrencyPerKey,
 	)
 	require.NotNil(t, got.DefaultRunMetadata)
 	require.Equal(t, "prod",
 
 		got.DefaultRunMetadata["env"])
-
 }
 
 func TestUpdateJob_NewColumns(t *testing.T) {
@@ -48,12 +47,10 @@ func TestUpdateJob_NewColumns(t *testing.T) {
 	// Verify zero-valued defaults after initial create.
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, got.
+	require.Equal(t, 0, got.
 		MaxConcurrencyPerKey,
 	)
-	require.Len(t, got.DefaultRunMetadata,
-
-		0)
+	require.Empty(t, got.DefaultRunMetadata)
 
 	// Set the new columns and update.
 	job.MaxConcurrencyPerKey = 3
@@ -62,7 +59,7 @@ func TestUpdateJob_NewColumns(t *testing.T) {
 
 	got, err = q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, got.
+	require.Equal(t, 3, got.
 		MaxConcurrencyPerKey,
 	)
 	require.Len(t, got.DefaultRunMetadata,
@@ -75,7 +72,6 @@ func TestUpdateJob_NewColumns(t *testing.T) {
 	require.Equal(t, "premium",
 
 		got.DefaultRunMetadata["tier"])
-
 }
 
 func TestUpdateJob_ClearNewColumns(t *testing.T) {
@@ -96,11 +92,8 @@ func TestUpdateJob_ClearNewColumns(t *testing.T) {
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, got.
+	require.Equal(t, 0, got.
 		MaxConcurrencyPerKey,
 	)
-	require.Len(t, got.DefaultRunMetadata,
-
-		0)
-
+	require.Empty(t, got.DefaultRunMetadata)
 }

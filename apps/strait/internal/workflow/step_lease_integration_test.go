@@ -140,7 +140,7 @@ func TestStepEndOfARootTakesItsBatchFromTheLease(t *testing.T) {
 	const width, runs = 4, 8
 	roots := make([]*domain.WorkflowRun, runs)
 	for i := range roots {
-		steps := []domain.WorkflowStep{jobStep("root")}
+		steps := append(make([]domain.WorkflowStep, 0, 1+width), jobStep("root"))
 		for c := range width {
 			steps = append(steps, jobStep(fmt.Sprintf("c%d", c), "root"))
 		}

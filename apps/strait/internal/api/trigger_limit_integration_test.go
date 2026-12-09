@@ -38,7 +38,6 @@ func getTriggerLimitTestDB(t *testing.T) *testutil.TestDB {
 		require.NoError(
 			t,
 			err)
-
 	})
 	require.False(t,
 
@@ -138,8 +137,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 	require.NoError(
 		t,
 		err)
-	require.EqualValues(t, 1, queued)
-
+	require.Equal(t, 1, queued)
 }
 
 func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
@@ -212,7 +210,6 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit(t *testing.T) {
 		Load())
 	require.EqualValues(t, 7, rateFailures.
 		Load())
-
 }
 
 func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testing.T) {
@@ -284,7 +281,6 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs(t *testi
 			Load() !=
 			1 || quotaFailures.
 			Load() != 1)
-
 }
 
 func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *testing.T) {
@@ -341,7 +337,6 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 	)
 
 	queued, countErr := st.CountProjectQueuedRuns(ctx, projectID)
-	require.Nil(t, countErr)
-	require.EqualValues(t, 0, queued)
-
+	require.NoError(t, countErr)
+	require.Equal(t, 0, queued)
 }

@@ -103,7 +103,7 @@ func TestRunRetryTimer(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("retry-order"))
 		base := time.Now().UTC().Add(-10 * time.Second)
-		var want []string
+		want := make([]string, 0, 3)
 		for i := range 3 {
 			run := mustCreateRun(t, ctx, q, job)
 			require.NoError(t, q.ScheduleRetry(ctx, run.ID, base.Add(time.Duration(i)*time.Second), 1))

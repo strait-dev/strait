@@ -274,7 +274,7 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 		backlog = append(backlog, loadDelivery(b, ctx, seed, endpoints.fast[i%loadFastEndpoints]))
 	}
 
-	worker := webhook.NewDeliveryWorker(store.New(pool), slog.New(slog.NewTextHandler(io.Discard, nil)),
+	worker := webhook.NewDeliveryWorker(store.New(pool), slog.New(slog.DiscardHandler),
 		webhook.WithAllowPrivateEndpoints(true),
 		webhook.WithCircuitBreaker(webhook.NewRedisWebhookCircuitBreaker(rdb, true)),
 		webhook.WithConcurrency(50),

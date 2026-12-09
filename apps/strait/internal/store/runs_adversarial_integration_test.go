@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -41,13 +40,11 @@ func TestAdv_ConcurrentCreateRuns(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 
 	runs, err := q.ListRunsByJob(ctx, job.ID, 1000, 0)
 	require.NoError(t, err)
 	require.Len(t, runs, n)
-
 }
 
 // TestAdv_ConcurrentStatusTransitions verifies that concurrent status updates
@@ -82,7 +79,6 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 
 	for err := range results {
 		require.NoError(t, err)
-
 	}
 
 	// Verify the final state is completed.
@@ -92,7 +88,6 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 		RunStateCompleted,
 		got.
 			Status)
-
 }
 
 // TestAdv_DeleteJobWhileRunsExist ensures deletion fails when active runs exist.
@@ -108,10 +103,8 @@ func TestAdv_DeleteJobWhileRunsExist(t *testing.T) {
 		run))
 
 	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobHasActiveRuns,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobHasActiveRuns)
 }
 
 // TestAdv_UpdateRunStatus_InvalidTransition verifies that an invalid
@@ -139,7 +132,6 @@ func TestAdv_UpdateRunStatus_InvalidTransition(t *testing.T) {
 			Status ==
 			domain.RunStateRunning,
 		)
-
 	}
 }
 
@@ -158,7 +150,6 @@ func TestAdv_GetRunAfterJobDelete(t *testing.T) {
 
 	_, err := q.GetRun(ctx, run.ID)
 	require.Error(t, err)
-
 }
 
 // TestAdv_ConcurrentBatchInserts ensures concurrent batch buffer inserts succeed.
@@ -191,12 +182,10 @@ func TestAdv_ConcurrentBatchInserts(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 
 	count, _ := q.CountBatchBufferItems(ctx, job.ID, "concurrent-key")
 	require.Equal(t, n, count)
-
 }
 
 // TestAdv_DrainBatchConcurrent ensures concurrent drains do not return duplicates.
@@ -217,7 +206,6 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	type result struct {
@@ -238,13 +226,12 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 
 	totalDrained := 0
 	for r := range results {
-		require.Nil(t, r.
+		require.NoError(t, r.
 			err)
 
 		totalDrained += len(r.items)
 	}
-	require.EqualValues(t, 10, totalDrained)
-
+	require.Equal(t, 10, totalDrained)
 }
 
 // TestAdv_CreateRunWithEmptyPayload validates that empty payloads are handled.
@@ -262,7 +249,6 @@ func TestAdv_CreateRunWithEmptyPayload(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-
 }
 
 // TestAdv_ConcurrentJobMemoryUpserts ensures concurrent memory upserts
@@ -295,6 +281,5 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 }

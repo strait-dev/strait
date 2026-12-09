@@ -104,7 +104,7 @@ func TestEngineReadsAreHeldToTheirProject(t *testing.T) {
 	t.Run("outputs", func(t *testing.T) {
 		outputs, err := q.GetStepOutputsScoped(ctx, owner, run.ID, []string{stepRun.StepRef})
 		require.NoError(t, err)
-		assert.Len(t, outputs, 0, "the fixture step has no output yet")
+		assert.Empty(t, outputs, "the fixture step has no output yet")
 
 		require.NoError(t, q.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepCompleted, map[string]any{"output": []byte(`{"ok":true}`)}))
 		outputs, err = q.GetStepOutputsScoped(ctx, owner, run.ID, []string{stepRun.StepRef})

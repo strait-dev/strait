@@ -45,7 +45,6 @@ func FuzzCreateRunPayload(f *testing.F) {
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 		require.NotNil(t, got)
-
 	})
 }
 
@@ -77,7 +76,6 @@ func FuzzInsertEventMessage(f *testing.F) {
 		events, err := q.ListEventsAsc(ctx, run.ID, 10, nil, "")
 		require.NoError(t, err)
 		require.NotEmpty(t, events)
-
 	})
 }
 
@@ -117,7 +115,6 @@ func FuzzBatchBufferPayload(f *testing.F) {
 			t,
 			count,
 			1)
-
 	})
 }
 
@@ -153,7 +150,6 @@ func FuzzJobMemoryValue(f *testing.F) {
 		got, err := q.GetJobMemory(ctx, job.ID, "fuzz-key")
 		require.NoError(t, err)
 		require.NotNil(t, got)
-
 	})
 }
 
@@ -192,6 +188,5 @@ func FuzzJobSlugLookup(f *testing.F) {
 		require.Equal(t, slug,
 			got.
 				Slug)
-
 	})
 }

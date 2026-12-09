@@ -24,10 +24,7 @@ func TestGetRunTimeline(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetRunTimeline(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, "1h")
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetRunDurationDistribution(t *testing.T) {
@@ -37,10 +34,7 @@ func TestGetRunDurationDistribution(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetRunDurationDistribution(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetRunFailureReasons(t *testing.T) {
@@ -50,10 +44,7 @@ func TestGetRunFailureReasons(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetRunFailureReasons(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetRunSummary(t *testing.T) {
@@ -64,7 +55,6 @@ func TestGetRunSummary(t *testing.T) {
 	result, err := q.GetRunSummary(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-
 }
 
 func TestGetRunsByTrigger(t *testing.T) {
@@ -74,10 +64,7 @@ func TestGetRunsByTrigger(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetRunsByTrigger(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetJobHistory(t *testing.T) {
@@ -87,10 +74,7 @@ func TestGetJobHistory(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetJobHistory(ctx, testutil.ID("project-analytics"), testutil.ID("job-1"), now.Add(-1*time.Hour), now, "1h")
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetJobComparison(t *testing.T) {
@@ -100,10 +84,7 @@ func TestGetJobComparison(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetJobComparison(ctx, testutil.ID("project-analytics"), []string{testutil.ID("job-1")}, now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetJobReliability(t *testing.T) {
@@ -113,10 +94,7 @@ func TestGetJobReliability(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetJobReliability(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetRunsByVersion(t *testing.T) {
@@ -126,10 +104,7 @@ func TestGetRunsByVersion(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetRunsByVersion(ctx, testutil.ID("project-analytics"), testutil.ID("job-1"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetJobCostRanking(t *testing.T) {
@@ -139,10 +114,7 @@ func TestGetJobCostRanking(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetJobCostRanking(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetTopFailingJobs(t *testing.T) {
@@ -152,10 +124,7 @@ func TestGetTopFailingJobs(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetTopFailingJobs(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetTagSummary(t *testing.T) {
@@ -165,10 +134,7 @@ func TestGetTagSummary(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetTagSummary(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetTopFailingTags(t *testing.T) {
@@ -178,10 +144,7 @@ func TestGetTopFailingTags(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetTopFailingTags(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetTagCost(t *testing.T) {
@@ -191,10 +154,7 @@ func TestGetTagCost(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetTagCost(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetWorkflowStepDurations(t *testing.T) {
@@ -204,10 +164,7 @@ func TestGetWorkflowStepDurations(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetWorkflowStepDurations(ctx, testutil.ID("project-analytics"), testutil.ID("wf-1"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetWorkflowCompletionRates(t *testing.T) {
@@ -217,10 +174,7 @@ func TestGetWorkflowCompletionRates(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetWorkflowCompletionRates(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, "1h")
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetWorkflowSummary(t *testing.T) {
@@ -231,7 +185,6 @@ func TestGetWorkflowSummary(t *testing.T) {
 	result, err := q.GetWorkflowSummary(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-
 }
 
 func TestGetWebhookDeliveryStats(t *testing.T) {
@@ -241,10 +194,7 @@ func TestGetWebhookDeliveryStats(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetWebhookDeliveryStats(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetWebhookEndpointHealth(t *testing.T) {
@@ -254,10 +204,7 @@ func TestGetWebhookEndpointHealth(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetWebhookEndpointHealth(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, "1h")
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetTopFailingWebhooks(t *testing.T) {
@@ -267,10 +214,7 @@ func TestGetTopFailingWebhooks(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetTopFailingWebhooks(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, 10)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetEventVolume(t *testing.T) {
@@ -280,10 +224,7 @@ func TestGetEventVolume(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetEventVolume(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, "1h")
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 func TestGetEventLatency(t *testing.T) {
@@ -294,7 +235,6 @@ func TestGetEventLatency(t *testing.T) {
 	result, err := q.GetEventLatency(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-
 }
 
 func TestGetCostForecast(t *testing.T) {
@@ -305,7 +245,6 @@ func TestGetCostForecast(t *testing.T) {
 	result, err := q.GetCostForecast(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-
 }
 
 func TestGetCostByTrigger(t *testing.T) {
@@ -315,10 +254,7 @@ func TestGetCostByTrigger(t *testing.T) {
 	now := time.Now().UTC()
 	result, err := q.GetCostByTrigger(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
-	require.Len(t, result,
-		0,
-	)
-
+	require.Empty(t, result)
 }
 
 // Ensure unused import is referenced.

@@ -72,7 +72,7 @@ func TestPgQue_ConcurrentFirstEnqueuesForANewProjectAllSucceed(t *testing.T) {
 		wg.Wait()
 
 		for i, err := range errs {
-			assert.NoError(t, err, "process %d failed its first enqueue", i)
+			require.NoError(t, err, "process %d failed its first enqueue", i)
 		}
 
 		var routes, queuesCreated int
@@ -154,7 +154,7 @@ func TestPgQue_ConcurrentFirstSetupsShareOneConsumer(t *testing.T) {
 			wg.Wait()
 
 			for i, err := range errs {
-				assert.NoError(t, err, "process %d failed to set up its queue", i)
+				require.NoError(t, err, "process %d failed to set up its queue", i)
 			}
 			var consumers, subscriptions int
 			require.NoError(t, testDB.Pool.QueryRow(ctx, `

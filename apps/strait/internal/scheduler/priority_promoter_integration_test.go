@@ -77,7 +77,6 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 			UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1
 		`, r.ID)
 		require.NoError(t, err)
-
 	}
 
 	p := scheduler.NewPriorityPromoter(tdb.Pool, scheduler.PriorityPromoterConfig{
@@ -116,7 +115,6 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	for _, r := range runs {
 		_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
 		require.NoError(t, err)
-
 	}
 
 	p := scheduler.NewPriorityPromoter(tdb.Pool, scheduler.PriorityPromoterConfig{
@@ -141,8 +139,7 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 
 			runs[0].JobID).
 		Scan(&maxPri))
-	assert.EqualValues(t, 1000, maxPri)
-
+	assert.Equal(t, 1000, maxPri)
 }
 
 func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
@@ -175,8 +172,7 @@ func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
 
 			runs[0].JobID).
 		Scan(&maxPri))
-	assert.EqualValues(t, 10, maxPri)
-
+	assert.Equal(t, 10, maxPri)
 }
 
 func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {

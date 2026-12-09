@@ -94,7 +94,6 @@ func TestIntegration_Fallback_DoesNotOverCreditSlots(t *testing.T) {
 		slots,
 		got,
 	)
-
 }
 
 // TestIntegration_Fallback_RepeatedLateResultsStaySlot verifies the fix is
@@ -125,7 +124,6 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 			svc.handleTaskResult(ctx, workerID,
 
 				projectID, tr))
-
 	}
 
 	snap := reg.Snapshot()
@@ -145,7 +143,6 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 			RunStateCompleted,
 
 		getRunStatus(t, ctx, q, runID))
-
 }
 
 // getRunStatus is a tiny inline helper kept here to avoid touching

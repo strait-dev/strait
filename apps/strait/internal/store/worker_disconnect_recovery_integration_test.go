@@ -88,7 +88,6 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 	require.NotNil(t, gotTask.
 		FinishedAt,
 	)
-
 }
 
 func TestIntegration_RequeueLostWorkerRunReleasesItsClaim(t *testing.T) {
@@ -191,7 +190,7 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 		RunStateRunning,
 		gotRun.
 			Status)
-	require.Equal(t, "", gotRun.
+	require.Empty(t, gotRun.
 		Error,
 	)
 
@@ -205,7 +204,6 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 	require.Nil(t, gotTask.
 		FinishedAt,
 	)
-
 }
 
 func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *testing.T) {
@@ -269,7 +267,6 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 
 		gotTask.
 			Status)
-
 }
 
 type claimedWorkerFixture struct {
@@ -384,9 +381,7 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 	activeWorkers := []store.ActiveWorkerRef{{WorkerID: workerID, ProjectID: projectID}}
 	recoverableRunIDs, err := q.ListRecoverableStaleWorkerTaskRunIDs(ctx, time.Now().Add(-5*time.Minute), activeWorkers)
 	require.NoError(t, err)
-	require.Len(t, recoverableRunIDs,
-
-		0)
+	require.Empty(t, recoverableRunIDs)
 
 	count, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeWorkers)
 	require.NoError(t, err)
@@ -419,7 +414,6 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 
 		worker.Status,
 	)
-
 }
 
 func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorkerID(t *testing.T) {
@@ -444,7 +438,6 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 			QueueName: "default", Hostname: "host", Version: "1.0",
 
 			Status: domain.WorkerStatusActive}))
-
 	}
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
 		require.Failf(t, "test failure",
@@ -493,7 +486,6 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 
 		workerB.Status,
 	)
-
 }
 
 func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *testing.T) {
@@ -557,7 +549,6 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 
 		task.
 			Status)
-
 }
 
 func TestIntegration_DeepSecDeleteStaleOfflineWorkers_DoesNotReserveIDsForever(t *testing.T) {
@@ -595,8 +586,7 @@ func TestIntegration_DeepSecDeleteStaleOfflineWorkers_DoesNotReserveIDsForever(t
 	).Scan(
 		&remaining,
 	))
-	require.EqualValues(t, 2, remaining)
-
+	require.Equal(t, 2, remaining)
 }
 
 // A workflow step's retry override is stored on the run, so a lost worker spends

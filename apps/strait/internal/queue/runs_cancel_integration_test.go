@@ -89,7 +89,7 @@ func TestRunsExpireRacesClaim(t *testing.T) {
 			require.NoError(t, err)
 			switch {
 			case len(claimed) == 1:
-				assert.Error(t, expireErr, "round %d: a claimed run cannot also expire", round)
+				require.Error(t, expireErr, "round %d: a claimed run cannot also expire", round)
 				assert.NotEqual(t, domain.RunStateExpired, got.Status, "round %d", round)
 			default:
 				require.NoError(t, expireErr, "round %d: nothing claimed the run, so the expiry stands", round)
@@ -110,7 +110,7 @@ func TestRunsExpireAfterClaim(t *testing.T) {
 
 		err := set.st.UpdateRunStatus(set.ctx, runID, domain.RunStateQueued, domain.RunStateExpired,
 			map[string]any{"finished_at": time.Now(), "error": "run expired"})
-		assert.Error(t, err, "the claim owns the run, so the start deadline no longer applies")
+		require.Error(t, err, "the claim owns the run, so the start deadline no longer applies")
 
 		got, err := set.st.GetRun(set.ctx, runID)
 		require.NoError(t, err)

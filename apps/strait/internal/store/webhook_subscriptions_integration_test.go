@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -27,9 +26,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 		Active:     true,
 	}
 	require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-	require.NotEqual(t, "",
-
-		sub.ID)
+	require.NotEmpty(t, sub.ID)
 
 	subs, err := q.ListWebhookSubscriptions(ctx, sub.ProjectID)
 	require.NoError(t, err)
@@ -41,8 +38,6 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	require.NoError(t, q.DeleteWebhookSubscription(ctx, scopedProject(sub.ProjectID), sub.ID))
 
 	_, err = q.GetWebhookSubscription(ctx, sub.ID)
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }

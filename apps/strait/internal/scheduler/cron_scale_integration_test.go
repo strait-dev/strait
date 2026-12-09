@@ -5,7 +5,6 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"slices"
@@ -132,6 +131,7 @@ func (s *scaleTracer) record(name string, d time.Duration) {
 }
 
 func (s *scaleTracer) top(t *testing.T, n int) {
+	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	names := make([]string, 0, len(s.stmts))
@@ -255,7 +255,7 @@ func TestCronScaleMeasurement(t *testing.T) {
 	require.NoError(t, err)
 
 	previousLog := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	slog.SetDefault(slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { slog.SetDefault(previousLog) })
 
 	// Every schedule waits for the boundary: schedules due at it fire then, with

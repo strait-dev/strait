@@ -138,39 +138,39 @@ type connTimeHarness struct {
 	trigger func() time.Duration
 }
 
-func newConnTimeHarness(t testing.TB) *connTimeHarness {
-	t.Helper()
+func newConnTimeHarness(tb testing.TB) *connTimeHarness {
+	tb.Helper()
 	ctx := context.Background()
 	logger, output := slog.Default(), log.Writer()
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	log.SetOutput(io.Discard)
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		slog.SetDefault(logger)
 		log.SetOutput(output)
 	})
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "api-conn-time")
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Cleanup(context.Background()) })
-	require.NoError(t, db.CleanTables(ctx))
+	require.NoError(tb, err)
+	tb.Cleanup(func() { db.Cleanup(context.Background()) })
+	require.NoError(tb, db.CleanTables(ctx))
 
 	setup := store.New(db.Pool)
 	projectID := testutil.ID("conn-time-project")
-	require.NoError(t, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-conn-time", Name: projectID}))
+	require.NoError(tb, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-conn-time", Name: projectID}))
 	_, err = db.Pool.Exec(ctx,
 		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 100000000, 100000000)`, projectID)
-	require.NoError(t, err)
-	job := testutil.MustCreateJob(t, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
+	require.NoError(tb, err)
+	job := testutil.MustCreateJob(tb, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 
 	tracer := &holdTracer{}
 	cfg, err := pgxpool.ParseConfig(db.ConnStr)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	cfg.MaxConns = 4
 	cfg.ConnConfig.Tracer = tracer
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	require.NoError(tb, err)
+	tb.Cleanup(pool.Close)
 	meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool})
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  store.NewWithContextRouting(pool),
@@ -182,7 +182,7 @@ func newConnTimeHarness(t testing.TB) *connTimeHarness {
 		}),
 		TxPool: pool,
 	})
-	closeOnCleanup(t, srv)
+	closeOnCleanup(tb, srv)
 
 	trigger := func() time.Duration {
 		tracer.reset()
@@ -193,7 +193,7 @@ func newConnTimeHarness(t testing.TB) *connTimeHarness {
 		rec := httptest.NewRecorder()
 		began := time.Now()
 		srv.ServeHTTP(rec, req)
-		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+		require.Equal(tb, http.StatusCreated, rec.Code, rec.Body.String())
 		return time.Since(began)
 	}
 	return &connTimeHarness{tracer: tracer, trigger: trigger}

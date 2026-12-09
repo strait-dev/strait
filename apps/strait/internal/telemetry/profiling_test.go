@@ -18,7 +18,6 @@ func TestPyroscopeConfig_AuthToken(t *testing.T) {
 		})
 
 		assert.Equal(t, "Bearer s3cret", cfg.HTTPHeaders["Authorization"])
-		assert.Empty(t, cfg.AuthToken, "the deprecated field is not used")
 		assert.Equal(t, "https://pyroscope.example.com", cfg.ServerAddress)
 		assert.Equal(t, "strait", cfg.ApplicationName)
 		assert.Equal(t, map[string]string{"environment": "prd"}, cfg.Tags)

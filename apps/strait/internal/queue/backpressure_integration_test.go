@@ -28,7 +28,6 @@ func TestBackpressure_FirstConsumeSucceeds(t *testing.T) {
 	assert.NoError(t, bp.TryConsume(ctx,
 		testutil.ID("proj-bp-first"),
 	))
-
 }
 
 func TestBackpressure_ExhaustionThrottles(t *testing.T) {
@@ -47,15 +46,12 @@ func TestBackpressure_ExhaustionThrottles(t *testing.T) {
 		require.NoError(t, bp.TryConsume(
 			ctx, project,
 		))
-
 	}
 	// 4th should throttle.
 	err := bp.TryConsume(ctx, project)
 	thr, ok := queue.AsThrottled(err)
 	require.True(t, ok)
-	assert.False(t, thr.RetryAfter <=
-		0)
-
+	assert.Positive(t, thr.RetryAfter)
 }
 
 func TestBackpressure_ProjectIsolation(t *testing.T) {
@@ -83,7 +79,6 @@ func TestBackpressure_ProjectIsolation(t *testing.T) {
 	))
 
 	// Project B unaffected.
-
 }
 
 func TestBackpressure_RefillAfterWait(t *testing.T) {
@@ -111,7 +106,6 @@ func TestBackpressure_RefillAfterWait(t *testing.T) {
 	assert.NoError(t, bp.TryConsume(ctx,
 		project,
 	))
-
 }
 
 func TestBackpressure_PreservesPartialRefillAcrossSuccessfulConsume(t *testing.T) {
@@ -153,7 +147,6 @@ func TestBackpressure_DisabledIsNoOp(t *testing.T) {
 			ctx, testutil.ID("proj-bp-off"),
 		),
 		)
-
 	}
 }
 
@@ -195,7 +188,6 @@ func TestBackpressure_ConcurrentConsumers(t *testing.T) {
 		12)
 
 	// Allowed should be at least 1 and at most ~max_tokens + small slack.
-
 }
 
 // BP-021: the gauge sample still names the most recently updated buckets first

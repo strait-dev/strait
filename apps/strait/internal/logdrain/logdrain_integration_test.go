@@ -63,7 +63,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, testDB.
 		CleanTables(ctx))
-
 }
 
 // seedProject creates a project in the DB for foreign key constraints.
@@ -77,7 +76,6 @@ func seedProject(t *testing.T, ctx context.Context, st *store.Queries, projectID
 	require.NoError(t, st.CreateProject(
 		ctx, project,
 	))
-
 }
 
 // seedJob creates a job in the DB for foreign key constraints.
@@ -412,7 +410,7 @@ func TestWorkerOnPostgres(t *testing.T) {
 		st := mustStore(t)
 		sink := newEndpoint(t, nil)
 		want := map[string][]string{}
-		var jobs []*domain.Job
+		jobs := make([]*domain.Job, 0, 6)
 		for i := range 6 {
 			job := newDrainProject(t, ctx, st)
 			jobs = append(jobs, job)
@@ -570,7 +568,6 @@ func TestService_DrainRunEvents_HTTPEndpoint(t *testing.T) {
 
 		&decoded))
 	require.Len(t, decoded, 2)
-
 }
 
 // TestService_DrainRunEvents_BasicAuth verifies basic auth credentials are
@@ -602,7 +599,6 @@ func TestService_DrainRunEvents_BasicAuth(t *testing.T) {
 
 		capturedPass,
 	)
-
 }
 
 // TestService_DrainRunEvents_EndpointError verifies that a server error
@@ -623,5 +619,4 @@ func TestService_DrainRunEvents_EndpointError(t *testing.T) {
 	svc := logdrain.NewService()
 	err := svc.DrainRunEvents(context.Background(), drain, events)
 	require.Error(t, err)
-
 }

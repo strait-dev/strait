@@ -28,6 +28,7 @@ func TestReadScopeRemembersAFailedStatement(t *testing.T) {
 }
 
 func testReadScopeFailures(t *testing.T, mode pgx.QueryExecMode) {
+	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, testDB.CleanTables(ctx))
 
@@ -91,10 +92,12 @@ func testReadScopeFailures(t *testing.T, mode pgx.QueryExecMode) {
 
 	successes := map[string]func(*testing.T, context.Context){
 		"a row that is not there": func(t *testing.T, ctx context.Context) {
+			t.Helper()
 			var n int
 			require.ErrorIs(t, db.QueryRow(ctx, `SELECT 1 WHERE false`).Scan(&n), pgx.ErrNoRows)
 		},
 		"rows closed before the last one": func(t *testing.T, ctx context.Context) {
+			t.Helper()
 			rows, err := db.Query(ctx, `SELECT n FROM generate_series(1, 3) AS n`)
 			require.NoError(t, err)
 			require.True(t, rows.Next())
@@ -102,6 +105,7 @@ func testReadScopeFailures(t *testing.T, mode pgx.QueryExecMode) {
 			require.NoError(t, rows.Err())
 		},
 		"a failure the caller rolled back": func(t *testing.T, ctx context.Context) {
+			t.Helper()
 			tx, err := db.(store.TxBeginner).Begin(ctx)
 			require.NoError(t, err)
 			_, err = tx.Exec(ctx, `SELECT 1 / 0`)

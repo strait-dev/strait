@@ -129,7 +129,7 @@ func TestTRIG043_BatchHoldsEveryFireToTheLimits(t *testing.T) {
 func TestTRIG045_OneFailingFireDoesNotHoldBackItsBatch(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	var jobs []*domain.Job
+	jobs := make([]*domain.Job, 0, 6)
 	for range 6 {
 		jobs = append(jobs, f.addJob(t, ctx, nil))
 	}

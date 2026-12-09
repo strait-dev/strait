@@ -31,9 +31,7 @@ func TestCreateEnvironment(t *testing.T) {
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
 		scopedProject(env.ProjectID), env))
-	require.NotEqual(t, "",
-
-		env.ID)
+	require.NotEmpty(t, env.ID)
 	require.False(t, env.CreatedAt.
 		IsZero())
 	require.False(t, env.UpdatedAt.
@@ -58,7 +56,7 @@ func TestCreateEnvironment(t *testing.T) {
 
 		got.Slug,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		ParentID,
 	)
 	require.False(t, got.IsStandard)
@@ -93,7 +91,6 @@ func TestCreateEnvironment_WithParent(t *testing.T) {
 	require.Equal(t, parent.
 		ID, got.ParentID,
 	)
-
 }
 
 func TestGetEnvironment_NotFound(t *testing.T) {
@@ -102,10 +99,8 @@ func TestGetEnvironment_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetEnvironment(ctx, scopedProject(testutil.ID("proj-missing")), newID())
-	require.True(t, errors.Is(err, store.
-		ErrEnvironmentNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrEnvironmentNotFound)
 }
 
 func TestListEnvironments(t *testing.T) {
@@ -123,7 +118,6 @@ func TestListEnvironments(t *testing.T) {
 		}
 		require.NoError(t, q.CreateEnvironment(ctx,
 			scopedProject(env.ProjectID), env))
-
 	}
 
 	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
@@ -136,7 +130,6 @@ func TestListEnvironments(t *testing.T) {
 			Before(
 				envs[i].CreatedAt,
 			))
-
 	}
 
 	// Cursor pagination.
@@ -152,8 +145,7 @@ func TestListEnvironments(t *testing.T) {
 	// Empty project.
 	empty, err := q.ListEnvironments(ctx, scopedProject(testutil.ID("proj-envs-empty-"+newID())), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestUpdateEnvironment(t *testing.T) {
@@ -196,7 +188,6 @@ func TestUpdateEnvironment(t *testing.T) {
 	opened, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"A": "2", "B": "3"}, opened)
-
 }
 
 func TestEnvironmentVariablesRequireEncryptionKey(t *testing.T) {
@@ -252,10 +243,8 @@ func TestDeleteEnvironment(t *testing.T) {
 	require.NoError(t, q.DeleteEnvironment(ctx, scopedProject(env.ProjectID), env.ID))
 
 	_, err := q.GetEnvironment(ctx, scopedProject(env.ProjectID), env.ID)
-	require.True(t, errors.Is(err, store.
-		ErrEnvironmentNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrEnvironmentNotFound)
 }
 
 func TestDeleteEnvironment_NotFound(t *testing.T) {
@@ -355,7 +344,6 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 
 	for k, v := range want {
 		require.Equal(t, v, resolved[k])
-
 	}
 
 	// Root only.
@@ -364,7 +352,6 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 	require.Len(t, rootVars,
 
 		2)
-
 }
 
 func TestEnvironmentVariablesEncryptedWithoutPlaintextCopy(t *testing.T) {
@@ -509,7 +496,6 @@ func TestResolvedEnvironmentVariablesUseEncryptedParentChain(t *testing.T) {
 		require.Equal(t, value,
 
 			resolved[key])
-
 	}
 }
 
@@ -519,10 +505,8 @@ func TestGetResolvedEnvironmentVariables_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(newID()), newID())
-	require.True(t, errors.Is(err, store.
-		ErrEnvironmentNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrEnvironmentNotFound)
 }
 
 // TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound is the

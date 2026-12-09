@@ -120,7 +120,7 @@ func (h *idemTxHarness) keyStatus(t *testing.T) (string, bool) {
 	var status string
 	err := h.db.Pool.QueryRow(context.Background(),
 		`SELECT status FROM idempotency_keys WHERE project_id = $1`, h.projectID).Scan(&status)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false
 	}
 	require.NoError(t, err)

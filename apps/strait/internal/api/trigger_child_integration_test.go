@@ -354,8 +354,8 @@ func TestAwaitedSpawnRowsRead(t *testing.T) {
 	parent := f.runningParent(t)
 	awaited := f.spawnAwaited(t, parent)
 	require.NoError(t, f.st.UpdateRunStatus(ctx, awaited.ID, awaited.Status, domain.RunStateRunning, nil))
-	kids := []*domain.JobRun{awaited}
 	rest := make([]*domain.JobRun, children-1)
+	kids := append(make([]*domain.JobRun, 0, children), awaited)
 	group := conc.NewWaitGroup()
 	for part := range 8 {
 		group.Go(func() {

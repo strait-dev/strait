@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 
@@ -45,10 +44,7 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 		require.Equal(t, "NO",
 			nullable,
 		)
-		require.True(t, strings.Contains(
-			columnDefault,
-			"1",
-		))
+		require.Contains(t, columnDefault, "1")
 
 		var triggerCount int
 		require.NoError(t, testDB.
@@ -62,8 +58,7 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 		`,
 
 			table).Scan(&triggerCount))
-		require.EqualValues(t, 1, triggerCount)
-
+		require.Equal(t, 1, triggerCount)
 	}
 }
 
@@ -160,7 +155,6 @@ func TestCacheVersion_RunStatusReadReturnsCacheVersion(t *testing.T) {
 		got.
 			Status,
 	)
-
 }
 
 func TestCacheVersion_ProjectQuotaRoundTripAndBump(t *testing.T) {
@@ -199,7 +193,6 @@ func TestCacheVersion_ProjectQuotaRoundTripAndBump(t *testing.T) {
 	require.EqualValues(t, 2, quota.
 		CacheVersion,
 	)
-
 }
 
 func TestCacheNamespaceVersion_BumpEnsureAndRollback(t *testing.T) {
@@ -223,12 +216,11 @@ func TestCacheNamespaceVersion_BumpEnsureAndRollback(t *testing.T) {
 		}
 		return fmt.Errorf("force rollback")
 	})
-	require.NotNil(t, errRollback)
+	require.Error(t, errRollback)
 
 	version, err = q.GetCacheNamespaceVersion(ctx, "permission", cacheKey)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, version)
-
 }
 
 // The permission cache keys an entry by project and user joined with a NUL
@@ -361,8 +353,7 @@ func TestCacheVersion_JobDependencyRoundTripAndBump(t *testing.T) {
 
 	deps, err = q.ListJobDependencies(ctx, job.ID, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, deps, 0)
-
+	require.Empty(t, deps)
 }
 
 func TestCacheVersion_ConcurrentUpdatesProduceMonotonicVersion(t *testing.T) {
@@ -393,7 +384,6 @@ func TestCacheVersion_ConcurrentUpdatesProduceMonotonicVersion(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 	assertCacheVersion(t, ctx, "jobs", job.ID, 1+updates)
 }
@@ -409,7 +399,6 @@ func assertCacheVersion(t *testing.T, ctx context.Context, table, id string, wan
 	require.Equal(t, want,
 		got,
 	)
-
 }
 
 func runCacheVersion(t *testing.T, ctx context.Context, q *store.Queries, runID string) int64 {

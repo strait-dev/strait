@@ -72,7 +72,6 @@ func intTestQueue(t *testing.T) *queue.PgQueQueue {
 func intTestClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, getTestDB(t).CleanTables(ctx))
-
 }
 
 func intNewID() string {
@@ -196,7 +195,6 @@ done:
 
 		dequeued[0].ProjectID,
 	)
-
 }
 
 // 3. Batch flusher with real DB: items are flushed into a run.
@@ -225,7 +223,6 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 		}
 		require.NoError(t, st.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	// Verify items are flushable.
@@ -261,7 +258,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 					require.NotNil(t, r.Payload)
 
 					var payload map[string][]json.RawMessage
-					require.Nil(t, json.
+					require.NoError(t, json.
 						Unmarshal(
 							r.Payload,
 							&payload))
@@ -269,8 +266,8 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 
 					// Batch buffer should be drained.
 					count, cErr := st.CountBatchBufferItems(ctx, job.ID, "default")
-					require.Nil(t, cErr)
-					require.EqualValues(t, 0, count)
+					require.NoError(t, cErr)
+					require.Equal(t, 0, count)
 
 					return
 				}
@@ -316,7 +313,7 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 
 		got.Status,
 	)
-	require.EqualValues(t, 2, got.Attempt)
+	require.Equal(t, 2, got.Attempt)
 	require.Nil(t, got.FinishedAt)
 
 	require.NotNil(t, got.NextRetryAt)
@@ -355,7 +352,6 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 		got.Status,
 	)
 	require.NotNil(t, got.FinishedAt)
-
 }
 
 // 5. Advisory lock behavior: verify only one scheduler instance processes.
@@ -401,7 +397,6 @@ func TestIntegration_AdvisoryLockExclusivity(t *testing.T) {
 		lockID))
 
 	// Clean up.
-
 }
 
 // 6. SLO evaluation with real metrics stored in DB.
@@ -440,7 +435,6 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 		}
 		require.NoError(t, st.CreateRun(ctx,
 			run))
-
 	}
 
 	// Create an SLO: 99% success rate over 24 hours.
@@ -487,5 +481,4 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	assert.EqualValues(t, 0, pruned)
 
 	// The only evaluation is fresh, so nothing is pruned.
-
 }

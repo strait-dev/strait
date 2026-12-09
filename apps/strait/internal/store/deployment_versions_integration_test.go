@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -54,7 +53,6 @@ func TestCreateAndGetDeploymentVersion(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 func TestFinalizeDeploymentVersion(t *testing.T) {
@@ -76,7 +74,6 @@ func TestFinalizeDeploymentVersion(t *testing.T) {
 	require.NotNil(t, finalized.
 		FinalizedAt,
 	)
-
 }
 
 func TestPromoteDeploymentVersion_SinglePromotedPerEnvironment(t *testing.T) {
@@ -125,7 +122,6 @@ func TestPromoteDeploymentVersion_SinglePromotedPerEnvironment(t *testing.T) {
 	require.Nil(t, old.
 		PromotedAt,
 	)
-
 }
 
 func TestRollbackDeploymentVersion_SetsRollbackFrom(t *testing.T) {
@@ -167,7 +163,6 @@ func TestRollbackDeploymentVersion_SetsRollbackFrom(t *testing.T) {
 		rolledBack.
 			RollbackFromDeployment,
 	)
-
 }
 
 func TestListDeploymentVersions(t *testing.T) {
@@ -194,8 +189,6 @@ func TestListDeploymentVersions(t *testing.T) {
 		Before(versions[1].CreatedAt))
 
 	_, err = q.GetDeploymentVersionScoped(ctx, scopedProject(testutil.ID("project-deploy-list")), testutil.ID("missing"))
-	require.True(t, errors.Is(err, store.
-		ErrDeploymentVersionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeploymentVersionNotFound)
 }

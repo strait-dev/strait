@@ -229,7 +229,7 @@ func TestAnalyticsOfRunsWithTagsAndJobsOnClickHouse(t *testing.T) {
 			CreatedAt: now.Add(-time.Hour),
 		}
 	}
-	records := []any{clickhouse.JobMetadataRecord{JobID: "job-1", ProjectID: project, Slug: "nightly-sync"}}
+	records := append(make([]any, 0, 7), clickhouse.JobMetadataRecord{JobID: "job-1", ProjectID: project, Slug: "nightly-sync"})
 	for i := range 6 {
 		status := "completed"
 		if i < 2 {

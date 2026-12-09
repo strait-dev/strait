@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -54,9 +53,9 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 		assert.Empty(t, list)
 
 		_, err = st.GetLogDrainScoped(ctx, scopedProject(projA), drainB.ID)
-		assert.True(t, errors.Is(err, store.ErrLogDrainNotFound))
-		assert.True(t, errors.Is(st.UpdateLogDrain(ctx, drainB.ID, projA, map[string]any{"name": "hijacked"}), store.ErrLogDrainNotFound))
-		assert.True(t, errors.Is(st.DeleteLogDrain(ctx, drainB.ID, projA), store.ErrLogDrainNotFound))
+		require.ErrorIs(t, err, store.ErrLogDrainNotFound)
+		require.ErrorIs(t, st.UpdateLogDrain(ctx, drainB.ID, projA, map[string]any{"name": "hijacked"}), store.ErrLogDrainNotFound)
+		require.ErrorIs(t, st.DeleteLogDrain(ctx, drainB.ID, projA), store.ErrLogDrainNotFound)
 
 		got, err := st.GetLogDrainScoped(ctx, scopedProject(projB), drainB.ID)
 		require.NoError(t, err)
@@ -72,8 +71,8 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 		assert.Empty(t, enabled)
 
 		_, err = st.GetNotificationChannel(ctx, chB.ID, projA)
-		assert.True(t, errors.Is(err, store.ErrNotificationChannelNotFound))
-		assert.True(t, errors.Is(st.DeleteNotificationChannel(ctx, chB.ID, projA), store.ErrNotificationChannelNotFound))
+		require.ErrorIs(t, err, store.ErrNotificationChannelNotFound)
+		require.ErrorIs(t, st.DeleteNotificationChannel(ctx, chB.ID, projA), store.ErrNotificationChannelNotFound)
 
 		got, err := st.GetNotificationChannel(ctx, chB.ID, projB)
 		require.NoError(t, err)
@@ -98,7 +97,7 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 
 		got, err := st.GetWebhookDeliveryScoped(ctx, scopedProject(projA), deliveryB.ID)
 		assert.Nil(t, got)
-		assert.Error(t, err)
+		require.Error(t, err)
 
 		own, err := st.GetWebhookDeliveryScoped(ctx, scopedProject(projB), deliveryB.ID)
 		require.NoError(t, err)

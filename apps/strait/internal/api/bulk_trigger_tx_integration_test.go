@@ -26,7 +26,7 @@ import (
 // opens, with the caller's project and actor on the context. It returns the
 // handler error and the status the middleware sent, which for a refusal is the
 // error's own: the middleware commits on a client error.
-func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, items []BulkTriggerItem) (*BulkTriggerJobOutput, error, int) {
+func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, items []BulkTriggerItem) (*BulkTriggerJobOutput, int, error) {
 	t.Helper()
 	var out *BulkTriggerJobOutput
 	var handlerErr error
@@ -54,7 +54,7 @@ func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, it
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:bulk-trigger-test")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req.WithContext(ctx))
-	return out, handlerErr, rec.Code
+	return out, rec.Code, handlerErr
 }
 
 func TestBulkTriggerRequestTx(t *testing.T) {
@@ -80,7 +80,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
 
 	t.Run("strait-v2-plan#11 a bulk trigger scoped to a project creates its batch and runs", func(t *testing.T) {
-		out, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+		out, status, err := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
 			{Payload: []byte(`{"n":1}`)},
 			{Payload: []byte(`{"n":2}`)},
 			{Payload: []byte(`{"n":3}`)},
@@ -108,7 +108,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 		var before int
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&before))
 
-		_, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+		_, status, err := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
 			{Payload: []byte(`{"n":1}`)},
 			{Payload: []byte(`{"n":2}`), IdempotencyKey: string(make([]byte, maxIdempotencyKeyLength+1))},
 		})
@@ -121,7 +121,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 	})
 
 	t.Run("strait-v2-plan#11 a repeated idempotency key in one batch makes one run", func(t *testing.T) {
-		out, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+		out, status, err := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
 			{Payload: []byte(`{"n":1}`), IdempotencyKey: "bulk-same-key"},
 			{Payload: []byte(`{"n":2}`), IdempotencyKey: "bulk-same-key"},
 		})
@@ -145,7 +145,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, projectID).Scan(&before))
 
 		// The first item carries a key, so it is written before the second is validated.
-		_, err, status := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
+		_, status, err := bulkTriggerRequestTx(t, srv, projectID, job.ID, []BulkTriggerItem{
 			{Payload: []byte(`{"n":1}`), IdempotencyKey: "runs-241"},
 			{Payload: []byte(`{"n":2}`), ScheduledAt: &past},
 		})
@@ -169,7 +169,7 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 		require.NoError(t, err)
 		quotaJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &quotaProject})
 
-		out, err, status := bulkTriggerRequestTx(t, srv, quotaProject, quotaJob.ID, []BulkTriggerItem{
+		out, status, err := bulkTriggerRequestTx(t, srv, quotaProject, quotaJob.ID, []BulkTriggerItem{
 			{Payload: []byte(`{"n":1}`)},
 			{Payload: []byte(`{"n":2}`)},
 		})

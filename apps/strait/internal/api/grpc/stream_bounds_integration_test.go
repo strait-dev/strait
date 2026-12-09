@@ -50,7 +50,6 @@ func TestIntegration_HandleTaskResult_OversizedRunIDRejected(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_OversizedErrorTruncated ensures a worker
@@ -78,15 +77,14 @@ func TestIntegration_HandleTaskResult_OversizedErrorTruncated(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	require.NotEqual(
+	require.NotEmpty(
 		t,
-		"", got.
+		got.
 			Error)
 	require.LessOrEqual(t, len(
 		got.Error),
 		maxErrorMsgBytes,
 	)
-
 }
 
 // TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry

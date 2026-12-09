@@ -54,7 +54,6 @@ func flushRedis(t *testing.T) {
 	t.Helper()
 	require.NoError(t, testRedis.
 		FlushAll(context.Background()))
-
 }
 
 func TestAllow_WithinLimit(t *testing.T) {
@@ -76,7 +75,6 @@ func TestAllow_WithinLimit(t *testing.T) {
 
 			res.Remaining,
 		)
-
 	}
 }
 
@@ -94,7 +92,6 @@ func TestAllow_ExceedsLimit(t *testing.T) {
 		res, err := rl.Allow(ctx, key, limit, window)
 		require.NoError(t, err)
 		require.True(t, res.Allowed)
-
 	}
 
 	// Next request should be denied.
@@ -102,7 +99,6 @@ func TestAllow_ExceedsLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, res.Allowed)
 	assert.Equal(t, 0, res.Remaining)
-
 }
 
 func TestAllow_WindowExpiry(t *testing.T) {
@@ -119,7 +115,6 @@ func TestAllow_WindowExpiry(t *testing.T) {
 		res, err := rl.Allow(ctx, key, limit, window)
 		require.NoError(t, err)
 		require.True(t, res.Allowed)
-
 	}
 
 	// Denied immediately.
@@ -134,7 +129,6 @@ func TestAllow_WindowExpiry(t *testing.T) {
 	res, err = rl.Allow(ctx, key, limit, window)
 	require.NoError(t, err)
 	assert.True(t, res.Allowed)
-
 }
 
 func TestAllow_ConcurrentAccess(t *testing.T) {
@@ -154,7 +148,8 @@ func TestAllow_ConcurrentAccess(t *testing.T) {
 	for range goroutines {
 		wg.Go(func() {
 			res, err := rl.AllowStrict(ctx, key, limit, window)
-			if !assert.NoError(t, err) {
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
 				return
 			}
 			mu.Lock()
@@ -171,7 +166,6 @@ func TestAllow_ConcurrentAccess(t *testing.T) {
 	assert.Equal(t, goroutines-
 		limit, denied,
 	)
-
 }
 
 func TestAllow_MultipleKeys(t *testing.T) {
@@ -186,7 +180,6 @@ func TestAllow_MultipleKeys(t *testing.T) {
 		res, err := rl.Allow(ctx, "test:key-a", 3, window)
 		require.NoError(t, err)
 		require.True(t, res.Allowed)
-
 	}
 
 	// key-a is now exhausted.
@@ -199,7 +192,6 @@ func TestAllow_MultipleKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.Allowed)
 	assert.Equal(t, 2, res.Remaining)
-
 }
 
 func TestAllow_MultipleClients(t *testing.T) {
@@ -218,7 +210,6 @@ func TestAllow_MultipleClients(t *testing.T) {
 		res, err := rl1.Allow(ctx, key, limit, window)
 		require.NoError(t, err)
 		require.True(t, res.Allowed)
-
 	}
 
 	// Client 2 uses the remaining 2 slots.
@@ -226,7 +217,6 @@ func TestAllow_MultipleClients(t *testing.T) {
 		res, err := rl2.Allow(ctx, key, limit, window)
 		require.NoError(t, err)
 		require.True(t, res.Allowed)
-
 	}
 
 	// Both clients should now be denied.
@@ -237,7 +227,6 @@ func TestAllow_MultipleClients(t *testing.T) {
 	res, err = rl2.Allow(ctx, key, limit, window)
 	require.NoError(t, err)
 	assert.False(t, res.Allowed)
-
 }
 
 func TestAllow_DisabledLimiter(t *testing.T) {
@@ -250,7 +239,6 @@ func TestAllow_DisabledLimiter(t *testing.T) {
 	res, err := rl.Allow(ctx, "test:disabled", 1, time.Second)
 	require.NoError(t, err)
 	assert.True(t, res.Allowed)
-
 }
 
 func TestConcurrency_AcquireRelease(t *testing.T) {
@@ -266,13 +254,13 @@ func TestConcurrency_AcquireRelease(t *testing.T) {
 	token1, ok, err := cl.Acquire(ctx, key, maxConcurrent, ttl)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.NotEqual(t, "", token1)
+	require.NotEmpty(t, token1)
 
 	// Acquire second slot.
 	token2, ok, err := cl.Acquire(ctx, key, maxConcurrent, ttl)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.NotEqual(t, "", token2)
+	require.NotEmpty(t, token2)
 
 	// Third acquire should be denied (all slots taken).
 	_, ok, err = cl.Acquire(ctx, key, maxConcurrent, ttl)
@@ -287,8 +275,7 @@ func TestConcurrency_AcquireRelease(t *testing.T) {
 	token3, ok, err := cl.Acquire(ctx, key, maxConcurrent, ttl)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	assert.NotEqual(t, "", token3)
-
+	assert.NotEmpty(t, token3)
 }
 
 func TestConcurrency_TokenExpiration(t *testing.T) {
@@ -317,7 +304,6 @@ func TestConcurrency_TokenExpiration(t *testing.T) {
 	_, ok, err = cl.Acquire(ctx, key, maxConcurrent, ttl)
 	require.NoError(t, err)
 	assert.True(t, ok)
-
 }
 
 func TestConcurrency_ConcurrentAcquire(t *testing.T) {
@@ -338,7 +324,8 @@ func TestConcurrency_ConcurrentAcquire(t *testing.T) {
 	for range goroutines {
 		wg.Go(func() {
 			token, ok, err := cl.Acquire(ctx, key, maxConcurrent, ttl)
-			if !assert.NoError(t, err) {
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
 				return
 			}
 			mu.Lock()
@@ -357,16 +344,14 @@ func TestConcurrency_ConcurrentAcquire(t *testing.T) {
 
 	// Release all and verify we can acquire again.
 	for _, token := range tokens {
-		assert.NoError(t, cl.Release(ctx, key,
+		require.NoError(t, cl.Release(ctx, key,
 			token))
-
 	}
 
 	token, ok, err := cl.Acquire(ctx, key, maxConcurrent, ttl)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	assert.NotEqual(t, "", token)
-
+	assert.NotEmpty(t, token)
 }
 
 func TestConcurrency_IndependentKeys(t *testing.T) {
@@ -386,7 +371,6 @@ func TestConcurrency_IndependentKeys(t *testing.T) {
 	_, ok, err = cl.Acquire(ctx, "test:conc-key-b", maxConcurrent, ttl)
 	require.NoError(t, err)
 	assert.True(t, ok)
-
 }
 
 func TestConcurrency_DisabledLimiter(t *testing.T) {
@@ -399,5 +383,4 @@ func TestConcurrency_DisabledLimiter(t *testing.T) {
 	_, ok, err := cl.Acquire(ctx, "test:disabled-conc", 1, time.Second)
 	require.NoError(t, err)
 	assert.True(t, ok)
-
 }

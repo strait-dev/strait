@@ -25,10 +25,9 @@ func TestLoadWorkflow_CreateThroughput(t *testing.T) {
 			`{"project_id":"%s","name":"load-wf-%d","slug":"load-wf-%d-%d","enabled":true}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			w.Code)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d workflows in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -43,7 +42,7 @@ func TestLoadWorkflow_TriggerThroughput(t *testing.T) {
 		`{"project_id":"%s","name":"trig-wf","slug":"trig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -71,7 +70,7 @@ func TestLoadWorkflow_ConcurrentTrigger(t *testing.T) {
 		`{"project_id":"%s","name":"ctrig-wf","slug":"ctrig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -113,7 +112,7 @@ func TestLoadWorkflow_ListRunsPaginated(t *testing.T) {
 		`{"project_id":"%s","name":"lruns-wf","slug":"lruns-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -128,11 +127,10 @@ func TestLoadWorkflow_ListRunsPaginated(t *testing.T) {
 	const iterations = 50
 	for range iterations {
 		resp := doRequest(t, "GET", "/v1/workflows/"+wfID+"/runs?limit=50", "")
-		require.EqualValues(t, 200,
+		require.Equal(t, 200,
 
 			resp.Code,
 		)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Listed workflow runs %d times in %v (%.0f/sec)", iterations, elapsed, float64(iterations)/elapsed.Seconds())

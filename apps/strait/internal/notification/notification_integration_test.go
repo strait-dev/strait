@@ -7,12 +7,10 @@ import (
 
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -57,7 +55,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	_, err := testDB.Pool.Exec(ctx, `TRUNCATE TABLE notification_deliveries, notification_channels CASCADE`)
 	require.NoError(t, err)
-
 }
 
 func makeChannel(projectID, channelType, name string, config json.RawMessage) *domain.NotificationChannel {
@@ -106,7 +103,6 @@ func TestCreateAndGetNotificationChannel(t *testing.T) {
 	assert.Equal(t, "my-slack", got.
 		Name)
 	assert.True(t, got.Enabled)
-
 }
 
 func TestGetNotificationChannel_NotFound(t *testing.T) {
@@ -116,12 +112,7 @@ func TestGetNotificationChannel_NotFound(t *testing.T) {
 
 	_, err := st.GetNotificationChannel(ctx, newID(), testutil.ID("proj-nonexistent"))
 	require.Error(t, err)
-	require.True(t, errors.Is(err,
-
-		store.ErrNotificationChannelNotFound,
-	),
-	)
-
+	require.ErrorIs(t, err, store.ErrNotificationChannelNotFound)
 }
 
 func TestListNotificationChannels(t *testing.T) {
@@ -138,13 +129,11 @@ func TestListNotificationChannels(t *testing.T) {
 	for _, ch := range []*domain.NotificationChannel{ch1, ch2, ch3} {
 		require.NoError(t, st.CreateNotificationChannel(ctx,
 			ch))
-
 	}
 
 	channels, err := st.ListNotificationChannelsScoped(ctx, testutil.AccessProjectScope(projectID))
 	require.NoError(t, err)
 	require.Len(t, channels, 2)
-
 }
 
 func TestListEnabledNotificationChannels(t *testing.T) {
@@ -161,7 +150,6 @@ func TestListEnabledNotificationChannels(t *testing.T) {
 	for _, ch := range []*domain.NotificationChannel{chEnabled, chDisabled} {
 		require.NoError(t, st.CreateNotificationChannel(ctx,
 			ch))
-
 	}
 
 	channels, err := st.ListEnabledNotificationChannels(ctx, projectID)
@@ -169,7 +157,6 @@ func TestListEnabledNotificationChannels(t *testing.T) {
 	require.Len(t, channels, 1)
 	assert.Equal(t, chEnabled.ID,
 		channels[0].ID)
-
 }
 
 func TestUpdateNotificationChannel(t *testing.T) {
@@ -193,7 +180,6 @@ func TestUpdateNotificationChannel(t *testing.T) {
 		got.Name,
 	)
 	assert.False(t, got.Enabled)
-
 }
 
 func TestDeleteNotificationChannel(t *testing.T) {
@@ -209,12 +195,7 @@ func TestDeleteNotificationChannel(t *testing.T) {
 	))
 
 	_, err := st.GetNotificationChannel(ctx, ch.ID, ch.ProjectID)
-	require.True(t, errors.Is(err,
-
-		store.ErrNotificationChannelNotFound,
-	),
-	)
-
+	require.ErrorIs(t, err, store.ErrNotificationChannelNotFound)
 }
 
 func TestDeleteNotificationChannel_NotFound(t *testing.T) {
@@ -223,12 +204,7 @@ func TestDeleteNotificationChannel_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := st.DeleteNotificationChannel(ctx, newID(), testutil.ID("proj-nope"))
-	require.True(t, errors.Is(err,
-
-		store.ErrNotificationChannelNotFound,
-	),
-	)
-
+	require.ErrorIs(t, err, store.ErrNotificationChannelNotFound)
 }
 
 // -- Delivery storage tests --.
@@ -249,7 +225,6 @@ func TestCreateAndListNotificationDeliveries(t *testing.T) {
 	for _, d := range []*domain.NotificationDelivery{d1, d2} {
 		require.NoError(t, st.CreateNotificationDelivery(ctx,
 			d))
-
 	}
 	require.False(t, d1.CreatedAt.
 		IsZero())
@@ -260,7 +235,6 @@ func TestCreateAndListNotificationDeliveries(t *testing.T) {
 	assert.Equal(t, d2.ID, deliveries[0].ID)
 
 	// Results are ordered by created_at DESC, so d2 should come first.
-
 }
 
 func TestListNotificationDeliveries_Cursor(t *testing.T) {
@@ -294,7 +268,6 @@ func TestListNotificationDeliveries_Cursor(t *testing.T) {
 	page2, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 2, cursor)
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
-
 }
 
 // -- Claim and processing tests --.
@@ -320,13 +293,12 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	assert.Equal(t, "processing",
 		claimed[0].
 			Status)
-	assert.NotEqual(t, "", claimed[0].ClaimToken)
+	assert.NotEmpty(t, claimed[0].ClaimToken)
 
 	// A second claim should return nothing since the delivery is now processing.
 	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, 5, 2*time.Minute)
 	require.NoError(t, err)
-	require.Len(t, claimed2, 0)
-
+	require.Empty(t, claimed2)
 }
 
 func TestConcurrentClaims_NoDoubleClaim(t *testing.T) {
@@ -366,7 +338,6 @@ func TestConcurrentClaims_NoDoubleClaim(t *testing.T) {
 		totalClaimed += len(claimed)
 	}
 	require.Equal(t, 1, totalClaimed)
-
 }
 
 func TestUpdateClaimedNotificationDelivery(t *testing.T) {
@@ -407,7 +378,6 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	assert.NotNil(t, deliveries[0].
 		DeliveredAt,
 	)
-
 }
 
 func TestUpdateClaimedNotificationDelivery_WrongToken(t *testing.T) {
@@ -437,7 +407,6 @@ func TestUpdateClaimedNotificationDelivery_WrongToken(t *testing.T) {
 	updated, err := st.UpdateClaimedNotificationDelivery(ctx, c)
 	require.NoError(t, err)
 	require.False(t, updated)
-
 }
 
 // -- Status lifecycle tests --.
@@ -485,7 +454,6 @@ func TestDeliveryStatusLifecycle_PendingToDelivered(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "delivered",
 		deliveries[0].Status)
-
 }
 
 func TestDeliveryStatusLifecycle_PendingToFailed(t *testing.T) {
@@ -525,7 +493,6 @@ func TestDeliveryStatusLifecycle_PendingToFailed(t *testing.T) {
 
 		deliveries[0].LastError,
 	)
-
 }
 
 // -- Retry flow tests --.
@@ -567,7 +534,6 @@ func TestDeliveryRetryFlow(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, claimed2, 1)
 	assert.Equal(t, d.ID, claimed2[0].ID)
-
 }
 
 func TestDeliveryRetryNotClaimableBeforeNextRetryAt(t *testing.T) {
@@ -604,8 +570,7 @@ func TestDeliveryRetryNotClaimableBeforeNextRetryAt(t *testing.T) {
 	// The delivery should not be claimable because next_retry_at is in the future.
 	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
 	require.NoError(t, err)
-	require.Len(t, claimed2, 0)
-
+	require.Empty(t, claimed2)
 }
 
 // -- Worker integration with real DB --.
@@ -665,7 +630,6 @@ func TestWorkerProcessesDeliveryFromRealDB(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, "delivered", deliveries[0].Status)
-
 }
 
 func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
@@ -704,10 +668,7 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 	require.Equal(t, "failed", deliveries[0].
 		Status)
 	require.Equal(t, 0, deliveries[0].Attempts)
-	require.True(t, strings.Contains(deliveries[0].LastError,
-		"disabled",
-	))
-
+	require.Contains(t, deliveries[0].LastError, "disabled")
 }
 
 func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
@@ -720,7 +681,6 @@ func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
 	for _, ch := range []*domain.NotificationChannel{chSlow, chFast} {
 		require.NoError(t, st.CreateNotificationChannel(ctx,
 			ch))
-
 	}
 
 	dSlow := makeDelivery(chSlow.ID, chSlow.ProjectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"org_id":"slow"}`))
@@ -728,7 +688,6 @@ func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks(t *testing.T) {
 	for _, d := range []*domain.NotificationDelivery{dSlow, dFast} {
 		require.NoError(t, st.CreateNotificationDelivery(ctx,
 			d))
-
 	}
 
 	slowStarted := make(chan struct{})
@@ -822,7 +781,6 @@ func TestWorkerMarksDeliveryFailedAfterMaxAttempts(t *testing.T) {
 	assert.Equal(t, "failed", deliveries[0].
 		Status)
 	assert.Equal(t, 1, deliveries[0].Attempts)
-
 }
 
 var errSendFailed = fmt.Errorf("simulated send failure")
@@ -868,7 +826,6 @@ func TestWorkerSetsRetryOnFailureBelowMaxAttempts(t *testing.T) {
 	)
 
 	// After one failed attempt below max, status should be back to pending with a next_retry_at.
-
 }
 
 func TestDeleteChannelCascadesDeliveries(t *testing.T) {
@@ -891,6 +848,5 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 	// Deliveries referencing this channel should be cascade-deleted.
 	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
-	require.Len(t, deliveries, 0)
-
+	require.Empty(t, deliveries)
 }

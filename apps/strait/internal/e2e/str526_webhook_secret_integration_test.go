@@ -227,7 +227,6 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret(t *testing.T) {
 		defer shutdownCancel()
 		require.NoError(t, exec.
 			Shutdown(shutdownCtx))
-
 	})
 
 	select {
@@ -323,10 +322,10 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	concWG.Go(func() {
 		defer dispatchWG.Done()
 		run, err := testStore.GetRun(ctx, runID)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		job, err := testStore.GetJob(ctx, jobID)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		result, err := dispatcher.WorkerDispatch(dispatchCtx, run, job)
 		assert.NoError(t, err)
@@ -335,7 +334,6 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 				result,
 				domain.WorkerTaskStatusCompleted,
 			))
-
 	})
 
 	select {
@@ -379,10 +377,7 @@ func requirePersistedEndpointSigningSecret(t *testing.T, jobID, want string) {
 
 	job, err := testStore.GetJob(context.Background(), jobID)
 	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		job.EndpointSigningSecret,
-	)
+	require.NotEmpty(t, job.EndpointSigningSecret)
 	require.NotEqual(t, want,
 
 		job.EndpointSigningSecret,
@@ -397,11 +392,9 @@ func requirePersistedEndpointSigningSecret(t *testing.T, jobID, want string) {
 	require.Equal(t, want,
 
 		got)
-	require.Equal(t, "",
-		job.
-			WebhookSecret,
+	require.Empty(t, job.
+		WebhookSecret,
 	)
-
 }
 
 func requireCreateResponseDoesNotLeakSigningSecret(t *testing.T, resp map[string]any) {

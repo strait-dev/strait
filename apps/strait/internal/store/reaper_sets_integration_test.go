@@ -122,7 +122,7 @@ func TestReaperSetReads(t *testing.T) {
 		}
 		first := executingRun(t, ctx, q, project)
 		second := executingRun(t, ctx, q, project)
-		children := []string{child(first.ID), child(second.ID)}
+		children := append(make([]string, 0, 3), child(first.ID), child(second.ID))
 		children = append(children, child(children[0]))
 		stranger := child("")
 

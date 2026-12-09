@@ -112,7 +112,6 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 		asString(t, triggerObj2,
 			"status",
 		))
-
 }
 
 func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
@@ -186,7 +185,6 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 		WfStatusFailed,
 		run.
 			Status)
-
 }
 
 func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
@@ -257,13 +255,10 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 		StepRunning,
 		jobStep.
 			Status)
-	require.NotEqual(t, "",
-
-		jobStep.
-			JobRunID)
+	require.NotEmpty(t, jobStep.
+		JobRunID)
 
 	// job_step should be running (has job_run_id) since its dependency completed.
-
 }
 
 func TestE2E_SendEvent_AlreadyReceived_Returns409(t *testing.T) {
@@ -297,7 +292,6 @@ func TestE2E_SendEvent_AlreadyReceived_Returns409(t *testing.T) {
 		StatusConflict,
 		sendResp2.
 			Code)
-
 }
 
 func TestE2E_ApprovalStepWithParallelEventTrigger(t *testing.T) {
@@ -376,7 +370,6 @@ func TestE2E_ApprovalStepWithParallelEventTrigger(t *testing.T) {
 				updatedTrigger.
 					Status,
 			)
-
 		}
 	}
 }

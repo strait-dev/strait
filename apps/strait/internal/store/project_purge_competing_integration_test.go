@@ -189,7 +189,8 @@ func TestPurgeProjectBatch_BesideClaims(t *testing.T) {
 		webhookNode := func() {
 			for !stop.Load() {
 				got, err := f.q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 9, PerHost: 9})
-				if !assert.NoError(t, err) {
+				if err != nil {
+					t.Errorf("unexpected error: %v", err)
 					return
 				}
 				now := time.Now().UTC()
@@ -198,21 +199,22 @@ func TestPurgeProjectBatch_BesideClaims(t *testing.T) {
 					return &d
 				})
 				written, err := f.q.UpdateClaimedWebhookDeliveries(ctx, batch)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				settled.add(written...)
 			}
 		}
 		notificationNode := func() {
 			for !stop.Load() {
 				got, err := f.q.ClaimPendingNotificationDeliveries(ctx, 9, time.Minute)
-				if !assert.NoError(t, err) {
+				if err != nil {
+					t.Errorf("unexpected error: %v", err)
 					return
 				}
 				for _, d := range got {
 					now := time.Now().UTC()
 					d.Status, d.Attempts, d.DeliveredAt = "delivered", d.Attempts+1, &now
 					ok, err := f.q.UpdateClaimedNotificationDelivery(ctx, &d)
-					assert.NoError(t, err)
+					require.NoError(t, err)
 					if ok {
 						settled.add(d.ID)
 					}

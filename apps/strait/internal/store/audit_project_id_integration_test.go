@@ -28,7 +28,7 @@ func TestAuditEventsWithoutProject(t *testing.T) {
 	q.SetAuditSigningKey(key)
 
 	base := time.Now().UTC().Add(-400 * 24 * time.Hour).Truncate(time.Hour)
-	var ids []string
+	ids := make([]string, 0, 4)
 	for i := range 4 {
 		q.SetRecordClock(func() time.Time { return base.Add(time.Duration(i) * time.Hour) })
 		ids = append(ids, insertTestChain(ctx, t, q, "", 1)...)

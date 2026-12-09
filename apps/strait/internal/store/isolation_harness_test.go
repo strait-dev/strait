@@ -202,7 +202,7 @@ func TestProjectIsolationHarness(t *testing.T) {
 	for _, table := range tables {
 		_, scoped := isolationScoped[table]
 		_, excepted := isolationUnscoped[table]
-		assert.True(t, scoped != excepted, "table %s must be in exactly one of isolationScoped and isolationUnscoped", table)
+		assert.NotEqual(t, scoped, excepted, "table %s must be in exactly one of isolationScoped and isolationUnscoped", table)
 	}
 	for _, table := range slices.Sorted(maps.Keys(isolationScoped)) {
 		assert.Contains(t, tables, table, "scoped table is not in the schema")

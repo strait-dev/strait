@@ -82,11 +82,11 @@ func (e integrationEnv) move(t *testing.T, runID string, from, to domain.RunStat
 func (e integrationEnv) finish(t *testing.T, runID string, to domain.RunStateName) {
 	t.Helper()
 	fields := map[string]any{"finished_at": time.Now().UTC()}
-	switch to {
-	case domain.RunStateCanceled:
+	if to == domain.RunStateCanceled {
 		e.move(t, runID, domain.RunStateQueued, to, fields)
 		return
-	case domain.RunStateDeadLetter:
+	}
+	if to == domain.RunStateDeadLetter {
 		fields["failure_reason"] = domain.FailureReasonJobError
 	}
 	e.move(t, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now().UTC()})

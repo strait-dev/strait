@@ -40,7 +40,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 		err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 			map[string]any{"finished_at": time.Now(), "result": []byte(`{"late":true}`)})
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, store.ErrRunConflict), "the late move is a conflict, got %v", err)
+		require.ErrorIs(t, err, store.ErrRunConflict, "the late move is a conflict, got %v", err)
 
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 					succeeded++
 					continue
 				}
-				assert.True(t, errors.Is(err, store.ErrRunConflict), "round %d: a loser is a conflict, got %v", round, err)
+				require.ErrorIs(t, err, store.ErrRunConflict, "round %d: a loser is a conflict, got %v", round, err)
 			}
 			assert.Equal(t, 1, succeeded, "round %d: exactly one writer wins", round)
 

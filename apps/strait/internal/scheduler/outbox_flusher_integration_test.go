@@ -141,8 +141,7 @@ func TestOutboxFlusher_TerminalFailureMarksErrorAndConsumes(t *testing.T) {
 
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func TestOutboxFlusher_RetryableFailureLeavesRowUnconsumed(t *testing.T) {
@@ -172,7 +171,7 @@ func TestOutboxFlusher_RetryableFailureLeavesRowUnconsumed(t *testing.T) {
 	assertOutboxState(t, ctx, entries[0].ID, false, false)
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.Equal(t, 1, count)
 
 	successFlusher := scheduler.NewOutboxFlusher(getTestDB(t).Pool, intTestQueue(t), scheduler.OutboxFlusherConfig{
 		BatchSize: 1,
@@ -211,7 +210,7 @@ func TestOutboxFlusher_UnknownEnqueueFailureLeavesRowUnconsumed(t *testing.T) {
 	assertOutboxState(t, ctx, entries[0].ID, false, false)
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.Equal(t, 1, count)
 
 	successFlusher := scheduler.NewOutboxFlusher(getTestDB(t).Pool, intTestQueue(t), scheduler.OutboxFlusherConfig{
 		BatchSize: 1,
@@ -250,7 +249,7 @@ func TestOutboxFlusher_BackpressureThrottleLeavesRowUnconsumed(t *testing.T) {
 	assertOutboxState(t, ctx, entries[0].ID, false, false)
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.Equal(t, 1, count)
 
 	successFlusher := scheduler.NewOutboxFlusher(getTestDB(t).Pool, intTestQueue(t), scheduler.OutboxFlusherConfig{BatchSize: 1})
 	require.NoError(t, successFlusher.
@@ -333,7 +332,6 @@ func TestOutboxFlusher_PropagatesWorkerExecutionModeAndQueue(t *testing.T) {
 
 		captured.
 			QueueName)
-
 }
 
 func TestOutboxFlusher_InvalidMetadataQuarantinesRow(t *testing.T) {
@@ -440,8 +438,7 @@ func TestOutboxFlusher_MixedBatchContinuesPastRetryableAndTerminalRows(t *testin
 
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestOutboxFlusher_PoisonRowDoesNotStarveFollowingRows(t *testing.T) {
@@ -549,8 +546,7 @@ func TestOutboxFlusher_RetryClonePromotesAfterUnderlyingIssueIsFixed(t *testing.
 
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func TestOutboxFlusherClaimLog_ConcurrentFlushersDoNotDoublePromote(t *testing.T) {
@@ -587,7 +583,6 @@ func TestOutboxFlusherClaimLog_ConcurrentFlushersDoNotDoublePromote(t *testing.T
 	concWG.Wait()
 	for range 2 {
 		require.NoError(t, <-errCh)
-
 	}
 	assertRunsForJob(t, ctx, job.ID, 1)
 }
@@ -655,7 +650,6 @@ func TestOutboxFlusherClaimLog_WriteCreatesClaimBeforeFlush(t *testing.T) {
 
 			entry.ID).Scan(&status))
 	require.Equal(t, "ready", status)
-
 }
 
 func TestOutboxFlusherClaimLog_EmptyClaimDoesNotCreateBatch(t *testing.T) {
@@ -676,7 +670,7 @@ func TestOutboxFlusherClaimLog_EmptyClaimDoesNotCreateBatch(t *testing.T) {
 
 	rows, err := store.ClaimOutboxInTx(ctx, tx, 10, "test-flusher", time.Second)
 	require.NoError(t, err)
-	require.Len(t, rows, 0)
+	require.Empty(t, rows)
 	require.NoError(t, tx.Commit(ctx))
 
 	var batches int
@@ -685,7 +679,6 @@ func TestOutboxFlusherClaimLog_EmptyClaimDoesNotCreateBatch(t *testing.T) {
 			`SELECT COUNT(*) FROM outbox_batches`,
 		).Scan(&batches))
 	require.Equal(t, before, batches)
-
 }
 
 func TestOutboxFlusherClaimLog_ClaimDoesNotCreateBatchMetadataRows(t *testing.T) {
@@ -735,7 +728,6 @@ func TestOutboxFlusherClaimLog_ClaimDoesNotCreateBatchMetadataRows(t *testing.T)
 
 			entry.ID).Scan(&batchID))
 	require.Nil(t, batchID)
-
 }
 
 func TestOutboxFlusherClaimLog_ReclaimExpiredLeaseRedelivers(t *testing.T) {
@@ -793,7 +785,6 @@ func TestOutboxFlusherClaimLog_ReclaimExpiredLeaseRedelivers(t *testing.T) {
 		1 || rows[0].ID !=
 		entry.ID)
 	require.NoError(t, tx.Commit(ctx))
-
 }
 
 func TestOutboxFlusherClaimLog_PropagatesWorkerExecutionModeAndQueue(t *testing.T) {
@@ -835,7 +826,6 @@ func TestOutboxFlusherClaimLog_PropagatesWorkerExecutionModeAndQueue(t *testing.
 
 		captured.
 			QueueName)
-
 }
 
 func TestOutboxFlusherClaimLog_TerminalFailureQuarantinesOnce(t *testing.T) {
@@ -874,7 +864,6 @@ func TestOutboxFlusherClaimLog_TerminalFailureQuarantinesOnce(t *testing.T) {
 
 			entry.ID).Scan(&claimStatus))
 	require.Equal(t, "acked", claimStatus)
-
 }
 
 func TestOutboxArchiver_PromotedClaimLogRowsArchivedHistoryVisible(t *testing.T) {
@@ -930,7 +919,7 @@ func TestOutboxArchiver_PromotedClaimLogRowsArchivedHistoryVisible(t *testing.T)
 
 	claimable, err := st.CountClaimableOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, claimable)
+	require.Equal(t, 0, claimable)
 
 	archiver := scheduler.NewOutboxArchiver(store.New(getTestDB(t).Pool), scheduler.OutboxArchiverConfig{
 		BatchSize: 10,
@@ -958,8 +947,7 @@ func TestOutboxArchiver_PromotedClaimLogRowsArchivedHistoryVisible(t *testing.T)
 			`SELECT COUNT(*) FROM outbox_claims WHERE outbox_id = $1`,
 
 			entry.ID).Scan(&claimCount))
-	require.EqualValues(t, 0, claimCount)
-
+	require.Equal(t, 0, claimCount)
 }
 
 func BenchmarkOutbox(b *testing.B) {
@@ -1035,8 +1023,7 @@ func TestOutboxCountUnconsumed_ExcludesTerminalErroredRows(t *testing.T) {
 
 	count, err := st.CountUnconsumedOutbox(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func intWriteOutboxEntries(t *testing.T, ctx context.Context, entries []queue.OutboxEntry) {
@@ -1049,7 +1036,6 @@ func intWriteOutboxEntries(t *testing.T, ctx context.Context, entries []queue.Ou
 	require.NoError(t, queue.WriteOutboxInTx(ctx, tx,
 		entries))
 	require.NoError(t, tx.Commit(ctx))
-
 }
 
 func getTestDBTB(tb testing.TB) *testutil.TestDB {
@@ -1114,7 +1100,6 @@ func assertRunCount(t *testing.T, ctx context.Context, jobID, key string, want i
 			jobID,
 			key).Scan(&got))
 	require.Equal(t, want, got)
-
 }
 
 func assertRunsForJob(t *testing.T, ctx context.Context, jobID string, want int) {
@@ -1127,7 +1112,6 @@ func assertRunsForJob(t *testing.T, ctx context.Context, jobID string, want int)
 
 			jobID).Scan(&got))
 	require.Equal(t, want, got)
-
 }
 
 func assertOutboxState(t *testing.T, ctx context.Context, id string, wantError bool, wantConsumed bool) {
@@ -1151,7 +1135,6 @@ func assertOutboxState(t *testing.T, ctx context.Context, id string, wantError b
 
 		gotConsumed,
 	)
-
 }
 
 // A row whose queue route is new to the process is promoted on a pool with no

@@ -153,8 +153,8 @@ func TestOutboxSinkStatements(t *testing.T) {
 	t.Run("DB-024 the statements refuse a missing scope", func(t *testing.T) {
 		var missing store.SystemScope
 		_, err := q.ListOutboxSinkTargets(ctx, missing, []string{project})
-		assert.ErrorIs(t, err, store.ErrMissingScope)
-		assert.ErrorIs(t, q.CreateOutboxWebhookDeliveries(ctx, missing, nil), store.ErrMissingScope)
+		require.ErrorIs(t, err, store.ErrMissingScope)
+		require.ErrorIs(t, q.CreateOutboxWebhookDeliveries(ctx, missing, nil), store.ErrMissingScope)
 		assert.ErrorIs(t, q.CreateOutboxNotificationDeliveries(ctx, missing, nil), store.ErrMissingScope)
 	})
 }

@@ -287,7 +287,7 @@ func TestScopedAnalyticsReadsHoldTheProject(t *testing.T) {
 			if row == nil {
 				return 0, err
 			}
-			return int(row.RunCount), err
+			return row.RunCount, err
 		}},
 		{"GetTopCostsScoped", false, func(scope store.ProjectScope) (int, error) {
 			rows, err := q.GetTopCostsScoped(ctx, scope, from, to, 10)
@@ -302,7 +302,7 @@ func TestScopedAnalyticsReadsHoldTheProject(t *testing.T) {
 			if row == nil {
 				return 0, err
 			}
-			return int(row.TotalRequested), err
+			return row.TotalRequested, err
 		}},
 	}
 	for _, read := range reads {

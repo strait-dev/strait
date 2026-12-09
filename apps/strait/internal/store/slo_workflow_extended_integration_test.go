@@ -42,7 +42,6 @@ func TestSLO_ListJobSLOs_HappyPath(t *testing.T) {
 
 		results[0].
 			Metric)
-
 }
 
 func TestSLO_ListJobSLOs_Empty(t *testing.T) {
@@ -52,10 +51,7 @@ func TestSLO_ListJobSLOs_Empty(t *testing.T) {
 
 	results, err := q.ListJobSLOs(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, results,
-
-		0)
-
+	require.Empty(t, results)
 }
 
 func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
@@ -93,7 +89,6 @@ func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
 		nil || *results[0].CurrentValue !=
 		4.5,
 	)
-
 }
 
 // DeleteJobSLO.
@@ -118,7 +113,6 @@ func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
 	got, err := q.GetJobSLO(ctx, slo.ID)
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 func TestSLO_DeleteJobSLO_NotFound(t *testing.T) {
@@ -128,7 +122,6 @@ func TestSLO_DeleteJobSLO_NotFound(t *testing.T) {
 
 	err := q.DeleteJobSLO(ctx, newID())
 	require.Error(t, err)
-
 }
 
 func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
@@ -152,7 +145,6 @@ func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
 	)
 
 	// Second delete should error.
-
 }
 
 // GetJobSLO.
@@ -180,9 +172,8 @@ func TestSLO_GetJobSLO_HappyPath(t *testing.T) {
 
 		got.Metric,
 	)
-	require.EqualValues(t, 1.0, got.
-		Target)
-
+	require.InDelta(t, 1.0, got.
+		Target, 1e-9)
 }
 
 func TestSLO_GetJobSLO_NotFound(t *testing.T) {
@@ -193,7 +184,6 @@ func TestSLO_GetJobSLO_NotFound(t *testing.T) {
 	got, err := q.GetJobSLO(ctx, newID())
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 // ListAllJobSLOs.
@@ -216,7 +206,6 @@ func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 			WindowHours: 24,
 		}
 		require.NoError(t, q.CreateJobSLO(ctx, slo))
-
 	}
 
 	all, err := q.ListAllJobSLOs(ctx)
@@ -224,7 +213,6 @@ func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 	require.GreaterOrEqual(
 		t,
 		len(all), 2)
-
 }
 
 func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
@@ -234,8 +222,7 @@ func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
 
 	all, err := q.ListAllJobSLOs(ctx)
 	require.NoError(t, err)
-	require.Len(t, all, 0)
-
+	require.Empty(t, all)
 }
 
 // An objective never looks back further than its project keeps finished runs:
@@ -308,14 +295,13 @@ func TestHealth_GetEndpointHealthScore_HappyPath(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, "https://example.com/health-get")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 85.0,
+	require.InDelta(t, 85.0,
 		got.
-			HealthScore,
+			HealthScore, 1e-9,
 	)
 	require.EqualValues(t, 100, got.
 		TotalRequests,
 	)
-
 }
 
 func TestHealth_GetEndpointHealthScore_NotFound(t *testing.T) {
@@ -326,7 +312,6 @@ func TestHealth_GetEndpointHealthScore_NotFound(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, "https://nonexistent.example.com/health")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 // UpsertEndpointHealthScore.
@@ -350,11 +335,10 @@ func TestHealth_UpsertEndpointHealthScore_Insert(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, score.EndpointURL)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 0.98,
+	require.InDelta(t, 0.98,
 		got.
-			SuccessRate,
+			SuccessRate, 1e-9,
 	)
-
 }
 
 func TestHealth_UpsertEndpointHealthScore_Update(t *testing.T) {
@@ -436,14 +420,13 @@ func TestHealth_UpsertEndpointHealthScore_Update(t *testing.T) {
 
 	got, err := q.GetEndpointHealthScore(ctx, endpoint)
 	require.NoError(t, err)
-	require.EqualValues(t, 90.0,
+	require.InDelta(t, 90.0,
 		got.
-			HealthScore,
+			HealthScore, 1e-9,
 	)
 	require.EqualValues(t, 200, got.
 		TotalRequests,
 	)
-
 }
 
 func TestHealth_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
@@ -465,7 +448,6 @@ func TestHealth_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, score.EndpointURL)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-
 }
 
 // CreateWorkflowRunBootstrap.
@@ -507,7 +489,6 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_HappyPath(t *testing.T) {
 		got.
 			Status)
 	require.NotNil(t, got.StartedAt)
-
 }
 
 func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
@@ -544,7 +525,6 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
 		WfStatusRunning,
 		got.
 			Status)
-
 }
 
 func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
@@ -568,7 +548,6 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
 		WfStatusRunning,
 		got.
 			Status)
-
 }
 
 // ListStalledWorkflowRuns.
@@ -604,7 +583,6 @@ func TestWorkflowRun_ListStalledWorkflowRuns_HappyPath(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestWorkflowRun_ListStalledWorkflowRuns_ExcludesRecentRuns(t *testing.T) {
@@ -632,7 +610,6 @@ func TestWorkflowRun_ListStalledWorkflowRuns_ExcludesRecentRuns(t *testing.T) {
 	for _, r := range stalled {
 		require.NotEqual(t, run.
 			ID, r.ID)
-
 	}
 }
 
@@ -643,10 +620,7 @@ func TestWorkflowRun_ListStalledWorkflowRuns_Empty(t *testing.T) {
 
 	stalled, err := q.ListStalledWorkflowRuns(ctx, 1*time.Hour)
 	require.NoError(t, err)
-	require.Len(t, stalled,
-
-		0)
-
+	require.Empty(t, stalled)
 }
 
 // CountActiveWorkflowRunsByVersion.
@@ -668,13 +642,11 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_HappyPath(t *testing.T) {
 		run.WorkflowVersionID = versionID
 		require.NoError(t, q.CreateWorkflowRun(ctx,
 			run))
-
 	}
 
 	count, err := q.CountActiveWorkflowRunsByVersion(ctx, wf.ID, versionID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestWorkflowRun_CountActiveWorkflowRunsByVersion_ExcludesTerminal(t *testing.T) {
@@ -704,8 +676,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_ExcludesTerminal(t *testin
 
 	count, err := q.CountActiveWorkflowRunsByVersion(ctx, wf.ID, versionID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestWorkflowRun_CountActiveWorkflowRunsByVersion_Zero(t *testing.T) {
@@ -715,8 +686,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_Zero(t *testing.T) {
 
 	count, err := q.CountActiveWorkflowRunsByVersion(ctx, newID(), "v-nonexistent")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 // ListActiveWorkflowVersions.
@@ -738,7 +708,6 @@ func TestWorkflowRun_ListActiveWorkflowVersions_HappyPath(t *testing.T) {
 		run.WorkflowVersionID = vid
 		require.NoError(t, q.CreateWorkflowRun(ctx,
 			run))
-
 	}
 
 	versions, err := q.ListActiveWorkflowVersions(ctx, wf.ID)
@@ -746,7 +715,6 @@ func TestWorkflowRun_ListActiveWorkflowVersions_HappyPath(t *testing.T) {
 	require.GreaterOrEqual(
 		t,
 		len(versions), 2)
-
 }
 
 func TestWorkflowRun_ListActiveWorkflowVersions_Empty(t *testing.T) {
@@ -756,10 +724,7 @@ func TestWorkflowRun_ListActiveWorkflowVersions_Empty(t *testing.T) {
 
 	versions, err := q.ListActiveWorkflowVersions(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, versions,
-
-		0)
-
+	require.Empty(t, versions)
 }
 
 func TestWorkflowRun_ListActiveWorkflowVersions_StatusCounts(t *testing.T) {
@@ -796,14 +761,12 @@ func TestWorkflowRun_ListActiveWorkflowVersions_StatusCounts(t *testing.T) {
 	for _, v := range versions {
 		if v.VersionID == vid {
 			found = true
-			require.EqualValues(t, 1, v.Pending)
-			require.EqualValues(t, 1, v.Running)
-			require.EqualValues(t, 2, v.Total)
-
+			require.Equal(t, 1, v.Pending)
+			require.Equal(t, 1, v.Running)
+			require.Equal(t, 2, v.Total)
 		}
 	}
 	require.True(t, found)
-
 }
 
 // GetWorkflowSnapshot.
@@ -841,7 +804,6 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_HappyPath(t *testing.T) {
 	require.NoError(t, json.
 		Unmarshal(got.Definition,
 			&def))
-
 }
 
 func TestWorkflowSnapshot_GetWorkflowSnapshot_NotFound(t *testing.T) {
@@ -852,7 +814,6 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_NotFound(t *testing.T) {
 	got, err := q.GetWorkflowSnapshot(ctx, newID(), newID())
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 // TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant guards the tenant
@@ -948,7 +909,6 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_Dedup(t *testing.T) {
 		ID,
 		snap1.
 			ID)
-
 }
 
 func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
@@ -1001,7 +961,6 @@ func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
 		1 || def.
 		Steps[0].StepRef !=
 		"a")
-
 }
 
 // ReplayWebhookDelivery.
@@ -1028,10 +987,9 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath(t *testing.T) {
 
 		replayed.Status,
 	)
-	require.EqualValues(t, 0, replayed.
+	require.Equal(t, 0, replayed.
 		Attempts,
 	)
-
 }
 
 func TestWebhookDelivery_ReplayWebhookDelivery_NotFound(t *testing.T) {
@@ -1041,7 +999,6 @@ func TestWebhookDelivery_ReplayWebhookDelivery_NotFound(t *testing.T) {
 
 	_, err := q.ReplayWebhookDelivery(ctx, testutil.ID("missing-project"), newID())
 	require.Error(t, err)
-
 }
 
 func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
@@ -1061,7 +1018,6 @@ func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
 		JobID,
 		replayed.JobID,
 	)
-
 }
 
 // CountPendingWebhookDeliveries.
@@ -1086,7 +1042,6 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
 		t,
 		count,
 		int64(1))
-
 }
 
 func TestWebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
@@ -1097,7 +1052,6 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
 	count, err := q.CountPendingWebhookDeliveries(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *testing.T) {
@@ -1121,5 +1075,4 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *test
 	count, err := q.CountPendingWebhookDeliveries(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }

@@ -207,7 +207,7 @@ func TestClaimDueWebhookDeliveries_HostBulkhead(t *testing.T) {
 
 	t.Run("EVT-132 two nodes claiming at once never share a delivery", func(t *testing.T) {
 		f := newClaimFixture(t)
-		var all []string
+		all := make([]string, 0, 5*20)
 		for i := range 5 {
 			all = append(all, f.due(fmt.Sprintf("https://h%d.example.com/hook", i), 20)...)
 		}
@@ -218,7 +218,11 @@ func TestClaimDueWebhookDeliveries_HostBulkhead(t *testing.T) {
 			wg.Go(func() {
 				for {
 					got, err := f.q.ClaimDueWebhookDeliveries(context.Background(), domain.WebhookClaim{Limit: 7, PerHost: 3})
-					if !assert.NoError(t, err) || len(got) == 0 {
+					if err != nil {
+						t.Errorf("claim failed: %v", err)
+						return
+					}
+					if len(got) == 0 {
 						return
 					}
 					results[node] = append(results[node], claimedIDs(got)...)

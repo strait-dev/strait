@@ -100,5 +100,4 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 	}, got)
 	require.NoError(t, q.EnsureRunActiveForAttempt(ctx, scopedProject(projectID), run.
 		ID, 2))
-
 }

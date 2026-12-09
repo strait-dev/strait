@@ -50,12 +50,13 @@ func TestLeaderPassTakesNoSecondLock(t *testing.T) {
 	})
 
 	t.Run("DB-101 work that outlives its pass may take a lock", func(t *testing.T) {
-		var outlived context.Context
+		escaped := make(chan context.Context, 1)
 		_, err := q.RunWithAdvisoryLock(ctx, first, func(pass context.Context) error {
-			outlived = context.WithoutCancel(pass)
+			escaped <- context.WithoutCancel(pass)
 			return nil
 		})
 		require.NoError(t, err)
+		outlived := <-escaped
 
 		acquired, err := q.RunWithAdvisoryLock(outlived, second, func(context.Context) error { return nil })
 		require.NoError(t, err)

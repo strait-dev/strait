@@ -135,6 +135,7 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 	far := delayedListener(t, database, time.Millisecond)
 
 	serve := func(t *testing.T, connString string, size int) (*Server, func()) {
+		t.Helper()
 		poolConfig, err := store.NewPoolConfig(&config.Config{DatabaseURL: connString, DBMaxConns: int32(size), DBMinConns: int32(size / 5)})
 		require.NoError(t, err)
 		pool, err := pgxpool.NewWithConfig(ctx, poolConfig)

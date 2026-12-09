@@ -46,7 +46,6 @@ func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 
 		err)
 	assert.Equal(t, "sync-worker", id)
-
 }
 
 // TestIntegration_Sweep_EvictsStaleWorkers verifies that EvictStaleWorkers marks stale workers offline.
@@ -89,7 +88,6 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	assert.Equal(t, "offline",
 
 		status)
-
 }
 
 // TestIntegration_CloseByAPIKey_ViaRevokeCh verifies that CloseByAPIKey closes
@@ -148,7 +146,6 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 		require.NoError(t,
 
 			reg.Register(w))
-
 	}
 
 	// One flush writes every connected worker that has no row yet.
@@ -162,10 +159,9 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	assert.EqualValues(t, 3,
+	assert.Equal(t, 3,
 
 		count)
-
 }
 
 // TestIntegration_Noop_Publisher verifies that a no-op publisher satisfies the interface.
@@ -183,7 +179,7 @@ func TestIntegration_Noop_Publisher(t *testing.T) {
 			nil))
 
 	sub, err := pub.Subscribe(ctx, "channel")
-	assert.NoError(t,
+	require.NoError(t,
 
 		err)
 	if assert.NotNil(t, sub) {
@@ -192,7 +188,6 @@ func TestIntegration_Noop_Publisher(t *testing.T) {
 	assert.NoError(t,
 
 		pub.Close())
-
 }
 
 // Helper functions for integration tests.

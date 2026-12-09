@@ -163,5 +163,4 @@ func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
 			assert.False(t, found, "%s only costs an entry on every write: every reader reaches an open attempt by run and attempt number, no query filters the Record by kind, and the one reader of the bucket recency reads a table of one row per project", name)
 		}
 	})
-
 }

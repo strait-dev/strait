@@ -26,7 +26,7 @@ func TestRetentionTrim(t *testing.T) {
 
 	t.Run("REC-080 REC-081 the oldest entries go, an anchor is written, and the chain verifies", func(t *testing.T) {
 		f := newRecordFixture(t)
-		var old []domain.AuditEvent
+		old := make([]domain.AuditEvent, 0, 3)
 		for range 3 {
 			old = append(old, f.appendAt(t, project, daysAgo(400)))
 		}

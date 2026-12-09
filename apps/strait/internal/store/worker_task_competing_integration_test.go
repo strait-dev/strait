@@ -50,7 +50,8 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 				idle := 0
 				for idle < 3 {
 					got, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 7)
-					if !assert.NoError(t, err) {
+					if err != nil {
+						t.Errorf("unexpected error: %v", err)
 						return
 					}
 					if len(got) == 0 {
@@ -60,7 +61,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 					idle = 0
 					for _, task := range got {
 						assert.Equal(t, domain.WorkerTaskStatusFinalizing, task.Status)
-						assert.NoError(t, q.UpdateWorkerTaskStatus(ctx, task.ID, domain.WorkerTaskStatusCompleted))
+						require.NoError(t, q.UpdateWorkerTaskStatus(ctx, task.ID, domain.WorkerTaskStatusCompleted))
 						finalized.add(task.ID)
 					}
 				}

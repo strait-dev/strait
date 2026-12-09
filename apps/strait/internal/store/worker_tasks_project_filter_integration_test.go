@@ -42,7 +42,6 @@ func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 		require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: taskID, WorkerID: workerID, RunID: testutil.ID("run-" +
 
 			taskID), ProjectID: projectA, Status: domain.WorkerTaskStatusAssigned}))
-
 	}
 
 	// Project A query returns both.
@@ -53,6 +52,5 @@ func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 	// Project B query returns zero, even though worker_id matches.
 	gotB, err := q.ListWorkerTasksByWorker(ctx, workerID, projectB, "", 100, 0)
 	require.NoError(t, err)
-	assert.Len(t, gotB, 0)
-
+	assert.Empty(t, gotB)
 }
