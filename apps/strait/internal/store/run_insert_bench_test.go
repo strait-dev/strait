@@ -30,32 +30,51 @@ func BenchmarkPrepareRunInsert(b *testing.B) {
 	}
 }
 
-// The statement text a run gets is the one built once for its guards, for each of
-// the four flag combinations.
+// The statement text a run gets is the one built once for its guards, and a run
+// carries only the effects it needs: the child count of a run with a parent or a
+// predecessor, the slot and the attempt of a run created running.
 func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
+	const parent = "01a254fe-305f-716d-add0-fbddaf2d5252"
 	for _, tc := range []struct {
 		name        string
-		key         string
-		spawned     bool
+		shape       func(run *domain.JobRun)
 		guards      int
 		wantGuards  []string
 		wantMissing []string
+		wantArgs    int
 	}{
-		{"plain", "", false, 0, nil, []string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard}},
-		{"keyed", "key-1", false, runInsertKeyed, []string{runInsertIdempotencyGuard}, []string{runInsertParentDeadlineGuard}},
-		{"spawned", "", true, runInsertSpawned, []string{runInsertParentDeadlineGuard}, []string{runInsertIdempotencyGuard}},
-		{"keyed and spawned", "key-1", true, runInsertKeyed | runInsertSpawned, []string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard}, nil},
+		{"plain", func(*domain.JobRun) {}, 0, nil,
+			[]string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard, runChildStartEffect, runSlotTakeEffect}, 38},
+		{"keyed", func(run *domain.JobRun) { run.IdempotencyKey = "key-1" }, runInsertKeyed,
+			[]string{runInsertIdempotencyGuard},
+			[]string{runInsertParentDeadlineGuard, runChildStartEffect, runSlotTakeEffect}, 38},
+		{"spawned", func(run *domain.JobRun) {
+			run.ParentRunID = parent
+			run.TriggeredBy = domain.TriggerSpawn
+		}, runInsertSpawned | runInsertLinked,
+			[]string{runInsertParentDeadlineGuard, runChildStartEffect},
+			[]string{runInsertIdempotencyGuard, runSlotTakeEffect}, 38},
+		{"keyed and spawned", func(run *domain.JobRun) {
+			run.IdempotencyKey = "key-1"
+			run.ParentRunID = parent
+			run.TriggeredBy = domain.TriggerSpawn
+		}, runInsertKeyed | runInsertSpawned | runInsertLinked,
+			[]string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard, runChildStartEffect},
+			[]string{runSlotTakeEffect}, 38},
+		{"continuation", func(run *domain.JobRun) { run.ContinuationOf = parent }, runInsertLinked,
+			[]string{runChildStartEffect},
+			[]string{runInsertParentDeadlineGuard, runSlotTakeEffect}, 38},
+		{"running", func(run *domain.JobRun) { run.Status = domain.RunStateRunning }, runInsertRunning,
+			[]string{runSlotTakeEffect},
+			[]string{runChildStartEffect}, 39},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := benchRunForInsert()
-			run.IdempotencyKey = tc.key
-			if tc.spawned {
-				run.ParentRunID = "01a254fe-305f-716d-add0-fbddaf2d5252"
-				run.TriggeredBy = domain.TriggerSpawn
-			}
+			tc.shape(run)
 			insert, err := PrepareRunInsert(run)
 			require.NoError(t, err)
 			require.Equal(t, runInsertStatements[tc.guards].sql, insert.SQL)
+			require.Len(t, insert.Args, tc.wantArgs, "the heartbeat is an argument only for a run created running")
 			for _, guard := range tc.wantGuards {
 				require.Contains(t, insert.SQL, guard)
 			}

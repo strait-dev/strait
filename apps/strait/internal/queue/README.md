@@ -82,6 +82,9 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    run to `running` only while it is queued at the generation its event names. It also says whether any
    cost budget covers the run's project or organization (`JobRun.NoCostBudget`), so budget admission
    reads nothing for a run that has none.
+   The claim statement writes only what a move from queued into running can have (`store.RunClaimEffects`:
+   timeline, outbox, slot and attempt), not the child, slot release, wait, chain and step effects of a general
+   move, because each CTE costs the statement its table's setup and triggers even when it writes nothing.
 5. **Park.** When a run of a limited, paused or disabled job stays queued, a second round trip parks the
    runs the job has no room for, and their events are done with. A claim that leaves no such run skips it.
 6. **Acknowledge or return.** When a batch yields at least one claim, the events of the other runs still

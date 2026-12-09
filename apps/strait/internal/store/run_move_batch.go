@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"strait/internal/domain"
@@ -399,16 +400,60 @@ func runCircuitClose(source string) string {
 )`
 }
 
-var runBatchStatement = fencedMoveRunsSQL(
-	runBatchCandidates,
-	runBatchSilence,
-	runBatchSet,
-	",\n"+runDeliveryInsert(2, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id")+
-		",\n"+runCostOwedInsert+
-		",\n"+runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''")+
-		"\nSELECT c.ord, EXISTS (SELECT 1 FROM run_costs k WHERE k.run_id = m.id) FROM candidates c JOIN moved m ON m.id = c.id",
-	runBatchInput,
+// The side effects of a batch of moves are as many tables as the moves can touch, and each one
+// the statement names costs it the setup of that table and the statement triggers on it, whether
+// or not a row is written. A batch says which effects it can have: a delivery, a closed circuit,
+// a cost owed, a move into running. The statement of its shape names only those.
+const (
+	runBatchDeliveries = 1 << iota
+	runBatchCircuits
+	runBatchCosts
+	runBatchIntoRunning
 )
+
+var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircuits | runBatchCosts | runBatchIntoRunning + 1]string) {
+	for shape := range statements {
+		var effects strings.Builder
+		if shape&runBatchDeliveries != 0 {
+			effects.WriteString(",\n" + runDeliveryInsert(2, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id"))
+		}
+		costed := "false"
+		if shape&runBatchCosts != 0 {
+			effects.WriteString(",\n" + runCostOwedInsert)
+			costed = "EXISTS (SELECT 1 FROM run_costs k WHERE k.run_id = m.id)"
+		}
+		if shape&runBatchCircuits != 0 {
+			effects.WriteString(",\n" + runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''"))
+		}
+		statements[shape] = buildMoveRunsSQLWith(
+			runMoveEffects(RunNoLease, shape&runBatchIntoRunning != 0), true,
+			runBatchCandidates, runBatchSilence, runBatchSet,
+			"", effects.String()+"\nSELECT c.ord, "+costed+" FROM candidates c JOIN moved m ON m.id = c.id",
+			runBatchInput)
+	}
+	return statements
+}()
+
+// runBatchShape is the statement a batch needs: which of its effects some move of it can have.
+func runBatchShape(rows []runMoveRow, deliveries runDeliveryRows) int {
+	shape := 0
+	if len(deliveries) > 0 {
+		shape |= runBatchDeliveries
+	}
+	for i := range rows {
+		move := rows[i].move
+		if move.ClosedCircuit != "" {
+			shape |= runBatchCircuits
+		}
+		if move.CostOwed != nil {
+			shape |= runBatchCosts
+		}
+		if move.To == domain.RunStateRunning {
+			shape |= runBatchIntoRunning
+		}
+	}
+	return shape
+}
 
 // runRepeatStatement writes the side rows of moves that had already happened. A delivery that is
 // there, from the first report of the move or from the outbox relay, is not written again.
@@ -524,15 +569,21 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 	if err != nil {
 		return fmt.Errorf("move runs: %w", err)
 	}
-	args := []any{moves, encoded}
+	shape := runBatchShape(rows, deliveries)
+	statement := runBatchStatements[shape]
+	// The deliveries are the second parameter, which only a statement that writes them names.
+	args := []any{moves}
+	if shape&runBatchDeliveries != 0 {
+		args = append(args, encoded)
+	}
 	outcomes := newMoveOutcomes(n)
 	var count int
 	if letters, limits := deadLetterEntrants(rows); len(letters) > 0 {
-		if count, err = q.moveRunsAndTrim(ctx, args, letters, limits, outcomes); err != nil {
+		if count, err = q.moveRunsAndTrim(ctx, statement, args, letters, limits, outcomes); err != nil {
 			return err
 		}
 	} else {
-		cursor, err := q.db.Query(ctx, runBatchStatement, args...)
+		cursor, err := q.db.Query(ctx, statement, args...)
 		if err != nil {
 			return fmt.Errorf("move runs: %w", err)
 		}

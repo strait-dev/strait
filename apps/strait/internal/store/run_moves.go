@@ -430,16 +430,14 @@ func quietMoveRunsSQL(candidates, set, result string, before ...string) string {
 	return buildMoveRunsSQL(false, candidates, "TRUE", set, result, runLateClaimEffect, before...)
 }
 
-// fencedMoveRunsSQL is moveRunsSQL with a condition on candidates c that is judged once the
-// attempts are locked: attempt_locks holds the run id and the latest heartbeat of each. Its callers
-// move runs that are running, which no claim can take.
-func fencedMoveRunsSQL(candidates, fence, set, result string, before ...string) string {
-	return buildMoveRunsSQL(true, candidates, fence, set, result, "", before...)
-}
-
 // buildMoveRunsSQL builds the statement. A statement that endsChildren takes the locks of
 // runChildEndLocks before it reads its candidates.
 func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
+	return buildMoveRunsSQLWith(RunMoveEffects(RunNoLease), endsChildren, candidates, fence, set, result, late, before...)
+}
+
+// buildMoveRunsSQLWith is buildMoveRunsSQL with the effects that follow moved named by the caller.
+func buildMoveRunsSQLWith(effects string, endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
 	var leading strings.Builder
 	for _, cte := range before {
 		leading.WriteString(cte + ",\n")
@@ -456,7 +454,7 @@ func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late st
 		",\nmoved AS (\n\tUPDATE runs r SET " + set +
 		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
 		"\n\tRETURNING old.state AS from_state, r.*\n)" +
-		RunMoveEffects(RunNoLease) + late + "\n" + result
+		effects + late + "\n" + result
 }
 
 // runLateClaimEffect frees what a claim wrote while the statement waited for the run's lock, from a
