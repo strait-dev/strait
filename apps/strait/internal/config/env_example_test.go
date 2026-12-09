@@ -11,9 +11,7 @@ import (
 )
 
 // docOnlyEnvNames are documented in the env table but are not Config fields.
-var docOnlyEnvNames = map[string]string{
-	"RESEND_SUPPORT_EMAIL": "read by the dashboard, not by the server",
-}
+var docOnlyEnvNames = map[string]string{}
 
 // exampleOnlyEnvNames are in .env.example for the dashboard and tooling in the
 // same repository, not for the Go server.
@@ -28,7 +26,6 @@ var exampleOnlyEnvNames = map[string]string{
 	"GOOGLE_CLIENT_SECRET":       "dashboard",
 	"NGROK_AUTHTOKEN":            "local tooling",
 	"OIDC_PRIVATE_KEY_PEM":       "local OIDC test issuer",
-	"RESEND_SUPPORT_EMAIL":       "dashboard",
 	"SENTRY_AUTH_TOKEN":          "release tooling",
 	"SENTRY_ORG":                 "release tooling",
 	"SENTRY_PROJECT":             "release tooling",

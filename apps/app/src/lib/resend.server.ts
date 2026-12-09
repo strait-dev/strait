@@ -33,18 +33,18 @@ export function isEmailConfigured(): boolean {
 
 /**
  * The from address for every email the dashboard sends. This is the only place
- * that reads `RESEND_SUPPORT_EMAIL`. There is no default address: when real
+ * that reads `RESEND_FROM_EMAIL`. There is no default address: when real
  * mail is configured and the setting is missing, this throws instead of
  * sending from a domain the operator does not own.
  */
 export function getFromEmail(): string {
-  const from = process.env.RESEND_SUPPORT_EMAIL?.trim();
+  const from = process.env.RESEND_FROM_EMAIL?.trim();
   if (from) {
     return from;
   }
   if (isEmailConfigured()) {
     throw new Error(
-      "RESEND_SUPPORT_EMAIL is required when RESEND_API_KEY is set. Set it to an address on a domain verified in your Resend account."
+      "RESEND_FROM_EMAIL is required when RESEND_API_KEY is set. Set it to an address on a domain verified in your Resend account."
     );
   }
   return LOCAL_OUTBOX_FROM;

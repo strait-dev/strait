@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const MISSING_FROM = /RESEND_SUPPORT_EMAIL is required/;
+const MISSING_FROM = /RESEND_FROM_EMAIL is required/;
 
 const clearEmailEnv = () => {
   vi.stubEnv("RESEND_API_KEY", "");
-  vi.stubEnv("RESEND_SUPPORT_EMAIL", "");
+  vi.stubEnv("RESEND_FROM_EMAIL", "");
   vi.stubEnv("LOCAL_EMAIL_OUTBOX", "");
 };
 
@@ -17,7 +17,7 @@ describe("getFromEmail", () => {
   it("returns the operator setting, trimmed", async () => {
     clearEmailEnv();
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
-    vi.stubEnv("RESEND_SUPPORT_EMAIL", "  Strait <noreply@mail.example.com> ");
+    vi.stubEnv("RESEND_FROM_EMAIL", "  Strait <noreply@mail.example.com> ");
 
     const { getFromEmail } = await import("@/lib/resend.server");
 
@@ -36,7 +36,7 @@ describe("getFromEmail", () => {
   it("treats a blank sender as missing", async () => {
     clearEmailEnv();
     vi.stubEnv("RESEND_API_KEY", "re_real_key");
-    vi.stubEnv("RESEND_SUPPORT_EMAIL", "   ");
+    vi.stubEnv("RESEND_FROM_EMAIL", "   ");
 
     const { getFromEmail } = await import("@/lib/resend.server");
 

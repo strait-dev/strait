@@ -46,12 +46,12 @@ from a browser. If you serve the dashboard from another address, for example beh
 `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's
 `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together. To allow more than one origin, set `CORS_ALLOWED_ORIGINS` itself to a comma-separated list; it overrides `DASHBOARD_ORIGIN` for the API.
 
-Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_SUPPORT_EMAIL` in
+Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in
 `.env.selfhost`; without a real key no verification mail is sent, so nobody can sign in to the
-dashboard. `RESEND_SUPPORT_EMAIL` is the from address, on a domain verified in your Resend account.
-It has no default: with a real key and no address, the dashboard answers every request with an error
-that names it. Set `RESEND_FROM_EMAIL` to the same kind of address for the API's notification email;
-the API refuses to start when `RESEND_API_KEY` is set without it. The API works without any of this.
+dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification
+email, on a domain verified in your Resend account. It has no default: with a real key and no address,
+the API refuses to start and the dashboard answers every request with an error that names it. The API
+works without any of this.
 
 A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
 run `make selfhost-reset`, which deletes the data and the secrets, and start again.

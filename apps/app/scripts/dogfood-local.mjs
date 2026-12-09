@@ -385,7 +385,7 @@ function writeLocalDogfoodEnv() {
     OIDC_ENABLED: "false",
     REDIS_URL: redisUrl,
     RESEND_API_KEY: "re_dogfood_local_dummy",
-    RESEND_SUPPORT_EMAIL: "noreply@example.com",
+    RESEND_FROM_EMAIL: "noreply@example.com",
     STRAIT_API_URL: straitApiUrl,
     STRAIT_ENV: "development",
     VITE_BASE_URL: appUrl,
