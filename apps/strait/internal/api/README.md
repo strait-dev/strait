@@ -1,0 +1,125 @@
+# api
+
+The HTTP API (chi routing, Huma OpenAPI) and, in `api/grpc`, the gRPC worker plane. It
+authenticates a caller, decides which project the request may touch, admits it against the
+database and the enqueue bucket, runs a typed handler inside a project-scoped transaction, and
+answers. It owns the contract customers and the dashboard see; run creation, queueing,
+dispatch and the workflow engine live in other modules that its handlers call. `cmd/strait`
+builds one `Server` per `api` or `all` process.
+
+## Interface
+
+- `NewServer(ServerDeps)` builds the `Server`, an `http.Handler` through `ServeHTTP`. Routes and middleware
+  are assembled in `routes.go`.
+- `TypedHandler[I, O](s, status, handler)` wraps a handler `func(ctx, *I) (*O, error)`, and
+  `RegisterTypedOp` in `huma_registry.go` registers the same function for OpenAPI, so the spec is
+  derived from the real input and output types. A route without an entry in the registry is missing from
+  `/reference/openapi.json`, so register every typed route.
+- Middleware you will meet: `apiKeyOrSecretAuth` (API key, internal secret, session or OIDC
+  token), `sseTokenAuth` (short-lived stream token), `requirePermission(scope)` (RBAC on
+  `domain.Scope*`), `projectRateLimit`, `usageHeaders`, `idempotencyMiddleware`, `rlsTxMiddleware`
+  (the project transaction), `refuseUnwritableProject`.
+- `store_scope.go`: `requestProjectScope`, `requestTenantScope`, `requestScopeIn`. Handlers pass these
+  to the store; a request never holds a `store.SystemScope`.
+- Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
+  the `X-Usage-Meter`, `X-Usage-Limit`, `X-Usage-Remaining` and `X-Usage-Reset` headers for the
+  tightest run limit, and typed errors mapped in `huma_error.go`.
+- `api/grpc`: `Server`, the `WorkerService.StreamTasks` bidirectional stream, `ConnectionRegistry`,
+  `WorkerDispatcher` (called by the executor for worker-mode jobs), and
+  `WorkerRunResultFinalizer`.
+
+## Hides
+
+How a caller is authenticated and cached, which pool a statement uses, how admission queues, how the
+OpenAPI document is generated and cached, and how worker streams are tracked.
+
+## Seams
+
+- `store.Store` interfaces per concern, with `store.Queries` in production and mocks in unit tests. A
+  server built without a transaction pool runs over a mock store and skips the project transaction.
+- `usageReader`, `enqueueAdmitter`, the project and API key caches, `access` and `projects`: narrow
+  interfaces wired in `cmd/strait`.
+- `ConnectionLimit` (gRPC): the worker connection limit seam, a nil value admits every worker.
+- The audit group commit: `auditAppender` stands for `internal/record`, which the gRPC package cannot
+  import.
+
+## Edges
+
+Imports `access`, `projects`, `store`, `runs`, `queue`, `workflow`, `domain`, `crypto`, `usage`,
+`record`, `events`, `cache`, `ratelimit`, `telemetry`, `config`, `debug`, `webhook`, `eventfilter`
+and others; some of these edges are on the depguard allowlist and only shrink (see
+[architecture overview](../../docs/architecture/overview.md#imports-between-packages)). Imported by
+`cmd/strait`, `e2e` and the crash and load harnesses.
+
+## Data
+
+Owns no table. It reads and writes every customer-facing table through `internal/store`, always under
+a scope. The idempotency keys of requests are `idempotency_keys` rows managed by the middleware.
+
+## How it works
+
+1. **Outer chain** (`routes.go`): CORS, security headers, request id, tracing, audit context, logging,
+   metrics, Sentry, panic recovery, malformed id check, API version header, the database backpressure
+   gate, then the per-IP rate limit.
+2. **Authenticate** (`middleware.go`): `Bearer strait_...` is an API key looked up by hash through
+   `apikeycache` (revocation is a barrier, see `specs/revoke-barrier`); other bearers are the
+   internal secret, an SDK run token (`sdk*.go`), a dashboard session or an OIDC token. The caller's
+   project (and environment, for an environment-bound key) is put on the context.
+3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requirePermission`, and
+   `refuseUnwritableProject` (a suspended or deleting project answers before any work).
+4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any
+   transaction; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
+   answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
+   project set as the row level security scope.
+5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
+   typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
+   run and its ready event commit together.
+6. **Commit and reply**: the middleware commits; a failure to commit is a 500, never a 2xx. The
+   response buffered under the transaction is released only after the commit. The idempotency key's
+   result is stored in the same transaction.
+7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
+   buffered transaction and use the project context only, so the handler must filter by project.
+8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,
+   registers its queues, and receives `TaskAssignment`s on the stream. Heartbeats are batched into
+   one database statement per interval. Results come back on the same stream and are finalized by the
+   `WorkerRunResultFinalizer`, which owns the run transition for results that arrive outside the wait.
+
+## Invariants and gotchas
+
+- Tenant reads and writes take a `store.ProjectScope`. A statement that reaches a tenant table with
+  neither a project nor a named platform scope fails closed. Application filters are the first fence
+  and row level security is the second ([data and tenancy](../../docs/architecture/data-and-tenancy.md)).
+- `databaseScope` decides what the database shows a statement outside the request transaction: the
+  caller's project, every project for the internal secret naming none, organization routes at
+  organization scope, else nothing. Do not add a route that widens it.
+- A write holds one connection from its first statement to its commit. Keep slow work (outbound
+  calls, large reads) out of the transaction.
+- Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
+  and never memoized, and a non-2xx response releases the key.
+- A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
+- Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
+  RBAC, or the SSRF guards of `httputil` for job endpoints.
+- New routes need: a registry entry, a permission, an OpenAPI error list, a docs page, and a test that
+  hits the real middleware chain.
+- The CORS `ExposedHeaders` list in `routes.go` names `X-Strait-Usage-Limit` and
+  `X-Strait-Usage-Remaining`, while `usage_headers.go` sends `X-Usage-Limit` and `X-Usage-Remaining`.
+  Browsers cannot read the latter cross-origin until the two match.
+
+## Testing
+
+- Unit tests over a mock store for handlers and middleware (REST prefix); `openapi_schema_test.go`,
+  `docs_examples_test.go` and the security gate tests (`security_*_test.go`) check the contract.
+- Integration tests (`-tags integration`) run the middleware chain against Postgres and Redis.
+  `internal/e2e` drives the whole API.
+- `internal/crash/scope_test.go` drives every operation as the application role and fails on a
+  statement without a scope (DB-025). Worker plane kills are in `grpcworker.go` and the crash
+  matrix.
+- Specs: `db-admission`, `request-keys`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
+  `connlease`, `workerliveness`, `auditgroup`, `triggers`, `admission`.
+
+## Changing it
+
+An endpoint change updates its registry entry, the OpenAPI output, `apps/docs/api-reference`, and the
+CLI and SDK contract in their repos. A new setting goes through `internal/config`. A change to
+authentication or scope building also changes `docs/architecture/security.md` and
+`data-and-tenancy.md`.

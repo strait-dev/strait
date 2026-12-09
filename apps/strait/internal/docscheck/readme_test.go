@@ -16,24 +16,7 @@ import (
 // list in the same pull request that writes its README; the test fails while a
 // documented or deleted package stays listed, so the list only shrinks.
 var undocumented = []string{
-	"api",
-	"apikeycache",
-	"bundle",
-	"clickhouse",
-	"config",
-	"dbscan",
-	"debug",
-	"e2e",
-	"errors",
-	"eventfilter",
-	"httputil",
-	"migrationlint",
-	"notification",
-	"scheduler",
 	"store",
-	"telemetry",
-	"testutil",
-	"webhook",
 	"worker",
 }
 

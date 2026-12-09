@@ -1,0 +1,125 @@
+# scheduler
+
+The background loops of the `worker` and `all` modes: the schedule leader that fires cron
+schedules, the reaper that recovers runs a dead executor left behind, the ready-run reconciler that repairs lost ready
+events, the debounce, batch and dependency sweeps, and the retention deletes. `cmd/strait` builds it
+with `scheduler.New` and the `With*` options and starts it; the loops call the store, the queue, and
+the pipeline engine's callbacks. It executes nothing itself: a run it creates or recovers is claimed
+and dispatched by `internal/worker`.
+
+## Interface
+
+- `New(ctx, cfg, store, queue, wfCallback, wfTrigger, opts...) *Scheduler` and `Scheduler.Start`
+  and `Stop`. Every loop is a `schedulerComponent` in `components.go`; `trackComponents` runs each in
+  a goroutine with panic capture, Sentry check-ins and a bounded shutdown
+  (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`).
+- Options: `WithTimers` (the timer leader of `internal/workflow`), `WithRetention`,
+  `WithRecordRetention`, `WithDependencyRelease`, `WithReadyRunReconciler`, `WithChainRelay`,
+  `WithOutboxFlusher`, `WithSLOEvaluator`, `WithCanaryEvaluator`, and the rest in `scheduler.go` and
+  `components.go`. A loop with no option does not start.
+- `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
+  both; a nil locker runs the loop unlocked, which only tests do.
+- `Reaper.ReapOnce` and `CronScheduler.FireDue` run one pass for integration tests.
+- Narrow store interfaces per loop (`CronStore`, `ReaperStore`, `RetentionStore`, ...): each loop
+  declares only what it reads and writes, and `SchedulerStore` is their union.
+
+## Hides
+
+Which loops share a lock, how batches are sized, how the reaper splits its interval into scan
+ticks, and the order of the passes in one maintenance cycle.
+
+## Seams
+
+- `AdvisoryLocker` and `AdvisoryLockRunner`: a real seam. The adapter is `store.Queries`; tests pass
+  fakes that grant or refuse the lock.
+- The per-loop store interfaces: the adapter in production is `store.Queries`; unit tests use
+  fakes, integration tests the real store.
+- `WorkflowCallback` and `WorkflowTrigger`: implemented by `internal/workflow`, so the scheduler
+  does not import the engine.
+- `ProjectPurger`, `ConnectionPurger`, `ProjectDeleteNotifier`: retention's seams, wired in
+  `cmd/strait`.
+
+## Edges
+
+Imports `config`, `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `insights`,
+`queue`, `runs`, `store`, `telemetry` and `usage`. `cmd/strait` is the only importer. Run creation
+goes through `internal/runs`, never through the store directly.
+
+## Data
+
+Owns no table. It writes through the store: `runs` and their attempts, `schedules`, the debounce and
+batch buffers, the pending chain rows, parked and gated runs, the outbox and its history partitions,
+audit dead letters, API key rotation, and the retention deletes. It reads `jobs` and the pipeline
+tables to decide moves.
+
+## How it works
+
+1. **Singleton loops.** Every loop below that must run on one node takes a session advisory lock
+   through `runWithOptionalAdvisoryLock`. The lock is held on a connection the store pings; a
+   holder whose session dies silently stops within a bound and a standby takes over
+   ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants in
+   each file; a new loop adds its id to the `leaderLocks` table that the liveness test reads.
+2. **Schedule leader** (`cron_leader.go`, `cron_batch.go`). The holder of `cronLeaderLockID` takes
+   due rows of `schedules` in batches. One transaction per batch moves each schedule to its next
+   time, claims each fire's idempotency key, admits against the project run quota, and writes the
+   job runs. `CRON_FIRE_WORKERS` workers each own a shard of projects so two never contend for one
+   project's admission lock ([specs/cron-shards](../../specs/cron-shards/README.md),
+   [specs/schedules](../../specs/schedules/README.md)). A leader holds the lock for one 30 s term
+   and asks again.
+3. **Reaper** (`reaper.go`). One node at a time runs a maintenance cycle: stale runs (heartbeat
+   lost) are requeued with backoff or ended with failure reason `crash` once their attempts are
+   spent, using batched run moves; expired runs end; stalled pipelines, orphaned step runs, stuck
+   webhook deliveries, old audit rows, dead letters and API key rotation are repaired or pruned.
+   Stale detection runs on shorter scan ticks than the rest of the cycle so a lost run is found
+   within a quarter of the stale threshold.
+4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
+   `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
+   gates that opened. It is the repair for a crash between a run's row and its event.
+5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `ChainRelay` starts
+   chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
+   buffered triggers, `DelayedPoller` moves delayed runs whose time came, and `PriorityPromoter` raises the priority of
+   old queued runs so they are not starved.
+6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
+   that take one project at a time: finished runs past each project's retention, capped by the
+   deployment's limit (waiting for the analytics export when it lags), idempotency keys, ready-event rows, engine tables, project
+   purges, revoked connections, stale buffers and the project delete alert.
+
+## Invariants and gotchas
+
+- A loop that does work outside its lock is a bug: every pass runs inside the `fn` handed to the
+  lock runner, on the context it provides, which is canceled when the session is lost. Take no new
+  session lock outside `RunWithAdvisoryLock`; a test fails for it.
+- The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
+  moved on first answers `ErrRunConflict` and is skipped, not an error.
+- A job that cannot be read leaves its stale runs for the next pass: ending them could end a run
+  with attempts left.
+- The reconciler interval plus `queue.ReadyEmitStaleAfter` must fit inside the shortest start
+  deadline (61 s), or a run lost to a crash expires instead of being repaired.
+- Retention calls that touch a project take a `store.ProjectScope`; the cross-project listing takes
+  a `store.SystemScope` with a name. Do not widen a delete beyond one project's scope.
+- Retention of runs waits while the ClickHouse export lags more than six hours, because the export
+  reads parts of a run from its row.
+- Telemetry and Sentry check-ins on each component are load-bearing for on-call: keep them when
+  you add a loop.
+
+## Testing
+
+- Unit tests with fake stores for every loop. Integration tests (`-tags integration`) run the real
+  store and Postgres: `reaper_integration_test.go`, `cron_*_integration_test.go`,
+  `retention_integration_test.go`, `leader_liveness_integration_test.go`.
+- Crash tests in `internal/crash` kill the process at `SchedulerAfterScheduleAdvance`,
+  `SchedulerBeforeFireCommit`, `SchedulerBeforeStaleMoves` and `SchedulerAfterStaleMoves`
+  (`schedules_crash_test.go`, `run_batch_test.go`, `kill_matrix_jobs_test.go`).
+- Specs: `schedules`, `cron-shards`, `leader-failover`, `lock-sessions`, `depwait`,
+  `job-chain`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
+  in `runs`, `claim` and `lockorder`.
+- Scenario prefixes: `TRIG` for schedules and triggers, `RUNS` and `DUR` for recovery.
+
+## Changing it
+
+A new loop: a store interface of its own, a component in `components.go`, a lock id in the leader
+liveness table, a metric and a log line for each pass, a spec if two nodes could both run it, and an
+integration test. A change to a move the reaper makes also changes
+[run lifecycle](../../docs/architecture/run-lifecycle.md), the `runs` spec, and the crash tests
+that cover it. A new `SCHEDULER_*` setting goes in `internal/config`, `.env.example`, and the
+environment variable page of `apps/docs`.
