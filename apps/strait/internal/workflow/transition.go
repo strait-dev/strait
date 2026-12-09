@@ -8,8 +8,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	storepkg "strait/internal/store"
-
-	"github.com/samber/lo"
 )
 
 // A step transition is one transaction: it locks the workflow run, records the
@@ -58,7 +56,7 @@ func runTransaction(
 // leasePreparer is a queue that tops up the rate limit lease of projects with no
 // transaction held.
 type leasePreparer interface {
-	PrepareLeases(ctx context.Context, projectIDs []string)
+	PrepareLeasesFor(ctx context.Context, ends map[string]int)
 }
 
 // prepareLeases tops up the rate limit lease of the projects of runs before a
@@ -73,9 +71,13 @@ func (s *StepCallback) prepareLeases(ctx context.Context, runs ...*domain.JobRun
 	if !ok {
 		return
 	}
-	preparer.PrepareLeases(ctx, lo.Uniq(lo.FilterMap(runs, func(run *domain.JobRun, _ int) (string, bool) {
-		return run.ProjectID, run.ProjectID != ""
-	})))
+	ends := make(map[string]int)
+	for _, run := range runs {
+		if run.ProjectID != "" {
+			ends[run.ProjectID]++
+		}
+	}
+	preparer.PrepareLeasesFor(ctx, ends)
 }
 
 // txRunQueue creates job runs on a transaction the caller holds.

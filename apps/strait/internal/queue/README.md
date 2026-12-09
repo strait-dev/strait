@@ -115,9 +115,16 @@ never admits more than the bucket kept:
   connection at a time. The enqueue spends the advance token first (`spendAdmitted`). A token the request
   does not spend is not returned: admission is stricter, never looser.
 - A transition that creates many runs tops the lease up before it begins (`PrepareLeases`,
-  `Backpressure.PrepareLease`): when the process lease of a project holds fewer than eight tokens, one
-  statement on the pool takes a whole lease and credits it to memory. It is best effort, and the enqueue
-  that needs a token asks the bucket itself and is throttled there.
+  `PrepareLeasesFor`, `Backpressure.PrepareLease`): when the process lease of a project holds fewer tokens
+  than wanted, one statement on the pool takes the shortfall, at least a whole lease, and credits it to
+  memory. A group of step ends (the handoff group of `internal/workflow`) wants 8 plus 2 per end after the
+  first, because it enqueues the runs that follow all of its ends in one batch and a batch is admitted from
+  the lease only when the lease holds all of it. What a process holds ahead of its transactions is bounded by
+  an eighth of the bucket and 128 tokens (`maxPreparedLease`): idle lease tokens are out of the bucket and no
+  other process can spend them. It is best effort, and the enqueue that needs a token asks the bucket itself
+  and is throttled there. Measured on the diamond workflow at 50 to 75 a second, this took the batch
+  takes inside a transaction (up to 84 tokens, which locked the row until the commit) from 75 of 363 bucket
+  statements to none.
 - The runs a transition creates together (`EnqueueThrottledBatchInTx`, `EnqueueAcceptedBatchInTx`) are
   admitted by `consumeForRuns`: from the tokens the transaction's own refill left, then from the process
   lease when it holds all of the batch, and only then from the bucket row. A batch is never split between
