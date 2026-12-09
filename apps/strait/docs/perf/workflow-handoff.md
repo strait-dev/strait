@@ -113,3 +113,75 @@ Single chain latency, measured by `TestStepHandoffLatency` in `internal/crash` a
 processes on the shared 4 vCPU box with the poll set to 30 s so only the wake can start a step:
 p50 28 to 51 ms, p99 63 to 143 ms over 50 handoffs. The target of 50 ms p99 is not reliably met
 there; the test bound is 250 ms p99, which the one second wait failed by a wide margin.
+
+## Transactions held open on the step end path
+
+The step end path was searched for every place a step end or diamond transaction stays open while Go does work that
+is not a database statement. A wire level tracer (the gap between a server `ReadyForQuery` and the
+client's next write, per transaction) was run against the diamond at 50 runs a second, next to
+`pg_stat_activity` samples and the load diagnostic lock waits.
+
+| Place | Hold | Verdict |
+|---|---:|---|
+| Idle in transaction between statements of a step end (the Go side of the transition: JSON merge, output transform, hooks, logging) | 4 to 5 percent of the transaction, about 1.4 percent in the engine alone | Real but small. Most of what `pg_stat_activity` shows as idle in transaction under saturation is client scheduling latency on the shared 4 vCPU box, not Go work |
+| Wait for the project's `project_rate_limits` row lock (a bucket token taken inside the transaction by a step end, a batch enqueue or the API workflow trigger) | statement mean 18 ms before, 99 statements left in a whole traced window after | The real hold. The row lock lasts until commit, so it serialized every transaction of the project |
+| Events relay: the Redis realtime publish and the cache invalidation inside the pass transaction | 1.3 to 1.5 ms per pass, while holding the audit chain head | Left alone. Moving the publish after commit would let a crash between commit and publish lose a broadcast, which weakens at-least-once. It belongs to the relay and is flagged for the audit chain head work |
+| A second pool connection taken while one is held | none found on the step end path | |
+| HTTP calls inside a step end transaction | none found | |
+
+Fix: the process leases tokens outside the transaction and spends them inside it.
+
+- `PrepareLease` and `PgQueQueue.PrepareLeases` top up the local lease of each project before a
+  transaction begins, single flight, credited whole and not at all on error. The step end
+  (`StepCallback`, both the lone path and the group commit path) and the workflow trigger
+  middleware (`rlsTxMiddleware`, only for `ScopeWorkflowsTrigger` requests) call it before `Begin`.
+- `consumeForRuns` admits the runs a transition creates together from the lease in one decision, so
+  a batch enqueue takes no bucket row lock. When the lease cannot cover the batch it refuses whole
+  and falls back to the bucket row, as before.
+- A rollback returns the spare tokens, a commit credits them, so a failed transaction spends
+  nothing it did not use.
+
+Admission is unchanged: the bucket is still the limit and a lease only moves the spend ahead of the
+transaction. No auth, RBAC or tenant boundary changed.
+
+Group commit already covers every step end: `handoff_group.go` groups step ends process wide, not
+only fan-in, with a per caller fallback (`finishRunAlone`) so each caller gets its own error. The
+fan-in test covers the shared transaction; no extension was needed.
+
+### Measured, before and after
+
+Base is d3110f7c1 and final is the head of this change, both built clean. Default pool, shared 4 vCPU box,
+three rounds with the binary order alternated and the built in warm-up, each cell from the capacity
+ladder. One round of three differs from another by more than base differs from final.
+
+| Area | Base max load, 3 rounds | Final max load, 3 rounds |
+|---|---|---|
+| Diamond (runs/s) | 75, 50, 75 | 50, 50, 75 |
+| Chain of 50 (chains/s) | 8, 8, 8 | 4, 8, 8 |
+| Fan-out 1,000 (started together) | 4, 4, 4 | 4, 4, 4 |
+
+Diamond at 50 runs a second, per round (base, then final):
+
+| Figure | Base | Final |
+|---|---|---|
+| Handoff p99 (ms) | 181, 211, 133 | 314, 246, 127 |
+| Statements per unit | 43.0, 41.1, 45.7 | 38.4, 39.1, 45.2 |
+| Commits per unit | 7.5, 7.0, 9.2 | 6.6, 6.7, 8.3 |
+| Postgres CPU per unit (ms) | 10.96, 10.94, 10.64 | 11.11, 11.35, 10.77 |
+| Shed | 0, 0, 0 | 0.8 percent, 0, 0 |
+
+What this shows and what it does not:
+
+- The diamond holds 50 runs a second with shed under 1 percent on both builds in all three rounds,
+  so the objective of at least 50 is met at the default pool. It was already met by d3110f7c1 in
+  this measurement; the earlier "max 25" row above predates the missed wake fix.
+- The lease change removes about 10 percent of the statements and commits per unit, which is what
+  moving the token spend out of the transaction should do. Postgres CPU per unit did not move.
+- Held load at 75 runs a second is a coin flip on both builds (base 2 of 3, final 1 of 3) and the
+  diamond never held 100. A single earlier run of the final build held 75 with a handoff p99 of 171
+  ms; the repeats do not support reading that as a gain. The lease change is not shown to raise the
+  maximum.
+- Fan-out and chain are unchanged within the spread of the box.
+
+Reproduce: `sysbench -capacity -bin base=PATH -bin final=PATH -areas
+03-chain-50,04-fanout-1000,05-dag-diamond -configs default -out DIR`, once per round.
