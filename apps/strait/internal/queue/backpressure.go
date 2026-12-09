@@ -148,17 +148,20 @@ func (b *Backpressure) TryConsumeNInTx(ctx context.Context, tx store.DBTX, proje
 // transaction of the project waits for that row meanwhile. A transaction that
 // begins after this finds the tokens in the lease and takes none from the row.
 //
-// It is best effort. The bucket is the authority, so a project it cannot give
-// tokens to (empty, or a database error) leaves the lease as it was and the
-// enqueue that needs a token asks the bucket itself and is throttled there.
+// want is capped at maxPreparedLease, and a top-up takes at least a whole lease
+// so that the next calls find tokens. It is best effort. The bucket is the
+// authority, so a project it cannot give tokens to (empty, or a database error)
+// leaves the lease as it was and the enqueue that needs a token asks the bucket
+// itself and is throttled there.
 func (b *Backpressure) PrepareLease(ctx context.Context, projectID string, want int) {
 	if b == nil || !b.admits(projectID, 1, b.db) || b.cfg.LocalLeaseSize <= 1 {
 		return
 	}
-	want = min(want, b.localLeaseSize())
+	want = min(want, b.maxPreparedLease())
 	for {
 		b.mu.Lock()
-		if b.localLeases[projectID] >= want {
+		have := b.localLeases[projectID]
+		if have >= want {
 			b.mu.Unlock()
 			return
 		}
@@ -167,7 +170,8 @@ func (b *Backpressure) PrepareLease(ctx context.Context, projectID string, want 
 			refill = &leaseRefill{done: make(chan struct{})}
 			b.leaseRefills[projectID] = refill
 			b.mu.Unlock()
-			granted, err := b.consumeLease(ctx, b.db, projectID)
+			take := min(max(want-have, b.localLeaseSize()), b.maxPreparedLease())
+			granted, err := b.consumeTokens(ctx, b.db, projectID, take)
 			if err != nil {
 				granted = 0
 			}
@@ -180,6 +184,17 @@ func (b *Backpressure) PrepareLease(ctx context.Context, projectID string, want 
 		}
 	}
 }
+
+// maxPreparedLease bounds the tokens a process holds for a project that it took
+// ahead of its transactions. They stay in memory until spent and no other
+// process can use them, so the bound is an eighth of the bucket, and never below
+// a lease.
+func (b *Backpressure) maxPreparedLease() int {
+	return min(max(b.cfg.DefaultMaxTokens/8, b.localLeaseSize()), maxPreparedLeaseTokens)
+}
+
+// maxPreparedLeaseTokens is the largest lease PrepareLease builds whatever the bucket holds.
+const maxPreparedLeaseTokens = 128
 
 func (b *Backpressure) tryConsumeInCallerTx(ctx context.Context, tx store.DBTX, projectID string, n int) error {
 	if !b.admits(projectID, n, tx) {
@@ -373,15 +388,21 @@ func (b *Backpressure) finishLocalLeaseRefill(ctx context.Context, db store.DBTX
 // consumeLease takes a lease from the bucket on db and returns how many tokens
 // it got.
 func (b *Backpressure) consumeLease(ctx context.Context, db store.DBTX, projectID string) (granted int, err error) {
-	leaseSize := b.localLeaseSize()
-	granted = leaseSize
-	err = b.tryConsumeNOnDB(ctx, db, projectID, leaseSize)
-	if errors.Is(err, ErrEnqueueThrottled) && leaseSize > 1 {
-		// Explicit project buckets may be smaller than the default bucket.
-		// Fall back to a strict one-token consume instead of rejecting useful
-		// capacity just because the configured lease is too large. Only a
-		// throttle falls back: a database or context error would fail the
-		// one-token consume the same way.
+	return b.consumeTokens(ctx, db, projectID, b.localLeaseSize())
+}
+
+// consumeTokens takes up to n tokens from the bucket on db in one statement. A bucket
+// that cannot give n is asked for a lease, and then for one token: explicit
+// project buckets may be smaller than the default bucket, and useful capacity is
+// not rejected just because the request is large. Only a throttle falls back: a
+// database or context error would fail the smaller consume the same way.
+func (b *Backpressure) consumeTokens(ctx context.Context, db store.DBTX, projectID string, n int) (granted int, err error) {
+	granted = n
+	err = b.tryConsumeNOnDB(ctx, db, projectID, n)
+	if errors.Is(err, ErrEnqueueThrottled) && n > 1 {
+		if size := b.localLeaseSize(); n > size {
+			return b.consumeTokens(ctx, db, projectID, size)
+		}
 		granted = 1
 		err = b.tryConsumeNOnDB(ctx, db, projectID, 1)
 	}

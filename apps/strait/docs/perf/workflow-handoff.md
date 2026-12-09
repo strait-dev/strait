@@ -140,6 +140,11 @@ Fix: the process leases tokens outside the transaction and spends them inside it
   and falls back to the bucket row, as before.
 - A rollback returns the spare tokens, a commit credits them, so a failed transaction spends
   nothing it did not use.
+- A group commit prepares the lease for the whole group (`PgQueQueue.PrepareLeasesFor`: 8 tokens plus
+  2 for each end after the first, at most an eighth of the bucket and 128). Before this the group batch
+  of 33 to 84 runs was larger than the 32 token lease, took its tokens from the bucket row inside the
+  transaction and held the row until the commit: in the diamond at 50 to 75 a second 75 of 363 bucket
+  statements were taken that way, and after it none.
 
 Admission is unchanged: the bucket is still the limit and a lease only moves the spend ahead of the
 transaction. No auth, RBAC or tenant boundary changed.

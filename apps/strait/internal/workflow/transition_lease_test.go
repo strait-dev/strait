@@ -12,13 +12,13 @@ import (
 )
 
 type leaseRecordingQueue struct {
-	prepared [][]string
+	prepared []map[string]int
 }
 
 func (q *leaseRecordingQueue) Enqueue(context.Context, *domain.JobRun) error { return nil }
 
-func (q *leaseRecordingQueue) PrepareLeases(_ context.Context, projectIDs []string) {
-	q.prepared = append(q.prepared, projectIDs)
+func (q *leaseRecordingQueue) PrepareLeasesFor(_ context.Context, ends map[string]int) {
+	q.prepared = append(q.prepared, ends)
 }
 
 // The rate limit lease of a project is topped up before a step end begins its transaction, so the
@@ -28,14 +28,14 @@ func TestStepCallback_PrepareLeases(t *testing.T) {
 
 	runs := []*domain.JobRun{{ProjectID: "p1"}, {ProjectID: "p2"}, {ProjectID: "p1"}, {}}
 
-	t.Run("each project of the runs is prepared once, in order", func(t *testing.T) {
+	t.Run("each project of the runs is prepared once, with the ends it has", func(t *testing.T) {
 		t.Parallel()
 		queue := &leaseRecordingQueue{}
 		cb := &StepCallback{engine: &WorkflowEngine{queue: queue}}
 
 		cb.prepareLeases(context.Background(), runs...)
 
-		assert.Equal(t, [][]string{{"p1", "p2"}}, queue.prepared)
+		assert.Equal(t, []map[string]int{{"p1": 2, "p2": 1}}, queue.prepared)
 	})
 
 	t.Run("a step end inside a transaction that is already open prepares nothing", func(t *testing.T) {
