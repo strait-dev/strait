@@ -47,7 +47,13 @@
   },
   {
     "name": "delivery",
-    "run": "^(TestDeliveryKills|TestLogDrainKills)$"
+    "run": "^TestDeliveryKills$",
+    "kills": "24"
+  },
+  {
+    "name": "log-drain",
+    "run": "^TestLogDrainKills$",
+    "kills": "6"
   },
   {
     "name": "production-lease",
