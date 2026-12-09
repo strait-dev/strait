@@ -38,11 +38,11 @@ func TestScopedRunListsHoldTheProject(t *testing.T) {
 		count func(scope store.ProjectScope) (int, error)
 	}{
 		{"ListRunsByProjectScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListRunsByProjectScoped(ctx, scope, nil, nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+			rows, err := q.ListRunsByProjectScoped(ctx, scope, store.RunListFilter{Limit: 10})
 			return len(rows), err
 		}},
 		{"ListRunsByProjectFilteredScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListRunsByProjectFilteredScoped(ctx, scope, nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+			rows, err := q.ListRunsByProjectFilteredScoped(ctx, scope, store.RunListFilter{Limit: 10})
 			return len(rows), err
 		}},
 	}
@@ -65,13 +65,13 @@ func TestScopedRunListsHoldTheProject(t *testing.T) {
 
 	t.Run("DB-004 a scope of another environment lists none of the runs", func(t *testing.T) {
 		scope := scopedProjectEnvironment(t, projectID, testutil.ID("env-elsewhere"))
-		rows, err := q.ListRunsByProjectFilteredScoped(ctx, scope, nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		rows, err := q.ListRunsByProjectFilteredScoped(ctx, scope, store.RunListFilter{Limit: 10})
 		require.NoError(t, err)
 		assert.Empty(t, rows)
 	})
 	t.Run("DB-004 a scope of the environment of the job lists the run", func(t *testing.T) {
 		scope := scopedProjectEnvironment(t, projectID, job.EnvironmentID)
-		rows, err := q.ListRunsByProjectFilteredScoped(ctx, scope, nil, nil, "", "", nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		rows, err := q.ListRunsByProjectFilteredScoped(ctx, scope, store.RunListFilter{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		assert.Equal(t, run.ID, rows[0].ID)
@@ -79,7 +79,7 @@ func TestScopedRunListsHoldTheProject(t *testing.T) {
 	t.Run("DB-004 a soft-deleted project lists no runs", func(t *testing.T) {
 		_, err := testDB.Pool.Exec(ctx, `UPDATE projects SET deleted_at = now() WHERE id = $1`, projectID)
 		require.NoError(t, err)
-		rows, err := q.ListRunsByProjectScoped(ctx, owner, nil, nil, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+		rows, err := q.ListRunsByProjectScoped(ctx, owner, store.RunListFilter{Limit: 10})
 		require.NoError(t, err)
 		assert.Empty(t, rows)
 	})

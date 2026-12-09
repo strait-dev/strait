@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/require"
@@ -90,7 +91,7 @@ func TestListRunsByProject_TriggeredByFilter(t *testing.T) {
 	)
 
 	triggeredBy := domain.TriggerManual
-	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(job.ProjectID), nil, nil, nil, &triggeredBy, nil, nil, nil, nil, nil, 20, nil)
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(job.ProjectID), store.RunListFilter{TriggeredBy: &triggeredBy, Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, domain.
@@ -115,7 +116,7 @@ func TestListRunsByProject_PayloadContainsFilter(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		run2))
 
-	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(job.ProjectID), nil, nil, nil, nil, nil, nil, json.RawMessage(`{"hello":"world"}`), nil, nil, 20, nil)
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(job.ProjectID), store.RunListFilter{PayloadContains: json.RawMessage(`{"hello":"world"}`), Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run1.ID,
@@ -187,23 +188,7 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 	))
 
 	envID := testutil.ID("env-prod")
-	runs, err := q.ListRunsByProjectFilteredScoped(
-		ctx,
-		scopedProjectEnvironment(t, projectID, envID),
-		nil,
-		[]domain.RunStateName{domain.RunStateQueued},
-		"team",
-		"core",
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		20,
-		nil)
+	runs, err := q.ListRunsByProjectFilteredScoped(ctx, scopedProjectEnvironment(t, projectID, envID), store.RunListFilter{Statuses: []domain.RunStateName{domain.RunStateQueued}, TagKey: "team", TagValue: "core", Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, wantRun.

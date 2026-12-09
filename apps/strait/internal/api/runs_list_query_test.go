@@ -114,15 +114,27 @@ func TestNewListRunsQuery_InvalidFilters(t *testing.T) {
 	}
 }
 
-func TestListRunsQuery_UsesFilteredStorePath(t *testing.T) {
+func TestListRunsQuery_StoreFilter(t *testing.T) {
 	t.Parallel()
-	require.False(t, (listRunsQuery{}).usesFilteredStorePath(""))
-	require.True(t, (listRunsQuery{}).usesFilteredStorePath("env-prod"))
-	require.True(t, (listRunsQuery{tagKey: "team"}).usesFilteredStorePath(""))
-	require.True(t, (listRunsQuery{statuses: map[domain.
-		RunStateName]struct{}{domain.
-		RunStateFailed: {}, domain.RunStateTimedOut: {}}}).usesFilteredStorePath(""),
-	)
+
+	key := "team"
+	q := listRunsQuery{
+		tagKey:      "env",
+		tagValue:    "prod",
+		metadataKey: &key,
+		limit:       10,
+		statuses: map[domain.RunStateName]struct{}{
+			domain.RunStateTimedOut: {},
+			domain.RunStateFailed:   {},
+		},
+	}
+	got := q.storeFilter()
+	require.Equal(t, []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut}, got.Statuses)
+	require.Equal(t, "env", got.TagKey)
+	require.Equal(t, "prod", got.TagValue)
+	require.Equal(t, &key, got.MetadataKey)
+	require.Equal(t, 11, got.Limit, "one more than the page, to learn whether another page exists")
+	require.Empty(t, (listRunsQuery{}).storeFilter().Statuses)
 }
 
 func assertStringPtr(t *testing.T, name string, got *string, want string) {

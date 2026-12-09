@@ -179,17 +179,8 @@ type RunLifecycleStore interface {
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
-	ListRunsByProjectScoped(
-		ctx context.Context,
-		scope store.ProjectScope,
-		status *domain.RunStateName,
-		metadataKey, metadataValue, triggeredBy, batchID, jobID *string,
-		payloadContains json.RawMessage,
-		executionMode *domain.ExecutionMode,
-		failureReason *domain.FailureReason,
-		limit int,
-		cursor *domain.PageCursor,
-	) ([]domain.JobRun, error)
+	ListRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, filter store.RunListFilter) ([]domain.JobRun, error)
+	ListRunsByProjectFilteredScoped(ctx context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error)
 	ListDeadLetterRunsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)

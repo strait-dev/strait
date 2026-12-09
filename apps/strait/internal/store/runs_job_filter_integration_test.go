@@ -47,7 +47,7 @@ func TestListRunsByJobFilter(t *testing.T) {
 
 	target := jobs[3].ID
 	recorder := &sqlRecorder{DBTX: testDB.Pool}
-	runs, err := store.New(recorder).ListRunsByProjectScoped(ctx, scopedProject(projectID), nil, nil, nil, nil, nil, &target, nil, nil, nil, 100, nil)
+	runs, err := store.New(recorder).ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{JobID: &target, Limit: 100})
 	require.NoError(t, err)
 
 	t.Run("REST-206 lists only the runs of the named job", func(t *testing.T) {

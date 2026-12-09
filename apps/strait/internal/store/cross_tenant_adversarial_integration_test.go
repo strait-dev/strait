@@ -66,12 +66,12 @@ func TestCrossTenant_ListRunsByProject_WrongProject_Empty(t *testing.T) {
 	// Querying project B should return no runs even though the data is
 	// in project A, because ListRunsByProject filters WHERE project_id = $1
 	// in the query itself (application-level filter).
-	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(projB), nil, nil, nil, nil, nil, nil, nil, nil, nil, 100, nil)
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(projB), store.RunListFilter{Limit: 100})
 	require.NoError(t, err)
 	require.Empty(t, runs)
 
 	// Own project still sees its runs.
-	own, err := q.ListRunsByProjectScoped(ctx, scopedProject(projA), nil, nil, nil, nil, nil, nil, nil, nil, nil, 100, nil)
+	own, err := q.ListRunsByProjectScoped(ctx, scopedProject(projA), store.RunListFilter{Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, own, 3)
 }

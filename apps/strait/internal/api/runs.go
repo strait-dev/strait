@@ -73,31 +73,19 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 		return nil, err
 	}
 
+	filter := query.storeFilter()
 	var (
 		runs    []domain.JobRun
 		listErr error
 	)
-	if query.usesFilteredStorePath(environmentIDFromContext(ctx)) {
-		runs, listErr = s.listRunsWithFilters(
-			ctx,
-			scope,
-			query.statusQuery,
-			query.statuses,
-			query.tagKey,
-			query.tagValue,
-			query.metadataKey,
-			query.metadataValue,
-			query.triggeredBy,
-			query.batchID,
-			query.jobID,
-			query.payloadContains,
-			query.executionMode,
-			query.failureReason,
-			query.limit+1,
-			query.cursor,
-		)
+	if environmentIDFromContext(ctx) != "" {
+		tenant, tenantErr := requestScopeIn(ctx, projectID)
+		if tenantErr != nil {
+			return nil, tenantErr
+		}
+		runs, listErr = s.store.ListRunsByProjectFilteredScoped(ctx, tenant, filter)
 	} else {
-		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.jobID, query.payloadContains, query.executionMode, query.failureReason, query.limit+1, query.cursor)
+		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, filter)
 	}
 	if listErr != nil {
 		return nil, huma.Error500InternalServerError("failed to list runs")
@@ -995,132 +983,4 @@ func parseBracketParam(param, prefix string) (string, bool) {
 		return "", false
 	}
 	return key, true
-}
-
-func (s *Server) listRunsWithFilters(
-	ctx context.Context,
-	scope store.ProjectScope,
-	statusQuery *domain.RunStateName,
-	statuses map[domain.RunStateName]struct{},
-	tagKey, tagValue string,
-	metadataKey, metadataValue, triggeredBy, batchID, jobID *string,
-	payloadContains json.RawMessage,
-	executionMode *domain.ExecutionMode,
-	failureReason *domain.FailureReason,
-	limit int,
-	cursor *domain.PageCursor,
-) ([]domain.JobRun, error) {
-	if lister, ok := s.store.(interface {
-		ListRunsByProjectFilteredScoped(context.Context, store.TenantScope, *domain.RunStateName, []domain.RunStateName, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *domain.FailureReason, int, *domain.PageCursor) ([]domain.JobRun, error)
-	}); ok {
-		statusList := make([]domain.RunStateName, 0, len(statuses))
-		for status := range statuses {
-			statusList = append(statusList, status)
-		}
-		tenant, err := requestScopeIn(ctx, scope.ProjectID())
-		if err != nil {
-			return nil, err
-		}
-		return lister.ListRunsByProjectFilteredScoped(
-			ctx,
-			tenant,
-			statusQuery,
-			statusList,
-			tagKey,
-			tagValue,
-			metadataKey,
-			metadataValue,
-			triggeredBy,
-			batchID,
-			jobID,
-			payloadContains,
-			executionMode,
-			failureReason,
-			limit,
-			cursor,
-		)
-	}
-
-	jobEnvCache := make(map[string]bool)
-	filtered := make([]domain.JobRun, 0, limit)
-	pageCursor := cursor
-	fetchLimit := max(limit, 25)
-
-	for {
-		var (
-			page []domain.JobRun
-			err  error
-		)
-		page, err = s.store.ListRunsByProjectScoped(
-			ctx,
-			scope,
-			statusQuery,
-			metadataKey,
-			metadataValue,
-			triggeredBy,
-			batchID,
-			jobID,
-			payloadContains,
-			executionMode,
-			failureReason,
-			fetchLimit,
-			pageCursor,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			return filtered, nil
-		}
-
-		for _, run := range page {
-			if !runMatchesTagFilter(run, tagKey, tagValue) || !runMatchesStatusFilter(run, statuses) {
-				continue
-			}
-			if environmentIDFromContext(ctx) != "" {
-				allowed, err := s.runMatchesEnvironment(ctx, run, jobEnvCache)
-				if err != nil {
-					return nil, err
-				}
-				if !allowed {
-					continue
-				}
-			}
-			filtered = append(filtered, run)
-			if len(filtered) >= limit {
-				return filtered, nil
-			}
-		}
-
-		if len(page) < fetchLimit {
-			return filtered, nil
-		}
-		last := page[len(page)-1]
-		pageCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
-	}
-}
-
-func runMatchesStatusFilter(run domain.JobRun, statuses map[domain.RunStateName]struct{}) bool {
-	if len(statuses) == 0 {
-		return true
-	}
-	_, ok := statuses[run.Status]
-	return ok
-}
-
-func runMatchesTagFilter(run domain.JobRun, tagKey, tagValue string) bool {
-	if tagKey == "" {
-		return true
-	}
-	if len(run.Tags) == 0 {
-		return false
-	}
-	value, ok := run.Tags[tagKey]
-	if !ok {
-		return false
-	}
-	if tagValue == "" {
-		return true
-	}
-	return value == tagValue
 }

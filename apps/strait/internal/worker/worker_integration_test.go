@@ -642,7 +642,7 @@ func TestConcurrentJobExecution(t *testing.T) {
 		}
 
 		status := domain.RunStateCompleted
-		completed, err := st.ListRunsByProjectScoped(ctx, testutil.AccessProjectScope(job.ProjectID), &status, nil, nil, nil, nil, nil, nil, nil, nil, 20, nil)
+		completed, err := st.ListRunsByProjectScoped(ctx, testutil.AccessProjectScope(job.ProjectID), store.RunListFilter{Status: &status, Limit: 20})
 		require.NoError(t, err)
 
 		if len(completed) >= runCount {

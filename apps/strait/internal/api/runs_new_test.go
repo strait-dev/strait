@@ -234,76 +234,47 @@ func TestHandleListRuns_ExecutionModeFilter_NoFilter(t *testing.T) {
 	require.Nil(t, capturedMode)
 }
 
-func TestHandleListRuns_StatusesMultiValueFiltersResults_Unit(t *testing.T) {
+// runFilterStore records the filter the list handler hands to the store. The
+// store applies it in SQL, so the handler's contract is that every query
+// parameter reaches it in one filter.
+type runFilterStore struct {
+	*APIStoreMock
+	filter store.RunListFilter
+}
+
+func (s *runFilterStore) ListRunsByProjectScoped(_ context.Context, _ store.ProjectScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+	s.filter = filter
+	return []domain.JobRun{}, nil
+}
+
+func TestHandleListRuns_StatusesMultiValueReachTheStoreAsOneFilter_Unit(t *testing.T) {
 	t.Parallel()
 
-	var capturedStatus *domain.RunStateName
-	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, status *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
-			capturedStatus = status
-			return []domain.JobRun{
-				{ID: "run-failed", Status: domain.RunStateFailed, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-timed-out", Status: domain.RunStateTimedOut, CreatedAt: time.Now().Add(-2 * time.Minute)},
-				{ID: "run-completed", Status: domain.RunStateCompleted, CreatedAt: time.Now().Add(-3 * time.Minute)},
-			}, nil
-		},
-	}
+	ms := &runFilterStore{APIStoreMock: &APIStoreMock{}}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?statuses[]=failed&statuses[]=timed_out", "", "proj-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.Nil(t, capturedStatus)
-	require.Empty(t,
-		ms.ListRunsByTagCalls())
-
-	var resp struct {
-		Data []domain.JobRun `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Len(t,
-		resp.Data, 2)
-	require.False(t, resp.Data[0].
-		ID != "run-failed" ||
-		resp.Data[1].ID != "run-timed-out",
-	)
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?statuses[]=timed_out&statuses[]=failed", "", "proj-1"))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Nil(t, ms.filter.Status)
+	require.Equal(t, []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut}, ms.filter.Statuses)
+	require.Empty(t, ms.ListRunsByTagCalls())
 }
 
 func TestHandleListRuns_TagFilterComposesWithExecutionMode(t *testing.T) {
 	t.Parallel()
 
-	var capturedMode *domain.ExecutionMode
-	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, executionMode *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
-			capturedMode = executionMode
-			return []domain.JobRun{
-				{ID: "run-infra", Status: domain.RunStateFailed, Tags: map[string]string{"team": "infra"}, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-app", Status: domain.RunStateFailed, Tags: map[string]string{"team": "app"}, CreatedAt: time.Now().Add(-2 * time.Minute)},
-			}, nil
-		},
-	}
+	ms := &runFilterStore{APIStoreMock: &APIStoreMock{}}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs?tag_key=team&tag_value=infra&execution_mode=worker", "", "proj-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.False(t, capturedMode ==
-		nil || *capturedMode !=
-		domain.
-			ExecutionModeWorker,
-	)
-	require.Empty(t,
-		ms.ListRunsByTagCalls())
-
-	var resp struct {
-		Data []domain.JobRun `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.False(t, len(resp.Data) != 1 || resp.
-		Data[0].ID != "run-infra",
-	)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "team", ms.filter.TagKey)
+	require.Equal(t, "infra", ms.filter.TagValue)
+	require.NotNil(t, ms.filter.ExecutionMode)
+	require.Equal(t, domain.ExecutionModeWorker, *ms.filter.ExecutionMode)
+	require.Empty(t, ms.ListRunsByTagCalls())
 }
 
 func TestHandleBulkTrigger_WithConcurrencyKey(t *testing.T) {

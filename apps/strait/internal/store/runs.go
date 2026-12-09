@@ -267,81 +267,84 @@ func (q *Queries) ListRunsByJob(ctx context.Context, jobID string, limit, offset
 	return q.queryRuns(ctx, "list runs by job", query, jobID, limit, offset)
 }
 
-// runListFilter is the optional part of a project's run list.
-type runListFilter struct {
-	status          *domain.RunStateName
-	statuses        []domain.RunStateName
-	tagKey          string
-	tagValue        string
-	environmentID   *string
-	metadataKey     *string
-	metadataValue   *string
-	triggeredBy     *string
-	batchID         *string
-	jobID           *string
-	payloadContains json.RawMessage
-	executionMode   *domain.ExecutionMode
-	failureReason   *domain.FailureReason
-	limit           int
-	cursor          *domain.PageCursor
+// RunListFilter is the optional part of a project's run list: each zero field filters nothing.
+// Limit and Cursor page the result, newest first. The environment of a scope narrows the list on
+// its own and is not a field here.
+type RunListFilter struct {
+	Status          *domain.RunStateName
+	Statuses        []domain.RunStateName
+	TagKey          string
+	TagValue        string
+	MetadataKey     *string
+	MetadataValue   *string
+	TriggeredBy     *string
+	BatchID         *string
+	JobID           *string
+	PayloadContains json.RawMessage
+	ExecutionMode   *domain.ExecutionMode
+	FailureReason   *domain.FailureReason
+	Limit           int
+	Cursor          *domain.PageCursor
+
+	environmentID *string
 }
 
 // conditions returns the join and the WHERE terms of the filter over runs r.
-func (f runListFilter) conditions(args *sqlArgs) (join string, where []string) {
-	if f.status != nil {
-		where = append(where, "r.state = "+args.add(string(*f.status)))
-	} else if len(f.statuses) > 0 {
-		states := make([]string, 0, len(f.statuses))
-		for _, s := range f.statuses {
+func (f RunListFilter) conditions(args *sqlArgs) (join string, where []string) {
+	if f.Status != nil {
+		where = append(where, "r.state = "+args.add(string(*f.Status)))
+	} else if len(f.Statuses) > 0 {
+		states := make([]string, 0, len(f.Statuses))
+		for _, s := range f.Statuses {
 			states = append(states, string(s))
 		}
 		where = append(where, "r.state = ANY("+args.add(states)+")")
 	}
-	if f.tagKey != "" {
-		if f.tagValue == "" {
-			where = append(where, "r.tags ? "+args.add(f.tagKey))
+	if f.TagKey != "" {
+		if f.TagValue == "" {
+			where = append(where, "r.tags ? "+args.add(f.TagKey))
 		} else {
-			key := args.add(f.tagKey)
-			where = append(where, "r.tags ->> "+key+" = "+args.add(f.tagValue))
+			key := args.add(f.TagKey)
+			where = append(where, "r.tags ->> "+key+" = "+args.add(f.TagValue))
 		}
 	}
 	if f.environmentID != nil && *f.environmentID != "" {
 		join = " JOIN jobs j ON j.id = r.definition_id"
 		where = append(where, "j.environment_id = "+args.add(*f.environmentID))
 	}
-	if f.metadataKey != nil {
-		if f.metadataValue == nil {
-			where = append(where, "r.metadata ? "+args.add(*f.metadataKey))
+	if f.MetadataKey != nil {
+		if f.MetadataValue == nil {
+			where = append(where, "r.metadata ? "+args.add(*f.MetadataKey))
 		} else {
-			key := args.add(*f.metadataKey)
-			where = append(where, "r.metadata ->> "+key+" = "+args.add(*f.metadataValue))
+			key := args.add(*f.MetadataKey)
+			where = append(where, "r.metadata ->> "+key+" = "+args.add(*f.MetadataValue))
 		}
 	}
-	if f.triggeredBy != nil {
-		where = append(where, "r.triggered_by = "+args.add(*f.triggeredBy))
+	if f.TriggeredBy != nil {
+		where = append(where, "r.triggered_by = "+args.add(*f.TriggeredBy))
 	}
-	if f.batchID != nil {
-		where = append(where, "r.batch_id = "+args.add(*f.batchID))
+	if f.BatchID != nil {
+		where = append(where, "r.batch_id = "+args.add(*f.BatchID))
 	}
-	if f.jobID != nil {
+	if f.JobID != nil {
 		// Matches idx_runs_definition_created (definition_id, created_at DESC); the project
 		// term stays in the query, so another project's job id lists nothing.
-		where = append(where, "r.definition_id = "+args.add(*f.jobID))
+		where = append(where, "r.definition_id = "+args.add(*f.JobID))
 	}
-	if len(f.payloadContains) > 0 {
-		where = append(where, "r.payload @> "+args.add(f.payloadContains)+"::jsonb")
+	if len(f.PayloadContains) > 0 {
+		where = append(where, "r.payload @> "+args.add(f.PayloadContains)+"::jsonb")
 	}
-	if f.executionMode != nil {
-		where = append(where, "r.execution_mode = "+args.add(string(*f.executionMode)))
+	if f.ExecutionMode != nil {
+		where = append(where, "r.execution_mode = "+args.add(string(*f.ExecutionMode)))
 	}
-	if f.failureReason != nil {
-		where = append(where, "r.failure_reason = "+args.add(*f.failureReason))
+	if f.FailureReason != nil {
+		where = append(where, "r.failure_reason = "+args.add(*f.FailureReason))
 	}
 	return join, where
 }
 
 // listRuns pages a project's runs as summaries, newest first.
-func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter runListFilter) ([]domain.JobRun, error) {
+func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter RunListFilter) ([]domain.JobRun, error) {
 	var args sqlArgs
 	projectTerm := "r.project_id = " + args.add(projectID)
 	join, terms := filter.conditions(&args)
@@ -349,14 +352,14 @@ func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter run
 
 	query := `SELECT ` + runSummaryColumns() + ` FROM runs r` + join +
 		` WHERE ` + strings.Join(where, " AND ") +
-		keysetAfter(&args, filter.cursor, "r.created_at", "r.id", newestFirst) +
-		keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.limit)
+		keysetAfter(&args, filter.Cursor, "r.created_at", "r.id", newestFirst) +
+		keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.Limit)
 	return q.queryRuns(ctx, op, query, args...)
 }
 
-// ListRunsByProjectScoped lists the runs of the project, newest first. A soft-deleted project lists
-// none.
-func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID, jobID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+// ListRunsByProjectScoped lists the runs of the project, newest first, narrowed by the filter. A
+// soft-deleted project lists none.
+func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScope, filter RunListFilter) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectScoped")
 	defer span.End()
 
@@ -364,24 +367,12 @@ func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScop
 	if err != nil {
 		return nil, fmt.Errorf("list runs by project: %w", err)
 	}
-	return q.listRuns(ctx, "list runs by project", projectID, runListFilter{
-		status:          status,
-		metadataKey:     metadataKey,
-		metadataValue:   metadataValue,
-		triggeredBy:     triggeredBy,
-		batchID:         batchID,
-		jobID:           jobID,
-		payloadContains: payloadContains,
-		executionMode:   executionMode,
-		failureReason:   failureReason,
-		limit:           limit,
-		cursor:          cursor,
-	})
+	return q.listRuns(ctx, "list runs by project", projectID, filter)
 }
 
-// ListRunsByProjectFilteredScoped is ListRunsByProjectScoped with state set and tag filters. A scope
-// of one environment lists only the runs of that environment's jobs.
-func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope TenantScope, status *domain.RunStateName, statuses []domain.RunStateName, tagKey, tagValue string, metadataKey, metadataValue, triggeredBy, batchID, jobID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, failureReason *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+// ListRunsByProjectFilteredScoped is ListRunsByProjectScoped for a scope that may name one
+// environment: such a scope lists only the runs of that environment's jobs.
+func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope TenantScope, filter RunListFilter) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectFilteredScoped")
 	defer span.End()
 
@@ -389,27 +380,10 @@ func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope Ten
 	if err != nil {
 		return nil, fmt.Errorf("list runs by project filtered: %w", err)
 	}
-	var environment *string
 	if environmentID != "" {
-		environment = &environmentID
+		filter.environmentID = &environmentID
 	}
-	return q.listRuns(ctx, "list runs by project filtered", projectID, runListFilter{
-		status:          status,
-		statuses:        statuses,
-		tagKey:          tagKey,
-		tagValue:        tagValue,
-		environmentID:   environment,
-		metadataKey:     metadataKey,
-		metadataValue:   metadataValue,
-		triggeredBy:     triggeredBy,
-		batchID:         batchID,
-		jobID:           jobID,
-		payloadContains: payloadContains,
-		executionMode:   executionMode,
-		failureReason:   failureReason,
-		limit:           limit,
-		cursor:          cursor,
-	})
+	return q.listRuns(ctx, "list runs by project filtered", projectID, filter)
 }
 
 // ListStaleRuns lists running runs whose attempt stopped heartbeating for threshold, or for the

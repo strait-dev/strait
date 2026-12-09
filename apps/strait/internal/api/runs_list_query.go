@@ -2,11 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type listRunsQuery struct {
@@ -88,8 +90,30 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 	}, nil
 }
 
-func (q listRunsQuery) usesFilteredStorePath(environmentID string) bool {
-	return environmentID != "" || q.tagKey != "" || len(q.statuses) > 1
+// storeFilter is the query as the store takes it. The statuses are sorted so the
+// statement the store builds does not depend on map order.
+func (q listRunsQuery) storeFilter() store.RunListFilter {
+	statuses := make([]domain.RunStateName, 0, len(q.statuses))
+	for status := range q.statuses {
+		statuses = append(statuses, status)
+	}
+	slices.Sort(statuses)
+	return store.RunListFilter{
+		Status:          q.statusQuery,
+		Statuses:        statuses,
+		TagKey:          q.tagKey,
+		TagValue:        q.tagValue,
+		MetadataKey:     q.metadataKey,
+		MetadataValue:   q.metadataValue,
+		TriggeredBy:     q.triggeredBy,
+		BatchID:         q.batchID,
+		JobID:           q.jobID,
+		PayloadContains: q.payloadContains,
+		ExecutionMode:   q.executionMode,
+		FailureReason:   q.failureReason,
+		Limit:           q.limit + 1,
+		Cursor:          q.cursor,
+	}
 }
 
 // parseRunJobIDFilter reads the job_id filter. The column holds UUIDs, so any other

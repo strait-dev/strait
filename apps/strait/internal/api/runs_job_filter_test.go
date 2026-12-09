@@ -22,9 +22,9 @@ type jobFilterStore struct {
 	scoped string
 }
 
-func (s *jobFilterStore) ListRunsByProjectScoped(_ context.Context, scope store.ProjectScope, _ *domain.RunStateName, _, _, _, _, jobID *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
+func (s *jobFilterStore) ListRunsByProjectScoped(_ context.Context, scope store.ProjectScope, filter store.RunListFilter) ([]domain.JobRun, error) {
 	s.calls++
-	s.jobID = jobID
+	s.jobID = filter.JobID
 	s.scoped = scope.ProjectID()
 	return []domain.JobRun{}, nil
 }
