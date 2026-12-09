@@ -190,6 +190,11 @@ func TestRelayPassSpacing(t *testing.T) {
 		started := time.Now()
 		f.run(t, relay)
 		sink.waitFor(t, "run-"+strconv.Itoa(total), 4*time.Second)
+		// The sink has the last batch before the pass that sent it has marked its rows
+		// delivered, so the rows are counted once that pass commits, inside the bound.
+		for f.pending(t) != 0 && time.Since(started) < 4*time.Second {
+			time.Sleep(10 * time.Millisecond)
+		}
 
 		assert.Less(t, time.Since(started), 4*time.Second)
 		assert.Zero(t, f.pending(t))
