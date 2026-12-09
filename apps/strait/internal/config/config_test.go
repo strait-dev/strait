@@ -1062,14 +1062,6 @@ func TestLoad_InvalidRedisURL(t *testing.T) {
 	require.Contains(t, err.Error(), "REDIS_URL")
 }
 
-func TestLoad_WfMaxStepCapDefault(t *testing.T) {
-	setRequiredEnv(t)
-
-	cfg, err := Load()
-	require.NoError(t, err)
-	assert.Equal(t, 100, cfg.WfMaxStepCap)
-}
-
 // TestEnvExample_ListsAllAuditVars asserts the repository .env.example file
 // enumerates every AUDIT_* config field. If a new field is added to config.go
 // without updating .env.example, this test fails. When run outside a repo

@@ -12,7 +12,6 @@ import (
 
 // docOnlyEnvNames are documented in the env table but are not Config fields.
 var docOnlyEnvNames = map[string]string{
-	"OTEL_LOGS_EXPORTER":   "read by the OpenTelemetry SDK, not by Config",
 	"RESEND_SUPPORT_EMAIL": "read by the dashboard, not by the server",
 }
 

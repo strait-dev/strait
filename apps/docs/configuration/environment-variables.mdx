@@ -231,7 +231,6 @@ longer than the tag value by the longest time a record can wait before its reten
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | - | OpenTelemetry endpoint for traces and logs. |
 | `OTEL_TRACES_SAMPLE_RATE` | `1` | Fraction of traces exported, from `0.0` to `1.0`. The choice is made by trace id, so one trace is exported whole or not at all. Spans that end in error are exported whatever the rate. The export queue holds 4096 spans and drops the oldest when a collector is slow or down; drops are counted in `strait_trace_spans_dropped_total`. |
-| `OTEL_LOGS_EXPORTER` | `none` recommended locally | Set to `none` for local development when no OTLP logs endpoint is available, otherwise the collector may emit repeated OTLP log ingestion errors. |
 | `OTLP_METRIC_ENDPOINT` | - | Reserved. Metrics are exposed on `/metrics` in Prometheus format and are not pushed over OTLP. |
 | `OTLP_METRIC_ENABLED` | `false` | Reserved. Has no effect; metrics are exposed on `/metrics`. |
 | `DB_TRACE_STATEMENTS` | `false` | Enable per-SQL-statement pgx tracing and Sentry breadcrumbs. Keep disabled on hot production paths unless diagnosing database behavior. |
@@ -363,8 +362,6 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 |---|---|---|
 | `WF_STALL_THRESHOLD` | `15m` | How long a running workflow can make no progress before the reaper treats it as stalled. |
 | `WF_STALL_ACTION` | `reconcile` | Action for stalled workflows. `reconcile` resumes persisted workflow state, `log_only` only logs, and `fail_workflow` marks the workflow failed. |
-| `WF_MAX_STEP_CAP` | `100` | Max workflow steps accepted by default. |
-| `WF_STEP_CONCURRENCY_LIMIT` | `0` | Global workflow step concurrency limit. `0` means no global limit. |
 | `MAX_WORKFLOW_NESTING_DEPTH` | `10` | Max sub-workflow nesting depth. |
 | `DEPENDENCY_STATUS_CACHE_TTL` | `5s` | Cache TTL for dependency status lookups. |
 

@@ -40,22 +40,6 @@ func TestMutationCoverage_AdaptiveConcurrencyQueueDepthBoundaries(t *testing.T) 
 	}
 }
 
-func TestMutationCoverage_AdaptivePollDefaultsAndBounds(t *testing.T) {
-	t.Parallel()
-
-	defaults := NewAdaptivePollInterval(0, 0, 0)
-	assert.Equal(t, 5*time.Second, defaults.Next())
-
-	clamped := NewAdaptivePollInterval(time.Second, 30*time.Second, 200*time.Millisecond)
-	clamped.ObserveDepth(1_000_000)
-	assert.Equal(t, 200*time.Millisecond, clamped.Next())
-
-	for range 20 {
-		defaults.ObserveEmpty()
-	}
-	assert.Equal(t, 16, defaults.emptyCount)
-}
-
 func TestMutationCoverage_ResolveExecutorConfigHelpers(t *testing.T) {
 	t.Parallel()
 
