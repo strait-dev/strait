@@ -16,13 +16,16 @@ import (
 	"strait/internal/domain"
 )
 
-// AtWorkflowStatusWrite holds the statement that moves a workflow run to the
-// status, before it commits. A process killed here is dead when the change
-// commits, so nothing it would have done after the commit can have happened.
+// AtWorkflowStatusWrite holds the transaction that moves a workflow run to the
+// status at its commit. The write is one statement of a longer transaction, so
+// a process killed at the statement would take the whole transaction with it:
+// held at the commit, the change commits although the process is already dead,
+// and nothing it would have done after the commit can have happened.
 func AtWorkflowStatusWrite(status domain.WorkflowRunStatus) RelayPoint {
 	return RelayPoint{
 		table: "workflow_runs", timing: "AFTER UPDATE", level: "ROW",
-		when: fmt.Sprintf("WHEN (NEW.status = '%s' AND OLD.status IS DISTINCT FROM NEW.status)", status),
+		when:     fmt.Sprintf("WHEN (NEW.status = '%s' AND OLD.status IS DISTINCT FROM NEW.status)", status),
+		atCommit: true,
 	}
 }
 

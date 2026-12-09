@@ -33,6 +33,7 @@ func TestRunCostKilledAfterResult(t *testing.T) {
 }
 
 func runCostKilledAfterResult(t *testing.T, budget bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))
 	defer cancel()
 

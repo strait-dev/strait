@@ -57,7 +57,14 @@ func (s *Stack) SendEvent(ctx context.Context, eventKey string) error {
 
 // ExpireWait moves a wait's deadline into the past, for the reaper to find.
 func (s *Stack) ExpireWait(ctx context.Context, triggerID string) error {
-	return s.relayExec(ctx, `UPDATE event_triggers SET expires_at = now() - interval '1 second' WHERE id = $1`, triggerID)
+	// The timer row is what the timer leader reads; the trigger's own expiry is
+	// kept in step so both agree that the wait is over.
+	return s.relayExec(ctx, `
+		WITH due AS (
+			UPDATE timers SET fire_at = now() - interval '1 second'
+			WHERE kind = 'event_timeout' AND subject_id = $1
+		)
+		UPDATE event_triggers SET expires_at = now() - interval '1 second' WHERE id = $1`, triggerID)
 }
 
 // CreateWaitPipeline creates a pipeline of one step that waits for an event and

@@ -23,7 +23,10 @@ func TestJobRunsAndReadyEventsUnderRandomKills(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
-	jobID, err := s.CreateJob(ctx, JobSpec{Name: "shared-txn"})
+	// No worker runs during the kills, so a run waits for as long as the kill loop
+	// takes; a start deadline of the default length would expire the early ones.
+	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "shared-txn"},
+		JobOptions{Fields: map[string]any{"run_ttl_secs": 3600}})
 	require.NoError(t, err)
 	api := s.Process("api")
 	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}

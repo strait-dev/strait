@@ -46,7 +46,7 @@ var p3CrashBars = []p3CrashBar{
 	{"known engine bugs fixed, gates removed", "DUR-062", "kill_matrix_jobs_test.go", "TestJobCountersAfterKills"},
 	{"known engine bugs fixed, gates removed", "DUR-057", "kill_matrix_jobs_test.go", "TestJobCronOverlapUnderCrash"},
 	{"known engine bugs fixed, gates removed", "DUR-059", "kill_matrix_jobs_test.go", "TestJobCronOverlapUnderCrash"},
-	{"trigger survives kills", "DUR-013", "kill_matrix_jobs_test.go", "TestJobTriggerKilledBetweenRunAndReadyEvent"},
+	{"trigger survives kills", "DUR-013", "kill_matrix_jobs_test.go", "TestJobTriggerKilledBeforeEnqueueCommit"},
 	{"trigger survives kills", "RUNS-018", "runs_trigger_test.go", "TestJobRunsTriggerKilledAfterCommit"},
 	{"trigger survives kills", "RUNS-267", "runs_shared_txn_test.go", "TestJobRunsAndReadyEventsUnderRandomKills"},
 	{"trigger survives kills", "DUR-079", "kill_matrix_jobs_test.go", "TestJobTriggerResponseLost"},
