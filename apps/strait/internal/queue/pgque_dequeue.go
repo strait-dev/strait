@@ -255,8 +255,7 @@ func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRou
 		return pgQueBatchReservation{Batch: state.activeBatch}, nil
 	}
 	if state.activeBatch == nil {
-		q.maybeForceTick(ctx, state, queueName)
-		_, err := q.activeBatchLocked(ctx, state, queueName)
+		_, err := q.receiveBatchLocked(ctx, state, queueName, true)
 		if errors.Is(err, errPgQueNoMessages) {
 			return pgQueBatchReservation{}, nil
 		}
@@ -345,12 +344,19 @@ const pgQueLagProbeInterval = time.Second
 // are acked as a unit, so local reservations must mutate state.activeBatch
 // synchronously with receive/ack bookkeeping.
 func (q *PgQueQueue) activeBatchLocked(ctx context.Context, state *pgQueRouteState, queueName string) (*pgQueActiveBatch, error) {
+	return q.receiveBatchLocked(ctx, state, queueName, false)
+}
+
+// receiveBatchLocked is activeBatchLocked, and forceTick makes the first receive follow a forced
+// tick of its own. The receive and the lag read travel as one transaction when the handle can send
+// a batch.
+func (q *PgQueQueue) receiveBatchLocked(ctx context.Context, state *pgQueRouteState, queueName string, forceTick bool) (*pgQueActiveBatch, error) {
 	if batch := state.activeBatch; batch != nil && (len(batch.Messages) > 0 || batch.InFlight > 0 || batch.Closing) {
 		return batch, nil
 	}
 	client := q.pgque(q.db)
-	for range pgQueMaxCatchUpBatches {
-		messages, err := client.receive(ctx, queueName, pgQueReceiveAll)
+	for attempt := range pgQueMaxCatchUpBatches {
+		messages, lag, haveLag, err := q.receiveOnce(ctx, state, queueName, client, forceTick && attempt == 0)
 		if err != nil {
 			return nil, err
 		}
@@ -359,10 +365,17 @@ func (q *PgQueQueue) activeBatchLocked(ctx context.Context, state *pgQueRouteSta
 			// not once per batch: at light load that read was a round trip per claim.
 			if time.Since(state.lastLagProbe) >= pgQueLagProbeInterval {
 				state.lastLagProbe = time.Now()
-				if lag, lagErr := client.consumerLag(ctx, queueName); lagErr == nil {
+				if !haveLag {
+					var lagErr error
+					if lag, lagErr = client.consumerLag(ctx, queueName); lagErr != nil {
+						q.logBackgroundError(ctx, "consumer_lag", "pgque consumer lag probe failed", lagErr)
+						haveLag = false
+					} else {
+						haveLag = true
+					}
+				}
+				if haveLag {
 					recordPgQueConsumerLag(ctx, lag)
-				} else {
-					q.logBackgroundError(ctx, "consumer_lag", "pgque consumer lag probe failed", lagErr)
 				}
 			}
 			batch := &pgQueActiveBatch{BatchID: messages[0].BatchID, Messages: messages}
@@ -370,9 +383,10 @@ func (q *PgQueQueue) activeBatchLocked(ctx context.Context, state *pgQueRouteSta
 			return batch, nil
 		}
 
-		lag, err := client.consumerLag(ctx, queueName)
-		if err != nil {
-			return nil, err
+		if !haveLag {
+			if lag, err = client.consumerLag(ctx, queueName); err != nil {
+				return nil, err
+			}
 		}
 		recordPgQueConsumerLag(ctx, lag)
 		if lag == 0 {
@@ -380,4 +394,19 @@ func (q *PgQueQueue) activeBatchLocked(ctx context.Context, state *pgQueRouteSta
 		}
 	}
 	return nil, errPgQueNoMessages
+}
+
+// receiveOnce reads the next batch of the consumer, after a forced tick when forceTick is set. The
+// tick is its own transaction, committed before the receive starts. The lag it returns is valid
+// when haveLag is true; a handle that cannot batch leaves the lag read to the caller.
+func (q *PgQueQueue) receiveOnce(ctx context.Context, state *pgQueRouteState, queueName string, client pgQueClient, forceTick bool) (messages []pgQueMessage, lag int64, haveLag bool, err error) {
+	if forceTick {
+		q.maybeForceTick(ctx, state, queueName)
+	}
+	messages, lag, ran, err := client.receiveWithLag(ctx, queueName, pgQueReceiveAll)
+	if !ran {
+		messages, err = client.receive(ctx, queueName, pgQueReceiveAll)
+		return messages, 0, false, err
+	}
+	return messages, lag, err == nil, err
 }

@@ -141,6 +141,9 @@ type Config struct {
 
 	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
 	QueuePgQueTickInterval time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"50ms"`
+	// QueuePgQueTickIdleInterval is the longest the background ticker waits between two calls that
+	// made no tick. A call that made one goes back to QueuePgQueTickInterval.
+	QueuePgQueTickIdleInterval time.Duration `env:"QUEUE_PGQUE_TICK_IDLE_INTERVAL" default:"1s"`
 	// QueueWakePollGap is the least time between two polls that a wake causes. It is what a run
 	// that arrives among others waits for its poll; the gap doubles up to QueueWakePollGapMax
 	// while polls claim many runs.

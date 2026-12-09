@@ -102,8 +102,17 @@ func TestClaimBatchIsOneRoundTrip(t *testing.T) {
 	require.Len(t, claimed, runs)
 
 	queries, batches := tracer.seen()
-	require.Len(t, batches, 1, "one batch claims every run")
-	assert.Contains(t, strings.Join(batches[0], "\n"), "UPDATE runs r SET")
+	// The receive and the lag read are a batch of their own, in their own transaction, so that the
+	// tick before them is committed first. Every other batch is the claim.
+	var claims [][]string
+	for _, batch := range batches {
+		if strings.Contains(batch[0], "queue_receive(") {
+			continue
+		}
+		claims = append(claims, batch)
+	}
+	require.Len(t, claims, 1, "one batch claims every run")
+	assert.Contains(t, strings.Join(claims[0], "\n"), "UPDATE runs r SET")
 	for _, sql := range queries {
 		assert.True(t, strings.Contains(sql, "pgque.") || strings.Contains(sql, "queue_receive(") ||
 			strings.Contains(sql, "queue_force_tick("),
@@ -148,4 +157,40 @@ func TestSendTickAndReadAreSeparateTransactions(t *testing.T) {
 	assert.NotEqual(t, sent, ticked, "send and tick")
 	assert.NotEqual(t, ticked, read, "tick and read")
 	assert.NotEqual(t, sent, read, "send and read")
+}
+
+// TestEmptyClaimReceivesAndReadsLagInOneBatch is the contract of an idle poll: a claim that finds
+// no events sends its tick, then one batch with the receive and the lag read, and nothing else.
+func TestEmptyClaimReceivesAndReadsLagInOneBatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	job := mustCreateJob(t, ctx, mustStore(t), testutil.ID("project-claim-empty"))
+
+	config, err := pgxpool.ParseConfig(testDB.ConnStr)
+	require.NoError(t, err)
+	tracer := &roundTripTracer{}
+	config.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	pq := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
+		TickInterval: time.Hour,
+		ConsumerName: "empty-claim-" + newID(),
+	})
+	require.NoError(t, pq.PrepareRouteForJob(ctx, job))
+	tracer.reset()
+
+	claimed, err := pq.DequeueN(ctx, 10)
+	require.NoError(t, err)
+	require.Empty(t, claimed)
+
+	queries, batches := tracer.seen()
+	require.Len(t, batches, 1, "the receive and the lag read are one batch")
+	require.Len(t, batches[0], 2)
+	assert.Contains(t, batches[0][0], "queue_receive(")
+	assert.Contains(t, batches[0][1], "pgque.tick")
+	for _, sql := range queries {
+		assert.NotContains(t, sql, "pgque.tick", "no lag read of its own: %s", sql)
+	}
 }

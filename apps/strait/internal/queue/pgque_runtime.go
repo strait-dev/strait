@@ -182,31 +182,52 @@ func (q *PgQueQueue) ensureRoute(ctx context.Context, db store.DBTX, routeKey, q
 	return client.registerConsumer(ctx, queueName)
 }
 
-// maybeForceTick makes the events committed so far visible to receive, at most once per
-// ForcedTickGap for a route. A claim that comes sooner waits out the rest of the gap instead of
-// skipping the tick: the wake that started it is spent, and a claim that found nothing would
-// leave the event to the next poll. The caller holds state.mu.
-func (q *PgQueQueue) maybeForceTick(ctx context.Context, state *pgQueRouteState, queueName string) {
-	if !state.lastForceTick.IsZero() {
-		if wait := q.cfg.ForcedTickGap - time.Since(state.lastForceTick); wait > 0 {
-			timer := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-		}
+// waitForcedTickGap waits out what is left of ForcedTickGap since the last tick that claims forced
+// on a route, so a claim that comes sooner than the gap still finds the events it was woken for
+// visible, instead of skipping the tick: the wake that started it is spent, and a claim that found
+// nothing would leave the event to the next poll. It reports false when ctx ended first. The
+// caller holds state.mu.
+func (q *PgQueQueue) waitForcedTickGap(ctx context.Context, state *pgQueRouteState) bool {
+	if state.lastForceTick.IsZero() {
+		return true
 	}
-	err := q.forceTickQueue(ctx, queueName)
-	if err == nil {
+	wait := q.cfg.ForcedTickGap - time.Since(state.lastForceTick)
+	if wait <= 0 {
+		return true
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// maybeForceTick makes the events committed so far visible to receive, at most once per
+// ForcedTickGap for a route. The caller holds state.mu.
+func (q *PgQueQueue) maybeForceTick(ctx context.Context, state *pgQueRouteState, queueName string) {
+	if !q.waitForcedTickGap(ctx, state) {
+		return
+	}
+	if err := q.forceTickQueue(ctx, queueName); err == nil {
 		state.lastForceTick = time.Now()
 	}
 }
 
+// RunTicker is the background of the ready-event log: it runs the ticker, redelivers returned
+// events and maintains the tables until ctx ends.
+//
+// The ticker only makes a tick when a batch is full or the oldest event is older than the
+// queue's lag limit; the ticks that make events visible to a claim are the ones the claim
+// forces. So a call that makes no tick is the common one, and when the log is idle it is a
+// transaction that does nothing. A call that made nothing doubles the wait before the next,
+// up to TickIdleInterval, and a call that made a tick starts again from TickInterval.
 func (q *PgQueQueue) RunTicker(ctx context.Context) {
-	ticker := time.NewTicker(q.cfg.TickInterval)
-	defer ticker.Stop()
+	tickGap := q.cfg.TickInterval
+	tick := time.NewTimer(tickGap)
+	defer tick.Stop()
 	maintenance := time.NewTicker(q.cfg.MaintenanceInterval)
 	defer maintenance.Stop()
 	redelivery := time.NewTicker(q.cfg.NackDelay)
@@ -219,10 +240,17 @@ func (q *PgQueQueue) RunTicker(ctx context.Context) {
 			if err := q.redeliverDelayedEvents(ctx); err != nil {
 				q.logBackgroundError(ctx, "maintenance", "pgque redelivery failed", err)
 			}
-		case <-ticker.C:
-			if err := q.pgque(q.db).tickerAll(ctx); err != nil {
+		case <-tick.C:
+			ticked, err := q.pgque(q.db).tickerAll(ctx)
+			switch {
+			case err != nil:
 				q.logBackgroundError(ctx, "ticker", "pgque ticker failed", err)
+			case ticked > 0:
+				tickGap = q.cfg.TickInterval
+			default:
+				tickGap = min(tickGap*2, q.cfg.TickIdleInterval)
 			}
+			tick.Reset(tickGap)
 		case <-maintenance.C:
 			if err := q.Maintain(ctx); err != nil {
 				q.logBackgroundError(ctx, "maintenance", "pgque maintenance failed", err)

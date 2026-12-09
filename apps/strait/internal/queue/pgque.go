@@ -39,6 +39,9 @@ func pgQueDefaultRotationPeriod() time.Duration {
 
 type PgQueConfig struct {
 	TickInterval time.Duration
+	// TickIdleInterval is the longest the background ticker waits between calls while they make
+	// no tick. It never goes below TickInterval.
+	TickIdleInterval time.Duration
 	// ForcedTickGap is the least time between two ticks that claims force on a route. A claim
 	// that finds the gap not yet passed waits out the rest of it, so the events it was woken for
 	// are visible when it receives.
@@ -69,6 +72,10 @@ func (c PgQueConfig) normalized() PgQueConfig {
 	if c.TickInterval <= 0 {
 		c.TickInterval = 50 * time.Millisecond
 	}
+	if c.TickIdleInterval <= 0 {
+		c.TickIdleInterval = time.Second
+	}
+	c.TickIdleInterval = max(c.TickIdleInterval, c.TickInterval)
 	if c.ForcedTickGap <= 0 {
 		c.ForcedTickGap = 10 * time.Millisecond
 	}

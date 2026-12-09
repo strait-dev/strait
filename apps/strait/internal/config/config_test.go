@@ -99,6 +99,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"WorkerDrainTimeout", cfg.WorkerDrainTimeout, 30 * time.Second},
 		{"WorkerCompletionWindow", cfg.WorkerCompletionWindow, 5 * time.Millisecond},
 		{"QueuePgQueTickInterval", cfg.QueuePgQueTickInterval, 50 * time.Millisecond},
+		{"QueuePgQueTickIdleInterval", cfg.QueuePgQueTickIdleInterval, time.Second},
 		{"QueueWakePollGap", cfg.QueueWakePollGap, 40 * time.Millisecond},
 		{"QueueWakePollGapMax", cfg.QueueWakePollGapMax, 40 * time.Millisecond},
 		{"PermissionCacheTTL", cfg.PermissionCacheTTL, 5 * time.Minute},

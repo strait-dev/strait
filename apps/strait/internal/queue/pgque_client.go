@@ -7,6 +7,7 @@ import (
 
 	"strait/internal/store"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -64,9 +65,8 @@ func (c pgQueClient) receive(ctx context.Context, queueName string, maxReturn in
 	return messages, nil
 }
 
-func (c pgQueClient) consumerLag(ctx context.Context, queueName string) (int64, error) {
-	var lag int64
-	if err := c.db.QueryRow(ctx, `
+// pgQueConsumerLagSQL is how many ticks the consumer has not yet taken a batch of.
+const pgQueConsumerLagSQL = `
 		SELECT GREATEST(
 			COALESCE(max(t.tick_id), 0) - COALESCE(max(s.sub_last_tick), 0),
 			0
@@ -79,13 +79,55 @@ func (c pgQueClient) consumerLag(ctx context.Context, queueName string) (int64, 
 		 AND s.sub_consumer = co.co_id
 		LEFT JOIN pgque.tick t
 		  ON t.tick_queue = q.queue_id
-		WHERE q.queue_name = $1`,
-		queueName,
-		c.consumerName,
-	).Scan(&lag); err != nil {
+		WHERE q.queue_name = $1`
+
+func (c pgQueClient) consumerLag(ctx context.Context, queueName string) (int64, error) {
+	var lag int64
+	if err := c.db.QueryRow(ctx, pgQueConsumerLagSQL, queueName, c.consumerName).Scan(&lag); err != nil {
 		return 0, fmt.Errorf("pgque consumer lag: %w", err)
 	}
 	return lag, nil
+}
+
+// receiveWithLag receives and reads the consumer lag in one round trip and one transaction. A
+// claim that finds nothing used to pay a transaction for each, and the database counts each as a
+// commit. The lag is read whether or not the receive found events, because the caller needs it
+// only when it did not and cannot know that beforehand; it is one small statement. The bool is
+// false when the handle cannot send a batch, and nothing ran. The tick that precedes a claim is
+// not part of this transaction: the receive must see a tick that was committed before it.
+func (c pgQueClient) receiveWithLag(ctx context.Context, queueName string, maxReturn int) (messages []pgQueMessage, lag int64, ran bool, err error) {
+	sender, ok := c.db.(batchSender)
+	if !ok {
+		return nil, 0, false, nil
+	}
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT msg_id, batch_id, payload FROM queue_receive($1, $2, $3)`, queueName, c.consumerName, maxReturn)
+	batch.Queue(pgQueConsumerLagSQL, queueName, c.consumerName)
+	results := sender.SendBatch(ctx, batch)
+	defer func() {
+		if closeErr := results.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("pgque receive: %w", closeErr)
+		}
+	}()
+	rows, err := results.Query()
+	if err != nil {
+		return nil, 0, true, fmt.Errorf("pgque receive: %w", err)
+	}
+	for rows.Next() {
+		var msg pgQueMessage
+		if err := rows.Scan(&msg.ID, &msg.BatchID, &msg.Payload); err != nil {
+			rows.Close()
+			return nil, 0, true, fmt.Errorf("pgque receive scan: %w", err)
+		}
+		messages = append(messages, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, true, fmt.Errorf("pgque receive rows: %w", err)
+	}
+	if err := results.QueryRow().Scan(&lag); err != nil {
+		return nil, 0, true, fmt.Errorf("pgque consumer lag: %w", err)
+	}
+	return messages, lag, true, nil
 }
 
 func (c pgQueClient) ack(ctx context.Context, batchID int64) error {
@@ -165,11 +207,13 @@ func (c pgQueClient) ticker(ctx context.Context, queueName string) error {
 	return nil
 }
 
-func (c pgQueClient) tickerAll(ctx context.Context) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.ticker()`); err != nil {
-		return fmt.Errorf("pgque ticker all: %w", err)
+// tickerAll runs the ticker of every queue and returns how many of them made a tick.
+func (c pgQueClient) tickerAll(ctx context.Context) (int64, error) {
+	var ticked int64
+	if err := c.db.QueryRow(ctx, `SELECT pgque.ticker()`).Scan(&ticked); err != nil {
+		return 0, fmt.Errorf("pgque ticker all: %w", err)
 	}
-	return nil
+	return ticked, nil
 }
 
 // forceTick forces the queue's next tick and runs its ticker in one statement.
