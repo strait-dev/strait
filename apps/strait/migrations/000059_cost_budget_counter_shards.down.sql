@@ -50,6 +50,9 @@ BEGIN
     FROM (SELECT DISTINCT cost_budget_owner(d.project) AS owner
           FROM unnest(projects_changed) AS d(project) ORDER BY 1) o;
 
+    -- Only takes the row locks, in the order the other paths take them. It does not decide
+    -- whether to count: a lock that waits on a row another transaction has just updated can
+    -- return no row once the wait ends, and stopping there left the change out of the counter.
     PERFORM 1
     FROM cost_budget_counters c
     JOIN cost_budgets b ON b.id = c.budget_id
