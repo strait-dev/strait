@@ -324,6 +324,16 @@ func extractBodyField(output any) any {
 }
 
 func writeTypedError(w http.ResponseWriter, r *http.Request, err error) {
+	var status int
+	var statusErr huma.StatusError
+	if errors.As(err, &statusErr) {
+		status = statusErr.GetStatus()
+	}
+	if (status >= http.StatusInternalServerError || status == 0) && refusedPathID(r) {
+		// The statement failed on the path id, not on the server.
+		respondError(w, r, http.StatusNotFound, "not found")
+		return
+	}
 	// Check for raw JSON status errors (SDK handlers return custom JSON bodies).
 	var rse *rawStatusError
 	if errors.As(err, &rse) {

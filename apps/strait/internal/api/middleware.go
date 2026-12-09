@@ -26,6 +26,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
@@ -1215,6 +1216,14 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		err = tx.Commit(admissionCtx)
 		admissionCancel()
+		// A handler that refused the request after a statement failed has an aborted
+		// transaction: the commit rolled back, which is what the refusal asks for. Its own
+		// client error answer stands, for example a 404 for a path id that is no uuid.
+		if errors.Is(err, pgx.ErrTxCommitRollback) && bw.status >= http.StatusBadRequest && bw.status < http.StatusInternalServerError {
+			hooks.runRollback(context.Background())
+			bw.FlushTo(w)
+			return
+		}
 		// Every commit error is a failure, a canceled one included: the work did
 		// not commit or its outcome is unknown, so the buffered success response
 		// is dropped.

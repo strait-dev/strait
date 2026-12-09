@@ -164,8 +164,8 @@ func checkScopeID(ctx context.Context, id string) error {
 	if err == nil && len(id) == len(uuid.Nil.String()) && parsed != uuid.Nil {
 		return nil
 	}
-	if ids, ok := ctx.Value(malformedIDsKey{}).(*MalformedIDs); ok {
-		ids.seen.Store(true)
+	if ids := MalformedIDsFromContext(ctx); ids != nil {
+		ids.record(id, true)
 	}
 	return &domain.InvalidIDError{Reason: domain.IDBadCharacter}
 }

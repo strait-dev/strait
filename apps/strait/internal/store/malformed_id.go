@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
@@ -15,11 +17,41 @@ import (
 // took the value from a caller can answer "invalid" instead of "server error".
 type MalformedIDs struct {
 	seen atomic.Bool
+
+	mu         sync.Mutex
+	values     []string
+	unattached bool
 }
 
 // Seen reports whether any statement run with the context was refused.
 func (m *MalformedIDs) Seen() bool {
 	return m.seen.Load()
+}
+
+// Refused returns the values the database refused, and whether every refusal named its value.
+// A refusal that did not (a bad element of an array parameter, which pgx refuses before the
+// server sees it) makes the answer false, because the caller cannot tell which input it was.
+func (m *MalformedIDs) Refused() (values []string, complete bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.values), !m.unattached
+}
+
+func (m *MalformedIDs) record(value string, named bool) {
+	m.mu.Lock()
+	if named {
+		m.values = append(m.values, value)
+	} else {
+		m.unattached = true
+	}
+	m.mu.Unlock()
+	m.seen.Store(true)
+}
+
+// MalformedIDsFromContext returns the record ContextWithMalformedIDs put in ctx, or nil.
+func MalformedIDsFromContext(ctx context.Context) *MalformedIDs {
+	ids, _ := ctx.Value(malformedIDsKey{}).(*MalformedIDs)
+	return ids
 }
 
 type malformedIDsKey struct{}
@@ -70,10 +102,27 @@ func recordMalformedID(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
-	ids, ok := ctx.Value(malformedIDsKey{}).(*MalformedIDs)
-	if ok && isMalformedID(err) {
-		ids.seen.Store(true)
+	ids := MalformedIDsFromContext(ctx)
+	if ids == nil {
+		return
 	}
+	if value, named, ok := malformedIDValue(err); ok {
+		ids.record(value, named)
+	}
+}
+
+// malformedIDValue is isMalformedID that also returns the refused text when the server named it.
+func malformedIDValue(err error) (value string, named, ok bool) {
+	if !isMalformedID(err) {
+		return "", false, false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		quoted, _ := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: ")
+		quoted = strings.TrimPrefix(quoted, `"`)
+		return strings.TrimSuffix(quoted, `"`), true, true
+	}
+	return "", false, true
 }
 
 // isMalformedID reports whether err is a refused non-UUID value. An empty value

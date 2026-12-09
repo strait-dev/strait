@@ -2,6 +2,9 @@ package api
 
 import (
 	"net/http"
+	"slices"
+
+	"github.com/go-chi/chi/v5"
 
 	"strait/internal/store"
 )
@@ -72,4 +75,23 @@ func (w *malformedIDWriter) Flush() {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *malformedIDWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
+}
+
+// refusedPathID reports whether the database refused only ids that came from the request path. The
+// resource such a path names cannot exist, so a handler answers 404 for it as for an id that is
+// well formed and absent. An id from the query or the body, and a refusal that names no value, are
+// left to malformedIDMiddleware.
+func refusedPathID(r *http.Request) bool {
+	ids := store.MalformedIDsFromContext(r.Context())
+	if ids == nil || !ids.Seen() {
+		return false
+	}
+	values, complete := ids.Refused()
+	route := chi.RouteContext(r.Context())
+	if !complete || len(values) == 0 || route == nil {
+		return false
+	}
+	return !slices.ContainsFunc(values, func(value string) bool {
+		return !slices.Contains(route.URLParams.Values, value)
+	})
 }
