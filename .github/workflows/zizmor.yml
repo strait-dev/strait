@@ -42,3 +42,6 @@ jobs:
           # which is not enabled on this private repository. If GHAS is enabled
           # later, set this to true to surface findings in the Security tab.
           advanced-security: false
+          # The workflows use the $/ self-repository form for in-repo actions, which
+          # zizmor reads from 1.30 on; the action's default image is older.
+          version: "1.30.1"
