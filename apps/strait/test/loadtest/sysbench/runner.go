@@ -259,7 +259,7 @@ func (e *env) writeStatementLog(ctx context.Context, res *result) {
 	if dir == "" {
 		return
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		res.notef("statement log not written: %v", err)
 		return
 	}
@@ -269,7 +269,7 @@ func (e *env) writeStatementLog(ctx context.Context, res *result) {
 		res.notef("statement log not read: %v", err)
 		return
 	}
-	if err := os.WriteFile(filepath.Join(dir, e.diagLabel+".pglog"), logs, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, e.diagLabel+".pglog"), logs, 0o600); err != nil {
 		res.notef("statement log not written: %v", err)
 	}
 }
