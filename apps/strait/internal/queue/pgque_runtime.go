@@ -203,7 +203,6 @@ func (q *PgQueQueue) maybeForceTick(ctx context.Context, state *pgQueRouteState,
 		}
 	}
 	err := q.forceTickQueue(ctx, queueName)
-	slog.Warn("ZZ force-tick-done", "t", time.Now().UTC().Format("15:04:05.000000"))
 	if err == nil {
 		state.lastForceTick = time.Now()
 	}
