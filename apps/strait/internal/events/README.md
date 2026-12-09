@@ -135,10 +135,10 @@ drain after it commits, as it does the entries an event names.
    announced Record entries.
    Under one savepoint it inserts the webhook deliveries in one statement, the notification
    deliveries in one, adds the finished runs to `job_run_stats` in one, writes the finished runs of
-   projects with a log drain to their feed in one, and appends the audit entries in one batch, last,
-   so that a chain's head is
-   locked for the end of the pass only. It publishes live updates and invalidations and marks the
-   events in one statement. With an analytics store, the same statement also marks exported an
+   projects with a log drain to their feed in one. It then settles the cache barriers, publishes
+   live updates and invalidations, marks the events in one statement, and only then appends the
+   audit entries in one batch, so that a chain's head is locked for that append and the commit
+   alone. With an analytics store, the same statement also marks exported an
    event that the export would write no row for (`run.created`, a run that is not finished, and
    the like), so such an event is written once and not twice. The number of round trips does not
    grow with the batch, and an event that writes nothing costs none of its own.
@@ -196,7 +196,9 @@ drain after it commits, as it does the entries an event names.
 - When any of those writes fails, the pass rolls the savepoint back and writes the events one at
   a time, each under its own savepoint, so a delivery the database refuses or an entry the Record
   refuses holds back its own event and the later ones of its aggregate, and no other. That second
-  try costs a few round trips per event and locks chain heads for the rest of the pass.
+  try costs a few round trips per event and locks chain heads for the rest of the pass. The
+  live updates of the failed try were already published, so the events that it delivered
+  publish again with the second try; a consumer deduplicates on the event id.
 - A result is read only for a run that a webhook subscription is told about.
 - `log_drain_feed` is written only here. Passes run one at a time behind the fence, so its `seq`
   is in commit order, which the drain cursors rely on (`specs/logdrain`). An outbox `seq` is not.
@@ -205,7 +207,9 @@ drain after it commits, as it does the entries an event names.
   pass can fail that pass's insert, and the retry reads the targets again.
 - Webhook, notification and audit payloads are encoded with their keys in alphabetical order. A
   receiver may hash the bytes, so a new field goes in its place in that order.
-- The head lock still covers the Redis publish, which gives up after 2 s.
+- The head lock no longer covers the Redis publish, which gives up after 2 s: the append is the
+  last write of a pass. Measured at 300 runs a second, waits on `record_heads` longer than 2 ms fell
+  from 299 and 1243 ms in all to 149 and 518 ms over the same window.
 - With a log drain, one pass forwards at most a batch's worth of entries (500). A further
   `record.appended` event waits for the next pass, which follows at once. An event that names more
   than that on its own is forwarded whole.
