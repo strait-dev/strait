@@ -27,11 +27,7 @@ func (q *PgQueQueue) ForceTick(ctx context.Context, routeKey string) error {
 }
 
 func (q *PgQueQueue) forceTickQueue(ctx context.Context, queueName string) error {
-	client := q.pgque(q.db)
-	if err := client.forceNextTick(ctx, queueName); err != nil {
-		return err
-	}
-	return client.ticker(ctx, queueName)
+	return q.pgque(q.db).forceTick(ctx, queueName)
 }
 
 func (q *PgQueQueue) routeState(routeKey string) *pgQueRouteState {
@@ -203,7 +199,6 @@ func (q *PgQueQueue) maybeForceTick(ctx context.Context, state *pgQueRouteState,
 		}
 	}
 	err := q.forceTickQueue(ctx, queueName)
-	slog.Warn("ZZ force-tick-done", "t", time.Now().UTC().Format("15:04:05.000000"))
 	if err == nil {
 		state.lastForceTick = time.Now()
 	}

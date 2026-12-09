@@ -176,6 +176,12 @@ in `{operation="park"}`: the claim stands and the runs are returned like any oth
   find the queue empty and leave the run to the next poll (`POLLER_INTERVAL`, 1 s), which is the
   second a step waited behind the step before it. `TestPgQue_ClaimWaitsOutTheForcedTickGap`
   and `TestStepHandoffLatency` (`internal/crash`, with a poll of 20 s) hold it.
+- The forced tick and the ticker run in one statement, `queue_force_tick` (migration 000061),
+  and not as two round trips. The function runs with its caller's rights, so the application role
+  needs no new grant.
+- The consumer lag after a batch with events feeds only a gauge, so it is read at most once a
+  second (`pgQueLagProbeInterval`). The read after an empty batch decides whether to receive
+  again and is never skipped.
 - Advisory locks of limited jobs are taken in a statement before the claim statement, so the
   claim counts slots committed by whoever held the lock.
 - The wake listener pings its LISTEN connection after 15 seconds of silence and gives the

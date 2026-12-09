@@ -664,7 +664,7 @@ func TestPgQueDequeueFromRouteInvalidBatchAcksAndReturnsEmpty(t *testing.T) {
 				nacked = append(nacked, pgQueNackCallFrom(t, args))
 			case strings.Contains(sql, "pgque.ack"):
 				acked = true
-			case strings.Contains(sql, "pgque.force_next_tick"), strings.Contains(sql, "pgque.ticker"):
+			case strings.Contains(sql, "queue_force_tick"), strings.Contains(sql, "pgque.ticker"):
 			default:
 				t.Fatalf("unexpected exec SQL = %s", sql)
 			}
@@ -722,7 +722,7 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 				nacked = append(nacked, pgQueNackCallFrom(t, args))
 			case strings.Contains(sql, "pgque.ack"):
 				acked = true
-			case strings.Contains(sql, "pgque.force_next_tick"), strings.Contains(sql, "pgque.ticker"):
+			case strings.Contains(sql, "queue_force_tick"), strings.Contains(sql, "pgque.ticker"):
 			default:
 				t.Fatalf("unexpected exec SQL = %s", sql)
 			}
@@ -897,7 +897,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 			}
 		},
 		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-			if strings.Contains(sql, "pgque.ack") || strings.Contains(sql, "pgque.force_next_tick") || strings.Contains(sql, "pgque.ticker") {
+			if strings.Contains(sql, "pgque.ack") || strings.Contains(sql, "queue_force_tick") || strings.Contains(sql, "pgque.ticker") {
 				return pgconn.CommandTag{}, nil
 			}
 			t.Fatalf("unexpected exec SQL = %s", sql)
@@ -958,7 +958,7 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 					return pgconn.CommandTag{}, ackErr
 				}
 			case strings.Contains(sql, "pgque.nack"):
-			case strings.Contains(sql, "pgque.force_next_tick"), strings.Contains(sql, "pgque.ticker"):
+			case strings.Contains(sql, "queue_force_tick"), strings.Contains(sql, "pgque.ticker"):
 			default:
 				t.Fatalf("unexpected exec SQL = %s", sql)
 			}
@@ -4320,4 +4320,61 @@ func assertPgQueReadyEvent(t *testing.T, payload string, want pgQueReadyEvent) {
 			payload),
 			&got))
 	require.Equal(t, want, got)
+}
+
+// TestPgQueActiveBatchReadsConsumerLagOncePerInterval pins that the lag read that follows a batch
+// with events feeds only a gauge: it is paid once per pgQueLagProbeInterval, not once per batch.
+func TestPgQueActiveBatchReadsConsumerLagOncePerInterval(t *testing.T) {
+	t.Parallel()
+
+	var lagReads int
+	db := &mockDBTX{
+		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
+			return &pgQueMessageRows{values: []pgQueMessage{{ID: 1, BatchID: 9, Payload: "{}"}}}, nil
+		},
+		queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			lagReads++
+			return &mockRow{scanFn: func(dest ...any) error {
+				lag, ok := dest[0].(*int64)
+				require.True(t, ok)
+				*lag = 3
+				return nil
+			}}
+		},
+	}
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour})
+	state := q.routeState("route-lag")
+
+	for range 3 {
+		state.activeBatch = nil
+		batch, err := q.activeBatchLocked(context.Background(), state, "queue-lag")
+		require.NoError(t, err)
+		require.Equal(t, int64(9), batch.BatchID)
+	}
+	require.Equal(t, 1, lagReads, "three batches inside one interval read the lag once")
+
+	state.lastLagProbe = time.Now().Add(-2 * pgQueLagProbeInterval)
+	state.activeBatch = nil
+	_, err := q.activeBatchLocked(context.Background(), state, "queue-lag")
+	require.NoError(t, err)
+	require.Equal(t, 2, lagReads, "a batch after the interval reads the lag again")
+}
+
+// TestPgQueForceTickIsOneStatement pins that a forced tick is a single round trip: the force and
+// the ticker run inside queue_force_tick.
+func TestPgQueForceTickIsOneStatement(t *testing.T) {
+	t.Parallel()
+
+	var statements []string
+	db := &mockDBTX{
+		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			statements = append(statements, sql)
+			return pgconn.CommandTag{}, nil
+		},
+	}
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour})
+
+	require.NoError(t, q.forceTickQueue(context.Background(), "queue-force"))
+	require.Len(t, statements, 1)
+	require.Contains(t, statements[0], "queue_force_tick")
 }
