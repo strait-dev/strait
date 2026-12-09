@@ -45,7 +45,8 @@ None. It reads no table.
 3. The pool tracer sees each statement end. Once the connection is outside a transaction, a commit
    records the wake and a rollback or a failed commit drops it.
 4. `Run` takes what is owed and sends one `pg_notify` per channel in one statement, at once when
-   the node has been quiet and otherwise no sooner than 5 ms after the last one.
+   the node has been quiet and otherwise after a pause that starts at 5 ms and doubles to 40 ms while
+   commits keep arriving.
 
 ## Invariants and gotchas
 
@@ -61,8 +62,13 @@ None. It reads no table.
   empty look.
 - A webhook delivery wakes only when it is inserted. A retry or a redelivery is picked up by the
   delivery worker's poll.
-- The PgQue ticker still notifies inside its own transaction (`pgque_<queue>`, in the vendored
-  schema). It is one transaction per tick, not one per write.
+- The PgQue ticker sends no notification (migration `000062`). On PostgreSQL 18 a `NOTIFY` wakes
+  every listening backend of the database whatever its channel, and each woken backend commits a
+  transaction, so one notification costs a commit for every listener, none of them visible as a
+  statement.
+- The pause after a notification is `window` while commits keep arriving and widens by doubling to
+  40 ms while they do, so a steady stream sends fewer notifications. A quiet spell sets it back to
+  `window`, and the first commit after one still notifies at once.
 - Metrics: `strait_wake_commits_total`, `strait_wake_notifications_total`,
   `strait_wake_notify_failures_total`.
 
