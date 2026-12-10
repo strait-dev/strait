@@ -448,6 +448,9 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 				},
 			}
 		}
+		if err := s.checkIDList(req.RunIDs); err != nil {
+			return nil, err
+		}
 		for _, runID := range req.RunIDs {
 			if _, err := s.getRunForAccess(ctx, runID); err != nil {
 				return nil, err
@@ -781,6 +784,9 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
+	if err := s.checkIDList(req.RunIDs); err != nil {
+		return nil, err
+	}
 
 	type replayResult struct {
 		OriginalRunID string `json:"original_run_id"`
@@ -793,28 +799,23 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 	replayed := 0
 
 	for _, runID := range req.RunIDs {
-		original, err := s.getRunForAccess(ctx, runID)
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "run not found"})
-			continue
+		// A savepoint of its own, so a run that cannot be replayed leaves
+		// nothing behind and the others replay.
+		var replayRun *domain.JobRun
+		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
+			var err error
+			replayRun, err = s.bulkReplayRun(itemCtx, runID)
+			return err
+		})
+		switch {
+		case errors.Is(err, errRunNotReplayable):
+			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: errRunNotReplayable.Error()})
+		case err != nil:
+			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayItemError(ctx, runID, err)})
+		default:
+			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"})
+			replayed++
 		}
-		if !original.Status.IsTerminal() {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: "run is not replayable"})
-			continue
-		}
-
-		replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-replay"})
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayItemError(err)})
-			continue
-		}
-		if err := s.queue.Enqueue(ctx, replayRun); err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "enqueue failed"})
-			continue
-		}
-
-		results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"})
-		replayed++
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayed, "run", "", map[string]any{
@@ -824,6 +825,25 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 	})
 
 	return &BulkReplayRunsOutput{Body: map[string]any{"results": results, "total": len(req.RunIDs), "replayed": replayed}}, nil
+}
+
+// bulkReplayRun creates the replay of one run of a bulk replay.
+func (s *Server) bulkReplayRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+	original, err := s.getRunForAccess(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if !original.Status.IsTerminal() {
+		return nil, errRunNotReplayable
+	}
+	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-replay"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.queue.Enqueue(ctx, replayRun); err != nil {
+		return nil, replayError(err)
+	}
+	return replayRun, nil
 }
 
 // PauseRunInput is the typed input for pausing a run.

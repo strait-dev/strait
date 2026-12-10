@@ -515,30 +515,9 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 		return nil, huma.Error503ServiceUnavailable("workflow engine unavailable")
 	}
 
-	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
+	run, newRun, err := s.retryWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, internalError("failed to get workflow run", err)
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	if err := s.requireRunEnvironment(ctx, run); err != nil {
 		return nil, err
-	}
-
-	if !run.Status.IsTerminal() {
-		return nil, huma.Error400BadRequest("can only retry a workflow run in terminal state")
-	}
-
-	newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, input.WorkflowRunID)
-	if err != nil {
-		if errors.Is(err, domain.ErrWorkflowRunLimit) {
-			return nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
-		}
-		return nil, internalError("failed to retry workflow run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunRetried, "workflow_run", newRun.ID, map[string]any{
@@ -547,6 +526,38 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 	})
 
 	return &RetryWorkflowRunOutput{Body: newRun}, nil
+}
+
+// retryWorkflowRun starts the retry of a workflow run the caller may retry. The
+// single and the bulk route run it.
+func (s *Server) retryWorkflowRun(ctx context.Context, workflowRunID string) (original, retry *domain.WorkflowRun, err error) {
+	run, err := s.tenantWorkflowRun(ctx, workflowRunID)
+	if err != nil {
+		if errors.Is(err, store.ErrWorkflowRunNotFound) {
+			return nil, nil, huma.Error404NotFound("workflow run not found")
+		}
+		return nil, nil, internalError("failed to get workflow run", err)
+	}
+	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
+		return nil, nil, huma.Error404NotFound("workflow run not found")
+	}
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, nil, err
+	}
+	if !run.Status.IsTerminal() {
+		return nil, nil, huma.Error400BadRequest("can only retry a workflow run in terminal state")
+	}
+
+	newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, workflowRunID)
+	switch {
+	case errors.Is(err, domain.ErrWorkflowRunLimit):
+		return nil, nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
+	case errors.Is(err, domain.ErrWorkflowDisabled):
+		return nil, nil, huma.Error409Conflict("workflow is disabled")
+	case err != nil:
+		return nil, nil, internalError("failed to retry workflow run", err)
+	}
+	return run, newRun, nil
 }
 
 type workflowRunGraphNode struct {
@@ -861,6 +872,9 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
+	if err := s.checkIDList(req.WorkflowRunIDs); err != nil {
+		return nil, err
+	}
 
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
@@ -945,6 +959,9 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 	if s.workflowEngine == nil {
 		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
 	}
+	if err := s.checkIDList(req.WorkflowRunIDs); err != nil {
+		return nil, err
+	}
 
 	type replayResult struct {
 		OriginalRunID string `json:"original_run_id"`
@@ -957,22 +974,17 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 	replayed := 0
 
 	for _, wrID := range req.WorkflowRunIDs {
-		run, err := s.tenantWorkflowRun(ctx, wrID)
+		// A savepoint of its own, so a retry that fails part way leaves no
+		// run behind and the others replay.
+		var newRun *domain.WorkflowRun
+		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
+			var err error
+			_, newRun, err = s.retryWorkflowRun(itemCtx, wrID)
+			return err
+		})
 		if err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
-			continue
-		}
-		if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
-			continue
-		}
-		if err := s.requireRunEnvironment(ctx, run); err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: err.Error()})
-			continue
-		}
-		newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, wrID)
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: err.Error()})
+			message, _ := itemFailure(ctx, "bulk replay workflow run", err, "workflow_run_id", wrID)
+			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: message})
 			continue
 		}
 		results = append(results, replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: "replayed"})

@@ -5,8 +5,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	"strait/internal/store"
 )
 
 // Every parameter of a route path is a uuid key unless it is named here, so a
@@ -122,3 +125,19 @@ func (c idCheckedRouter) Patch(pattern string, h http.HandlerFunc) { c.endpoint(
 func (c idCheckedRouter) Post(pattern string, h http.HandlerFunc)  { c.endpoint().Post(pattern, h) }
 func (c idCheckedRouter) Put(pattern string, h http.HandlerFunc)   { c.endpoint().Put(pattern, h) }
 func (c idCheckedRouter) Trace(pattern string, h http.HandlerFunc) { c.endpoint().Trace(pattern, h) }
+
+// checkIDList refuses a request whose list of ids holds something that is no
+// UUID, the empty string included, before any statement runs: one such value
+// fails a statement, and with it the transaction of the whole request. As with
+// requireUUIDPath, a server without a database pool takes the ids its store takes.
+func (s *Server) checkIDList(ids []string) error {
+	if s.txPool == nil {
+		return nil
+	}
+	for _, id := range ids {
+		if uuid.Validate(id) != nil {
+			return huma.Error400BadRequest(store.MalformedIDMessage)
+		}
+	}
+	return nil
+}

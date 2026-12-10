@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -717,30 +718,19 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
 			continue
 		}
-		effectivePermissions, err := s.rolePermissionsIncludingParents(ctx, projectID, targetRole.Permissions, targetRole.ParentRoleID)
+		// A savepoint of its own, so a refused assignment leaves the others.
+		err = s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
+			effectivePermissions, err := s.rolePermissionsIncludingParents(itemCtx, projectID, targetRole.Permissions, targetRole.ParentRoleID)
+			if err != nil {
+				return fmt.Errorf("read role permissions: %w", err)
+			}
+			if err := s.validateCallerCanGrantPermissions(itemCtx, effectivePermissions); err != nil {
+				return err
+			}
+			return s.assignMemberRoleWithLimit(itemCtx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor})
+		})
 		if err != nil {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: err.Error()})
-			continue
-		}
-		if err := s.validateCallerCanGrantPermissions(ctx, effectivePermissions); err != nil {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: err.Error()})
-			continue
-		}
-		m := &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor}
-		if err := s.assignMemberRoleWithLimit(ctx, m); err != nil {
-			var statusErr huma.StatusError
-			if errors.As(err, &statusErr) {
-				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: statusErr.Error()})
-				continue
-			}
-			message := "failed to assign role"
-			if errors.Is(err, projects.ErrNotOrgMember) {
-				message = notOrgMemberMessage
-			}
-			if errors.Is(err, access.ErrLastAdmin) {
-				message = access.LastAdminReason
-			}
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: message})
+			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: bulkAssignItemError(ctx, item.RoleID, err)})
 			continue
 		}
 		s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
@@ -748,6 +738,22 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 		results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "assigned"})
 	}
 	return &BulkAssignMembersOutput{Body: map[string]any{"results": results, "total": len(results)}}, nil
+}
+
+// bulkAssignItemError is the reason a bulk assignment reports for one item.
+func bulkAssignItemError(ctx context.Context, roleID string, err error) string {
+	switch {
+	case errors.Is(err, projects.ErrNotOrgMember):
+		return notOrgMemberMessage
+	case errors.Is(err, access.ErrLastAdmin):
+		return access.LastAdminReason
+	}
+	message, serverFault := itemFailure(ctx, "bulk assign member", err, "role_id", roleID)
+	if serverFault {
+		// A retry with the same key must try the item again.
+		forgetIdempotentResult(ctx)
+	}
+	return message
 }
 
 // assignMemberRoleWithLimit assigns the role, first admitting a user who is not

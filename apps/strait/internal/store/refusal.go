@@ -10,9 +10,12 @@ import (
 	"strait/internal/domain"
 )
 
+// MalformedIDMessage is what a caller is told about an id that is not a UUID.
+const MalformedIDMessage = "invalid id: ids are UUIDs"
+
 // The messages of a refusal. None names a table, a constraint or a statement.
 const (
-	refusedMalformedID      = "invalid id: ids are UUIDs"
+	refusedMalformedID      = MalformedIDMessage
 	refusedMalformedText    = "invalid request: a value contains characters that cannot be stored"
 	refusedDuplicate        = "a resource with the same unique value already exists"
 	refusedMissingReference = "a referenced resource does not exist"
@@ -27,8 +30,10 @@ const (
 // This is the one place that maps SQLSTATE classes to a status, so a handler
 // never maps a constraint by hand, and a store call needs a sentinel error only
 // where the message names the conflict ("a job with this slug already exists").
-// A malformed empty id is not a refusal: no caller sends one, so it is a bug on
-// this side.
+// An empty id is not read as a refusal: a statement cannot tell an empty value a
+// caller sent from one the server lost on the way. A request that takes a list
+// of ids can carry an empty one, so its handler checks the list before any
+// statement runs.
 func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 	if err == nil {
 		return 0, "", false

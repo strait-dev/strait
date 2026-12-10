@@ -124,7 +124,7 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("workflow not found: %s", origRun.WorkflowID)
 	}
 	if !wf.Enabled {
-		return nil, fmt.Errorf("workflow is disabled: %s", origRun.WorkflowID)
+		return nil, fmt.Errorf("%w: %s", domain.ErrWorkflowDisabled, origRun.WorkflowID)
 	}
 
 	// 3. Get step definitions for the original version.

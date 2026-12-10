@@ -50,6 +50,9 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	if len(req.RunIDs) > 100 {
 		return nil, huma.Error400BadRequest("maximum 100 run IDs per bulk cancel request")
 	}
+	if err := s.checkIDList(req.RunIDs); err != nil {
+		return nil, err
+	}
 
 	// Fetch once, then partition locally so the response preserves the
 	// caller's requested run IDs and reports per-run failures.

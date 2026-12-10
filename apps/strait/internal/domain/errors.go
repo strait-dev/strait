@@ -31,6 +31,9 @@ var (
 	// to create.
 	ErrChainAlreadyStarted = errors.New("chain already has a workflow run")
 
+	// ErrWorkflowDisabled is returned when a disabled workflow is started or retried.
+	ErrWorkflowDisabled = errors.New("workflow is disabled")
+
 	// ErrWorkflowRunLimit is returned when a workflow already has as many running
 	// runs as max_concurrent_runs, or skip_if_running for a scheduled run, allows.
 	ErrWorkflowRunLimit = errors.New("workflow run limit")

@@ -124,6 +124,9 @@ func (s *Server) handleBatchEnableJobs(ctx context.Context, input *BatchEnableJo
 	if len(req.IDs) > maxBatchSize {
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many ids in batch (max %d)", maxBatchSize))
 	}
+	if err := s.checkIDList(req.IDs); err != nil {
+		return nil, err
+	}
 
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" && !isInternalCaller(ctx) {
@@ -167,6 +170,9 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 	}
 	if len(req.IDs) > maxBatchSize {
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many ids in batch (max %d)", maxBatchSize))
+	}
+	if err := s.checkIDList(req.IDs); err != nil {
+		return nil, err
 	}
 
 	projectID := projectIDFromContext(ctx)

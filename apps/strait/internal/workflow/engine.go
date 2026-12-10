@@ -396,7 +396,7 @@ func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, p
 		return nil, "", false, fmt.Errorf("workflow not found: %s", workflowID)
 	}
 	if !wf.Enabled {
-		return nil, "", false, fmt.Errorf("workflow is disabled: %s", workflowID)
+		return nil, "", false, fmt.Errorf("%w: %s", domain.ErrWorkflowDisabled, workflowID)
 	}
 
 	if projectID == "" {
