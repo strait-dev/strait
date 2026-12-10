@@ -768,6 +768,30 @@ func TestBackoffForRetryPolicy_Fixed(t *testing.T) {
 	approxBackoff(t, backoffForRetryPolicy(domain.WebhookRetryPolicyFixed, 7), 5*time.Second, "fixed attempt 7")
 }
 
+func TestRetryPolicyDefault_EVT100(t *testing.T) {
+	t.Parallel()
+
+	for name, policy := range map[string]string{"empty": "", "unknown": "bogus", "miscased": "LINEAR"} {
+		t.Run("EVT-100 an "+name+" retry policy backs off exponentially", func(t *testing.T) {
+			t.Parallel()
+			ms := &mockDeliveryStore{}
+			delivery := &domain.WebhookDelivery{
+				WebhookURL: "https://example.com/hook", RetryPolicy: policy,
+				Status: domain.WebhookStatusPending, Attempts: 3, MaxAttempts: 5,
+			}
+			require.NoError(t, ms.CreateWebhookDelivery(context.Background(), delivery))
+			now := time.Now()
+
+			NewDeliveryWorker(ms, slog.Default()).recordFailure(context.Background(), delivery, now, true, "boom")
+
+			require.NotNil(t, delivery.NextRetryAt)
+			// The third attempt waits 125 s with 20 percent jitter. Linear would
+			// wait 15 s and fixed 5 s.
+			approxBackoff(t, delivery.NextRetryAt.Sub(now), 125*time.Second, name)
+		})
+	}
+}
+
 func TestReplayKeyFromDeliveryID(t *testing.T) {
 	t.Parallel()
 	require.Empty(t,

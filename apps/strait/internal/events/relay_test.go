@@ -1545,3 +1545,29 @@ func TestRelayAnalyticsRecordTimes(t *testing.T) {
 		})
 	}
 }
+
+// EVT-218: an exported event is marked, so a later export pass, such as the one
+// a successor runs, does not write its rows again.
+func TestRelayExportsATerminalEventOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("EVT-218 a second export pass writes no second row", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		project := testutil.ID("relay-export-once-project")
+		memory := newRelayMemory()
+		memory.events = []store.OutboxEvent{
+			relayRunEvent(t, 1, project, testutil.ID("relay-export-once-run"), topicRunStateChanged, "completed"),
+		}
+		analytics := &relayAnalytics{healthy: true}
+		relay, _ := newTestRelay(t, memory, func(c *Config) { c.Analytics = analytics })
+		require.NoError(t, relay.Drain(ctx))
+
+		require.NoError(t, relay.ExportPending(ctx))
+		require.Len(t, analytics.rows, 1)
+		// The same event is published and delivered to the export again.
+		require.NoError(t, relay.Drain(ctx))
+		require.NoError(t, relay.ExportPending(ctx))
+
+		assert.Len(t, analytics.rows, 1)
+	})
+}

@@ -139,6 +139,24 @@ func TestRelayExportsTheRunAndItsTimeline(t *testing.T) {
 		assert.EqualValues(t, 750, row.CostMicrousd)
 	})
 
+	t.Run("EVT-218 a second export of a finished run writes no second row", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		run := f.completedRun(t, f.job, domain.RunEvent{Type: domain.EventLog, Level: "info", Message: "a"})
+		w := &warehouse{}
+		relay := f.exporter(t, w, 0)
+		require.NoError(t, relay.ExportPending(f.ctx))
+		require.Len(t, w.runs, 1)
+		timeline := len(w.events)
+
+		require.NoError(t, relay.Drain(f.ctx))
+		require.NoError(t, relay.ExportPending(f.ctx))
+		require.NoError(t, f.exporter(t, w, 0).ExportPending(f.ctx), "a successor relay")
+
+		require.Len(t, w.runs, 1)
+		assert.Equal(t, run.ID, w.runs[0].RunID)
+		assert.Len(t, w.events, timeline)
+	})
+
 	t.Run("EVT-216 every timeline event is exported once, in pages", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		first := f.completedRun(t, f.job,
