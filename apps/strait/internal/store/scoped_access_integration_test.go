@@ -259,6 +259,25 @@ func TestScopedInserts(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrJobGroupNotFound)
 	})
 
+	t.Run("DB-010 an insert stores the project and environment of the scope", func(t *testing.T) {
+		staging := newScopedEnvironment(t, ctx, q, a, nil)
+		connection := &domain.Connection{Provider: "github", ExternalAccountID: newID()}
+		require.NoError(t, q.CreateConnection(ctx, environmentScope(t, a, staging.ID), connection,
+			crypto.NewSecret([]byte("token"))))
+
+		var projectID, environmentID string
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT project_id, environment_id FROM connections WHERE id = $1`, connection.ID).
+			Scan(&projectID, &environmentID))
+		assert.Equal(t, a.id, projectID)
+		assert.Equal(t, staging.ID, environmentID)
+
+		_, err := q.GetConnection(ctx, a.project, connection.ID)
+		require.NoError(t, err)
+		_, err = q.GetConnection(ctx, b.project, connection.ID)
+		require.ErrorIs(t, err, store.ErrConnectionNotFound)
+	})
+
 	t.Run("DB-011 a payload naming another project writes nothing", func(t *testing.T) {
 		env := &domain.Environment{ProjectID: b.id, Name: "stray", Slug: "stray-" + newID()}
 		require.ErrorIs(t, q.CreateEnvironment(ctx, a.project, env), store.ErrScopeMismatch)
