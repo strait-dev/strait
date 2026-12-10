@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/google/uuid"
@@ -239,6 +240,9 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 	var successCount atomic.Int32
 	var quotaErrors atomic.Int32
 
+	memoryScope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
+
 	for i := range goroutines {
 		idx := i
 		wg.Go(func() {
@@ -250,7 +254,7 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 				Value:     json.RawMessage(fmt.Sprintf(`{"idx":%d,"data":"%s"}`, idx, strings.Repeat("x", 800))),
 				SizeBytes: 820,
 			}
-			err := testStore.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
+			err := testStore.UpsertJobMemoryWithQuota(ctx, memoryScope, mem, maxPerKey, maxPerJob)
 			if err == nil {
 				successCount.Add(1)
 			} else {
@@ -267,7 +271,7 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 
 	// With maxPerJob=4096 and each entry ~820 bytes, at most 4 should succeed.
 
-	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, job.ID)
+	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, memoryScope, job.ID)
 	require.NoError(t, err)
 	require.LessOrEqual(t,
 

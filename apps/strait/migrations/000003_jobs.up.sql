@@ -237,7 +237,7 @@ ALTER TABLE ONLY job_groups
     ADD CONSTRAINT job_groups_project_id_slug_key UNIQUE (project_id, slug);
 
 ALTER TABLE ONLY job_memory
-    ADD CONSTRAINT job_memory_job_id_memory_key_key UNIQUE (job_id, memory_key);
+    ADD CONSTRAINT job_memory_project_id_job_id_memory_key_key UNIQUE (project_id, job_id, memory_key);
 
 ALTER TABLE ONLY job_memory
     ADD CONSTRAINT job_memory_pkey PRIMARY KEY (id);
@@ -269,8 +269,6 @@ CREATE INDEX idx_endpoint_circuit_state_state ON endpoint_circuit_state USING bt
 CREATE INDEX idx_job_dependencies_depends_on_job_id ON job_dependencies USING btree (depends_on_job_id);
 
 CREATE INDEX idx_job_dependencies_job_id ON job_dependencies USING btree (job_id);
-
-CREATE INDEX idx_job_memory_job ON job_memory USING btree (job_id);
 
 CREATE INDEX idx_job_memory_ttl ON job_memory USING btree (ttl_expires_at) WHERE (ttl_expires_at IS NOT NULL);
 

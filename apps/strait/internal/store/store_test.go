@@ -551,7 +551,7 @@ func TestListJobMemory_QueryContainsLimit(t *testing.T) {
 		},
 	}
 	q := New(db)
-	_, _ = q.ListJobMemory(context.Background(), "job-1")
+	_, _ = q.ListJobMemory(context.Background(), scopedProject(unitScopeProjectID), "job-1")
 	assert.Contains(t,
 		capturedSQL, "LIMIT 10000")
 }

@@ -391,12 +391,12 @@ type EventSourceStore interface {
 
 // JobMemoryStore defines operations for job-level persistent memory.
 type JobMemoryStore interface {
-	UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) error
-	UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobMemory, maxPerKey, maxPerJob int) error
-	GetJobMemory(ctx context.Context, jobID, key string) (*domain.JobMemory, error)
-	ListJobMemory(ctx context.Context, jobID string) ([]domain.JobMemory, error)
-	DeleteJobMemory(ctx context.Context, jobID, key string) error
-	SumJobMemorySizeBytes(ctx context.Context, jobID string) (int, error)
+	UpsertJobMemory(ctx context.Context, scope ProjectScope, mem *domain.JobMemory) error
+	UpsertJobMemoryWithQuota(ctx context.Context, scope ProjectScope, mem *domain.JobMemory, maxPerKey, maxPerJob int) error
+	GetJobMemory(ctx context.Context, scope ProjectScope, jobID, key string) (*domain.JobMemory, error)
+	ListJobMemory(ctx context.Context, scope ProjectScope, jobID string) ([]domain.JobMemory, error)
+	DeleteJobMemory(ctx context.Context, scope ProjectScope, jobID, key string) error
+	SumJobMemorySizeBytes(ctx context.Context, scope ProjectScope, jobID string) (int, error)
 	DeleteExpiredJobMemory(ctx context.Context) (int64, error)
 }
 

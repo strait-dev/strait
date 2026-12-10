@@ -149,12 +149,12 @@ func TestJobMemory_DeleteJobMemory_HappyPath(t *testing.T) {
 		Value:     json.RawMessage(`"data"`),
 		SizeBytes: 4,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, mem, 1024,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 1024,
 		10))
-	require.NoError(t, q.DeleteJobMemory(ctx, job.
+	require.NoError(t, q.DeleteJobMemory(ctx, scopedProject(job.ProjectID), job.
 		ID, "session"))
 
-	got, err := q.GetJobMemory(ctx, job.ID, "session")
+	got, err := q.GetJobMemory(ctx, scopedProject(job.ProjectID), job.ID, "session")
 	require.NoError(t, err)
 	require.Nil(t, got)
 }
@@ -165,7 +165,7 @@ func TestJobMemory_DeleteJobMemory_NonexistentKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory-missing"))
-	require.NoError(t, q.DeleteJobMemory(ctx, job.
+	require.NoError(t, q.DeleteJobMemory(ctx, scopedProject(job.ProjectID), job.
 		ID, "nonexistent",
 	))
 
@@ -186,7 +186,7 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 		Value:     json.RawMessage(`"aaa"`),
 		SizeBytes: 3,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, mem1, 1024,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem1.ProjectID), mem1, 1024,
 		10))
 
 	mem2 := &domain.JobMemory{
@@ -196,16 +196,16 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 		Value:     json.RawMessage(`"bbb"`),
 		SizeBytes: 3,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, mem2, 1024,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem2.ProjectID), mem2, 1024,
 		10))
 
-	totalBefore, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	totalBefore, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Equal(t, 6, totalBefore)
-	require.NoError(t, q.DeleteJobMemory(ctx, job.
+	require.NoError(t, q.DeleteJobMemory(ctx, scopedProject(job.ProjectID), job.
 		ID, "key-a"))
 
-	totalAfter, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	totalAfter, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Equal(t, 3, totalAfter)
 }

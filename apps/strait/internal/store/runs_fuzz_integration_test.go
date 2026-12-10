@@ -143,11 +143,11 @@ func FuzzJobMemoryValue(f *testing.F) {
 			Value:     json.RawMessage(value),
 			SizeBytes: len(value),
 		}
-		if err := q.UpsertJobMemoryWithQuota(ctx, mem, 4096, 10); err != nil {
+		if err := q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 4096, 10); err != nil {
 			return
 		}
 
-		got, err := q.GetJobMemory(ctx, job.ID, "fuzz-key")
+		got, err := q.GetJobMemory(ctx, scopedProject(job.ProjectID), job.ID, "fuzz-key")
 		require.NoError(t, err)
 		require.NotNil(t, got)
 	})

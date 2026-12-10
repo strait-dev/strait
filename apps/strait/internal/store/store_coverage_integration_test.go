@@ -467,7 +467,7 @@ func TestDeleteExpiredJobMemory(t *testing.T) {
 	require.EqualValues(t, 1, deleted)
 
 	// Verify the non-expired row still exists.
-	remaining, err := q.ListJobMemory(ctx, job.ID)
+	remaining, err := q.ListJobMemory(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Len(t, remaining,
 

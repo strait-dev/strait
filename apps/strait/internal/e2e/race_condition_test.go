@@ -145,6 +145,9 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 	var wg conc.WaitGroup
 	var errCount atomic.Int32
 
+	memoryScope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
+
 	for i := range goroutines {
 		idx := i
 		wg.Go(func() {
@@ -156,7 +159,7 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 				Value:     json.RawMessage(fmt.Sprintf(`{"v":%d}`, idx)),
 				SizeBytes: 50,
 			}
-			if err := testStore.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob); err != nil {
+			if err := testStore.UpsertJobMemoryWithQuota(ctx, memoryScope, mem, maxPerKey, maxPerJob); err != nil {
 				errCount.Add(1)
 			}
 		})
@@ -164,7 +167,7 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 	wg.Wait()
 
 	// No deadlock or panic means success. Some quota errors are expected.
-	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, job.ID)
+	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, memoryScope, job.ID)
 	require.NoError(t, err)
 	require.LessOrEqual(t,
 

@@ -132,7 +132,7 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 				Value:     json.RawMessage(`"12345678"`),
 				SizeBytes: 8,
 			}
-			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, mem, 1024, 10)
+			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 1024, 10)
 		})
 	}
 
@@ -155,11 +155,11 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 	require.Equal(t, 1, successes)
 	require.Equal(t, 1, quotaErrors)
 
-	total, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	total, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Equal(t, 8, total)
 
-	items, err := q.ListJobMemory(ctx, job.ID)
+	items, err := q.ListJobMemory(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 }
@@ -180,7 +180,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		Value:     json.RawMessage(`"123456789"`),
 		SizeBytes: 9,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, initial,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(initial.ProjectID), initial,
 		1024, 10))
 
 	replacement := &domain.JobMemory{
@@ -190,7 +190,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		Value:     json.RawMessage(`"1234567890"`),
 		SizeBytes: 10,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, replacement,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(replacement.ProjectID), replacement,
 		1024,
 		10))
 
@@ -213,7 +213,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		Value:     json.RawMessage(`"1234567890"`),
 		SizeBytes: 10,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, sameReplacement,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(sameReplacement.ProjectID), sameReplacement,
 		1024,
 		10))
 
@@ -233,14 +233,14 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		afterNoopXmin,
 	)
 
-	got, err := q.GetJobMemory(ctx, job.ID, "profile")
+	got, err := q.GetJobMemory(ctx, scopedProject(job.ProjectID), job.ID, "profile")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, 10, got.
 		SizeBytes,
 	)
 
-	total, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	total, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Equal(t, 10, total)
 }
@@ -605,11 +605,11 @@ func TestDeleteJob_RemovesJobMemory(t *testing.T) {
 		Value:     json.RawMessage(`{"page":1}`),
 		SizeBytes: len(`{"page":1}`),
 	}
-	require.NoError(t, q.UpsertJobMemory(ctx,
+	require.NoError(t, q.UpsertJobMemory(ctx, scopedProject(memory.ProjectID),
 		memory))
 	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
-	memories, err := q.ListJobMemory(ctx, job.ID)
+	memories, err := q.ListJobMemory(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Empty(t, memories)
 }

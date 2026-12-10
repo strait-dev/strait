@@ -159,7 +159,6 @@ type RunStore interface {
 	RunBatchStore
 	RunStateStore
 	RunResourceStore
-	RunMemoryStore
 }
 
 // RunLifecycleStore handles run lookup, creation, transitions, replay, and DLQ
@@ -270,12 +269,6 @@ type RunResourceStore interface {
 	ListRunResourceSnapshots(ctx context.Context, runID string, from, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error)
 	CountRunIterations(ctx context.Context, runID string) (int, error)
 	CreateRunIteration(ctx context.Context, iter *domain.RunIteration) error
-}
-
-// RunMemoryStore handles per-job memory records used by SDK workflows.
-type RunMemoryStore interface {
-	UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) error
-	SumJobMemorySizeBytes(ctx context.Context, jobID string) (int, error)
 }
 
 type LogDrainStore interface {

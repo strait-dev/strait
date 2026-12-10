@@ -120,7 +120,7 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
 
-		left, err := q.ListJobMemory(ctx, job.ID)
+		left, err := q.ListJobMemory(ctx, scopedProject(job.ProjectID), job.ID)
 		require.NoError(t, err)
 		keys := make([]string, 0, len(left))
 		for _, mem := range left {
@@ -134,17 +134,17 @@ func TestRunsRetentionAndMemory(t *testing.T) {
 		doomed := mustCreateJob(t, ctx, q, testutil.ID("project-runs-251"))
 		other := mustCreateJob(t, ctx, q, testutil.ID("project-runs-251"))
 		for _, job := range []*domain.Job{doomed, other} {
-			require.NoError(t, q.UpsertJobMemory(ctx, &domain.JobMemory{
+			require.NoError(t, q.UpsertJobMemory(ctx, scopedProject(job.ProjectID), &domain.JobMemory{
 				JobID: job.ID, ProjectID: job.ProjectID, MemoryKey: "k", Value: []byte(`"v"`), SizeBytes: 3,
 			}))
 		}
 
 		require.NoError(t, q.DeleteJob(ctx, scopedProject(doomed.ProjectID), doomed.ID))
 
-		gone, err := q.ListJobMemory(ctx, doomed.ID)
+		gone, err := q.ListJobMemory(ctx, scopedProject(doomed.ProjectID), doomed.ID)
 		require.NoError(t, err)
 		assert.Empty(t, gone)
-		kept, err := q.ListJobMemory(ctx, other.ID)
+		kept, err := q.ListJobMemory(ctx, scopedProject(other.ProjectID), other.ID)
 		require.NoError(t, err)
 		assert.Len(t, kept, 1)
 	})

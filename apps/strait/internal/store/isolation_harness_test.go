@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/store"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -48,6 +50,7 @@ var isolationScoped = map[string]isolationCase{
 	"environments":     isolationEnvironment,
 	"idempotency_keys": isolationIdempotencyKey,
 	"job_groups":       isolationJobGroup,
+	"job_memory":       isolationJobMemory,
 	"project_settings": isolationProjectSettings,
 	"secrets":          isolationSecret,
 	"runs":             isolationRun,
@@ -80,6 +83,8 @@ var isolationScoped = map[string]isolationCase{
 	"canary_deployments": isolationCanary,
 	"batch_operations":   isolationBatchOperation,
 
+	"project_rate_limits": isolationProjectRateLimit,
+
 	"workflow_dead_letters": isolationWorkflowDeadLetter,
 }
 
@@ -101,9 +106,6 @@ var isolationUnscoped = map[string]string{
 	// A device code is looked up by the secret codes of one sign-in, before the
 	// caller has a project.
 	"cli_device_codes": "looked up by its secret codes",
-
-	"job_memory":          "P3-22",
-	"project_rate_limits": "P3-22",
 
 	"workers":      "phase 4",
 	"worker_tasks": "phase 4",
@@ -527,6 +529,64 @@ func isolationJobGroup(t *testing.T, ctx context.Context, q *store.Queries, owne
 		},
 		where: `id = $1`,
 		args:  []any{group.ID},
+	}
+}
+
+// Job memory is keyed by project and job, so a write from another project that
+// names the same job makes its own row.
+func isolationJobMemory(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	job := mustCreateJob(t, ctx, q, owner.ProjectID())
+	memory := domain.JobMemory{
+		JobID: job.ID, ProjectID: owner.ProjectID(), MemoryKey: "isolated",
+		Value: json.RawMessage(`"mine"`), SizeBytes: 6,
+	}
+	require.NoError(t, q.UpsertJobMemory(ctx, owner, &memory))
+	owned := func(m domain.JobMemory) bool { return m.ID == memory.ID }
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			got, err := q.GetJobMemory(ctx, scope, job.ID, memory.MemoryKey)
+			return got != nil && owned(*got), err
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListJobMemory(ctx, scope, job.ID)
+			if err != nil {
+				return false, err
+			}
+			size, err := q.SumJobMemorySizeBytes(ctx, scope, job.ID)
+			return slices.ContainsFunc(listed, owned) || size != 0, err
+		},
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			claimed := memory
+			claimed.Value = json.RawMessage(`"taken"`)
+			if err := isolationRefused(q.UpsertJobMemory(ctx, scope, &claimed), store.ErrScopeMismatch); err != nil {
+				return err
+			}
+			claimed.ProjectID = scope.ProjectID()
+			return q.UpsertJobMemoryWithQuota(ctx, scope, &claimed, 100, 100)
+		},
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return q.DeleteJobMemory(ctx, scope, job.ID, memory.MemoryKey)
+		},
+		where: `id = $1`,
+		args:  []any{memory.ID},
+	}
+}
+
+// The token bucket has one statement, which takes tokens from the bucket of the
+// project it is given. Another project's admission fills its own bucket.
+func isolationProjectRateLimit(t *testing.T, ctx context.Context, _ *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	buckets := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
+		DefaultMaxTokens: 10, DefaultRefillPerSec: 1, LocalLeaseSize: 1,
+	}, true)
+	require.NoError(t, buckets.TryConsume(ctx, owner.ProjectID()))
+	return isolationRow{
+		update: func(ctx context.Context, scope store.ProjectScope) error {
+			return buckets.TryConsumeN(ctx, scope.ProjectID(), 3)
+		},
+		where: `project_id = $1`,
+		args:  []any{owner.ProjectID()},
 	}
 }
 

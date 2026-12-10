@@ -273,7 +273,7 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 				Value:     []byte(`"value"`),
 				SizeBytes: 7,
 			}
-			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, mem, 1024, 100)
+			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 1024, 100)
 		})
 	}
 	wg.Wait()

@@ -43,16 +43,24 @@ func (e *JobMemoryQuotaError) Is(target error) bool {
 	}
 }
 
-func (q *Queries) UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) error {
-	q = q.forRecord(ctx, mem.ProjectID)
+// UpsertJobMemory writes one memory key of a job of the scope's project.
+func (q *Queries) UpsertJobMemory(ctx context.Context, scope ProjectScope, mem *domain.JobMemory) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemory")
 	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("upsert job memory: %w", err)
+	}
+	if mem.ProjectID != projectID {
+		return fmt.Errorf("upsert job memory: project_id: %w", ErrScopeMismatch)
+	}
 
 	query := `
 		WITH inserted AS (
 			INSERT INTO job_memory (job_id, project_id, memory_key, value, size_bytes, ttl_expires_at)
 			VALUES ($1, $2, $3, $4::jsonb, $5::int, $6::timestamptz)
-			ON CONFLICT (job_id, memory_key) DO NOTHING
+			ON CONFLICT (project_id, job_id, memory_key) DO NOTHING
 			RETURNING id, created_at, updated_at
 		),
 		updated AS (
@@ -61,7 +69,8 @@ func (q *Queries) UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) er
 			    size_bytes = $5::int,
 			    ttl_expires_at = $6::timestamptz,
 			    updated_at = NOW()
-			WHERE job_id = $1
+			WHERE project_id = $2
+			  AND job_id = $1
 			  AND memory_key = $3
 			  AND NOT EXISTS (SELECT 1 FROM inserted)
 			  AND (
@@ -78,14 +87,15 @@ func (q *Queries) UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) er
 			UNION ALL
 			SELECT id, created_at, updated_at
 			FROM job_memory
-			WHERE job_id = $1
+			WHERE project_id = $2
+			  AND job_id = $1
 			  AND memory_key = $3
 			  AND NOT EXISTS (SELECT 1 FROM inserted)
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT id, created_at, updated_at FROM selected LIMIT 1`
 
-	err := q.db.QueryRow(ctx, query,
+	err = q.db.QueryRow(ctx, query,
 		mem.JobID, mem.ProjectID, mem.MemoryKey, mem.Value, mem.SizeBytes, mem.TTLExpiresAt,
 	).Scan(&mem.ID, &mem.CreatedAt, &mem.UpdatedAt)
 	if err != nil {
@@ -94,7 +104,9 @@ func (q *Queries) UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) er
 	return nil
 }
 
-func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobMemory, maxPerKey, maxPerJob int) error {
+// UpsertJobMemoryWithQuota is UpsertJobMemory held to the size limits, under a
+// per job advisory lock so that concurrent writers cannot pass them together.
+func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, scope ProjectScope, mem *domain.JobMemory, maxPerKey, maxPerJob int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemoryWithQuota")
 	defer span.End()
 
@@ -102,6 +114,10 @@ func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobM
 		return &JobMemoryQuotaError{Kind: jobMemoryQuotaKindPerKey, Max: maxPerKey}
 	}
 
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("upsert job memory with quota: %w", err)
+	}
 	_, ok := q.db.(TxBeginner)
 	if !ok {
 		return fmt.Errorf("upsert job memory with quota: db does not support transactions")
@@ -112,12 +128,12 @@ func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobM
 			return fmt.Errorf("advisory lock: %w", err)
 		}
 
-		existing, err := txQ.GetJobMemory(ctx, mem.JobID, mem.MemoryKey)
+		existing, err := txQ.GetJobMemory(ctx, scope, mem.JobID, mem.MemoryKey)
 		if err != nil {
 			return fmt.Errorf("get existing job memory: %w", err)
 		}
 
-		currentTotal, err := txQ.SumJobMemorySizeBytes(ctx, mem.JobID)
+		currentTotal, err := txQ.SumJobMemorySizeBytes(ctx, scope, mem.JobID)
 		if err != nil {
 			return fmt.Errorf("sum job memory size: %w", err)
 		}
@@ -130,7 +146,7 @@ func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobM
 			return &JobMemoryQuotaError{Kind: jobMemoryQuotaKindPerJob, Max: maxPerJob}
 		}
 
-		if err := txQ.UpsertJobMemory(ctx, mem); err != nil {
+		if err := txQ.UpsertJobMemory(ctx, scope, mem); err != nil {
 			return fmt.Errorf("upsert job memory: %w", err)
 		}
 		return nil
@@ -178,12 +194,12 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scop
 			return fmt.Errorf("advisory lock: %w", err)
 		}
 
-		existing, err := txQ.GetJobMemory(ctx, mem.JobID, mem.MemoryKey)
+		existing, err := txQ.GetJobMemory(ctx, scope, mem.JobID, mem.MemoryKey)
 		if err != nil {
 			return fmt.Errorf("get existing job memory: %w", err)
 		}
 
-		currentTotal, err := txQ.SumJobMemorySizeBytes(ctx, mem.JobID)
+		currentTotal, err := txQ.SumJobMemorySizeBytes(ctx, scope, mem.JobID)
 		if err != nil {
 			return fmt.Errorf("sum job memory size: %w", err)
 		}
@@ -196,25 +212,31 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scop
 			return &JobMemoryQuotaError{Kind: jobMemoryQuotaKindPerJob, Max: maxPerJob}
 		}
 
-		if err := txQ.UpsertJobMemory(ctx, mem); err != nil {
+		if err := txQ.UpsertJobMemory(ctx, scope, mem); err != nil {
 			return fmt.Errorf("upsert job memory: %w", err)
 		}
 		return nil
 	})
 }
 
-func (q *Queries) GetJobMemory(ctx context.Context, jobID, key string) (*domain.JobMemory, error) {
+// GetJobMemory returns one unexpired memory key, or nil when there is none.
+func (q *Queries) GetJobMemory(ctx context.Context, scope ProjectScope, jobID, key string) (*domain.JobMemory, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobMemory")
 	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job memory: %w", err)
+	}
 
 	query := `
 		SELECT id, job_id, project_id, memory_key, value, size_bytes, ttl_expires_at, created_at, updated_at
 		FROM job_memory
-		WHERE job_id = $1 AND memory_key = $2
+		WHERE project_id = $3 AND job_id = $1 AND memory_key = $2
 		  AND (ttl_expires_at IS NULL OR ttl_expires_at > NOW())`
 
 	var mem domain.JobMemory
-	err := q.db.QueryRow(ctx, query, jobID, key).Scan(
+	err = q.db.QueryRow(ctx, query, jobID, key, projectID).Scan(
 		&mem.ID, &mem.JobID, &mem.ProjectID, &mem.MemoryKey, &mem.Value,
 		&mem.SizeBytes, &mem.TTLExpiresAt, &mem.CreatedAt, &mem.UpdatedAt,
 	)
@@ -228,7 +250,7 @@ func (q *Queries) GetJobMemory(ctx context.Context, jobID, key string) (*domain.
 }
 
 // GetJobMemoryForActiveRun returns a memory row only if the supplied run is
-// active for the given attempt. The job-memory table is keyed on job_id, so
+// active for the given attempt. Memory is keyed on the job, so
 // we additionally cross-check that the run identifies the same job.
 func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, scope ProjectScope, runID, jobID, key string, attempt int) (*domain.JobMemory, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobMemoryForActiveRun")
@@ -237,7 +259,7 @@ func (q *Queries) GetJobMemoryForActiveRun(ctx context.Context, scope ProjectSco
 	if err := q.requireRunHeld(ctx, scope, runID, jobID, attempt); err != nil {
 		return nil, err
 	}
-	return q.GetJobMemory(ctx, jobID, key)
+	return q.GetJobMemory(ctx, scope, jobID, key)
 }
 
 // ListJobMemoryForActiveRun mirrors ListJobMemory but rejects callers whose
@@ -249,22 +271,28 @@ func (q *Queries) ListJobMemoryForActiveRun(ctx context.Context, scope ProjectSc
 	if err := q.requireRunHeld(ctx, scope, runID, jobID, attempt); err != nil {
 		return nil, err
 	}
-	return q.ListJobMemory(ctx, jobID)
+	return q.ListJobMemory(ctx, scope, jobID)
 }
 
-func (q *Queries) ListJobMemory(ctx context.Context, jobID string) ([]domain.JobMemory, error) {
+// ListJobMemory returns the unexpired memory of a job, by key.
+func (q *Queries) ListJobMemory(ctx context.Context, scope ProjectScope, jobID string) ([]domain.JobMemory, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobMemory")
 	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list job memory: %w", err)
+	}
 
 	query := `
 		SELECT id, job_id, project_id, memory_key, value, size_bytes, ttl_expires_at, created_at, updated_at
 		FROM job_memory
-		WHERE job_id = $1
+		WHERE project_id = $2 AND job_id = $1
 		  AND (ttl_expires_at IS NULL OR ttl_expires_at > NOW())
 		ORDER BY memory_key ASC
 		LIMIT 10000`
 
-	rows, err := q.db.Query(ctx, query, jobID)
+	rows, err := q.db.Query(ctx, query, jobID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list job memory: %w", err)
 	}
@@ -284,11 +312,18 @@ func (q *Queries) ListJobMemory(ctx context.Context, jobID string) ([]domain.Job
 	return items, rows.Err()
 }
 
-func (q *Queries) DeleteJobMemory(ctx context.Context, jobID, key string) error {
+// DeleteJobMemory removes one memory key. A key that is not there is no error.
+func (q *Queries) DeleteJobMemory(ctx context.Context, scope ProjectScope, jobID, key string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobMemory")
 	defer span.End()
 
-	_, err := q.db.Exec(ctx, `DELETE FROM job_memory WHERE job_id = $1 AND memory_key = $2`, jobID, key)
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete job memory: %w", err)
+	}
+	_, err = q.db.Exec(ctx,
+		`DELETE FROM job_memory WHERE project_id = $3 AND job_id = $1 AND memory_key = $2`,
+		jobID, key, projectID)
 	if err != nil {
 		return fmt.Errorf("delete job memory: %w", err)
 	}
@@ -334,14 +369,20 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, scope Project
 	return nil
 }
 
-func (q *Queries) SumJobMemorySizeBytes(ctx context.Context, jobID string) (int, error) {
+// SumJobMemorySizeBytes returns the size of the unexpired memory of a job.
+func (q *Queries) SumJobMemorySizeBytes(ctx context.Context, scope ProjectScope, jobID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SumJobMemorySizeBytes")
 	defer span.End()
 
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return 0, fmt.Errorf("sum job memory size: %w", err)
+	}
 	var total int
-	err := q.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(size_bytes), 0) FROM job_memory WHERE job_id = $1 AND (ttl_expires_at IS NULL OR ttl_expires_at > NOW())`,
-		jobID,
+	err = q.db.QueryRow(ctx,
+		`SELECT COALESCE(SUM(size_bytes), 0) FROM job_memory
+		 WHERE project_id = $2 AND job_id = $1 AND (ttl_expires_at IS NULL OR ttl_expires_at > NOW())`,
+		jobID, projectID,
 	).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("sum job memory size: %w", err)
