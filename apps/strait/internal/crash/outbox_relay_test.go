@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -435,37 +436,72 @@ func TestOutboxRelayDatabaseRestart(t *testing.T) {
 	})
 }
 
-// TestOutboxRelayRedisOutage cuts the relays off from Redis. Live updates are
-// best effort, so an outage must not hold back the durable sinks or a handover.
+// TestOutboxRelayRedisOutage cuts every process off from Redis for two minutes.
+// Live updates are best effort, so the outage must not hold back a run, the
+// durable sinks, or a handover.
 func TestOutboxRelayRedisOutage(t *testing.T) {
-	const outage = 40 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
+	const (
+		outage = 2 * time.Minute
+		// every is how often a batch is published and a run triggered.
+		every = 10 * time.Second
+		// bound is how long a batch or a run may take while Redis is down.
+		bound = 20 * time.Second
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(7*time.Minute))
 	defer cancel()
 	s := startRelayStack(t, nil)
 	proxy, err := s.ProxyRedis(ctx)
 	require.NoError(t, err)
+	jobID, err := s.CreateJob(ctx, JobSpec{Name: "redis-outage"})
+	require.NoError(t, err)
 
-	t.Run("DUR-067 EVT-048 delivery rows are written and leadership moves while Redis is down", func(t *testing.T) {
+	t.Run("DUR-067 EVT-048 runs finish, delivery rows are written and leadership moves while Redis is down for two minutes", func(t *testing.T) {
 		p := s.leaderA(ctx, t)
 		ids := publishRuns(ctx, t, p, relayRunIDs(3)...)
 		require.NoError(t, p.Feed.Wait(ctx, relayPollBound, ids))
 
 		down := time.Now()
 		proxy.Failover(outage)
-		for range 5 {
-			ids = append(ids, publishRuns(ctx, t, p, relayRunIDs(10)...)...)
+		var slowestRun, slowestPublish time.Duration
+		var killed bool
+		rounds := 0
+		for next := down; next.Before(down.Add(outage - bound)); next = next.Add(every) {
+			require.NoError(t, waitUntil(ctx, next))
+			if !killed && time.Since(down) >= outage/2 {
+				_, err := s.KillRelayLeader(ctx, s.a)
+				require.NoError(t, err)
+				killed = true
+			}
+			rounds++
+			ids = append(ids, publishRuns(ctx, t, p, relayRunIDs(5)...)...)
+			slowestPublish = max(slowestPublish, requirePublished(ctx, t, p, bound))
+
+			started := time.Now()
+			runCtx, stop := context.WithTimeout(ctx, bound)
+			status, err := func() (domain.RunStateName, error) {
+				runID, err := s.TriggerRun(runCtx, jobID, fmt.Sprintf("redis-down-%d", rounds))
+				if err != nil {
+					return "", err
+				}
+				return s.WaitRunStatus(runCtx, runID, isTerminal)
+			}()
+			stop()
+			require.NoError(t, err, "run %d, %s into the outage", rounds, time.Since(down).Round(time.Second))
+			require.Equal(t, domain.RunStateCompleted, status, "run %d", rounds)
+			slowestRun = max(slowestRun, time.Since(started))
 		}
-		requirePublished(ctx, t, p, outage/2)
-		_, err := s.KillRelayLeader(ctx, s.a)
-		require.NoError(t, err)
-		ids = append(ids, publishRuns(ctx, t, p, relayRunIDs(10)...)...)
-		requirePublished(ctx, t, p, outage/2)
+		require.True(t, killed, "the relay leader was never killed")
 		require.Less(t, time.Since(down), outage, "the checks must finish before Redis returns")
 		assertDeliveredOnce(ctx, t, p, ids)
+		_, refused := proxy.Stats()
+		require.Positive(t, refused, "nothing tried Redis while it was down")
 
 		require.NoError(t, sleepCtx(ctx, time.Until(down.Add(outage))))
+		back := time.Now()
 		after := publishRuns(ctx, t, p, uuid.NewString())
 		require.NoError(t, p.Feed.Wait(ctx, 10*time.Second, after), "live updates did not resume")
+		t.Logf("%d runs and %d events during %s without redis: slowest run %s, slowest publish %s, %d refused connections, live again %s after it returned",
+			rounds, len(ids), outage, slowestRun.Round(time.Millisecond), slowestPublish.Round(time.Millisecond), refused, time.Since(back).Round(time.Millisecond))
 	})
 }
 
