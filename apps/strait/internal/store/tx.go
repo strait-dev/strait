@@ -65,7 +65,7 @@ func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Q
 
 	for attempt := 0; ; attempt++ {
 		err := q.runTxOnce(ctx, beginner, fn)
-		if err == nil || !isTxConflict(err) {
+		if err == nil || !IsTxConflict(err) {
 			return err
 		}
 		if attempt >= retries {
@@ -108,7 +108,9 @@ func (q *Queries) runTxOnce(ctx context.Context, beginner TxBeginner, fn func(co
 	return nil
 }
 
-func isTxConflict(err error) bool {
+// IsTxConflict reports whether PostgreSQL aborted a transaction because it
+// collided with another one (SQLSTATE 40001 or 40P01).
+func IsTxConflict(err error) bool {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {
 		return false

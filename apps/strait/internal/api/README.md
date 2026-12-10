@@ -70,7 +70,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    any work). `requireUUIDPath` is attached by the router `routes()` registers on, so a new route needs
    nothing: every path parameter is a uuid key unless `path_ids.go` lists it as text. A parameter that
    is no UUID is a 404 before the handler runs; every spelling of a UUID (hyphenated or not, braced,
-   urn) is accepted and reaches the handler in canonical form.
+   urn) is accepted and reaches the handler in canonical form. Ids in a query or a body are spelled the
+   same way when they are bound (`huma_bridge.go`): every field named `ids`, `..._id` or `..._ids` is
+   a uuid key unless `path_ids.go` lists it as text.
 4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any
    transaction, and a workflow trigger tops up the project's rate limit lease first
    (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
@@ -86,11 +88,16 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    exception). An audit entry about a refused request is written outside that transaction by
    `emitAuditEventAsync`. The response buffered under the transaction is released only after the
    commit or rollback. The idempotency key's result is stored in the same transaction. A handler
-   returns a failed call as `internalError(message, err)` (`internal_error.go`). When `err` is a
-   statement the database refused (a duplicate, a missing or referenced row, a value that is no UUID),
-   `respondError` and `writeTypedError` answer the client error `store.RefusalOf` names instead, so no
-   handler maps a constraint by hand; any other 500 is logged with its cause and request id. A 4xx or a
+   returns a failed call as `internalError(message, err)` (`internal_error.go`), and `answerOf`
+   (`error_answer.go`) reads it for `writeTypedError`, `respondServerError` and each item of a bulk
+   request. When `err` is a statement the database refused (a duplicate, a missing or referenced row,
+   a value it cannot store) the answer is the client error `store.RefusalOf` names, so no handler maps
+   a constraint by hand. A deadlock, a serialization failure or a lock wait that timed out answers 503
+   asking for a retry. Any other failure is a 500, logged with its cause and request id. A 4xx or a
    503 a handler chose is never rewritten.
+
+   A bulk request runs each item through `runItem` (`bulk_item.go`): a savepoint of its own, the same
+   reading of its error, and no idempotency replay when the server failed an item.
 7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
    buffered transaction and use the project context only, so the handler must filter by project.
 8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,
@@ -109,7 +116,11 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - A write holds one connection from its first statement to its commit. Keep slow work (outbound
   calls, large reads) out of the transaction.
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
-  and never memoized, and a non-2xx response releases the key.
+  and never memoized. A non-2xx response releases the key, and so does a 2xx whose handler called
+  `forgetIdempotentResult` because the server failed part of the work.
+- A transaction that holds more than one unique key or advisory lock takes them in one order:
+  batch job creates insert by project and slug (`specs/batch-create`), bulk workflow replays go by
+  workflow (`specs/bulk-replay`).
 - A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.

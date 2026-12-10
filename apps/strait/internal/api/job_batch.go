@@ -1,12 +1,16 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -54,55 +58,77 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many jobs in batch (max %d)", maxBatchSize))
 	}
 
-	// Without a request transaction each item commits on its own and holds
-	// nothing for the next one.
-	if tx, ok := store.TxFromContext(ctx); ok {
-		if err := store.LockJobBatchCreate(ctx, tx, projectIDFromContext(ctx)); err != nil {
-			return nil, internalError("failed to create jobs", err)
-		}
+	// Every item is checked before the first is stored, so no slug is held while
+	// the endpoints of another item are looked up.
+	jobs := make([]*domain.Job, len(req.Jobs))
+	failures := make([]*itemFailure, len(req.Jobs))
+	for i := range req.Jobs {
+		failures[i] = s.runItem(ctx, "batch job create", func(itemCtx context.Context) error {
+			var err error
+			jobs[i], err = s.prepareJob(itemCtx, req.Jobs[i])
+			return err
+		}, "index", i)
+	}
+	for _, i := range batchInsertOrder(jobs, failures) {
+		failures[i] = s.runItem(ctx, "batch job create", func(itemCtx context.Context) error {
+			return s.storeJob(itemCtx, jobs[i], "failed to create job")
+		}, "index", i)
 	}
 
 	var resp BatchCreateJobsResponse
-	for i, jobReq := range req.Jobs {
-		// A statement the database refuses aborts the transaction it ran on, so
-		// each item has a savepoint of its own: one refused item leaves the
-		// others to be created.
-		var job *domain.Job
-		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
-			var err error
-			job, err = s.createJob(itemCtx, jobReq)
-			return err
-		})
-		if err != nil {
-			message, serverFault := itemFailure(ctx, "batch job create", err, "index", i)
-			if serverFault {
-				// A retry with the same key must try the item again.
-				forgetIdempotentResult(ctx)
-			}
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: message})
+	// A batch with nothing created is the caller's to fix when any item was
+	// refused, and worth sending again when the server failed them all.
+	status := http.StatusServiceUnavailable
+	for i, failure := range failures {
+		if failure == nil {
+			resp.Created = append(resp.Created, *jobs[i])
 			continue
 		}
-
-		resp.Created = append(resp.Created, *job)
-	}
-
-	if len(resp.Created) == 0 && len(resp.Errors) > 0 {
-		return nil, &rawStatusError{status: http.StatusBadRequest, body: resp}
-	}
-
-	if len(resp.Created) > 0 {
-		ids := make([]string, 0, len(resp.Created))
-		for i := range resp.Created {
-			ids = append(ids, resp.Created[i].ID)
+		if failure.status < http.StatusInternalServerError {
+			status = http.StatusBadRequest
 		}
-		s.emitAuditEvent(ctx, domain.AuditActionJobBatchCreated, "job", "", map[string]any{
+		resp.Errors = append(resp.Errors, BatchError{Index: i, Message: failure.message})
+	}
+	if len(resp.Created) == 0 {
+		return nil, &rawStatusError{status: status, body: resp}
+	}
+	s.auditBatchCreate(ctx, resp)
+
+	return &BatchCreateJobsOutput{Body: resp}, nil
+}
+
+// batchInsertOrder is the order the prepared jobs of a batch are inserted in. A
+// batch holds each slug it inserted until it commits, and an insert of a held
+// slug waits for the holder, so every batch inserts in one order of (project,
+// slug) and no two wait for each other (specs/batch-create).
+func batchInsertOrder(jobs []*domain.Job, failures []*itemFailure) []int {
+	order := make([]int, 0, len(jobs))
+	for i := range jobs {
+		if failures[i] == nil {
+			order = append(order, i)
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Or(
+			strings.Compare(jobs[a].ProjectID, jobs[b].ProjectID),
+			strings.Compare(jobs[a].Slug, jobs[b].Slug),
+		)
+	})
+	return order
+}
+
+// auditBatchCreate writes one entry in each project the batch created jobs in:
+// an internal caller that names no project may create in several.
+func (s *Server) auditBatchCreate(ctx context.Context, resp BatchCreateJobsResponse) {
+	byProject := lo.PartitionBy(resp.Created, func(job domain.Job) string { return job.ProjectID })
+	for _, jobs := range byProject {
+		ids := lo.Map(jobs, func(job domain.Job, _ int) string { return job.ID })
+		s.emitAuditEvent(auditContextWithProject(ctx, jobs[0].ProjectID), domain.AuditActionJobBatchCreated, "job", "", map[string]any{
 			"count":   len(ids),
 			"job_ids": ids,
 			"errors":  len(resp.Errors),
 		})
 	}
-
-	return &BatchCreateJobsOutput{Body: resp}, nil
 }
 
 // BatchEnableJobsInput is the typed input for batch enabling jobs.

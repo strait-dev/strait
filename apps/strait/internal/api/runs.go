@@ -480,17 +480,20 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		}
 	}
 
-	// Each dead letter is replayed in its own transaction, so one that cannot be
-	// does not undo the others.
 	runs := make([]domain.JobRun, 0, len(runIDs))
 	skipped := make([]string, 0)
 	var firstErr error
 	for _, runID := range runIDs {
-		replayRun, err := s.bulkReplayDeadLetterRun(ctx, runID)
-		if err != nil {
+		var replayRun *domain.JobRun
+		failure := s.runItem(ctx, "bulk replay dead letter run", func(itemCtx context.Context) error {
+			var err error
+			replayRun, err = s.bulkReplayDeadLetterRun(itemCtx, runID)
+			return err
+		}, "run_id", runID)
+		if failure != nil {
 			skipped = append(skipped, runID)
-			if firstErr == nil && !errors.Is(err, store.ErrRunConflict) {
-				firstErr = err
+			if firstErr == nil && !errors.Is(failure.err, errRunNotReplayable) {
+				firstErr = failure.err
 			}
 			continue
 		}
@@ -538,14 +541,17 @@ func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*do
 		return nil, err
 	}
 	if !original.Status.IsDeadLetter() {
-		return nil, store.ErrRunConflict
+		return nil, errRunNotReplayable
 	}
 	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-dlq-replay"})
 	if err != nil {
 		return nil, err
 	}
 	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
-		return nil, err
+		if errors.Is(err, store.ErrRunConflict) && !errors.Is(err, store.ErrRunAlreadyReplayed) {
+			return nil, errRunNotReplayable
+		}
+		return nil, replayError(err)
 	}
 	return replayRun, nil
 }
@@ -799,22 +805,22 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 	replayed := 0
 
 	for _, runID := range req.RunIDs {
-		// A savepoint of its own, so a run that cannot be replayed leaves
-		// nothing behind and the others replay.
 		var replayRun *domain.JobRun
-		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
+		failure := s.runItem(ctx, "bulk replay run", func(itemCtx context.Context) error {
 			var err error
 			replayRun, err = s.bulkReplayRun(itemCtx, runID)
 			return err
-		})
+		}, "run_id", runID)
 		switch {
-		case errors.Is(err, errRunNotReplayable):
-			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: errRunNotReplayable.Error()})
-		case err != nil:
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayItemError(ctx, runID, err)})
-		default:
+		case failure == nil:
 			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"})
 			replayed++
+		case errors.Is(failure.err, errRunNotReplayable):
+			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: failure.message})
+		case errors.Is(failure.err, errReplayJobMissing), errors.Is(failure.err, errReplayJobDisabled):
+			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "job not found or disabled"})
+		default:
+			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: failure.message})
 		}
 	}
 

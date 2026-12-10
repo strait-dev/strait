@@ -63,6 +63,8 @@ which function or statement each action stands for.
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [job-chain](job-chain/README.md) | a run that chains to another job or workflow: the pending-chain row written with the ending move, a crash before the start, the relay, a start that stalls past its grace, and one start per source run |
 | [workflowrun](workflowrun/README.md) | a workflow run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts, compensation, retry and the stalled-run pass |
+| [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts, slug conflicts and deadlock victims |
+| [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
 | [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, shutdown and crashes |
 | [common](common/README.md) | not a model: the run, workflow run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |

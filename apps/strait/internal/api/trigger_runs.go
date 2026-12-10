@@ -78,12 +78,13 @@ func (s *Server) checkTriggerDeadLetterLimit(ctx context.Context, projectID, job
 	return internalError("failed to check the dead letter limit", err)
 }
 
-// withTriggerTx runs fn so that what it wrote is undone when it fails. The
-// request transaction also rolls back on a 4xx, but a trigger that fails midway
-// keeps working on that transaction, so work that must not survive the failure
-// goes on a savepoint under it, or on a transaction of its own when the request
-// has none. A caller that already holds one passes it as tx.
-func (s *Server) withTriggerTx(ctx context.Context, tx store.DBTX, fn func(context.Context, store.DBTX) error) error {
+// inSavepoint runs fn so that what it wrote is undone when it fails. The
+// request transaction also rolls back on a 4xx, but a request that goes on after
+// a failure (a trigger midway, the next item of a bulk request) keeps working on
+// that transaction, so work that must not survive the failure goes on a
+// savepoint under it, or on a transaction of its own when the request has none.
+// A caller that already holds one passes it as tx.
+func (s *Server) inSavepoint(ctx context.Context, tx store.DBTX, fn func(context.Context, store.DBTX) error) error {
 	if tx != nil {
 		return fn(ctx, tx)
 	}

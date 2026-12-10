@@ -93,7 +93,7 @@ func (s *Server) sessionAuth(next http.Handler) http.Handler {
 		token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		authenticator := access.SessionAuthenticator{Verifier: *s.sessions, Store: s.store, Lockout: s.authLimiter}
 		actor, session, err := authenticator.Authenticate(r.Context(), clientIPFromRequest(r, s.trustedProxies),
-			token, canonicalProjectID(strings.TrimSpace(r.Header.Get("X-Project-Id"))))
+			token, canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))))
 		if err != nil {
 			s.refuseSession(w, r, err)
 			return

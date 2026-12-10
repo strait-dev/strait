@@ -53,8 +53,6 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	// Enforce plan gates on the cloned job's properties.
-
 	clone := &domain.Job{
 		ProjectID:                 source.ProjectID,
 		GroupID:                   source.GroupID,
@@ -112,20 +110,12 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	if err := s.requireChainEnvironment(ctx, clone); err != nil {
 		return nil, err
 	}
-	if err := s.admitCreateJob(ctx, clone); err != nil {
-		return nil, err
-	}
 	clone.EndpointSigningSecret, err = s.ensureEndpointSigningSecret(clone.EndpointSigningSecret)
 	if err != nil {
 		return nil, internalError("failed to generate signing secret", err)
 	}
-
-	if err := s.store.CreateJob(ctx, clone); err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
-			return nil, err
-		}
-		return nil, internalError("failed to clone job", err)
+	if err := s.storeJob(ctx, clone, "failed to clone job"); err != nil {
+		return nil, err
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionJobCloned, "job", clone.ID, map[string]any{

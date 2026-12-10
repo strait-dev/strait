@@ -3,13 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 	chimw "github.com/go-chi/chi/v5/middleware"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"strait/internal/store"
 )
@@ -54,14 +52,13 @@ func answerOf(err error) errorAnswer {
 }
 
 // answerOfCause reads an error that names no status: a value the database or the
-// store refused, a write that lost to a concurrent one, or a failure of the
-// server.
+// store refused, a write that lost to a concurrent one (or gave up waiting for
+// it), or a failure of the server.
 func answerOfCause(cause error) errorAnswer {
 	if status, message, refused := store.RefusalOf(cause); refused {
 		return errorAnswer{status: status, body: APIError{Message: message}, cause: cause}
 	}
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001") {
+	if store.IsTxConflict(cause) || errors.Is(store.ClassifyDBError(cause), store.ErrLockTimeout) {
 		return errorAnswer{status: http.StatusServiceUnavailable, body: APIError{Message: concurrentWriteMessage}, cause: cause}
 	}
 	return errorAnswer{status: http.StatusInternalServerError, body: APIError{Message: internalErrorMessage}, cause: cause}
@@ -84,20 +81,4 @@ func (a errorAnswer) log(ctx context.Context, op string, attrs ...any) {
 		"request_id", chimw.GetReqID(ctx), "error", a.cause,
 	}, attrs...)
 	slog.Log(ctx, level, message, attrs...)
-}
-
-// itemFailure is what a bulk request says about one item that err failed, and
-// whether the fault is the server's rather than the item's. Its cause is logged,
-// and a server fault names the request so the line can be found.
-func itemFailure(ctx context.Context, op string, err error, attrs ...any) (message string, serverFault bool) {
-	answer := answerOf(err)
-	answer.log(ctx, op, attrs...)
-	if answer.status < http.StatusInternalServerError {
-		return answer.body.Message, false
-	}
-	message = answer.body.Message
-	if answer.status == http.StatusInternalServerError {
-		message = "internal error"
-	}
-	return fmt.Sprintf("%s (request id %s)", message, chimw.GetReqID(ctx)), true
 }

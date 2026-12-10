@@ -82,6 +82,8 @@ This lets you model fan-out and fan-in without writing polling code.
 | `sleep` | Wait for a duration without keeping a worker busy. |
 | `sub_workflow` | Reuse another workflow as a step. |
 
+A workflow cannot name itself in a `sub_workflow` step.
+
 ## Passing Data Between Steps
 
 Each step receives the workflow payload, its own configured payload, and outputs from parent steps.

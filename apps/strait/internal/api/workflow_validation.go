@@ -52,6 +52,8 @@ func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.Workflow
 	return steps
 }
 
+// validateWorkflowStepProjectReferences holds every job and sub-workflow of the
+// steps to the workflow's project. Its errors name their status.
 func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, projectID string, steps []workflowStepRequest) error {
 	seenJobs := make(map[string]struct{})
 	for _, step := range steps {
@@ -64,22 +66,28 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 			}
 			seenJobs[jobID] = struct{}{}
 			job, err := s.projectJob(ctx, jobID)
+			if errors.Is(err, store.ErrJobNotFound) {
+				return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown job %s", step.StepRef, jobID))
+			}
 			if err != nil {
-				return fmt.Errorf("step %s references unknown job %s", step.StepRef, jobID)
+				return internalError("failed to check the jobs of the workflow", fmt.Errorf("get job of step %s: %w", step.StepRef, err))
 			}
 			if job != nil && job.ProjectID != projectID {
-				return fmt.Errorf("step %s references job outside workflow project", step.StepRef)
+				return huma.Error400BadRequest(fmt.Sprintf("step %s references job outside workflow project", step.StepRef))
 			}
 		}
 		if step.SubWorkflowID == "" {
 			continue
 		}
 		wf, err := s.tenantWorkflow(ctx, step.SubWorkflowID)
+		if errors.Is(err, store.ErrWorkflowNotFound) {
+			return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID))
+		}
 		if err != nil {
-			return fmt.Errorf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID)
+			return internalError("failed to check the sub-workflows of the workflow", fmt.Errorf("get sub_workflow of step %s: %w", step.StepRef, err))
 		}
 		if wf != nil && wf.ProjectID != projectID {
-			return fmt.Errorf("step %s references sub_workflow outside workflow project", step.StepRef)
+			return huma.Error400BadRequest(fmt.Sprintf("step %s references sub_workflow outside workflow project", step.StepRef))
 		}
 	}
 	return nil

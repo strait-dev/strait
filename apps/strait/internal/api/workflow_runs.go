@@ -8,9 +8,9 @@ import (
 	"sort"
 	"time"
 
-	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/workflow"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -377,6 +377,16 @@ func (s *Server) loadScopedWorkflowRunForStepMutation(ctx context.Context, workf
 	return run, nil
 }
 
+// stepActionError answers a failed approve, skip or force-complete: what the
+// step does not allow is the caller's to know, and anything else is ours.
+func stepActionError(failed string, err error) error {
+	var refused *workflow.StepRefusedError
+	if errors.As(err, &refused) {
+		return huma.Error400BadRequest(refused.Error())
+	}
+	return internalError(failed, err)
+}
+
 type ApproveWorkflowStepInput struct {
 	WorkflowRunID string                     `path:"workflowRunID"`
 	StepRef       string                     `path:"stepRef"`
@@ -404,7 +414,7 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 	}
 
 	if err := s.workflowCallback.ApproveStep(ctx, input.WorkflowRunID, input.StepRef, approver); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, stepActionError("failed to approve workflow step", err)
 	}
 
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
@@ -450,7 +460,7 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 	}
 
 	if err := s.workflowCallback.SkipStep(ctx, input.WorkflowRunID, input.StepRef, input.Body.Reason, actorFromContext(ctx)); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, stepActionError("failed to skip workflow step", err)
 	}
 
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
@@ -489,7 +499,7 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 	}
 
 	if err := s.workflowCallback.ForceCompleteStep(ctx, input.WorkflowRunID, input.StepRef, input.Body.Result); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, stepActionError("failed to force-complete workflow step", err)
 	}
 
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
@@ -865,145 +875,4 @@ func (s *Server) handleGetWorkflowRunTimeline(ctx context.Context, input *GetWor
 
 	resp := buildWorkflowRunTimeline(run, stepRuns, time.Now())
 	return &GetWorkflowRunTimelineOutput{Body: resp}, nil
-}
-
-type BulkCancelWorkflowRunsRequest struct {
-	WorkflowRunIDs []string `json:"workflow_run_ids" validate:"required,min=1,max=100"`
-}
-type BulkCancelWorkflowRunsInput struct {
-	Body BulkCancelWorkflowRunsRequest
-}
-type BulkCancelWorkflowRunsOutput struct{ Body any }
-
-func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCancelWorkflowRunsInput) (*BulkCancelWorkflowRunsOutput, error) {
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	if err := s.checkIDList(req.WorkflowRunIDs); err != nil {
-		return nil, err
-	}
-
-	scope, err := requestProjectScope(projectIDFromContext(ctx))
-	if err != nil {
-		return nil, err
-	}
-
-	ids, err := s.runsInEnvironment(ctx, req.WorkflowRunIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now()
-	canceled, err := s.store.BulkCancelWorkflowRunsScoped(ctx, scope, ids, now)
-	if err != nil {
-		return nil, internalError("failed to cancel workflow runs", err)
-	}
-
-	// Cancel associated step runs and job runs for each canceled workflow run.
-	for _, wrID := range canceled {
-		if _, err := s.store.CancelNonTerminalStepRunsScoped(ctx, scope, wrID, now, "parent workflow canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel step runs", "workflow_run_id", wrID, "error", err)
-		}
-		if _, err := s.store.CancelJobRunsByWorkflowRunScoped(ctx, scope, wrID, now, "parent workflow canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel job runs", "workflow_run_id", wrID, "error", err)
-		}
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkCancelled, "workflow_run", "", map[string]any{
-		"count":            len(canceled),
-		"total":            len(req.WorkflowRunIDs),
-		"workflow_run_ids": canceled,
-	})
-
-	return &BulkCancelWorkflowRunsOutput{Body: map[string]any{"canceled": len(canceled), "workflow_run_ids": canceled}}, nil
-}
-
-// runsInEnvironment keeps the runs an environment-scoped key may act on. A run
-// of another environment is left out like a run that does not exist; a check
-// that cannot be made fails the whole request.
-func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string, error) {
-	if environmentIDFromContext(ctx) == "" {
-		return ids, nil
-	}
-	kept := make([]string, 0, len(ids))
-	for _, id := range ids {
-		run, err := s.tenantWorkflowRun(ctx, id)
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, internalError("failed to get workflow run", err)
-		}
-		if requireProjectMatch(ctx, run.ProjectID) != nil {
-			continue
-		}
-		err = s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), run.WorkflowID, run.WorkflowVersion)
-		if errors.Is(err, access.ErrForbidden) {
-			continue
-		}
-		if err != nil {
-			return nil, accessError(err)
-		}
-		kept = append(kept, id)
-	}
-	return kept, nil
-}
-
-type BulkReplayWorkflowRunsRequest struct {
-	WorkflowRunIDs []string `json:"workflow_run_ids" validate:"required,min=1,max=100"`
-}
-type BulkReplayWorkflowRunsInput struct {
-	Body BulkReplayWorkflowRunsRequest
-}
-type BulkReplayWorkflowRunsOutput struct{ Body any }
-
-func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkReplayWorkflowRunsInput) (*BulkReplayWorkflowRunsOutput, error) {
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
-	if s.workflowEngine == nil {
-		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
-	}
-	if err := s.checkIDList(req.WorkflowRunIDs); err != nil {
-		return nil, err
-	}
-
-	type replayResult struct {
-		OriginalRunID string `json:"original_run_id"`
-		NewRunID      string `json:"new_run_id,omitempty"`
-		Status        string `json:"status"`
-		Error         string `json:"error,omitempty"`
-	}
-
-	results := make([]replayResult, 0, len(req.WorkflowRunIDs))
-	replayed := 0
-
-	for _, wrID := range req.WorkflowRunIDs {
-		// A savepoint of its own, so a retry that fails part way leaves no
-		// run behind and the others replay.
-		var newRun *domain.WorkflowRun
-		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
-			var err error
-			_, newRun, err = s.retryWorkflowRun(itemCtx, wrID)
-			return err
-		})
-		if err != nil {
-			message, _ := itemFailure(ctx, "bulk replay workflow run", err, "workflow_run_id", wrID)
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: message})
-			continue
-		}
-		results = append(results, replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: "replayed"})
-		replayed++
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkReplayed, "workflow_run", "", map[string]any{
-		"count":            replayed,
-		"total":            len(req.WorkflowRunIDs),
-		"workflow_run_ids": req.WorkflowRunIDs,
-	})
-
-	return &BulkReplayWorkflowRunsOutput{Body: map[string]any{"results": results, "total": len(req.WorkflowRunIDs), "replayed": replayed}}, nil
 }

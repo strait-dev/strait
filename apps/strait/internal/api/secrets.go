@@ -259,15 +259,16 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 	if err != nil {
 		return "", internalError("failed to verify environment", err)
 	}
+	requestedID := canonicalID(requested)
 	if len(envs) == 0 {
-		if callerEnv != "" && requested != callerEnv {
+		if callerEnv != "" && requestedID != callerEnv {
 			return "", huma.Error404NotFound("environment not found")
 		}
 		return requested, nil
 	}
 
 	for _, env := range envs {
-		if env.ID == requested || env.Slug == requested || env.Name == requested {
+		if env.ID == requestedID || env.Slug == requested || env.Name == requested {
 			if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
 				return "", huma.Error404NotFound("environment not found")
 			}

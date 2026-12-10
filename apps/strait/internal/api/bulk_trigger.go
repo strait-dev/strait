@@ -81,7 +81,7 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
 		// Every item is written in one transaction: a refused item leaves none of
 		// the earlier ones behind.
-		return s.withTriggerTx(guardCtx, tx, func(txCtx context.Context, writeTx store.DBTX) error {
+		return s.inSavepoint(guardCtx, tx, func(txCtx context.Context, writeTx store.DBTX) error {
 			state.ctx = txCtx
 			state.tx = tx
 			state.writeTx = writeTx

@@ -29,15 +29,15 @@ func internalError(msg string, cause error) error {
 func (e *internalServerError) Unwrap() error { return e.cause }
 
 // respondServerError answers a request that failed with cause: with the client
-// error cause stands for, or with a 500 that says public. op names the operation
-// in the log. It is for handlers that write their own response; a
+// error cause stands for, or with a 500 that says public, which also names the
+// operation in the log. It is for handlers that write their own response; a
 // typed handler returns internalError.
-func respondServerError(w http.ResponseWriter, r *http.Request, public, op string, cause error) {
+func respondServerError(w http.ResponseWriter, r *http.Request, public string, cause error) {
 	answer := answerOfCause(cause)
 	if answer.status == http.StatusInternalServerError {
 		answer.body.Message = public
 	}
-	writeAnswer(w, r, answer, op)
+	writeAnswer(w, r, answer, public)
 }
 
 // writeAnswer writes an error answer and logs its cause.

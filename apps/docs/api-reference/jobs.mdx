@@ -65,7 +65,7 @@ Expected result: a run object.
 
 ## Batch Create
 
-`POST /v1/jobs/batch` takes a `jobs` array. Strait creates each job the way `POST /v1/jobs` does, and each one on its own: a job it refuses appears in `errors` with its `index`, and the others are still created. The answer is `400` when none was created. Batch creates of one project run one at a time.
+`POST /v1/jobs/batch` takes a `jobs` array. Strait creates each job the way `POST /v1/jobs` does, and each one on its own: a job it refuses appears in `errors` with its `index`, and the others are still created. Every job is checked before the first one is stored, and the jobs are stored in slug order, so two batches that name the same slugs do not block each other for each job. When none was created the answer is `400` if any job was refused, and `503` if the server failed every one of them; send a `503` again.
 
 The batch enable, batch disable, bulk cancel, and bulk replay endpoints answer `400` for the whole request when a list holds a value that is not an ID.
 

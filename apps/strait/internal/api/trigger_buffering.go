@@ -101,7 +101,7 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 	}
 	// The drained items and their run commit together or not at all.
 	if err := s.withTriggerLimitGuard(ctx, job, state.projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		return s.withTriggerTx(guardCtx, tx, flush)
+		return s.inSavepoint(guardCtx, tx, flush)
 	}); err != nil {
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return nil, true, apiErr

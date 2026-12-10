@@ -113,7 +113,7 @@ func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, pr
 		respondDatabaseAdmission429(w, r)
 		return ctx, false
 	}
-	respondServerError(w, r, "failed to admit the trigger", "failed to admit the trigger", err)
+	respondServerError(w, r, "failed to admit the trigger", err)
 	return ctx, false
 }
 

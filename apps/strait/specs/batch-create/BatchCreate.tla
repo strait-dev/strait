@@ -6,60 +6,52 @@
 (* transaction keeps the slugs of its earlier items.                         *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Batches,   \* batch creates, which take the project lock
-          Singles,   \* single creates, which take no lock
-          Slugs,
-          ProjectLock \* FALSE: batches take no lock
+CONSTANTS Batches,   \* batch creates
+          Singles,   \* single creates
+          Slugs,     \* numbers: their order is the order of the slugs
+          SortedInserts \* FALSE: a batch inserts in the order of its request
 
 Writers == Batches \cup Singles
 
-(* A batch sends every slug once, in any order. A single sends one. *)
+(* A batch sends some of the slugs, each once, in any order. A single sends one. *)
 Orders(S) == { f \in [1..Cardinality(S) -> S] : \A i, j \in 1..Cardinality(S) : i # j => f[i] # f[j] }
+Requests == UNION { Orders(S) : S \in (SUBSET Slugs) \ {{}} }
 
-VARIABLES order,     \* the slugs each writer sends
+Sorted(f) == CHOOSE g \in Orders({ f[i] : i \in 1..Len(f) }) : \A i, j \in 1..Len(f) : i < j => g[i] < g[j]
+
+VARIABLES order,     \* the slugs each writer inserts, in order
           next,      \* the item each writer is at
           held,      \* slugs inserted and not committed
           waiting,   \* the writers blocked on a slug
-          lock,      \* the writer holding the project lock, or "none"
-          started,   \* writers past their first step
           committed, \* slugs stored
           finished,  \* writers that committed
           errors     \* items that failed as a deadlock victim
 
-vars == <<order, next, held, waiting, lock, started, committed, finished, errors>>
+vars == <<order, next, held, waiting, committed, finished, errors>>
 
+(* handleBatchCreateJobs prepares every item and then inserts them in the order  *)
+(* batchInsertOrder gives.                                                       *)
 Init ==
-  /\ order \in [Writers -> Orders(Slugs) \cup { <<s>> : s \in Slugs }]
-  /\ \A b \in Batches : order[b] \in Orders(Slugs)
-  /\ \A s \in Singles : Len(order[s]) = 1
+  /\ \E sent \in [Writers -> Requests] :
+       /\ \A s \in Singles : Len(sent[s]) = 1
+       /\ order = [w \in Writers |-> IF SortedInserts THEN Sorted(sent[w]) ELSE sent[w]]
   /\ next = [w \in Writers |-> 1]
   /\ held = [w \in Writers |-> {}]
   /\ waiting = {}
-  /\ lock = "none"
-  /\ started = {}
   /\ committed = {}
   /\ finished = {}
   /\ errors = 0
 
 Item(w) == order[w][next[w]]
-Pending(w) == w \in started /\ w \notin finished /\ next[w] <= Len(order[w])
+Pending(w) == w \notin finished /\ next[w] <= Len(order[w])
 Holder(s) == { w \in Writers : s \in held[w] }
-
-(* handleBatchCreateJobs takes store.LockJobBatchCreate before its first item. *)
-Start(w) ==
-  /\ w \notin started
-  /\ IF ProjectLock /\ w \in Batches
-       THEN lock = "none" /\ lock' = w
-       ELSE UNCHANGED lock
-  /\ started' = started \cup {w}
-  /\ UNCHANGED <<order, next, held, waiting, committed, finished, errors>>
 
 (* createJob: the insert of a slug that is stored fails the item. *)
 Conflict(w) ==
   /\ Pending(w) /\ Item(w) \in committed
   /\ next' = [next EXCEPT ![w] = @ + 1]
   /\ waiting' = waiting \ {w}
-  /\ UNCHANGED <<order, held, lock, started, committed, finished, errors>>
+  /\ UNCHANGED <<order, held, committed, finished, errors>>
 
 (* createJob: the insert of a free slug holds it until commit. *)
 Insert(w) ==
@@ -67,14 +59,14 @@ Insert(w) ==
   /\ held' = [held EXCEPT ![w] = @ \cup {Item(w)}]
   /\ next' = [next EXCEPT ![w] = @ + 1]
   /\ waiting' = waiting \ {w}
-  /\ UNCHANGED <<order, lock, started, committed, finished, errors>>
+  /\ UNCHANGED <<order, committed, finished, errors>>
 
 (* The unique index makes the insert wait for the transaction that holds it. *)
 Wait(w) ==
   /\ Pending(w) /\ w \notin waiting
   /\ Item(w) \notin committed /\ Holder(Item(w)) \ {w} # {}
   /\ waiting' = waiting \cup {w}
-  /\ UNCHANGED <<order, next, held, lock, started, committed, finished, errors>>
+  /\ UNCHANGED <<order, next, held, committed, finished, errors>>
 
 RECURSIVE Reaches(_, _, _)
 Reaches(from, to, seen) ==
@@ -88,20 +80,19 @@ Detect(w) ==
   /\ errors' = errors + 1
   /\ next' = [next EXCEPT ![w] = @ + 1]
   /\ waiting' = waiting \ {w}
-  /\ UNCHANGED <<order, held, lock, started, committed, finished>>
+  /\ UNCHANGED <<order, held, committed, finished>>
 
-(* rlsTxMiddleware commits: the slugs are stored and the lock is released. *)
+(* rlsTxMiddleware commits: the slugs are stored. *)
 Commit(w) ==
-  /\ w \in started /\ w \notin finished /\ next[w] > Len(order[w])
+  /\ w \notin finished /\ next[w] > Len(order[w])
   /\ committed' = committed \cup held[w]
   /\ held' = [held EXCEPT ![w] = {}]
   /\ finished' = finished \cup {w}
-  /\ lock' = IF lock = w THEN "none" ELSE lock
-  /\ UNCHANGED <<order, next, waiting, started, errors>>
+  /\ UNCHANGED <<order, next, waiting, errors>>
 
 Done == finished = Writers /\ UNCHANGED vars
 
-Step(w) == Start(w) \/ Conflict(w) \/ Insert(w) \/ Wait(w) \/ Detect(w) \/ Commit(w)
+Step(w) == Conflict(w) \/ Insert(w) \/ Wait(w) \/ Detect(w) \/ Commit(w)
 
 Next == (\E w \in Writers : Step(w)) \/ Done
 
@@ -109,10 +100,9 @@ Spec == Init /\ [][Next]_vars /\ \A w \in Writers : SF_vars(Step(w))
 
 TypeOK ==
   /\ waiting \subseteq Writers
-  /\ finished \subseteq started
+  /\ finished \subseteq Writers
   /\ committed \subseteq Slugs
   /\ errors \in Nat
-  /\ lock \in Writers \cup {"none"}
 
 (* No item is ever failed as a deadlock victim. *)
 NoDeadlock == errors = 0

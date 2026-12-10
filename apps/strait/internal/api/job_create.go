@@ -89,11 +89,23 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 	return &CreateJobOutput{Body: job}, nil
 }
 
-// createJob validates, admits and stores one job and tells the caches and the
-// analytics export about it. It is the one way a create request becomes a job:
-// the single route and each item of a batch run it. Each route writes its own
-// audit event.
+// createJob validates, admits and stores one job. It is the one way a create
+// request becomes a job: the single route runs it, and a batch runs its two
+// halves. Each route writes its own audit event.
 func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
+	job, err := s.prepareJob(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.storeJob(ctx, job, "failed to create job"); err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
+// prepareJob validates a create request, endpoint addresses included, and
+// returns the job it asks for. It stores nothing and holds no lock.
+func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
 	if err := s.validateCreateJobFields(ctx, &req); err != nil {
 		return nil, err
 	}
@@ -167,24 +179,28 @@ func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.J
 	if err := s.requireChainEnvironment(ctx, job); err != nil {
 		return nil, err
 	}
+	return job, nil
+}
+
+// storeJob admits and stores a new job and tells the caches and the analytics
+// export about it. failed is what a server fault says.
+func (s *Server) storeJob(ctx context.Context, job *domain.Job, failed string) error {
 	if err := s.admitCreateJob(ctx, job); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.store.CreateJob(ctx, job); err != nil {
 		if errors.Is(err, store.ErrJobSlugConflict) {
-			return nil, huma.Error409Conflict(err.Error())
+			return huma.Error409Conflict(err.Error())
 		}
 		var statusErr huma.StatusError
 		if errors.As(err, &statusErr) {
-			return nil, err
+			return err
 		}
-		return nil, internalError("failed to create job", err)
+		return internalError(failed, err)
 	}
 	s.invalidateWorkerJobCache(ctx, job.ID, job.CacheVersion)
-
 	s.enqueueJobMetadata(job)
-
-	return job, nil
+	return nil
 }
 
 func (s *Server) resolveCreateJobSigningSecret(req CreateJobRequest) (string, error) {

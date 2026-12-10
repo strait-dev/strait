@@ -141,8 +141,8 @@ func extractParams(r *http.Request, input any) error {
 					fv.Set(reflect.ValueOf(vals))
 				}
 			} else if val := r.URL.Query().Get(tag); val != "" {
-				if tag == projectIDField {
-					val = canonicalProjectID(val)
+				if isIDField(tag) {
+					val = canonicalIDList(val)
 				}
 				if err := setStringField(fv, val); err != nil {
 					return fmt.Errorf("query param %q: %w", tag, err)
@@ -234,36 +234,58 @@ func decodeBody(s *Server, r *http.Request, input any) error {
 		// are decoded by encoding/json into real \x00 bytes which Postgres
 		// rejects with "invalid byte sequence".
 		stripNullBytesFromStruct(bodyField)
-		canonicalizeProjectIDs(bodyField)
+		canonicalizeIDs(bodyField)
 	}
 	return err
 }
 
-// canonicalizeProjectIDs spells every project_id of a decoded body as the
-// request's own project is spelled, so naming one project two ways is neither a
-// mismatch nor a row outside the scope.
-func canonicalizeProjectIDs(v reflect.Value) {
+// canonicalizeIDs spells every id of a decoded body as ids of a path and the
+// request's own project are spelled, so what compares ids as text (a self
+// reference, a stored policy, a row looked up by the caller's spelling) sees one
+// spelling of each.
+func canonicalizeIDs(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
 		if !v.IsNil() {
-			canonicalizeProjectIDs(v.Elem())
+			canonicalizeIDs(v.Elem())
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
 			field := v.Field(i)
 			name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
-			if name == projectIDField && field.Kind() == reflect.String && field.CanSet() {
-				field.SetString(canonicalProjectID(field.String()))
+			if isIDField(name) {
+				canonicalizeIDValue(field)
 				continue
 			}
-			canonicalizeProjectIDs(field)
+			canonicalizeIDs(field)
 		}
 	case reflect.Slice, reflect.Array:
 		if elem := v.Type().Elem().Kind(); elem != reflect.Struct && elem != reflect.Pointer {
 			return
 		}
 		for i := range v.Len() {
-			canonicalizeProjectIDs(v.Index(i))
+			canonicalizeIDs(v.Index(i))
+		}
+	default:
+		return
+	}
+}
+
+// canonicalizeIDValue rewrites the value of an id field: a string, a pointer to
+// one or a list of them.
+func canonicalizeIDValue(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			canonicalizeIDValue(v.Elem())
+		}
+	case reflect.String:
+		if v.CanSet() {
+			v.SetString(canonicalID(v.String()))
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			canonicalizeIDValue(v.Index(i))
 		}
 	default:
 		return

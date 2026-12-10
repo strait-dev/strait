@@ -31,17 +31,9 @@ type replayRequest struct {
 	route   string
 }
 
-// errRunNotReplayable skips a run of a bulk replay that has not ended.
-var errRunNotReplayable = errors.New("run is not replayable")
-
-// replayItemError is the reason a bulk replay reports for one run.
-func replayItemError(ctx context.Context, runID string, err error) string {
-	if errors.Is(err, errReplayJobMissing) || errors.Is(err, errReplayJobDisabled) {
-		return "job not found or disabled"
-	}
-	message, _ := itemFailure(ctx, "bulk replay run", err, "run_id", runID)
-	return message
-}
+// errRunNotReplayable skips a run of a bulk replay: one that has not ended, or
+// one of a dead letter replay that is not (or no longer) a dead letter.
+var errRunNotReplayable = huma.Error409Conflict("run is not replayable")
 
 // parseReplayVersion reads the version query parameter of a replay.
 func parseReplayVersion(raw string) (int, error) {

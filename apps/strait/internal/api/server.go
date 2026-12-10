@@ -1493,7 +1493,7 @@ func (s *Server) handleAPIReference(w http.ResponseWriter, r *http.Request) {
 		DarkMode: true,
 	})
 	if err != nil {
-		respondServerError(w, r, "failed to generate API reference", "failed to generate API reference", err)
+		respondServerError(w, r, "failed to generate API reference", err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

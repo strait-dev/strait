@@ -114,7 +114,7 @@ func (s *Server) runWaitEnvironment(ctx context.Context, run *domain.JobRun) (st
 // openSDKWait moves a run to waiting and writes the event it waits on in one transaction, if
 // the project has room for another wait.
 func (s *Server) openSDKWait(ctx context.Context, run *domain.JobRun, wait *domain.EventTrigger) error {
-	return s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+	return s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
 		err := s.store.UpdateRunStatusScoped(txCtx, runTokenScope(ctx), run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil)
 		if err != nil {
 			return fmt.Errorf("move run to waiting: %w", err)

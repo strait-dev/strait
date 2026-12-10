@@ -68,16 +68,37 @@ func canonicalUUID(value string) (string, bool) {
 	return uuid.MustParse(value).String(), true
 }
 
-// projectIDField is the name a query or a body gives the project it speaks of.
-const projectIDField = "project_id"
+// A field of a query or a body named "ids", "..._id" or "..._ids" holds a uuid
+// key unless it is named here. These are text: ids a caller, the sign-in service
+// or a worker chooses, and a trace id, which only looks like a UUID.
+var textIDFields = []string{
+	"org_id", "organization_id", "user_id", "actor_id", "subject_id", "worker_id", "session_ids",
+	"stream_id", "request_id", "trace_id", "external_account_id",
+}
 
-// canonicalProjectID is a project id as it is compared, with the id of a path
-// among others. Text that is no UUID is left for the check that refuses it.
-func canonicalProjectID(value string) string {
+func isIDField(name string) bool {
+	if name != "ids" && !strings.HasSuffix(name, "_id") && !strings.HasSuffix(name, "_ids") {
+		return false
+	}
+	return !slices.Contains(textIDFields, name)
+}
+
+// canonicalID is an id as it is compared, with the id of a path among others.
+// Text that is no UUID is left for the check that refuses it.
+func canonicalID(value string) string {
 	if id, ok := canonicalUUID(value); ok {
 		return id
 	}
 	return value
+}
+
+// canonicalIDList is canonicalID for each id of a comma separated list.
+func canonicalIDList(value string) string {
+	parts := strings.Split(value, ",")
+	for i, part := range parts {
+		parts[i] = canonicalID(strings.TrimSpace(part))
+	}
+	return strings.Join(parts, ",")
 }
 
 // canonicalPathID reads the value of a path parameter as a UUID and returns it in
@@ -170,16 +191,19 @@ func (c idCheckedRouter) Trace(pattern string, h http.HandlerFunc) { c.endpoint(
 
 // checkIDList refuses a request whose list of ids holds something that is no
 // UUID, the empty string included, before any statement runs: one such value
-// fails a statement, and with it the transaction of the whole request. As with
-// requireUUIDPath, a server without a database pool takes the ids its store takes.
+// fails a statement, and with it the transaction of the whole request. It writes
+// each id back in canonical form. As with requireUUIDPath, a server without a
+// database pool takes the ids its store takes.
 func (s *Server) checkIDList(ids []string) error {
 	if s.txPool == nil {
 		return nil
 	}
-	for _, id := range ids {
-		if uuid.Validate(id) != nil {
+	for i, id := range ids {
+		canonical, ok := canonicalUUID(id)
+		if !ok {
 			return huma.Error400BadRequest(store.MalformedIDMessage)
 		}
+		ids[i] = canonical
 	}
 	return nil
 }

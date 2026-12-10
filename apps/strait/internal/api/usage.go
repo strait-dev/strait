@@ -25,18 +25,19 @@ func (s *Server) validateCallerOrgAccess(ctx context.Context, orgID string) erro
 	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return fmt.Errorf("cannot determine caller organization from project context")
+		return huma.Error403Forbidden("cannot determine caller organization from project context")
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return fmt.Errorf("resolve active project org: %w", err)
+		return internalError("failed to check organization access", fmt.Errorf("resolve active project org: %w", err))
 	}
 	project, err := s.store.GetProject(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("resolve active project org: %w", err)
+	if err != nil && !errors.Is(err, store.ErrProjectNotFound) {
+		return internalError("failed to check organization access", fmt.Errorf("resolve active project org: %w", err))
 	}
 	if project == nil || project.OrgID != orgID {
-		return fmt.Errorf("org_id does not match the caller's organization")
+		slog.Warn("org access refused", "project_id", projectID)
+		return huma.Error403Forbidden("org_id does not match the caller's organization")
 	}
 	return nil
 }
@@ -46,10 +47,7 @@ func (s *Server) resolveUsageOrgIDTyped(ctx context.Context, orgID string) (stri
 		return "", huma.Error400BadRequest("org_id query parameter is required")
 	}
 	if err := s.validateCallerOrgAccess(ctx, orgID); err != nil {
-		if scopesFromContext(ctx) != nil {
-			slog.Error("org access validation failed", "project_id", projectIDFromContext(ctx), "error", err)
-		}
-		return "", huma.Error403Forbidden(err.Error())
+		return "", err
 	}
 	if err := s.requireInternalProjectInOrg(ctx, orgID); err != nil {
 		return "", err

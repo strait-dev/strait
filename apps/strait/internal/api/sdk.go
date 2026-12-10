@@ -267,7 +267,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 				return
 			}
 			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondServerError(w, r, "failed to verify run status", "failed to verify run status", statusErr)
+			respondServerError(w, r, "failed to verify run status", statusErr)
 			return
 		}
 		if current.State.IsFinal() {

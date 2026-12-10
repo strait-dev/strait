@@ -13,6 +13,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/require"
 )
@@ -1612,7 +1613,7 @@ func TestHandleSkipWorkflowStep(t *testing.T) {
 		t.Parallel()
 		cb := &mockWorkflowTrigger{
 			skipStepFn: func(_ context.Context, _, _, _ string) error {
-				return errors.New("cannot skip")
+				return &workflow.StepRefusedError{Reason: "cannot skip"}
 			},
 		}
 		ms := &APIStoreMock{
@@ -1732,7 +1733,7 @@ func TestHandleForceCompleteWorkflowStep(t *testing.T) {
 		t.Parallel()
 		cb := &mockWorkflowTrigger{
 			forceCompleteStepFn: func(_ context.Context, _, _ string, _ json.RawMessage) error {
-				return errors.New("cannot force-complete")
+				return &workflow.StepRefusedError{Reason: "cannot force-complete"}
 			},
 		}
 		ms := &APIStoreMock{
@@ -3329,7 +3330,7 @@ func TestHandleApproveWorkflowStep_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		cb := &mockWorkflowTrigger{
 			approveStepFn: func(_ context.Context, _, _, _ string) error {
-				return errors.New("approval rejected")
+				return &workflow.StepRefusedError{Reason: "approval rejected"}
 			},
 		}
 		ms := &APIStoreMock{

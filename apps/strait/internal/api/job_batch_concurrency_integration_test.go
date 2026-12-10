@@ -36,7 +36,8 @@ func decodeBatch(t *testing.T, rec *httptest.ResponseRecorder) BatchCreateJobsRe
 
 // TestConcurrentBatchesWithTheSameSlugs sends two full batches with the same
 // slugs in opposite orders at once. Each item holds its slug until the batch
-// commits, so without an order between batches they deadlock once per item.
+// commits, so batches that insert in the order of their requests deadlock once
+// per item.
 func TestConcurrentBatchesWithTheSameSlugs(t *testing.T) {
 	ctx := context.Background()
 	api := newAppRoleAPI(t)
@@ -74,7 +75,7 @@ func TestConcurrentBatchesWithTheSameSlugs(t *testing.T) {
 	wg.Wait()
 	elapsed := time.Since(started)
 
-	t.Run("REST-236 batches of one project take turns", func(t *testing.T) {
+	t.Run("REST-236 batches with the same slugs in opposite orders do not deadlock", func(t *testing.T) {
 		assert.Less(t, elapsed, 5*time.Second)
 		created, refused := 0, 0
 		for _, rec := range records {

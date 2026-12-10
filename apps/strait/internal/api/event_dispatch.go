@@ -143,7 +143,7 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 			Payload:   req.Payload,
 		},
 	}
-	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
 		return s.fanOutEvent(txCtx, tx, d, window)
 	})
 	if errors.Is(err, store.ErrInboundEventInFlight) {
@@ -474,7 +474,7 @@ func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outco
 		IdempotencyKey: eventDispatchKey(d.event.ID, outcome.SubscriptionID),
 	}
 	var result runs.TriggerResult
-	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
 		return s.withTriggerLimitGuard(txCtx, job, projectQuota, func(guardCtx context.Context, guardTx store.DBTX) error {
 			// The run must commit or roll back with the event, never on its own.
 			if guardTx == nil {
@@ -525,7 +525,7 @@ func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, 
 	}
 	var runID string
 	var existing bool
-	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
+	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
 		claim := uuid.Must(uuid.NewV7()).String()
 		if tx != nil {
 			heldBy, err := store.ClaimTriggerKey(txCtx, tx, key, claim)
@@ -592,7 +592,7 @@ func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (out
 		return eventDispatchRejected(outcome, "filter_mismatch"), false
 	}
 
-	err = s.withTriggerTx(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
+	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
 		return s.deliverEventToWait(txCtx, trigger, d.event.Payload, d.eventKey)
 	})
 	if err != nil {

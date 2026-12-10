@@ -138,7 +138,7 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		return nil, err
 	}
 	if err := s.validateWorkflowStepProjectReferences(ctx, req.ProjectID, req.Steps); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, err
 	}
 	candidateSteps := workflowStepsFromRequests(req.Steps)
 	if err := s.requireStepsEnvironment(ctx, candidateSteps); err != nil {
@@ -434,8 +434,14 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 	if err := s.checkPipelineStepLimit(wf.ProjectID, len(*req.Steps)); err != nil {
 		return err
 	}
+	for _, step := range *req.Steps {
+		// A run of it would start itself again until the nesting limit failed it.
+		if step.SubWorkflowID == wf.ID {
+			return huma.Error400BadRequest(fmt.Sprintf("step %s cannot run its own workflow", step.StepRef))
+		}
+	}
 	if err := s.validateWorkflowStepProjectReferences(ctx, wf.ProjectID, *req.Steps); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
 
 	candidateSteps := workflowStepsFromRequests(*req.Steps)

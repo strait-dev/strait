@@ -1,0 +1,140 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/workflow"
+)
+
+const databaseText = `ERROR: relation "workflow_step_runs" does not exist (SQLSTATE 42P01)`
+
+func TestStepActionsTellARefusalFromAFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, action := range []string{"approve", "skip", "force-complete"} {
+		for _, tt := range []struct {
+			name   string
+			err    error
+			status int
+		}{
+			{"DUR-342 a refused " + action + " says why", &workflow.StepRefusedError{Reason: "step review is already in terminal state"}, http.StatusBadRequest},
+			{"DUR-342 a failed " + action + " shows no database text", errors.New(databaseText), http.StatusInternalServerError},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				callback := &mockWorkflowTrigger{
+					approveStepFn:       func(context.Context, string, string, string) error { return tt.err },
+					skipStepFn:          func(context.Context, string, string, string) error { return tt.err },
+					forceCompleteStepFn: func(context.Context, string, string, json.RawMessage) error { return tt.err },
+				}
+				ms := &APIStoreMock{
+					GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+						return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+					},
+				}
+				srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, callback, nil)
+				req := authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/steps/review/"+action, `{}`)
+				req.Header.Set("X-Actor-Id", "user:alice")
+				rec := httptest.NewRecorder()
+
+				srv.ServeHTTP(rec, req)
+
+				require.Equal(t, tt.status, rec.Code, rec.Body.String())
+				assert.NotContains(t, rec.Body.String(), "SQLSTATE")
+				if tt.status == http.StatusBadRequest {
+					assert.Contains(t, rec.Body.String(), "already in terminal state")
+				}
+			})
+		}
+	}
+}
+
+func TestOrganizationCheckTellsAMismatchFromAFailure(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.WithValue(context.WithValue(context.Background(), ctxScopesKey, []string{"stats:read"}), ctxProjectIDKey, "proj-1")
+	server := func(project *domain.Project, err error) *Server {
+		return &Server{store: &APIStoreMock{
+			GetProjectFunc: func(context.Context, store.ProjectScope) (*domain.Project, error) { return project, err },
+		}}
+	}
+
+	t.Run("REST-287 a database failure is no refusal", func(t *testing.T) {
+		t.Parallel()
+		_, err := server(nil, errors.New(databaseText)).resolveUsageOrgIDTyped(ctx, "org-1")
+		answer := answerOf(err)
+		assert.Equal(t, http.StatusInternalServerError, answer.status)
+		assert.NotContains(t, answer.body.Message, "SQLSTATE")
+	})
+
+	for name, project := range map[string]*domain.Project{
+		"REST-287 another organization": {OrgID: "org-2"},
+		"REST-287 no project":           nil,
+	} {
+		t.Run(name+" is forbidden", func(t *testing.T) {
+			t.Parallel()
+			err := store.ErrProjectNotFound
+			if project != nil {
+				err = nil
+			}
+			_, got := server(project, err).resolveUsageOrgIDTyped(ctx, "org-1")
+			assert.Equal(t, http.StatusForbidden, answerOf(got).status)
+		})
+	}
+}
+
+func TestWorkflowStepReferencesTellAMissingJobFromAFailure(t *testing.T) {
+	t.Parallel()
+
+	steps := []workflowStepRequest{{StepRef: "work", JobID: "job-1"}}
+	subWorkflow := []workflowStepRequest{{StepRef: "again", SubWorkflowID: "wf-2"}}
+	server := func(err error) *Server {
+		return &Server{store: &APIStoreMock{
+			GetJobFunc:      func(context.Context, string) (*domain.Job, error) { return nil, err },
+			GetWorkflowFunc: func(context.Context, string) (*domain.Workflow, error) { return nil, err },
+		}}
+	}
+	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+
+	for _, tt := range []struct {
+		name   string
+		steps  []workflowStepRequest
+		err    error
+		status int
+	}{
+		{"REST-288 a missing job", steps, store.ErrJobNotFound, http.StatusBadRequest},
+		{"REST-288 a job lookup that failed", steps, errors.New(databaseText), http.StatusInternalServerError},
+		{"REST-288 a missing sub-workflow", subWorkflow, store.ErrWorkflowNotFound, http.StatusBadRequest},
+		{"REST-288 a sub-workflow lookup that failed", subWorkflow, errors.New(databaseText), http.StatusInternalServerError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := server(tt.err).validateWorkflowStepProjectReferences(ctx, "proj-1", tt.steps)
+			require.Error(t, err)
+			assert.Equal(t, tt.status, answerOf(err).status)
+		})
+	}
+}
+
+func TestBatchInsertOrder(t *testing.T) {
+	t.Parallel()
+
+	job := func(project, slug string) *domain.Job { return &domain.Job{ProjectID: project, Slug: slug} }
+	jobs := []*domain.Job{job("p2", "a"), job("p1", "c"), nil, job("p1", "b"), job("p1", "b")}
+
+	t.Run("REST-274 inserts go by project and slug, a repeated slug in request order", func(t *testing.T) {
+		t.Parallel()
+		got := batchInsertOrder(jobs, []*itemFailure{nil, nil, {}, nil, nil})
+		assert.Equal(t, []int{3, 4, 1, 0}, got)
+	})
+}
