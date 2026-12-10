@@ -22,6 +22,9 @@ func TestConnectionLimiter(t *testing.T) {
 		"redis": func(t *testing.T) redis.Cmdable {
 			t.Helper()
 			mr := miniredis.RunT(t)
+			// The limiter sets key expiry from the test clock, so Redis must
+			// read the same clock or the keys expire once real time passes it.
+			mr.SetTime(fixedNow)
 			client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 			t.Cleanup(func() { _ = client.Close() })
 			return client
