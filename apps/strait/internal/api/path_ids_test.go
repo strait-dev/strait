@@ -273,7 +273,7 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 		"text that is no uuid": "nope",
 		"encoded twice":        "%257B" + id + "%257D",
 	} {
-		t.Run("REST-260 "+name+" is refused", func(t *testing.T) {
+		t.Run("REST-270 "+name+" is refused", func(t *testing.T) {
 			code, seen := serve(segment)
 
 			assert.Equal(t, http.StatusForbidden, code)

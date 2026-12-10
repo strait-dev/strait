@@ -109,14 +109,14 @@ func TestProjectHeaderNamesTheProjectNotItsSpelling(t *testing.T) {
 	for _, route := range routes {
 		for spelling, header := range map[string]string{"upper case": upper, "canonical": projectID} {
 			for pathSpelling, segment := range map[string]string{"upper case": upper, "canonical": projectID} {
-				t.Run("REST-262 "+route.name+", header "+spelling+", id "+pathSpelling, func(t *testing.T) {
+				t.Run("REST-272 "+route.name+", header "+spelling+", id "+pathSpelling, func(t *testing.T) {
 					rec := api.internal(route.method, fmt.Sprintf(route.path, segment), header, route.body)
 
 					assert.Equal(t, route.want, rec.Code, rec.Body.String())
 				})
 			}
 		}
-		t.Run("REST-262 "+route.name+" of another project", func(t *testing.T) {
+		t.Run("REST-272 "+route.name+" of another project", func(t *testing.T) {
 			rec := api.internal(route.method, fmt.Sprintf(route.path, upper), strings.ToUpper(otherID), route.body)
 
 			assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
@@ -128,7 +128,7 @@ func TestProjectHeaderNamesTheProjectNotItsSpelling(t *testing.T) {
 		{"in upper case", projectID, upper, "spelled-in-body"},
 		{"canonically", upper, projectID, "spelled-in-header"},
 	} {
-		t.Run("REST-263 a body that names the project "+spelled.name, func(t *testing.T) {
+		t.Run("REST-273 a body that names the project "+spelled.name, func(t *testing.T) {
 			rec := api.internal(http.MethodPost, "/v1/jobs", spelled.header, batchJobItem(spelled.body, spelled.slug))
 
 			assert.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())

@@ -298,7 +298,7 @@ func TestHandleListRuns_JobIDFilter(t *testing.T) {
 		require.Equal(t, want, ids(runs))
 	})
 
-	t.Run("REST-261 job_id takes every spelling a path takes", func(t *testing.T) {
+	t.Run("REST-271 job_id takes every spelling a path takes", func(t *testing.T) {
 		want := []string{failed.ID, completed.ID}
 		slices.Sort(want)
 		for name, spelled := range map[string]string{
