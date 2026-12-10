@@ -141,6 +141,9 @@ func extractParams(r *http.Request, input any) error {
 					fv.Set(reflect.ValueOf(vals))
 				}
 			} else if val := r.URL.Query().Get(tag); val != "" {
+				if tag == projectIDField {
+					val = canonicalProjectID(val)
+				}
 				if err := setStringField(fv, val); err != nil {
 					return fmt.Errorf("query param %q: %w", tag, err)
 				}
@@ -231,8 +234,40 @@ func decodeBody(s *Server, r *http.Request, input any) error {
 		// are decoded by encoding/json into real \x00 bytes which Postgres
 		// rejects with "invalid byte sequence".
 		stripNullBytesFromStruct(bodyField)
+		canonicalizeProjectIDs(bodyField)
 	}
 	return err
+}
+
+// canonicalizeProjectIDs spells every project_id of a decoded body as the
+// request's own project is spelled, so naming one project two ways is neither a
+// mismatch nor a row outside the scope.
+func canonicalizeProjectIDs(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			canonicalizeProjectIDs(v.Elem())
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			field := v.Field(i)
+			name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+			if name == projectIDField && field.Kind() == reflect.String && field.CanSet() {
+				field.SetString(canonicalProjectID(field.String()))
+				continue
+			}
+			canonicalizeProjectIDs(field)
+		}
+	case reflect.Slice, reflect.Array:
+		if elem := v.Type().Elem().Kind(); elem != reflect.Struct && elem != reflect.Pointer {
+			return
+		}
+		for i := range v.Len() {
+			canonicalizeProjectIDs(v.Index(i))
+		}
+	default:
+		return
+	}
 }
 
 // stripNullBytesFromStruct recursively removes \x00 bytes from all string values

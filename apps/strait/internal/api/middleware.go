@@ -673,7 +673,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		} else {
 			ctx = context.WithValue(ctx, ctxScopesKey, []string{})
 		}
-		if projectID := strings.TrimSpace(r.Header.Get("X-Project-Id")); projectID != "" {
+		if projectID := canonicalProjectID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
 			if s.store == nil {
 				respondError(w, r, http.StatusServiceUnavailable, "service unavailable")
 				return
@@ -767,9 +767,9 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 
 		// Optionally carry explicit project context for internal calls (e.g. RBAC management).
 		// Check X-Project-Id header first, fall back to query param for backward compat.
-		if projectID := strings.TrimSpace(r.Header.Get("X-Project-Id")); projectID != "" {
+		if projectID := canonicalProjectID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-		} else if projectID := r.URL.Query().Get("project_id"); projectID != "" {
+		} else if projectID := canonicalProjectID(r.URL.Query().Get("project_id")); projectID != "" {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		}
 

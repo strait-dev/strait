@@ -68,6 +68,18 @@ func canonicalUUID(value string) (string, bool) {
 	return uuid.MustParse(value).String(), true
 }
 
+// projectIDField is the name a query or a body gives the project it speaks of.
+const projectIDField = "project_id"
+
+// canonicalProjectID is a project id as it is compared, with the id of a path
+// among others. Text that is no UUID is left for the check that refuses it.
+func canonicalProjectID(value string) string {
+	if id, ok := canonicalUUID(value); ok {
+		return id
+	}
+	return value
+}
+
 // canonicalPathID reads the value of a path parameter as a UUID and returns it in
 // canonical form. chi matches the encoded path of a request that keeps one, and
 // then hands out values still encoded: those are decoded once, so that an id is
