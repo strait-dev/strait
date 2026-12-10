@@ -190,3 +190,33 @@ func TestRequireUUIDPath(t *testing.T) {
 		assert.Equal(t, "job-1", call.params["jobID"])
 	})
 }
+
+// TestIdempotencyPath pins which parts of a path two spellings of a request share.
+func TestIdempotencyPath(t *testing.T) {
+	t.Parallel()
+
+	const id = "0190c7b2-0000-7000-8000-00000000abcd"
+	pathOf := func(path string) string {
+		var seen string
+		mux := chi.NewRouter()
+		record := func(_ http.ResponseWriter, r *http.Request) { seen = idempotencyPath(r) }
+		mux.Route("/v1", func(r chi.Router) {
+			r.Route("/jobs/{jobID}", func(r chi.Router) { r.Post("/clone", record) })
+			r.Post("/events/{eventKey}/send", record)
+			r.Post("/workflows/{workflowID}/versions/{versionID}", record)
+		})
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, path, nil))
+		return seen
+	}
+
+	t.Run("REST-258 a uuid parameter is canonical", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "/v1/jobs/"+id+"/clone", pathOf("/v1/jobs/"+strings.ToUpper(id)+"/clone"))
+	})
+	t.Run("REST-258 a text parameter keeps its spelling", func(t *testing.T) {
+		t.Parallel()
+		upper := strings.ToUpper(id)
+		assert.Equal(t, "/v1/events/"+upper+"/send", pathOf("/v1/events/"+upper+"/send"))
+		assert.Equal(t, "/v1/workflows/"+id+"/versions/"+upper, pathOf("/v1/workflows/"+upper+"/versions/"+upper))
+	})
+}

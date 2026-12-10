@@ -16,8 +16,12 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"strait/internal/crashpoint"
 	"strait/internal/store"
@@ -60,6 +64,38 @@ func canonicalizeIdempotencyPath(p string) string {
 		return "/"
 	}
 	return cleaned
+}
+
+// idempotencyPath is the path a key is scoped by: cleaned, with every uuid
+// parameter of the route in canonical form, so that one resource has one path
+// however its id was written. A text parameter keeps its spelling, which is
+// part of what it names.
+func idempotencyPath(r *http.Request) string {
+	cleaned := canonicalizeIdempotencyPath(r.URL.Path)
+	rctx := chi.RouteContext(r.Context())
+	if rctx == nil {
+		return cleaned
+	}
+	pattern := rctx.RoutePattern()
+	segments := strings.Split(cleaned, "/")
+	parts := strings.Split(canonicalizeIdempotencyPath(pattern), "/")
+	if len(parts) != len(segments) {
+		return cleaned
+	}
+	for i, part := range parts {
+		name, isParam := strings.CutPrefix(part, "{")
+		if !isParam {
+			continue
+		}
+		name = strings.TrimSuffix(name, "}")
+		if isTextPathParam(pattern, name) {
+			continue
+		}
+		if id, err := uuid.Parse(rctx.URLParam(name)); err == nil {
+			segments[i] = id.String()
+		}
+	}
+	return strings.Join(segments, "/")
 }
 
 // idempotencyCompositeKey returns a length-prefixed SHA-256 of the
@@ -231,7 +267,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 
 		compositeKey := idempotencyCompositeKey(
 			actorID,
-			canonicalizeIdempotencyPath(r.URL.Path),
+			idempotencyPath(r),
 			environmentIDFromContext(r.Context()),
 			key,
 		)
