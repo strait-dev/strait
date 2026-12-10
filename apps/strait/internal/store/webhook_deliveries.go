@@ -45,7 +45,7 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 		payloadArg = payload
 	}
 	query := `
-		INSERT INTO webhook_deliveries (id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, last_status_code, last_error, next_retry_at, delivered_at, event_trigger_id, subscription_id, webhook_secret, payload, payload_size_bytes, dedupe_key, project_id)
+		INSERT INTO webhook_deliveries (id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, last_status_code, last_error, next_retry_at, delivered_at, event_trigger_id, subscription_id, webhook_secret, payload, payload_size_bytes, dedupe_key, project_id, environment_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, COALESCE(octet_length($16::jsonb::text), 0), NULLIF($17, ''),
 			COALESCE(
 				(SELECT jr.project_id FROM runs jr WHERE jr.id = $2),
@@ -53,7 +53,13 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 				(SELECT j.project_id  FROM jobs j           WHERE j.id  = $3),
 				(SELECT ws.project_id FROM webhook_subscriptions ws WHERE ws.id = $14),
 				'00000000-0000-0000-0000-000000000000'::uuid
-			))
+			),
+			CASE WHEN $2::uuid IS NOT NULL THEN (SELECT jr.environment_id FROM runs jr WHERE jr.id = $2)
+			     ELSE COALESCE(
+			         (SELECT et.environment_id FROM event_triggers et WHERE et.id = $13),
+			         (SELECT j.environment_id  FROM jobs j           WHERE j.id  = $3),
+			         (SELECT ws.environment_id FROM webhook_subscriptions ws WHERE ws.id = $14))
+			END)
 		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING
 		RETURNING created_at, updated_at`
 
@@ -165,9 +171,10 @@ func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *d
 	query := `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
-			webhook_secret, payload, payload_size_bytes, event_type, project_id
+			webhook_secret, payload, payload_size_bytes, event_type, project_id, environment_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10::jsonb, octet_length($10::jsonb::text), $11, $12)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10::jsonb, octet_length($10::jsonb::text), $11, $12,
+			(SELECT r.environment_id FROM runs r WHERE r.id = $2))
 		RETURNING next_retry_at, created_at, updated_at`
 
 	err = q.db.QueryRow(
@@ -759,10 +766,10 @@ func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id strin
 	query := `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
-			next_retry_at, webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id
+			next_retry_at, webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id, environment_id
 		)
 		SELECT $1, run_id, job_id, webhook_url, webhook_retry_policy, 'pending', 0, max_attempts,
-		       NOW(), webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id
+		       NOW(), webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id, environment_id
 		FROM webhook_deliveries
 		WHERE id = $2
 		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))

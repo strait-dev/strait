@@ -17,8 +17,8 @@ func (q *Queries) CreateBatchOperation(ctx context.Context, op *domain.BatchOper
 	defer span.End()
 
 	_, err := q.db.Exec(ctx, `
-		INSERT INTO batch_operations (id, project_id, job_id, item_count, created_by)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO batch_operations (id, project_id, environment_id, job_id, item_count, created_by)
+		VALUES ($1, $2, (SELECT j.environment_id FROM jobs j WHERE j.id = $3), $3, $4, $5)
 	`, op.ID, op.ProjectID, op.JobID, op.ItemCount, op.CreatedBy)
 	if err != nil {
 		return fmt.Errorf("create batch operation: %w", err)

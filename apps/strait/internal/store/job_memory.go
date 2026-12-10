@@ -58,8 +58,8 @@ func (q *Queries) UpsertJobMemory(ctx context.Context, scope ProjectScope, mem *
 
 	query := `
 		WITH inserted AS (
-			INSERT INTO job_memory (job_id, project_id, memory_key, value, size_bytes, ttl_expires_at)
-			VALUES ($1, $2, $3, $4::jsonb, $5::int, $6::timestamptz)
+			INSERT INTO job_memory (job_id, project_id, environment_id, memory_key, value, size_bytes, ttl_expires_at)
+			VALUES ($1, $2, (SELECT j.environment_id FROM jobs j WHERE j.id = $1), $3, $4::jsonb, $5::int, $6::timestamptz)
 			ON CONFLICT (project_id, job_id, memory_key) DO NOTHING
 			RETURNING id, created_at, updated_at
 		),

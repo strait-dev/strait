@@ -82,13 +82,17 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 				workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 				retry_of_run_id, parent_workflow_run_id, parent_step_run_id,
 				tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id,
-				expected_completion_at
+				expected_completion_at, environment_id
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-				$16::jsonb, $17, $18, $19::jsonb, $20, $21)
-			RETURNING id, project_id, expires_at, created_at
+				$16::jsonb, $17, $18, $19::jsonb, $20, $21,
+				COALESCE(
+					(SELECT w.environment_id FROM workflows w WHERE w.id = $2),
+					NULLIF($22::text, '')::uuid,
+					(SELECT p.environment_id FROM workflow_runs p WHERE p.id = $14)))
+			RETURNING id, project_id, environment_id, expires_at, created_at
 		),
-		timer AS (` + timerInsert(`SELECT 'workflow_timeout', id::text, project_id, expires_at
+		timer AS (` + timerInsert(`SELECT 'workflow_timeout', id::text, project_id, environment_id, expires_at
 			FROM created WHERE expires_at IS NOT NULL`) + `)
 		SELECT created_at FROM created`
 
@@ -116,6 +120,7 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 		traceContextJSON,
 		dbscan.NilIfEmptyString(run.WorkflowSnapshotID),
 		run.ExpectedCompletionAt,
+		callerEnvironment(ctx),
 	).Scan(&run.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError

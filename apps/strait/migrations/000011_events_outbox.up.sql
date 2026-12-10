@@ -83,6 +83,7 @@ CREATE TABLE event_export_dead (
     id uuid DEFAULT uuidv7() NOT NULL,
     event_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     topic text NOT NULL,
     payload jsonb NOT NULL,
     error text NOT NULL,

@@ -100,10 +100,11 @@ func (q *Queries) CreateLogDrain(ctx context.Context, drain *domain.LogDrain) er
 	}
 
 	_, err = q.db.Exec(ctx, `
-		INSERT INTO log_drains (id, project_id, name, drain_type, endpoint_url, auth_type, auth_config, level_filter, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO log_drains (id, project_id, name, drain_type, endpoint_url, auth_type, auth_config, level_filter, enabled,
+			environment_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10::text, '')::uuid)
 	`, drain.ID, drain.ProjectID, drain.Name, drain.DrainType, drain.EndpointURL,
-		drain.AuthType, authConfigJSON, levelFilter, drain.Enabled)
+		drain.AuthType, authConfigJSON, levelFilter, drain.Enabled, callerEnvironment(ctx))
 	if err != nil {
 		return fmt.Errorf("create log drain: %w", err)
 	}

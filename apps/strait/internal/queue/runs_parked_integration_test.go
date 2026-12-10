@@ -100,6 +100,27 @@ func parkBehindOneSlot(t *testing.T, scenario string, priorities ...int) (set *l
 }
 
 func TestRunsParkedBehindAConcurrencyLimit(t *testing.T) {
+	t.Run("DB-050 a parked run carries the run's environment", func(t *testing.T) {
+		set := newLimitedRunSet(t, testutil.ID("parked-environment"))
+		environmentID := newID()
+		_, err := testDB.Pool.Exec(set.ctx,
+			`INSERT INTO environments (id, project_id, name, slug) VALUES ($1, $2, 'staging', 'staging')`,
+			environmentID, set.job.ProjectID)
+		require.NoError(t, err)
+		_, err = testDB.Pool.Exec(set.ctx, `UPDATE jobs SET environment_id = $2 WHERE id = $1`, set.job.ID, environmentID)
+		require.NoError(t, err)
+		set.setLimits(t, 1, 0)
+		set.enqueueWithPriority(t, 100)
+		require.Len(t, set.claimAll(t), 1)
+		parked := set.enqueueWithPriority(t, 1)
+		require.Empty(t, set.claimAll(t))
+
+		var stamped string
+		require.NoError(t, testDB.Pool.QueryRow(set.ctx,
+			`SELECT environment_id::text FROM run_parked WHERE run_id = $1`, parked).Scan(&stamped))
+		assert.Equal(t, environmentID, stamped)
+	})
+
 	t.Run("RUNS-185 runs over the limit are parked, with no ready event left to redeliver", func(t *testing.T) {
 		set, _, parked := parkBehindOneSlot(t, "parked-185", 1, 1, 1, 1)
 

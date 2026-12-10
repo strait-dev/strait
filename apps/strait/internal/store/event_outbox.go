@@ -331,10 +331,11 @@ func (q *Queries) RecordDeadExport(ctx context.Context, scope ProjectScope, e Ou
 		return fmt.Errorf("record dead export: %w", err)
 	}
 	const query = `
-		INSERT INTO event_export_dead (event_id, project_id, topic, payload, error)
-		VALUES ($1, $2, $3, $4::jsonb, $5)
+		INSERT INTO event_export_dead (event_id, project_id, environment_id, topic, payload, error)
+		VALUES ($1, $2, NULLIF($6::text, '')::uuid, $3, $4::jsonb, $5)
 		ON CONFLICT (event_id) DO NOTHING`
-	if _, err := q.db.Exec(ctx, query, e.ID, projectID, e.Topic, string(e.Payload), reason); err != nil {
+	if _, err := q.db.Exec(ctx, query, e.ID, projectID, e.Topic, string(e.Payload), reason,
+		e.EnvironmentID); err != nil {
 		return fmt.Errorf("record dead export: %w", err)
 	}
 	return nil

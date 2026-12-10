@@ -6,6 +6,7 @@
 -- a log-spaced duration bin, or -1 for a run with no duration.
 CREATE TABLE run_stats (
     project_id uuid NOT NULL,
+    environment_id uuid,
     job_id uuid NOT NULL,
     span_secs integer NOT NULL,
     bucket timestamp with time zone NOT NULL,

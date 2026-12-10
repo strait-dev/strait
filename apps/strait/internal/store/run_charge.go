@@ -47,7 +47,7 @@ const runFieldNoCall = "no_call"
 func runChargeEffect(source, noCall string) string {
 	worker := "m.dispatch_mode = '" + string(domain.ExecutionModeWorker) + "'"
 	return `run_charged AS (
-	SELECT m.id, m.project_id, m.definition_id, ` + worker + ` AS worker_mode,
+	SELECT m.id, m.project_id, m.environment_id, m.definition_id, ` + worker + ` AS worker_mode,
 	       CASE WHEN ` + worker + ` THEN ` + strconv.FormatInt(domain.WorkerRunCostMicroUSD, 10) +
 		` ELSE ` + strconv.FormatInt(domain.HTTPRunCostMicroUSD, 10) + ` END::bigint AS amount
 	FROM ` + source + `
@@ -61,10 +61,10 @@ func runChargeEffect(source, noCall string) string {
 run_costs AS (
 	INSERT INTO billing_cost_events (
 		idempotency_key, org_id, project_id, period_date, dispatch_mode,
-		compute_cost_microusd, created_at, run_id, job_id)
+		compute_cost_microusd, created_at, run_id, job_id, environment_id)
 	SELECT 'strait:cost_recorded:' || m.id, COALESCE(org_ref_of(p.org_id), ''), m.project_id,
 	       (now() AT TIME ZONE 'UTC')::date, CASE WHEN m.worker_mode THEN 'worker' ELSE 'http' END,
-	       m.amount, now(), m.id, m.definition_id
+	       m.amount, now(), m.id, m.definition_id, m.environment_id
 	FROM run_charged m
 	LEFT JOIN projects p ON p.id = m.project_id
 	WHERE NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)
@@ -82,8 +82,8 @@ run_cost_meters AS (
 	ORDER BY k.project_id, k.period_date` + addToUsageDay + `
 ),
 run_owed AS (
-	INSERT INTO run_cost_owed (run_id, project_id, worker_mode)
-	SELECT m.id, m.project_id, m.worker_mode
+	INSERT INTO run_cost_owed (run_id, project_id, environment_id, worker_mode)
+	SELECT m.id, m.project_id, m.environment_id, m.worker_mode
 	FROM run_charged m
 	WHERE NOT EXISTS (SELECT 1 FROM run_costs k WHERE k.run_id = m.id)
 	ON CONFLICT (run_id) DO NOTHING

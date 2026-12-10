@@ -29,8 +29,8 @@ func (q *Queries) CreateJobSLO(ctx context.Context, slo *domain.JobSLO) error {
 	defer span.End()
 
 	sql := `
-		INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours)
-		SELECT $1, $2, $3, $4, $5, $6::int
+		INSERT INTO job_slos (id, job_id, project_id, environment_id, metric, target, window_hours)
+		SELECT $1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6::int
 		FROM (SELECT 1) one
 		LEFT JOIN project_settings ps ON ps.project_id = $3
 		WHERE $6::int <= ` + sloRetentionHours("$7") + `

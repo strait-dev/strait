@@ -208,8 +208,8 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 			WHERE s.project_id = t.project_id AND s.job_id = t.job_id AND s.span_secs = $13 AND s.bucket < $14
 		)
 		INSERT INTO run_stats AS s (project_id, job_id, span_secs, bucket, outcome, latency_bin,
-			runs, duration_secs_sum, duration_secs_min, duration_secs_max)
-		SELECT * FROM incoming
+			runs, duration_secs_sum, duration_secs_min, duration_secs_max, environment_id)
+		SELECT i.*, (SELECT j.environment_id FROM jobs j WHERE j.id = i.job_id) FROM incoming i
 		ON CONFLICT (project_id, job_id, span_secs, bucket, outcome, latency_bin) DO UPDATE SET
 			runs = s.runs + EXCLUDED.runs,
 			duration_secs_sum = s.duration_secs_sum + EXCLUDED.duration_secs_sum,

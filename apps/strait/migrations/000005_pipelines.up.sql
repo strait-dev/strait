@@ -68,6 +68,7 @@ CREATE TABLE workflow_runs (
     id uuid DEFAULT uuidv7() NOT NULL,
     workflow_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     status text DEFAULT 'pending'::text NOT NULL,
     triggered_by text DEFAULT 'manual'::text NOT NULL,
     payload jsonb,
@@ -96,6 +97,7 @@ CREATE TABLE workflow_simulations (
     id uuid DEFAULT uuidv7() NOT NULL,
     workflow_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     user_id text NOT NULL,
     mode text DEFAULT 'dry_run'::text NOT NULL,
     payload jsonb,
@@ -112,7 +114,8 @@ CREATE TABLE workflow_snapshots (
     definition jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     definition_hash text DEFAULT ''::text NOT NULL,
-    project_id uuid
+    project_id uuid,
+    environment_id uuid
 );
 
 CREATE TABLE workflow_step_approvals (
@@ -241,6 +244,7 @@ CREATE TABLE workflow_versions (
     workflow_id uuid NOT NULL,
     version integer NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     name text NOT NULL,
     slug text NOT NULL,
     description text,
@@ -261,6 +265,7 @@ CREATE TABLE workflow_versions (
 CREATE TABLE workflows (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     name text NOT NULL,
     slug text NOT NULL,
     description text,
@@ -388,6 +393,8 @@ CREATE INDEX idx_workflow_runs_project_created ON workflow_runs USING btree (pro
 
 CREATE INDEX idx_workflow_runs_project_status ON workflow_runs USING btree (project_id, status);
 
+CREATE INDEX idx_workflow_runs_environment ON workflow_runs USING btree (project_id, environment_id, created_at DESC) WHERE (environment_id IS NOT NULL);
+
 CREATE INDEX idx_workflow_runs_retry_of_run_id ON workflow_runs USING btree (retry_of_run_id) WHERE (retry_of_run_id IS NOT NULL);
 
 CREATE INDEX idx_workflow_runs_status_expires ON workflow_runs USING btree (status, expires_at) WHERE (expires_at IS NOT NULL);
@@ -422,7 +429,7 @@ CREATE INDEX idx_workflow_versions_workflow_id ON workflow_versions USING btree 
 
 CREATE INDEX idx_workflows_enabled_cron ON workflows USING btree (enabled, cron) WHERE ((cron IS NOT NULL) AND (cron <> ''::text));
 
-CREATE INDEX idx_workflows_project_id ON workflows USING btree (project_id);
+CREATE INDEX idx_workflows_project_id ON workflows USING btree (project_id, environment_id);
 
 CREATE INDEX idx_workflows_tags ON workflows USING gin (tags);
 
@@ -508,3 +515,6 @@ ALTER TABLE ONLY workflow_version_steps
 
 ALTER TABLE ONLY workflow_versions
     ADD CONSTRAINT workflow_versions_workflow_id_fkey FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY workflows
+    ADD CONSTRAINT workflows_environment_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id);

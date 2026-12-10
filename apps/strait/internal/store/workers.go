@@ -55,20 +55,27 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	defer span.End()
 
 	query := `
-		INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, last_seen_at, registered_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
-		SET queue_name   = EXCLUDED.queue_name,
-		    hostname     = EXCLUDED.hostname,
-		    version      = EXCLUDED.version,
-		    status       = EXCLUDED.status,
-		    last_seen_at = NOW()`
+		SET queue_name     = EXCLUDED.queue_name,
+		    hostname       = EXCLUDED.hostname,
+		    version        = EXCLUDED.version,
+		    status         = EXCLUDED.status,
+		    environment_id = EXCLUDED.environment_id,
+		    last_seen_at   = NOW()
+		WHERE EXCLUDED.environment_id IS NULL
+		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
+		   OR COALESCE(w.stream_lease_expires_at <= NOW(), true)`
 
-	_, err := q.db.Exec(ctx, query,
-		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status),
+	tag, err := q.db.Exec(ctx, query,
+		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("register worker: %w", ErrWorkerIDInUse)
 	}
 	return nil
 }
@@ -412,8 +419,9 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 	}
 
 	tag, err := q.db.Exec(ctx,
-		`INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at)
-		 SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::int, $6::text, NOW()
+		`INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id)
+		 SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::int, $6::text, NOW(),
+		        (SELECT environment_id FROM runs WHERE id = $3::uuid)
 		 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE id = $3::uuid AND state = 'canceled')`,
 		t.ID, t.WorkerID, t.RunID, t.ProjectID, t.Attempt, string(t.Status),
 	)

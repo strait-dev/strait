@@ -168,8 +168,10 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 		return fmt.Errorf("reserve run cost: %w", err)
 	}
 	_, err = q.db.Exec(ctx, `
-		INSERT INTO cost_reservations AS r (run_id, project_id, job_id, claim_generation, amount_microusd)
-		SELECT $2::uuid, $1::uuid, $3::uuid, $4::bigint,
+		INSERT INTO cost_reservations AS r (run_id, project_id, environment_id, job_id, claim_generation, amount_microusd)
+		SELECT $2::uuid, $1::uuid,
+		       (SELECT u.environment_id FROM runs u WHERE u.id = $2::uuid AND u.project_id = $1::uuid),
+		       $3::uuid, $4::bigint,
 		       CASE WHEN EXISTS (SELECT 1 FROM billing_cost_events e WHERE e.idempotency_key = $6)
 		            THEN 0 ELSE $5::bigint END
 		ON CONFLICT (run_id) DO UPDATE
@@ -253,12 +255,13 @@ func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, cha
 			written AS (
 				INSERT INTO billing_cost_events (
 					idempotency_key, org_id, project_id, period_date, dispatch_mode,
-					compute_cost_microusd, created_at, run_id, job_id
+					compute_cost_microusd, created_at, run_id, job_id, environment_id
 				) VALUES (
 					$1,
 					COALESCE(NULLIF($2, ''), (SELECT org_ref_of(p.org_id) FROM projects p WHERE p.id = $3::uuid), ''),
 					$3::uuid, $4, $5, $6, $7, NULLIF($8, '')::uuid,
-					(SELECT u.definition_id FROM runs u WHERE u.id = NULLIF($8, '')::uuid AND u.project_id = $3::uuid))
+					(SELECT u.definition_id FROM runs u WHERE u.id = NULLIF($8, '')::uuid AND u.project_id = $3::uuid),
+					(SELECT u.environment_id FROM runs u WHERE u.id = NULLIF($8, '')::uuid AND u.project_id = $3::uuid))
 				ON CONFLICT (idempotency_key) DO NOTHING
 				RETURNING 1
 			), metered AS (

@@ -44,10 +44,10 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		INSERT INTO workflows (
 			id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 			max_parallel_steps, cron, cron_timezone, skip_if_running,
-			tags, version_id, version_policy, backwards_compatible, created_by, updated_by
+			tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11, $12,
-			$13::jsonb, $14, $15, $16, $17, $18)
+			$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid)
 		RETURNING created_at, updated_at, version`
 
 	err = q.db.QueryRow(
@@ -71,6 +71,7 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		w.BackwardsCompatible,
 		dbscan.NilIfEmptyString(w.CreatedBy),
 		dbscan.NilIfEmptyString(w.UpdatedBy),
+		callerEnvironment(ctx),
 	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
 	if err != nil {
 		return fmt.Errorf("create workflow: %w", workflowSlugError(err, w.Slug))
@@ -226,11 +227,11 @@ func (q *Queries) updateWorkflowLocked(ctx context.Context, w *domain.Workflow) 
 			INSERT INTO workflow_versions (
 				id, workflow_id, version, project_id, name, slug, description, enabled,
 				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-				backwards_compatible, created_by, updated_by
+				backwards_compatible, created_by, updated_by, environment_id
 			)
 			SELECT id || ':v' || version || '-pre', id, version, project_id, name, slug, description, enabled,
 			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-			       backwards_compatible, created_by, updated_by
+			       backwards_compatible, created_by, updated_by, environment_id
 			FROM workflows WHERE id = $11
 			ON CONFLICT DO NOTHING
 		)

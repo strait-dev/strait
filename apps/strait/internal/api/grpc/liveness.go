@@ -299,11 +299,12 @@ func workerRow(w ConnectedWorker) *domain.Worker {
 		queueName = w.Queues[0]
 	}
 	return &domain.Worker{
-		ID:        w.WorkerID,
-		ProjectID: w.ProjectID,
-		QueueName: queueName,
-		Hostname:  w.Hostname,
-		Version:   w.SDKVersion,
-		Status:    domain.WorkerStatus(w.Status),
+		ID:            w.WorkerID,
+		ProjectID:     w.ProjectID,
+		EnvironmentID: w.EnvironmentID,
+		QueueName:     queueName,
+		Hostname:      w.Hostname,
+		Version:       w.SDKVersion,
+		Status:        domain.WorkerStatus(w.Status),
 	}
 }

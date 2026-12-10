@@ -45,22 +45,22 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 	// deleted while the statement ran, where the foreign key would fail it.
 	const query = `
 		WITH fed AS (
-			INSERT INTO log_drain_feed (project_id, run_id)
-			SELECT f.project_id, f.run_id
+			INSERT INTO log_drain_feed (project_id, run_id, environment_id)
+			SELECT f.project_id, f.run_id, (SELECT r.environment_id FROM runs r WHERE r.id = f.run_id)
 			FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS f(project_id, run_id, position)
 			ORDER BY f.position
 			RETURNING project_id, seq
 		), heads AS (
 			SELECT project_id, max(seq) AS head FROM fed GROUP BY project_id
 		), listening AS (
-			SELECT d.project_id, d.id, h.head
+			SELECT d.project_id, d.id, d.environment_id, h.head
 			FROM heads h
 			JOIN log_drains d ON d.project_id = h.project_id
 			ORDER BY d.project_id, d.id
 			FOR KEY SHARE OF d
 		)
-		INSERT INTO log_drain_cursors (project_id, drain_id, fed_seq)
-		SELECT project_id, id, head FROM listening
+		INSERT INTO log_drain_cursors (project_id, drain_id, environment_id, fed_seq)
+		SELECT project_id, id, environment_id, head FROM listening
 		ON CONFLICT (project_id, drain_id) DO UPDATE SET fed_seq = GREATEST(log_drain_cursors.fed_seq, EXCLUDED.fed_seq)`
 	if _, err := q.db.Exec(ctx, query, projects, ids); err != nil {
 		return fmt.Errorf("create log drain runs: %w", err)
@@ -389,8 +389,8 @@ func (q *Queries) SweepLogDrainFeed(
 	// mark. This statement lists such a drain again: it raises the mark and never
 	// lowers it, so it cannot undo a later feed.
 	const repairQuery = `
-		INSERT INTO log_drain_cursors AS c (project_id, drain_id, fed_seq)
-		SELECT d.project_id, d.id, h.head
+		INSERT INTO log_drain_cursors AS c (project_id, drain_id, environment_id, fed_seq)
+		SELECT d.project_id, d.id, d.environment_id, h.head
 		FROM log_drains d
 		CROSS JOIN LATERAL (
 			SELECT max(f.seq) AS head FROM log_drain_feed f

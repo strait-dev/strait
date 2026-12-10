@@ -86,6 +86,31 @@ var schemaIndexesNotByProject = map[string][]string{
 	},
 }
 
+// schemaIndexesByProjectOnly is the indexes of an environment-level table that
+// lead with project_id and not with environment_id after it, under why. An index
+// led by environment_id cannot return a project's rows in the order or by the
+// column the read below asks for.
+var schemaIndexesByProjectOnly = map[string][]string{
+	"a project-wide caller pages or ranges over the project's rows": {
+		"idx_batch_operations_project", "idx_billing_cost_events_project_created",
+		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
+		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
+		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_project_created", "idx_runs_project_state",
+		"idx_webhook_deliveries_project_created", "idx_workflow_dead_letters_project",
+		"idx_workflow_runs_project_created", "idx_workflow_runs_project_status",
+	},
+	"read by the id of a run, job, workflow or aggregate, which is in one environment": {
+		"idx_billing_cost_events_project_run", "idx_canary_deployments_workflow_latest",
+		"idx_cost_reservations_project", "idx_event_outbox_backoff", "idx_run_parked_project",
+	},
+	"an environment table from before environment scoping, whose reads this order serves": {
+		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_event_triggers_project",
+		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_actor_created",
+		"record_entries_project_created", "record_entries_project_run_seq",
+		"record_entries_project_subject_created",
+	},
+}
+
 func TestSchemaIndexes(t *testing.T) {
 	ctx := context.Background()
 
@@ -110,6 +135,33 @@ func TestSchemaIndexes(t *testing.T) {
 
 		var listed []string
 		for _, names := range schemaIndexesNotByProject {
+			listed = append(listed, names...)
+		}
+		assert.ElementsMatch(t, found, listed)
+	})
+
+	t.Run("DB-051 an index of an environment table leads with project_id then environment_id or is listed", func(t *testing.T) {
+		rows, err := testDB.Pool.Query(ctx, `
+			SELECT i.relname
+			FROM pg_index x
+			JOIN pg_class i ON i.oid = x.indexrelid
+			JOIN pg_class c ON c.oid = x.indrelid
+			JOIN pg_attribute p ON p.attrelid = c.oid AND p.attname = 'project_id' AND NOT p.attisdropped
+			JOIN pg_attribute e ON e.attrelid = c.oid AND e.attname = 'environment_id' AND NOT e.attisdropped
+			WHERE c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
+			  AND NOT x.indisunique AND x.indkey[0] = p.attnum AND x.indkey[1] IS DISTINCT FROM e.attnum`)
+		require.NoError(t, err)
+		defer rows.Close()
+		var found []string
+		for rows.Next() {
+			var name string
+			require.NoError(t, rows.Scan(&name))
+			found = append(found, name)
+		}
+		require.NoError(t, rows.Err())
+
+		var listed []string
+		for _, names := range schemaIndexesByProjectOnly {
 			listed = append(listed, names...)
 		}
 		assert.ElementsMatch(t, found, listed)

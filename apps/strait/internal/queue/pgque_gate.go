@@ -76,9 +76,9 @@ func (q *PgQueQueue) ParkBehindGate(ctx context.Context, run *domain.JobRun, gat
 
 const pgQueParkBehindGateSQL = `
 	INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
-	                        priority, run_created_at, queue_name, payload, gate, attempt)
+	                        priority, run_created_at, queue_name, payload, gate, attempt, environment_id)
 	SELECT r.id, r.project_id, r.definition_id, COALESCE(r.concurrency_key, ''), r.ready_generation,
-	       r.priority, r.created_at, $2, $3, $4, r.attempt
+	       r.priority, r.created_at, $2, $3, $4, r.attempt, r.environment_id
 	FROM runs r
 	WHERE r.id = $1
 	ON CONFLICT (run_id) DO UPDATE SET

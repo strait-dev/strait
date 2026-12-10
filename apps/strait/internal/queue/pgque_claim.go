@@ -177,7 +177,7 @@ const pgQueLockParkingJobsSQL = `
 const pgQueParkSQL = `
 	WITH queued AS (
 		SELECT DISTINCT ON (r.id)
-		       r.id, r.project_id, r.definition_id, COALESCE(r.concurrency_key, '') AS concurrency_key,
+		       r.id, r.project_id, r.environment_id, r.definition_id, COALESCE(r.concurrency_key, '') AS concurrency_key,
 		       r.ready_generation, r.priority, r.created_at, i.payload,
 		       NOT j.enabled OR j.paused AS stopped,
 		       COALESCE(j.max_concurrency, 0) AS job_limit,
@@ -196,9 +196,9 @@ const pgQueParkSQL = `
 	),
 	job_slots AS (SELECT definition_id, sum(active) AS active FROM key_slots GROUP BY 1)
 	INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
-	                        priority, run_created_at, queue_name, payload)
+	                        priority, run_created_at, queue_name, payload, environment_id)
 	SELECT q.id, q.project_id, q.definition_id, q.concurrency_key, q.ready_generation,
-	       q.priority, q.created_at, $4, q.payload
+	       q.priority, q.created_at, $4, q.payload, q.environment_id
 	FROM queued q
 	LEFT JOIN job_slots js ON js.definition_id = q.definition_id
 	LEFT JOIN key_slots ks ON ks.definition_id = q.definition_id AND ks.concurrency_key = q.concurrency_key

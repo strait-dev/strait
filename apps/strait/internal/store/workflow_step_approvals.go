@@ -25,7 +25,7 @@ func (q *Queries) CreateWorkflowStepApproval(ctx context.Context, approval *doma
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING id, workflow_run_id, status, expires_at
 		),
-		timer AS (` + timerInsert(`SELECT 'approval_timeout', c.id, r.project_id, c.expires_at
+		timer AS (` + timerInsert(`SELECT 'approval_timeout', c.id, r.project_id, r.environment_id, c.expires_at
 			FROM created c JOIN workflow_runs r ON r.id = c.workflow_run_id
 			WHERE c.status = 'pending' AND c.expires_at IS NOT NULL`) + `)
 		SELECT 1 FROM created`

@@ -54,8 +54,9 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 		return fmt.Errorf("open cost hold: %w", err)
 	}
 	_, err = q.db.Exec(ctx, `
-		INSERT INTO cost_holds AS h (run_id, project_id, job_id, budget_ids, reason)
-		VALUES ($2, $1, $3, $4::text[]::uuid[], $5)
+		INSERT INTO cost_holds AS h (run_id, project_id, environment_id, job_id, budget_ids, reason)
+		VALUES ($2, $1, (SELECT u.environment_id FROM runs u WHERE u.id = $2 AND u.project_id = $1), $3,
+		        $4::text[]::uuid[], $5)
 		ON CONFLICT (run_id) DO UPDATE
 		SET budget_ids = EXCLUDED.budget_ids, reason = EXCLUDED.reason, held_at = now(),
 		    released_at = NULL, released_by = NULL

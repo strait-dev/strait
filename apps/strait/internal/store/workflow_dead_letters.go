@@ -43,10 +43,10 @@ func (q *Queries) DeadLetterTimer(ctx context.Context, kind TimerKind, subjectID
 	rows, err := q.db.Query(ctx, `
 		WITH gone AS (
 			DELETE FROM timers WHERE kind = $1 AND subject_id = $2
-			RETURNING project_id, kind, subject_id, attempts
+			RETURNING project_id, environment_id, kind, subject_id, attempts
 		)
-		INSERT INTO workflow_dead_letters (project_id, kind, subject_id, workflow_run_id, attempts, last_error)
-		SELECT project_id, kind, subject_id,
+		INSERT INTO workflow_dead_letters (project_id, environment_id, kind, subject_id, workflow_run_id, attempts, last_error)
+		SELECT project_id, environment_id, kind, subject_id,
 		       CASE kind
 		           WHEN 'sleep' THEN (SELECT workflow_run_id FROM event_triggers WHERE id = $2)
 		           WHEN 'event_timeout' THEN (SELECT workflow_run_id FROM event_triggers WHERE id = $2)
@@ -124,7 +124,7 @@ func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope ProjectSco
 			DELETE FROM workflow_dead_letters WHERE id = $1 AND project_id = $2
 			RETURNING *
 		),
-		due AS (`+timerInsert("SELECT kind, subject_id, project_id, now() FROM gone")+`)
+		due AS (`+timerInsert("SELECT kind, subject_id, project_id, environment_id, now() FROM gone")+`)
 		SELECT `+deadLetterColumns+` FROM gone`, id, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("replay workflow dead letter: %w", err)
@@ -141,11 +141,11 @@ func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope ProjectSco
 
 // stepAdvanceInsert creates the step_advance timers of the steps a selection
 // names. A step that already has one keeps its attempts, and a dead letter stays
-// dead until it is replayed. selection yields id, project_id, fire_at, attempts
-// and last_error.
+// dead until it is replayed. selection yields id, project_id, environment_id,
+// fire_at, attempts and last_error.
 func stepAdvanceInsert(selection string) string {
-	return `INSERT INTO timers (kind, subject_id, project_id, fire_at, attempts, last_error)
-		SELECT 'step_advance', due.id::text, due.project_id, due.fire_at, due.attempts, due.last_error
+	return `INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at, attempts, last_error)
+		SELECT 'step_advance', due.id::text, due.project_id, due.environment_id, due.fire_at, due.attempts, due.last_error
 		FROM (` + selection + `) AS due
 		WHERE NOT EXISTS (
 			SELECT 1 FROM workflow_dead_letters d WHERE d.kind = 'step_advance' AND d.subject_id = due.id::text
@@ -161,7 +161,7 @@ func (q *Queries) RetryStepAdvances(ctx context.Context, stepRunIDs []string, fa
 	defer span.End()
 
 	_, err := q.db.Exec(ctx, stepAdvanceInsert(`
-		SELECT s.id, r.project_id, now() + $2::interval AS fire_at, $3::integer AS attempts, left($4, $5) AS last_error
+		SELECT s.id, r.project_id, r.environment_id, now() + $2::interval AS fire_at, $3::integer AS attempts, left($4, $5) AS last_error
 		FROM workflow_step_runs s
 		JOIN workflow_runs r ON r.id = s.workflow_run_id
 		WHERE s.id = ANY($1::uuid[])`), stepRunIDs, delay, failures, cause, deadLetterErrorLimit)
@@ -183,9 +183,9 @@ func (q *Queries) ScheduleStepRepairs(ctx context.Context, grace time.Duration, 
 	defer span.End()
 
 	tag, err := q.db.Exec(ctx, stepAdvanceInsert(`
-		SELECT stalled.id, stalled.project_id, now() AS fire_at, 0 AS attempts, NULL::text AS last_error
+		SELECT stalled.id, stalled.project_id, stalled.environment_id, now() AS fire_at, 0 AS attempts, NULL::text AS last_error
 		FROM (
-			SELECT s.id, r.project_id
+			SELECT s.id, r.project_id, r.environment_id
 			FROM workflow_step_runs s
 			JOIN workflow_runs r ON r.id = s.workflow_run_id
 			WHERE NOT s.advanced
@@ -193,7 +193,7 @@ func (q *Queries) ScheduleStepRepairs(ctx context.Context, grace time.Duration, 
 			  AND s.finished_at <= now() - $1::interval
 			  AND r.status = 'running'
 			UNION
-			SELECT ready.id, r.project_id
+			SELECT ready.id, r.project_id, r.environment_id
 			FROM workflow_step_runs ready
 			JOIN workflow_runs r ON r.id = ready.workflow_run_id
 			WHERE ready.status IN ('pending', 'waiting')

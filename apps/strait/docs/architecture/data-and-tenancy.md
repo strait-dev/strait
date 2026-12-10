@@ -57,66 +57,83 @@ Every tenant row has `project_id`, which is `NULL` only for an organization budg
 that is not approved yet, and a workflow snapshot. A table is either project-level, its rows
 belonging to the whole project, or environment-level.
 
-An environment-level table names its environment in one of three ways:
+An environment-level table has `environment_id`. `NULL` means the whole project: a project-wide
+caller sees the row, and a key bound to an environment does not. A value pins the row to that
+environment. Only `connections` requires it, because a job may have no environment, and giving such
+a row a default environment would widen what a bound key reaches. The third column of the table
+says where the value comes from:
 
-- `column`: the row has `environment_id`. Only `connections` requires it, because a job may have no
-  environment, and `NULL` means the whole project. A key bound to an environment is refused such a
-  resource, so giving it a default environment would widen what that key reaches.
-- `parent's`: the row is in the environment of the job, run or pipeline it hangs off.
-- `later`: the column comes with the phase that reshapes the table.
+- `required`: the writer names the environment, and the column is `NOT NULL`.
+- `caller's`: the environment the writer names or is bound to.
+- `job's`: the job the row belongs to. When the job moves to another environment, a trigger on
+  `jobs` moves these rows with it, in the same transaction.
+- `run's`: the run the row was written for. It keeps the environment the run was created in.
+- `parent's`: the row the entry hangs off, such as a pipeline, a channel or a log drain. The notes
+  in the table name the order when a row can have several.
 
-`internal/store/schema_tenancy_integration_test.go` reads the catalog and this table, and fails
-until a new table with `project_id` is in both.
+The statement that inserts a row also fills `environment_id`, from the same job, run or parent row
+it already reads, so it costs no extra round trip.
+
+Only the configuration tables have a foreign key to `environments`, on `(project_id,
+environment_id)` so that a row cannot name an environment of another project. Deleting an
+environment deletes its connections, secrets, log drains, notification channels, webhook
+subscriptions and deployment versions. It is refused while a job or a pipeline is in it. Run,
+queue, ledger and history tables have no foreign key: a cascade would delete spend history, and a
+refusing key would keep an environment from ever being deleted. Their rows keep the id of a deleted
+environment, which no bound key can name any more.
+
+`internal/store/schema_tenancy_integration_test.go` (DB-050) reads the catalog and this table, and
+fails until a new table with `project_id` is in both.
 
 | Table | Level | `environment_id` | Why |
 |---|---|---|---|
-| `api_keys` | environment | column | A key may be bound to one environment; `NULL` is a project-wide key. |
-| `connections` | environment | column | A signed-in account belongs to one environment. `NOT NULL`. |
-| `event_outbox` | environment | column | The environment of the change; `NULL` for a change to the project. |
-| `event_triggers` | environment | column | The environment of the run that waits. |
-| `job_versions` | environment | column | A copy of the job row. |
-| `jobs` | environment | column | A job is in one environment, or in none and then belongs to the project. |
-| `record_entries` | environment | column | The environment the action touched; `NULL` for a project action. |
-| `run_slots` | environment | column | The environment of the running run. |
-| `runs` | environment | column | The environment of the job at trigger time. |
-| `secrets` | environment | column | A value of one environment; `NULL` applies to all of them. |
-| `trigger_keys` | environment | column | A trigger is deduplicated within its environment. |
-| `batch_buffer` | environment | parent's | Triggers waiting for one job. |
-| `batch_operations` | environment | parent's | A bulk request on one job. |
-| `billing_cost_events` | environment | parent's | The cost of one run. |
-| `canary_deployments` | environment | parent's | A traffic split of one job or pipeline. |
-| `cost_holds` | environment | parent's | A budget hold on one run. |
-| `cost_reservations` | environment | parent's | Money reserved for one run. |
-| `debounce_pending` | environment | parent's | A trigger waiting for one job. |
-| `enqueue_outbox` | environment | parent's | A trigger of one job not yet turned into a run. |
-| `enqueue_outbox_history` | environment | parent's | The consumed rows of `enqueue_outbox`. |
-| `event_export_dead` | environment | parent's | An outbox event that could not be exported. |
-| `job_memory` | environment | parent's | Memory of one job. |
-| `job_slos` | environment | parent's | A target for one job. |
-| `job_stats_hourly` | environment | parent's | Totals of one job. |
-| `run_attempts` | environment | parent's | An attempt of one run. |
-| `run_chains` | environment | parent's | A follow-up of one run. |
-| `run_cost_owed` | environment | parent's | A cost debt of one run. |
-| `run_parked` | environment | parent's | One run held back from the queue. |
-| `run_stats` | environment | parent's | Totals of one job. |
-| `schedules` | environment | parent's | The cron of one job or pipeline. |
-| `timers` | environment | parent's | A deadline of one run or pipeline step. |
-| `webhook_deliveries` | environment | parent's | A delivery about one run. |
-| `worker_tasks` | environment | parent's | One run handed to a worker. |
-| `deployment_versions` | environment | later | A deploy to a named environment (phase 6). |
-| `log_drain_cursors` | environment | later | Where a log drain has read to (phase 6). |
-| `log_drain_feed` | environment | later | Entries waiting for the log drains (phase 6). |
-| `log_drains` | environment | later | Log forwarding of one environment (phase 6). |
-| `notification_channels` | environment | later | Alert settings of one environment (phase 6). |
-| `notification_deliveries` | environment | later | A send through a channel (phase 6). |
-| `webhook_subscriptions` | environment | later | A customer endpoint of one environment (phase 6). |
-| `workers` | environment | later | A connected worker serves one environment (phase 4). |
-| `workflow_dead_letters` | environment | later | A failed pipeline step (phase 5). |
-| `workflow_runs` | environment | later | A pipeline run (phase 5). |
-| `workflow_simulations` | environment | later | A dry run of a pipeline (phase 5). |
-| `workflow_snapshots` | environment | later | A frozen pipeline definition (phase 5). |
-| `workflow_versions` | environment | later | A pipeline version (phase 5). |
-| `workflows` | environment | later | A pipeline (phase 5). |
+| `api_keys` | environment | caller's | A key may be bound to one environment; `NULL` is a project-wide key. |
+| `connections` | environment | required | A signed-in account belongs to one environment. |
+| `deployment_versions` | environment | caller's | A deploy made by a key of one environment. |
+| `jobs` | environment | caller's | A job is in one environment, or in none and then belongs to the project. |
+| `log_drains` | environment | caller's | Log forwarding of one environment, or of the project. |
+| `notification_channels` | environment | caller's | Alert settings of one environment. A pinned channel hears only its own. |
+| `secrets` | environment | caller's | A value of one environment; `NULL` applies to all of them. |
+| `webhook_subscriptions` | environment | caller's | A customer endpoint of one environment, which hears only its own. |
+| `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
+| `workflows` | environment | caller's | A pipeline pinned by the key that created it. |
+| `batch_buffer` | environment | job's | Triggers waiting for one job. |
+| `batch_operations` | environment | job's | A bulk request on one job. |
+| `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
+| `debounce_pending` | environment | job's | A trigger waiting for one job. |
+| `enqueue_outbox` | environment | job's | A trigger of one job not yet turned into a run. |
+| `enqueue_outbox_history` | environment | job's | The consumed rows of `enqueue_outbox`. |
+| `job_memory` | environment | job's | Memory of one job. |
+| `job_slos` | environment | job's | A target for one job. |
+| `job_stats_hourly` | environment | job's | Totals of one job. |
+| `job_versions` | environment | job's | A copy of the job row. |
+| `run_stats` | environment | job's | Totals of one job. |
+| `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. |
+| `schedules` | environment | job's | The cron of one job or pipeline. |
+| `trigger_keys` | environment | job's | A trigger is deduplicated within its environment. |
+| `billing_cost_events` | environment | run's | The cost of one run. |
+| `cost_holds` | environment | run's | A budget hold on one run. |
+| `cost_reservations` | environment | run's | Money reserved for one run. |
+| `event_triggers` | environment | run's | The environment of the run that waits. |
+| `log_drain_feed` | environment | run's | Entries waiting for the log drains. |
+| `run_attempts` | environment | run's | An attempt of one run. |
+| `run_chains` | environment | run's | A follow-up of one run. |
+| `run_cost_owed` | environment | run's | A cost debt of one run. |
+| `run_parked` | environment | run's | One run held back from the queue. |
+| `run_slots` | environment | run's | The environment of the running run. |
+| `timers` | environment | run's | A deadline of one run, pipeline step, approval or event wait. |
+| `webhook_deliveries` | environment | run's | A delivery about one run, else its event wait, job or subscription. |
+| `worker_tasks` | environment | run's | One run handed to a worker. |
+| `event_export_dead` | environment | parent's | The outbox event that could not be exported. |
+| `event_outbox` | environment | parent's | The environment of the change; `NULL` for a change to the project. |
+| `log_drain_cursors` | environment | parent's | The drain whose position it is. |
+| `notification_deliveries` | environment | parent's | The channel it was sent through. |
+| `record_entries` | environment | parent's | The environment the action touched; `NULL` for a project action. |
+| `workflow_dead_letters` | environment | parent's | The pipeline run of the failed step. |
+| `workflow_runs` | environment | parent's | The pipeline, else the caller, else the parent pipeline run. |
+| `workflow_simulations` | environment | parent's | The pipeline. |
+| `workflow_snapshots` | environment | parent's | The pipeline. |
+| `workflow_versions` | environment | parent's | The pipeline. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
 | `audit_signing_keys` | project | none | The Record is one chain per project. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
@@ -142,8 +159,10 @@ until a new table with `project_id` is in both.
 | `usage_leases` | project | none | Metered allowance of the project. |
 | `workflow_policies` | project | none | Pipeline policy of the project. |
 
-An index of a table with `project_id` leads with it. `schema_indexes_integration_test.go` lists the
-ones that do not, under why.
+An index of a table with `project_id` leads with it, and an index of an environment-level table
+leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order
+keeps its `(project_id, ...)` index, with a partial index on `(project_id, environment_id, ...)`
+beside it for bound keys. `schema_indexes_integration_test.go` lists the exceptions, under why.
 
 ## Row level security
 

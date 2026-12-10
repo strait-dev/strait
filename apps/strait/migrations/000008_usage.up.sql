@@ -17,6 +17,7 @@ CREATE TABLE billing_cost_events (
     idempotency_key text NOT NULL,
     org_id text NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     period_date date NOT NULL,
     dispatch_mode text NOT NULL,
     compute_cost_microusd bigint NOT NULL,
@@ -61,6 +62,7 @@ CREATE TABLE cost_budget_breaches (
 CREATE TABLE cost_reservations (
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     job_id uuid NOT NULL,
     claim_generation bigint NOT NULL,
     amount_microusd bigint NOT NULL,
@@ -73,6 +75,7 @@ CREATE TABLE cost_reservations (
 CREATE TABLE cost_holds (
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     job_id uuid NOT NULL,
     budget_ids uuid[] NOT NULL,
     reason text NOT NULL,

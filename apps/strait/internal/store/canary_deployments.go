@@ -31,9 +31,10 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 	query := `
 		INSERT INTO canary_deployments (
 			id, workflow_id, project_id, source_version, target_version,
-			traffic_pct, status, auto_promote_config
+			traffic_pct, status, auto_promote_config, environment_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+			COALESCE((SELECT w.environment_id FROM workflows w WHERE w.id = $2), NULLIF($9::text, '')::uuid))
 		RETURNING created_at, updated_at`
 
 	err := q.db.QueryRow(ctx, query,
@@ -45,6 +46,7 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 		canary.TrafficPct,
 		canary.Status,
 		canary.AutoPromote,
+		callerEnvironment(ctx),
 	).Scan(&canary.CreatedAt, &canary.UpdatedAt)
 	if err != nil {
 		if violatesUnique(err, workflowCanaryActiveIndex) {

@@ -92,10 +92,10 @@ func WriteOutboxInTx(ctx context.Context, tx pgx.Tx, entries []OutboxEntry) erro
 	}
 	const sql = `
 		INSERT INTO enqueue_outbox (
-			id, project_id, job_id, payload, metadata,
+			id, project_id, environment_id, job_id, payload, metadata,
 			idempotency_key, scheduled_at, priority, created_at
 		) VALUES (
-			$1, $2, $3, $4, $5::jsonb, $6, $7, $8, NOW()
+			$1, $2, (SELECT j.environment_id FROM jobs j WHERE j.id = $3), $3, $4, $5::jsonb, $6, $7, $8, NOW()
 		)
 		ON CONFLICT (id) DO NOTHING`
 	var batch pgx.Batch

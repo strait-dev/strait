@@ -7,6 +7,7 @@
 CREATE TABLE run_chains (
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     -- The grace period is the time the process that ended the run has to start the chain itself.
     next_attempt_at timestamp with time zone DEFAULT (now() + interval '15 seconds') NOT NULL,
@@ -20,7 +21,7 @@ CREATE TABLE run_chains (
 )
 WITH (fillfactor=80, autovacuum_vacuum_scale_factor=0.02, autovacuum_analyze_scale_factor=0.02);
 
-CREATE INDEX idx_run_chains_project ON run_chains (project_id);
+CREATE INDEX idx_run_chains_project ON run_chains (project_id, environment_id);
 
 -- tenant-index: queue-scan
 CREATE INDEX idx_run_chains_due ON run_chains (next_attempt_at, run_id)

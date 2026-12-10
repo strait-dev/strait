@@ -25,11 +25,11 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 		INSERT INTO workflow_versions (
 			id, workflow_id, version, project_id, name, slug, description, enabled,
 			timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-			version_id, created_by, updated_by
+			version_id, created_by, updated_by, environment_id
 		)
 		SELECT $1, id, version, project_id, name, slug, description, enabled,
 		       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, '')
+		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''), environment_id
 		FROM workflows
 		WHERE id = $2 AND version = $3
 		ON CONFLICT (workflow_id, version)

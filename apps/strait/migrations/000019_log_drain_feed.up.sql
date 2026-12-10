@@ -6,6 +6,7 @@
 CREATE TABLE log_drain_feed (
     seq bigint GENERATED ALWAYS AS IDENTITY,
     project_id uuid NOT NULL,
+    environment_id uuid,
     run_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT log_drain_feed_pkey PRIMARY KEY (project_id, seq)
@@ -24,6 +25,7 @@ CREATE POLICY tenant_isolation ON log_drain_feed
 -- dedupe token. lease_owner and lease_until keep one node sending for a drain.
 CREATE TABLE log_drain_cursors (
     project_id uuid NOT NULL,
+    environment_id uuid,
     drain_id uuid NOT NULL,
     last_seq bigint DEFAULT 0 NOT NULL,
     batch_upto bigint,

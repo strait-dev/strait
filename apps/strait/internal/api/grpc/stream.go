@@ -249,14 +249,18 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		releaseWorkerConnection()
 	}()
 	releasePending = nil
+
+	// The row is written before anything else is done for this worker id: a
+	// refusal means the id belongs to a live worker of another environment.
+	if err := s.dbUpsertWorker(ctx, registered.worker); err != nil {
+		s.registry.Deregister(reg.WorkerId, registered.worker.regToken)
+		return status.Errorf(codes.AlreadyExists, "register worker: %v", store.ErrWorkerIDInUse)
+	}
 	recordWorkerStreamsOpen(ctx, reg.Queues, 1)
 
 	// Reconcile in-flight tasks from the registration (reconnect recovery).
 	// Passing workerID enables the adversarial ownership check.
 	s.reconcileInFlightTasks(ctx, reg.WorkerId, projectID, reg.InFlightTasks)
-
-	// Upsert worker into DB immediately (don't wait for the next sync tick).
-	s.dbUpsertWorker(ctx, registered.worker)
 
 	// Emit audit event.
 	s.emitWorkerAudit(ctx, domain.AuditActionWorkerConnected, projectID, reg.WorkerId, map[string]any{
@@ -1800,14 +1804,19 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 }
 
 // dbUpsertWorker writes the worker row and its first stream lease at
-// registration, without waiting for the next liveness flush.
-func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker) {
+// registration, without waiting for the next liveness flush. It returns an error
+// only for store.ErrWorkerIDInUse; any other failure is logged, and the next
+// flush writes the row.
+func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker) error {
 	if err := s.queries.RegisterWorker(ctx, workerRow(*cw)); err != nil {
+		if errors.Is(err, store.ErrWorkerIDInUse) {
+			return err
+		}
 		slog.Warn("grpc: immediate db upsert on registration failed",
 			"worker_id", cw.WorkerID,
 			"error", err,
 		)
-		return
+		return nil
 	}
 	if err := s.queries.RenewWorkerStreamLease(ctx, cw.WorkerID, cw.ProjectID, time.Now().Add(s.workerConnectionLease())); err != nil {
 		slog.Warn("grpc: initial worker stream lease failed",
@@ -1816,6 +1825,7 @@ func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker)
 			"error", err,
 		)
 	}
+	return nil
 }
 
 // finalizeDisconnect runs the post-stream cleanup writes: mark the worker

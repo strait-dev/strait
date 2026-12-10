@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/testutil"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,6 +50,37 @@ func TestSchemaForeignKeys(t *testing.T) {
 		testutil.AssertEqual(t, referenced(t, schemaBigTables), map[string]string{
 			"webhook_deliveries": "event_triggers,workflow_runs",
 			"workflow_step_runs": "workflow_runs",
+		})
+	})
+
+	// An environment key guards configuration a person writes: deleting the
+	// environment is refused while a job or pipeline is in it, and takes the
+	// settings written for it. Rows that record or queue work hold the value of
+	// their parent and no key, so a delete neither removes history nor waits for
+	// it, and an insert takes no lock on the environment row.
+	t.Run("DB-052 only configuration tables have a foreign key to environments", func(t *testing.T) {
+		rows, err := testDB.Pool.Query(ctx, `
+			SELECT c.relname, k.confdeltype::text, pg_get_constraintdef(k.oid)
+			FROM pg_constraint k
+			JOIN pg_class c ON c.oid = k.conrelid
+			WHERE k.contype = 'f' AND k.confrelid = 'environments'::regclass AND NOT c.relispartition`)
+		require.NoError(t, err)
+		defer rows.Close()
+		onDelete := map[string]string{}
+		for rows.Next() {
+			var table, action, definition string
+			require.NoError(t, rows.Scan(&table, &action, &definition))
+			onDelete[table] = action
+			if table != "jobs" {
+				assert.Contains(t, definition, "(project_id,", "%s: the key holds the project too", table)
+			}
+		}
+		require.NoError(t, rows.Err())
+		const refused, cascade = "a", "c"
+		testutil.AssertEqual(t, onDelete, map[string]string{
+			"connections": cascade, "deployment_versions": cascade, "environments": refused, "jobs": refused,
+			"log_drains": cascade, "notification_channels": cascade, "secrets": cascade,
+			"webhook_subscriptions": cascade, "workflows": refused,
 		})
 	})
 

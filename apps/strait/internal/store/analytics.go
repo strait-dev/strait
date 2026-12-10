@@ -64,10 +64,11 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 			WHERE jr.created_at >= $1 AND jr.created_at < $2
 			  AND jr.state IN ('completed', 'failed', 'dead_letter', 'timed_out', 'canceled')
 		)
-		INSERT INTO job_stats_hourly (job_id, project_id, hour, total, completed, failed, timed_out, canceled, avg_duration_ms, p95_duration_ms, total_cost_microusd)
+		INSERT INTO job_stats_hourly (job_id, project_id, environment_id, hour, total, completed, failed, timed_out, canceled, avg_duration_ms, p95_duration_ms, total_cost_microusd)
 		SELECT
 			tr.job_id,
 			tr.project_id,
+			(SELECT j.environment_id FROM jobs j WHERE j.id = tr.job_id) AS environment_id,
 			$1 AS hour,
 			COUNT(*) AS total,
 			COUNT(*) FILTER (WHERE tr.status = 'completed') AS completed,

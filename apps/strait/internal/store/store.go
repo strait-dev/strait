@@ -66,6 +66,7 @@ var (
 	ErrJobMemoryPerKeyLimitExceeded     = errors.New("job memory per-key limit exceeded")
 	ErrJobMemoryPerJobLimitExceeded     = errors.New("job memory per-job limit exceeded")
 	ErrWorkerNotFound                   = errors.New("worker not found")
+	ErrWorkerIDInUse                    = errors.New("worker id is in use by a worker of another environment")
 	ErrWebhookDeliveryNotFound          = errors.New("webhook delivery not found")
 	ErrEventTriggerNotFound             = errors.New("event trigger not found")
 	ErrAuditDeadletterNotFound          = errors.New("audit dead letter not found")

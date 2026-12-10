@@ -294,10 +294,10 @@ func runDeliveryInsert(number int, source string) string {
 	return `run_deliveries AS (
 	INSERT INTO webhook_deliveries (
 		id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
-		next_retry_at, subscription_id, webhook_secret, payload, payload_size_bytes, event_type, project_id)
+		next_retry_at, subscription_id, webhook_secret, payload, payload_size_bytes, event_type, project_id, environment_id)
 	SELECT d.id, m.id, d.job_id, d.url, d.retry_policy, d.status, 0, d.max_attempts,
 	       COALESCE(d.next_retry_at, now()), d.subscription_id, d.secret, d.payload,
-	       COALESCE(octet_length(d.payload::text), 0), d.event_type, m.project_id
+	       COALESCE(octet_length(d.payload::text), 0), d.event_type, m.project_id, m.environment_id
 	FROM jsonb_to_recordset($` + strconv.Itoa(number) + `::jsonb) AS d(
 		ord int, id uuid, job_id uuid, url text, retry_policy text, status text, max_attempts int,
 		next_retry_at timestamptz, subscription_id uuid, secret text, payload jsonb, event_type text)

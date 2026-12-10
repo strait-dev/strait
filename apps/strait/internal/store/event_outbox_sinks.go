@@ -205,7 +205,7 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 	const query = `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
-			subscription_id, payload, payload_size_bytes, dedupe_key, event_trigger_id, event_id, project_id)
+			subscription_id, payload, payload_size_bytes, dedupe_key, event_trigger_id, event_id, project_id, environment_id)
 		SELECT d.id, d.run_id, d.job_id, d.url, NULLIF(d.retry_policy, ''), d.status, 0, d.max_attempts, d.next_retry_at,
 		       d.subscription_id, d.payload::jsonb, octet_length(d.payload::jsonb::text), NULLIF(d.dedupe_key, ''),
 		       d.event_trigger_id, d.event_id,
@@ -214,7 +214,13 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		           (SELECT t.project_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
 		           (SELECT j.project_id FROM jobs j WHERE j.id = d.job_id),
 		           (SELECT s.project_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id),
-		           '00000000-0000-0000-0000-000000000000'::uuid)
+		           '00000000-0000-0000-0000-000000000000'::uuid),
+		       CASE WHEN d.run_id IS NOT NULL THEN (SELECT r.environment_id FROM runs r WHERE r.id = d.run_id)
+		            ELSE COALESCE(
+		                (SELECT t.environment_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
+		                (SELECT j.environment_id FROM jobs j WHERE j.id = d.job_id),
+		                (SELECT s.environment_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id))
+		       END
 		FROM unnest(
 			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[],
 			$9::uuid[], $10::text[], $11::text[], $12::uuid[], $13::text[], $14::timestamptz[], $15::text[],
@@ -274,9 +280,11 @@ func (q *Queries) CreateOutboxNotificationDeliveries(ctx context.Context, system
 
 	const query = `
 		INSERT INTO notification_deliveries (
-			id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key)
+			id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key,
+			environment_id)
 		SELECT d.id, d.channel_id, d.project_id, d.event_type, d.payload::jsonb, d.status, d.max_attempts,
-		       d.next_retry_at, NULLIF(d.dedupe_key, '')
+		       d.next_retry_at, NULLIF(d.dedupe_key, ''),
+		       (SELECT c.environment_id FROM notification_channels c WHERE c.id = d.channel_id)
 		FROM unnest(
 			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[], $9::text[]
 		) AS d(id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key)

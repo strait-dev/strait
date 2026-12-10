@@ -18,29 +18,30 @@ import (
 // Every table with project_id is classed here, and the tenancy page gives the
 // reason for each. A new table joins one class.
 
-// schemaEnvironmentColumn is the tables whose rows name their environment. The
-// value says whether the column is NOT NULL: a NULL means the whole project.
-var schemaEnvironmentColumn = map[string]bool{
-	"api_keys": false, "connections": true, "event_outbox": false, "event_triggers": false,
-	"job_versions": false, "jobs": false, "record_entries": false, "run_slots": false, "runs": false,
-	"secrets": false, "trigger_keys": false,
-}
+// schemaEnvironment is the environment-level tables, each with where a row's
+// environment comes from. Every one has environment_id, NULL for a row of the
+// whole project, which only connections refuses.
+var schemaEnvironment = map[string]string{
+	"connections": "required",
 
-// schemaEnvironmentOfParent is the environment-level tables whose rows are in the
-// environment of the job, run or pipeline they hang off, which may have none.
-var schemaEnvironmentOfParent = []string{
-	"batch_buffer", "batch_operations", "billing_cost_events", "canary_deployments", "cost_holds",
-	"cost_reservations", "debounce_pending", "enqueue_outbox", "enqueue_outbox_history", "event_export_dead",
-	"job_memory", "job_slos", "job_stats_hourly", "run_attempts", "run_chains", "run_cost_owed", "run_parked",
-	"run_stats", "schedules", "timers", "webhook_deliveries", "worker_tasks",
-}
+	"api_keys": "caller's", "deployment_versions": "caller's", "jobs": "caller's", "log_drains": "caller's",
+	"notification_channels": "caller's", "secrets": "caller's", "webhook_subscriptions": "caller's",
+	"workers": "caller's", "workflows": "caller's",
 
-// schemaEnvironmentLater is the environment-level tables whose column comes with
-// the phase that reshapes them.
-var schemaEnvironmentLater = []string{
-	"deployment_versions", "log_drain_cursors", "log_drain_feed", "log_drains", "notification_channels",
-	"notification_deliveries", "webhook_subscriptions", "workers", "workflow_dead_letters", "workflow_runs",
-	"workflow_simulations", "workflow_snapshots", "workflow_versions", "workflows",
+	"batch_buffer": "job's", "batch_operations": "job's", "canary_deployments": "job's", "debounce_pending": "job's",
+	"enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",
+	"job_stats_hourly": "job's", "job_versions": "job's", "run_stats": "job's", "runs": "job's",
+	"schedules": "job's", "trigger_keys": "job's",
+
+	"billing_cost_events": "run's", "cost_holds": "run's", "cost_reservations": "run's", "event_triggers": "run's",
+	"log_drain_feed": "run's", "run_attempts": "run's", "run_chains": "run's", "run_cost_owed": "run's",
+	"run_parked": "run's", "run_slots": "run's", "timers": "run's", "webhook_deliveries": "run's",
+	"worker_tasks": "run's",
+
+	"event_export_dead": "parent's", "event_outbox": "parent's", "log_drain_cursors": "parent's",
+	"notification_deliveries": "parent's", "record_entries": "parent's", "workflow_dead_letters": "parent's",
+	"workflow_runs": "parent's", "workflow_simulations": "parent's", "workflow_snapshots": "parent's",
+	"workflow_versions": "parent's",
 }
 
 // schemaProjectLevel is the tables whose rows belong to the whole project.
@@ -65,14 +66,8 @@ var schemaProjectOptional = []string{
 // schemaTenancyClasses is each table's class as the tenancy page words it.
 func schemaTenancyClasses() map[string]string {
 	classes := map[string]string{}
-	for table := range schemaEnvironmentColumn {
-		classes[table] = "environment | column"
-	}
-	for _, table := range schemaEnvironmentOfParent {
-		classes[table] = "environment | parent's"
-	}
-	for _, table := range schemaEnvironmentLater {
-		classes[table] = "environment | later"
+	for table, source := range schemaEnvironment {
+		classes[table] = "environment | " + source
 	}
 	for _, table := range schemaProjectLevel {
 		classes[table] = "project | none"
@@ -83,12 +78,12 @@ func schemaTenancyClasses() map[string]string {
 func TestSchemaTenancy(t *testing.T) {
 	ctx := context.Background()
 	classes := schemaTenancyClasses()
-	require.Len(t, classes, len(schemaEnvironmentColumn)+len(schemaEnvironmentOfParent)+
-		len(schemaEnvironmentLater)+len(schemaProjectLevel), "a table is in two classes")
+	require.Len(t, classes, len(schemaEnvironment)+len(schemaProjectLevel), "a table is in two classes")
 
-	t.Run("DB-050 every table with project_id is classed and only environment tables name one", func(t *testing.T) {
+	t.Run("DB-050 every table with project_id is classed and every environment table names one", func(t *testing.T) {
 		rows, err := testDB.Pool.Query(ctx, `
-			SELECT c.relname, p.attnotnull, e.attname IS NOT NULL, COALESCE(e.attnotnull, false)
+			SELECT c.relname, p.attnotnull, e.attname IS NOT NULL, COALESCE(e.attnotnull, false),
+			       COALESCE(e.atttypid = 'uuid'::regtype, false)
 			FROM pg_class c
 			JOIN pg_attribute p ON p.attrelid = c.oid AND p.attname = 'project_id' AND NOT p.attisdropped
 			LEFT JOIN pg_attribute e ON e.attrelid = c.oid AND e.attname = 'environment_id' AND NOT e.attisdropped
@@ -98,12 +93,13 @@ func TestSchemaTenancy(t *testing.T) {
 		var tables []string
 		for rows.Next() {
 			var table string
-			var projectNotNull, hasEnvironment, environmentNotNull bool
-			require.NoError(t, rows.Scan(&table, &projectNotNull, &hasEnvironment, &environmentNotNull))
+			var projectNotNull, hasEnvironment, environmentNotNull, environmentUUID bool
+			require.NoError(t, rows.Scan(&table, &projectNotNull, &hasEnvironment, &environmentNotNull, &environmentUUID))
 			tables = append(tables, table)
-			notNull, wantEnvironment := schemaEnvironmentColumn[table]
-			assert.Equal(t, wantEnvironment, hasEnvironment, "%s: environment_id column", table)
-			assert.Equal(t, notNull, environmentNotNull, "%s: environment_id NOT NULL", table)
+			source, environmentLevel := schemaEnvironment[table]
+			assert.Equal(t, environmentLevel, hasEnvironment, "%s: environment_id column", table)
+			assert.Equal(t, environmentLevel, environmentUUID, "%s: environment_id is a uuid", table)
+			assert.Equal(t, source == "required", environmentNotNull, "%s: environment_id NOT NULL", table)
 			assert.Equal(t, !slices.Contains(schemaProjectOptional, table), projectNotNull,
 				"%s: project_id NOT NULL", table)
 		}
@@ -114,7 +110,7 @@ func TestSchemaTenancy(t *testing.T) {
 	t.Run("DB-050 the tenancy page lists every table in its class", func(t *testing.T) {
 		page, err := os.ReadFile("../../docs/architecture/data-and-tenancy.md")
 		require.NoError(t, err)
-		row := regexp.MustCompile("^\\| `([a-z_]+)` \\| (project|environment) \\| (column|parent's|later|none) \\| .+ \\|$")
+		row := regexp.MustCompile("^\\| `([a-z_]+)` \\| (project|environment) \\| (required|caller's|job's|run's|parent's|none) \\| .+ \\|$")
 		listed := map[string]string{}
 		for line := range strings.SplitSeq(string(page), "\n") {
 			if m := row.FindStringSubmatch(line); m != nil {

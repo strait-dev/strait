@@ -33,8 +33,8 @@ func runChainConfigured(a, m string) string {
 // first row was deleted keeps the one row, and the key chain:<run id> keeps the chain to one start.
 var runChainEffect = `
 run_chain AS (
-	INSERT INTO run_chains (run_id, project_id)
-	SELECT m.id, m.project_id FROM changed m
+	INSERT INTO run_chains (run_id, project_id, environment_id)
+	SELECT m.id, m.project_id, m.environment_id FROM changed m
 	WHERE m.from_state IS DISTINCT FROM m.state
 	  AND m.state IN ` + runChainStates + `
 	  AND (EXISTS (SELECT 1 FROM jobs j WHERE j.id = m.definition_id AND ` + runChainConfigured("j", "m") + `)

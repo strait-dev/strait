@@ -8,6 +8,7 @@ CREATE TABLE timers (
     -- The event trigger, approval, run, pipeline run or step run the timer is about, by kind.
     subject_id text NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     fire_at timestamp with time zone NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,
     last_error text,

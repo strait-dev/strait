@@ -113,13 +113,15 @@ func TestCreateDeploymentVersionUnit(t *testing.T) {
 			CreatedBy:      "creator-1",
 		}
 
-		require.NoError(t, New(db).CreateDeploymentVersion(context.Background(), deployment))
+		ctx := ContextWithCallerEnvironment(context.Background(), "environment-1")
+		require.NoError(t, New(db).CreateDeploymentVersion(ctx, deployment))
 		require.NotEmpty(t, deployment.ID)
 		require.Equal(t, domain.DeploymentVersionStatusDraft, deployment.Status)
 		require.Equal(t, domain.DeploymentStrategyDirect, deployment.Strategy)
 		require.Equal(t, now, deployment.CreatedAt)
 		require.Equal(t, now.Add(time.Second), deployment.UpdatedAt)
-		require.Len(t, args, 13)
+		require.Len(t, args, 14)
+		require.Equal(t, "environment-1", args[13])
 		require.Equal(t, deployment.ID, args[0])
 		require.Equal(t, "project-1", args[1])
 		require.JSONEq(t, `{}`, string(args[5].(json.RawMessage)))

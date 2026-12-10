@@ -110,9 +110,11 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 			canary_percent,
 			canary_duration,
 			created_by,
-			updated_by
+			updated_by,
+			environment_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, make_interval(secs => $11), $12, $13)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, make_interval(secs => $11), $12, $13,
+			NULLIF($14::text, '')::uuid)
 		RETURNING created_at, updated_at`
 
 	manifest := deployment.Manifest
@@ -142,6 +144,7 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 		canaryDurationSecs,
 		deployment.CreatedBy,
 		deployment.UpdatedBy,
+		callerEnvironment(ctx),
 	).Scan(&deployment.CreatedAt, &deployment.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create deployment version: %w", err)

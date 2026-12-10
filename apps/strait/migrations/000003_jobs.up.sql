@@ -5,6 +5,7 @@ CREATE TABLE canary_deployments (
     workflow_id uuid,
     job_id uuid,
     project_id uuid NOT NULL,
+    environment_id uuid,
     source_version integer NOT NULL,
     target_version integer NOT NULL,
     traffic_pct integer DEFAULT 0 NOT NULL,
@@ -21,6 +22,7 @@ CREATE TABLE canary_deployments (
 CREATE TABLE deployment_versions (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     environment text NOT NULL,
     runtime text NOT NULL,
     artifact_uri text NOT NULL,
@@ -75,6 +77,7 @@ CREATE TABLE job_memory (
     id uuid DEFAULT uuidv7() NOT NULL,
     job_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     memory_key text NOT NULL,
     value jsonb NOT NULL,
     size_bytes integer DEFAULT 0 NOT NULL,
@@ -258,9 +261,9 @@ CREATE UNIQUE INDEX idx_canary_deployments_active_workflow ON canary_deployments
 CREATE UNIQUE INDEX idx_canary_deployments_active_job ON canary_deployments (job_id) WHERE status = 'active';
 CREATE INDEX idx_canary_deployments_job_latest ON canary_deployments (job_id, created_at DESC) WHERE job_id IS NOT NULL;
 
-CREATE INDEX idx_canary_deployments_project ON canary_deployments USING btree (project_id, status);
+CREATE INDEX idx_canary_deployments_project ON canary_deployments USING btree (project_id, environment_id, status);
 
-CREATE INDEX idx_deployment_versions_project_env_created ON deployment_versions USING btree (project_id, environment, created_at DESC);
+CREATE INDEX idx_deployment_versions_project_env_created ON deployment_versions USING btree (project_id, environment_id, environment, created_at DESC);
 
 CREATE UNIQUE INDEX idx_deployment_versions_single_promoted ON deployment_versions USING btree (project_id, environment) WHERE (promoted_at IS NOT NULL);
 
@@ -308,6 +311,9 @@ ALTER TABLE ONLY job_versions
 
 ALTER TABLE ONLY jobs
     ADD CONSTRAINT jobs_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES environments(id);
+
+ALTER TABLE ONLY deployment_versions
+    ADD CONSTRAINT deployment_versions_environment_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY jobs
     ADD CONSTRAINT jobs_group_id_fkey FOREIGN KEY (group_id) REFERENCES job_groups(id);

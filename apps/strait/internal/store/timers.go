@@ -64,9 +64,10 @@ const (
 )
 
 // timerInsert is the data-modifying CTE body that creates the timers of the rows
-// a statement writes. columns selects kind, subject_id, project_id and fire_at.
+// a statement writes. selection yields kind, subject_id, project_id,
+// environment_id and fire_at.
 func timerInsert(selection string) string {
-	return "INSERT INTO timers (kind, subject_id, project_id, fire_at)\n\t" + selection + "\n\t" +
+	return "INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at)\n\t" + selection + "\n\t" +
 		"ON CONFLICT (kind, subject_id) DO UPDATE SET fire_at = EXCLUDED.fire_at, attempts = 0, last_error = NULL"
 }
 

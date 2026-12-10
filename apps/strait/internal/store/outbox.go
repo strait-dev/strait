@@ -490,9 +490,9 @@ func (q *Queries) RetryQuarantinedOutbox(ctx context.Context, projectID, id stri
 		cloned.ID = uuid.Must(uuid.NewV7()).String()
 		err = txQ.db.QueryRow(ctx, `
 			INSERT INTO enqueue_outbox (
-				id, project_id, job_id, payload, metadata, idempotency_key,
+				id, project_id, environment_id, job_id, payload, metadata, idempotency_key,
 				scheduled_at, priority, retry_of_outbox_id
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			) VALUES ($1, $2, (SELECT j.environment_id FROM jobs j WHERE j.id = $3), $3, $4, $5, $6, $7, $8, $9)
 			RETURNING id, project_id, job_id, payload, metadata, idempotency_key,
 			          scheduled_at, priority, created_at, retry_of_outbox_id
 		`,

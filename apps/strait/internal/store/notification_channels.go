@@ -37,8 +37,8 @@ func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.Noti
 	}
 
 	query := `
-		INSERT INTO notification_channels (id, project_id, channel_type, name, config, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO notification_channels (id, project_id, channel_type, name, config, enabled, environment_id)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid)
 		RETURNING created_at, updated_at`
 
 	err := q.db.QueryRow(
@@ -50,6 +50,7 @@ func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.Noti
 		ch.Name,
 		configBytes,
 		ch.Enabled,
+		callerEnvironment(ctx),
 	).Scan(&ch.CreatedAt, &ch.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create notification channel: %w", err)
@@ -321,8 +322,10 @@ func (q *Queries) CreateNotificationDelivery(ctx context.Context, d *domain.Noti
 	}
 
 	query := `
-		INSERT INTO notification_deliveries (id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))
+		INSERT INTO notification_deliveries (id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key,
+			environment_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''),
+			(SELECT c.environment_id FROM notification_channels c WHERE c.id = $2))
 		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING
 		RETURNING created_at, updated_at`
 

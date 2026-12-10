@@ -11,6 +11,7 @@ SELECT 'queue_send_ready(text, text[])'::regprocedure;
 CREATE TABLE run_parked (
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     definition_id uuid NOT NULL,
     -- '' for a run without a key.
     concurrency_key text NOT NULL,

@@ -3,6 +3,7 @@
 CREATE TABLE workflow_dead_letters (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     -- The kind and subject of the timer, as in timers.
     kind text NOT NULL,
     subject_id text NOT NULL,

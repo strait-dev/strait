@@ -147,8 +147,8 @@ run_slot_take AS (
 func runAttemptOpenEffect(lease, heartbeat string) string {
 	return `
 run_attempt_open AS (
-	INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, heartbeat_at, started_at)
-	SELECT m.id, m.project_id, m.attempt, m.ready_generation, ` + lease + `, ` + heartbeat + `, COALESCE(m.started_at, now())
+	INSERT INTO run_attempts (run_id, project_id, environment_id, attempt_number, claim_generation, lease_duration, heartbeat_at, started_at)
+	SELECT m.id, m.project_id, m.environment_id, m.attempt, m.ready_generation, ` + lease + `, ` + heartbeat + `, COALESCE(m.started_at, now())
 	FROM moved m
 	WHERE m.state = 'running'
 	ON CONFLICT (run_id, attempt_number) DO UPDATE SET
@@ -245,8 +245,8 @@ const StepAdvanceGrace = "5 seconds"
 // the statement that ends the run. A step already past its dead letter is left to the replay.
 const runStepAdvanceEffect = `
 run_step_advance AS (
-	INSERT INTO timers (kind, subject_id, project_id, fire_at)
-	SELECT 'step_advance', m.workflow_step_run_id::text, m.project_id, now() + interval '` + StepAdvanceGrace + `'
+	INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at)
+	SELECT 'step_advance', m.workflow_step_run_id::text, m.project_id, m.environment_id, now() + interval '` + StepAdvanceGrace + `'
 	FROM changed m
 	WHERE m.workflow_step_run_id IS NOT NULL
 	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
@@ -300,7 +300,7 @@ func RunClaimEffects(lease string) string {
 // runTimerEffect gives a run with a run timeout its deadline timer. A run that
 // ends first leaves the timer behind; firing it then changes nothing.
 func runTimerEffect() string {
-	return "run_timer AS (" + timerInsert(`SELECT 'run_deadline', m.id::text, m.project_id, m.deadline_at
+	return "run_timer AS (" + timerInsert(`SELECT 'run_deadline', m.id::text, m.project_id, m.environment_id, m.deadline_at
 	FROM moved m WHERE m.deadline_at IS NOT NULL`) + ")"
 }
 

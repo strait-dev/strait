@@ -69,8 +69,8 @@ func (q *Queries) GetOrCreateWorkflowSnapshot(
 	}
 
 	query := `
-		INSERT INTO workflow_snapshots (id, workflow_id, project_id, version_id, version, definition, definition_hash)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+		INSERT INTO workflow_snapshots (id, workflow_id, project_id, version_id, version, definition, definition_hash, environment_id)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, (SELECT w.environment_id FROM workflows w WHERE w.id = $2))
 		ON CONFLICT (workflow_id, version_id, definition_hash) WHERE version_id != ''
 		DO UPDATE SET id = workflow_snapshots.id
 		RETURNING id, created_at`

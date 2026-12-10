@@ -43,12 +43,12 @@ func (q *Queries) ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time
 			INSERT INTO enqueue_outbox_history (
 				id, project_id, job_id, payload, metadata, idempotency_key,
 				scheduled_at, priority, created_at, consumed_at, error,
-				retry_of_outbox_id
+				retry_of_outbox_id, environment_id
 			)
 			SELECT
 				eo.id, eo.project_id, eo.job_id, eo.payload, eo.metadata, eo.idempotency_key,
 				eo.scheduled_at, eo.priority, eo.created_at, ta.archive_consumed_at, eo.error,
-				eo.retry_of_outbox_id
+				eo.retry_of_outbox_id, eo.environment_id
 			FROM enqueue_outbox eo
 			JOIN to_archive ta ON ta.id = eo.id
 			ON CONFLICT (id, consumed_at) DO NOTHING

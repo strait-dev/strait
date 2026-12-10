@@ -34,9 +34,9 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 				notify_url, notify_status, trigger_type, sent_by, filter_expr
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
-			RETURNING id, project_id, trigger_type, status, expires_at
+			RETURNING id, project_id, environment_id, trigger_type, status, expires_at
 		),
-		timer AS (` + timerInsert(`SELECT CASE WHEN trigger_type = 'sleep' THEN 'sleep' ELSE 'event_timeout' END, id, project_id, expires_at
+		timer AS (` + timerInsert(`SELECT CASE WHEN trigger_type = 'sleep' THEN 'sleep' ELSE 'event_timeout' END, id, project_id, environment_id, expires_at
 			FROM created WHERE status = 'waiting'`) + `)
 		SELECT 1 FROM created`
 

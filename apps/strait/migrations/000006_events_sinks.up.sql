@@ -66,6 +66,7 @@ CREATE TABLE event_triggers (
 CREATE TABLE log_drains (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     name text NOT NULL,
     drain_type text DEFAULT 'http'::text NOT NULL,
     endpoint_url text NOT NULL,
@@ -80,6 +81,7 @@ CREATE TABLE log_drains (
 CREATE TABLE notification_channels (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     channel_type text NOT NULL,
     name text NOT NULL,
     config bytea NOT NULL,
@@ -93,6 +95,7 @@ CREATE TABLE notification_deliveries (
     id uuid DEFAULT uuidv7() NOT NULL,
     channel_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     event_type text NOT NULL,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
@@ -136,6 +139,7 @@ CREATE TABLE webhook_deliveries (
     last_attempt_at timestamp with time zone,
     webhook_retry_policy text,
     project_id uuid NOT NULL,
+    environment_id uuid,
     claim_token text,
     lease_expires_at timestamp with time zone,
     dedupe_key text
@@ -145,6 +149,7 @@ WITH (autovacuum_vacuum_scale_factor='0.02', autovacuum_analyze_scale_factor='0.
 CREATE TABLE webhook_subscriptions (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     webhook_url text NOT NULL,
     event_types text[] DEFAULT '{}'::text[] NOT NULL,
     secret text NOT NULL,
@@ -223,9 +228,9 @@ CREATE INDEX idx_event_triggers_workflow_run ON event_triggers USING btree (work
 
 CREATE INDEX idx_log_drains_enabled_created ON log_drains USING btree (created_at DESC) WHERE (enabled = true);
 
-CREATE INDEX idx_log_drains_project ON log_drains USING btree (project_id, enabled);
+CREATE INDEX idx_log_drains_project ON log_drains USING btree (project_id, environment_id, enabled);
 
-CREATE INDEX idx_notification_channels_project ON notification_channels USING btree (project_id, enabled);
+CREATE INDEX idx_notification_channels_project ON notification_channels USING btree (project_id, environment_id, enabled);
 
 CREATE UNIQUE INDEX idx_notification_deliveries_dedupe_key ON notification_deliveries USING btree (dedupe_key) WHERE ((dedupe_key IS NOT NULL) AND (dedupe_key <> ''::text));
 
@@ -247,6 +252,8 @@ CREATE INDEX idx_webhook_deliveries_pending_retry ON webhook_deliveries USING bt
 
 CREATE INDEX idx_webhook_deliveries_project_created ON webhook_deliveries USING btree (project_id, created_at DESC);
 
+CREATE INDEX idx_webhook_deliveries_environment ON webhook_deliveries USING btree (project_id, environment_id, created_at DESC) WHERE (environment_id IS NOT NULL);
+
 CREATE INDEX idx_webhook_deliveries_queue ON webhook_deliveries USING btree (next_retry_at) WHERE (status = 'pending'::text);
 
 CREATE INDEX idx_webhook_deliveries_run_id ON webhook_deliveries USING btree (run_id);
@@ -261,7 +268,7 @@ CREATE INDEX idx_webhook_deliveries_subscription_id ON webhook_deliveries USING 
 
 CREATE INDEX idx_webhook_deliveries_url_dead ON webhook_deliveries USING btree (webhook_url, created_at) WHERE (status = 'dead'::text);
 
-CREATE INDEX idx_webhook_subscriptions_project_active ON webhook_subscriptions USING btree (project_id, created_at DESC) WHERE (active = true);
+CREATE INDEX idx_webhook_subscriptions_project_active ON webhook_subscriptions USING btree (project_id, environment_id, created_at DESC) WHERE (active = true);
 
 CREATE UNIQUE INDEX idx_webhook_subscriptions_url_unique_active ON webhook_subscriptions USING btree (project_id, webhook_url) WHERE (active = true);
 
@@ -270,6 +277,15 @@ ALTER TABLE ONLY event_subscriptions
 
 ALTER TABLE ONLY notification_deliveries
     ADD CONSTRAINT notification_deliveries_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY log_drains
+    ADD CONSTRAINT log_drains_environment_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY notification_channels
+    ADD CONSTRAINT notification_channels_environment_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY webhook_subscriptions
+    ADD CONSTRAINT webhook_subscriptions_environment_fkey FOREIGN KEY (project_id, environment_id) REFERENCES environments(project_id, id) ON DELETE CASCADE;
 
 -- safety-ok: webhook delivery keeps its keys until P6 rebuilds it without any
 ALTER TABLE ONLY webhook_deliveries

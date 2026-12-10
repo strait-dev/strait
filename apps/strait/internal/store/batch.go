@@ -20,8 +20,8 @@ func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchB
 	}
 
 	query := `
-		INSERT INTO batch_buffer (id, job_id, project_id, batch_key, payload, tags, priority, triggered_by, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO batch_buffer (id, job_id, project_id, environment_id, batch_key, payload, tags, priority, triggered_by, created_by)
+		VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6, $7, $8, $9)
 		RETURNING created_at`
 
 	err := q.db.QueryRow(ctx, query,

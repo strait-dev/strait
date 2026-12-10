@@ -40,8 +40,8 @@ func (q *Queries) CreateJobCanary(ctx context.Context, scope ProjectScope, canar
 		return fmt.Errorf("create job canary: %w", err)
 	}
 	created, err := scanJobCanary(q.db.QueryRow(ctx, `
-		INSERT INTO canary_deployments AS c (job_id, project_id, source_version, target_version, traffic_pct, status)
-		SELECT j.id, j.project_id, v.version, j.version, $5::int, 'active'
+		INSERT INTO canary_deployments AS c (job_id, project_id, environment_id, source_version, target_version, traffic_pct, status)
+		SELECT j.id, j.project_id, j.environment_id, v.version, j.version, $5::int, 'active'
 		FROM jobs j
 		JOIN job_versions v ON v.job_id = j.id AND v.version = $3::int
 		WHERE j.id = $1::uuid AND j.project_id = $2::uuid AND j.version = $4::int AND v.version <> j.version

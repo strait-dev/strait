@@ -25,6 +25,7 @@ CREATE TABLE batch_buffer (
     id uuid DEFAULT uuidv7() NOT NULL,
     job_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     batch_key text DEFAULT ''::text NOT NULL,
     payload jsonb NOT NULL,
     tags jsonb,
@@ -37,6 +38,7 @@ CREATE TABLE batch_buffer (
 CREATE TABLE batch_operations (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     job_id uuid NOT NULL,
     item_count integer NOT NULL,
     created_count integer DEFAULT 0 NOT NULL,
@@ -49,6 +51,7 @@ CREATE TABLE debounce_pending (
     id uuid DEFAULT uuidv7() NOT NULL,
     job_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     debounce_key text DEFAULT ''::text NOT NULL,
     payload jsonb,
     tags jsonb,
@@ -64,6 +67,7 @@ CREATE TABLE debounce_pending (
 CREATE TABLE enqueue_outbox (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     job_id uuid NOT NULL,
     payload jsonb,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -79,6 +83,7 @@ CREATE TABLE enqueue_outbox (
 CREATE TABLE enqueue_outbox_history (
     id uuid DEFAULT uuidv7() NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     job_id uuid NOT NULL,
     payload jsonb,
     metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -204,6 +209,7 @@ CREATE TABLE worker_tasks (
     worker_id text NOT NULL,
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     status text DEFAULT 'assigned'::text NOT NULL,
     assigned_at timestamp with time zone DEFAULT now() NOT NULL,
     accepted_at timestamp with time zone,
@@ -220,6 +226,7 @@ CREATE TABLE worker_tasks (
 CREATE TABLE workers (
     id text NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     queue_name text DEFAULT 'default'::text NOT NULL,
     hostname text DEFAULT ''::text NOT NULL,
     version text DEFAULT ''::text NOT NULL,
@@ -341,6 +348,8 @@ CREATE INDEX idx_batch_buffer_job_key ON batch_buffer USING btree (job_id, batch
 
 CREATE INDEX idx_batch_operations_project ON batch_operations USING btree (project_id, created_at DESC);
 
+CREATE INDEX idx_batch_operations_environment ON batch_operations USING btree (project_id, environment_id, created_at DESC) WHERE (environment_id IS NOT NULL);
+
 CREATE INDEX idx_debounce_pending_fire ON debounce_pending USING btree (fire_at);
 
 CREATE INDEX idx_enqueue_outbox_quarantined ON enqueue_outbox USING btree (project_id, consumed_at DESC, id DESC) WHERE ((consumed_at IS NOT NULL) AND (error IS NOT NULL) AND (error <> ''::text));
@@ -380,7 +389,7 @@ CREATE INDEX idx_worker_tasks_worker ON worker_tasks USING btree (worker_id, sta
 
 CREATE INDEX idx_workers_last_seen ON workers USING btree (last_seen_at);
 
-CREATE INDEX idx_workers_project_queue ON workers USING btree (project_id, queue_name, status);
+CREATE INDEX idx_workers_project_queue ON workers USING btree (project_id, environment_id, queue_name, status);
 
 CREATE INDEX idx_workers_stream_lease_expires_at ON workers USING btree (stream_lease_expires_at);
 
@@ -588,6 +597,7 @@ CREATE TABLE run_attempts (
     id uuid DEFAULT uuidv7() NOT NULL,
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     attempt_number integer NOT NULL,
     claim_generation bigint NOT NULL,
     outcome text,

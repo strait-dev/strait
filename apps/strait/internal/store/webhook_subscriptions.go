@@ -24,8 +24,8 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 	}
 
 	query := `
-		INSERT INTO webhook_subscriptions (id, project_id, webhook_url, event_types, secret, active)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO webhook_subscriptions (id, project_id, webhook_url, event_types, secret, active, environment_id)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid)
 		ON CONFLICT (project_id, webhook_url) WHERE active = true DO NOTHING
 		RETURNING created_at`
 
@@ -38,6 +38,7 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 		sub.EventTypes,
 		sub.Secret,
 		sub.Active,
+		callerEnvironment(ctx),
 	).Scan(&sub.CreatedAt)
 	if err != nil {
 		// A conflict on the partial unique index over (project_id, webhook_url)

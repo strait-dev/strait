@@ -1597,14 +1597,17 @@ const (
 
 // Worker represents a registered worker process that polls for and executes job runs.
 type Worker struct {
-	ID           string       `json:"id"`
-	ProjectID    string       `json:"project_id"`
-	QueueName    string       `json:"queue_name"`
-	Hostname     string       `json:"hostname"`
-	Version      string       `json:"version"`
-	Status       WorkerStatus `json:"status"`
-	LastSeenAt   time.Time    `json:"last_seen_at"`
-	RegisteredAt time.Time    `json:"registered_at"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// EnvironmentID is the environment the worker's API key is bound to, "" for a
+	// key of the whole project.
+	EnvironmentID string       `json:"-"`
+	QueueName     string       `json:"queue_name"`
+	Hostname      string       `json:"hostname"`
+	Version       string       `json:"version"`
+	Status        WorkerStatus `json:"status"`
+	LastSeenAt    time.Time    `json:"last_seen_at"`
+	RegisteredAt  time.Time    `json:"registered_at"`
 }
 
 // WorkerTaskStatus is the lifecycle state of a task assigned to a worker.

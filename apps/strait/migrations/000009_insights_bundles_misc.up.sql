@@ -32,6 +32,7 @@ CREATE TABLE job_slos (
     id uuid DEFAULT uuidv7() NOT NULL,
     job_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     metric text NOT NULL,
     target double precision NOT NULL,
     window_hours integer NOT NULL,
@@ -43,6 +44,7 @@ CREATE TABLE job_slos (
 CREATE TABLE job_stats_hourly (
     job_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     hour timestamp with time zone NOT NULL,
     total integer DEFAULT 0 NOT NULL,
     completed integer DEFAULT 0 NOT NULL,

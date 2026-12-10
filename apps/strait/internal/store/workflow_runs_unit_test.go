@@ -104,7 +104,7 @@ func TestCreateWorkflowRun(t *testing.T) {
 		require.Equal(t, 1, run.WorkflowVersion)
 		require.Equal(t, createdAt, run.CreatedAt)
 		require.Equal(t, 2, queryRows)
-		require.Len(t, insertArgs, 21)
+		require.Len(t, insertArgs, 22)
 		require.Equal(t, run.ID, insertArgs[0])
 		require.Equal(t, domain.WfStatusPending, insertArgs[3])
 		require.JSONEq(t, `{"release":"v2"}`, string(insertArgs[15].([]byte)))

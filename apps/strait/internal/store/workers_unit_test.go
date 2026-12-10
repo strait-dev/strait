@@ -86,7 +86,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 				if execCalls == 1 {
 					require.Contains(t, sql, "INSERT INTO workers")
 					require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active"}, args)
+					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", ""}, args)
 					return pgconn.NewCommandTag("INSERT 0 1"), nil
 				}
 				require.Contains(t, sql, "UPDATE workers SET status")

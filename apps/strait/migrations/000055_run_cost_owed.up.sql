@@ -5,6 +5,7 @@
 CREATE TABLE run_cost_owed (
     run_id uuid NOT NULL,
     project_id uuid NOT NULL,
+    environment_id uuid,
     -- Selects the worker rate over the HTTP rate.
     worker_mode boolean NOT NULL,
     owed_at timestamp with time zone DEFAULT now() NOT NULL,

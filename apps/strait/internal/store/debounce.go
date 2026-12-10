@@ -27,8 +27,8 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 	// trigger identical to the pending one leaves the row as it is.
 	query := `
 		WITH upserted AS (
-			INSERT INTO debounce_pending AS p (id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
-			VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)
+			INSERT INTO debounce_pending AS p (id, job_id, project_id, environment_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
+			VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT (job_id, debounce_key) DO UPDATE
 			SET payload = EXCLUDED.payload,
 			    tags = EXCLUDED.tags,
@@ -183,8 +183,8 @@ func (q *Queries) InsertDebouncePendingIfAbsent(ctx context.Context, d *domain.D
 		d.ID = uuid.Must(uuid.NewV7()).String()
 	}
 	tag, err := q.db.Exec(ctx, `
-		INSERT INTO debounce_pending (id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO debounce_pending (id, job_id, project_id, environment_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)
+		VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (job_id, debounce_key) DO NOTHING
 	`, d.ID, d.JobID, d.ProjectID, d.DebounceKey, d.Payload, d.Tags,
 		d.Priority, nilIfEmpty(d.ConcurrencyKey), d.TTLSecs, d.TriggeredBy, nilIfEmpty(d.CreatedBy), d.FireAt,
