@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/deadletter"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -89,6 +90,49 @@ func TestRunsRetryRows(t *testing.T) {
 			"the retry waits about the policy's initial delay")
 		assert.True(t, scheduled[0].at.Before(before.Add(7*time.Second)),
 			"the retry does not wait much longer than the policy's initial delay")
+	})
+
+	t.Run("RUNS-112 the delay the endpoint asks for is a floor under the policy delay and the policy maximum caps it", func(t *testing.T) {
+		t.Parallel()
+		noJitter := 0
+		for _, tc := range []struct {
+			name       string
+			retryAfter string
+			policy     domain.RetryPolicy
+			want       time.Duration
+		}{
+			{"a longer request holds the retry back", "600", domain.RetryPolicy{InitialDelaySecs: 5, MaxDelaySecs: 3600}, 10 * time.Minute},
+			{"a shorter request leaves the policy delay", "1", domain.RetryPolicy{InitialDelaySecs: 60, MaxDelaySecs: 3600}, time.Minute},
+			{"the policy maximum caps the request", "7200", domain.RetryPolicy{InitialDelaySecs: 5, MaxDelaySecs: 120}, 2 * time.Minute},
+			{"a policy with no maximum caps the request at one hour", "86400", domain.RetryPolicy{Backoff: domain.RetryBackoffCustom, DelaysSecs: []int{5}}, time.Hour},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Retry-After", tc.retryAfter)
+					w.WriteHeader(http.StatusTooManyRequests)
+				}))
+				t.Cleanup(server.Close)
+				policy := tc.policy
+				policy.JitterPct = &noJitter
+				store := &mockExecutorStore{}
+				store.getJobFn = func(context.Context, string) (*domain.Job, error) {
+					job := testJob(server.URL, 3, 30)
+					job.RetryPolicy = &policy
+					return job, nil
+				}
+				exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
+
+				before := time.Now()
+				exec.execute(context.Background(), testRun(1))
+				after := time.Now()
+
+				scheduled := store.scheduleRetries()
+				require.Len(t, scheduled, 1)
+				assert.False(t, scheduled[0].at.Before(before.Add(tc.want)), "no sooner than %s, got %s", tc.want, scheduled[0].at.Sub(before))
+				assert.False(t, scheduled[0].at.After(after.Add(tc.want)), "no later than %s, got %s", tc.want, scheduled[0].at.Sub(before))
+			})
+		}
 	})
 
 	t.Run("RUNS-119 the same error three times in a row ends the run as a poison pill", func(t *testing.T) {
@@ -310,6 +354,43 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		exec.costRecordWG.Wait()
 		assert.EqualValues(t, 1, recorder.calls.Load(), "the terminal move records run cost once")
+	})
+
+	t.Run("RUNS-146 a run that ends failed records its cost once", func(t *testing.T) {
+		t.Parallel()
+		recorder := &countingRunCostRecorder{}
+		exec, _ := newChainedExecutor(t, &mockExecutorStore{})
+		exec.runCostRecorder = recorder
+		run := testRun(2)
+		run.Status = domain.RunStateRunning
+		// A full dead-letter queue that rejects ends the run failed.
+		queue := newFakeDLQStore()
+		queue.perJob[run.ProjectID+":"+run.JobID] = 1
+		exec.deadLetterCap = deadletter.NewCap(queue, deadletter.Limits{MaxPerJob: 1, Policy: deadletter.Reject}, nil)
+
+		exec.handleFailure(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
+		exec.costRecordWG.Wait()
+
+		require.Equal(t, domain.RunStateFailed, run.Status)
+		assert.EqualValues(t, 1, recorder.calls.Load())
+	})
+
+	t.Run("RUNS-146 a run that ends timed_out records its cost once", func(t *testing.T) {
+		t.Parallel()
+		recorder := &countingRunCostRecorder{}
+		store := &mockExecutorStore{}
+		exec, _ := newChainedExecutor(t, store)
+		exec.runCostRecorder = recorder
+		run := testRun(1)
+		run.Status = domain.RunStateRunning
+		passed := time.Now().Add(-time.Second)
+		run.DeadlineAt = &passed
+
+		exec.handleTimeout(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
+		exec.costRecordWG.Wait()
+
+		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateTimedOut)
+		assert.EqualValues(t, 1, recorder.calls.Load())
 	})
 
 	t.Run("RUNS-266 a terminal write that fails records no cost and starts no chain", func(t *testing.T) {
