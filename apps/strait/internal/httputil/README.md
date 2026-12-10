@@ -17,8 +17,9 @@ it; nothing outbound to a customer address bypasses it.
 - `Guard.Validate(ctx, raw)` and `Guard.ValidateViaList(ctx, raw)`: refuse an empty URL, a scheme other
   than http and https, a missing host, internal host names and their subdomains, ambiguous IP spellings
   (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
-  lookup has its own deadline and ends with `ctx`. `ValidateViaList` also says whether the URL was admitted
-  only because of the list, so a caller can skip its port list for it.
+  lookup has its own deadline and ends with `ctx`. `ValidateViaList` also says whether every address the
+  URL can reach was admitted only because of the list, so a caller can skip its port list for it; a name
+  with one public answer does not count.
 - `ParsePrivateAllowlist(entries)` and `PrivateAllowlist`: the operator list of private destinations, for
   log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs, and CIDRs.
   Link-local, multicast, the unspecified addresses, and the cloud metadata addresses and names are never

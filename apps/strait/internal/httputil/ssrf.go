@@ -277,9 +277,10 @@ var errResolvedPrivate = errors.New("ssrf: host resolves to private address")
 // firstPermittedResolvedIP returns the first answer to dial. Every answer must
 // be public or permitted by allow: one private answer outside the list refuses
 // the host, so a name cannot mix a listed address with an unlisted one. named
-// is true when the host itself is on the list. viaList reports whether any
-// answer was private, so the host is admitted only because of the list.
-func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named bool) (first net.IP, viaList bool, err error) {
+// is true when the host itself is on the list. allPrivate reports that no answer
+// is public, so the host is admitted only because of the list.
+func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named bool) (first net.IP, allPrivate bool, err error) {
+	public := false
 	for _, addr := range addrs {
 		ip := net.ParseIP(addr)
 		if ip == nil {
@@ -289,7 +290,8 @@ func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named boo
 			if !allow.permitsIP(ip, named) {
 				return nil, false, errResolvedPrivate
 			}
-			viaList = true
+		} else {
+			public = true
 		}
 		if first == nil {
 			first = ip
@@ -298,7 +300,7 @@ func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named boo
 	if first == nil {
 		return nil, false, fmt.Errorf("ssrf: DNS lookup returned no usable IP addresses")
 	}
-	return first, viaList, nil
+	return first, !public, nil
 }
 
 // NewExternalTransport returns an HTTP transport for untrusted, user-supplied
@@ -468,10 +470,12 @@ func (g Guard) Validate(ctx context.Context, rawURL string) error {
 	return err
 }
 
-// ValidateViaList is Validate that also reports whether the URL was admitted
-// only because of the list: it names a listed host, or a private address the
-// list covers. A caller that keeps extra rules for public destinations, such as
-// a port list, can leave them off for these.
+// ValidateViaList is Validate that also reports whether every address the URL
+// can reach was admitted only because of the list: a private literal the list
+// covers, or a name whose answers are all private. A caller that keeps extra
+// rules for public destinations, such as a port list, can leave them off for
+// these. One public answer is enough for the rules to apply, since it may be the
+// one dialed.
 func (g Guard) ValidateViaList(ctx context.Context, rawURL string) (viaList bool, err error) {
 	return validateExternalURL(ctx, rawURL, g.allow)
 }
@@ -501,11 +505,8 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 
 	// Block well-known internal hostnames and their subdomains.
 	named := allow.permitsName(host)
-	if isBlockedHostName(host) {
-		if !named {
-			return false, fmt.Errorf("URL must not point to internal host")
-		}
-		viaList = true
+	if isBlockedHostName(host) && !named {
+		return false, fmt.Errorf("URL must not point to internal host")
 	}
 
 	// Reject ambiguous IP representations that Go's net.ParseIP does not
@@ -534,14 +535,14 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 	if lookupErr != nil {
 		return false, fmt.Errorf("ssrf: DNS lookup failed")
 	}
-	_, resolvedViaList, err := firstPermittedResolvedIP(addrs, allow, named)
+	_, allPrivate, err := firstPermittedResolvedIP(addrs, allow, named)
 	if err != nil {
 		if errors.Is(err, errResolvedPrivate) {
 			return false, fmt.Errorf("URL host resolves to private address")
 		}
 		return false, err
 	}
-	return viaList || resolvedViaList, nil
+	return allPrivate, nil
 }
 
 // RedactURLForLog returns a URL shape that is useful for operations but does

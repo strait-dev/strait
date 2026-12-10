@@ -274,3 +274,32 @@ func TestEVT279_ListNeverOpensCloudCredentialAddressesOverIPv6(t *testing.T) {
 		}
 	})
 }
+
+// A caller keeps its port list for public destinations by leaving it off only
+// when ValidateViaList says so. The dialer takes the first answer, so one public
+// answer is enough for the port list to apply.
+func TestEVT280_PortListStaysForAPublicAnswer(t *testing.T) {
+	const public, listed = "93.184.216.34", "10.20.4.5"
+	allow := mustAllowlist(t, "10.20.0.0/16", "collector.localhost")
+
+	for _, tc := range []struct {
+		name, host string
+		answers    []string
+		viaList    bool
+	}{
+		{name: "a public answer before a listed one", host: "mixed.corp.example", answers: []string{public, listed}},
+		{name: "a public answer after a listed one", host: "mixed.corp.example", answers: []string{listed, public}},
+		{name: "a listed blocked name that answers public", host: "collector.localhost", answers: []string{public}},
+		{name: "only listed answers", host: "mixed.corp.example", answers: []string{listed, "10.20.4.6"}, viaList: true},
+		{name: "a listed blocked name that answers private", host: "collector.localhost", answers: []string{"10.77.0.2"}, viaList: true},
+	} {
+		t.Run("EVT-280 "+tc.name, func(t *testing.T) {
+			setLookup(t, func(string) ([]string, error) { return tc.answers, nil })
+
+			viaList, err := Allowing(allow).ValidateViaList(context.Background(), "http://"+tc.host+":3100/push")
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.viaList, viaList)
+		})
+	}
+}

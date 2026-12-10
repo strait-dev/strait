@@ -45,11 +45,18 @@ func TestFirstPermittedResolvedIPReportsTheList(t *testing.T) {
 		assert.False(t, viaList)
 	})
 
-	t.Run("a listed private answer uses the list", func(t *testing.T) {
-		ip, viaList, err := firstPermittedResolvedIP([]string{"93.184.216.34", "10.20.4.5"}, allow, false)
+	t.Run("EVT-280 a public answer beside a listed one is not admitted by the list alone", func(t *testing.T) {
+		ip, onlyList, err := firstPermittedResolvedIP([]string{"93.184.216.34", "10.20.4.5"}, allow, false)
 		require.NoError(t, err)
 		assert.Equal(t, "93.184.216.34", ip.String(), "the first usable answer is the one to dial")
-		assert.True(t, viaList)
+		assert.False(t, onlyList)
+	})
+
+	t.Run("EVT-280 listed private answers alone are admitted by the list", func(t *testing.T) {
+		ip, onlyList, err := firstPermittedResolvedIP([]string{"10.20.4.5", "10.20.4.6"}, allow, false)
+		require.NoError(t, err)
+		assert.Equal(t, "10.20.4.5", ip.String())
+		assert.True(t, onlyList)
 	})
 
 	t.Run("an unlisted private answer refuses the walk", func(t *testing.T) {
