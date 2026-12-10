@@ -154,7 +154,7 @@ func (q *Queries) GetDeploymentVersionScoped(ctx context.Context, scope ProjectS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDeploymentVersionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get deployment version: %w", err)
 	}
@@ -179,7 +179,7 @@ func (q *Queries) ListDeploymentVersionsScoped(ctx context.Context, scope Projec
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeploymentVersionsScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("list deployment versions: %w", bindErr)
 	}

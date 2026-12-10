@@ -144,7 +144,7 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, scope ProjectScop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunStateForActiveRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get active run state: %w", err)
 	}
@@ -204,7 +204,7 @@ func (q *Queries) ListRunStateScoped(ctx context.Context, scope ProjectScope, ru
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunStateScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list run state: %w", err)
 	}

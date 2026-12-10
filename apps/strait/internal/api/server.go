@@ -1323,8 +1323,8 @@ func respondJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func respondError(w http.ResponseWriter, r *http.Request, status int, errInput any) {
-	// A 500 over a statement the database refused is the caller's mistake.
-	if status == http.StatusInternalServerError && respondRefusal(w, r) {
+	if failure, ok := errInput.(*internalServerError); ok {
+		respondServerError(w, r, failure.Error(), failure.Error(), failure.cause)
 		return
 	}
 	var requestID string
@@ -1544,7 +1544,7 @@ func (s *Server) handleAPIReference(w http.ResponseWriter, r *http.Request) {
 		DarkMode: true,
 	})
 	if err != nil {
-		respondError(w, r, http.StatusInternalServerError, "failed to generate API reference")
+		respondError(w, r, http.StatusInternalServerError, internalError("failed to generate API reference", err))
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

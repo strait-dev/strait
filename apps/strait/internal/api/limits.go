@@ -115,7 +115,7 @@ func limitSeamError(check string, err error) error {
 		return usageErr
 	}
 	slog.Error("limit check failed", "check", check, "error", err)
-	return huma.Error500InternalServerError("limit check failed")
+	return internalError("limit check failed", err)
 }
 
 // CostService reads run cost history, per-project cost allocation, and the CSV

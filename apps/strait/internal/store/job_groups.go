@@ -55,7 +55,7 @@ func (q *Queries) GetJobGroup(ctx context.Context, scope ProjectScope, id string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobGroup")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get job group: %w", err)
 	}
@@ -80,7 +80,7 @@ func (q *Queries) ListJobGroups(ctx context.Context, scope ProjectScope, limit i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobGroups")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list job groups: %w", err)
 	}
@@ -191,7 +191,7 @@ func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, group
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByGroup")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs by group: %w", err)
 	}

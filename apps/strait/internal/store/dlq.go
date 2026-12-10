@@ -29,7 +29,7 @@ func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list dead letter runs: %w", err)
 	}
@@ -58,7 +58,7 @@ func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFilteredScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list dead letter runs filtered: %w", err)
 	}

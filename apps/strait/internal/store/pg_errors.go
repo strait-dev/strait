@@ -26,6 +26,22 @@ const (
 	secretNameUniqueIndex     = "secrets_scope_name_key"                      // ErrJobSecretExists
 )
 
+// sentinelError is a sentinel the store reports for a statement the database
+// refused. The message is the sentinel's own; the statement error stays in the
+// chain, so a caller that does not know the sentinel still sees a refusal.
+type sentinelError struct {
+	sentinel error
+	cause    error
+}
+
+func refusedAs(sentinel, cause error) error {
+	return &sentinelError{sentinel: sentinel, cause: cause}
+}
+
+func (e *sentinelError) Error() string { return e.sentinel.Error() }
+
+func (e *sentinelError) Unwrap() []error { return []error{e.sentinel, e.cause} }
+
 // violatesUnique reports whether err is a unique violation raised by the named
 // index or constraint. A create that has a specific message for one key maps it
 // to a sentinel error with this check, by name, so a violation of any other key

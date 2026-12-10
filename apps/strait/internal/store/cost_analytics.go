@@ -57,7 +57,7 @@ func (q *Queries) GetCostAnalyticsScoped(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostAnalyticsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get cost analytics: %w", err)
 	}
@@ -187,7 +187,7 @@ func (q *Queries) GetReportedCostByPeriod(ctx context.Context, scope ProjectScop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetReportedCostByPeriod")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get reported cost: %w", err)
 	}
@@ -229,7 +229,7 @@ func (q *Queries) GetCostTrendsScoped(ctx context.Context, scope ProjectScope, f
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostTrendsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get cost trends: %w", err)
 	}
@@ -316,10 +316,10 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 // GetTopCosts returns top-cost entities. The cost events do not carry
 // per-job cost attribution, so this returns an empty list until that is wired.
 func (q *Queries) GetTopCostsScoped(ctx context.Context, scope ProjectScope, from, to time.Time, limit int) ([]TopCostItem, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTopCostsScoped")
+	_, span := otel.Tracer("strait").Start(ctx, "store.GetTopCostsScoped")
 	defer span.End()
 
-	if _, _, err := bindScope(ctx, scope); err != nil {
+	if _, _, err := bindScope(scope); err != nil {
 		return nil, fmt.Errorf("get top costs: %w", err)
 	}
 	return []TopCostItem{}, nil
@@ -374,10 +374,10 @@ type CostOutlier struct {
 // GetCostOutliers finds runs whose total cost exceeds the per-job average by
 // more than threshold standard deviations within the given time range.
 func (q *Queries) GetCostOutliersScoped(ctx context.Context, scope ProjectScope, from, to time.Time, threshold float64) ([]CostOutlier, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliersScoped")
+	_, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliersScoped")
 	defer span.End()
 
-	if _, _, err := bindScope(ctx, scope); err != nil {
+	if _, _, err := bindScope(scope); err != nil {
 		return nil, fmt.Errorf("get cost outliers: %w", err)
 	}
 	return []CostOutlier{}, nil

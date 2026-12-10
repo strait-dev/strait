@@ -48,7 +48,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/exaring/otelpgx"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/multitracer"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -148,12 +147,9 @@ func connectPool(
 	poolConfig *pgxpool.Config,
 	instrument ...func(*pgxpool.Config),
 ) (*pgxpool.Pool, error) {
-	// The API answers a malformed id with 400 from what the first tracer records.
-	tracers := []pgx.QueryTracer{store.RefusalTracer{}}
 	if cfg.DBTraceStatements {
-		tracers = append(tracers, otelpgx.NewTracer(), telemetry.SentryPGXTracer{})
+		poolConfig.ConnConfig.Tracer = multitracer.New(otelpgx.NewTracer(), telemetry.SentryPGXTracer{})
 	}
-	poolConfig.ConnConfig.Tracer = multitracer.New(tracers...)
 	for _, hook := range instrument {
 		hook(poolConfig)
 	}

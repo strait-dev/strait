@@ -66,14 +66,14 @@ func (b *bulkTriggerState) loadAdmissionCounters() error {
 	if b.projectQuota.MaxQueuedRuns > 0 {
 		count, err := b.countProjectQueuedRuns()
 		if err != nil {
-			return huma.Error500InternalServerError("failed to count project queued runs")
+			return internalError("failed to count project queued runs", err)
 		}
 		b.queuedRuns = count
 	}
 	if b.projectQuota.MaxExecutingRuns > 0 {
 		count, err := b.countProjectActiveRuns()
 		if err != nil {
-			return huma.Error500InternalServerError("failed to count project active runs")
+			return internalError("failed to count project active runs", err)
 		}
 		b.activeRuns = count
 	}
@@ -144,7 +144,7 @@ func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx in
 
 	existingRun, err := b.server.runTriggerer().Existing(b.ctx, b.job.ID, item.IdempotencyKey)
 	if err != nil {
-		return false, huma.Error500InternalServerError(fmt.Sprintf("failed to check idempotency key for item %d", itemIdx))
+		return false, internalError(fmt.Sprintf("failed to check idempotency key for item %d", itemIdx), err)
 	}
 	if existingRun == nil {
 		return false, nil
@@ -190,7 +190,7 @@ func (b *bulkTriggerState) checkAdmissionLimits() error {
 	since := time.Now().Add(-time.Duration(b.job.RateLimitWindowSecs) * time.Second)
 	runCount, err := b.server.triggerAdmission().CountRunsSince(b.ctx, b.tx, b.job.ID, since)
 	if err != nil {
-		return huma.Error500InternalServerError("failed to evaluate job rate limit")
+		return internalError("failed to evaluate job rate limit", err)
 	}
 	// Inside the admission transaction the count already holds the runs written
 	// by this request.
@@ -211,7 +211,7 @@ func (b *bulkTriggerState) appendDedupHit(payload json.RawMessage) (bool, error)
 	since := time.Now().Add(-time.Duration(b.job.DedupWindowSecs) * time.Second)
 	existingRun, err := b.server.store.FindRecentRunByPayload(b.ctx, b.job.ID, payload, since)
 	if err != nil {
-		return false, huma.Error500InternalServerError("failed to evaluate payload deduplication")
+		return false, internalError("failed to evaluate payload deduplication", err)
 	}
 	if existingRun == nil {
 		return false, nil
@@ -287,7 +287,7 @@ func (b *bulkTriggerState) enqueueError(err error, itemIdx int) error {
 	if apiErr := enqueueAPIError(err); apiErr != nil {
 		return apiErr
 	}
-	return huma.Error500InternalServerError(fmt.Sprintf("failed to enqueue item %d", itemIdx))
+	return internalError(fmt.Sprintf("failed to enqueue item %d", itemIdx), err)
 }
 
 func (b *bulkTriggerState) enqueuePendingRuns() error {
@@ -298,7 +298,7 @@ func (b *bulkTriggerState) enqueuePendingRuns() error {
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return apiErr
 		}
-		return huma.Error500InternalServerError("failed to enqueue batch")
+		return internalError("failed to enqueue batch", err)
 	}
 	return nil
 }

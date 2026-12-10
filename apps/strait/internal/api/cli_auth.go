@@ -73,20 +73,20 @@ type DeviceCodeOutput struct{ Body deviceCodeResponse }
 func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*DeviceCodeOutput, error) {
 	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
 		slog.Error("failed to cleanup expired device codes before issuing new code", "error", err)
-		return nil, huma.Error500InternalServerError("failed to cleanup expired device codes")
+		return nil, internalError("failed to cleanup expired device codes", err)
 	}
 	dc, err := generateDeviceCode()
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate device code")
+		return nil, internalError("failed to generate device code", err)
 	}
 	uc, err := generateUserCode()
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate user code")
+		return nil, internalError("failed to generate user code", err)
 	}
 	expiresAt := time.Now().Add(deviceCodeExpiresIn * time.Second)
 	if err := s.store.CreateDeviceCode(ctx, dc, uc, "", []string{}, expiresAt); err != nil {
 		slog.Error("failed to create device code", "error", err)
-		return nil, huma.Error500InternalServerError("failed to create device code")
+		return nil, internalError("failed to create device code", err)
 	}
 	return &DeviceCodeOutput{Body: deviceCodeResponse{DeviceCode: dc, UserCode: uc, VerificationURL: "/cli/authorize", ExpiresIn: deviceCodeExpiresIn, Interval: deviceCodePollInterval}}, nil
 }
@@ -104,14 +104,14 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 	}
 	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
 		slog.Error("failed to cleanup expired device codes before token exchange", "error", err)
-		return nil, huma.Error500InternalServerError("failed to cleanup expired device codes")
+		return nil, internalError("failed to cleanup expired device codes", err)
 	}
 	row, err := s.store.GetDeviceCodeByDeviceCode(ctx, req.DeviceCode)
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {
 			return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "expired_token"}}
 		}
-		return nil, huma.Error500InternalServerError("failed to look up device code")
+		return nil, internalError("failed to look up device code", err)
 	}
 	if time.Now().After(row.ExpiresAt) {
 		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "expired_token"}}
@@ -133,7 +133,7 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 			if errors.Is(exchangeErr, store.ErrDeviceCodeNotFound) {
 				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "token_already_exchanged"}}
 			}
-			return nil, huma.Error500InternalServerError("failed to exchange device code")
+			return nil, internalError("failed to exchange device code", exchangeErr)
 		}
 		return &DeviceTokenOutput{Body: deviceTokenResponse{APIKey: rawKey, ProjectID: projectID, Scopes: row.Scopes}}, nil
 	case "used":
@@ -156,7 +156,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {
 			return nil, huma.Error404NotFound("device code not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to look up device code")
+		return nil, internalError("failed to look up device code", err)
 	}
 	if row.Status != "pending" {
 		return nil, huma.Error409Conflict("device code is not pending")
@@ -172,7 +172,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 	}
 	rawKey, err := generateAPIKey()
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate api key")
+		return nil, internalError("failed to generate api key", err)
 	}
 	expiresAt, err := s.cliAPIKeyExpiry(ctx, req.ProjectID)
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 		// without an audit trail is a compliance failure; a marshal bug
 		// is fixable in code, but a credential silently issued without
 		// audit is not.
-		return nil, huma.Error500InternalServerError("failed to build audit event")
+		return nil, internalError("failed to build audit event", auditErr)
 	}
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
 		if err := txStore.CreateAPIKey(ctx, apiKey); err != nil {
@@ -231,7 +231,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {
 			return nil, huma.Error404NotFound("device code not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to approve device code")
+		return nil, internalError("failed to approve device code", err)
 	}
 	slog.Info("device code approved", "device_code_id", row.ID, "user_code", row.UserCode, "api_key_id", apiKey.ID, "project_id", req.ProjectID, "actor", actorFromContext(ctx))
 
@@ -248,7 +248,7 @@ func (s *Server) cliAPIKeyExpiry(ctx context.Context, projectID string) (*time.T
 	if err != nil {
 		slog.Warn("failed to load project quota while approving device code",
 			"project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to load project quota")
+		return nil, internalError("failed to load project quota", err)
 	}
 	if quota != nil && quota.MaxKeyLifetimeDays > 0 && quota.MaxKeyLifetimeDays < lifetimeDays {
 		lifetimeDays = quota.MaxKeyLifetimeDays

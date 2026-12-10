@@ -97,7 +97,7 @@ func (q *Queries) GetCostHold(ctx context.Context, scope ProjectScope, runID str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostHold")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return domain.CostHold{}, fmt.Errorf("get cost hold: %w", err)
 	}
@@ -118,7 +118,7 @@ func (q *Queries) ListCostHolds(ctx context.Context, scope ProjectScope, limit i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCostHolds")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list cost holds: %w", err)
 	}
@@ -150,7 +150,7 @@ func (q *Queries) ListOpenCostHolds(ctx context.Context, system SystemScope, aft
 
 // ApprovedCostBudgets returns the budgets a person let the run pass.
 func (q *Queries) ApprovedCostBudgets(ctx context.Context, scope ProjectScope, runID string) ([]string, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("approved cost budgets: %w", err)
 	}

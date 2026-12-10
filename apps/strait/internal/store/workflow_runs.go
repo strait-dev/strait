@@ -220,7 +220,7 @@ func (q *Queries) ListWorkflowRunsByProjectScoped(ctx context.Context, scope Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProjectScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs by project: %w", err)
 	}
@@ -472,7 +472,7 @@ func (q *Queries) GetWorkflowRunsByParentScoped(ctx context.Context, scope Proje
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunsByParentScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow runs by parent: %w", err)
 	}
@@ -751,7 +751,7 @@ func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope Project
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTagScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs by tag: %w", err)
 	}
@@ -838,7 +838,7 @@ func (q *Queries) ListActiveWorkflowVersionsScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListActiveWorkflowVersionsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list active workflow versions: %w", err)
 	}

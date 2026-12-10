@@ -73,7 +73,7 @@ func (q *Queries) GetEventSourceScoped(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSourceScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event source: %w", err)
 	}
@@ -95,7 +95,7 @@ func (q *Queries) GetEventSourceByNameScoped(ctx context.Context, scope ProjectS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSourceByNameScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event source by name: %w", err)
 	}
@@ -117,7 +117,7 @@ func (q *Queries) ListEventSourcesScoped(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventSourcesScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list event sources: %w", err)
 	}
@@ -224,7 +224,7 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope Proj
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventSubscriptionsBySource")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list event subscriptions: %w", err)
 	}
@@ -255,7 +255,7 @@ func (q *Queries) GetEventSubscription(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSubscription")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event subscription: %w", err)
 	}

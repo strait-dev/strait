@@ -54,7 +54,7 @@ func (s *Server) handleListRunResources(ctx context.Context, input *ListRunResou
 
 	snapshots, err := s.store.ListRunResourceSnapshots(ctx, input.RunID, from, to, limit)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list resource snapshots")
+		return nil, internalError("failed to list resource snapshots", err)
 	}
 
 	return &ListRunResourcesOutput{Body: snapshots}, nil

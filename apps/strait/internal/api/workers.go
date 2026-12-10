@@ -46,7 +46,7 @@ func (s *Server) handleListWorkers(ctx context.Context, input *ListWorkersInput)
 
 	workers, err := s.store.ListWorkersScoped(ctx, scope, "", limit+1, offset)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workers")
+		return nil, internalError("failed to list workers", err)
 	}
 
 	hasMore := len(workers) > limit
@@ -270,7 +270,7 @@ func (s *Server) handleListWorkerTasks(ctx context.Context, input *ListWorkerTas
 
 	tasks, err := s.store.ListWorkerTasksByWorker(ctx, input.WorkerID, projectID, "", limit+1, offset)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list worker tasks")
+		return nil, internalError("failed to list worker tasks", err)
 	}
 
 	hasMore := len(tasks) > limit

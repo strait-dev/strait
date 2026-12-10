@@ -148,7 +148,7 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 	})
 	if err != nil {
 		slog.Error("failed to build audit retention update event", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to audit retention update")
+		return nil, internalError("failed to audit retention update", err)
 	}
 	if audit == nil {
 		return nil, huma.Error500InternalServerError("failed to audit retention update")
@@ -161,7 +161,7 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		return record.Append(ctx, txStore, audit)
 	}); err != nil {
 		slog.Error("failed to persist audited audit retention setting", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to update retention")
+		return nil, internalError("failed to update retention", err)
 	}
 
 	if s.quotaCache != nil {

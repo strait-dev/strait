@@ -36,7 +36,7 @@ func (s *Server) handleSDKOutput(ctx context.Context, input *SDKOutputInput) (*S
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to upsert run output")
+		return nil, internalError("failed to upsert run output", err)
 	}
 	return &SDKOutputOutput{Body: output}, nil
 }

@@ -40,7 +40,7 @@ func (s *Server) handleListWorkflowDeadLetters(ctx context.Context, input *ListW
 	}
 	page, err := s.store.ListWorkflowDeadLetters(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow dead letters")
+		return nil, internalError("failed to list workflow dead letters", err)
 	}
 	return &ListWorkflowDeadLettersOutput{Body: paginatedResult(page, limit, func(letter domain.WorkflowDeadLetter) string {
 		return rowCursor(letter.DeadAt, letter.ID)
@@ -65,7 +65,7 @@ func (s *Server) handleReplayWorkflowDeadLetter(ctx context.Context, input *Repl
 		return nil, huma.Error404NotFound("workflow dead letter not found")
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to replay workflow dead letter")
+		return nil, internalError("failed to replay workflow dead letter", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDeadLetterReplayed, "workflow_dead_letter", letter.ID, map[string]any{
 		"kind":            letter.Kind,

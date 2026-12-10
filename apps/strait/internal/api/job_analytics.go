@@ -36,7 +36,7 @@ func (s *Server) handleJobHistory(ctx context.Context, input *JobHistoryInput) (
 	span.SetAttributes(attribute.String("job_id", input.JobID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
 	result, rErr := s.analytics().GetJobHistory(ctx, projectID, input.JobID, from, to, bucket)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get job history")
+		return nil, internalError("failed to get job history", rErr)
 	}
 	return &JobHistoryOutput{Body: result}, nil
 }
@@ -69,7 +69,7 @@ func (s *Server) handleJobComparison(ctx context.Context, input *JobComparisonIn
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("job_count", len(jobIDs)))
 	result, rErr := s.analytics().GetJobComparison(ctx, projectID, jobIDs, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get job comparison")
+		return nil, internalError("failed to get job comparison", rErr)
 	}
 	return &JobComparisonOutput{Body: result}, nil
 }
@@ -102,7 +102,7 @@ func (s *Server) handleJobReliability(ctx context.Context, input *JobReliability
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetJobReliability(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get job reliability")
+		return nil, internalError("failed to get job reliability", rErr)
 	}
 	return &JobReliabilityOutput{Body: result}, nil
 }
@@ -131,7 +131,7 @@ func (s *Server) handleRunsByVersion(ctx context.Context, input *RunsByVersionIn
 	span.SetAttributes(attribute.String("job_id", input.JobID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetRunsByVersion(ctx, projectID, input.JobID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get runs by version")
+		return nil, internalError("failed to get runs by version", rErr)
 	}
 	return &RunsByVersionOutput{Body: result}, nil
 }
@@ -164,7 +164,7 @@ func (s *Server) handleJobCostRanking(ctx context.Context, input *JobCostRanking
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetJobCostRanking(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get job cost ranking")
+		return nil, internalError("failed to get job cost ranking", rErr)
 	}
 	return &JobCostRankingOutput{Body: result}, nil
 }
@@ -197,7 +197,7 @@ func (s *Server) handleTopFailingJobs(ctx context.Context, input *TopFailingJobs
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetTopFailingJobs(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get top failing jobs")
+		return nil, internalError("failed to get top failing jobs", rErr)
 	}
 	return &TopFailingJobsOutput{Body: result}, nil
 }

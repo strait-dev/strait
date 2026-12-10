@@ -82,7 +82,7 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	}
 	rawKey, err := generateAPIKey()
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate api key")
+		return nil, internalError("failed to generate api key", err)
 	}
 	if len(req.Scopes) == 0 {
 		return nil, huma.Error400BadRequest("scopes must contain at least one explicit permission")
@@ -144,17 +144,17 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 		}
 		secretBytes := make([]byte, 32)
 		if _, err := rand.Read(secretBytes); err != nil {
-			return nil, huma.Error500InternalServerError("failed to generate rotation webhook secret")
+			return nil, internalError("failed to generate rotation webhook secret", err)
 		}
 		rotationWebhookSecretPlaintext = "whsec_" + hex.EncodeToString(secretBytes)
 		ciphertext, err := s.encryptor.Encrypt([]byte(rotationWebhookSecretPlaintext))
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to encrypt rotation webhook secret")
+			return nil, internalError("failed to encrypt rotation webhook secret", err)
 		}
 		key.RotationWebhookSecret = ciphertext
 	}
 	if err := s.store.CreateAPIKey(ctx, key); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create api key")
+		return nil, internalError("failed to create api key", err)
 	}
 	s.apiKeyCache.Set(ctx, key)
 	s.emitAuditEvent(auditContextWithProject(ctx, key.ProjectID), domain.AuditActionAPIKeyCreated, "api_key", key.ID, map[string]any{
@@ -190,7 +190,7 @@ func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID st
 	if err != nil {
 		slog.Warn("failed to load project quota while creating api key",
 			"project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to load project quota")
+		return nil, internalError("failed to load project quota", err)
 	}
 	maxLifetimeDays := 0
 	if quota != nil {
@@ -243,7 +243,7 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		}
 		listCtx, restoreRLS, rlsErr := s.useOrgWideAPIKeyListContext(ctx)
 		if rlsErr != nil {
-			return nil, huma.Error500InternalServerError("failed to initialize org api key list context")
+			return nil, internalError("failed to initialize org api key list context", rlsErr)
 		}
 		defer restoreRLS()
 		keys, err = s.store.ListAPIKeysByOrg(listCtx, input.OrgID, limit+1, cursor)
@@ -259,7 +259,7 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		keys, err = s.store.ListAPIKeysByProjectScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list api keys")
+		return nil, internalError("failed to list api keys", err)
 	}
 	keys = filterAPIKeysForEnvironment(ctx, keys)
 	s.emitAuditEvent(ctx, domain.AuditActionAPIKeyListRead, "api_key", "", map[string]any{
@@ -300,7 +300,7 @@ func (s *Server) handleListExpiringKeys(ctx context.Context, input *ListExpiring
 
 	keys, err := s.store.ListAPIKeysExpiringSoon(ctx, projectID, withinDays)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list expiring keys")
+		return nil, internalError("failed to list expiring keys", err)
 	}
 	keys = filterAPIKeysForEnvironment(ctx, keys)
 
@@ -453,7 +453,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	}
 	rawKey, err := generateAPIKey()
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate api key")
+		return nil, internalError("failed to generate api key", err)
 	}
 	expiresAt, err := s.apiKeyExpiryFromProjectPolicy(ctx, oldKey.ProjectID, oldKey.ExpiresAt)
 	if err != nil {
@@ -487,7 +487,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		if errors.Is(err, store.ErrAPIKeyNotRotatable) {
 			return nil, huma.Error409Conflict("api key was revoked or rotated by another request")
 		}
-		return nil, huma.Error500InternalServerError("failed to rotate api key")
+		return nil, internalError("failed to rotate api key", err)
 	}
 	s.apiKeyCache.Set(ctx, newKey)
 	rotatedOldKey, getErr := s.store.GetAPIKeyByID(ctx, scope, oldKey.ID)

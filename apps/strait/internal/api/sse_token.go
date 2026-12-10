@@ -62,7 +62,7 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenString, err := token.SignedString([]byte(s.config.JWTSigningKey))
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to create SSE token")
+		return nil, internalError("failed to create SSE token", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSSETokenCreated, "sse_token", projectID, map[string]any{
@@ -98,7 +98,7 @@ func (s *Server) scopesForSSEToken(ctx context.Context) ([]string, error) {
 		var err error
 		perms, version, err = s.loadUserPermissionsForCache(ctx, projectID, actorID)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to load permissions")
+			return nil, internalError("failed to load permissions", err)
 		}
 		if perms != nil {
 			s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)

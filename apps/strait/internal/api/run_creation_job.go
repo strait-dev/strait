@@ -34,7 +34,7 @@ func (s *Server) loadRunCreationJob(ctx context.Context, jobID, auditAction, han
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {

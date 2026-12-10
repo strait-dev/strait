@@ -34,7 +34,7 @@ func (s *Server) pinJobVersion(ctx context.Context, job *domain.Job, version int
 		return nil, huma.Error404NotFound("job version not found")
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to read job version")
+		return nil, internalError("failed to read job version", err)
 	}
 
 	pinned := *job

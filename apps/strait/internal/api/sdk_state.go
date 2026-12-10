@@ -36,7 +36,7 @@ func (s *Server) handleSDKSetState(ctx context.Context, input *SDKSetStateInput)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to upsert run state")
+		return nil, internalError("failed to upsert run state", err)
 	}
 	return &SDKSetStateOutput{Body: state}, nil
 }
@@ -53,7 +53,7 @@ func (s *Server) handleSDKGetState(ctx context.Context, input *SDKGetStateInput)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to get run state")
+		return nil, internalError("failed to get run state", err)
 	}
 	if state == nil {
 		return nil, huma.Error404NotFound("state key not found")
@@ -69,7 +69,7 @@ func (s *Server) handleSDKListState(ctx context.Context, input *SDKRunIDInput) (
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to list run state")
+		return nil, internalError("failed to list run state", err)
 	}
 	return &SDKListStateOutput{Body: items}, nil
 }
@@ -85,7 +85,7 @@ func (s *Server) handleSDKDeleteState(ctx context.Context, input *SDKDeleteState
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to delete run state")
+		return nil, internalError("failed to delete run state", err)
 	}
 	return nil, nil
 }
@@ -106,7 +106,7 @@ func (s *Server) handleListRunState(ctx context.Context, input *ListRunStateInpu
 	}
 	items, err := s.store.ListRunStateScoped(ctx, scope, input.RunID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list run state")
+		return nil, internalError("failed to list run state", err)
 	}
 	return &ListRunStateOutput{Body: items}, nil
 }

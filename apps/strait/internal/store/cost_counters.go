@@ -255,7 +255,7 @@ func (q *Queries) ReadCostBudgetCounters(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReadCostBudgetCounters")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("read cost budget counters: %w", err)
 	}

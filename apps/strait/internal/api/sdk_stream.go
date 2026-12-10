@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"time"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type SDKStreamChunkRequest struct {
@@ -32,7 +30,7 @@ func (s *Server) handleSDKStreamChunk(ctx context.Context, input *SDKStreamChunk
 	}
 	payload, err := marshalSDKStreamChunkPayload(input.Body.Chunk, streamID, input.Body.Done, time.Now().UTC())
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to marshal chunk")
+		return nil, internalError("failed to marshal chunk", err)
 	}
 	if err := s.pubsub.Publish(ctx, "run_stream:"+input.RunID, payload); err != nil {
 		slog.Warn("failed to publish stream chunk", "run_id", input.RunID, "error", err)

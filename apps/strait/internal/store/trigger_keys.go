@@ -173,7 +173,7 @@ func (q *Queries) TriggerKeyRunID(ctx context.Context, scope ProjectScope, kind 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TriggerKeyRunID")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return "", fmt.Errorf("get trigger key: %w", err)
 	}

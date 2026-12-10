@@ -752,7 +752,7 @@ func (q *Queries) GetRecordHead(ctx context.Context, scope ProjectScope) (Record
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRecordHead")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return RecordHead{}, fmt.Errorf("get record head: %w", err)
 	}

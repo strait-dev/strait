@@ -72,7 +72,7 @@ func (s *Server) checkProjectScheduleInterval(ctx context.Context, projectID, ex
 	}
 	quota, err := s.store.GetProjectQuota(ctx, scope)
 	if err != nil {
-		return huma.Error500InternalServerError("failed to load project settings")
+		return internalError("failed to load project settings", err)
 	}
 	if quota == nil || quota.MinScheduleIntervalSecs <= domain.DefaultMinScheduleIntervalSecs {
 		return nil

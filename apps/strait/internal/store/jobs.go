@@ -145,7 +145,7 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	).Scan(&job.CreatedAt, &job.UpdatedAt, &job.Version, &job.CacheVersion)
 	if err != nil {
 		if violatesUnique(err, jobSlugUniqueIndex) {
-			return fmt.Errorf("job with slug %q already exists: %w", job.Slug, ErrJobSlugConflict)
+			return fmt.Errorf("job with slug %q already exists: %w", job.Slug, refusedAs(ErrJobSlugConflict, err))
 		}
 		return fmt.Errorf("create job: %w", err)
 	}
@@ -251,7 +251,7 @@ func (q *Queries) GetJobBySlug(ctx context.Context, scope TenantScope, slug stri
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobBySlug")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get job by slug: %w", err)
 	}
@@ -284,7 +284,7 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobs")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
@@ -1223,7 +1223,7 @@ func (q *Queries) ListJobsByTag(ctx context.Context, scope TenantScope, tagKey, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByTag")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs by tag: %w", err)
 	}

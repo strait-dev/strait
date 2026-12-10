@@ -77,7 +77,7 @@ func (q *Queries) GetWorkflowStepRunScoped(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow step run: %w", err)
 	}
@@ -120,7 +120,7 @@ func (q *Queries) ListWorkflowStepRunsByIDsScoped(ctx context.Context, scope Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowStepRunsByIDsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow step runs by ids: %w", err)
 	}
@@ -194,7 +194,7 @@ func (q *Queries) ListStepRunsByWorkflowRunScoped(ctx context.Context, scope Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunsByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list step runs by workflow run: %w", err)
 	}
@@ -254,7 +254,7 @@ func (q *Queries) ListRunnableStepRunsByWorkflowRunScoped(ctx context.Context, s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunnableStepRunsByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list runnable step runs by workflow run: %w", err)
 	}
@@ -318,7 +318,7 @@ func (q *Queries) ListRunningStepRunsByWorkflowRunScoped(ctx context.Context, sc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunningStepRunsByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list running step runs by workflow run: %w", err)
 	}
@@ -380,7 +380,7 @@ func (q *Queries) ListStepRunStatusesByWorkflowRunScoped(ctx context.Context, sc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunStatusesByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list step run statuses by workflow run: %w", err)
 	}
@@ -626,7 +626,7 @@ func (q *Queries) GetStepOutputsScoped(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepOutputsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get step outputs: %w", err)
 	}
@@ -682,7 +682,7 @@ func (q *Queries) CountNonTerminalStepRunsScoped(ctx context.Context, scope Proj
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountNonTerminalStepRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return 0, fmt.Errorf("count non-terminal step runs: %w", err)
 	}
@@ -721,7 +721,7 @@ func (q *Queries) ListFailedStepRunRefsScoped(ctx context.Context, scope Project
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListFailedStepRunRefsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list failed step refs: %w", err)
 	}
@@ -774,7 +774,7 @@ func (q *Queries) GetWorkflowStepCompletionSummaryScoped(ctx context.Context, sc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepCompletionSummaryScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return WorkflowStepCompletionSummary{}, fmt.Errorf("get workflow step completion summary: %w", err)
 	}
@@ -935,7 +935,7 @@ func (q *Queries) GetCostGateDefaultActionScoped(ctx context.Context, scope Proj
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostGateDefaultActionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return "", fmt.Errorf("get cost gate default action: %w", err)
 	}

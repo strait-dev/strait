@@ -6,8 +6,6 @@ import (
 	"fmt"
 
 	"strait/internal/domain"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type SDKResourceSnapshotRequest struct {
@@ -31,7 +29,7 @@ func (s *Server) handleSDKResourceSnapshot(ctx context.Context, input *SDKResour
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to create resource snapshot")
+		return nil, internalError("failed to create resource snapshot", err)
 	}
 	if req.MemoryLimitMB > 0 && req.MemoryMB > req.MemoryLimitMB*0.9 {
 		data, _ := marshalSDKOOMRiskData(req.MemoryMB, req.MemoryLimitMB)

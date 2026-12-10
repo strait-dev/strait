@@ -63,7 +63,7 @@ func (q *Queries) GetWorkflowStepApprovalByStepRunIDScoped(ctx context.Context, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowStepApprovalByStepRunIDScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow step approval: %w", err)
 	}
@@ -195,7 +195,7 @@ func (q *Queries) GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, scope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepRunByWorkflowRunAndRefScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get step run by workflow run and ref: %w", err)
 	}
@@ -253,7 +253,7 @@ func (q *Queries) GetApprovalStatsScoped(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApprovalStatsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get approval stats: %w", err)
 	}

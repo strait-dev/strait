@@ -38,7 +38,7 @@ func (s *Server) handleGetCostInsights(ctx context.Context, input *CostInsightsI
 	}
 	outliers, oErr := s.analytics().GetCostOutliersScoped(ctx, scope, from, to, threshold)
 	if oErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost insights")
+		return nil, internalError("failed to get cost insights", oErr)
 	}
 
 	return &CostInsightsOutput{Body: map[string]any{

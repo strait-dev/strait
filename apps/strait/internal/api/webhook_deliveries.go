@@ -46,7 +46,7 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 		deliveries, err = s.store.ListWebhookDeliveriesScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list webhook deliveries")
+		return nil, internalError("failed to list webhook deliveries", err)
 	}
 	deliveries = sanitizeWebhookDeliveryResponses(deliveries)
 	return &ListWebhookDeliveriesOutput{Body: paginatedResult(deliveries, limit, func(d domain.WebhookDelivery) string {
@@ -114,7 +114,7 @@ func (s *Server) handleGetWebhookDelivery(ctx context.Context, input *GetWebhook
 		if strings.Contains(err.Error(), "not found") {
 			return nil, huma.Error404NotFound("delivery not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get delivery")
+		return nil, internalError("failed to get delivery", err)
 	}
 	if delivery == nil {
 		return nil, huma.Error404NotFound("delivery not found")
@@ -151,7 +151,7 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 		if strings.Contains(err.Error(), "not found") {
 			return nil, huma.Error404NotFound("delivery not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get delivery")
+		return nil, internalError("failed to get delivery", err)
 	}
 	if d == nil {
 		return nil, huma.Error404NotFound("delivery not found")
@@ -171,7 +171,7 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 		if strings.Contains(errMsg, "not retriable") {
 			return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 		}
-		return nil, huma.Error500InternalServerError("failed to retry delivery")
+		return nil, internalError("failed to retry delivery", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryRetried, "webhook_delivery", deliveryID, map[string]any{
 		"subscription_id": d.SubscriptionID,

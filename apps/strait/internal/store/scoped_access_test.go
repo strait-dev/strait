@@ -207,13 +207,13 @@ func TestScopedStoreRefusesMalformedScopeIDs(t *testing.T) {
 			t.Run("DB-014 "+name+" project id is invalid and sends nothing: "+call.name, func(t *testing.T) {
 				t.Parallel()
 				scope := ProjectScope{projectID: id}
-				ctx, refusals := ContextWithRefusals(context.Background())
 
-				err := call.run(ctx, New(scopedRefusingDB{t}), scope, scope)
+				err := call.run(context.Background(), New(scopedRefusingDB{t}), scope, scope)
 
 				var invalid *domain.InvalidIDError
 				require.ErrorAs(t, err, &invalid)
-				assert.Equal(t, RefusalMalformedID, refusals.Reason(), "the API answers 400 only when the refusal is recorded")
+				status, _, _ := RefusalOf(err)
+				assert.Equal(t, http.StatusBadRequest, status, "the API answers 400 from the error itself")
 			})
 		}
 	}

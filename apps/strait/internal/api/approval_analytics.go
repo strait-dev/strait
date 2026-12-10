@@ -39,7 +39,7 @@ func (s *Server) handleGetApprovalStats(ctx context.Context, input *ApprovalStat
 	}
 	stats, sErr := s.analytics().GetApprovalStatsScoped(ctx, scope, from, to)
 	if sErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get approval stats")
+		return nil, internalError("failed to get approval stats", sErr)
 	}
 
 	return &ApprovalStatsOutput{Body: stats}, nil

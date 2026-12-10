@@ -68,7 +68,7 @@ func (q *Queries) GetProjectSettings(ctx context.Context, scope ProjectScope) (d
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectSettings")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return domain.ProjectSettings{}, fmt.Errorf("get project settings: %w", err)
 	}
@@ -210,7 +210,7 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectQuota")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get project quota: %w", err)
 	}

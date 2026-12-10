@@ -28,7 +28,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -48,7 +48,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error400BadRequest("depends_on_job_id does not exist")
 		}
-		return nil, huma.Error500InternalServerError("failed to get dependency job")
+		return nil, internalError("failed to get dependency job", err)
 	}
 	if depJob.ProjectID != job.ProjectID {
 		return nil, huma.Error400BadRequest("dependency jobs must belong to the same project")
@@ -65,7 +65,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 	}
 	dep := &domain.JobDependency{JobID: jobID, DependsOnJobID: req.DependsOnJobID, Condition: condition}
 	if err := s.store.CreateJobDependency(ctx, dep); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create job dependency")
+		return nil, internalError("failed to create job dependency", err)
 	}
 	scope, err := requestProjectScope(job.ProjectID)
 	if err != nil {
@@ -97,7 +97,7 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -116,7 +116,7 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 		deps, err = s.store.ListJobDependenciesScoped(ctx, scope, input.JobID, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list job dependencies")
+		return nil, internalError("failed to list job dependencies", err)
 	}
 	return &ListJobDependenciesOutput{Body: paginatedResult(deps, limit, func(d domain.JobDependency) string { return rowCursor(d.CreatedAt, d.ID) })}, nil
 }
@@ -172,7 +172,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -189,7 +189,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 		if errors.Is(err, store.ErrJobDependencyNotFound) {
 			return nil, huma.Error404NotFound("job dependency not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job dependency")
+		return nil, internalError("failed to get job dependency", err)
 	}
 	if dep.JobID != input.JobID {
 		return nil, huma.Error404NotFound("job dependency not found")
@@ -198,7 +198,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 		if errors.Is(err, store.ErrJobDependencyNotFound) {
 			return nil, huma.Error404NotFound("job dependency not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete job dependency")
+		return nil, internalError("failed to delete job dependency", err)
 	}
 	cacheScope, err := requestProjectScope(job.ProjectID)
 	if err != nil {

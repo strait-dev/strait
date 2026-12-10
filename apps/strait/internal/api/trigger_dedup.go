@@ -6,14 +6,12 @@ import (
 	"time"
 
 	"strait/internal/domain"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 func (s *Server) triggerDedupOutput(ctx context.Context, state *triggerRequestState) (*TriggerJobOutput, error) {
 	existingRun, err := s.findRecentDeduplicatedRun(ctx, state.job, state.payload)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to evaluate payload deduplication")
+		return nil, internalError("failed to evaluate payload deduplication", err)
 	}
 	if existingRun == nil {
 		return nil, nil

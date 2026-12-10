@@ -113,8 +113,7 @@ func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, pr
 		respondDatabaseAdmission429(w, r)
 		return ctx, false
 	}
-	slog.Error("failed to take the enqueue token", "project_id", projectID, "error", err)
-	respondError(w, r, http.StatusInternalServerError, "failed to admit the trigger")
+	respondError(w, r, http.StatusInternalServerError, internalError("failed to admit the trigger", err))
 	return ctx, false
 }
 

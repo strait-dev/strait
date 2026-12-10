@@ -52,7 +52,7 @@ func (s *Server) handleSDKEvents(ctx context.Context, input *SDKEventsInput) (*S
 			return nil, sdkErr
 		}
 		slog.Error("failed to insert events", "run_id", runID, "events", len(events), "error", err)
-		return nil, huma.Error500InternalServerError("failed to insert events")
+		return nil, internalError("failed to insert events", err)
 	}
 	s.publishSDKLogEvents(ctx, runID, events)
 	return &SDKEventsOutput{Body: SDKEventsResponse{Accepted: kept, Dropped: len(events) - kept}}, nil

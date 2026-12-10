@@ -152,7 +152,7 @@ func (q *Queries) GetOrgMembership(ctx context.Context, scope ProjectScope, user
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetOrgMembership")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return domain.OrgMembership{}, fmt.Errorf("get organization membership: %w", err)
 	}
@@ -180,7 +180,7 @@ func (q *Queries) HasOrgMembershipRecord(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.HasOrgMembershipRecord")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return false, fmt.Errorf("check organization membership record: %w", err)
 	}

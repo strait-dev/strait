@@ -137,7 +137,7 @@ func ProjectOnly(scope TenantScope) (ProjectScope, error) {
 
 // bindScope returns the ids a statement binds. environmentID is "" for a
 // project-wide scope.
-func bindScope(ctx context.Context, scope TenantScope) (projectID, environmentID string, err error) {
+func bindScope(scope TenantScope) (projectID, environmentID string, err error) {
 	if scope == nil {
 		return "", "", ErrMissingScope
 	}
@@ -145,11 +145,11 @@ func bindScope(ctx context.Context, scope TenantScope) (projectID, environmentID
 	if projectID == "" {
 		return "", "", ErrMissingScope
 	}
-	if err := checkScopeID(ctx, projectID); err != nil {
+	if err := checkScopeID(projectID); err != nil {
 		return "", "", fmt.Errorf("scope project id: %w", err)
 	}
 	if environmentID != "" {
-		if err := checkScopeID(ctx, environmentID); err != nil {
+		if err := checkScopeID(environmentID); err != nil {
 			return "", "", fmt.Errorf("scope environment id: %w", err)
 		}
 	}
@@ -157,15 +157,11 @@ func bindScope(ctx context.Context, scope TenantScope) (projectID, environmentID
 }
 
 // checkScopeID refuses a tenant id that is not a hyphenated UUID, or is the nil
-// UUID that marks rows with no project. It reports the refusal the same way
-// RefusalTracer does, so the API still answers "invalid".
-func checkScopeID(ctx context.Context, id string) error {
+// UUID that marks rows with no project.
+func checkScopeID(id string) error {
 	parsed, err := uuid.Parse(id)
 	if err == nil && len(id) == len(uuid.Nil.String()) && parsed != uuid.Nil {
 		return nil
-	}
-	if refusals := RefusalsFromContext(ctx); refusals != nil {
-		refusals.record(RefusalMalformedID)
 	}
 	return &domain.InvalidIDError{Reason: domain.IDBadCharacter}
 }

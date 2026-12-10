@@ -129,7 +129,7 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 	).Scan(&secret.CreatedAt, &secret.UpdatedAt)
 	if err != nil {
 		if violatesUnique(err, secretNameUniqueIndex) {
-			return ErrJobSecretExists
+			return refusedAs(ErrJobSecretExists, err)
 		}
 		return fmt.Errorf("create secret: %w", err)
 	}
@@ -164,7 +164,7 @@ func (q *Queries) GetJobSecret(ctx context.Context, scope TenantScope, id string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobSecret")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get secret: %w", err)
 	}
@@ -187,7 +187,7 @@ func (q *Queries) ListJobSecrets(ctx context.Context, scope TenantScope, jobID, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecrets")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list secrets: %w", err)
 	}
@@ -296,7 +296,7 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, j
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecretsByJob")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list secrets by job: %w", err)
 	}

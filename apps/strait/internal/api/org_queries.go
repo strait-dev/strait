@@ -77,7 +77,7 @@ func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput)
 	}
 	runs, err := s.store.ListRunsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list runs")
+		return nil, internalError("failed to list runs", err)
 	}
 	return &ListOrgRunsOutput{Body: runListPage(runs, limit)}, nil
 }
@@ -110,7 +110,7 @@ func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput)
 	}
 	jobs, err := s.store.ListJobsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list jobs")
+		return nil, internalError("failed to list jobs", err)
 	}
 	return &ListOrgJobsOutput{Body: paginatedResult(jobs, limit, func(job domain.Job) string { return rowCursor(job.CreatedAt, job.ID) })}, nil
 }

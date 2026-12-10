@@ -38,7 +38,7 @@ func (s *Server) handleTagSummary(ctx context.Context, input *TagSummaryInput) (
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetTagSummary(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get tag summary")
+		return nil, internalError("failed to get tag summary", rErr)
 	}
 	return &TagSummaryOutput{Body: result}, nil
 }
@@ -72,7 +72,7 @@ func (s *Server) handleTopFailingTags(ctx context.Context, input *TopFailingTags
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetTopFailingTags(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get top failing tags")
+		return nil, internalError("failed to get top failing tags", rErr)
 	}
 	return &TopFailingTagsOutput{Body: result}, nil
 }
@@ -106,7 +106,7 @@ func (s *Server) handleTagCost(ctx context.Context, input *TagCostInput) (*TagCo
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetTagCost(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get tag cost")
+		return nil, internalError("failed to get tag cost", rErr)
 	}
 	return &TagCostOutput{Body: result}, nil
 }

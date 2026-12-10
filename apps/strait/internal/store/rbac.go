@@ -67,7 +67,7 @@ func (q *Queries) GetProjectRole(ctx context.Context, scope ProjectScope, id str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectRole")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get project role: %w", err)
 	}
@@ -91,7 +91,7 @@ func (q *Queries) ListProjectRolesScoped(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectRolesScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("list project roles: %w", bindErr)
 	}
@@ -241,7 +241,7 @@ func (q *Queries) GetMemberRoleScoped(ctx context.Context, scope ProjectScope, u
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetMemberRoleScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("get member role: %w", bindErr)
 	}
@@ -293,7 +293,7 @@ func (q *Queries) ListProjectMembersScoped(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListProjectMembersScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("list project members: %w", bindErr)
 	}
@@ -362,7 +362,7 @@ func (q *Queries) GetUserPermissionsWithVersionScoped(ctx context.Context, scope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetUserPermissions")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, 0, fmt.Errorf("get user permissions: %w", bindErr)
 	}
@@ -463,7 +463,7 @@ func (q *Queries) GetResourcePoliciesScoped(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetResourcePoliciesScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("get resource policies: %w", bindErr)
 	}
@@ -505,7 +505,7 @@ func (q *Queries) ListResourcePoliciesScoped(ctx context.Context, scope ProjectS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListResourcePoliciesScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("list resource policies: %w", bindErr)
 	}
@@ -561,7 +561,7 @@ func (q *Queries) ListTagPoliciesScoped(ctx context.Context, scope ProjectScope,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListTagPoliciesScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("list tag policies: %w", bindErr)
 	}
@@ -621,7 +621,7 @@ func (q *Queries) GetTagPolicyActionsScoped(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTagPolicyActionsScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("get tag policy actions: %w", bindErr)
 	}

@@ -68,7 +68,7 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 		return huma.Error429TooManyRequests("project daily cost budget exceeded")
 	default:
 		slog.Error("failed to evaluate daily cost budget", "project_id", projectID, "error", err)
-		return huma.Error500InternalServerError("failed to evaluate daily cost budget")
+		return internalError("failed to evaluate daily cost budget", err)
 	}
 }
 
@@ -111,11 +111,11 @@ func triggerLimitAPIErrorWithDatabaseAdmission(err error, fallback string, datab
 		return newTriggerLimit429("trigger admission busy")
 	case isRetryableDatabaseAdmissionError(err):
 		if !databaseAdmission429Enabled {
-			return huma.Error500InternalServerError(fallback)
+			return internalError(fallback, err)
 		}
 		return newDatabaseAdmission429()
 	default:
-		return huma.Error500InternalServerError(fallback)
+		return internalError(fallback, err)
 	}
 }
 

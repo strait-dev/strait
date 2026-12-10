@@ -104,7 +104,7 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	}
 	trigger, err := s.resolveEventTriggerByKey(ctx, eventKey, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger")
+		return nil, internalError("failed to get event trigger", err)
 	}
 	if trigger == nil {
 		return nil, huma.Error404NotFound("event trigger not found")
@@ -314,7 +314,7 @@ func receiveEventAPIError(err error, fallback string) error {
 	case errors.Is(err, store.ErrStepAwaitsApproval):
 		return huma.Error409Conflict(store.ErrStepAwaitsApproval.Error())
 	default:
-		return huma.Error500InternalServerError(fallback)
+		return internalError(fallback, err)
 	}
 }
 
@@ -350,7 +350,7 @@ func (s *Server) handleGetEventTrigger(ctx context.Context, input *GetEventTrigg
 	}
 	trigger, err := s.resolveEventTriggerByKey(ctx, input.EventKey, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger")
+		return nil, internalError("failed to get event trigger", err)
 	}
 	if trigger == nil {
 		return nil, huma.Error404NotFound("event trigger not found")
@@ -384,7 +384,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	}
 	trigger, err := s.resolveEventTriggerByKey(ctx, input.EventKey, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger")
+		return nil, internalError("failed to get event trigger", err)
 	}
 	if trigger == nil {
 		return nil, huma.Error404NotFound("event trigger not found")
@@ -417,7 +417,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		if errors.Is(err, store.ErrEventTriggerConflict) {
 			return nil, huma.Error409Conflict("event trigger is not in waiting state")
 		}
-		return nil, huma.Error500InternalServerError("failed to cancel event trigger")
+		return nil, internalError("failed to cancel event trigger", err)
 	}
 	trigger.Status = domain.EventTriggerStatusCanceled
 	trigger.Error = "canceled by user"
@@ -479,7 +479,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	}
 	triggers, err := s.store.ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list event triggers")
+		return nil, internalError("failed to list event triggers", err)
 	}
 	return &ListEventTriggersOutput{Body: paginatedResult(triggers, limit, func(t domain.EventTrigger) string {
 		return rowCursor(t.RequestedAt, t.ID)
@@ -626,7 +626,7 @@ func (s *Server) handleGetEventTriggerStats(ctx context.Context, _ *GetEventTrig
 	}
 	stats, err := s.store.GetEventTriggerStatsScoped(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger stats")
+		return nil, internalError("failed to get event trigger stats", err)
 	}
 	return &GetEventTriggerStatsOutput{Body: stats}, nil
 }
@@ -665,7 +665,7 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	}
 	triggers, err := s.store.ListEventTriggersByKeyPrefixScoped(ctx, listScope, prefix)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list triggers by prefix")
+		return nil, internalError("failed to list triggers by prefix", err)
 	}
 	filtered := triggers[:0]
 	for i := range triggers {
@@ -865,7 +865,7 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 	if req.DryRun {
 		count, err := s.store.CountEventTriggersFinishedBeforeForProject(ctx, scope, before)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to count triggers")
+			return nil, internalError("failed to count triggers", err)
 		}
 		s.emitAuditEvent(ctx, domain.AuditActionEventTriggerPurged, "event_trigger", "", map[string]any{
 			"dry_run":         true,
@@ -876,7 +876,7 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 	}
 	deleted, err := s.store.DeleteEventTriggersFinishedBeforeForProject(ctx, scope, before, 10000)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to purge triggers")
+		return nil, internalError("failed to purge triggers", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventTriggerPurged, "event_trigger", "", map[string]any{
 		"deleted":         deleted,

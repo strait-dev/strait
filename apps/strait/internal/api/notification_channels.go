@@ -153,7 +153,7 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 		return nil, err
 	}
 	if err := s.store.CreateNotificationChannel(ctx, ch); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create notification channel")
+		return nil, internalError("failed to create notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelCreated, "notification_channel", ch.ID, map[string]any{
 		"name":         ch.Name,
@@ -177,7 +177,7 @@ func (s *Server) handleListNotificationChannels(ctx context.Context, _ *ListNoti
 	}
 	channels, err := s.store.ListNotificationChannelsScoped(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list notification channels")
+		return nil, internalError("failed to list notification channels", err)
 	}
 	return &ListNotificationChannelsOutput{Body: redactNotificationChannelList(channels)}, nil
 }
@@ -200,7 +200,7 @@ func (s *Server) handleGetNotificationChannel(ctx context.Context, input *GetNot
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get notification channel")
+		return nil, internalError("failed to get notification channel", err)
 	}
 	return &GetNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
 }
@@ -224,7 +224,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get notification channel")
+		return nil, internalError("failed to get notification channel", err)
 	}
 	req := input.Body
 	if req.Name != nil {
@@ -248,7 +248,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update notification channel")
+		return nil, internalError("failed to update notification channel", err)
 	}
 	changedFields := make([]string, 0, 4)
 	if req.Name != nil {
@@ -287,7 +287,7 @@ func (s *Server) handleDeleteNotificationChannel(ctx context.Context, input *Del
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete notification channel")
+		return nil, internalError("failed to delete notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelDeleted, "notification_channel", input.ChannelID, nil)
 	return nil, nil
@@ -322,7 +322,7 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 	}
 	deliveries, err := s.store.ListNotificationDeliveriesScoped(ctx, scope, limit, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list notification deliveries")
+		return nil, internalError("failed to list notification deliveries", err)
 	}
 	return &ListNotificationDeliveriesOutput{Body: deliveries}, nil
 }

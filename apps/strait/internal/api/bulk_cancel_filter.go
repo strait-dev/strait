@@ -42,7 +42,7 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to get job")
+			return nil, internalError("failed to get job", err)
 		}
 		if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 			return nil, huma.Error404NotFound("job not found")
@@ -61,7 +61,7 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 		JobID: req.JobID, BatchID: req.BatchID, TriggeredBy: req.TriggeredBy, Status: req.Status,
 	}, now, "canceled by user (bulk filter)")
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to cancel runs")
+		return nil, internalError("failed to cancel runs", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelledAll, "run", "", map[string]any{

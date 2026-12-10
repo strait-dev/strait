@@ -1,152 +1,69 @@
 package store
 
 import (
-	"context"
 	"errors"
+	"net/http"
 	"strings"
-	"sync/atomic"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"strait/internal/domain"
 )
 
-// Refusal says why the database refused a statement of a request: a value the
-// caller sent that the database cannot take, as opposed to a failure of the
-// server. The API answers a refusal with a client error and everything else
-// with a 500.
-type Refusal uint8
-
-// The refusals the API answers with a client error.
+// The messages of a refusal. None names a table, a constraint or a statement.
 const (
-	// RefusalNone means no statement of the request was refused.
-	RefusalNone Refusal = iota
-	// RefusalMalformedID is a value bound to a uuid parameter that is not a UUID.
-	RefusalMalformedID
-	// RefusalMalformedText is text the database cannot store, such as a NUL byte
-	// or a byte sequence that is not UTF-8.
-	RefusalMalformedText
-	// RefusalDuplicate is a unique violation: a row with the same key exists.
-	RefusalDuplicate
-	// RefusalMissingReference is an insert or update that names a row that does
-	// not exist (a foreign key violation).
-	RefusalMissingReference
-	// RefusalReferenceInUse is a delete or update of a row that other rows still
-	// reference (a foreign key violation).
-	RefusalReferenceInUse
+	refusedMalformedID      = "invalid id: ids are UUIDs"
+	refusedMalformedText    = "invalid request: a value contains characters that cannot be stored"
+	refusedDuplicate        = "a resource with the same unique value already exists"
+	refusedMissingReference = "a referenced resource does not exist"
+	refusedReferenceInUse   = "the resource is still referenced by other resources"
 )
 
-// Refusals records the first refusal of a request. It travels in the context,
-// so the layer that writes the response can answer "conflict" or "invalid"
-// where the handler only saw a failed statement and answered 500. The first
-// refusal is the one that counts: a violation aborts the transaction, so a later
-// statement of the request fails for that reason and names nothing of its own.
-type Refusals struct {
-	first atomic.Uint32
-}
-
-// Reason returns the first refusal recorded, or RefusalNone.
-func (r *Refusals) Reason() Refusal {
-	return Refusal(r.first.Load())
-}
-
-func (r *Refusals) record(reason Refusal) {
-	r.first.CompareAndSwap(uint32(RefusalNone), uint32(reason))
-}
-
-type refusalsKey struct{}
-
-// RefusalsFromContext returns the record ContextWithRefusals put in ctx, or nil.
-func RefusalsFromContext(ctx context.Context) *Refusals {
-	refusals, _ := ctx.Value(refusalsKey{}).(*Refusals)
-	return refusals
-}
-
-// ContextWithRefusals returns a context whose statements report to the returned
-// record. The pool needs RefusalTracer for anything to arrive.
-func ContextWithRefusals(ctx context.Context) (context.Context, *Refusals) {
-	refusals := &Refusals{}
-	return context.WithValue(ctx, refusalsKey{}, refusals), refusals
-}
-
-// RefusalTracer is the pool tracer that fills in Refusals. It sees every
-// statement, including those on a transaction.
-type RefusalTracer struct{}
-
-var (
-	_ pgx.QueryTracer = RefusalTracer{}
-	_ pgx.BatchTracer = RefusalTracer{}
-)
-
-// TraceQueryStart implements pgx.QueryTracer.
-func (RefusalTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	return ctx
-}
-
-// TraceQueryEnd implements pgx.QueryTracer.
-func (RefusalTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	recordRefusal(ctx, data.Err)
-}
-
-// TraceBatchStart implements pgx.BatchTracer.
-func (RefusalTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
-	return ctx
-}
-
-// TraceBatchQuery implements pgx.BatchTracer.
-func (RefusalTracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
-	recordRefusal(ctx, data.Err)
-}
-
-// TraceBatchEnd implements pgx.BatchTracer. A value pgx cannot encode fails the
-// batch before any of its statements is traced.
-func (RefusalTracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchEndData) {
-	recordRefusal(ctx, data.Err)
-}
-
-func recordRefusal(ctx context.Context, err error) {
+// RefusalOf reports whether err is the database, or the store, refusing a value
+// the caller sent, as opposed to a failure of the server. status and publicMsg
+// are what the caller is told. It reads only err: a refusal an operation
+// recovered from says nothing about the error it returns later.
+//
+// This is the one place that maps SQLSTATE classes to a status, so a handler
+// never maps a constraint by hand, and a store call needs a sentinel error only
+// where the message names the conflict ("a job with this slug already exists").
+// A malformed empty id is not a refusal: no caller sends one, so it is a bug on
+// this side.
+func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 	if err == nil {
-		return
+		return 0, "", false
 	}
-	refusals := RefusalsFromContext(ctx)
-	if refusals == nil {
-		return
+	var invalidID *domain.InvalidIDError
+	if errors.As(err, &invalidID) {
+		return http.StatusBadRequest, refusedMalformedID, true
 	}
-	if reason := refusalOf(err); reason != RefusalNone {
-		refusals.record(reason)
-	}
-}
-
-// refusalOf classifies a statement error. Only a value the caller sent counts.
-// A malformed empty id does not: no caller sends one, so it is a bug on this
-// side and stays a server error.
-func refusalOf(err error) Refusal {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "22P02":
-			if value, ok := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); ok && value != `""` {
-				return RefusalMalformedID
+			if value, found := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); found && value != `""` {
+				return http.StatusBadRequest, refusedMalformedID, true
 			}
 		case "22021":
-			return RefusalMalformedText
+			return http.StatusBadRequest, refusedMalformedText, true
 		case sqlStateUniqueViolation:
-			return RefusalDuplicate
+			return http.StatusConflict, refusedDuplicate, true
 		case sqlStateForeignKeyViolation:
 			if namesMissingRow(pgErr) {
-				return RefusalMissingReference
+				return http.StatusBadRequest, refusedMissingReference, true
 			}
-			return RefusalReferenceInUse
+			return http.StatusConflict, refusedReferenceInUse, true
 		}
-		return RefusalNone
+		return 0, "", false
 	}
 	// pgx encodes array parameters itself, so a bad element fails before the
 	// server sees it. 2950 is uuid and 2951 is uuid[].
 	msg := err.Error()
 	if (strings.Contains(msg, "(OID 2950)") || strings.Contains(msg, "(OID 2951)")) &&
 		!strings.HasSuffix(msg, "cannot parse UUID ") {
-		return RefusalMalformedID
+		return http.StatusBadRequest, refusedMalformedID, true
 	}
-	return RefusalNone
+	return 0, "", false
 }
 
 // namesMissingRow tells a foreign key violation of the row being written (it

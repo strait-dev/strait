@@ -104,7 +104,7 @@ func (q *Queries) GetRunEnvironmentID(ctx context.Context, scope ProjectScope, r
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunEnvironmentID")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return "", fmt.Errorf("get run environment: %w", err)
 	}
@@ -363,7 +363,7 @@ func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list runs by project: %w", err)
 	}
@@ -376,7 +376,7 @@ func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope Ten
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectFilteredScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list runs by project filtered: %w", err)
 	}

@@ -120,7 +120,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -145,11 +145,11 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		signingSecret, err = s.ensureEndpointSigningSecret(signingSecret)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate signing secret")
+		return nil, internalError("failed to generate signing secret", err)
 	}
 	signingSecret, err = s.preserveOrEncryptEndpointSigningSecret(signingSecret)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to encrypt endpoint signing secret")
+		return nil, internalError("failed to encrypt endpoint signing secret", err)
 	}
 
 	scope, err := requestScopeIn(ctx, job.ProjectID)
@@ -160,7 +160,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update job endpoint")
+		return nil, internalError("failed to update job endpoint", err)
 	}
 
 	slog.Info("job endpoint set",
@@ -178,7 +178,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 
 	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated job")
+		return nil, internalError("failed to get updated job", err)
 	}
 
 	return &SetJobEndpointOutput{Body: &SetJobEndpointResponse{
@@ -208,7 +208,7 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 			"project_id", job.ProjectID,
 			"error", err,
 		)
-		return huma.Error500InternalServerError("failed to check job secrets")
+		return internalError("failed to check job secrets", err)
 	}
 	if len(secrets) > 0 {
 		return huma.Error403Forbidden("changing endpoint for a job with attached secrets requires secrets:write")
@@ -224,7 +224,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -250,7 +250,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	if job.EndpointSigningSecret != "" {
 		signingSecret, err := s.decryptEndpointSigningSecret(job.EndpointSigningSecret)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to decrypt endpoint signing secret")
+			return nil, internalError("failed to decrypt endpoint signing secret", err)
 		}
 		httpReq.Header.Set("X-Strait-Signature", straitcrypto.SignRequest([]byte(signingSecret), ts, "", testPayload))
 	}

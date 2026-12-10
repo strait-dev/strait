@@ -443,7 +443,7 @@ func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.Job
 			if errors.Is(err, store.ErrRunNotFound) {
 				return nil, huma.Error404NotFound("run not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to get run")
+			return nil, internalError("failed to get run", err)
 		}
 		return run, nil
 	}
@@ -452,7 +452,7 @@ func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.Job
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("run not found")
@@ -1157,8 +1157,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 				respondDatabaseAdmission429(w, r)
 				return
 			}
-			slog.Error("failed to begin RLS tx", "project_id", projectID, "error", err)
-			respondError(w, r, http.StatusInternalServerError, "security context initialization failed")
+			respondError(w, r, http.StatusInternalServerError, internalError("security context initialization failed", err))
 			return
 		}
 
@@ -1175,8 +1174,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 					respondDatabaseAdmission429(w, r)
 					return
 				}
-				slog.Error("failed to set RLS project context", "project_id", projectID, "error", err)
-				respondError(w, r, http.StatusInternalServerError, "security context initialization failed")
+				respondError(w, r, http.StatusInternalServerError, internalError("security context initialization failed", err))
 				return
 			}
 			tx = store.TxScopedTo(tx, projectID)
@@ -1232,8 +1230,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 				respondDatabaseAdmission429(w, r)
 				return
 			}
-			slog.Warn("failed to commit RLS tx", "project_id", projectID, "error", err)
-			respondError(w, r, http.StatusInternalServerError, "security context commit failed")
+			respondError(w, r, http.StatusInternalServerError, internalError("security context commit failed", err))
 			return
 		}
 		hooks.runCommit(context.Background())
@@ -1309,6 +1306,8 @@ func (s *Server) refuseFailedRead(w http.ResponseWriter, r *http.Request, projec
 	}
 	slog.ErrorContext(ctx, "read answered success over a failed statement",
 		"project_id", projectID, "path", r.URL.Path, "error", err)
+	// The cause is not read: whatever the statement was refused for, the fault is
+	// the handler that ignored it.
 	respondError(w, r, http.StatusInternalServerError, "failed to read")
 }
 

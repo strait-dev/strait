@@ -52,7 +52,7 @@ func (s *Server) prepareTriggerRequest(
 
 	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
 	if err != nil {
-		return nil, nil, huma.Error500InternalServerError("failed to load project quota")
+		return nil, nil, internalError("failed to load project quota", err)
 	}
 
 	if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, projectQuota); err != nil {

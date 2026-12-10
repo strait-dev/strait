@@ -28,7 +28,7 @@ func (s *Server) triggerIdempotencyHit(ctx context.Context, job *domain.Job, ide
 
 	existingRun, err := s.runTriggerer().Existing(ctx, job.ID, idempotencyKey)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to check idempotency key")
+		return nil, internalError("failed to check idempotency key", err)
 	}
 	if existingRun == nil {
 		return nil, nil

@@ -112,7 +112,7 @@ func (s *Server) verifySecretJobEnvironment(ctx context.Context, projectID, jobI
 		if errors.Is(err, store.ErrJobNotFound) {
 			return huma.Error404NotFound("job not found")
 		}
-		return huma.Error500InternalServerError("failed to verify job")
+		return internalError("failed to verify job", err)
 	}
 	if job == nil {
 		return nil
@@ -257,7 +257,7 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 	}
 	envs, err := s.store.ListEnvironments(ctx, scope, 1000, nil)
 	if err != nil {
-		return "", huma.Error500InternalServerError("failed to verify environment")
+		return "", internalError("failed to verify environment", err)
 	}
 	if len(envs) == 0 {
 		if callerEnv != "" && requested != callerEnv {
@@ -356,5 +356,5 @@ func secretAPIError(err error, action string) error {
 		return huma.Error503ServiceUnavailable("secrets cannot be sealed right now")
 	}
 	slog.Error("secret operation failed", "action", action, "error", err)
-	return huma.Error500InternalServerError("failed to " + action + " secret")
+	return internalError("failed to "+action+" secret", err)
 }

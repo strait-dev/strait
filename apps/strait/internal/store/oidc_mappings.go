@@ -45,7 +45,7 @@ func (q *Queries) CreateOIDCClaimMapping(ctx context.Context, scope ProjectScope
 		return fmt.Errorf("create oidc claim mapping: %w", ErrRoleNotFound)
 	}
 	if violatesUnique(err, oidcMappingUniqueIndex) {
-		return fmt.Errorf("create oidc claim mapping: %w", ErrOIDCMappingExists)
+		return fmt.Errorf("create oidc claim mapping: %w", refusedAs(ErrOIDCMappingExists, err))
 	}
 	if err != nil {
 		return fmt.Errorf("create oidc claim mapping: %w", err)
@@ -59,7 +59,7 @@ func (q *Queries) ListOIDCClaimMappings(ctx context.Context, scope ProjectScope)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOIDCClaimMappings")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list oidc claim mappings: %w", err)
 	}

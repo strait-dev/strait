@@ -99,7 +99,7 @@ func (q *Queries) CountIncompleteCompensationRunsScoped(ctx context.Context, sco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountIncompleteCompensationRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return 0, fmt.Errorf("count incomplete compensation runs: %w", err)
 	}

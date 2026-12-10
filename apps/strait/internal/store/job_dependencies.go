@@ -65,7 +65,7 @@ func (q *Queries) ListJobDependenciesScoped(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobDependenciesScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list job dependencies: %w", err)
 	}
@@ -118,7 +118,7 @@ func (q *Queries) GetJobDependency(ctx context.Context, scope TenantScope, id st
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobDependency")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get job dependency: %w", err)
 	}
@@ -178,7 +178,7 @@ func (q *Queries) GetJobDependencyListVersionScoped(ctx context.Context, scope P
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobDependencyListVersionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return 0, fmt.Errorf("get job dependency list version: %w", err)
 	}
@@ -221,7 +221,7 @@ func (q *Queries) ListDependentsByDependencyJobScoped(ctx context.Context, scope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDependentsByDependencyJobScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list dependents by dependency job: %w", err)
 	}
@@ -279,7 +279,7 @@ func (q *Queries) ListWaitingRunsByJobIDsScoped(ctx context.Context, scope Proje
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWaitingRunsByJobIDsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list waiting runs by job ids: %w", err)
 	}

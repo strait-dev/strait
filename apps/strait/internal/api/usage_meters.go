@@ -131,5 +131,5 @@ func usageReadError(op string, err error) error {
 		return mapped
 	}
 	slog.Error("usage meters read failed", "op", op, "error", err)
-	return huma.Error500InternalServerError("failed to read usage")
+	return internalError("failed to read usage", err)
 }

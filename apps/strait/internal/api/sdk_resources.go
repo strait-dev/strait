@@ -48,7 +48,7 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to store resource sample")
+		return nil, internalError("failed to store resource sample", err)
 	}
 	return &SDKResourcesOutput{Body: map[string]string{"status": "ok"}}, nil
 }

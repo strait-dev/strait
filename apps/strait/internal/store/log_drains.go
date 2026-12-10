@@ -157,7 +157,7 @@ func (q *Queries) GetLogDrainScoped(ctx context.Context, scope ProjectScope, dra
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLogDrainScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get log drain: %w", err)
 	}
@@ -192,7 +192,7 @@ func (q *Queries) ListLogDrainsScoped(ctx context.Context, scope ProjectScope) (
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListLogDrainsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list log drains: %w", err)
 	}

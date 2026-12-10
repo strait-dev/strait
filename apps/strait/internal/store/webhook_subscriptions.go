@@ -52,7 +52,7 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 		// Any other unique violation (a reused id) still maps to the sentinel.
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return ErrWebhookSubscriptionDuplicate
+			return refusedAs(ErrWebhookSubscriptionDuplicate, err)
 		}
 		return fmt.Errorf("create webhook subscription: %w", err)
 	}

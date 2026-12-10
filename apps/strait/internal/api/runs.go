@@ -88,7 +88,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, filter)
 	}
 	if listErr != nil {
-		return nil, huma.Error500InternalServerError("failed to list runs")
+		return nil, internalError("failed to list runs", listErr)
 	}
 
 	return &ListRunsOutput{Body: runListPage(runs, query.limit)}, nil
@@ -204,7 +204,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunCancelled, "run", run.ID, map[string]any{
@@ -247,12 +247,12 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 	}
 	deps, err := s.listCachedJobDependencies(ctx, scope, run.JobID, 1000)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list job dependencies")
+		return nil, internalError("failed to list job dependencies", err)
 	}
 
 	satisfied, err := s.store.AreJobDependenciesSatisfied(ctx, run)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to evaluate dependencies")
+		return nil, internalError("failed to evaluate dependencies", err)
 	}
 
 	return &GetRunDependencyStatusOutput{Body: map[string]any{
@@ -302,7 +302,7 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		}
 		checkpoints, listErr := s.store.ListRunCheckpoints(ctx, input.RunID, 1000, nil)
 		if listErr != nil {
-			return nil, huma.Error500InternalServerError("failed to list checkpoints")
+			return nil, internalError("failed to list checkpoints", listErr)
 		}
 		var found bool
 		for _, cp := range checkpoints {
@@ -366,7 +366,7 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
+		return nil, internalError("failed to list dead letter runs", err)
 	}
 
 	return &ListDeadLetterRunsOutput{Body: runListPage(runs, limit)}, nil
@@ -486,7 +486,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		var err error
 		runIDs, err = s.deadLetterRunIDs(ctx, req.ProjectID, req.Limit)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to bulk replay dead letter runs")
+			return nil, internalError("failed to bulk replay dead letter runs", err)
 		}
 	}
 
@@ -584,7 +584,7 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 
 	children, err := s.store.ListChildRuns(ctx, input.RunID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list children")
+		return nil, internalError("failed to list children", err)
 	}
 
 	return &ListChildRunsOutput{Body: runListPage(children, limit)}, nil
@@ -610,7 +610,7 @@ func (s *Server) handleGetDebugBundle(ctx context.Context, input *GetDebugBundle
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get debug bundle")
+		return nil, internalError("failed to get debug bundle", err)
 	}
 
 	return &GetDebugBundleOutput{Body: bundle}, nil
@@ -646,7 +646,7 @@ func (s *Server) handleSetDebugMode(ctx context.Context, input *SetDebugModeInpu
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update debug mode")
+		return nil, internalError("failed to update debug mode", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunDebugModeSet, "run", input.RunID, map[string]any{
@@ -680,7 +680,7 @@ func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineage
 
 	runs, err := s.store.ListRunLineage(ctx, input.RunID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list run lineage")
+		return nil, internalError("failed to list run lineage", err)
 	}
 
 	return &ListRunLineageOutput{Body: runListPage(runs, limit)}, nil
@@ -710,7 +710,7 @@ func (s *Server) handleResetIdempotencyKey(ctx context.Context, input *ResetIdem
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for idempotency reset")
 		}
-		return nil, huma.Error500InternalServerError("failed to reset idempotency key")
+		return nil, internalError("failed to reset idempotency key", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunIdempotencyKeyReset, "run", input.RunID, nil)
@@ -757,12 +757,12 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for rescheduling")
 		}
-		return nil, huma.Error500InternalServerError("failed to reschedule run")
+		return nil, internalError("failed to reschedule run", err)
 	}
 
 	updatedRun, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch rescheduled run")
+		return nil, internalError("failed to fetch rescheduled run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunRescheduled, "run", input.RunID, map[string]any{
@@ -870,7 +870,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunPaused, "run", run.ID, map[string]any{
@@ -910,7 +910,7 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunResumed, "run", run.ID, map[string]any{
@@ -953,7 +953,7 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunRestarted, "run", run.ID, map[string]any{

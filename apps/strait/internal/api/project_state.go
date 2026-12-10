@@ -42,8 +42,7 @@ func (s *Server) refuseUnwritableProject(next http.Handler) http.Handler {
 		case errors.Is(err, projects.ErrProjectNotFound):
 			respondError(w, r, http.StatusNotFound, "project not found")
 		default:
-			slog.Error("failed to check project state", "project_id", projectID, "error", err)
-			respondError(w, r, http.StatusInternalServerError, "failed to check project state")
+			respondError(w, r, http.StatusInternalServerError, internalError("failed to check project state", err))
 		}
 	})
 }
@@ -81,7 +80,7 @@ func (s *Server) requireNewRunAllowed(ctx context.Context, projectID string, job
 		return huma.Error404NotFound("project not found")
 	default:
 		slog.Error("failed to check project state", "project_id", projectID, "error", err)
-		return huma.Error500InternalServerError("failed to check project state")
+		return internalError("failed to check project state", err)
 	}
 }
 

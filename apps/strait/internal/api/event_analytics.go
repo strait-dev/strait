@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -31,7 +30,7 @@ func (s *Server) handleEventVolume(ctx context.Context, input *EventVolumeInput)
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
 	result, rErr := s.analytics().GetEventVolume(ctx, projectID, from, to, bucket)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get event volume")
+		return nil, internalError("failed to get event volume", rErr)
 	}
 	return &EventVolumeOutput{Body: result}, nil
 }
@@ -53,7 +52,7 @@ func (s *Server) handleEventLatency(ctx context.Context, input *EventLatencyInpu
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetEventLatency(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get event latency")
+		return nil, internalError("failed to get event latency", rErr)
 	}
 	return &EventLatencyOutput{Body: result}, nil
 }
@@ -75,7 +74,7 @@ func (s *Server) handleCostForecast(ctx context.Context, input *CostForecastInpu
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetCostForecast(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost forecast")
+		return nil, internalError("failed to get cost forecast", rErr)
 	}
 	return &CostForecastOutput{Body: result}, nil
 }
@@ -97,7 +96,7 @@ func (s *Server) handleCostByTrigger(ctx context.Context, input *CostByTriggerIn
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetCostByTrigger(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost by trigger")
+		return nil, internalError("failed to get cost by trigger", rErr)
 	}
 	return &CostByTriggerOutput{Body: result}, nil
 }

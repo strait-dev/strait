@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 	"strait/internal/testutil"
 )
 
@@ -42,7 +41,7 @@ func isTextPathParam(pattern, name string) bool {
 // so it is covered without a change here.
 func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 	ctx := context.Background()
-	api := newAppRoleAPIWithTracer(t, store.RefusalTracer{})
+	api := newAppRoleAPI(t)
 
 	projectID := testutil.ID("project-malformed-path-id")
 	require.NoError(t, api.admin.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-malformed-path-id", Name: "malformed"}))
@@ -61,7 +60,7 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 	}))
 	require.NotEmpty(t, routes)
 
-	leaks := []string{"failed to get", "failed to list", "invalid input syntax", "invalid byte sequence", "SQLSTATE", "pgx", "uuid:", "SELECT ", "strait_app", malformedIDMessage}
+	leaks := []string{"failed to get", "failed to list", "invalid input syntax", "invalid byte sequence", "SQLSTATE", "pgx", "uuid:", "SELECT ", "strait_app", "invalid id: ids are UUIDs"}
 	// The variants cover text of every shape a client can put in a path segment.
 	variants := []struct{ name, segment string }{
 		{"a word", "not-a-real-schedule"},

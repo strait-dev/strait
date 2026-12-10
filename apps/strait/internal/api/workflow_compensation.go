@@ -53,19 +53,19 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, internalError("failed to load workflow steps", err)
 	}
 
 	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, huma.Error500InternalServerError("failed to load step runs")
+		return nil, internalError("failed to load step runs", err)
 	}
 
 	plan, err := workflow.BuildCompensationPlan(wfRun.ID, steps, stepRuns)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, huma.Error500InternalServerError("failed to build compensation plan")
+		return nil, internalError("failed to build compensation plan", err)
 	}
 	if plan == nil {
 		workflow.RecordWorkflowCompensation(ctx, "skipped")
@@ -75,7 +75,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 	compensationRuns, jobRuns, err := buildManualCompensationRuns(wfRun, plan)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, huma.Error500InternalServerError("failed to build compensation jobs")
+		return nil, internalError("failed to build compensation jobs", err)
 	}
 
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
@@ -96,7 +96,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		return nil
 	}); err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, huma.Error500InternalServerError("failed to start compensation")
+		return nil, internalError("failed to start compensation", err)
 	}
 
 	for i := range jobRuns {
@@ -105,7 +105,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 			_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
 				"error": fmt.Sprintf("failed to enqueue compensation job for step %s", compensationRuns[i].StepRef),
 			})
-			return nil, huma.Error500InternalServerError("failed to enqueue compensation job")
+			return nil, internalError("failed to enqueue compensation job", err)
 		}
 		if compStore, ok := s.store.(workflowCompensationRunStore); ok {
 			if err := compStore.MarkCompensationRunStarted(ctx, compensationRuns[i].ID, jobRuns[i].ID, time.Now()); err != nil {
@@ -113,7 +113,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 				_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
 					"error": fmt.Sprintf("failed to persist compensation job for step %s", compensationRuns[i].StepRef),
 				})
-				return nil, huma.Error500InternalServerError("failed to persist compensation job")
+				return nil, internalError("failed to persist compensation job", err)
 			}
 		}
 	}
@@ -209,17 +209,17 @@ func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompen
 	}
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, internalError("failed to load workflow steps", err)
 	}
 
 	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load step runs")
+		return nil, internalError("failed to load step runs", err)
 	}
 
 	plan, err := workflow.BuildCompensationPlan(wfRun.ID, steps, stepRuns)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to build compensation plan")
+		return nil, internalError("failed to build compensation plan", err)
 	}
 	if plan == nil {
 		return nil, huma.Error404NotFound("no compensation plan available")

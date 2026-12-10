@@ -4,8 +4,6 @@ import (
 	"context"
 
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type StatsInput struct{}
@@ -17,7 +15,7 @@ type StatsOutput struct{ Body store.QueueStats }
 func (s *Server) handleStats(ctx context.Context, _ *StatsInput) (*StatsOutput, error) {
 	stats, err := s.store.QueueStats(ctx)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get stats")
+		return nil, internalError("failed to get stats", err)
 	}
 	return &StatsOutput{Body: *stats}, nil
 }

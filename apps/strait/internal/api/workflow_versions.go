@@ -30,7 +30,7 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -41,7 +41,7 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	}
 	versions, err := s.store.ListWorkflowVersionsScoped(ctx, scope, input.WorkflowID, limit)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow versions")
+		return nil, internalError("failed to list workflow versions", err)
 	}
 	return &ListWorkflowVersionsOutput{Body: versions}, nil
 }
@@ -55,7 +55,7 @@ func (s *Server) loadOwnedWorkflow(ctx context.Context, workflowID string) (*dom
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -89,7 +89,7 @@ func (s *Server) handleGetWorkflowVersion(ctx context.Context, input *GetWorkflo
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
 			return nil, huma.Error404NotFound("workflow version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow version")
+		return nil, internalError("failed to get workflow version", err)
 	}
 	return &GetWorkflowVersionOutput{Body: version}, nil
 }
@@ -117,11 +117,11 @@ func (s *Server) handleListWorkflowVersionSteps(ctx context.Context, input *List
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
 			return nil, huma.Error404NotFound("workflow version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow version")
+		return nil, internalError("failed to get workflow version", err)
 	}
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, version.Version)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow version steps")
+		return nil, internalError("failed to list workflow version steps", err)
 	}
 	return &ListWorkflowVersionStepsOutput{Body: steps}, nil
 }
@@ -142,7 +142,7 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -161,11 +161,11 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 	}
 	fromSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list from steps")
+		return nil, internalError("failed to list from steps", err)
 	}
 	toSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, toVersion.Version)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list to steps")
+		return nil, internalError("failed to list to steps", err)
 	}
 	fromMap := map[string]bool{}
 	for _, st := range fromSteps {
@@ -205,7 +205,7 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -220,7 +220,7 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	}
 	runs, err := s.store.ListWorkflowRuns(ctx, input.WorkflowID, 500, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow runs")
+		return nil, internalError("failed to list workflow runs", err)
 	}
 	pinned := 0
 	for _, run := range runs {

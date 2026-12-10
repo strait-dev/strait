@@ -112,7 +112,7 @@ func (s *Server) handleAdminListOutbox(ctx context.Context, input *ListAdminOutb
 
 	rows, err := s.outboxAdminStore.ListQuarantinedOutbox(ctx, projectID, limit+1, cursorConsumedAt, cursorID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list quarantined outbox rows")
+		return nil, internalError("failed to list quarantined outbox rows", err)
 	}
 
 	items := make([]AdminOutboxRow, len(rows))
@@ -146,7 +146,7 @@ func (s *Server) handleAdminGetOutbox(ctx context.Context, input *GetAdminOutbox
 		if errors.Is(err, store.ErrOutboxRowNotFound) {
 			return nil, huma.Error404NotFound("outbox row not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get quarantined outbox row")
+		return nil, internalError("failed to get quarantined outbox row", err)
 	}
 	out := adminOutboxRow(*row)
 	return &GetAdminOutboxOutput{Body: &out}, nil
@@ -200,7 +200,7 @@ func (s *Server) handleAdminRetryOutbox(ctx context.Context, input *AdminOutboxM
 			return nil, huma.Error409Conflict("an active retry already exists for this outbox row")
 		default:
 			slog.Error("outbox retry failed", "action", "outbox.retry", "outbox_id", input.OutboxID, "project_id", projectID, "err", err)
-			return nil, huma.Error500InternalServerError("failed to retry quarantined outbox row")
+			return nil, internalError("failed to retry quarantined outbox row", err)
 		}
 	}
 
@@ -255,7 +255,7 @@ func (s *Server) handleAdminPurgeOutbox(ctx context.Context, input *AdminOutboxM
 			return nil, huma.Error409Conflict("outbox row state changed during purge")
 		default:
 			slog.Error("outbox purge failed", "action", "outbox.purge", "outbox_id", input.OutboxID, "project_id", projectID, "err", err)
-			return nil, huma.Error500InternalServerError("failed to purge quarantined outbox row")
+			return nil, internalError("failed to purge quarantined outbox row", err)
 		}
 	}
 

@@ -32,7 +32,7 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -40,7 +40,7 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 	span.SetAttributes(attribute.String("workflow_id", input.WorkflowID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetWorkflowStepDurations(ctx, projectID, input.WorkflowID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow step durations")
+		return nil, internalError("failed to get workflow step durations", rErr)
 	}
 	return &WorkflowStepDurationsOutput{Body: result}, nil
 }
@@ -67,7 +67,7 @@ func (s *Server) handleWorkflowCompletionRates(ctx context.Context, input *Workf
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
 	result, rErr := s.analytics().GetWorkflowCompletionRates(ctx, projectID, from, to, bucket)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow completion rates")
+		return nil, internalError("failed to get workflow completion rates", rErr)
 	}
 	return &WorkflowCompletionRatesOutput{Body: result}, nil
 }
@@ -89,7 +89,7 @@ func (s *Server) handleWorkflowAnalyticsSummary(ctx context.Context, input *Work
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetWorkflowSummary(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow summary")
+		return nil, internalError("failed to get workflow summary", rErr)
 	}
 	return &WorkflowAnalyticsSummaryOutput{Body: result}, nil
 }

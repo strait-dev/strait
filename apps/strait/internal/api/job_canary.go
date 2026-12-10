@@ -53,7 +53,7 @@ func (s *Server) jobForCanary(ctx context.Context, jobID string) (*domain.Job, j
 		return nil, nil, none, huma.Error404NotFound("job not found")
 	}
 	if err != nil {
-		return nil, nil, none, huma.Error500InternalServerError("failed to get job")
+		return nil, nil, none, internalError("failed to get job", err)
 	}
 	if requireProjectMatch(ctx, job.ProjectID) != nil || requireEnvironmentMatch(ctx, job.EnvironmentID) != nil {
 		return nil, nil, none, huma.Error404NotFound("job not found")
@@ -64,7 +64,7 @@ func (s *Server) jobForCanary(ctx context.Context, jobID string) (*domain.Job, j
 	}
 	scope, err := store.NewProjectScope(job.ProjectID)
 	if err != nil {
-		return nil, nil, none, huma.Error500InternalServerError("failed to scope job")
+		return nil, nil, none, internalError("failed to scope job", err)
 	}
 	return job, canaries, scope, nil
 }
@@ -78,7 +78,7 @@ func jobCanaryError(err error) error {
 	case errors.Is(err, store.ErrJobVersionNotFound):
 		return huma.Error404NotFound("job version not found")
 	default:
-		return huma.Error500InternalServerError("failed to access job canary")
+		return internalError("failed to access job canary", err)
 	}
 }
 

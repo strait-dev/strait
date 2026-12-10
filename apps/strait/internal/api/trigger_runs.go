@@ -75,7 +75,7 @@ func (s *Server) checkTriggerDeadLetterLimit(ctx context.Context, projectID, job
 	if apiErr := triggerRunsAPIError(err); apiErr != nil {
 		return apiErr
 	}
-	return huma.Error500InternalServerError("failed to check the dead letter limit")
+	return internalError("failed to check the dead letter limit", err)
 }
 
 // withTriggerTx runs fn so that what it wrote is undone when it fails. The

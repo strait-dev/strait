@@ -38,7 +38,7 @@ func (s *Server) requireAdminScope(ctx context.Context, scope string) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, access.ErrUnavailable):
-		return huma.Error500InternalServerError("failed to load permissions")
+		return internalError("failed to load permissions", err)
 	default:
 		return huma.Error403Forbidden("missing required scope: " + scope)
 	}
@@ -138,7 +138,7 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
+		return nil, internalError("failed to list dead letter runs", err)
 	}
 
 	return &ListAdminDLQOutput{Body: runListPage(runs, limit)}, nil
@@ -298,7 +298,7 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 	)
 	if err != nil {
 		slog.Error("dlq audit marshal failed", "action", "dlq.unmask", "run_id", input.RunID, "project_id", original.ProjectID, "actor_id", actorID, "err", err)
-		return nil, huma.Error500InternalServerError("failed to audit dlq unmask")
+		return nil, internalError("failed to audit dlq unmask", err)
 	}
 
 	scope, err := requestScopeIn(ctx, original.ProjectID)
@@ -324,7 +324,7 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 				"actor_id", actorID,
 				"err", err,
 			)
-			return nil, huma.Error500InternalServerError("failed to unmask dlq run")
+			return nil, internalError("failed to unmask dlq run", err)
 		}
 	}
 
@@ -369,7 +369,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 	)
 	if err != nil {
 		slog.Error("dlq audit marshal failed", "action", "dlq.purge", "run_id", input.RunID, "project_id", original.ProjectID, "actor_id", actorID, "err", err)
-		return nil, huma.Error500InternalServerError("failed to audit dlq purge")
+		return nil, internalError("failed to audit dlq purge", err)
 	}
 
 	scope, err := requestScopeIn(ctx, original.ProjectID)
@@ -395,7 +395,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 				"actor_id", actorID,
 				"err", err,
 			)
-			return nil, huma.Error500InternalServerError("failed to purge dlq run")
+			return nil, internalError("failed to purge dlq run", err)
 		}
 	}
 

@@ -84,7 +84,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 
 	signingSecret, err := s.resolveCreateJobSigningSecret(req)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to encrypt endpoint signing secret")
+		return nil, internalError("failed to encrypt endpoint signing secret", err)
 	}
 
 	job := &domain.Job{
@@ -157,7 +157,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		if errors.As(err, &statusErr) {
 			return nil, err
 		}
-		return nil, huma.Error500InternalServerError("failed to create job")
+		return nil, internalError("failed to create job", err)
 	}
 	s.invalidateWorkerJobCache(ctx, job.ID, job.CacheVersion)
 

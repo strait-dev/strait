@@ -31,7 +31,7 @@ func (s *Server) handleRunTimeline(ctx context.Context, input *RunTimelineInput)
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
 	result, rErr := s.analytics().GetRunTimeline(ctx, projectID, from, to, bucket)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get run timeline")
+		return nil, internalError("failed to get run timeline", rErr)
 	}
 	return &RunTimelineOutput{Body: result}, nil
 }
@@ -53,7 +53,7 @@ func (s *Server) handleRunDurationDistribution(ctx context.Context, input *RunDu
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetRunDurationDistribution(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get duration distribution")
+		return nil, internalError("failed to get duration distribution", rErr)
 	}
 	return &RunDurationDistributionOutput{Body: result}, nil
 }
@@ -87,7 +87,7 @@ func (s *Server) handleRunFailureReasons(ctx context.Context, input *RunFailureR
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetRunFailureReasons(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get failure reasons")
+		return nil, internalError("failed to get failure reasons", rErr)
 	}
 	return &RunFailureReasonsOutput{Body: result}, nil
 }
@@ -109,7 +109,7 @@ func (s *Server) handleRunSummary(ctx context.Context, input *RunSummaryInput) (
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetRunSummary(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get run summary")
+		return nil, internalError("failed to get run summary", rErr)
 	}
 	return &RunSummaryOutput{Body: result}, nil
 }
@@ -131,7 +131,7 @@ func (s *Server) handleRunsByTrigger(ctx context.Context, input *RunsByTriggerIn
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetRunsByTrigger(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get runs by trigger")
+		return nil, internalError("failed to get runs by trigger", rErr)
 	}
 	return &RunsByTriggerOutput{Body: result}, nil
 }

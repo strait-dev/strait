@@ -19,7 +19,7 @@ func (q *Queries) GetJobScoped(ctx context.Context, scope TenantScope, id string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get job: %w", err)
 	}
@@ -41,7 +41,7 @@ func (q *Queries) GetWorkflowScoped(ctx context.Context, scope ProjectScope, id 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow: %w", err)
 	}
@@ -61,7 +61,7 @@ func (q *Queries) GetWorkflowRunScoped(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow run: %w", err)
 	}
@@ -82,7 +82,7 @@ func (q *Queries) GetWebhookSubscriptionScoped(ctx context.Context, scope Projec
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookSubscriptionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get webhook subscription: %w", err)
 	}

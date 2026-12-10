@@ -70,7 +70,7 @@ func (q *Queries) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowPolicyByProjectScoped")
 	defer span.End()
 
-	projectID, _, bindErr := bindScope(ctx, scope)
+	projectID, _, bindErr := bindScope(scope)
 	if bindErr != nil {
 		return nil, fmt.Errorf("get workflow policy by project: %w", bindErr)
 	}

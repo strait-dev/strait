@@ -32,7 +32,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 
 	if err := requireProjectMatch(ctx, source.ProjectID); err != nil {
@@ -117,7 +117,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	}
 	clone.EndpointSigningSecret, err = s.ensureEndpointSigningSecret(clone.EndpointSigningSecret)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate signing secret")
+		return nil, internalError("failed to generate signing secret", err)
 	}
 
 	if err := s.store.CreateJob(ctx, clone); err != nil {
@@ -125,7 +125,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		if errors.As(err, &statusErr) {
 			return nil, err
 		}
-		return nil, huma.Error500InternalServerError("failed to clone job")
+		return nil, internalError("failed to clone job", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionJobCloned, "job", clone.ID, map[string]any{

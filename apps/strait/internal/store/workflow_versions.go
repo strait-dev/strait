@@ -137,7 +137,7 @@ func (q *Queries) ListStepsByWorkflowVersionScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflowVersionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list steps by workflow version: %w", err)
 	}
@@ -229,7 +229,7 @@ func (q *Queries) CountRunningWorkflowRunsScoped(ctx context.Context, scope Proj
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunningWorkflowRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return 0, fmt.Errorf("count running workflow runs: %w", err)
 	}
@@ -267,7 +267,7 @@ func (q *Queries) ListWorkflowVersionsScoped(ctx context.Context, scope ProjectS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowVersionsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow versions: %w", err)
 	}
@@ -333,7 +333,7 @@ func (q *Queries) GetWorkflowVersionScoped(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowVersionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow version: %w", err)
 	}
@@ -387,7 +387,7 @@ func (q *Queries) GetWorkflowVersionByVersionIDScoped(ctx context.Context, scope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowVersionByVersionIDScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow version by version_id: %w", err)
 	}

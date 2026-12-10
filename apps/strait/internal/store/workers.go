@@ -116,7 +116,7 @@ func (q *Queries) GetWorkerScoped(ctx context.Context, scope ProjectScope, worke
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkerScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get worker: %w", err)
 	}
@@ -140,7 +140,7 @@ func (q *Queries) ListWorkersScoped(ctx context.Context, scope ProjectScope, que
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkersScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workers: %w", err)
 	}

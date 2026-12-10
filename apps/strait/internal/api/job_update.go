@@ -180,7 +180,7 @@ func (s *Server) applyJobEndpointUpdate(ctx context.Context, job *domain.Job, re
 		}
 		signingSecret, err := s.encryptEndpointSigningSecret(signingSecret)
 		if err != nil {
-			return huma.Error500InternalServerError("failed to encrypt endpoint signing secret")
+			return internalError("failed to encrypt endpoint signing secret", err)
 		}
 		job.EndpointSigningSecret = signingSecret
 	}
@@ -326,7 +326,7 @@ func (s *Server) loadMutableJob(ctx context.Context, jobID string) (*domain.Job,
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -417,7 +417,7 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 		if errors.As(err, &statusErr) {
 			return err
 		}
-		return huma.Error500InternalServerError("failed to update job")
+		return internalError("failed to update job", err)
 	}
 	s.invalidateWorkerJobCache(ctx, job.ID, job.CacheVersion)
 

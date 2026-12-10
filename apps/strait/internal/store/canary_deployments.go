@@ -48,7 +48,7 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 	).Scan(&canary.CreatedAt, &canary.UpdatedAt)
 	if err != nil {
 		if violatesUnique(err, workflowCanaryActiveIndex) {
-			return ErrCanaryAlreadyActive
+			return refusedAs(ErrCanaryAlreadyActive, err)
 		}
 		return fmt.Errorf("create canary deployment: %w", err)
 	}
@@ -62,7 +62,7 @@ func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetActiveCanaryDeployment")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get active canary deployment: %w", err)
 	}
@@ -176,7 +176,7 @@ func (q *Queries) GetLatestWorkflowCanary(ctx context.Context, scope ProjectScop
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestWorkflowCanary")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get latest workflow canary: %w", err)
 	}
@@ -239,7 +239,7 @@ func (q *Queries) GetCanaryTargetHealth(ctx context.Context, scope ProjectScope,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCanaryTargetHealth")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return domain.CanaryTargetHealth{}, fmt.Errorf("get canary target health: %w", err)
 	}

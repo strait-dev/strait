@@ -58,7 +58,7 @@ func (s *Server) handleRotateAuditSigningKey(ctx context.Context, input *RotateA
 	newEpoch, err := s.store.RotateAuditSigningKey(ctx, projectID, actorID)
 	if err != nil {
 		slog.Error("failed to rotate audit signing key", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to rotate audit signing key")
+		return nil, internalError("failed to rotate audit signing key", err)
 	}
 
 	return &RotateAuditSigningKeyOutput{Body: RotateAuditSigningKeyResponse{

@@ -26,7 +26,7 @@ func (s *Server) handleGetJob(ctx context.Context, input *GetJobInput) (*GetJobO
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if job == nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -87,7 +87,7 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 			if errors.Is(jobErr, store.ErrJobNotFound) {
 				return emptyPage(), nil
 			}
-			return nil, huma.Error500InternalServerError("failed to look up job by slug")
+			return nil, internalError("failed to look up job by slug", jobErr)
 		}
 		return &ListJobsOutput{Body: paginatedResult([]domain.Job{*job}, limit, func(j domain.Job) string {
 			return rowCursor(j.CreatedAt, j.ID)
@@ -104,7 +104,7 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		jobs, listErr = s.store.ListJobs(ctx, scope, limit+1, cursor)
 	}
 	if listErr != nil {
-		return nil, huma.Error500InternalServerError("failed to list jobs")
+		return nil, internalError("failed to list jobs", listErr)
 	}
 
 	return &ListJobsOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string {

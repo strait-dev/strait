@@ -172,7 +172,7 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 	}
 	replay, err := s.store.ReplayWebhookDelivery(ctx, projectIDFromContext(ctx), input.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to create replay delivery")
+		return nil, internalError("failed to create replay delivery", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryReplayed, "webhook", input.ID, map[string]any{

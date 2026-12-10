@@ -44,7 +44,7 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 		RequireApprovalForDeploy: input.Body.RequireApprovalForDeploy,
 	}
 	if err := s.store.UpsertWorkflowPolicy(ctx, policy); err != nil {
-		return nil, huma.Error500InternalServerError("failed to save workflow policy")
+		return nil, internalError("failed to save workflow policy", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPolicyUpserted, "workflow_policy", input.ProjectID, map[string]any{
 		"project_id":                  input.ProjectID,
@@ -74,7 +74,7 @@ func (s *Server) handleGetWorkflowPolicy(ctx context.Context, input *GetWorkflow
 	}
 	policy, err := s.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow policy")
+		return nil, internalError("failed to get workflow policy", err)
 	}
 	if policy == nil {
 		return nil, huma.Error404NotFound("workflow policy not found")
@@ -106,7 +106,7 @@ func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWork
 	}
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, wf.Version)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, internalError("failed to load workflow steps", err)
 	}
 	// Topological sort via Kahn's algorithm for deterministic predicted order.
 	indegree := make(map[string]int, len(steps))

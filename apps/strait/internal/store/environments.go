@@ -88,7 +88,7 @@ func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env
 		).Scan(&env.CreatedAt, &env.UpdatedAt)
 		if err != nil {
 			if violatesUnique(err, environmentSlugIndex) {
-				return ErrEnvironmentSlugTaken
+				return refusedAs(ErrEnvironmentSlugTaken, err)
 			}
 			return err
 		}
@@ -222,7 +222,7 @@ func (q *Queries) CreateEnvironmentWithOrgLimit(ctx context.Context, scope Proje
 	defer span.End()
 
 	// Refused before the quota lock and count, so a bad scope sends nothing.
-	if _, _, err := bindScope(ctx, scope); err != nil {
+	if _, _, err := bindScope(scope); err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
 	if err := checkStamp("project_id", env.ProjectID, scope.ProjectID()); err != nil {
@@ -278,7 +278,7 @@ func (q *Queries) GetEnvironment(ctx context.Context, scope TenantScope, id stri
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEnvironment")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get environment: %w", err)
 	}
@@ -300,7 +300,7 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEnvironments")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list environments: %w", err)
 	}
@@ -382,7 +382,7 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 				return ErrEnvironmentNotFound
 			}
 			if violatesUnique(err, environmentSlugIndex) {
-				return ErrEnvironmentSlugTaken
+				return refusedAs(ErrEnvironmentSlugTaken, err)
 			}
 			return err
 		}
@@ -494,9 +494,9 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			if pgErr.ConstraintName == "environments_parent_environment_id_fkey" {
-				return ErrEnvironmentHasChildren
+				return refusedAs(ErrEnvironmentHasChildren, err)
 			}
-			return ErrEnvironmentInUse
+			return refusedAs(ErrEnvironmentInUse, err)
 		}
 		return fmt.Errorf("delete environment: %w", err)
 	}
@@ -523,7 +523,7 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 // first. Every row carries the scope's project, so inheritance never crosses
 // projects.
 func (q *Queries) environmentChain(ctx context.Context, scope TenantScope, id string) (string, []string, error) {
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return "", nil, err
 	}

@@ -37,7 +37,7 @@ func (q *Queries) GetJobCostEstimateScoped(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobCostEstimateScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get job cost estimate: %w", err)
 	}

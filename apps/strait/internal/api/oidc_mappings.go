@@ -47,7 +47,7 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 		return nil, huma.Error404NotFound("role not found")
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, internalError("failed to get role", err)
 	}
 	rolePermissions, err := s.rolePermissionsIncludingParents(ctx, scope.ProjectID(), role.Permissions, role.ParentRoleID)
 	if err != nil {
@@ -75,7 +75,7 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 		case errors.Is(err, store.ErrRoleNotFound):
 			return nil, huma.Error404NotFound("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to create claim mapping")
+		return nil, internalError("failed to create claim mapping", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionOIDCMappingCreated, "oidc_mapping", mapping.ID, map[string]any{
 		"claim_name": mapping.ClaimName, "claim_value": mapping.ClaimValue, "role_id": mapping.RoleID, "scopes": granted,
@@ -97,7 +97,7 @@ func (s *Server) handleListOIDCMappings(ctx context.Context, _ *ListOIDCMappings
 	}
 	mappings, err := s.store.ListOIDCClaimMappings(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list claim mappings")
+		return nil, internalError("failed to list claim mappings", err)
 	}
 	out := &ListOIDCMappingsOutput{}
 	out.Body.Data = mappings
@@ -117,7 +117,7 @@ func (s *Server) handleDeleteOIDCMapping(ctx context.Context, input *DeleteOIDCM
 		if errors.Is(err, store.ErrOIDCMappingNotFound) {
 			return nil, huma.Error404NotFound("claim mapping not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete claim mapping")
+		return nil, internalError("failed to delete claim mapping", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionOIDCMappingDeleted, "oidc_mapping", input.MappingID, nil)
 	return nil, nil

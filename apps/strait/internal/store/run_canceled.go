@@ -34,7 +34,7 @@ func (q *Queries) HasAbortedWorkerTask(ctx context.Context, scope ProjectScope, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.HasAbortedWorkerTask")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return false, fmt.Errorf("find aborted worker task: %w", err)
 	}

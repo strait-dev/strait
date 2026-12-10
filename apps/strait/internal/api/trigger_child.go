@@ -49,7 +49,7 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	}
 	parentQuota, err := s.quotaCache.Get(ctx, child.parent.ProjectID)
 	if err != nil {
-		return huma.Error500InternalServerError("failed to load project quota")
+		return internalError("failed to load project quota", err)
 	}
 	maxChildren, maxDepth := parentQuota.RunLineageLimits()
 	if child.parent.LineageDepth >= maxDepth {
@@ -61,7 +61,7 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	quota := parentQuota
 	if child.job.ProjectID != child.parent.ProjectID {
 		if quota, err = s.quotaCache.Get(ctx, child.job.ProjectID); err != nil {
-			return huma.Error500InternalServerError("failed to load project quota")
+			return internalError("failed to load project quota", err)
 		}
 	}
 	if err := s.checkTriggerDailyCostBudget(ctx, child.job.ProjectID, quota); err != nil {
@@ -119,7 +119,7 @@ func (s *Server) requireChildEnvironment(ctx context.Context, parentScope store.
 	case errors.Is(err, store.ErrRunNotFound):
 		return huma.Error404NotFound("run not found")
 	case err != nil:
-		return huma.Error500InternalServerError(child.failure)
+		return internalError(child.failure, err)
 	case environmentID != "" && environmentID != child.job.EnvironmentID:
 		return huma.Error404NotFound("job not found")
 	}

@@ -87,7 +87,7 @@ func (s *Server) organizations() access.Organizations {
 func (s *Server) requestOrgScope(ctx context.Context, orgID string) (store.OrgScope, error) {
 	scope, err := s.organizations().Scope(ctx, orgID)
 	if err != nil {
-		return store.OrgScope{}, huma.Error500InternalServerError("failed to resolve organization")
+		return store.OrgScope{}, internalError("failed to resolve organization", err)
 	}
 	return scope, nil
 }

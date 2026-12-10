@@ -103,7 +103,7 @@ func projectAPIError(err error, action string) error {
 		return huma.Error400BadRequest(err.Error())
 	}
 	slog.Error("project operation failed", "action", action, "error", err)
-	return huma.Error500InternalServerError("failed to " + action + " project")
+	return internalError("failed to "+action+" project", err)
 }
 
 // ListProjectsInput is the typed input for listing projects.
@@ -167,7 +167,7 @@ func (s *Server) handleGetProject(ctx context.Context, input *GetProjectInput) (
 			return nil, huma.Error404NotFound("project not found")
 		}
 		slog.Error("failed to get project", "error", err)
-		return nil, huma.Error500InternalServerError("failed to get project")
+		return nil, internalError("failed to get project", err)
 	}
 
 	return &GetProjectOutput{Body: project}, nil

@@ -33,17 +33,17 @@ func (s *Server) handleGetWorkflowRunDebug(ctx context.Context, input *GetWorkfl
 	}
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, internalError("failed to load workflow steps", err)
 	}
 
 	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load step runs")
+		return nil, internalError("failed to load step runs", err)
 	}
 
 	view, err := workflow.BuildDebugView(wfRun, steps, stepRuns, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to build debug view")
+		return nil, internalError("failed to build debug view", err)
 	}
 
 	return &GetWorkflowRunDebugOutput{Body: view}, nil
@@ -93,12 +93,12 @@ func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWo
 	}
 	stepsA, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scopeA, runA.ID, 1000, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load step runs for run A")
+		return nil, internalError("failed to load step runs for run A", err)
 	}
 
 	stepsB, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scopeB, runB.ID, 1000, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load step runs for run B")
+		return nil, internalError("failed to load step runs for run B", err)
 	}
 
 	comp := workflow.CompareRuns(runA, stepsA, runB, stepsB)

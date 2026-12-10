@@ -136,7 +136,7 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 	events, _, cursors, err := s.store.ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
 	if err != nil {
 		slog.Error("failed to list audit deadletter", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to list deadletter")
+		return nil, internalError("failed to list deadletter", err)
 	}
 
 	entries := make([]DeadletterEntry, 0, len(events))
@@ -217,7 +217,7 @@ func (s *Server) handleReplayDeadletter(ctx context.Context, input *ReplayDeadle
 	if replayErr != nil {
 		slog.Error("audit deadletter atomic replay failed",
 			"deadletter_id", input.ID, "project_id", projectID, "error", replayErr)
-		return nil, huma.Error500InternalServerError("failed to replay deadletter into audit chain")
+		return nil, internalError("failed to replay deadletter into audit chain", replayErr)
 	}
 	if !replayed || newEvent == nil {
 		return nil, huma.Error404NotFound("deadletter entry not found")
@@ -281,13 +281,13 @@ func (s *Server) handleDropDeadletter(ctx context.Context, input *DropDeadletter
 	})
 	if auditErr != nil {
 		slog.Error("failed to build audit deadletter drop event", "id", input.ID, "project_id", projectID, "error", auditErr)
-		return nil, huma.Error500InternalServerError("failed to build audit event")
+		return nil, internalError("failed to build audit event", auditErr)
 	}
 
 	dropped, dropErr := dropper.DropAuditEventDeadletterWithAudit(ctx, input.ID, projectID, auditEvent)
 	if dropErr != nil {
 		slog.Error("audit deadletter atomic drop failed", "id", input.ID, "project_id", projectID, "error", dropErr)
-		return nil, huma.Error500InternalServerError("failed to drop deadletter entry")
+		return nil, internalError("failed to drop deadletter entry", dropErr)
 	}
 	if !dropped {
 		return nil, huma.Error404NotFound("deadletter entry not found")

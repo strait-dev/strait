@@ -204,7 +204,7 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 		return nil, err
 	}
 	if err := s.store.CreateLogDrain(ctx, drain); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create log drain")
+		return nil, internalError("failed to create log drain", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionLogDrainCreated, "log_drain", drain.ID, map[string]any{
 		"name":          drain.Name,
@@ -226,7 +226,7 @@ func (s *Server) handleListLogDrains(ctx context.Context, _ *ListLogDrainsInput)
 	}
 	drains, err := s.store.ListLogDrainsScoped(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list log drains")
+		return nil, internalError("failed to list log drains", err)
 	}
 	return &ListLogDrainsOutput{Body: redactLogDrainList(drains)}, nil
 }
@@ -246,7 +246,7 @@ func (s *Server) handleGetLogDrain(ctx context.Context, input *GetLogDrainInput)
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get log drain")
+		return nil, internalError("failed to get log drain", err)
 	}
 	return &GetLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
 }
@@ -291,7 +291,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 				if errors.Is(getErr, store.ErrLogDrainNotFound) {
 					return nil, huma.Error404NotFound("log drain not found")
 				}
-				return nil, huma.Error500InternalServerError("failed to get log drain")
+				return nil, internalError("failed to get log drain", getErr)
 			}
 			authType = existing.AuthType
 		}
@@ -318,11 +318,11 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update log drain")
+		return nil, internalError("failed to update log drain", err)
 	}
 	drain, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated log drain")
+		return nil, internalError("failed to get updated log drain", err)
 	}
 	changedFields := make([]string, 0, len(patch))
 	for k := range patch {
@@ -353,7 +353,7 @@ func (s *Server) handleDeleteLogDrain(ctx context.Context, input *DeleteLogDrain
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete log drain")
+		return nil, internalError("failed to delete log drain", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionLogDrainDeleted, "log_drain", input.DrainID, nil)
 	return nil, nil

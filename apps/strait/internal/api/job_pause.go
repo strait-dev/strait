@@ -40,7 +40,7 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
@@ -61,7 +61,7 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to pause job")
+			return nil, internalError("failed to pause job", err)
 		}
 
 		slog.Info("job paused",
@@ -76,7 +76,7 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 
 	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated job")
+		return nil, internalError("failed to get updated job", err)
 	}
 
 	return &PauseJobOutput{Body: updated}, nil
@@ -98,7 +98,7 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
@@ -119,7 +119,7 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to resume job")
+			return nil, internalError("failed to resume job", err)
 		}
 
 		slog.Info("job resumed",
@@ -131,7 +131,7 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 
 	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated job")
+		return nil, internalError("failed to get updated job", err)
 	}
 
 	return &ResumeJobOutput{Body: updated}, nil

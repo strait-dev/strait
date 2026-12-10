@@ -105,7 +105,7 @@ func (q *Queries) ListCostBudgets(ctx context.Context, scope ProjectScope) ([]do
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCostBudgets")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list cost budgets: %w", err)
 	}
@@ -256,7 +256,7 @@ func (q *Queries) CostBudgetsForRun(ctx context.Context, scope ProjectScope, run
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CostBudgetsForRun")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return "", domain.CostBudgetSet{}, fmt.Errorf("cost budgets for run: %w", err)
 	}
@@ -299,7 +299,7 @@ func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, job
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CostBudgetsForJob")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)
 	}

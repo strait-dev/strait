@@ -102,7 +102,7 @@ func (q *Queries) GetWorkflowSnapshotScoped(ctx context.Context, scope ProjectSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowSnapshotScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow snapshot: %w", err)
 	}

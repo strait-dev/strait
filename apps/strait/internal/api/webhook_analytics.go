@@ -26,7 +26,7 @@ func (s *Server) handleWebhookDeliveryStats(ctx context.Context, input *WebhookD
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	result, rErr := s.analytics().GetWebhookDeliveryStats(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get webhook delivery stats")
+		return nil, internalError("failed to get webhook delivery stats", rErr)
 	}
 	return &WebhookDeliveryStatsOutput{Body: result}, nil
 }
@@ -53,7 +53,7 @@ func (s *Server) handleWebhookEndpointHealth(ctx context.Context, input *Webhook
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
 	result, rErr := s.analytics().GetWebhookEndpointHealth(ctx, projectID, from, to, bucket)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get webhook endpoint health")
+		return nil, internalError("failed to get webhook endpoint health", rErr)
 	}
 	return &WebhookEndpointHealthOutput{Body: result}, nil
 }
@@ -83,7 +83,7 @@ func (s *Server) handleTopFailingWebhooks(ctx context.Context, input *TopFailing
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 	result, rErr := s.analytics().GetTopFailingWebhooks(ctx, projectID, from, to, limit)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get top failing webhooks")
+		return nil, internalError("failed to get top failing webhooks", rErr)
 	}
 	return &TopFailingWebhooksOutput{Body: result}, nil
 }

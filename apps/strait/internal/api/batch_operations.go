@@ -25,7 +25,7 @@ func (s *Server) handleListBatchOperations(ctx context.Context, input *ListBatch
 	}
 	ops, err := s.store.ListBatchOperations(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list batch operations")
+		return nil, internalError("failed to list batch operations", err)
 	}
 	return &ListBatchOperationsOutput{Body: paginatedResult(ops, limit, func(op domain.BatchOperation) string { return rowCursor(op.CreatedAt, op.ID) })}, nil
 }

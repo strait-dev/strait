@@ -151,7 +151,7 @@ func (q *Queries) ListWorkflowsScoped(ctx context.Context, scope ProjectScope, l
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows: %w", err)
 	}
@@ -475,7 +475,7 @@ func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope ProjectSco
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTagScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows by tag: %w", err)
 	}

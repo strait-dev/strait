@@ -72,12 +72,12 @@ func (s *Server) handleUpdateAuditExportCap(ctx context.Context, input *UpdateAu
 	oldCap, err := s.store.GetAuditExportRowCap(ctx, projectID)
 	if err != nil {
 		slog.Error("failed to read audit export row cap", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to read current cap")
+		return nil, internalError("failed to read current cap", err)
 	}
 
 	if err := s.store.SetAuditExportRowCap(ctx, projectID, input.Body.RowCap); err != nil {
 		slog.Error("failed to persist audit export row cap", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to update cap")
+		return nil, internalError("failed to update cap", err)
 	}
 	if s.quotaCache != nil {
 		s.quotaCache.InvalidateContext(ctx, projectID)

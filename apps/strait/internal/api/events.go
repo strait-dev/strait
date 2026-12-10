@@ -31,7 +31,7 @@ func (s *Server) handleListRunEvents(ctx context.Context, input *ListRunEventsIn
 	}
 	events, err := s.store.ListEventsByRunFiltered(ctx, input.RunID, input.Level, input.Type, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list events")
+		return nil, internalError("failed to list events", err)
 	}
 	return &ListRunEventsOutput{Body: paginatedResult(events, limit, func(e domain.RunEvent) string {
 		return rowCursor(e.CreatedAt, e.ID)

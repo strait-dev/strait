@@ -88,7 +88,7 @@ func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *Creat
 		CanaryDuration: canaryDuration, CreatedBy: actorFromContext(ctx), UpdatedBy: actorFromContext(ctx),
 	}
 	if err := s.store.CreateDeploymentVersion(ctx, deployment); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create deployment version")
+		return nil, internalError("failed to create deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionCreated, "deployment_version", deployment.ID, map[string]any{
 		"environment": deployment.Environment,
@@ -124,7 +124,7 @@ func (s *Server) handleListDeploymentVersions(ctx context.Context, input *ListDe
 	}
 	versions, err := s.store.ListDeploymentVersionsScoped(ctx, scope, input.Environment, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list deployment versions")
+		return nil, internalError("failed to list deployment versions", err)
 	}
 	return &ListDeploymentVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.DeploymentVersion) string {
 		return rowCursor(v.CreatedAt, v.ID)
@@ -153,7 +153,7 @@ func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *Fin
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to finalize deployment version")
+		return nil, internalError("failed to finalize deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionFinalized, "deployment_version", deployment.ID, map[string]any{
 		"environment": deployment.Environment,
@@ -186,7 +186,7 @@ func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *Prom
 		if errors.Is(err, store.ErrDeploymentVersionNotFinalized) {
 			return nil, huma.Error409Conflict("deployment version must be finalized before it is promoted")
 		}
-		return nil, huma.Error500InternalServerError("failed to promote deployment version")
+		return nil, internalError("failed to promote deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{
 		"environment": req.Environment,
@@ -219,7 +219,7 @@ func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *Rol
 		if errors.Is(err, store.ErrDeploymentVersionNotFinalized) {
 			return nil, huma.Error409Conflict("deployment version must be finalized before it is promoted")
 		}
-		return nil, huma.Error500InternalServerError("failed to rollback deployment version")
+		return nil, internalError("failed to rollback deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionRolledBack, "deployment_version", deployment.ID, map[string]any{
 		"environment": req.Environment,

@@ -101,7 +101,7 @@ func (q *Queries) CreateConnection(ctx context.Context, scope Scope, c *domain.C
 			return ErrConnectionExists
 		}
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-			return ErrEnvironmentNotFound
+			return refusedAs(ErrEnvironmentNotFound, err)
 		}
 		return fmt.Errorf("create connection: %w", err)
 	}
@@ -114,7 +114,7 @@ func (q *Queries) GetConnection(ctx context.Context, scope TenantScope, id strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetConnection")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get connection: %w", err)
 	}
@@ -136,7 +136,7 @@ func (q *Queries) ListConnections(ctx context.Context, scope TenantScope, limit 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListConnections")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list connections: %w", err)
 	}
@@ -170,7 +170,7 @@ func (q *Queries) OpenConnectionTokens(ctx context.Context, scope TenantScope, i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.OpenConnectionTokens")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return crypto.Secret{}, fmt.Errorf("open connection tokens: %w", err)
 	}

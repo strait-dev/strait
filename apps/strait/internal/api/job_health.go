@@ -35,7 +35,7 @@ func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInpu
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -66,7 +66,7 @@ func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInpu
 	}
 	stats, err := s.store.GetJobHealthStatsScoped(ctx, scope, input.JobID, since)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to compute health stats")
+		return nil, internalError("failed to compute health stats", err)
 	}
 
 	return &GetJobHealthOutput{Body: JobHealthResponse{

@@ -23,7 +23,7 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -43,7 +43,7 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 		if errors.Is(err, store.ErrJobHasActiveRuns) {
 			return nil, huma.Error409Conflict("job has active runs — cancel them first or wait for completion")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete job")
+		return nil, internalError("failed to delete job", err)
 	}
 	s.invalidateWorkerJobCache(ctx, input.JobID, time.Now().UnixNano())
 

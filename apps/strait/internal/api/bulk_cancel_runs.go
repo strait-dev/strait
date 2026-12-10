@@ -55,7 +55,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	// caller's requested run IDs and reports per-run failures.
 	runsMap, err := s.readBulkRuns(ctx, req.RunIDs)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch runs")
+		return nil, internalError("failed to fetch runs", err)
 	}
 
 	canceled := 0
@@ -65,7 +65,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 		now := time.Now()
 		cancelResults, cancelErr := s.cancelSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 		if cancelErr != nil {
-			return nil, huma.Error500InternalServerError("failed to cancel runs")
+			return nil, internalError("failed to cancel runs", cancelErr)
 		}
 
 		canceled = selection.appendStoreResults(cancelResults)

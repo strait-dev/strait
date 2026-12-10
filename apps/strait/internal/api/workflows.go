@@ -217,7 +217,7 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 			return nil, err
 		}
 		slog.Error("failed to create workflow", "error", err)
-		return nil, huma.Error500InternalServerError("failed to create workflow")
+		return nil, internalError("failed to create workflow", err)
 	}
 
 	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionWorkflowCreated, "workflow", wf.ID, map[string]any{
@@ -244,7 +244,7 @@ func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput)
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
@@ -257,7 +257,7 @@ func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput)
 	}
 	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow steps")
+		return nil, internalError("failed to list workflow steps", err)
 	}
 
 	return &GetWorkflowOutput{Body: workflowResponse{Workflow: wf, Steps: steps}}, nil
@@ -300,7 +300,7 @@ func (s *Server) handleListWorkflows(ctx context.Context, input *ListWorkflowsIn
 		workflows, err = s.store.ListWorkflowsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflows")
+		return nil, internalError("failed to list workflows", err)
 	}
 
 	return &ListWorkflowsOutput{Body: paginatedResult(workflows, limit, func(wf domain.Workflow) string {
@@ -356,7 +356,7 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 		}
 		steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to list workflow steps")
+			return nil, internalError("failed to list workflow steps", err)
 		}
 		wf.UpdatedBy = state.before.UpdatedBy
 		return &UpdateWorkflowOutput{Body: updateWorkflowResponseBody{Workflow: wf, Steps: steps}}, nil
@@ -403,7 +403,7 @@ func (s *Server) workflowUpdateIsNoop(ctx context.Context, state *updateWorkflow
 		}
 		existing, err = s.store.ListStepsByWorkflowScoped(ctx, scope, state.workflow.ID)
 		if err != nil {
-			return false, huma.Error500InternalServerError("failed to load existing workflow steps")
+			return false, internalError("failed to load existing workflow steps", err)
 		}
 	}
 	return workflowDefinitionUnchanged(&state.before, state.workflow, req.Steps, state.candidateSteps, existing), nil
@@ -415,7 +415,7 @@ func (s *Server) loadMutableWorkflow(ctx context.Context, workflowID string) (*d
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -459,7 +459,7 @@ func (s *Server) ensureWorkflowStepRefsNotRemoved(ctx context.Context, wf *domai
 	}
 	existingSteps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
-		return huma.Error500InternalServerError("failed to load existing workflow steps")
+		return internalError("failed to load existing workflow steps", err)
 	}
 	requestedRefs := make(map[string]struct{}, len(requested))
 	for _, stepReq := range requested {
@@ -562,7 +562,7 @@ func (s *Server) persistWorkflowUpdate(ctx context.Context, state *updateWorkflo
 			return err
 		}
 		slog.Error("failed to update workflow", "error", err)
-		return huma.Error500InternalServerError("failed to update workflow")
+		return internalError("failed to update workflow", err)
 	}
 	return nil
 }
@@ -575,7 +575,7 @@ func (s *Server) updatedWorkflowResponse(ctx context.Context, state *updateWorkf
 	}
 	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
-		return updateWorkflowResponseBody{}, huma.Error500InternalServerError("failed to list workflow steps")
+		return updateWorkflowResponseBody{}, internalError("failed to list workflow steps", err)
 	}
 
 	resp := updateWorkflowResponseBody{Workflow: wf, Steps: steps}
@@ -632,7 +632,7 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
@@ -644,7 +644,7 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 
 	activeCount, countErr := s.store.CountRunningWorkflowRuns(ctx, input.WorkflowID)
 	if countErr != nil {
-		return nil, huma.Error500InternalServerError("failed to check active workflow runs")
+		return nil, internalError("failed to check active workflow runs", countErr)
 	}
 	if activeCount > 0 {
 		return nil, huma.Error409Conflict(fmt.Sprintf("workflow has %d active run(s) -- cancel them before deleting", activeCount))
@@ -654,7 +654,7 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 		if errors.Is(err, store.ErrWorkflowHasActiveRuns) {
 			return nil, huma.Error409Conflict("workflow has active run(s) -- cancel them before deleting")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete workflow")
+		return nil, internalError("failed to delete workflow", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDeleted, "workflow", input.WorkflowID, map[string]any{
@@ -684,7 +684,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -721,7 +721,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	}
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, internalError("failed to load workflow steps", err)
 	}
 	if err := s.validateWorkflowPolicy(ctx, wf.ProjectID, steps); err != nil {
 		return nil, huma.Error409Conflict(err.Error())
@@ -741,7 +741,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 			return nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
 		}
 		slog.Error("failed to trigger workflow", "error", err, "workflow_id", workflowID)
-		return nil, huma.Error500InternalServerError("failed to trigger workflow")
+		return nil, internalError("failed to trigger workflow", err)
 	}
 
 	// Stamp audit field -- engine doesn't have access to actor context.
@@ -751,7 +751,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 
 	if len(req.Labels) > 0 {
 		if err := s.store.CreateWorkflowRunLabels(ctx, run.ID, req.Labels); err != nil {
-			return nil, huma.Error500InternalServerError("failed to persist workflow run labels")
+			return nil, internalError("failed to persist workflow run labels", err)
 		}
 	}
 
@@ -782,7 +782,7 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -798,7 +798,7 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 		}
 		steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, input.WorkflowID)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to list workflow steps")
+			return nil, internalError("failed to list workflow steps", err)
 		}
 		if err := workflow.ValidateDAG(steps); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
@@ -848,7 +848,7 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 
 	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -863,7 +863,7 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 	}
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, internalError("failed to load workflow steps", err)
 	}
 
 	if len(req.StepOverrides) > 0 {
@@ -987,7 +987,7 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -1002,7 +1002,7 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 	}
 	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, workflowID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow steps")
+		return nil, internalError("failed to list workflow steps", err)
 	}
 
 	adj := make(map[string][]string, len(steps))
@@ -1077,7 +1077,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		if errors.Is(err, store.ErrWorkflowNotFound) {
 			return nil, huma.Error404NotFound("workflow not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, internalError("failed to get workflow", err)
 	}
 
 	if err := requireProjectMatch(ctx, sourceWf.ProjectID); err != nil {
@@ -1126,7 +1126,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	}
 	sourceSteps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, sourceID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list source workflow steps")
+		return nil, internalError("failed to list source workflow steps", err)
 	}
 	if err := s.requireStepsEnvironment(ctx, sourceSteps); err != nil {
 		return nil, err
@@ -1197,7 +1197,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 			return nil, err
 		}
 		slog.Error("failed to clone workflow", "error", err)
-		return nil, huma.Error500InternalServerError("failed to clone workflow")
+		return nil, internalError("failed to clone workflow", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowCloned, "workflow", newWf.ID, map[string]any{
@@ -1234,7 +1234,7 @@ func (s *Server) handleGetActiveVersions(ctx context.Context, input *GetActiveVe
 	versions, err := s.store.ListActiveWorkflowVersionsScoped(ctx, scope, input.WorkflowID)
 	if err != nil {
 		slog.Error("failed to list active versions", "workflow_id", input.WorkflowID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to list active versions")
+		return nil, internalError("failed to list active versions", err)
 	}
 	if versions == nil {
 		versions = []store.ActiveVersion{}

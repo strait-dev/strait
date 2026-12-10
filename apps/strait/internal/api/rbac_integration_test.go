@@ -32,20 +32,12 @@ type appRoleAPI struct {
 
 func newAppRoleAPI(t *testing.T) appRoleAPI {
 	t.Helper()
-	return newAppRoleAPIWithTracer(t, nil)
-}
-
-// newAppRoleAPIWithTracer is newAppRoleAPI on a pool that reports to tracer, as the
-// server's pool reports to store.RefusalTracer.
-func newAppRoleAPIWithTracer(t *testing.T, tracer pgx.QueryTracer) appRoleAPI {
-	t.Helper()
 	ctx := context.Background()
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
 	cfg, err := pgxpool.ParseConfig(db.ConnStr)
 	require.NoError(t, err)
-	cfg.ConnConfig.Tracer = tracer
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, `SET ROLE strait_app`)
 		return err

@@ -25,7 +25,7 @@ const costRunCounts = `u.id = r.run_id AND u.ready_generation = r.claim_generati
 
 // RunJobID returns the job of one of the project's runs, or "" when there is no such run.
 func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string) (string, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return "", fmt.Errorf("run job: %w", err)
 	}
@@ -76,7 +76,7 @@ func (q *Queries) LockRunForCost(ctx context.Context, scope ProjectScope, runID 
 // SumReportedRunCost returns what the cost reports whose keys start with keyPrefix have
 // recorded for the run.
 func (q *Queries) SumReportedRunCost(ctx context.Context, scope ProjectScope, runID, keyPrefix string) (int64, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return 0, fmt.Errorf("sum reported run cost: %w", err)
 	}
@@ -98,7 +98,7 @@ func (q *Queries) SumCostUse(ctx context.Context, scope ProjectScope, query doma
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SumCostUse")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return domain.CostUse{}, fmt.Errorf("sum cost use: %w", err)
 	}

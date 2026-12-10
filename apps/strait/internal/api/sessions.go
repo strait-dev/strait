@@ -158,7 +158,7 @@ func (s *Server) handleRevokeSessions(ctx context.Context, input *RevokeSessions
 	}
 	if err := s.store.RevokeSessions(ctx, input.Body.SessionIDs, time.Now().Add(access.SessionRevocationTTL)); err != nil {
 		slog.Error("failed to revoke sessions", "count", len(input.Body.SessionIDs), "error", err)
-		return nil, huma.Error500InternalServerError("failed to revoke sessions")
+		return nil, internalError("failed to revoke sessions", err)
 	}
 	return nil, nil
 }

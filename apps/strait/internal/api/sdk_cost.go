@@ -70,7 +70,7 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 			}
 		}
 		slog.Error("failed to record run cost", "run_id", input.RunID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to record run cost")
+		return nil, internalError("failed to record run cost", err)
 	}
 	if result.State != result.PreviousState {
 		s.afterBudgetStop(ctx, input.RunID, result)

@@ -43,7 +43,7 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 			return nil, huma.Error404NotFound("audit event not found")
 		}
 		slog.Error("failed to get audit event", "project_id", projectID, "id", input.ID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to get audit event")
+		return nil, internalError("failed to get audit event", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionAuditSingleRead, "audit", ev.ID, map[string]any{

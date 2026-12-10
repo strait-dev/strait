@@ -212,7 +212,7 @@ func budgetAPIError(err error, action string) error {
 		return huma.Error404NotFound("project not found")
 	default:
 		slog.Error("cost budget request failed", "action", action, "error", err)
-		return huma.Error500InternalServerError("failed to " + action)
+		return internalError("failed to "+action, err)
 	}
 }
 

@@ -26,7 +26,7 @@ type runTenant struct {
 }
 
 func bindRunTenant(ctx context.Context, scope TenantScope) (*runTenant, error) {
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (q *Queries) requireRunInTenant(ctx context.Context, id string, within *run
 
 // runsInScope returns the ids among ids that name runs of the scope.
 func (q *Queries) runsInScope(ctx context.Context, scope TenantScope, ids []string) (map[string]bool, error) {
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (q *Queries) GetRunScoped(ctx context.Context, scope TenantScope, id string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get run: %w", err)
 	}
@@ -114,7 +114,7 @@ func (q *Queries) GetRunsByIDsScoped(ctx context.Context, scope TenantScope, ids
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunsByIDsScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get runs by ids: %w", err)
 	}
@@ -141,7 +141,7 @@ func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}

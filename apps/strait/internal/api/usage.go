@@ -137,7 +137,7 @@ func (s *Server) handleGetUsageHistory(ctx context.Context, input *GetUsageHisto
 	history, histErr := s.costService.GetCostHistory(organizationReadContext(ctx), orgID, from, to)
 	if histErr != nil {
 		slog.Error("failed to get usage history", "error", histErr)
-		return nil, huma.Error500InternalServerError("failed to get usage history")
+		return nil, internalError("failed to get usage history", histErr)
 	}
 	return &GetUsageHistoryOutput{Body: history}, nil
 }
@@ -167,7 +167,7 @@ func (s *Server) handleGetProjectCosts(ctx context.Context, input *GetProjectCos
 	costs, cErr := s.costService.GetProjectCosts(organizationReadContext(ctx), orgID, from, to)
 	if cErr != nil {
 		slog.Error("failed to get project costs", "error", cErr)
-		return nil, huma.Error500InternalServerError("failed to get project costs")
+		return nil, internalError("failed to get project costs", cErr)
 	}
 	return &GetProjectCostsOutput{Body: costs}, nil
 }
@@ -219,7 +219,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 				return nil, huma.Error413RequestEntityTooLarge(csvErr.Error())
 			}
 			slog.Error("failed to export usage", "error", csvErr)
-			return nil, huma.Error500InternalServerError("failed to export usage")
+			return nil, internalError("failed to export usage", csvErr)
 		}
 		w.Header().Set("Content-Type", "text/csv")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=usage_%s.csv", orgID))
@@ -258,7 +258,7 @@ func (s *Server) handleGetAnomalyAlerts(ctx context.Context, input *GetAnomalyAl
 	alerts, aErr := s.anomalyService.DetectAnomalies(organizationReadContext(ctx), orgID)
 	if aErr != nil {
 		slog.Error("failed to detect anomalies", "error", aErr)
-		return nil, huma.Error500InternalServerError("failed to detect anomalies")
+		return nil, internalError("failed to detect anomalies", aErr)
 	}
 	if alerts == nil {
 		alerts = []insights.AnomalyAlert{}
@@ -287,7 +287,7 @@ func (s *Server) handleGetAnomalyConfig(ctx context.Context, input *GetAnomalyCo
 	cfg, cErr := s.anomalyService.GetAnomalyConfig(ctx, orgID)
 	if cErr != nil {
 		slog.Error("failed to get anomaly config", "error", cErr)
-		return nil, huma.Error500InternalServerError("failed to get anomaly config")
+		return nil, internalError("failed to get anomaly config", cErr)
 	}
 	return &GetAnomalyConfigOutput{Body: cfg}, nil
 }

@@ -60,7 +60,7 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		return nil, errReplayJobMissing
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if !job.Enabled {
 		return nil, errReplayJobDisabled
@@ -132,7 +132,7 @@ func (s *Server) prepareQueueRoute(ctx context.Context, job *domain.Job) error {
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return apiErr
 		}
-		return huma.Error500InternalServerError("failed to prepare queue route")
+		return internalError("failed to prepare queue route", err)
 	}
 	return nil
 }
@@ -177,5 +177,5 @@ func replayError(err error) error {
 	if apiErr := enqueueAPIError(err); apiErr != nil {
 		return apiErr
 	}
-	return huma.Error500InternalServerError("failed to replay run")
+	return internalError("failed to replay run", err)
 }

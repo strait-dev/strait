@@ -40,7 +40,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if len(req.Result) > 0 {
 		job, jobErr := s.tenantJob(ctx, run.JobID)
@@ -71,7 +71,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		if errors.Is(err, store.ErrRunConflict) {
 			return nil, huma.Error409Conflict("run status conflict")
 		}
-		return nil, huma.Error500InternalServerError("failed to update run")
+		return nil, internalError("failed to update run", err)
 	}
 	if s.workflowCallback != nil {
 		completedRun := *run
@@ -82,7 +82,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 	return &SDKCompleteOutput{Body: updatedRun}, nil
 }
@@ -107,7 +107,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	now := time.Now()
 	failFields := map[string]any{
@@ -124,7 +124,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		if errors.Is(err, store.ErrRunConflict) {
 			return nil, huma.Error409Conflict("run status conflict")
 		}
-		return nil, huma.Error500InternalServerError("failed to update run")
+		return nil, internalError("failed to update run", err)
 	}
 	if s.workflowCallback != nil {
 		failedRun := *run
@@ -137,7 +137,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 	return &SDKFailOutput{Body: updatedRun}, nil
 }
@@ -167,7 +167,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("parent run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get parent run")
+		return nil, internalError("failed to get parent run", err)
 	}
 	if parentRun == nil {
 		return nil, huma.Error404NotFound("parent run not found")
@@ -307,14 +307,14 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if !canContinueSDKParentRun(parentRun.Status) {
 		return nil, huma.Error409Conflict("run must be running or waiting to continue")
 	}
 	job, err := s.tenantJob(ctx, parentRun.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())

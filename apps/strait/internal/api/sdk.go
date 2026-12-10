@@ -121,7 +121,7 @@ func (s *Server) ensureSDKRunActive(ctx context.Context, runID string) error {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return sdkErr
 		}
-		return huma.Error500InternalServerError("failed to verify run status")
+		return internalError("failed to verify run status", err)
 	}
 	return nil
 }
@@ -259,7 +259,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 				return
 			}
 			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusInternalServerError, "failed to verify run status")
+			respondError(w, r, http.StatusInternalServerError, internalError("failed to verify run status", statusErr))
 			return
 		}
 		if current.State.IsFinal() {
@@ -341,7 +341,7 @@ func (s *Server) revalidateRun(ctx context.Context, runID string) error {
 		if errors.Is(err, errRunTokenStateUnsupported) {
 			return huma.Error401Unauthorized("run token state lookup unavailable")
 		}
-		return huma.Error500InternalServerError("failed to verify run status")
+		return internalError("failed to verify run status", err)
 	}
 	if current.State.IsFinal() {
 		return huma.Error410Gone("run has reached a terminal state")
@@ -404,14 +404,14 @@ func (s *Server) handleSDKGetPayload(ctx context.Context, input *SDKRunIDInput) 
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if len(run.Payload) == 0 {
 		return &SDKGetPayloadOutput{Body: nil}, nil
 	}
 	var payload any
 	if err := json.Unmarshal(run.Payload, &payload); err != nil {
-		return nil, huma.Error500InternalServerError("failed to parse payload")
+		return nil, internalError("failed to parse payload", err)
 	}
 	return &SDKGetPayloadOutput{Body: payload}, nil
 }
@@ -441,7 +441,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 			return nil, sdkErr
 		}
 		slog.Error("failed to insert event", "run_id", runID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to insert event")
+		return nil, internalError("failed to insert event", err)
 	}
 	s.publishSDKLogEvents(ctx, runID, []*domain.RunEvent{event})
 	return &SDKLogOutput{Body: event}, nil
@@ -467,7 +467,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 	}
 	data, err := marshalSDKProgressData(req.Percent, req.Step, req.ETASeconds)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to marshal progress payload")
+		return nil, internalError("failed to marshal progress payload", err)
 	}
 	event := &domain.RunEvent{RunID: runID, Type: domain.EventProgress, Level: "info", Message: req.Message, Data: data}
 	eventErr := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
@@ -476,7 +476,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 			return nil, sdkErr
 		}
 		slog.Error("failed to insert progress event", "run_id", runID, "error", eventErr)
-		return nil, huma.Error500InternalServerError("failed to insert event")
+		return nil, internalError("failed to insert event", eventErr)
 	}
 	if s.pubsub != nil {
 		payload, err := marshalSDKProgressEventPayload(runID, req.Message, req.Percent, req.Step, req.ETASeconds, time.Now().UTC())
@@ -525,14 +525,14 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to update run annotations")
+		return nil, internalError("failed to update run annotations", err)
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to fetch run")
+		return nil, internalError("failed to fetch run", err)
 	}
 	return &SDKAnnotateOutput{Body: updatedRun}, nil
 }
@@ -546,7 +546,7 @@ func (s *Server) handleSDKHeartbeat(ctx context.Context, input *SDKRunIDInput) (
 			return nil, sdkErr
 		}
 		slog.Error("failed to update heartbeat", "run_id", input.RunID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to update heartbeat")
+		return nil, internalError("failed to update heartbeat", err)
 	}
 	return &SDKHeartbeatOutput{Body: map[string]string{"status": "ok"}}, nil
 }
@@ -576,7 +576,7 @@ func (s *Server) handleSDKCheckpoint(ctx context.Context, input *SDKCheckpointIn
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to create checkpoint")
+		return nil, internalError("failed to create checkpoint", err)
 	}
 	return &SDKCheckpointOutput{Body: checkpoint}, nil
 }

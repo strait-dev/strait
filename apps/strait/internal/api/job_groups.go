@@ -42,7 +42,7 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 	}
 	group := &domain.JobGroup{ProjectID: req.ProjectID, Name: req.Name, Slug: req.Slug, Description: req.Description}
 	if err := s.store.CreateJobGroup(ctx, scope, group); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create job group")
+		return nil, internalError("failed to create job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupCreated, "job_group", group.ID, map[string]any{
 		"name": group.Name,
@@ -69,7 +69,7 @@ func (s *Server) handleGetJobGroup(ctx context.Context, input *GetJobGroupInput)
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
@@ -97,7 +97,7 @@ func (s *Server) handleListJobGroups(ctx context.Context, input *ListJobGroupsIn
 	}
 	groups, err := s.store.ListJobGroups(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list job groups")
+		return nil, internalError("failed to list job groups", err)
 	}
 	return &ListJobGroupsOutput{Body: paginatedResult(groups, limit, func(g domain.JobGroup) string { return rowCursor(g.CreatedAt, g.ID) })}, nil
 }
@@ -121,7 +121,7 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
@@ -140,7 +140,7 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update job group")
+		return nil, internalError("failed to update job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupUpdated, "job_group", group.ID, map[string]any{
 		"changes": req,
@@ -166,7 +166,7 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
@@ -175,7 +175,7 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete job group")
+		return nil, internalError("failed to delete job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupDeleted, "job_group", input.GroupID, map[string]any{
 		"name": group.Name,
@@ -201,7 +201,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	}
 	group, groupErr := s.store.GetJobGroup(ctx, scope, input.GroupID)
 	if groupErr != nil && !errors.Is(groupErr, store.ErrJobGroupNotFound) {
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", groupErr)
 	}
 	// For deleted groups, return empty results rather than 404.
 	// For cross-project groups, return empty results (same as not found).
@@ -216,7 +216,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	}
 	jobs, err := s.store.ListJobsByGroup(ctx, scope, input.GroupID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list jobs by group")
+		return nil, internalError("failed to list jobs by group", err)
 	}
 	return &ListJobsByGroupOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string { return rowCursor(j.CreatedAt, j.ID) })}, nil
 }
@@ -239,7 +239,7 @@ func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJ
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
@@ -248,7 +248,7 @@ func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJ
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to pause jobs in group")
+		return nil, internalError("failed to pause jobs in group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupPausedAll, "job_group", input.GroupID, map[string]any{
 		"name": group.Name,
@@ -274,7 +274,7 @@ func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAl
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
@@ -283,7 +283,7 @@ func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAl
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to resume jobs in group")
+		return nil, internalError("failed to resume jobs in group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupResumedAll, "job_group", input.GroupID, map[string]any{
 		"name": group.Name,
@@ -309,7 +309,7 @@ func (s *Server) handleGetJobGroupStats(ctx context.Context, input *GetJobGroupS
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group")
+		return nil, internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
@@ -319,7 +319,7 @@ func (s *Server) handleGetJobGroupStats(ctx context.Context, input *GetJobGroupS
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job group stats")
+		return nil, internalError("failed to get job group stats", err)
 	}
 	return &GetJobGroupStatsOutput{Body: stats}, nil
 }

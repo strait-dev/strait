@@ -66,7 +66,7 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 		dbscan.NilIfEmptyRawMessage(trigger.FilterExpr),
 	); err != nil {
 		if violatesUnique(err, eventKeyUniqueIndex) {
-			return fmt.Errorf("event key already exists in project: %w", ErrEventKeyConflict)
+			return fmt.Errorf("event key already exists in project: %w", refusedAs(ErrEventKeyConflict, err))
 		}
 		return fmt.Errorf("create event trigger: %w", err)
 	}
@@ -109,7 +109,7 @@ func (q *Queries) GetEventTriggerByEventKeyScoped(ctx context.Context, scope Pro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByEventKeyScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event trigger by event key: %w", err)
 	}
@@ -155,7 +155,7 @@ func (q *Queries) GetEventTriggerByStepRunIDScoped(ctx context.Context, scope Pr
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByStepRunIDScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event trigger by step run id: %w", err)
 	}
@@ -379,7 +379,7 @@ func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope Te
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProjectScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list event triggers by project: %w", err)
 	}
@@ -451,7 +451,7 @@ func (q *Queries) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByKeyPrefixScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list event triggers by key prefix: %w", err)
 	}
@@ -672,7 +672,7 @@ func (q *Queries) CountEventTriggersFinishedBeforeForProject(ctx context.Context
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountEventTriggersFinishedBeforeForProject")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return 0, fmt.Errorf("count old project event triggers: %w", err)
 	}

@@ -38,7 +38,7 @@ func (s *Server) handleGetCostAnalytics(ctx context.Context, input *CostTimeRang
 	}
 	analytics, aErr := s.analytics().GetCostAnalyticsScoped(ctx, scope, from, to)
 	if aErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost analytics")
+		return nil, internalError("failed to get cost analytics", aErr)
 	}
 	return &CostAnalyticsOutput{Body: analytics}, nil
 }
@@ -66,7 +66,7 @@ func (s *Server) handleGetCostTrends(ctx context.Context, input *CostTrendsInput
 	}
 	trends, tErr := s.analytics().GetCostTrendsScoped(ctx, scope, from, to)
 	if tErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost trends")
+		return nil, internalError("failed to get cost trends", tErr)
 	}
 	return &CostTrendsOutput{Body: trends}, nil
 }
@@ -102,7 +102,7 @@ func (s *Server) handleGetTopCosts(ctx context.Context, input *TopCostsInput) (*
 	}
 	items, iErr := s.analytics().GetTopCostsScoped(ctx, scope, from, to, limit)
 	if iErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get top costs")
+		return nil, internalError("failed to get top costs", iErr)
 	}
 	return &TopCostsOutput{Body: items}, nil
 }

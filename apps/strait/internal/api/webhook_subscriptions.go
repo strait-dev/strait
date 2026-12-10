@@ -75,7 +75,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	// already produced server-side secrets, so create now matches that path.
 	b := make([]byte, 32)
 	if _, randErr := rand.Read(b); randErr != nil {
-		return nil, huma.Error500InternalServerError("failed to generate signing secret")
+		return nil, internalError("failed to generate signing secret", randErr)
 	}
 	plaintextSecret := "whsec_" + hex.EncodeToString(b)
 
@@ -84,7 +84,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	}
 	enc, encErr := s.encryptor.Encrypt([]byte(plaintextSecret))
 	if encErr != nil {
-		return nil, huma.Error500InternalServerError("failed to encrypt webhook secret")
+		return nil, internalError("failed to encrypt webhook secret", encErr)
 	}
 	storedSecret := base64.StdEncoding.EncodeToString(enc)
 	sub := &domain.WebhookSubscription{
@@ -113,7 +113,7 @@ func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.Webh
 		if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
 			return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
 		}
-		return huma.Error500InternalServerError("failed to create webhook subscription")
+		return internalError("failed to create webhook subscription", err)
 	}
 	return nil
 }
@@ -131,7 +131,7 @@ func (s *Server) handleListWebhookSubscriptions(ctx context.Context, _ *ListWebh
 	projectID := projectIDFromContext(ctx)
 	subs, err := s.store.ListWebhookSubscriptions(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list webhook subscriptions")
+		return nil, internalError("failed to list webhook subscriptions", err)
 	}
 	return &ListWebhookSubscriptionsOutput{Body: subs}, nil
 }
@@ -153,7 +153,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get webhook subscription")
+		return nil, internalError("failed to get webhook subscription", err)
 	}
 
 	if err := requireProjectMatch(ctx, sub.ProjectID); err != nil {
@@ -170,7 +170,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete webhook subscription")
+		return nil, internalError("failed to delete webhook subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionDeleted, "webhook_subscription", input.ID, map[string]any{
 		"url_host":    urlHost(sub.WebhookURL),
@@ -219,7 +219,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get webhook subscription")
+		return nil, internalError("failed to get webhook subscription", err)
 	}
 	if err := requireProjectMatch(ctx, sub.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("webhook subscription not found")
@@ -228,7 +228,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return nil, huma.Error500InternalServerError("failed to generate secret")
+		return nil, internalError("failed to generate secret", err)
 	}
 	newSecret := "whsec_" + hex.EncodeToString(b)
 
@@ -237,7 +237,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 	}
 	enc, encErr := s.encryptor.Encrypt([]byte(newSecret))
 	if encErr != nil {
-		return nil, huma.Error500InternalServerError("failed to encrypt webhook secret")
+		return nil, internalError("failed to encrypt webhook secret", encErr)
 	}
 	secretToStore := base64.StdEncoding.EncodeToString(enc)
 
@@ -250,7 +250,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to rotate webhook secret")
+		return nil, internalError("failed to rotate webhook secret", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionRotateSecret, "webhook_subscription", input.ID, map[string]any{

@@ -19,7 +19,7 @@ import (
 // forWrite returns the queries a write of the scope runs on, with the project
 // and environment to write under.
 func (q *Queries) forWrite(ctx context.Context, scope TenantScope) (bound *Queries, projectID, environmentID string, err error) {
-	projectID, environmentID, err = bindScope(ctx, scope)
+	projectID, environmentID, err = bindScope(scope)
 	if err != nil {
 		return q, "", "", err
 	}

@@ -117,12 +117,21 @@ func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.As(err, &denial) && denial.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(denial.RetryAfter.Seconds())))
 	}
-	respondError(w, r, accessStatus(err), access.Reason(err, "access denied"))
+	status := accessStatus(err)
+	if status == http.StatusInternalServerError {
+		respondError(w, r, status, internalError(access.Reason(err, "access denied"), err))
+		return
+	}
+	respondError(w, r, status, access.Reason(err, "access denied"))
 }
 
 // accessError is an access refusal as a typed handler returns it.
 func accessError(err error) error {
-	return huma.NewError(accessStatus(err), access.Reason(err, "access denied"))
+	status := accessStatus(err)
+	if status == http.StatusInternalServerError {
+		return internalError(access.Reason(err, "access denied"), err)
+	}
+	return huma.NewError(status, access.Reason(err, "access denied"))
 }
 
 // projectPathScope is the scope of a project the request names, under the one

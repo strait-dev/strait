@@ -20,7 +20,7 @@ func bindCronFireScope(ctx context.Context, projectID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	projectID, _, err = bindScope(ctx, scope)
+	projectID, _, err = bindScope(scope)
 	return projectID, err
 }
 

@@ -27,7 +27,7 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -41,7 +41,7 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 	}
 	versions, err := s.store.ListJobVersionsByJob(ctx, scope, input.JobID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list job versions")
+		return nil, internalError("failed to list job versions", err)
 	}
 	return &ListJobVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.JobVersion) string { return rowCursor(v.CreatedAt, v.ID) })}, nil
 }
@@ -58,7 +58,7 @@ func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionIn
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if job == nil {
 		return nil, huma.Error404NotFound("version not found")
@@ -78,7 +78,7 @@ func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionIn
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job version")
+		return nil, internalError("failed to get job version", err)
 	}
 	return &GetJobVersionOutput{Body: version}, nil
 }

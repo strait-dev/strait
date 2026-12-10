@@ -133,7 +133,7 @@ func (s *Server) handleGetEnvironment(ctx context.Context, input *GetEnvironment
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, internalError("failed to get environment", err)
 	}
 
 	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
@@ -175,7 +175,7 @@ func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironm
 
 	envs, err := s.store.ListEnvironments(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list environments")
+		return nil, internalError("failed to list environments", err)
 	}
 	if environmentID := environmentIDFromContext(ctx); environmentID != "" {
 		filtered := envs[:0]
@@ -218,7 +218,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, internalError("failed to get environment", err)
 	}
 
 	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
@@ -321,7 +321,7 @@ func (s *Server) requireEnvironmentVariableWrite(ctx context.Context) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, access.ErrUnavailable):
-		return huma.Error500InternalServerError("failed to load permissions")
+		return internalError("failed to load permissions", err)
 	default:
 		return huma.Error403Forbidden("environment variables require secrets:write")
 	}
@@ -342,7 +342,7 @@ func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvir
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, internalError("failed to get environment", err)
 	}
 
 	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
@@ -384,7 +384,7 @@ func (s *Server) handleGetResolvedVariables(ctx context.Context, input *GetResol
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, internalError("failed to get environment", err)
 	}
 
 	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
@@ -429,7 +429,7 @@ func (s *Server) validateEnvironmentParent(ctx context.Context, projectID, envID
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return huma.Error404NotFound("parent environment not found")
 		}
-		return huma.Error500InternalServerError("failed to get parent environment")
+		return internalError("failed to get parent environment", err)
 	}
 	if parent.ProjectID != projectID {
 		return huma.Error404NotFound("parent environment not found")
@@ -524,5 +524,5 @@ func environmentAPIError(err error, action string) error {
 		return huma.Error503ServiceUnavailable("variables cannot be sealed right now")
 	}
 	slog.Error("environment operation failed", "action", action, "error", err)
-	return huma.Error500InternalServerError("failed to " + action + " environment")
+	return internalError("failed to "+action+" environment", err)
 }

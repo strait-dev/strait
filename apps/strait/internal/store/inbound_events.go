@@ -113,7 +113,7 @@ func (q *Queries) GetInboundEvent(ctx context.Context, scope ProjectScope, event
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetInboundEvent")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event: %w", err)
 	}

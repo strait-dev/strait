@@ -66,7 +66,7 @@ func (q *Queries) SpendUsageLease(ctx context.Context, scope ProjectScope, lease
 // UsageCommitted returns, for each window [froms[i], tos[i]) of the project's meter, what
 // is counted and what is still leased, all from one snapshot.
 func (q *Queries) UsageCommitted(ctx context.Context, scope ProjectScope, meter domain.UsageMeter, froms, tos []time.Time) ([]domain.UsageCommitted, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("read committed usage: %w", err)
 	}
@@ -107,7 +107,7 @@ func (q *Queries) UsageCommitted(ctx context.Context, scope ProjectScope, meter 
 // ListUsageDaily returns the project's totals per day and meter with day in [from, to),
 // including what leases have not flushed, oldest first.
 func (q *Queries) ListUsageDaily(ctx context.Context, scope ProjectScope, from, to time.Time) ([]domain.UsageDailyAmount, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list usage: %w", err)
 	}

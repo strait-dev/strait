@@ -93,7 +93,7 @@ func (q *Queries) CreateProject(ctx context.Context, project *domain.Project) er
 			return ErrProjectOrgMismatch
 		}
 		if violatesUnique(err, projectSlugLiveIndex) {
-			return ErrProjectSlugTaken
+			return refusedAs(ErrProjectSlugTaken, err)
 		}
 		return fmt.Errorf("create project: %w", err)
 	}
@@ -167,7 +167,7 @@ func (q *Queries) writeProvisionedProject(ctx context.Context, project *domain.P
 	}
 	if err := q.db.QueryRow(ctx, query, args...).Scan(&project.SuspendedAt, &project.CreatedAt, &project.UpdatedAt); err != nil {
 		if violatesUnique(err, projectSlugLiveIndex) {
-			return ErrProjectSlugTaken
+			return refusedAs(ErrProjectSlugTaken, err)
 		}
 		return fmt.Errorf("write project: %w", err)
 	}
@@ -271,7 +271,7 @@ func ProjectSlug(name string) string {
 
 // GetProject returns the live project the scope names, or ErrProjectNotFound.
 func (q *Queries) GetProject(ctx context.Context, scope ProjectScope) (*domain.Project, error) {
-	id, _, err := bindScope(ctx, scope)
+	id, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get project: %w", err)
 	}
@@ -424,7 +424,7 @@ type ProjectState struct {
 // GetProjectState returns the state of the scope's project. A project with no
 // row takes work.
 func (q *Queries) GetProjectState(ctx context.Context, scope ProjectScope) (ProjectState, error) {
-	id, _, err := bindScope(ctx, scope)
+	id, _, err := bindScope(scope)
 	if err != nil {
 		return ProjectState{}, fmt.Errorf("get project state: %w", err)
 	}
@@ -459,7 +459,7 @@ func (q *Queries) CountProjectsByOrg(ctx context.Context, org OrgScope) (int, er
 // IsProjectRunnable reports whether a project is active and allowed to execute
 // scheduled or workflow-triggered work.
 func (q *Queries) IsProjectRunnable(ctx context.Context, scope ProjectScope) (bool, error) {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return false, fmt.Errorf("check project runnable: %w", err)
 	}

@@ -65,7 +65,7 @@ func (q *Queries) GetBatchOperation(ctx context.Context, scope TenantScope, batc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetBatchOperation")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get batch operation: %w", err)
 	}
@@ -92,7 +92,7 @@ func (q *Queries) ListBatchOperations(ctx context.Context, scope TenantScope, li
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListBatchOperations")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list batch operations: %w", err)
 	}

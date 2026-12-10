@@ -28,7 +28,7 @@ func (q *Queries) refusedRunTokenWrite(ctx context.Context, scope ProjectScope, 
 // requireRunHeld refuses unless the run is running or waiting on attempt under the claim in ctx.
 // A non-empty jobID must also be the run's job.
 func (q *Queries) requireRunHeld(ctx context.Context, scope ProjectScope, runID, jobID string, attempt int) error {
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return err
 	}

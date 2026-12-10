@@ -23,7 +23,7 @@ func (q *Queries) GetEventTriggerStatsScoped(ctx context.Context, scope TenantSc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerStatsScoped")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(ctx, scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event trigger stats: %w", err)
 	}

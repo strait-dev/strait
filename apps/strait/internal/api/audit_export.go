@@ -151,7 +151,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
 				metric.WithAttributes(attribute.String("reason", "required_write_failed")))
 		}
-		return nil, huma.Error500InternalServerError("failed to record audit export")
+		return nil, internalError("failed to record audit export", err)
 	}
 
 	// Derive HMAC signing key if configured. InternalSecret (INTERNAL_SECRET)
@@ -165,7 +165,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	if signingEnabled {
 		signingKey, keyErr := deriveAuditSigningKey([]byte(s.config.InternalSecret))
 		if keyErr != nil {
-			return nil, huma.Error500InternalServerError("internal error")
+			return nil, internalError("internal error", keyErr)
 		}
 		mac = hmac.New(sha256.New, signingKey)
 	}
@@ -195,7 +195,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 			slog.Warn("audit export generation error",
 				"err", err, "project_id", projectID, "format", format,
 				"rows_written", written.Count)
-			return nil, huma.Error500InternalServerError("failed to generate audit export")
+			return nil, internalError("failed to generate audit export", err)
 		}
 		sig := hex.EncodeToString(mac.Sum(nil))
 		w.Header().Set("X-Audit-Signature", fmt.Sprintf("sha256=%s", sig))

@@ -30,15 +30,11 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 	var handlerErr error
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		out, handlerErr = srv.handleDispatchEvent(r.Context(), &DispatchEventInput{Body: body})
-		status := http.StatusOK
 		if handlerErr != nil {
-			status = http.StatusInternalServerError
-			var statusErr huma.StatusError
-			if errors.As(handlerErr, &statusErr) {
-				status = statusErr.GetStatus()
-			}
+			writeTypedError(w, r, handlerErr)
+			return
 		}
-		w.WriteHeader(status)
+		w.WriteHeader(http.StatusOK)
 	}))
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/events/dispatch", nil)
@@ -46,7 +42,15 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:event-dispatch-test")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsTrigger, domain.ScopeWorkflowsTrigger})
-	handler.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req.WithContext(ctx))
+	if handlerErr != nil {
+		// The status that decides whether the request transaction commits is
+		// the one the response writer sent.
+		var statusErr huma.StatusError
+		require.ErrorAs(t, handlerErr, &statusErr)
+		require.Equal(t, statusErr.GetStatus(), rec.Code, rec.Body.String())
+	}
 	var failed *rawStatusError
 	if errors.As(handlerErr, &failed) {
 		response, ok := failed.body.(DispatchEventResponse)

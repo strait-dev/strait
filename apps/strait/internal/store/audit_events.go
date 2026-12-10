@@ -154,7 +154,7 @@ func (q *Queries) ListAuditEventsScoped(ctx context.Context, scope ProjectScope,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEventsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}
@@ -231,7 +231,7 @@ func (q *Queries) GetAuditEventScoped(ctx context.Context, scope ProjectScope, i
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAuditEventScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get audit event: %w", err)
 	}

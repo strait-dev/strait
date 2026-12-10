@@ -63,7 +63,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	}
 	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if run == nil {
 		return nil, huma.Error404NotFound("run not found")
@@ -85,7 +85,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to create event trigger")
+		return nil, internalError("failed to create event trigger", err)
 	}
 	if s.metrics != nil {
 		s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(attribute.String("source_type", trigger.SourceType)))
@@ -99,14 +99,14 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 func (s *Server) runWaitEnvironment(ctx context.Context, run *domain.JobRun) (string, error) {
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err != nil {
-		return "", huma.Error500InternalServerError("failed to read run environment")
+		return "", internalError("failed to read run environment", err)
 	}
 	environmentID, err := s.store.GetRunEnvironmentID(ctx, scope, run.ID)
 	switch {
 	case errors.Is(err, store.ErrRunNotFound):
 		return "", huma.Error404NotFound("run not found")
 	case err != nil:
-		return "", huma.Error500InternalServerError("failed to read run environment")
+		return "", internalError("failed to read run environment", err)
 	}
 	return environmentID, nil
 }

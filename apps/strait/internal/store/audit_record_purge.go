@@ -56,7 +56,7 @@ func (q *Queries) PurgeRecordBatch(ctx context.Context, scope ProjectScope, limi
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeRecordBatch")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return PurgeBatch{}, fmt.Errorf("purge record: %w", err)
 	}

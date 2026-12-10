@@ -82,12 +82,12 @@ func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEvent
 		}
 		enc, encErr := s.encryptor.Encrypt([]byte(req.SignatureSecret))
 		if encErr != nil {
-			return nil, huma.Error500InternalServerError("failed to encrypt signature secret")
+			return nil, internalError("failed to encrypt signature secret", encErr)
 		}
 		src.SignatureSecretEnc = enc
 	}
 	if err := s.store.CreateEventSource(ctx, src); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create event source")
+		return nil, internalError("failed to create event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceCreated, "event_source", src.ID, map[string]any{
 		"name":                src.Name,
@@ -113,7 +113,7 @@ func (s *Server) handleListEventSources(ctx context.Context, _ *ListEventSources
 	}
 	sources, err := s.store.ListEventSourcesScoped(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list event sources")
+		return nil, internalError("failed to list event sources", err)
 	}
 	return &ListEventSourcesOutput{Body: sources}, nil
 }
@@ -139,7 +139,7 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
 	return &GetEventSourceOutput{Body: src}, nil
 }
@@ -183,7 +183,7 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		} else {
 			enc, encErr := s.encryptor.Encrypt([]byte(*req.SignatureSecret))
 			if encErr != nil {
-				return nil, huma.Error500InternalServerError("failed to encrypt signature secret")
+				return nil, internalError("failed to encrypt signature secret", encErr)
 			}
 			patch["signature_secret_enc"] = enc
 		}
@@ -195,7 +195,7 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update event source")
+		return nil, internalError("failed to update event source", err)
 	}
 	changedFields := make([]string, 0, len(patch))
 	for k := range patch {
@@ -224,7 +224,7 @@ func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEvent
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete event source")
+		return nil, internalError("failed to delete event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceDeleted, "event_source", input.SourceID, nil)
 	return nil, nil
@@ -255,7 +255,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
 	if err := s.validateEventSubscriptionTarget(ctx, req.TargetType, req.TargetID, projectID); err != nil {
 		return nil, err
@@ -270,7 +270,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 		CreatedBy: actorFromContext(ctx),
 	}
 	if err := s.store.CreateEventSubscription(ctx, sub); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create event subscription")
+		return nil, internalError("failed to create event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceSubscribed, "event_source", input.SourceID, map[string]any{
 		"subscription_id": sub.ID,
@@ -289,7 +289,7 @@ func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType
 			if errors.Is(err, store.ErrJobNotFound) {
 				return huma.Error404NotFound("event subscription target not found")
 			}
-			return huma.Error500InternalServerError("failed to get event subscription target")
+			return internalError("failed to get event subscription target", err)
 		}
 		if job == nil || job.ProjectID != projectID {
 			return huma.Error404NotFound("event subscription target not found")
@@ -300,7 +300,7 @@ func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType
 			if errors.Is(err, store.ErrWorkflowNotFound) {
 				return huma.Error404NotFound("event subscription target not found")
 			}
-			return huma.Error500InternalServerError("failed to get event subscription target")
+			return internalError("failed to get event subscription target", err)
 		}
 		if wf == nil || wf.ProjectID != projectID {
 			return huma.Error404NotFound("event subscription target not found")
@@ -334,11 +334,11 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
 	subs, err := s.store.ListEventSubscriptionsBySource(ctx, scope, input.SourceID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list subscriptions")
+		return nil, internalError("failed to list subscriptions", err)
 	}
 	return &ListEventSourceSubscriptionsOutput{Body: subs}, nil
 }
@@ -361,14 +361,14 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
 	sub, err := s.store.GetEventSubscription(ctx, scope, input.SubID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event subscription")
+		return nil, internalError("failed to get event subscription", err)
 	}
 	if sub.SourceID != input.SourceID {
 		return nil, huma.Error404NotFound("event subscription not found")
@@ -377,7 +377,7 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete event subscription")
+		return nil, internalError("failed to delete event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSubscriptionDeleted, "event_subscription", input.SubID, map[string]any{
 		"source_id":   input.SourceID,
@@ -452,7 +452,7 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 	secret, err := s.encryptor.Decrypt(source.SignatureSecretEnc)
 	if err != nil {
 		slog.Error("failed to decrypt event source signature secret", "source_id", source.ID, "error", err)
-		return "", huma.Error500InternalServerError("signature verification failed")
+		return "", internalError("signature verification failed", err)
 	}
 	if err := webhook.ValidateSignature(source.SignatureAlgorithm, string(secret), payload, sigHeader); err != nil {
 		slog.Warn("event source signature validation failed", "source_id", source.ID, "error", err)

@@ -82,7 +82,7 @@ func (q *Queries) ListStepRunsWithCounts(ctx context.Context, scope ProjectScope
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunsWithCounts")
 	defer span.End()
 
-	projectID, _, err := bindScope(ctx, scope)
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list step runs with counts: %w", err)
 	}

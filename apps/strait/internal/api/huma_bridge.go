@@ -324,13 +324,11 @@ func extractBodyField(output any) any {
 }
 
 func writeTypedError(w http.ResponseWriter, r *http.Request, err error) {
-	var status int
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
-		status = statusErr.GetStatus()
-	}
-	if (status >= http.StatusInternalServerError || status == 0) && respondRefusal(w, r) {
-		// The database refused a value of the request; the server did not fail.
+	// A 500 that carries its cause is looked at first: the cause may hold a
+	// status of its own, which is not this answer's.
+	var internal *internalServerError
+	if errors.As(err, &internal) {
+		respondServerError(w, r, "internal server error", internal.Error(), internal.cause)
 		return
 	}
 	// Check for raw JSON status errors (SDK handlers return custom JSON bodies).
@@ -360,8 +358,8 @@ func writeTypedError(w http.ResponseWriter, r *http.Request, err error) {
 		respondError(w, r, status, se.Error())
 		return
 	}
-	slog.Error("unhandled error in typed handler", "error", err, "path", r.URL.Path)
-	respondError(w, r, http.StatusInternalServerError, "internal server error")
+	// An error that names no status is a failure of the server, or a refusal.
+	respondServerError(w, r, "internal server error", "unhandled error in typed handler", err)
 }
 
 // typedAPIError wraps an APIError with an HTTP status code for use in typed handlers.

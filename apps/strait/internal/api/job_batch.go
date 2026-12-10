@@ -189,7 +189,7 @@ func (s *Server) handleBatchEnableJobs(ctx context.Context, input *BatchEnableJo
 
 	updated, err := s.setJobsEnabled(ctx, ids, true)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to enable jobs")
+		return nil, internalError("failed to enable jobs", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionJobBatchEnabled, "job", "", map[string]any{
@@ -233,7 +233,7 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 
 	updated, err := s.setJobsEnabled(ctx, ids, false)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to disable jobs")
+		return nil, internalError("failed to disable jobs", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionJobBatchDisabled, "job", "", map[string]any{
@@ -290,7 +290,7 @@ func (s *Server) filterBatchJobIDsForCaller(ctx context.Context, ids []string) (
 			if errors.Is(err, store.ErrJobNotFound) {
 				continue
 			}
-			return nil, huma.Error500InternalServerError("failed to get job")
+			return nil, internalError("failed to get job", err)
 		}
 		if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
 			continue

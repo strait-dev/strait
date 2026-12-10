@@ -10,7 +10,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 )
 
@@ -68,7 +67,7 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 
 	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load project quota")
+		return nil, internalError("failed to load project quota", err)
 	}
 
 	batchOperation := &domain.BatchOperation{

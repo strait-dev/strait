@@ -69,7 +69,7 @@ func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID 
 			if errors.Is(err, store.ErrRoleNotFound) {
 				return nil, huma.Error400BadRequest("parent role not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to verify parent role")
+			return nil, internalError("failed to verify parent role", err)
 		}
 		if parent.ProjectID != "" && parent.ProjectID != projectID {
 			return nil, huma.Error400BadRequest("parent role not found")
@@ -376,7 +376,7 @@ func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (
 		if errors.Is(err, store.ErrRoleParentCycle) {
 			return nil, huma.Error400BadRequest("parent role would create a cycle")
 		}
-		return nil, huma.Error500InternalServerError("failed to create role")
+		return nil, internalError("failed to create role", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionRoleCreated, "role", role.ID, map[string]any{"name": role.Name, "description": role.Description, "permissions": role.Permissions, "parent_role": role.ParentRoleID, "project_id": role.ProjectID, "is_system": role.IsSystem, "change_source": "rbac_api"})
 	return &CreateRoleOutput{Body: role}, nil
@@ -400,7 +400,7 @@ func (s *Server) handleListRoles(ctx context.Context, input *ListRolesInput) (*L
 	}
 	roles, err := s.store.ListProjectRolesScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list roles")
+		return nil, internalError("failed to list roles", err)
 	}
 	return &ListRolesOutput{Body: paginatedResult(roles, limit, func(role domain.ProjectRole) string { return rowCursor(role.CreatedAt, role.ID) })}, nil
 }
@@ -421,7 +421,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, internalError("failed to get role", err)
 	}
 	if err := requireProjectMatch(ctx, role.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("role not found")
@@ -437,7 +437,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 			if errors.Is(parentErr, store.ErrRoleNotFound) {
 				break
 			}
-			return nil, huma.Error500InternalServerError("failed to load role lineage")
+			return nil, internalError("failed to load role lineage", parentErr)
 		}
 		// Stop the lineage walk at the first parent that does not belong to
 		// the caller's project (system roles have empty ProjectID and are
@@ -484,7 +484,7 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, internalError("failed to get role", err)
 	}
 	if err := requireProjectMatch(ctx, previousRole.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("role not found")
@@ -498,7 +498,7 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 	}
 	affectedUsers, err := s.usersAffectedByRoleMutation(ctx, previousRole.ProjectID, roleID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load role assignments")
+		return nil, internalError("failed to load role assignments", err)
 	}
 	role := &domain.ProjectRole{ID: roleID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
 	if err := s.roles().Update(ctx, scope, role); err != nil {
@@ -511,14 +511,14 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		if errors.Is(err, store.ErrRoleParentCycle) {
 			return nil, huma.Error400BadRequest("parent role would create a cycle")
 		}
-		return nil, huma.Error500InternalServerError("failed to update role")
+		return nil, internalError("failed to update role", err)
 	}
 	updated, err := s.store.GetProjectRole(ctx, scope, roleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to load updated role")
+		return nil, internalError("failed to load updated role", err)
 	}
 	if updated == nil {
 		updated = role
@@ -542,7 +542,7 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
 		}
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, internalError("failed to get role", err)
 	}
 	if err := requireProjectMatch(ctx, role.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("role not found or is a system role")
@@ -550,7 +550,7 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 
 	affectedUsers, err := s.usersAffectedByRoleMutation(ctx, role.ProjectID, input.RoleID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load role assignments")
+		return nil, internalError("failed to load role assignments", err)
 	}
 	if err := s.roles().Delete(ctx, scope, input.RoleID); err != nil {
 		if errors.Is(err, access.ErrLastAdmin) {
@@ -559,7 +559,7 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete role")
+		return nil, internalError("failed to delete role", err)
 	}
 	s.invalidatePermissionCacheForUsers(role.ProjectID, affectedUsers)
 	slog.Info("role deleted", "role_id", input.RoleID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
@@ -604,7 +604,7 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error400BadRequest("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to verify role")
+		return nil, internalError("failed to verify role", err)
 	}
 	if targetRole.ProjectID != "" && targetRole.ProjectID != projectIDFromContext(ctx) {
 		return nil, huma.Error400BadRequest("role not found")
@@ -628,7 +628,7 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		if errors.Is(err, access.ErrLastAdmin) {
 			return nil, huma.Error409Conflict(access.LastAdminReason)
 		}
-		return nil, huma.Error500InternalServerError("failed to assign role")
+		return nil, internalError("failed to assign role", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, m.ProjectID, m.UserID)
 	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", m.RoleID, map[string]any{"user_id": m.UserID, "project_id": m.ProjectID})
@@ -658,12 +658,12 @@ func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleIn
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error400BadRequest("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to verify role")
+		return nil, internalError("failed to verify role", err)
 	}
 	member := &domain.ProjectMemberRole{ProjectID: projectID, UserID: actor.ID, RoleID: roleID, GrantedBy: actor.ID}
 	event, err := s.buildAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", roleID, map[string]any{"user_id": actor.ID, "project_id": projectID})
 	if err != nil || event == nil {
-		return nil, huma.Error500InternalServerError("failed to build audit event")
+		return nil, internalError("failed to build audit event", err)
 	}
 	err = s.runInTx(ctx, func(txStore APIStore) error {
 		if err := access.RoleError(projects.NewService(txStore).AssignRole(ctx, member)); err != nil {
@@ -677,7 +677,7 @@ func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleIn
 	case errors.Is(err, projects.ErrNotOrgMember):
 		return nil, huma.Error400BadRequest(notOrgMemberMessage)
 	case err != nil:
-		return nil, huma.Error500InternalServerError("failed to assign role")
+		return nil, internalError("failed to assign role", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, projectID, actor.ID)
 	return &AssignMemberOutput{Body: member}, nil
@@ -713,7 +713,7 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
 				continue
 			}
-			return nil, huma.Error500InternalServerError("failed to verify role")
+			return nil, internalError("failed to verify role", err)
 		}
 		if targetRole.ProjectID != "" && targetRole.ProjectID != projectID {
 			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
@@ -767,7 +767,7 @@ func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.Projec
 		existing, err := s.store.GetMemberRoleScoped(ctx, scope, m.UserID)
 		if err != nil {
 			slog.Error("member limit check could not read the current member", "project_id", m.ProjectID, "error", err)
-			return huma.Error500InternalServerError("limit check failed")
+			return internalError("limit check failed", err)
 		}
 		if existing == nil {
 			if err := s.admitCreate(ctx, m.ProjectID, usage.LimitMembers); err != nil {
@@ -803,7 +803,7 @@ func (s *Server) handleListMembers(ctx context.Context, input *ListMembersInput)
 	}
 	members, err := s.store.ListProjectMembersScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list members")
+		return nil, internalError("failed to list members", err)
 	}
 	return &ListMembersOutput{Body: paginatedResult(members, limit, func(m domain.ProjectMemberRole) string { return rowCursor(m.CreatedAt, m.ID) })}, nil
 }
@@ -827,7 +827,7 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 		if errors.Is(err, store.ErrMemberNotFound) {
 			return nil, huma.Error404NotFound("member not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to remove member")
+		return nil, internalError("failed to remove member", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 	slog.Info("member removed", "user_id", userID, "actor", actorFromContext(ctx), "project_id", projectID)
@@ -851,7 +851,7 @@ func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesIn
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
 	if err := s.store.SeedProjectSystemRoles(ctx, projectID); err != nil {
-		return nil, huma.Error500InternalServerError("failed to seed system roles")
+		return nil, internalError("failed to seed system roles", err)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
@@ -859,7 +859,7 @@ func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesIn
 	}
 	roles, err := s.store.ListProjectRolesScoped(ctx, scope, 100, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list roles after seeding")
+		return nil, internalError("failed to list roles after seeding", err)
 	}
 	roleNames := make([]string, 0, len(roles))
 	for _, r := range roles {
@@ -904,7 +904,7 @@ func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateRe
 	}
 	policy := &domain.ResourcePolicy{ProjectID: req.ProjectID, ResourceType: req.ResourceType, ResourceID: req.ResourceID, UserID: req.UserID, Actions: req.Actions}
 	if err := s.store.CreateResourcePolicy(ctx, policy); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create resource policy")
+		return nil, internalError("failed to create resource policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
 	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyCreated, "resource_policy", policy.ID, map[string]any{"resource_type": req.ResourceType, "resource_id": req.ResourceID, "user_id": req.UserID, "actions": req.Actions})
@@ -933,7 +933,7 @@ func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListReso
 	}
 	policies, err := s.store.ListResourcePoliciesScoped(ctx, scope, input.ResourceType, input.ResourceID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list resource policies")
+		return nil, internalError("failed to list resource policies", err)
 	}
 	return &ListResourcePoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.ResourcePolicy) string { return rowCursor(p.CreatedAt, p.ID) })}, nil
 }
@@ -948,7 +948,7 @@ func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteRe
 		if errors.Is(err, store.ErrResourcePolicyNotFound) {
 			return nil, huma.Error404NotFound("resource policy not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete resource policy")
+		return nil, internalError("failed to delete resource policy", err)
 	}
 	if projectID != "" && userID != "" {
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
@@ -990,7 +990,7 @@ func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPoli
 	}
 	policy := &domain.TagPolicy{ProjectID: req.ProjectID, ResourceType: req.ResourceType, UserID: req.UserID, TagKey: req.TagKey, TagValue: req.TagValue, Actions: req.Actions}
 	if err := s.store.CreateTagPolicy(ctx, policy); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create tag policy")
+		return nil, internalError("failed to create tag policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
 	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyCreated, "tag_policy", policy.ID, map[string]any{"tag_key": req.TagKey, "tag_value": req.TagValue, "resource_type": req.ResourceType, "user_id": req.UserID, "actions": req.Actions})
@@ -1020,7 +1020,7 @@ func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPolici
 	}
 	policies, err := s.store.ListTagPoliciesScoped(ctx, scope, input.ResourceType, input.UserID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list tag policies")
+		return nil, internalError("failed to list tag policies", err)
 	}
 	return &ListTagPoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.TagPolicy) string { return rowCursor(p.CreatedAt, p.ID) })}, nil
 }
@@ -1035,7 +1035,7 @@ func (s *Server) handleDeleteTagPolicy(ctx context.Context, input *DeleteTagPoli
 		if errors.Is(err, store.ErrTagPolicyNotFound) {
 			return nil, huma.Error404NotFound("tag policy not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete tag policy")
+		return nil, internalError("failed to delete tag policy", err)
 	}
 	if projectID != "" && userID != "" {
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
@@ -1109,7 +1109,7 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 	}
 	events, err := s.store.ListAuditEventsScoped(ctx, scope, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list audit events")
+		return nil, internalError("failed to list audit events", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionAuditListRead, "audit", projectID, map[string]any{
 		"count":        len(events),
@@ -1165,7 +1165,7 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 			s.metrics.AuditChainVerifyFailed.Add(ctx, 1,
 				metric.WithAttributes(attribute.String("reason", "verifier_error")))
 		}
-		return nil, huma.Error500InternalServerError("failed to verify audit chain")
+		return nil, internalError("failed to verify audit chain", err)
 	}
 	if !result.Valid && s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
 		s.metrics.AuditChainVerifyFailed.Add(ctx, 1,
