@@ -38,10 +38,16 @@ export async function expectNotFoundOnNavigation(
 ) {
   const uncaught = collectUncaught(page);
   await page.goto(from, appRouteLoad);
-  await page.waitForLoadState("load");
-  await page.waitForFunction(
-    () => (window as BrowserWindow).__TSR_ROUTER__?.state.status === "idle"
-  );
+  // React marks a node once it has hydrated it, and `main` after its children.
+  // Navigating earlier races the hydration of the page navigated from.
+  await page.waitForFunction(() => {
+    const main = document.querySelector("main");
+    return (
+      main !== null &&
+      Object.keys(main).some((key) => key.startsWith("__reactFiber")) &&
+      (window as BrowserWindow).__TSR_ROUTER__?.state.status === "idle"
+    );
+  });
 
   await page.evaluate((to) => {
     const app = window as BrowserWindow;
