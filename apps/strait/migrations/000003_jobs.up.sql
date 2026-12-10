@@ -14,7 +14,8 @@ CREATE TABLE canary_deployments (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
     CONSTRAINT canary_deployments_traffic_pct_check CHECK (((traffic_pct >= 0) AND (traffic_pct <= 100))),
-    CONSTRAINT canary_deployments_one_definition_check CHECK (num_nonnulls(workflow_id, job_id) = 1)
+    CONSTRAINT canary_deployments_one_definition_check CHECK (num_nonnulls(workflow_id, job_id) = 1),
+    CONSTRAINT canary_deployments_status_check CHECK ((status = ANY (ARRAY['active'::text, 'promoting'::text, 'rolling_back'::text, 'completed'::text, 'rolled_back'::text])))
 );
 
 CREATE TABLE deployment_versions (
@@ -46,7 +47,8 @@ CREATE TABLE endpoint_circuit_state (
     opened_at timestamp with time zone,
     half_open_until timestamp with time zone,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT endpoint_circuit_state_state_check CHECK ((state = ANY (ARRAY['closed'::text, 'open'::text, 'half_open'::text])))
 );
 
 CREATE TABLE job_dependencies (

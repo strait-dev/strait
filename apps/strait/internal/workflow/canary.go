@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"time"
+
+	"strait/internal/domain"
 )
 
 // CanaryDeployment represents an active canary deployment between workflow versions.
@@ -23,14 +25,14 @@ type CanaryDeployment struct {
 }
 
 // CanaryStatus represents the current state of a canary deployment.
-type CanaryStatus string
+type CanaryStatus = domain.CanaryStatus
 
 const (
-	CanaryActive      CanaryStatus = "active"
-	CanaryPromoting   CanaryStatus = "promoting"
-	CanaryRollingBack CanaryStatus = "rolling_back"
-	CanaryCompleted   CanaryStatus = "completed"
-	CanaryRolledBack  CanaryStatus = "rolled_back"
+	CanaryActive      = domain.CanaryActive
+	CanaryPromoting   = domain.CanaryPromoting
+	CanaryRollingBack = domain.CanaryRollingBack
+	CanaryCompleted   = domain.CanaryCompleted
+	CanaryRolledBack  = domain.CanaryRolledBack
 )
 
 // AutoPromoteConfig defines automatic promotion thresholds and schedule.

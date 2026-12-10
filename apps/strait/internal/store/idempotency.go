@@ -16,6 +16,8 @@ import (
 	"slices"
 	"time"
 
+	"strait/internal/domain"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
@@ -23,10 +25,10 @@ import (
 
 // IdempotencyStatus represents the result of trying to acquire an idempotency key.
 const (
-	IdempotencyAcquired = "acquired"  // We inserted a pending row; caller should execute the handler.
-	IdempotencyPending  = "pending"   // Another request owns the key and is still processing.
-	IdempotencyComplete = "completed" // A previous request completed; cached response is available.
-	IdempotencyMismatch = "mismatch"  // The key belongs to a request with another hash.
+	IdempotencyAcquired = "acquired"                             // We inserted a pending row; caller should execute the handler.
+	IdempotencyPending  = string(domain.IdempotencyKeyPending)   // Another request owns the key and is still processing.
+	IdempotencyComplete = string(domain.IdempotencyKeyCompleted) // A previous request completed; cached response is available.
+	IdempotencyMismatch = "mismatch"                             // The key belongs to a request with another hash.
 )
 
 // idempotencyRequestMAC is the form a request hash is stored in. A request body

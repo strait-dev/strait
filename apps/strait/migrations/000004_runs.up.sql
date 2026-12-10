@@ -104,7 +104,8 @@ CREATE TABLE idempotency_keys (
     response_body jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone DEFAULT (now() + '24:00:00'::interval) NOT NULL,
-    response_headers jsonb
+    response_headers jsonb,
+    CONSTRAINT idempotency_keys_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'completed'::text])))
 );
 
 -- One row per idempotency key of a job or workflow: the run that a repeat of

@@ -39,12 +39,12 @@ const (
 
 // Outcomes a finished run is counted under.
 const (
-	outcomeCompleted = "completed"
-	outcomeFailed    = "failed"
-	outcomeTimedOut  = "timed_out"
-	outcomeCrashed   = "crashed"
-	outcomeCanceled  = "canceled"
-	outcomeExpired   = "expired"
+	outcomeCompleted = string(domain.RunStatsCompleted)
+	outcomeFailed    = string(domain.RunStatsFailed)
+	outcomeTimedOut  = string(domain.RunStatsTimedOut)
+	outcomeCrashed   = string(domain.RunStatsCrashed)
+	outcomeCanceled  = string(domain.RunStatsCanceled)
+	outcomeExpired   = string(domain.RunStatsExpired)
 )
 
 // JobRunSample is one finished run of a job.
