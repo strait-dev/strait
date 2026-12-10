@@ -133,7 +133,8 @@ func TestCFG037LegacyVariableNames(t *testing.T) {
 		out := buf.String()
 		assert.Contains(t, out, "EVENT_TRIGGER_RETENTION_DAYS")
 		assert.Contains(t, out, "EVENT_TRIGGER_RETENTION")
-		assert.NotContains(t, out, "77", "the value is never logged")
+		// A whole-token match, so digits inside the log timestamp do not count.
+		assert.NotRegexp(t, `\b77\b`, out, "the value is never logged")
 	})
 	t.Run("CFG-037 both set to the same setting: accepted with a warning", func(t *testing.T) {
 		logger, buf := captureWarnings(t)
