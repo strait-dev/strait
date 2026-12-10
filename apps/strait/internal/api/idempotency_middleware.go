@@ -154,6 +154,17 @@ func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, sco
 	}
 }
 
+type idempotencyForgetKey struct{}
+
+// forgetIdempotentResult keeps the response of this request out of the
+// idempotency cache, so a retry with the same key runs it again. A handler that
+// answers 2xx although the server failed part of the work calls it.
+func forgetIdempotentResult(ctx context.Context) {
+	if forget, ok := ctx.Value(idempotencyForgetKey{}).(*bool); ok {
+		*forget = true
+	}
+}
+
 // idempotencyMiddleware intercepts POST requests that carry an Idempotency-Key
 // (or X-Idempotency-Key) header. It implements the insert-pending-first pattern:
 //
@@ -165,8 +176,9 @@ func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, sco
 //
 // The composite key is a hash of (actor, path, env, key) so two callers in
 // the same project who pick the same Idempotency-Key string never share a
-// cache entry. Only 2xx responses are cached; error responses delete the
-// pending row so the key can be retried.
+// cache entry. Only 2xx responses are cached; error responses, and a response
+// its handler marked with forgetIdempotentResult, delete the pending row so the
+// key can be retried.
 //
 // When the request runs inside the per-request transaction (rlsTxMiddleware),
 // the pending row, the key result, and a release of the key are all written
@@ -322,7 +334,8 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 				}
 			}()
 
-			next.ServeHTTP(cw, r)
+			forget := new(bool)
+			next.ServeHTTP(cw, r.WithContext(context.WithValue(r.Context(), idempotencyForgetKey{}, forget)))
 
 			// If the captured body overflowed the cap, the caller still
 			// got the full response but we cannot memoize a truncated
@@ -338,7 +351,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 
 			// Only cache 2xx responses. Error responses delete the pending
 			// row so the client can retry with the same key.
-			if cw.statusCode < 200 || cw.statusCode >= 300 {
+			if cw.statusCode < 200 || cw.statusCode >= 300 || *forget {
 				release()
 				return
 			}

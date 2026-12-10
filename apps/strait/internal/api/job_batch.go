@@ -54,6 +54,14 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many jobs in batch (max %d)", maxBatchSize))
 	}
 
+	// Without a request transaction each item commits on its own and holds
+	// nothing for the next one.
+	if tx, ok := store.TxFromContext(ctx); ok {
+		if err := store.LockJobBatchCreate(ctx, tx, projectIDFromContext(ctx)); err != nil {
+			return nil, internalError("failed to create jobs", err)
+		}
+	}
+
 	var resp BatchCreateJobsResponse
 	for i, jobReq := range req.Jobs {
 		// A statement the database refuses aborts the transaction it ran on, so
@@ -66,7 +74,11 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 			return err
 		})
 		if err != nil {
-			message, _ := itemFailure(ctx, "batch job create", err, "index", i)
+			message, serverFault := itemFailure(ctx, "batch job create", err, "index", i)
+			if serverFault {
+				// A retry with the same key must try the item again.
+				forgetIdempotentResult(ctx)
+			}
 			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: message})
 			continue
 		}

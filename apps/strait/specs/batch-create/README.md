@@ -1,0 +1,37 @@
+# Batch create
+
+## Promise
+
+Two batch creates of one project never deadlock, whatever order they send their slugs in: each slug
+is stored once, and every other item for it is refused as a slug conflict.
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `Start` | `api.handleBatchCreateJobs` takes `store.LockJobBatchCreate`, a transaction advisory lock on the project, before its first item; a single create takes none |
+| `Insert` | `api.createJob` inside the item's savepoint inserts a free slug and the request transaction keeps it |
+| `Conflict` | the insert meets a stored slug: unique violation, the item's savepoint rolls back |
+| `Wait` | the unique index of `jobs (project_id, slug)` makes an insert wait for the transaction that holds the slug |
+| `Detect` | Postgres deadlock detection: SQLSTATE 40P01 fails one waiting insert, its savepoint rolls back, the transaction keeps its earlier slugs |
+| `Commit` | `api.rlsTxMiddleware` commits the request transaction |
+
+## Run
+
+```sh
+# npm install -g everystate; `make specs` from apps/strait runs every spec
+cd apps/strait/specs/batch-create
+everystate BatchCreate.tla                                  # exit 0
+everystate -config BatchCreateBroken.cfg BatchCreate.tla    # exit 12, NoDeadlock
+```
+
+`BatchCreateBroken.cfg` drops the project lock, which is how batch create behaved when each item got
+a savepoint: two batches with the same slugs in different orders deadlock once per item, and the
+victim's item reports an internal error.
+
+## Bounds and limits
+
+Two batches and one single create over three slugs, every order of the slugs in each batch. The
+model leaves out the admission locks of a configured jobs limit: every create takes them in one
+order (jobs, then cron schedules) before it inserts. A batch without a request transaction (an
+internal caller that names no project) commits each item on its own and holds nothing between items.
