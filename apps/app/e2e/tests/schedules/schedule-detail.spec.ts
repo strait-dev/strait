@@ -85,7 +85,9 @@ test.describe("Schedule detail page", () => {
     await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   });
 
-  test("shows not-found state for invalid schedule IDs", async ({ page }) => {
+  test("REST-264 shows not-found state for invalid schedule IDs", async ({
+    page,
+  }) => {
     await expectNotFoundOnLoad(
       page,
       "/app/schedules/not-a-real-schedule",
@@ -93,7 +95,9 @@ test.describe("Schedule detail page", () => {
     );
   });
 
-  test("shows not-found state on a client navigation", async ({ page }) => {
+  test("REST-264 shows not-found state on a client navigation", async ({
+    page,
+  }) => {
     await expectNotFoundOnNavigation(page, {
       from: "/app/schedules",
       path: "/app/schedules/not-a-real-schedule",

@@ -78,7 +78,9 @@ test.describe("Run detail page", () => {
     }
   });
 
-  test("shows not-found state for invalid run IDs", async ({ page }) => {
+  test("REST-264 shows not-found state for invalid run IDs", async ({
+    page,
+  }) => {
     await expectNotFoundOnLoad(
       page,
       "/app/runs/not-a-real-run",
@@ -86,7 +88,9 @@ test.describe("Run detail page", () => {
     );
   });
 
-  test("shows not-found state on a client navigation", async ({ page }) => {
+  test("REST-264 shows not-found state on a client navigation", async ({
+    page,
+  }) => {
     await expectNotFoundOnNavigation(page, {
       from: "/app/runs",
       path: "/app/runs/not-a-real-run",
