@@ -630,6 +630,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	accepted, _ := limitedLoad.Stop()
 	doomedAccepted, _ := doomedLoad.Stop()
 	require.NoError(t, killErr, stats.String())
+	assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
 	for k, v := range doomedAccepted {
 		accepted[k] = v
 	}

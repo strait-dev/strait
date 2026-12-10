@@ -147,6 +147,7 @@ func TestTimerDueDuringFailover(t *testing.T) {
 	}
 	stats, err := RunKills(ctx, KillPlan{Kills: kills, Targets: workers, MinGap: 500 * time.Millisecond, MaxGap: 2 * time.Second})
 	require.NoError(t, err, stats.String())
+	assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
 	require.NoError(t, waitUntil(ctx, first.Add(window)))
 
 	rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
