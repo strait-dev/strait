@@ -140,6 +140,18 @@ func TestSelfhostComposeStack(t *testing.T) {
 		assert.NotContains(t, api["RESEND_API_KEY"], "re_selfhost_placeholder")
 	})
 
+	// The API validates a drain URL and the worker in the same process dials it, so the
+	// list the operator writes has to reach that service. Empty refuses every private drain.
+	t.Run("CFG-051 the log drain allowlist reaches the server, empty by default", func(t *testing.T) {
+		t.Parallel()
+		const name = "LOG_DRAIN_ALLOWED_PRIVATE_HOSTS"
+		value, set := selfhost["strait"].Environment[name]
+		require.True(t, set, "the server service must be given %s", name)
+		assert.Empty(t, resolveCompose(t, value, nil))
+		assert.Equal(t, "10.20.0.0/16,loki.internal",
+			resolveCompose(t, value, map[string]string{name: "10.20.0.0/16,loki.internal"}))
+	})
+
 	t.Run("the API allows the dashboard origin unless CORS_ALLOWED_ORIGINS is set", func(t *testing.T) {
 		t.Parallel()
 		cors := selfhost["strait"].Environment["CORS_ALLOWED_ORIGINS"]

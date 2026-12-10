@@ -101,6 +101,9 @@ services:
       # placeholder key.
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
+      # Private destinations a log drain may reach (host names, addresses, CIDR
+      # ranges, comma separated). Empty refuses every private drain.
+      LOG_DRAIN_ALLOWED_PRIVATE_HOSTS: ${LOG_DRAIN_ALLOWED_PRIVATE_HOSTS:-}
     depends_on:
       strait-roles:
         condition: service_completed_successfully

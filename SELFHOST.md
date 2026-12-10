@@ -53,6 +53,10 @@ email, on a domain verified in your Resend account. It has no default: with a re
 the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting. The API
 works without any of this.
 
+A log drain may not point into your network unless you allow it: set
+`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` in `.env.selfhost` to the host names, addresses, or CIDR ranges of
+your collectors. It is passed to the API and is empty by default.
+
 A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
 run `make selfhost-reset`, which deletes the data and the secrets, and start again.
 
