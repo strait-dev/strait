@@ -27,15 +27,18 @@ var allowAllPrivate = &PrivateAllowlist{all: true}
 // and host-side services that answer any guest, so a listed range that spans
 // one (a whole /16, say) still refuses it.
 var neverAllowedNets = mustParseNets(
-	"169.254.0.0/16",     // link-local, including the 169.254.169.254 metadata address
-	"fe80::/10",          // IPv6 link-local
-	"0.0.0.0/8",          // unspecified
-	"::/128",             // IPv6 unspecified: the host's own loopback answers a dial to it
-	"224.0.0.0/4",        // multicast
-	"ff00::/8",           // IPv6 multicast
-	"168.63.129.16/32",   // Azure wire server
-	"100.100.100.200/32", // Alibaba metadata
-	"fd00:ec2::254/128",  // AWS IMDS over IPv6
+	"169.254.0.0/16",         // link-local, including the 169.254.169.254 metadata address
+	"fe80::/10",              // IPv6 link-local
+	"0.0.0.0/8",              // unspecified
+	"::/128",                 // IPv6 unspecified: the host's own loopback answers a dial to it
+	"224.0.0.0/4",            // multicast
+	"ff00::/8",               // IPv6 multicast
+	"168.63.129.16/32",       // Azure wire server
+	"100.100.100.200/32",     // Alibaba metadata
+	"fd00:ec2::254/128",      // AWS IMDS over IPv6
+	"fd00:ec2::23/128",       // AWS EKS Pod Identity Agent over IPv6
+	"fd20:ce::254/128",       // Google Cloud metadata over IPv6
+	"fd00:c1::a9fe:a9fe/128", // Oracle Cloud IMDS over IPv6
 )
 
 // neverAllowedHosts are the metadata names no list can open.

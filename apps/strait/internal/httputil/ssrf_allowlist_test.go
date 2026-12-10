@@ -2,6 +2,7 @@ package httputil
 
 import (
 	"context"
+	"net"
 	"sync/atomic"
 	"testing"
 
@@ -246,5 +247,30 @@ func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 		_, err = newExternalTransport(nil, rec.dial).DialContext(context.Background(), "tcp", "127.0.0.1:80")
 		require.Error(t, err)
 		assert.Empty(t, rec.addrs())
+	})
+}
+
+func TestEVT279_ListNeverOpensCloudCredentialAddressesOverIPv6(t *testing.T) {
+	// GCP and OCI metadata, AWS IMDS, and the EKS Pod Identity Agent.
+	addresses := []string{"fd20:ce::254", "fd00:c1::a9fe:a9fe", "fd00:ec2::254", "fd00:ec2::23"}
+
+	t.Run("EVT-279 a listed range that spans them does not open them", func(t *testing.T) {
+		broad := mustAllowlist(t, "fd00::/8")
+		for _, address := range addresses {
+			rec := &dialRecorder{}
+			_, err := safeDialContext(broad, rec.dial)(context.Background(), "tcp", net.JoinHostPort(address, "80"))
+			require.Error(t, err, address)
+			assert.Empty(t, rec.addrs(), address)
+			require.Error(t, Allowing(broad).Validate(context.Background(), "http://["+address+"]/"), address)
+		}
+		require.NoError(t, Allowing(broad).Validate(context.Background(), "http://[fd20:ce::253]/"), "a neighbor is in the range")
+	})
+
+	t.Run("EVT-279 nor does a listed name that resolves to one", func(t *testing.T) {
+		named := mustAllowlist(t, "collector.corp.example")
+		for _, address := range addresses {
+			setLookup(t, func(string) ([]string, error) { return []string{address}, nil })
+			require.Error(t, Allowing(named).Validate(context.Background(), "http://collector.corp.example/"), address)
+		}
 	})
 }
