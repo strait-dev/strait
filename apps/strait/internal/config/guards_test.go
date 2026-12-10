@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -47,4 +48,37 @@ func TestCFG027ProfilingNeedsASecret(t *testing.T) {
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "short-pw-value")
 	})
+}
+
+// CFG-024: the stage comes from STRAIT_ENV alone. SENTRY_ENVIRONMENT defaults to
+// development, so reading the stage from a label would relax every deployment.
+func TestCFG024ObservabilityLabelsDoNotRelaxTheStage(t *testing.T) {
+	guards := []struct{ name, variable, value string }{
+		{"database without TLS", "DATABASE_URL", "postgres://db.internal/test?sslmode=disable"},
+		{"raised route rate limit", "ROUTE_RATE_LIMIT_MULTIPLIER", "2"},
+	}
+	labels := []struct{ variable, value string }{
+		{"SENTRY_ENVIRONMENT", "development"},
+		{"SENTRY_ENVIRONMENT", "dev"},
+		{"SENTRY_ENVIRONMENT", "test"},
+		{"OTEL_RESOURCE_ATTRIBUTES", "deployment.environment.name=development"},
+	}
+	for _, label := range labels {
+		for _, guard := range guards {
+			t.Run("CFG-024 "+label.variable+"="+label.value+" keeps the guard on "+guard.name, func(t *testing.T) {
+				setRequiredEnv(t)
+				require.NoError(t, os.Unsetenv("STRAIT_ENV"))
+				t.Setenv(label.variable, label.value)
+
+				cfg, err := Load()
+				require.NoError(t, err, "control: the baseline starts at the production stage")
+				require.Equal(t, "production", cfg.DeploymentEnvironment)
+
+				t.Setenv(guard.variable, guard.value)
+				_, err = Load()
+				require.Error(t, err)
+				assert.Equal(t, guard.variable, loadErrorField(t, err))
+			})
+		}
+	}
 }

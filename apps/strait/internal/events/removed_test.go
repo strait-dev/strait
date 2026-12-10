@@ -23,10 +23,11 @@ func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 	out, err := list.Output()
 	require.NoError(t, err)
 
-	// Files that name the removed things in order to refuse them, and release
-	// notes.
+	// Files that name the removed things in order to refuse them or to test the
+	// warning for them, and release notes.
 	allowed := map[string]bool{
 		"apps/strait/internal/config/removed_env.go":                                        true,
+		"apps/strait/internal/config/removed_env_test.go":                                   true,
 		"apps/strait/internal/migrationlint/final_schema_retired_names_integration_test.go": true,
 		"apps/strait/internal/events/removed_test.go":                                       true,
 	}
