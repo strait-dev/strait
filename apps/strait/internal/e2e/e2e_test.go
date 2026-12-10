@@ -637,30 +637,32 @@ func TestE2E_FullLifecycle(t *testing.T) {
 }
 
 func TestE2E_IdempotentTrigger_RUNS019(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-010 a repeated idempotent trigger returns the same run", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-idempotent-" + newID())
-	job := createJob(t, projectID, "Idempotent", "idempotent-"+newID())
-	jobID := asString(t, job, "id")
-	idempotencyKey := "idem-" + newID()
+		projectID := testutil.ID("proj-idempotent-" + newID())
+		job := createJob(t, projectID, "Idempotent", "idempotent-"+newID())
+		jobID := asString(t, job, "id")
+		idempotencyKey := "idem-" + newID()
 
-	first := triggerJob(t, jobID, `{"payload":{"x":1}}`, idempotencyKey)
-	second := triggerJob(t, jobID, `{"payload":{"x":2}}`, idempotencyKey)
-	require.Equal(t, asString(t, second,
-		"id"),
-		asString(t, first,
-			"id",
-		))
+		first := triggerJob(t, jobID, `{"payload":{"x":1}}`, idempotencyKey)
+		second := triggerJob(t, jobID, `{"payload":{"x":2}}`, idempotencyKey)
+		require.Equal(t, asString(t, second,
+			"id"),
+			asString(t, first,
+				"id",
+			))
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		w := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	runs := mustDecodeList(t, w)
-	require.Len(t, runs,
-		1,
-	)
+		runs := mustDecodeList(t, w)
+		require.Len(t, runs,
+			1,
+		)
+	})
 }
 
 func TestE2E_DelayedRun(t *testing.T) {
@@ -698,29 +700,31 @@ func TestE2E_DelayedRun(t *testing.T) {
 }
 
 func TestE2E_PriorityOrdering(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-009 a higher priority run is claimed first", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-priority-" + newID())
-	job := createJob(t, projectID, "Priority", "priority-"+newID())
-	jobID := asString(t, job, "id")
-	q := newIsolatedQueue(t)
-	primeHTTPQueue(t, q)
+		projectID := testutil.ID("proj-priority-" + newID())
+		job := createJob(t, projectID, "Priority", "priority-"+newID())
+		jobID := asString(t, job, "id")
+		q := newIsolatedQueue(t)
+		primeHTTPQueue(t, q)
 
-	run0 := triggerJob(t, jobID, `{"payload":{},"priority":0}`, "")
-	run10 := triggerJob(t, jobID, `{"payload":{},"priority":10}`, "")
-	run5 := triggerJob(t, jobID, `{"payload":{},"priority":5}`, "")
+		run0 := triggerJob(t, jobID, `{"payload":{},"priority":0}`, "")
+		run10 := triggerJob(t, jobID, `{"payload":{},"priority":10}`, "")
+		run5 := triggerJob(t, jobID, `{"payload":{},"priority":5}`, "")
 
-	_ = run0
-	_ = run5
+		_ = run0
+		_ = run5
 
-	dequeued := dequeueRunEventually(t, q)
-	require.Equal(t, 10,
-		dequeued.
-			Priority,
-	)
-	require.Equal(t, asString(t, run10,
-		"id"),
-		dequeued.ID)
+		dequeued := dequeueRunEventually(t, q)
+		require.Equal(t, 10,
+			dequeued.
+				Priority,
+		)
+		require.Equal(t, asString(t, run10,
+			"id"),
+			dequeued.ID)
+	})
 }
 
 func TestE2E_ListRunsByProject(t *testing.T) {

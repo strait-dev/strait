@@ -177,32 +177,34 @@ func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 }
 
 func TestE2E_JobVersioning_RunStamped(t *testing.T) {
-	mustCleanAdv(t)
-	projectID := testutil.ID(advUnique("proj-run-stamped"))
-	job := advCreateJob(t, projectID, advUnique("job-run-stamped"), "Stamped Job", "", 0)
-	jobID := job["id"].(string)
+	t.Run("E2E-012 a run is stamped with and uses its job version", func(t *testing.T) {
+		mustCleanAdv(t)
+		projectID := testutil.ID(advUnique("proj-run-stamped"))
+		job := advCreateJob(t, projectID, advUnique("job-run-stamped"), "Stamped Job", "", 0)
+		jobID := job["id"].(string)
 
-	trigger1 := advTriggerRun(t, jobID)
-	run1ID := trigger1["id"].(string)
-	r1 := advDoReq(t, http.MethodGet, "/v1/runs/"+run1ID, "")
-	require.Equal(t, http.
-		StatusOK,
-		r1.Code)
-	require.Equal(t, 1, int(advDecodeMap(t, r1)["job_version"].(float64)))
+		trigger1 := advTriggerRun(t, jobID)
+		run1ID := trigger1["id"].(string)
+		r1 := advDoReq(t, http.MethodGet, "/v1/runs/"+run1ID, "")
+		require.Equal(t, http.
+			StatusOK,
+			r1.Code)
+		require.Equal(t, 1, int(advDecodeMap(t, r1)["job_version"].(float64)))
 
-	if w := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Stamped Job V2"}`); w.Code != http.StatusOK {
-		require.Failf(t, "test failure",
+		if w := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Stamped Job V2"}`); w.Code != http.StatusOK {
+			require.Failf(t, "test failure",
 
-			"patch status = %d; body = %s", w.Code, w.Body.String())
-	}
+				"patch status = %d; body = %s", w.Code, w.Body.String())
+		}
 
-	trigger2 := advTriggerRun(t, jobID)
-	run2ID := trigger2["id"].(string)
-	r2 := advDoReq(t, http.MethodGet, "/v1/runs/"+run2ID, "")
-	require.Equal(t, http.
-		StatusOK,
-		r2.Code)
-	require.Equal(t, 2, int(advDecodeMap(t, r2)["job_version"].(float64)))
+		trigger2 := advTriggerRun(t, jobID)
+		run2ID := trigger2["id"].(string)
+		r2 := advDoReq(t, http.MethodGet, "/v1/runs/"+run2ID, "")
+		require.Equal(t, http.
+			StatusOK,
+			r2.Code)
+		require.Equal(t, 2, int(advDecodeMap(t, r2)["job_version"].(float64)))
+	})
 }
 
 func TestE2E_APIKey_CreateAndList(t *testing.T) {

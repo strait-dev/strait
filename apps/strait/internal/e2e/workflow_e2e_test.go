@@ -170,85 +170,87 @@ func findStepRunByRef(t *testing.T, stepRuns []domain.WorkflowStepRun, stepRef s
 }
 
 func TestE2E_WorkflowRetryFromFailed(t *testing.T) {
-	mustCleanWf(t)
-	srv := wfSetup(t)
-	ctx := context.Background()
+	t.Run("E2E-025 a retry resumes at the failed step", func(t *testing.T) {
+		mustCleanWf(t)
+		srv := wfSetup(t)
+		ctx := context.Background()
 
-	projectID := testutil.ID("proj-wf-retry-" + newID())
-	jobA := wfCreateJob(t, srv, projectID, "Step A Job", "wf-step-a-"+newID())
-	jobB := wfCreateJob(t, srv, projectID, "Step B Job", "wf-step-b-"+newID())
+		projectID := testutil.ID("proj-wf-retry-" + newID())
+		jobA := wfCreateJob(t, srv, projectID, "Step A Job", "wf-step-a-"+newID())
+		jobB := wfCreateJob(t, srv, projectID, "Step B Job", "wf-step-b-"+newID())
 
-	wf := wfCreateWorkflow(t, srv, projectID, "Retry Workflow", "wf-retry-"+newID(), []map[string]any{
-		{"step_ref": "A", "job_id": asString(t, jobA, "id")},
-		{"step_ref": "B", "job_id": asString(t, jobB, "id"), "depends_on": []string{"A"}},
-	})
+		wf := wfCreateWorkflow(t, srv, projectID, "Retry Workflow", "wf-retry-"+newID(), []map[string]any{
+			{"step_ref": "A", "job_id": asString(t, jobA, "id")},
+			{"step_ref": "B", "job_id": asString(t, jobB, "id"), "depends_on": []string{"A"}},
+		})
 
-	triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, map[string]any{"seed": "x"}, nil)
-	originalRunID := asString(t, triggered, "id")
+		triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, map[string]any{"seed": "x"}, nil)
+		originalRunID := asString(t, triggered, "id")
 
-	origStepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, originalRunID, 10000, nil)
-	require.NoError(t, err)
+		origStepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, originalRunID, 10000, nil)
+		require.NoError(t, err)
 
-	stepA := findStepRunByRef(t, origStepRuns, "A")
-	stepB := findStepRunByRef(t, origStepRuns, "B")
-	require.NoError(t, testStore.
-		UpdateStepRunStatus(ctx, stepA.
-			ID, domain.
-			StepCompleted,
-			map[string]any{"finished_at": time.Now().
-				UTC(),
-				"output": json.RawMessage(`{"ok":true}`)}))
-	require.NoError(t, testStore.
-		UpdateStepRunStatus(ctx, stepB.
-			ID, domain.
-			StepFailed,
-			map[string]any{"finished_at": time.
-				Now().UTC(), "error": "step b failed"}))
-	require.NoError(t, testStore.
-		UpdateWorkflowRunStatus(ctx, originalRunID,
+		stepA := findStepRunByRef(t, origStepRuns, "A")
+		stepB := findStepRunByRef(t, origStepRuns, "B")
+		require.NoError(t, testStore.
+			UpdateStepRunStatus(ctx, stepA.
+				ID, domain.
+				StepCompleted,
+				map[string]any{"finished_at": time.Now().
+					UTC(),
+					"output": json.RawMessage(`{"ok":true}`)}))
+		require.NoError(t, testStore.
+			UpdateStepRunStatus(ctx, stepB.
+				ID, domain.
+				StepFailed,
+				map[string]any{"finished_at": time.
+					Now().UTC(), "error": "step b failed"}))
+		require.NoError(t, testStore.
+			UpdateWorkflowRunStatus(ctx, originalRunID,
 
-			domain.WfStatusRunning,
-			domain.
-				WfStatusFailed,
-			map[string]any{
-				"finished_at": time.Now().UTC(), "error": "failed for retry test",
-			}))
+				domain.WfStatusRunning,
+				domain.
+					WfStatusFailed,
+				map[string]any{
+					"finished_at": time.Now().UTC(), "error": "failed for retry test",
+				}))
 
-	retryResp := wfDoReq(t, srv, http.MethodPost, "/v1/workflow-runs/"+originalRunID+"/retry", "")
-	require.Equal(t, http.
-		StatusCreated,
-		retryResp.
-			Code)
+		retryResp := wfDoReq(t, srv, http.MethodPost, "/v1/workflow-runs/"+originalRunID+"/retry", "")
+		require.Equal(t, http.
+			StatusCreated,
+			retryResp.
+				Code)
 
-	newRun := mustDecodeObject(t, retryResp)
-	newRunID := asString(t, newRun, "id")
-	require.Equal(t, string(domain.
-		WfStatusRunning,
-	), asString(t,
-		newRun, "status",
-	))
-	require.Equal(t, originalRunID,
-
-		asString(t,
-			newRun, "retry_of_run_id",
+		newRun := mustDecodeObject(t, retryResp)
+		newRunID := asString(t, newRun, "id")
+		require.Equal(t, string(domain.
+			WfStatusRunning,
+		), asString(t,
+			newRun, "status",
 		))
+		require.Equal(t, originalRunID,
 
-	newStepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, newRunID, 10000, nil)
-	require.NoError(t, err)
+			asString(t,
+				newRun, "retry_of_run_id",
+			))
 
-	newStepA := findStepRunByRef(t, newStepRuns, "A")
-	newStepB := findStepRunByRef(t, newStepRuns, "B")
-	require.Equal(t, domain.
-		StepCompleted,
-		newStepA.
-			Status)
-	require.False(t, newStepB.
-		Status !=
-		domain.
-			StepPending && newStepB.
-		Status !=
-		domain.
-			StepRunning)
+		newStepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, newRunID, 10000, nil)
+		require.NoError(t, err)
+
+		newStepA := findStepRunByRef(t, newStepRuns, "A")
+		newStepB := findStepRunByRef(t, newStepRuns, "B")
+		require.Equal(t, domain.
+			StepCompleted,
+			newStepA.
+				Status)
+		require.False(t, newStepB.
+			Status !=
+			domain.
+				StepPending && newStepB.
+			Status !=
+			domain.
+				StepRunning)
+	})
 }
 
 func TestE2E_WorkflowSkipStep(t *testing.T) {
@@ -431,72 +433,76 @@ func TestE2E_WorkflowRunLabels(t *testing.T) {
 }
 
 func TestE2E_WorkflowTemplateSubstitution(t *testing.T) {
-	mustCleanWf(t)
-	srv := wfSetup(t)
-	ctx := context.Background()
+	t.Run("E2E-028 template values are substituted", func(t *testing.T) {
+		mustCleanWf(t)
+		srv := wfSetup(t)
+		ctx := context.Background()
 
-	projectID := testutil.ID("proj-wf-template-" + newID())
-	job := wfCreateJob(t, srv, projectID, "Template Job", "wf-template-job-"+newID())
-	wf := wfCreateWorkflow(t, srv, projectID, "Template Workflow", "wf-template-"+newID(), []map[string]any{
-		{
-			"step_ref": "A",
-			"job_id":   asString(t, job, "id"),
-			"payload": map[string]any{
-				"message": "hello {{var_name}}",
-				"value":   "{{var_name}}",
+		projectID := testutil.ID("proj-wf-template-" + newID())
+		job := wfCreateJob(t, srv, projectID, "Template Job", "wf-template-job-"+newID())
+		wf := wfCreateWorkflow(t, srv, projectID, "Template Workflow", "wf-template-"+newID(), []map[string]any{
+			{
+				"step_ref": "A",
+				"job_id":   asString(t, job, "id"),
+				"payload": map[string]any{
+					"message": "hello {{var_name}}",
+					"value":   "{{var_name}}",
+				},
 			},
-		},
+		})
+
+		triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, map[string]any{"var_name": "resolved_value"}, nil)
+		runID := asString(t, triggered, "id")
+
+		stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 10000, nil)
+		require.NoError(t, err)
+
+		stepA := findStepRunByRef(t, stepRuns, "A")
+		require.NotEmpty(t, stepA.JobRunID)
+
+		jobRun, err := testStore.GetRun(ctx, stepA.JobRunID)
+		require.NoError(t, err)
+
+		var payload map[string]any
+		require.NoError(t, json.
+			Unmarshal(jobRun.Payload,
+				&payload),
+		)
+		require.Equal(t, "hello resolved_value",
+
+			payload["message"],
+		)
+		require.Equal(t, "resolved_value",
+
+			payload["value"])
 	})
-
-	triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, map[string]any{"var_name": "resolved_value"}, nil)
-	runID := asString(t, triggered, "id")
-
-	stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 10000, nil)
-	require.NoError(t, err)
-
-	stepA := findStepRunByRef(t, stepRuns, "A")
-	require.NotEmpty(t, stepA.JobRunID)
-
-	jobRun, err := testStore.GetRun(ctx, stepA.JobRunID)
-	require.NoError(t, err)
-
-	var payload map[string]any
-	require.NoError(t, json.
-		Unmarshal(jobRun.Payload,
-			&payload),
-	)
-	require.Equal(t, "hello resolved_value",
-
-		payload["message"],
-	)
-	require.Equal(t, "resolved_value",
-
-		payload["value"])
 }
 
 func TestE2E_WorkflowStepOverrides(t *testing.T) {
-	mustCleanWf(t)
-	srv := wfSetup(t)
-	ctx := context.Background()
+	t.Run("E2E-028 step overrides apply to the triggered run", func(t *testing.T) {
+		mustCleanWf(t)
+		srv := wfSetup(t)
+		ctx := context.Background()
 
-	projectID := testutil.ID("proj-wf-overrides-" + newID())
-	jobA := wfCreateJob(t, srv, projectID, "Override A", "wf-override-a-"+newID())
-	jobB := wfCreateJob(t, srv, projectID, "Override B", "wf-override-b-"+newID())
+		projectID := testutil.ID("proj-wf-overrides-" + newID())
+		jobA := wfCreateJob(t, srv, projectID, "Override A", "wf-override-a-"+newID())
+		jobB := wfCreateJob(t, srv, projectID, "Override B", "wf-override-b-"+newID())
 
-	wf := wfCreateWorkflow(t, srv, projectID, "Overrides Workflow", "wf-overrides-"+newID(), []map[string]any{
-		{"step_ref": "A", "job_id": asString(t, jobA, "id")},
-		{"step_ref": "B", "job_id": asString(t, jobB, "id")},
+		wf := wfCreateWorkflow(t, srv, projectID, "Overrides Workflow", "wf-overrides-"+newID(), []map[string]any{
+			{"step_ref": "A", "job_id": asString(t, jobA, "id")},
+			{"step_ref": "B", "job_id": asString(t, jobB, "id")},
+		})
+
+		triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, nil, []domain.StepOverride{{StepRef: "B", Enabled: false}})
+		runID := asString(t, triggered, "id")
+
+		stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 10000, nil)
+		require.NoError(t, err)
+		require.Len(t, stepRuns,
+
+			1)
+		require.Equal(t, "A",
+
+			stepRuns[0].StepRef)
 	})
-
-	triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, nil, []domain.StepOverride{{StepRef: "B", Enabled: false}})
-	runID := asString(t, triggered, "id")
-
-	stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, stepRuns,
-
-		1)
-	require.Equal(t, "A",
-
-		stepRuns[0].StepRef)
 }

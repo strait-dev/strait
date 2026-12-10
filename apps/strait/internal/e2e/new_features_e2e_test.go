@@ -59,39 +59,41 @@ func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 }
 
 func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-006 replaying a dead letter run creates a new run", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-dlq-replay-" + newID())
-	job := createJob(t, projectID, "DLQ Replay", "dlq-replay-"+newID())
-	jobID := asString(t, job, "id")
+		projectID := testutil.ID("proj-dlq-replay-" + newID())
+		job := createJob(t, projectID, "DLQ Replay", "dlq-replay-"+newID())
+		jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
-		`{"payload":{"test":"dlq-replay"}}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+			`{"payload":{"test":"dlq-replay"}}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	runID := asString(t, mustDecodeObject(t, w), "id")
+		runID := asString(t, mustDecodeObject(t, w), "id")
 
-	// Move to dead_letter
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError})
+		// Move to dead_letter
+		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
+		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError})
 
-	// Replay from DLQ
-	w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/dlq-replay", runID), "")
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		// Replay from DLQ
+		w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/dlq-replay", runID), "")
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	replayed := mustDecodeObject(t, w)
-	require.Equal(t, "queued", asString(t, replayed, "status"))
-	require.NotEqual(t, runID, asString(t, replayed, "id"))
-	require.Equal(t, runID, asString(t, replayed, "replay_of_run_id"))
+		replayed := mustDecodeObject(t, w)
+		require.Equal(t, "queued", asString(t, replayed, "status"))
+		require.NotEqual(t, runID, asString(t, replayed, "id"))
+		require.Equal(t, runID, asString(t, replayed, "replay_of_run_id"))
 
-	original, err := testStore.GetRun(context.Background(), runID)
-	require.NoError(t, err)
-	require.Equal(t, domain.RunStateDeadLetter, original.Status)
+		original, err := testStore.GetRun(context.Background(), runID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateDeadLetter, original.Status)
+	})
 }
 
 func TestE2E_DLQ_ReplayNonDLQRun_Fails_RUNS177(t *testing.T) {
@@ -213,88 +215,92 @@ func TestE2E_Debug_SetDebugMode(t *testing.T) {
 }
 
 func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-014 a run continues into a child run", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-continue-" + newID())
-	job := createJob(t, projectID, "Continue Job", "continue-job-"+newID())
-	jobID := asString(t, job, "id")
+		projectID := testutil.ID("proj-continue-" + newID())
+		job := createJob(t, projectID, "Continue Job", "continue-job-"+newID())
+		jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
-		`{"payload":{"test":"continue"}}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+			`{"payload":{"test":"continue"}}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	triggerResp := mustDecodeObject(t, w)
-	runID := asString(t, triggerResp, "id")
-	runToken := makeE2ERunToken(t, runID)
+		triggerResp := mustDecodeObject(t, w)
+		runID := asString(t, triggerResp, "id")
+		runToken := makeE2ERunToken(t, runID)
 
-	// Move run to executing
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
+		// Move run to executing
+		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
-	// SDK continue
-	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
-		`{"payload":{"continued":true}}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		// SDK continue
+		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
+			`{"payload":{"continued":true}}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	contRun := mustDecodeObject(t, w)
-	require.Equal(t, runID,
+		contRun := mustDecodeObject(t, w)
+		require.Equal(t, runID,
 
-		asString(t, contRun,
-			"continuation_of",
+			asString(t, contRun,
+				"continuation_of",
+			))
+		require.Equal(t, 1, asInt(t, contRun,
+			"lineage_depth",
 		))
-	require.Equal(t, 1, asInt(t, contRun,
-		"lineage_depth",
-	))
 
-	payload := contRun["payload"]
-	payloadBytes, _ := json.Marshal(payload)
-	require.NotEmpty(t, string(
-		payloadBytes,
-	))
+		payload := contRun["payload"]
+		payloadBytes, _ := json.Marshal(payload)
+		require.NotEmpty(t, string(
+			payloadBytes,
+		))
+	})
 }
 
 func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-014 a continuation inherits the payload", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-continue-inherit-" + newID())
-	job := createJob(t, projectID, "Inherit Job", "inherit-job-"+newID())
-	jobID := asString(t, job, "id")
+		projectID := testutil.ID("proj-continue-inherit-" + newID())
+		job := createJob(t, projectID, "Inherit Job", "inherit-job-"+newID())
+		jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
-		`{"payload":{"original":"data"}}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+			`{"payload":{"original":"data"}}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	triggerResp := mustDecodeObject(t, w)
-	runID := asString(t, triggerResp, "id")
-	runToken := makeE2ERunToken(t, runID)
+		triggerResp := mustDecodeObject(t, w)
+		runID := asString(t, triggerResp, "id")
+		runToken := makeE2ERunToken(t, runID)
 
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
+		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
-	// Continue WITHOUT payload — should inherit parent's
-	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken, `{}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		// Continue WITHOUT payload — should inherit parent's
+		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken, `{}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	contRun := mustDecodeObject(t, w)
-	payload := contRun["payload"]
-	payloadBytes, _ := json.Marshal(payload)
-	var p map[string]any
-	require.NoError(t, json.
-		Unmarshal(payloadBytes,
-			&p))
-	require.Equal(t, "data",
+		contRun := mustDecodeObject(t, w)
+		payload := contRun["payload"]
+		payloadBytes, _ := json.Marshal(payload)
+		var p map[string]any
+		require.NoError(t, json.
+			Unmarshal(payloadBytes,
+				&p))
+		require.Equal(t, "data",
 
-		p["original"])
+			p["original"])
+	})
 }
 
 func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
@@ -325,41 +331,43 @@ func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 }
 
 func TestE2E_RunContinuation_Lineage(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-014 a continuation chain keeps its lineage", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-lineage-" + newID())
-	job := createJob(t, projectID, "Lineage Job", "lineage-job-"+newID())
-	jobID := asString(t, job, "id")
+		projectID := testutil.ID("proj-lineage-" + newID())
+		job := createJob(t, projectID, "Lineage Job", "lineage-job-"+newID())
+		jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
-		`{"payload":{"test":"lineage"}}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+			`{"payload":{"test":"lineage"}}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	triggerResp := mustDecodeObject(t, w)
-	runID := asString(t, triggerResp, "id")
-	runToken := makeE2ERunToken(t, runID)
+		triggerResp := mustDecodeObject(t, w)
+		runID := asString(t, triggerResp, "id")
+		runToken := makeE2ERunToken(t, runID)
 
-	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
+		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
-	// Create continuation
-	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
-		`{"payload":{"step":1}}`)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		// Create continuation
+		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
+			`{"payload":{"step":1}}`)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	// Get lineage
-	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s/lineage", runID), "")
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		// Get lineage
+		w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s/lineage", runID), "")
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	lineage := mustDecodeList(t, w)
-	require.GreaterOrEqual(t, len(lineage), 2)
+		lineage := mustDecodeList(t, w)
+		require.GreaterOrEqual(t, len(lineage), 2)
+	})
 }
 
 func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {

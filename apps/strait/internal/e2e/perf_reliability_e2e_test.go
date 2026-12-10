@@ -122,77 +122,81 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 }
 
 func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-006 replayed dead letters link back to the original runs", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-bulk-dlq-" + newID())
-	job := createJob(t, projectID, "Bulk DLQ", "bulk-dlq-"+newID())
-	jobID := asString(t, job, "id")
+		projectID := testutil.ID("proj-bulk-dlq-" + newID())
+		job := createJob(t, projectID, "Bulk DLQ", "bulk-dlq-"+newID())
+		jobID := asString(t, job, "id")
 
-	first := triggerJob(t, jobID, `{"payload":{"n":1}}`, "")
-	second := triggerJob(t, jobID, `{"payload":{"n":2}}`, "")
+		first := triggerJob(t, jobID, `{"payload":{"n":1}}`, "")
+		second := triggerJob(t, jobID, `{"payload":{"n":2}}`, "")
 
-	runIDs := []string{asString(t, first, "id"), asString(t, second, "id")}
-	for _, runID := range runIDs {
-		require.NoError(t, testStore.
-			UpdateRunStatus(context.
-				Background(), runID,
-				domain.RunStateQueued,
-				domain.RunStateRunning,
-				nil,
-			))
-		require.NoError(t, testStore.
-			UpdateRunStatus(context.
-				Background(), runID,
-				domain.RunStateRunning,
-				domain.RunStateDeadLetter,
+		runIDs := []string{asString(t, first, "id"), asString(t, second, "id")}
+		for _, runID := range runIDs {
+			require.NoError(t, testStore.
+				UpdateRunStatus(context.
+					Background(), runID,
+					domain.RunStateQueued,
+					domain.RunStateRunning,
+					nil,
+				))
+			require.NoError(t, testStore.
+				UpdateRunStatus(context.
+					Background(), runID,
+					domain.RunStateRunning,
+					domain.RunStateDeadLetter,
 
-				map[string]any{"failure_reason": domain.FailureReasonJobError}))
-	}
+					map[string]any{"failure_reason": domain.FailureReasonJobError}))
+		}
 
-	body := fmt.Sprintf(`{"run_ids":["%s","%s"]}`, runIDs[0], runIDs[1])
-	w := doRequest(t, http.MethodPost, "/v1/runs/bulk-dlq-replay", body)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		body := fmt.Sprintf(`{"run_ids":["%s","%s"]}`, runIDs[0], runIDs[1])
+		w := doRequest(t, http.MethodPost, "/v1/runs/bulk-dlq-replay", body)
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	var response struct {
-		Replayed []domain.JobRun `json:"replayed"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	require.Len(t, response.Replayed, len(runIDs))
+		var response struct {
+			Replayed []domain.JobRun `json:"replayed"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		require.Len(t, response.Replayed, len(runIDs))
 
-	for i, runID := range runIDs {
-		original, err := testStore.GetRun(context.Background(), runID)
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateDeadLetter, original.Status)
+		for i, runID := range runIDs {
+			original, err := testStore.GetRun(context.Background(), runID)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateDeadLetter, original.Status)
 
-		replay, err := testStore.GetRun(context.Background(), response.Replayed[i].ID)
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateQueued, replay.Status)
-		require.Equal(t, runID, replay.ReplayOfRunID)
-		require.Equal(t, 1, replay.Attempt)
-	}
+			replay, err := testStore.GetRun(context.Background(), response.Replayed[i].ID)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateQueued, replay.Status)
+			require.Equal(t, runID, replay.ReplayOfRunID)
+			require.Equal(t, 1, replay.Attempt)
+		}
+	})
 }
 
 func TestE2E_APIResponsesIncludeSecurityHeaders(t *testing.T) {
-	w := doRequest(t, http.MethodGet, "/health", "")
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-	require.Equal(t, "nosniff",
+	t.Run("E2E-036 API responses carry the security headers", func(t *testing.T) {
+		w := doRequest(t, http.MethodGet, "/health", "")
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
+		require.Equal(t, "nosniff",
 
-		w.Header().Get("X-Content-Type-Options"))
-	require.Equal(t, "DENY",
+			w.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "DENY",
 
-		w.Header().Get("X-Frame-Options"))
-	require.Equal(t, "default-src 'none'",
+			w.Header().Get("X-Frame-Options"))
+		require.Equal(t, "default-src 'none'",
 
-		w.Header().
-			Get("Content-Security-Policy"))
-	require.Equal(t, "no-referrer",
+			w.Header().
+				Get("Content-Security-Policy"))
+		require.Equal(t, "no-referrer",
 
-		w.Header().
-			Get("Referrer-Policy"))
+			w.Header().
+				Get("Referrer-Policy"))
+	})
 }
 
 type alwaysOpenBreaker struct {

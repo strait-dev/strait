@@ -21,38 +21,40 @@ import (
 )
 
 func TestE2E_JobGroup_CreateAndGet(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-016 job groups are created and read back", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-group-create-" + newID())
-	body := fmt.Sprintf(`{"project_id":"%s","name":"Core Jobs","slug":"core-jobs-%s","description":"Core pipelines"}`,
-		projectID, newID())
+		projectID := testutil.ID("proj-group-create-" + newID())
+		body := fmt.Sprintf(`{"project_id":"%s","name":"Core Jobs","slug":"core-jobs-%s","description":"Core pipelines"}`,
+			projectID, newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/job-groups/", body)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		w := doRequest(t, http.MethodPost, "/v1/job-groups/", body)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	created := mustDecodeObject(t, w)
-	groupID := asString(t, created, "id")
+		created := mustDecodeObject(t, w)
+		groupID := asString(t, created, "id")
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID, "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID, "", projectID)
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	fetched := mustDecodeObject(t, w)
-	require.Equal(t, groupID,
+		fetched := mustDecodeObject(t, w)
+		require.Equal(t, groupID,
 
-		asString(t, fetched,
-			"id",
-		))
-	require.Equal(t, projectID,
+			asString(t, fetched,
+				"id",
+			))
+		require.Equal(t, projectID,
 
-		asString(t, fetched,
+			asString(t, fetched,
 
-			"project_id",
-		))
+				"project_id",
+			))
+	})
 }
 
 func TestE2E_JobGroup_ListByProject(t *testing.T) {
@@ -202,34 +204,36 @@ func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {
 }
 
 func TestE2E_JobDependency_CreateAndList(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-016 job dependencies are created and listed", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-dep-create-" + newID())
-	upstream := createJob(t, projectID, "Upstream", "upstream-"+newID())
-	downstream := createJob(t, projectID, "Downstream", "downstream-"+newID())
+		projectID := testutil.ID("proj-dep-create-" + newID())
+		upstream := createJob(t, projectID, "Upstream", "upstream-"+newID())
+		downstream := createJob(t, projectID, "Downstream", "downstream-"+newID())
 
-	depBody := fmt.Sprintf(`{"depends_on_job_id":"%s","condition":"completed"}`,
-		asString(t, upstream, "id"))
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", depBody)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		depBody := fmt.Sprintf(`{"depends_on_job_id":"%s","condition":"completed"}`,
+			asString(t, upstream, "id"))
+		w := doRequest(t, http.MethodPost, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", depBody)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	dep := mustDecodeObject(t, w)
+		dep := mustDecodeObject(t, w)
 
-	w = doRequest(t, http.MethodGet, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", "")
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		w = doRequest(t, http.MethodGet, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", "")
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	deps := mustDecodeList(t, w)
-	require.Len(t, deps,
-		1,
-	)
-	require.Equal(t, asString(t, dep,
-		"id"), asString(t, deps[0],
-		"id"))
+		deps := mustDecodeList(t, w)
+		require.Len(t, deps,
+			1,
+		)
+		require.Equal(t, asString(t, dep,
+			"id"), asString(t, deps[0],
+			"id"))
+	})
 }
 
 func TestE2E_JobDependency_Delete(t *testing.T) {
@@ -389,28 +393,30 @@ func TestE2E_Environment_ListByProject(t *testing.T) {
 }
 
 func TestE2E_Environment_Inheritance(t *testing.T) {
-	mustClean(t)
+	t.Run("E2E-016 environment variables inherit from the parent", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := testutil.ID("proj-env-inherit-" + newID())
-	w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Base","slug":"base-%s","variables":{"A":"1","B":"2"}}`,
-		projectID, newID()), projectID)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		projectID := testutil.ID("proj-env-inherit-" + newID())
+		w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Base","slug":"base-%s","variables":{"A":"1","B":"2"}}`,
+			projectID, newID()), projectID)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	parentID := asString(t, mustDecodeObject(t, w), "id")
+		parentID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Child","slug":"child-%s","parent_id":"%s","variables":{"B":"child","C":"3"}}`,
-		projectID, newID(), parentID), projectID)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+		w = doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Child","slug":"child-%s","parent_id":"%s","variables":{"B":"child","C":"3"}}`,
+			projectID, newID(), parentID), projectID)
+		require.Equal(t, http.
+			StatusCreated,
+			w.Code,
+		)
 
-	childID := asString(t, mustDecodeObject(t, w), "id")
+		childID := asString(t, mustDecodeObject(t, w), "id")
 
-	requireEnvironmentVariables(t, projectID, childID, map[string]string{"A": "1", "B": "child", "C": "3"})
+		requireEnvironmentVariables(t, projectID, childID, map[string]string{"A": "1", "B": "child", "C": "3"})
+	})
 }
 
 func TestE2E_Environment_Delete(t *testing.T) {
