@@ -155,7 +155,7 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 			row(t, `SELECT to_jsonb(v) FROM job_versions v WHERE job_id = $1`, single.ID))
 	})
 
-	t.Run("REST-234 both routes drop cached jobs and export job metadata", func(t *testing.T) {
+	t.Run("REST-291 both routes export job metadata and invalidate no cache for a new job", func(t *testing.T) {
 		exported := map[string]int{}
 		for _, record := range exporter.PendingSnapshot() {
 			if metadata, ok := record.(clickhouse.JobMetadataRecord); ok {
@@ -163,10 +163,9 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 			}
 		}
 		for _, job := range []domain.Job{single, batched} {
-			assert.Positive(t, publisher.invalidations(job.ID), "cache invalidation of %s", job.Slug)
+			assert.Zero(t, publisher.invalidations(job.ID), "cache invalidation of %s", job.Slug)
 			assert.Equal(t, 1, exported[job.ID], "job metadata of %s", job.Slug)
 		}
-		assert.Equal(t, publisher.invalidations(single.ID), publisher.invalidations(batched.ID))
 	})
 
 	t.Run("REST-235 a key of one environment chains no batch job into another", func(t *testing.T) {

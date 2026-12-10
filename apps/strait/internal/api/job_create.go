@@ -182,8 +182,9 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.
 	return job, nil
 }
 
-// storeJob admits and stores a new job and tells the caches and the analytics
-// export about it. failed is what a server fault says.
+// storeJob admits and stores a new job and tells the analytics export about it.
+// It invalidates no cache: the id is generated here, so no node can hold anything
+// under it. failed is what a server fault says.
 func (s *Server) storeJob(ctx context.Context, job *domain.Job, failed string) error {
 	if err := s.admitCreateJob(ctx, job); err != nil {
 		return err
@@ -198,7 +199,6 @@ func (s *Server) storeJob(ctx context.Context, job *domain.Job, failed string) e
 		}
 		return internalError(failed, err)
 	}
-	s.invalidateWorkerJobCache(ctx, job.ID, job.CacheVersion)
 	s.enqueueJobMetadata(job)
 	return nil
 }

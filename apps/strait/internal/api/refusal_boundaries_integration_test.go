@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	straitcache "strait/internal/cache"
+	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -344,15 +344,17 @@ func TestWorkflowCannotBeItsOwnSubWorkflow(t *testing.T) {
 // one is: the caches hear of it and a taken slug reads the same.
 func TestCloneStoresLikeCreate(t *testing.T) {
 	api := newAppRoleAPI(t)
-	publisher := &recordingPublisher{}
+	exporter := clickhouse.NewExporter(&clickhouse.Client{}, clickhouse.ExporterConfig{
+		Enabled: true, BatchSize: 100, FlushInterval: time.Hour,
+	}, nil)
 	scoped := appRoleScopedPool(t, api.db)
 	srv := NewServer(ServerDeps{
-		Config:    &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
-		Store:     store.NewWithContextRouting(scoped),
-		Queue:     newTriggerLimitPgQueQueue(t, api.db),
-		TxPool:    scoped,
-		CacheBus:  straitcache.NewBus(publisher, straitcache.BusConfig{}),
-		Encryptor: roundTripEncryptor{},
+		Config:     &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+		Store:      store.NewWithContextRouting(scoped),
+		Queue:      newTriggerLimitPgQueQueue(t, api.db),
+		TxPool:     scoped,
+		Encryptor:  roundTripEncryptor{},
+		CHExporter: exporter,
 	})
 	closeOnCleanup(t, srv)
 	api.srv = srv
@@ -364,11 +366,12 @@ func TestCloneStoresLikeCreate(t *testing.T) {
 	taken := api.internal(http.MethodPost, "/v1/jobs", projectID, batchJobItem(projectID, "source"))
 	require.Equal(t, http.StatusConflict, taken.Code, taken.Body.String())
 
-	t.Run("REST-289 the caches hear of a clone", func(t *testing.T) {
+	t.Run("REST-289 the analytics export hears of a clone", func(t *testing.T) {
 		rec := api.internal(http.MethodPost, "/v1/jobs/"+sourceID+"/clone", projectID, `{"name":"copy","slug":"copy"}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		cloneID := jsonField(t, rec.Body.String(), "id")
-		require.Eventually(t, func() bool { return publisher.invalidations(cloneID) > 0 }, 5*time.Second, 10*time.Millisecond)
+		assert.Contains(t, exporter.PendingSnapshot(),
+			any(clickhouse.JobMetadataRecord{JobID: cloneID, ProjectID: projectID, Slug: "copy"}))
 	})
 
 	t.Run("REST-289 a clone to a taken slug is refused as a create is", func(t *testing.T) {
