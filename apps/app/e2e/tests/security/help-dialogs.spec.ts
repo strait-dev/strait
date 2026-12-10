@@ -1,4 +1,5 @@
 import { expect, test } from "../../fixtures";
+import { clickUntilVisible } from "../../support/navigation";
 
 const ISSUES_URL = "https://github.com/strait-dev/strait/issues/new/choose";
 const DISCUSSIONS_URL = "https://github.com/strait-dev/strait/discussions";
@@ -9,9 +10,11 @@ test.describe("Help dialogs", () => {
     page,
   }) => {
     await page.goto("/app/dashboard");
-    await page.getByRole("button", { name: "Send feedback" }).click();
-
     const dialog = page.getByRole("dialog");
+    await clickUntilVisible(
+      page.getByRole("button", { name: "Send feedback" }),
+      dialog
+    );
     await expect(
       dialog.getByRole("link", { name: "Report a bug or request a feature" })
     ).toHaveAttribute("href", ISSUES_URL);
@@ -24,9 +27,11 @@ test.describe("Help dialogs", () => {
     page,
   }) => {
     await page.goto("/app/dashboard");
-    await page.getByRole("button", { name: "Get help" }).click();
-
     const dialog = page.getByRole("dialog");
+    await clickUntilVisible(
+      page.getByRole("button", { name: "Get help" }),
+      dialog
+    );
     await expect(
       dialog.getByRole("link", { name: "Read the documentation" })
     ).toHaveAttribute("href", DOCS_URL);
@@ -42,9 +47,11 @@ test.describe("Help dialogs", () => {
     page,
   }) => {
     await page.goto("/app/dashboard");
-    await page.getByRole("button", { name: "Get help" }).click();
-
     const dialog = page.getByRole("dialog");
+    await clickUntilVisible(
+      page.getByRole("button", { name: "Get help" }),
+      dialog
+    );
     await expect(
       dialog.getByRole("link", { name: "Read the documentation" })
     ).toHaveAttribute("target", "_blank");
