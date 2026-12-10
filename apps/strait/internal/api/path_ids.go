@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -46,16 +47,34 @@ func (s *Server) requireUUIDPath(next http.Handler) http.Handler {
 				if name == "*" || isTextPathParam(pattern, name) {
 					continue
 				}
-				value := rctx.URLParams.Values[i]
-				if uuid.Validate(value) != nil {
+				id, ok := canonicalPathID(r, rctx.URLParams.Values[i])
+				if !ok {
 					respondError(w, r, http.StatusNotFound, APIError{Code: ErrorCodeNotFound, Message: "not found"})
 					return
 				}
-				rctx.URLParams.Values[i] = uuid.MustParse(value).String()
+				rctx.URLParams.Values[i] = id
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// canonicalPathID reads the value of a path parameter as a UUID and returns it in
+// canonical form. chi matches the encoded path of a request that keeps one, and
+// then hands out values still encoded: those are decoded once, so that an id is
+// read the same whichever of its characters the client chose to encode.
+func canonicalPathID(r *http.Request, value string) (string, bool) {
+	if r.URL.RawPath != "" {
+		decoded, err := url.PathUnescape(value)
+		if err != nil {
+			return "", false
+		}
+		value = decoded
+	}
+	if uuid.Validate(value) != nil {
+		return "", false
+	}
+	return uuid.MustParse(value).String(), true
 }
 
 // idCheckedRouter registers every endpoint behind check, ahead of the

@@ -232,7 +232,14 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusUnauthorized, "missing run claim in token")
 			return
 		}
+		// This runs before requireUUIDPath, and must compare the same id the
+		// handler gets from it.
 		urlRunID := chi.URLParam(r, "runID")
+		if s.txPool != nil {
+			if id, ok := canonicalPathID(r, urlRunID); ok {
+				urlRunID = id
+			}
+		}
 		if urlRunID != "" && subject != urlRunID {
 			recordAuthDecision(r.Context(), "jwt", "failure")
 			respondError(w, r, http.StatusForbidden, "token does not match run ID")

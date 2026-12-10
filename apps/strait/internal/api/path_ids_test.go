@@ -88,6 +88,9 @@ func TestRequireUUIDPath(t *testing.T) {
 			"no hyphens": compact,
 			"braced":     "%7B" + id + "%7D",
 			"urn":        "urn:uuid:" + id,
+			// The next ones leave the request with an encoded path of its own.
+			"braced, encoded in lower case": "%7b" + id + "%7d",
+			"urn with encoded colons":       "urn%3Auuid%3A" + id,
 		} {
 			rec, call := servePathID(database, http.MethodGet, "/jobs/"+segment)
 
@@ -112,6 +115,7 @@ func TestRequireUUIDPath(t *testing.T) {
 			"wrong braces":          "x" + id + "x",
 			"wrong urn":             "urn:guid:" + id,
 			"long":                  strings.Repeat("a", 80),
+			"encoded twice":         "%257B" + id + "%257D",
 		} {
 			rec, call := servePathID(database, http.MethodGet, "/jobs/"+segment)
 
@@ -219,4 +223,61 @@ func TestIdempotencyPath(t *testing.T) {
 		assert.Equal(t, "/v1/events/"+upper+"/send", pathOf("/v1/events/"+upper+"/send"))
 		assert.Equal(t, "/v1/workflows/"+id+"/versions/"+upper, pathOf("/v1/workflows/"+upper+"/versions/"+upper))
 	})
+}
+
+// TestRunTokenAuthComparesTheRunNotItsSpelling pins that a run token reaches its
+// run however the path writes the id, and no other run.
+func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
+	t.Parallel()
+
+	const id = "0190c7b2-0000-7000-8000-00000000abcd"
+	const other = "0190c7b2-0000-7000-8000-00000000beef"
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+	srv.txPool = noPool{}
+
+	serve := func(segment string) (int, string) {
+		var seen string
+		mux := chi.NewRouter()
+		var r chi.Router = idCheckedRouter{Router: mux, check: srv.requireUUIDPath}
+		r.Route("/sdk/v1/runs/{runID}", func(r chi.Router) {
+			r.Use(srv.runTokenAuth)
+			r.Get("/payload", func(w http.ResponseWriter, r *http.Request) { seen = chi.URLParam(r, "runID") })
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/sdk/v1/runs/"+segment+"/payload", nil)
+		req.Header.Set("Authorization", "Bearer "+generateRunToken(t, id))
+		mux.ServeHTTP(rec, req)
+		return rec.Code, seen
+	}
+
+	for name, segment := range map[string]string{
+		"canonical":                     id,
+		"upper case":                    strings.ToUpper(id),
+		"no hyphens":                    strings.ReplaceAll(id, "-", ""),
+		"braced":                        "{" + id + "}",
+		"braced, encoded":               "%7B" + id + "%7D",
+		"braced, encoded in lower case": "%7b" + id + "%7d",
+		"urn":                           "urn:uuid:" + id,
+		"urn with encoded colons":       "urn%3Auuid%3A" + id,
+	} {
+		t.Run("REST-259 "+name, func(t *testing.T) {
+			code, seen := serve(segment)
+
+			assert.Equal(t, http.StatusOK, code)
+			assert.Equal(t, id, seen)
+		})
+	}
+	for name, segment := range map[string]string{
+		"another run":          other,
+		"another run, spelled": "urn%3Auuid%3A" + other,
+		"text that is no uuid": "nope",
+		"encoded twice":        "%257B" + id + "%257D",
+	} {
+		t.Run("REST-260 "+name+" is refused", func(t *testing.T) {
+			code, seen := serve(segment)
+
+			assert.Equal(t, http.StatusForbidden, code)
+			assert.Empty(t, seen)
+		})
+	}
 }
