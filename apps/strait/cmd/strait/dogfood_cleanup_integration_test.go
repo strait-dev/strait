@@ -19,7 +19,7 @@ import (
 // CFG-057: the dashboard's end to end harness deletes its old rows with SQL of
 // its own before any test starts, so every statement of it must run on the
 // current schema. A migration that drops or renames what it names fails here.
-func TestDogfoodHarnessCleanupRunsOnTheCurrentSchema(t *testing.T) {
+func TestCFG057_DogfoodHarnessCleanupRunsOnTheCurrentSchema(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
