@@ -29,14 +29,14 @@ func TestAttemptTimeoutIsStoredOnTheRun(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-attempt-timeout"))
 		own := baseRun(job, newID())
-		own.TimeoutSecsOverride = job.TimeoutSecs + 7
+		own.TimeoutSecsOverride = job.TimeoutSecs - 7
 		require.NoError(t, q.CreateRun(ctx, own))
 		plain := baseRun(job, newID())
 		require.NoError(t, q.CreateRun(ctx, plain))
 
 		got, err := q.GetRun(ctx, own.ID)
 		require.NoError(t, err)
-		assert.Equal(t, job.TimeoutSecs+7, got.TimeoutSecsOverride)
+		assert.Equal(t, job.TimeoutSecs-7, got.TimeoutSecsOverride)
 
 		got, err = q.GetRun(ctx, plain.ID)
 		require.NoError(t, err)
@@ -47,6 +47,40 @@ func TestAttemptTimeoutIsStoredOnTheRun(t *testing.T) {
 			`SELECT timeout_secs FROM job_versions WHERE job_id = $1 AND version = $2`,
 			job.ID, got.JobVersion).Scan(&versionSecs))
 		assert.Equal(t, job.TimeoutSecs, versionSecs)
+	})
+
+	t.Run("RUNS-131 a canary that picks a version with a shorter timeout holds the run to it", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-attempt-timeout-canary")
+		job := mustCreateJob(t, ctx, q, project)
+		short := job.TimeoutSecs
+		job.TimeoutSecs = 2 * short
+		require.NoError(t, q.UpdateJob(ctx, scopedProject(project), job))
+		require.NoError(t, q.CreateJobCanary(ctx, scopedProject(project), &domain.CanaryDeployment{
+			JobID: job.ID, SourceVersion: 1, TargetVersion: 2, TrafficPct: 0,
+		}))
+		run := baseRun(job, newID())
+		run.JobVersion, run.JobVersionID = 0, ""
+		run.TimeoutSecsOverride = short + 1
+		require.NoError(t, q.CreateRun(ctx, run))
+
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.JobVersion)
+		assert.Equal(t, short, got.TimeoutSecsOverride)
+	})
+
+	t.Run("RUNS-131 a pipeline's run keeps the longer timeout of its step", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-attempt-timeout-step"))
+		run := baseRun(job, newID())
+		run.TriggeredBy = domain.TriggerWorkflow
+		run.TimeoutSecsOverride = job.TimeoutSecs + 7
+		require.NoError(t, q.CreateRun(ctx, run))
+
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, job.TimeoutSecs+7, got.TimeoutSecsOverride)
 	})
 }
 

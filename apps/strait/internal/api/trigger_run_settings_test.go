@@ -127,8 +127,8 @@ func TestTriggerAttemptTimeout(t *testing.T) {
 	}{
 		"zero keeps the job's":                 {body: `{"timeout_secs":0}`},
 		"one second":                           {body: `{"timeout_secs":1}`, want: 1},
-		"the largest a job can set":            {body: `{"timeout_secs":86400}`, want: 86400},
-		"as long as the run's own run timeout": {body: `{"timeout_secs":60,"run_timeout_secs":60}`, want: 60},
+		"as long as the job's timeout":         {body: `{"timeout_secs":30}`, want: 30},
+		"as long as the run's own run timeout": {body: `{"timeout_secs":20,"run_timeout_secs":20}`, want: 20},
 	} {
 		t.Run("RUNS-131 "+name, func(t *testing.T) {
 			t.Parallel()
@@ -140,9 +140,10 @@ func TestTriggerAttemptTimeout(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"above the largest a job can set":   `{"timeout_secs":86401}`,
-		"negative":                          `{"timeout_secs":-1}`,
-		"longer than the run's run timeout": `{"timeout_secs":61,"run_timeout_secs":60}`,
+		"one second above the job's timeout": `{"timeout_secs":31}`,
+		"above the largest a job can set":    `{"timeout_secs":86401}`,
+		"negative":                           `{"timeout_secs":-1}`,
+		"longer than the run's run timeout":  `{"timeout_secs":21,"run_timeout_secs":20}`,
 	} {
 		t.Run("RUNS-131 "+name+" is refused and no run is made", func(t *testing.T) {
 			t.Parallel()
@@ -154,22 +155,31 @@ func TestTriggerAttemptTimeout(t *testing.T) {
 
 	t.Run("RUNS-131 a dry run reports the timeout the run would have", func(t *testing.T) {
 		t.Parallel()
-		w, run := post(t, "/v1/jobs/job-1/trigger", `{"timeout_secs":45,"dry_run":true}`)
+		w, run := post(t, "/v1/jobs/job-1/trigger", `{"timeout_secs":15,"dry_run":true}`)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Nil(t, run)
-		assert.Contains(t, w.Body.String(), `"timeout_secs":45`)
+		assert.Contains(t, w.Body.String(), `"timeout_secs":15`)
+	})
+
+	t.Run("RUNS-131 a dry run refuses a timeout above the job's", func(t *testing.T) {
+		t.Parallel()
+		w, run := post(t, "/v1/jobs/job-1/trigger", `{"timeout_secs":31,"dry_run":true}`)
+		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "the job's timeout of 30 seconds")
+		assert.Nil(t, run)
 	})
 }
 
 func TestBulkTriggerAttemptTimeout(t *testing.T) {
 	t.Parallel()
-	job := &domain.Job{ID: "job-1", ProjectID: "proj-1", TimeoutSecs: 30, RunTimeoutSecs: 60}
+	job := &domain.Job{ID: "job-1", ProjectID: "proj-1", TimeoutSecs: 30, RunTimeoutSecs: 20}
 	srv := &Server{}
 
 	for name, item := range map[string]BulkTriggerItem{
+		"above the job's timeout":           {TimeoutSecs: 31, RunTimeoutSecs: 100000},
 		"above the largest a job can set":   {TimeoutSecs: 86401, RunTimeoutSecs: 100000},
 		"negative":                          {TimeoutSecs: -1},
-		"longer than the job's run timeout": {TimeoutSecs: 61},
+		"longer than the job's run timeout": {TimeoutSecs: 21},
 	} {
 		t.Run("RUNS-131 an item "+name+" is refused", func(t *testing.T) {
 			t.Parallel()
@@ -181,9 +191,9 @@ func TestBulkTriggerAttemptTimeout(t *testing.T) {
 
 	t.Run("RUNS-131 an item's timeout is stored on its run", func(t *testing.T) {
 		t.Parallel()
-		item := BulkTriggerItem{TimeoutSecs: 45}
+		item := BulkTriggerItem{TimeoutSecs: 15}
 		require.NoError(t, srv.validateBulkTriggerItem(job, item, 0))
 		run := newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{job: job, item: item, now: time.Now()})
-		assert.Equal(t, 45, run.TimeoutSecsOverride)
+		assert.Equal(t, 15, run.TimeoutSecsOverride)
 	})
 }

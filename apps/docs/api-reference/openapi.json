@@ -1189,6 +1189,7 @@
             "type": "object"
           },
           "timeout_secs": {
+            "description": "Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400.",
             "format": "int64",
             "type": "integer"
           },
@@ -7451,6 +7452,7 @@
             "type": "object"
           },
           "timeout_secs": {
+            "description": "Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400.",
             "format": "int64",
             "type": "integer"
           },

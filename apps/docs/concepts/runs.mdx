@@ -42,7 +42,7 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 
 | Timeout | Field | What it limits |
 |---|---|---|
-| Attempt timeout | `timeout_secs` on the job or the trigger | One call to your endpoint or worker; the most is 24 hours. A timed-out attempt is retried like any other failure. |
+| Attempt timeout | `timeout_secs` on the job; a trigger can shorten it | One call to your endpoint or worker; the most is 24 hours. A timed-out attempt is retried like any other failure. |
 | Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
 | Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
 
@@ -213,7 +213,7 @@ curl -X POST http://localhost:8080/v1/jobs/import-users/trigger \
   -H "Content-Type: application/json" \
   -d '{
     "payload": { "batch_id": "batch_123" },
-    "timeout_secs": 600,
+    "timeout_secs": 120,
     "max_attempts": 5
   }'
 ```
@@ -224,7 +224,7 @@ items take the same fields.
 | Field | Overrides | Accepted values |
 |---|---|---|
 | `max_attempts` | The job's attempt budget. | 1 to 100. |
-| `timeout_secs` | The job's attempt timeout, for every attempt of the run. | 1 to 86400, and no longer than the run timeout the run has. `0` keeps the job's. Any other value answers `400`. |
+| `timeout_secs` | The job's attempt timeout, for every attempt of the run. It can only shorten it. | 1 to the job's `timeout_secs`, and no longer than the run timeout the run has. `0` keeps the job's. Any other value answers `400`. If a canary starts the run on a version with a shorter timeout, the run has that one. |
 | `run_timeout_secs` | The job's run timeout. | 1 to 2592000. `0` keeps the job's. |
 
 A debounced or batched trigger creates its run later and does not carry these fields. A replay

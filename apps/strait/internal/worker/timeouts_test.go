@@ -138,7 +138,9 @@ func TestRunAttemptTimeout(t *testing.T) {
 		assert.Equal(t, 30, job.TimeoutSecs, "the job keeps its own timeout")
 	})
 
-	t.Run("RUNS-131 a longer timeout on the run lets a slow call finish", func(t *testing.T) {
+	// A trigger cannot ask for more than the job's timeout. A compensation run carries its
+	// step's timeout, which may be longer.
+	t.Run("RUNS-131 a longer timeout carried by the run lets a slow call finish", func(t *testing.T) {
 		t.Parallel()
 		store, job := run(t, 1500*time.Millisecond, 1, 10, 0)
 

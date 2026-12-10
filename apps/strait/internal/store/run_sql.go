@@ -461,7 +461,9 @@ const runInsertState = `(CASE WHEN NOT $38::boolean THEN $6::text
 // for it, or the current one. The attempt limit and the run timeout are that version's, read from
 // the job for the current version, and so are the queue and execution mode of a run that did not
 // name its version. A run that names no queue or execution mode, such as a pipeline step's, takes
-// the job's. The run timeout counts from the time the run is due. A job of another
+// the job's. The run timeout counts from the time the run is due. An attempt timeout of the
+// run's own is held to that version's, which a canary may have chosen after the caller's was
+// checked; a pipeline's run keeps its step's, which may be longer. A job of another
 // project, or a version the job does not have, matches no row.
 const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESCE(v.version_id, $4::uuid), v.version,
 	` + runInsertState + `, $7::text, $8::int,
@@ -479,7 +481,8 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 	$32::timestamptz, $33::timestamptz, GREATEST($31::timestamptz, now()) + $34::interval, now() + $35::interval,
 	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($36::int, 0),
 		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0)),
-	$39::int`
+	CASE WHEN $26::text = '` + string(domain.TriggerWorkflow) + `' THEN $39::int
+		ELSE LEAST($39::int, CASE WHEN v.version = j.version THEN j.timeout_secs ELSE v.timeout_secs END) END`
 
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`

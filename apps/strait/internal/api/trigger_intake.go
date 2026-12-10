@@ -99,12 +99,15 @@ func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerReq
 	return nil
 }
 
-// checkAttemptTimeout refuses an attempt timeout asked for a run of job that is outside what a
-// job's can be, or that the run timeout of the run would never let an attempt reach. field names
-// the value in the error.
+// checkAttemptTimeout refuses an attempt timeout asked for a run of job that is negative or
+// longer than the job's own, or that the run timeout of the run would never let an attempt
+// reach. field names the value in the error.
 func checkAttemptTimeout(field string, job *domain.Job, timeoutSecs, runTimeoutSecs int) error {
-	if timeoutSecs < 0 || timeoutSecs > maxAttemptTimeoutSecs {
-		return huma.Error400BadRequest(fmt.Sprintf("%s must be between 0 and %d", field, maxAttemptTimeoutSecs))
+	if timeoutSecs < 0 {
+		return huma.Error400BadRequest(field + " must not be negative")
+	}
+	if timeoutSecs > job.TimeoutSecs {
+		return huma.Error400BadRequest(fmt.Sprintf("%s must not exceed the job's timeout of %d seconds", field, job.TimeoutSecs))
 	}
 	limit := cmp.Or(runTimeoutSecs, job.RunTimeoutSecs)
 	if limit > 0 && timeoutSecs > limit {

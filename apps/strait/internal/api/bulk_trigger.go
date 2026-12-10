@@ -27,7 +27,7 @@ type BulkTriggerItem struct {
 	ConcurrencyKey string            `json:"concurrency_key,omitempty"`
 	MaxAttempts    int               `json:"max_attempts,omitempty"`
 	RunTimeoutSecs int               `json:"run_timeout_secs,omitempty"`
-	TimeoutSecs    int               `json:"timeout_secs,omitempty"`
+	TimeoutSecs    int               `json:"timeout_secs,omitempty" doc:"Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400."`
 }
 
 type BulkTriggerResult struct {
