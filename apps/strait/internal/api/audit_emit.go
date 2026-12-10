@@ -592,6 +592,21 @@ func (s *Server) appendAuditSync(ctx context.Context, ev *domain.AuditEvent, rea
 	}
 }
 
+// knownAuditAction reports whether action is registered. An unregistered one is
+// a bug in the caller: it is logged, counted as a drop and written nowhere.
+func (s *Server) knownAuditAction(ctx context.Context, action, resourceType, resourceID string) bool {
+	if domain.IsKnownAuditAction(action) {
+		return true
+	}
+	slog.Error("audit event with an unknown action rejected",
+		"action", action, "resource_type", resourceType, "resource_id", resourceID)
+	if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
+		s.metrics.AuditEventsDropped.Add(ctx, 1,
+			metric.WithAttributes(attribute.String("reason", "unknown_action")))
+	}
+	return false
+}
+
 // emitAuditEventRawAsync is a narrow fast path for callers that can prove
 // their details JSON is already valid, bounded, and free of user-supplied
 // secret-bearing values. Generic handlers must use emitAuditEventAsync so
@@ -606,13 +621,7 @@ func (s *Server) emitAuditEventRawAsync(
 	if len(detailsJSON) > store.RecordDataCapBytes {
 		return false
 	}
-	if !domain.IsKnownAuditAction(action) {
-		slog.Error("emitAuditEventRawAsync: unknown action rejected",
-			"action", action, "resource_type", resourceType, "resource_id", resourceID)
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "unknown_action")))
-		}
+	if !s.knownAuditAction(ctx, action, resourceType, resourceID) {
 		return true
 	}
 	if !s.auditAsyncStarted() {
@@ -636,15 +645,6 @@ func (s *Server) emitAuditEventRawAsync(
 // synchronously before returning so the detached worker does not observe a
 // cancelled request context.
 func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
-	if !domain.IsKnownAuditAction(action) {
-		slog.Error("emitAuditEventAsync: unknown action rejected",
-			"action", action, "resource_type", resourceType, "resource_id", resourceID)
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "unknown_action")))
-		}
-		return
-	}
 	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
 	if ev == nil {
 		return

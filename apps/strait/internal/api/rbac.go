@@ -285,9 +285,7 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 	if s.config == nil {
 		return nil, nil
 	}
-	if !domain.IsKnownAuditAction(action) {
-		slog.Error("emitAuditEvent: unknown action rejected",
-			"action", action, "resource_type", resourceType, "resource_id", resourceID)
+	if !s.knownAuditAction(ctx, action, resourceType, resourceID) {
 		return nil, nil
 	}
 	actorID, actorType, ok := s.validateActorForEmit(ctx, action)
