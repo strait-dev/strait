@@ -251,7 +251,8 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	releasePending = nil
 
 	// The row is written before anything else is done for this worker id: a
-	// refusal means the id belongs to a live worker of another environment.
+	// refusal means the id belongs to a live worker of another environment, or to
+	// one whose open tasks are in another environment.
 	if err := s.dbUpsertWorker(ctx, registered.worker); err != nil {
 		s.registry.Deregister(reg.WorkerId, registered.worker.regToken)
 		return status.Errorf(codes.AlreadyExists, "register worker: %v", store.ErrWorkerIDInUse)

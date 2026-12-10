@@ -377,11 +377,11 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 
 // GetWebhookDeliveryScoped reads a delivery of the project. A delivery of another project, or of a
 // deleted one, is not found, with the error of an id that has no row.
-func (q *Queries) GetWebhookDeliveryScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error) {
+func (q *Queries) GetWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookDeliveryScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get webhook delivery: %w", err)
 	}
@@ -396,8 +396,10 @@ func (q *Queries) GetWebhookDeliveryScoped(ctx context.Context, scope ProjectSco
 			  WHERE id = $1
 			    AND (project_id = $2 OR job_id IN (SELECT id FROM jobs WHERE project_id = $2))
 			    AND ` + liveProject("$2")
+	args := sqlArgs{id, projectID}
+	query += inEnvironment(&args, "environment_id", environmentID)
 
-	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, id, projectID))
+	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrWebhookDeliveryNotFound
@@ -407,30 +409,30 @@ func (q *Queries) GetWebhookDeliveryScoped(ctx context.Context, scope ProjectSco
 	return d, nil
 }
 
-func (q *Queries) RetryWebhookDelivery(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryWebhookDelivery")
+func (q *Queries) RetryWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryWebhookDeliveryScoped")
 	defer span.End()
 
-	q, projectID, _, err := q.forWrite(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("retry webhook delivery: %w", err)
 	}
 
-	now := time.Now().UTC()
+	args := sqlArgs{time.Now().UTC(), id, projectID}
 	query := `
 		UPDATE webhook_deliveries
 		SET status = 'pending', attempts = 0, last_status_code = NULL, last_error = NULL,
 			next_retry_at = $1, delivered_at = NULL, updated_at = NOW()
 		WHERE id = $2 AND project_id = $3 AND status IN ('failed', 'dead')
-		  AND ` + liveProject("$3") + `
+		  AND ` + liveProject("$3") + inEnvironment(&args, "environment_id", environmentID) + `
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 			last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
 			event_trigger_id, subscription_id, payload, webhook_secret, project_id`
 
-	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, now, id, projectID))
+	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, q.refusedDeliveryRetry(ctx, projectID, id)
+			return nil, q.refusedDeliveryRetry(ctx, projectID, environmentID, id)
 		}
 		return nil, fmt.Errorf("retry webhook delivery: %w", err)
 	}
@@ -440,10 +442,11 @@ func (q *Queries) RetryWebhookDelivery(ctx context.Context, scope ProjectScope, 
 
 // refusedDeliveryRetry names why a retry matched no row: the delivery is outside
 // the project, or it is in it and not retriable.
-func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, id string) error {
+func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, environmentID, id string) error {
 	var found int
+	args := sqlArgs{id, projectID}
 	err := q.db.QueryRow(ctx, `SELECT 1 FROM webhook_deliveries WHERE id = $1 AND project_id = $2
-		AND `+liveProject("$2"), id, projectID).Scan(&found)
+		AND `+liveProject("$2")+inEnvironment(&args, "environment_id", environmentID), args...).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrWebhookDeliveryNotFound
 	}
@@ -453,12 +456,12 @@ func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, id string
 	return ErrWebhookDeliveryNotRetriable
 }
 
-// ListWebhookDeliveriesScoped lists the deliveries of the project, newest first.
-func (q *Queries) ListWebhookDeliveriesScoped(ctx context.Context, scope ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+// ListWebhookDeliveriesScoped lists the deliveries the scope can see, newest first.
+func (q *Queries) ListWebhookDeliveriesScoped(ctx context.Context, scope TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWebhookDeliveriesScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list webhook deliveries: %w", err)
 	}
@@ -470,6 +473,7 @@ func (q *Queries) ListWebhookDeliveriesScoped(ctx context.Context, scope Project
 				  LEFT JOIN jobs j ON wd.job_id = j.id
 				  WHERE (j.project_id = $1 OR wd.project_id = $1) AND ` + liveProject("$1")
 	args := sqlArgs{projectID}
+	baseQuery += inEnvironment(&args, "wd.environment_id", environmentID)
 
 	if status != "" {
 		baseQuery += " AND wd.status = " + args.add(status)
@@ -752,17 +756,21 @@ func scanClaimedWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, er
 	return &d, nil
 }
 
-// ReplayWebhookDelivery creates a new delivery with the same payload as the original,
+// ReplayWebhookDeliveryScoped creates a new delivery with the same payload as the original,
 // announcing the same event.
-func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error) {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWebhookDelivery")
+func (q *Queries) ReplayWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error) {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("replay webhook delivery: %w", err)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWebhookDeliveryScoped")
 	defer span.End()
 
 	newID := uuid.Must(uuid.NewV7()).String()
 	// The source row is project-scoped (in addition to RLS): both direct
 	// (project_id) and job-based (job_id -> jobs.project_id) ownership are checked
 	// so a delivery id from another tenant cannot be replayed.
+	args := sqlArgs{newID, id, projectID}
 	query := `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
@@ -772,12 +780,12 @@ func (q *Queries) ReplayWebhookDelivery(ctx context.Context, projectID, id strin
 		       NOW(), webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id, environment_id
 		FROM webhook_deliveries
 		WHERE id = $2
-		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))
+		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))` + inEnvironment(&args, "environment_id", environmentID) + `
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 		          last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
 		          event_trigger_id, subscription_id, payload, webhook_secret, project_id`
 
-	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, newID, id, projectID))
+	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrWebhookDeliveryNotFound

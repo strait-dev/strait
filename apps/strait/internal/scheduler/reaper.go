@@ -607,6 +607,9 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		}
 
 		for _, ch := range channels {
+			if !ch.Receives(wfRun.EnvironmentID) {
+				continue
+			}
 			d := &domain.NotificationDelivery{
 				ChannelID:   ch.ID,
 				ProjectID:   wfRun.ProjectID,

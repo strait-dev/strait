@@ -191,14 +191,14 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		now := time.Now().UTC()
 		db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 			require.Contains(t, sql, "SET status = CASE WHEN status = 'promoted' THEN 'promoted' ELSE 'finalized' END")
-			require.Equal(t, []any{"deployment-1", "project-1", "operator-1"}, args)
+			require.Equal(t, []any{"deployment-1", unitScopeProjectID, "operator-1"}, args)
 			return &mockRow{scanFn: func(dest ...any) error {
 				fillDeploymentVersionDest(dest, "deployment-1", domain.DeploymentVersionStatusFinalized, now, true)
 				return nil
 			}}
 		}}
 
-		got, err := New(db).FinalizeDeploymentVersion(context.Background(), "deployment-1", "project-1", "operator-1")
+		got, err := New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "operator-1")
 		require.NoError(t, err)
 		require.Equal(t, domain.DeploymentVersionStatusFinalized, got.Status)
 		require.NotNil(t, got.FinalizedAt)
@@ -210,7 +210,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}}
-		got, err := New(db).FinalizeDeploymentVersion(context.Background(), "missing", "project-1", "")
+		got, err := New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "missing", "")
 		require.ErrorIs(t, err, ErrDeploymentVersionNotFound)
 		require.Nil(t, got)
 
@@ -218,7 +218,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		db = &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return updateErr }}
 		}}
-		got, err = New(db).FinalizeDeploymentVersion(context.Background(), "deployment-1", "project-1", "")
+		got, err = New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "")
 		require.ErrorIs(t, err, updateErr)
 		require.Nil(t, got)
 	})
@@ -286,7 +286,7 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 	t.Run("requires transactional database", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := New(&mockDBTX{}).PromoteDeploymentVersion(context.Background(), "deployment-1", "project-1", "production", "")
+		got, err := New(&mockDBTX{}).PromoteDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "production", "")
 		require.ErrorContains(t, err, "transactional database required")
 		require.Nil(t, got)
 	})
@@ -299,14 +299,14 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
 			case strings.Contains(sql, "SELECT id FROM deployment_versions"):
-				require.Equal(t, []any{"project-1", "production"}, args)
+				require.Equal(t, []any{unitScopeProjectID, "production"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					previousID := "deployment-old"
 					*(dest[0].(**string)) = &previousID
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE deployment_versions") && strings.Contains(sql, "rollback_from_deployment_id"):
-				require.Equal(t, []any{"deployment-2", "project-1", "production", "operator-1", false, "deployment-old"}, args)
+				require.Equal(t, []any{"deployment-2", unitScopeProjectID, "production", "operator-1", false, "deployment-old"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					fillDeploymentVersionDest(dest, "deployment-2", domain.DeploymentVersionStatusPromoted, now, true)
 					return nil
@@ -318,12 +318,12 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 		}
 		tx.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			require.Contains(t, sql, "promoted_at = NULL")
-			require.Equal(t, []any{"project-1", "production", "operator-1"}, args)
+			require.Equal(t, []any{unitScopeProjectID, "production", "operator-1"}, args)
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		}
 
-		got, err := New(&jobMemoryTxBeginner{tx: tx}).PromoteDeploymentVersion(
-			context.Background(), "deployment-2", "project-1", "production", "operator-1",
+		got, err := New(&jobMemoryTxBeginner{tx: tx}).PromoteDeploymentVersionScoped(
+			context.Background(), scopedProject(unitScopeProjectID), "deployment-2", "production", "operator-1",
 		)
 		require.NoError(t, err)
 		require.True(t, tx.committed)
@@ -346,7 +346,7 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE deployment_versions") && strings.Contains(sql, "rollback_from_deployment_id"):
-				require.Equal(t, []any{"deployment-target", "project-1", "production", "operator-1", true, "deployment-current"}, args)
+				require.Equal(t, []any{"deployment-target", unitScopeProjectID, "production", "operator-1", true, "deployment-current"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					fillDeploymentVersionDest(dest, "deployment-target", domain.DeploymentVersionStatusPromoted, now, true)
 					return nil
@@ -357,8 +357,8 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 			}
 		}
 
-		got, err := New(&jobMemoryTxBeginner{tx: tx}).RollbackDeploymentVersion(
-			context.Background(), "deployment-target", "project-1", "production", "operator-1",
+		got, err := New(&jobMemoryTxBeginner{tx: tx}).RollbackDeploymentVersionScoped(
+			context.Background(), scopedProject(unitScopeProjectID), "deployment-target", "production", "operator-1",
 		)
 		require.NoError(t, err)
 		require.True(t, tx.committed)
@@ -376,15 +376,15 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 			if strings.Contains(sql, "SELECT id FROM deployment_versions") {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			}
-			require.Equal(t, []any{"deployment-1", "project-1", "production", "", false, ""}, args)
+			require.Equal(t, []any{"deployment-1", unitScopeProjectID, "production", "", false, ""}, args)
 			return &mockRow{scanFn: func(dest ...any) error {
 				fillDeploymentVersionDest(dest, "deployment-1", domain.DeploymentVersionStatusPromoted, now, false)
 				return nil
 			}}
 		}
 
-		got, err := New(&jobMemoryTxBeginner{tx: tx}).PromoteDeploymentVersion(
-			context.Background(), "deployment-1", "project-1", "production", "",
+		got, err := New(&jobMemoryTxBeginner{tx: tx}).PromoteDeploymentVersionScoped(
+			context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "production", "",
 		)
 		require.NoError(t, err)
 		require.True(t, tx.committed)
@@ -459,8 +459,8 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 
 				tx := &jobMemoryTx{}
 				tt.configure(tx)
-				got, err := New(&jobMemoryTxBeginner{tx: tx}).PromoteDeploymentVersion(
-					context.Background(), "deployment-1", "project-1", "production", "",
+				got, err := New(&jobMemoryTxBeginner{tx: tx}).PromoteDeploymentVersionScoped(
+					context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "production", "",
 				)
 				require.Nil(t, got)
 				require.True(t, tx.rolledBack)

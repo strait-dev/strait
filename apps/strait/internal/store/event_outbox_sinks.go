@@ -27,6 +27,8 @@ type OutboxWebhookTarget struct {
 type OutboxChannelTarget struct {
 	ID        string
 	ProjectID string
+	// EnvironmentID is empty for a channel of the whole project.
+	EnvironmentID string
 }
 
 // OutboxSinkTargets are the places the run events of some projects may deliver
@@ -118,15 +120,15 @@ func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope,
 		return targets, nil
 	}
 	const query = `
-		SELECT id::text, project_id::text, 'webhook', webhook_url, event_types, created_at
+		SELECT id::text, project_id::text, 'webhook', webhook_url, event_types, created_at, ''
 		FROM webhook_subscriptions
 		WHERE project_id = ANY($1::uuid[]) AND active
 		UNION ALL
-		SELECT id::text, project_id::text, 'channel', '', '{}'::text[], created_at
+		SELECT id::text, project_id::text, 'channel', '', '{}'::text[], created_at, COALESCE(environment_id::text, '')
 		FROM notification_channels
 		WHERE project_id = ANY($1::uuid[]) AND enabled
 		UNION ALL
-		SELECT '', project_id::text, 'log_drain', '', '{}'::text[], max(created_at)
+		SELECT '', project_id::text, 'log_drain', '', '{}'::text[], max(created_at), ''
 		FROM log_drains
 		WHERE project_id = ANY($1::uuid[])
 		GROUP BY project_id
@@ -139,18 +141,19 @@ func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope,
 
 	for rows.Next() {
 		var (
-			target  OutboxWebhookTarget
-			kind    string
-			created time.Time
+			target        OutboxWebhookTarget
+			kind          string
+			created       time.Time
+			environmentID string
 		)
-		if err := rows.Scan(&target.ID, &target.ProjectID, &kind, &target.URL, &target.EventTypes, &created); err != nil {
+		if err := rows.Scan(&target.ID, &target.ProjectID, &kind, &target.URL, &target.EventTypes, &created, &environmentID); err != nil {
 			return OutboxSinkTargets{}, fmt.Errorf("scan outbox sink target: %w", err)
 		}
 		switch kind {
 		case "webhook":
 			targets.Webhooks = append(targets.Webhooks, target)
 		case "channel":
-			targets.Channels = append(targets.Channels, OutboxChannelTarget{ID: target.ID, ProjectID: target.ProjectID})
+			targets.Channels = append(targets.Channels, OutboxChannelTarget{ID: target.ID, ProjectID: target.ProjectID, EnvironmentID: environmentID})
 		default:
 			targets.LogDrainProjects = append(targets.LogDrainProjects, target.ProjectID)
 		}

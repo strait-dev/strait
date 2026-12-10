@@ -63,6 +63,16 @@ type NotificationChannel struct {
 	Enabled     bool            `json:"enabled"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
+	// EnvironmentID is the environment the channel is pinned to, empty for a
+	// channel of the whole project.
+	EnvironmentID string `json:"environment_id,omitempty"`
+}
+
+// Receives reports whether the channel is told of something that happened in
+// environmentID, empty for something of the whole project. A pinned channel
+// hears only of its own environment.
+func (c NotificationChannel) Receives(environmentID string) bool {
+	return c.EnvironmentID == "" || c.EnvironmentID == environmentID
 }
 
 // NotificationDelivery tracks a single notification delivery attempt.
@@ -1266,8 +1276,10 @@ type StepOverride struct {
 
 // Workflow represents a workflow DAG definition.
 type Workflow struct {
-	ID                  string            `json:"id"`
-	ProjectID           string            `json:"project_id"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// EnvironmentID pins the workflow to one environment; "" is the whole project.
+	EnvironmentID       string            `json:"environment_id,omitempty"`
 	Name                string            `json:"name"`
 	Slug                string            `json:"slug"`
 	Description         string            `json:"description,omitempty"`
@@ -1434,9 +1446,11 @@ type WorkflowSnapshotMeta struct {
 
 // WorkflowRun represents an execution instance of a workflow.
 type WorkflowRun struct {
-	ID                   string            `json:"id"`
-	WorkflowID           string            `json:"workflow_id"`
-	ProjectID            string            `json:"project_id"`
+	ID         string `json:"id"`
+	WorkflowID string `json:"workflow_id"`
+	ProjectID  string `json:"project_id"`
+	// EnvironmentID pins the run to one environment; "" is the whole project.
+	EnvironmentID        string            `json:"environment_id,omitempty"`
 	Tags                 map[string]string `json:"tags,omitempty"`
 	Status               WorkflowRunStatus `json:"status" enum:"pending,running,paused,completed,failed,timed_out,canceled,compensating,compensated,compensation_failed"`
 	TriggeredBy          string            `json:"triggered_by"`

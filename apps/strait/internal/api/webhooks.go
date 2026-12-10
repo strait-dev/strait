@@ -141,7 +141,7 @@ type ReplayWebhookDeliveryOutput struct {
 }
 
 func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayWebhookDeliveryInput) (*ReplayWebhookDeliveryOutput, error) {
-	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 			return nil, huma.Error404NotFound("webhook delivery not found")
 		}
 	}
-	replay, err := s.store.ReplayWebhookDelivery(ctx, projectIDFromContext(ctx), input.ID)
+	replay, err := s.store.ReplayWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {
 		return nil, internalError("failed to create replay delivery", err)
 	}

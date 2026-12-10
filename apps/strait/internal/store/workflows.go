@@ -104,7 +104,7 @@ func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID st
 // workflowSelect is the columns scanWorkflow reads.
 const workflowSelect = `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows`
 
 func (q *Queries) GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
@@ -131,7 +131,7 @@ func (q *Queries) GetWorkflowBySlug(ctx context.Context, projectID, slug string)
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows
 		WHERE project_id = $1 AND slug = $2`
 
@@ -148,23 +148,24 @@ func (q *Queries) GetWorkflowBySlug(ctx context.Context, projectID, slug string)
 
 // ListWorkflowsScoped lists the workflows of the project, newest first. A soft-deleted project lists
 // none.
-func (q *Queries) ListWorkflowsScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+func (q *Queries) ListWorkflowsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows: %w", err)
 	}
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
+	query += inEnvironment(&args, "environment_id", environmentID)
 	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
 	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
@@ -382,6 +383,7 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 		&updatedBy,
 		&workflow.CreatedAt,
 		&workflow.UpdatedAt,
+		&workflow.EnvironmentID,
 	)
 	if err != nil {
 		return nil, err
@@ -426,7 +428,7 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 const cronWorkflowColumns = `w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
 		       w.max_parallel_steps, w.cron,
 		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
-		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at`
+		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
 
 func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronWorkflows")
@@ -472,18 +474,18 @@ func (q *Queries) queryCronWorkflows(ctx context.Context, op, query string, args
 
 // ListWorkflowsByTagScoped lists the workflows of the project that carry the tag, newest first. An
 // empty tagValue matches any value of the key.
-func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTagScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows by tag: %w", err)
 	}
 
 	base := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
@@ -494,6 +496,7 @@ func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope ProjectSco
 		base += ` AND tags ->> $2 = ` + args.add(tagValue)
 	}
 
+	base += inEnvironment(&args, "environment_id", environmentID)
 	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
 	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 

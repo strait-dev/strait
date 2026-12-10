@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/samber/lo"
@@ -66,7 +67,7 @@ func TestRelayDeliveriesNameTheirEvent(t *testing.T) {
 	t.Run("EVT-121 a replay carries the event of the delivery it repeats", func(t *testing.T) {
 		original, found := lo.Find(first, func(d domain.WebhookDelivery) bool { return d.RunID == run.ID })
 		require.True(t, found)
-		replay, err := f.queries.ReplayWebhookDelivery(f.ctx, f.project, original.ID)
+		replay, err := f.queries.ReplayWebhookDeliveryScoped(f.ctx, testutil.AccessProjectScope(f.project), original.ID)
 		require.NoError(t, err)
 
 		sent, found := lo.Find(claimed(), func(d domain.WebhookDelivery) bool { return d.ID == replay.ID })

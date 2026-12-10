@@ -69,6 +69,7 @@ Start the worker with the Strait CLI or SDK worker runtime.
 | Worker disconnects | Check gRPC URL, API key, and proxy idle timeouts. |
 | Worker receives no jobs | Confirm project ID and queue name. |
 | Run retries after disconnect | Make the handler idempotent. |
+| Registration answers `AlreadyExists` | The worker ID is in use in another [environment](/concepts/environments#what-a-key-reads). Give this worker its own ID. |
 
 ## Next
 

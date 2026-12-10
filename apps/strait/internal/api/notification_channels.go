@@ -171,7 +171,7 @@ func (s *Server) handleListNotificationChannels(ctx context.Context, _ *ListNoti
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,11 @@ func (s *Server) handleGetNotificationChannel(ctx context.Context, input *GetNot
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	ch, err := s.store.GetNotificationChannel(ctx, input.ChannelID, projectID)
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	ch, err := s.store.GetNotificationChannelScoped(ctx, scope, input.ChannelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
@@ -219,7 +223,11 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	ch, err := s.store.GetNotificationChannel(ctx, input.ChannelID, projectID)
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	ch, err := s.store.GetNotificationChannelScoped(ctx, scope, input.ChannelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
@@ -244,7 +252,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 	}
-	if err := s.store.UpdateNotificationChannel(ctx, ch); err != nil {
+	if err := s.store.UpdateNotificationChannelScoped(ctx, scope, ch); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
@@ -283,7 +291,11 @@ func (s *Server) handleDeleteNotificationChannel(ctx context.Context, input *Del
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.store.DeleteNotificationChannel(ctx, input.ChannelID, projectID); err != nil {
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteNotificationChannelScoped(ctx, scope, input.ChannelID); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
@@ -316,7 +328,7 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 			cursor = &parsed
 		}
 	}
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}

@@ -38,6 +38,9 @@ the API wires to the store and its caches.
     a run (retry, replay, approve, skip, force-complete, resume, pause, cancel, compensate)
     and for each version a new canary sends traffic to.
   - `CheckStepsEnvironment(ctx, actor, steps)`: a definition about to be saved.
+  - `CheckWorkflowRead`, `CheckWorkflowRun(ctx, actor, run)` and `CheckWorkflowRunRead`: the
+    routes under a workflow or a run. A read admits a row pinned to the actor's environment
+    whatever it runs; a write also holds the job rule.
   - `CheckChainEnvironment(ctx, actor, job)`: the chaining targets of a job about to be
     saved, resolved by slug. A slug that names nothing yet is refused.
 - `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names
@@ -64,11 +67,10 @@ What a caller must know:
   bound to a project, and only it is not limited by `CanGrant`.
 - `ErrUnavailable` means the check could not be made. Refuse the request.
 - An organization role opens no project. `Authorize` reads project roles only.
-- A workflow has no environment of its own. It is in one when it runs at least one job and
-  every job it can run is there: step and compensation jobs of every version a start can
-  pick, and of its sub-workflows. A workflow that runs no job needs a project-wide key.
-- `/v1/deployments` is not limited by environment. Nothing reads a deployment version when a
-  run starts. Limit those routes by environment before deployments drive execution.
+- A workflow or run pinned to another environment is refused. Otherwise it is in the actor's
+  environment when it runs at least one job and every job it can run is there: step and
+  compensation jobs of every version a start can pick, and of its sub-workflows. Starting or
+  changing a workflow that runs no job needs a project-wide key.
 
 ## Hides
 

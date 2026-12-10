@@ -4965,6 +4965,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "environment_id": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -8251,6 +8254,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "environment_id": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -9016,6 +9022,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "environment_id": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -9111,6 +9120,9 @@
             "type": "string"
           },
           "created_by": {
+            "type": "string"
+          },
+          "environment_id": {
             "type": "string"
           },
           "error": {

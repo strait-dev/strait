@@ -302,6 +302,10 @@ func notificationRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 	}
 	rows := make([]domain.NotificationDelivery, 0, len(e.channels))
 	for _, channel := range e.channels {
+		// A channel pinned to an environment is told only of that environment's runs.
+		if channel.EnvironmentID != "" && channel.EnvironmentID != detail.EnvironmentID {
+			continue
+		}
 		rows = append(rows, domain.NotificationDelivery{
 			ChannelID:   channel.ID,
 			ProjectID:   e.run.ProjectID,

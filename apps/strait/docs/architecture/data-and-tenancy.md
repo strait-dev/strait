@@ -85,16 +85,41 @@ environment, which no bound key can name any more.
 `internal/store/schema_tenancy_integration_test.go` (DB-050) reads the catalog and this table, and
 fails until a new table with `project_id` is in both.
 
+### What a bound key reaches
+
+A request's read, update or delete of these rows takes a `TenantScope`, and with a bound `Scope` the
+statement adds `environment_id = $env` (`inEnvironment` in `internal/store/scope.go`). That covers
+jobs, runs, workflows, workflow runs, batch operations, deployment versions, notification channels
+and deliveries, webhook deliveries, workers, worker tasks and the exports. A project scope adds
+nothing, so its statements read as before.
+
+- A pipeline or pipeline run pinned to another environment is not found. One that is the project's
+  is reached only when every step's job is in the key's environment (`internal/access`), and a
+  list shows a bound key only pinned rows.
+- Each environment has its own promoted deployment per label. A promote by a project-wide caller
+  demotes every one of that label; a bound key demotes only its own.
+- A worker id is refused to another environment while its worker is live or has open tasks.
+- A notification channel pinned to an environment is sent only the events of that environment. An
+  alert about the whole project, such as a budget or an anomaly, goes only to project-wide
+  channels.
+- Webhook subscriptions, log drains, analytics, the Record, the outbox and cost budgets refuse a
+  bound key altogether. Whoever lets a bound key create a subscription or a drain has to filter its
+  fan-out by environment in the same change.
+
+`environment_isolation_integration_test.go` (DB-050) reads the catalog, drives each of these tables
+from a second environment, and names why every other table with `environment_id` is not read by a
+bound key.
+
 | Table | Level | `environment_id` | Why |
 |---|---|---|---|
 | `api_keys` | environment | caller's | A key may be bound to one environment; `NULL` is a project-wide key. |
 | `connections` | environment | required | A signed-in account belongs to one environment. |
 | `deployment_versions` | environment | caller's | A deploy made by a key of one environment. |
 | `jobs` | environment | caller's | A job is in one environment, or in none and then belongs to the project. |
-| `log_drains` | environment | caller's | Log forwarding of one environment, or of the project. |
+| `log_drains` | environment | caller's | Log forwarding. A bound key is refused, so every drain is the project's today. |
 | `notification_channels` | environment | caller's | Alert settings of one environment. A pinned channel hears only its own. |
 | `secrets` | environment | caller's | A value of one environment; `NULL` applies to all of them. |
-| `webhook_subscriptions` | environment | caller's | A customer endpoint of one environment, which hears only its own. |
+| `webhook_subscriptions` | environment | caller's | A customer endpoint. A bound key is refused, so every one is the project's today. |
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
 | `workflows` | environment | caller's | A pipeline pinned by the key that created it. |
 | `batch_buffer` | environment | job's | Triggers waiting for one job. |

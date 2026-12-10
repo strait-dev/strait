@@ -95,6 +95,12 @@ created by Strait v1 is refused.
   `TestRLSEveryPolicyBlocksCrossProjectWrites` tries an insert, update and delete of another project's row on
   every table with a policy, and `isolation_harness_test.go` lists the one table that has none. A request
   never holds a `SystemScope`.
+- **A bound scope filters on `environment_id`.** A scoped read, update or delete of an environment-level
+  table appends `inEnvironment(&args, column, environmentID)`, which adds nothing for a project scope. An
+  insert fills the column from a row the statement already reads, else from `callerEnvironment(ctx)`.
+  `environment_isolation_integration_test.go` drives every table with the column from a second environment,
+  or names why a bound key never reads it. Which table takes its value from where is in
+  [data and tenancy](../../docs/architecture/data-and-tenancy.md#project-and-environment).
 - **A write that carries its project in a struct** binds it with `q.forRecord(ctx, record.ProjectID)`, which
   compares it with the project the context names and refuses a mismatch with `ErrScopeMismatch` before the
   database sees it.
@@ -191,7 +197,8 @@ statements: `specs/rowclaim`, `specs/runs`, `specs/moves`, `specs/usagelease`, `
 ## Changing it
 
 A new tenant table needs `id uuid DEFAULT uuidv7()`, a `project_id` and an RLS policy, a `*Scoped` method, an
-entry in the isolation harness, and a migration pair. A new scoped write is bound by `forWrite`; a method
+entry in the isolation harness, and a migration pair. An environment-level one also needs `environment_id`,
+indexes that lead with `(project_id, environment_id)`, and an entry in the environment harness. A new scoped write is bound by `forWrite`; a method
 that cannot be goes on the allowlist with its reason. A change to a move, the claim fence or the batch changes
 `specs/runs` and `specs/moves`. A new claim of rows follows `specs/rowclaim` and registers in
 `claimedTableWriters`.

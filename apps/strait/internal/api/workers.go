@@ -40,7 +40,7 @@ func (s *Server) handleListWorkers(ctx context.Context, input *ListWorkersInput)
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func retryAfterSeconds(d time.Duration) string {
 }
 
 func (s *Server) getProjectWorker(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +268,11 @@ func (s *Server) handleListWorkerTasks(ctx context.Context, input *ListWorkerTas
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	tasks, err := s.store.ListWorkerTasksByWorker(ctx, input.WorkerID, projectID, "", limit+1, offset)
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := s.store.ListWorkerTasksByWorkerScoped(ctx, scope, input.WorkerID, "", limit+1, offset)
 	if err != nil {
 		return nil, internalError("failed to list worker tasks", err)
 	}

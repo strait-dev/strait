@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"strait/internal/domain"
+
+	"github.com/samber/lo"
 )
 
 // ThresholdDeliveryStore is the part of the notification store a threshold
@@ -39,6 +41,9 @@ func NewThresholdDeliverySink(store ThresholdDeliveryStore, logger *slog.Logger)
 		if err != nil {
 			return fmt.Errorf("list notification channels for budget alert: %w", err)
 		}
+		// A budget is the whole project's, which a channel pinned to one
+		// environment does not hear of.
+		channels = lo.Filter(channels, func(ch domain.NotificationChannel, _ int) bool { return ch.Receives("") })
 		if len(channels) == 0 {
 			logger.Info("budget threshold reached; project has no enabled notification channel",
 				"project_id", ev.ProjectID, "threshold_pct", ev.Percent)

@@ -166,6 +166,17 @@ func checkScopeID(id string) error {
 	return &domain.InvalidIDError{Reason: domain.IDBadCharacter}
 }
 
+// inEnvironment is the condition that keeps an environment-bound scope to the
+// rows pinned to its environment. A project-wide scope adds none, so it reaches
+// the rows of every environment and the ones of the whole project. It is a plain
+// equality so that an index led by (project_id, environment_id) can serve it.
+func inEnvironment(args *sqlArgs, column, environmentID string) string {
+	if environmentID == "" {
+		return ""
+	}
+	return " AND " + column + " = " + args.add(environmentID)
+}
+
 // liveProject is the clause that hides the rows of a soft-deleted project until
 // the purge removes them. param is the placeholder already bound to the scope's
 // project id.

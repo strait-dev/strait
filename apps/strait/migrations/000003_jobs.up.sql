@@ -265,7 +265,7 @@ CREATE INDEX idx_canary_deployments_project ON canary_deployments USING btree (p
 
 CREATE INDEX idx_deployment_versions_project_env_created ON deployment_versions USING btree (project_id, environment_id, environment, created_at DESC);
 
-CREATE UNIQUE INDEX idx_deployment_versions_single_promoted ON deployment_versions USING btree (project_id, environment) WHERE (promoted_at IS NOT NULL);
+CREATE UNIQUE INDEX idx_deployment_versions_single_promoted ON deployment_versions USING btree (project_id, environment_id, environment) NULLS NOT DISTINCT WHERE (promoted_at IS NOT NULL);
 
 CREATE INDEX idx_endpoint_circuit_state_state ON endpoint_circuit_state USING btree (state);
 

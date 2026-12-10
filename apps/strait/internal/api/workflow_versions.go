@@ -218,7 +218,11 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "workflow version not found", "failed to get workflow version")
 	}
-	runs, err := s.store.ListWorkflowRuns(ctx, input.WorkflowID, 500, nil)
+	tenant, err := requestScopeIn(ctx, wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.store.ListWorkflowRunsScoped(ctx, tenant, input.WorkflowID, 500, nil)
 	if err != nil {
 		return nil, internalError("failed to list workflow runs", err)
 	}

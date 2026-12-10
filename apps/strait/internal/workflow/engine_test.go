@@ -7252,7 +7252,7 @@ func TestEnqueueApprovalNotification_CreatesDeliveries(t *testing.T) {
 	}
 
 	engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-	engine.enqueueApprovalNotification(context.Background(), "proj-1", domain.NotificationEventApprovalCompleted, map[string]any{
+	engine.enqueueApprovalNotification(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1"}, domain.NotificationEventApprovalCompleted, map[string]any{
 		"approval_id": "appr-1",
 	})
 	require.Len(t, deliveries,
@@ -7285,7 +7285,7 @@ func TestEnqueueApprovalNotification_NoChannels(t *testing.T) {
 	}
 
 	engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-	engine.enqueueApprovalNotification(context.Background(), "proj-1", domain.NotificationEventApprovalExpired, map[string]any{})
+	engine.enqueueApprovalNotification(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1"}, domain.NotificationEventApprovalExpired, map[string]any{})
 	require.False(t,
 		deliveryCalled,
 	)
@@ -7305,7 +7305,7 @@ func TestEnqueueApprovalNotification_StoreError_PIPE187(t *testing.T) {
 	}
 
 	engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
-	engine.enqueueApprovalNotification(context.Background(), "proj-1", domain.NotificationEventApprovalExpired, map[string]any{})
+	engine.enqueueApprovalNotification(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1"}, domain.NotificationEventApprovalExpired, map[string]any{})
 	require.False(t,
 		deliveryCalled,
 	)

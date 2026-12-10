@@ -65,10 +65,12 @@ type OutboxRunDetail struct {
 	ProjectID    string
 	TriggeredBy  string
 	JobVersionID string
-	CreatedAt    time.Time
-	Result       json.RawMessage
-	Error        string
-	Tags         json.RawMessage
+	// EnvironmentID is empty for a run of the whole project.
+	EnvironmentID string
+	CreatedAt     time.Time
+	Result        json.RawMessage
+	Error         string
+	Tags          json.RawMessage
 	// ComputeCostMicroUSD is what the run was charged for and ReportedCostMicroUSD
 	// what it said it spent itself. Both are read only when asked for.
 	ComputeCostMicroUSD  int64
@@ -367,7 +369,8 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 }
 
 const outboxRunDetailColumns = `r.id::text, r.project_id::text, r.triggered_by, COALESCE(r.version_id::text, ''), r.created_at,
-	       CASE WHEN r.id = ANY($2::uuid[]) THEN r.result END, COALESCE(r.error, ''), r.tags`
+	       CASE WHEN r.id = ANY($2::uuid[]) THEN r.result END, COALESCE(r.error, ''), r.tags,
+	       COALESCE(r.environment_id::text, '')`
 
 const outboxRunDetailsSQL = `SELECT ` + outboxRunDetailColumns + `
 	FROM runs r WHERE r.id = ANY($1::uuid[])`
@@ -419,7 +422,7 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 			result []byte
 			tags   []byte
 		)
-		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags}
+		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags, &d.EnvironmentID}
 		if withCosts {
 			dest = append(dest, &d.ComputeCostMicroUSD, &d.ReportedCostMicroUSD)
 		}

@@ -140,7 +140,7 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 const workflowRunSelect = `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs`
 
 func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
@@ -168,7 +168,7 @@ func (q *Queries) GetWorkflowRunWithCacheVersion(ctx context.Context, id string)
 	query := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, cache_version
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), cache_version
 		FROM workflow_runs
 		WHERE id = $1`
 
@@ -187,13 +187,37 @@ func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRuns")
 	defer span.End()
 
+	return q.listRunsOfWorkflow(ctx, workflowID, "", "", limit, cursor)
+}
+
+// ListWorkflowRunsScoped lists the runs of one workflow the scope can see,
+// newest first. A workflow of the whole project has runs in several
+// environments, so an environment-bound scope filters the runs themselves.
+func (q *Queries) ListWorkflowRunsScoped(ctx context.Context, scope TenantScope, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow runs: %w", err)
+	}
+	return q.listRunsOfWorkflow(ctx, workflowID, projectID, environmentID, limit, cursor)
+}
+
+// listRunsOfWorkflow reads the runs of a workflow, of one project when projectID
+// is not empty.
+func (q *Queries) listRunsOfWorkflow(ctx context.Context, workflowID, projectID, environmentID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	args := sqlArgs{workflowID}
+	inProject := ""
+	if projectID != "" {
+		inProject = " AND project_id = " + args.add(projectID)
+	}
 	query := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs
-		WHERE workflow_id = $1` +
+		WHERE workflow_id = $1` + inProject + inEnvironment(&args, "environment_id", environmentID) +
 		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
 		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
@@ -221,11 +245,11 @@ func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit
 
 // ListWorkflowRunsByProjectScoped lists the workflow runs of the project, newest first, optionally
 // of one status. A soft-deleted project lists none.
-func (q *Queries) ListWorkflowRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+func (q *Queries) ListWorkflowRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProjectScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs by project: %w", err)
 	}
@@ -233,11 +257,12 @@ func (q *Queries) ListWorkflowRunsByProjectScoped(ctx context.Context, scope Pro
 	baseQuery := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
+	baseQuery += inEnvironment(&args, "environment_id", environmentID)
 
 	if status != nil {
 		baseQuery += " AND status = " + args.add(*status)
@@ -567,6 +592,7 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		&traceContextJSON,
 		&workflowSnapshotID,
 		&expectedCompletionAt,
+		&run.EnvironmentID,
 	}
 	if includeCacheVersion {
 		dest = append(dest, &run.CacheVersion)
@@ -740,7 +766,7 @@ func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Du
 	query := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs wr
 		WHERE wr.status = 'running'
 		  AND wr.started_at IS NOT NULL
@@ -776,11 +802,11 @@ func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Du
 
 // ListWorkflowRunsByTagScoped lists the workflow runs of the project that carry the tag, newest
 // first. An empty tagValue matches any value of the key.
-func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTagScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs by tag: %w", err)
 	}
@@ -788,7 +814,7 @@ func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope Project
 	base := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
@@ -799,6 +825,7 @@ func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope Project
 		base += ` AND tags ->> $2 = ` + args.add(tagValue)
 	}
 
+	base += inEnvironment(&args, "environment_id", environmentID)
 	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
 	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 

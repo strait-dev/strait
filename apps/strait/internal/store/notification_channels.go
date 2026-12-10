@@ -41,6 +41,7 @@ func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.Noti
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid)
 		RETURNING created_at, updated_at`
 
+	environmentID := callerEnvironment(ctx)
 	err := q.db.QueryRow(
 		ctx,
 		query,
@@ -50,11 +51,12 @@ func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.Noti
 		ch.Name,
 		configBytes,
 		ch.Enabled,
-		callerEnvironment(ctx),
+		environmentID,
 	).Scan(&ch.CreatedAt, &ch.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create notification channel: %w", err)
 	}
+	ch.EnvironmentID = environmentID
 
 	return nil
 }
@@ -101,19 +103,38 @@ func (q *Queries) createNotificationChannelWithProjectLimitLocked(ctx context.Co
 	return q.CreateNotificationChannel(ctx, ch)
 }
 
+// GetNotificationChannel reads the channel a queued delivery names, for the
+// delivery worker. A request reads through GetNotificationChannelScoped.
 func (q *Queries) GetNotificationChannel(ctx context.Context, id, projectID string) (*domain.NotificationChannel, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetNotificationChannel")
 	defer span.End()
 
+	return q.getNotificationChannel(ctx, id, projectID, "")
+}
+
+// GetNotificationChannelScoped reads one channel the scope can see.
+func (q *Queries) GetNotificationChannelScoped(ctx context.Context, scope TenantScope, id string) (*domain.NotificationChannel, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetNotificationChannelScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get notification channel: %w", err)
+	}
+	return q.getNotificationChannel(ctx, id, projectID, environmentID)
+}
+
+func (q *Queries) getNotificationChannel(ctx context.Context, id, projectID, environmentID string) (*domain.NotificationChannel, error) {
+	args := sqlArgs{id, projectID}
 	query := `
-		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at
+		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM notification_channels
-		WHERE id = $1 AND project_id = $2`
+		WHERE id = $1 AND project_id = $2` + inEnvironment(&args, "environment_id", environmentID)
 
 	var ch domain.NotificationChannel
-	err := q.db.QueryRow(ctx, query, id, projectID).Scan(
+	err := q.db.QueryRow(ctx, query, args...).Scan(
 		&ch.ID, &ch.ProjectID, &ch.ChannelType, &ch.Name,
-		&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt,
+		&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt, &ch.EnvironmentID,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -127,23 +148,24 @@ func (q *Queries) GetNotificationChannel(ctx context.Context, id, projectID stri
 	return &ch, nil
 }
 
-// ListNotificationChannelsScoped lists the channels of the project, newest first.
-func (q *Queries) ListNotificationChannelsScoped(ctx context.Context, scope ProjectScope) ([]domain.NotificationChannel, error) {
+// ListNotificationChannelsScoped lists the channels the scope can see, newest first.
+func (q *Queries) ListNotificationChannelsScoped(ctx context.Context, scope TenantScope) ([]domain.NotificationChannel, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationChannelsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list notification channels: %w", err)
 	}
 
+	args := sqlArgs{projectID}
 	query := `
-		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at
+		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM notification_channels
-		WHERE project_id = $1 AND ` + liveProject("$1") + `
+		WHERE project_id = $1 AND ` + liveProject("$1") + inEnvironment(&args, "environment_id", environmentID) + `
 		ORDER BY created_at DESC`
 
-	rows, err := q.db.Query(ctx, query, projectID)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list notification channels: %w", err)
 	}
@@ -154,7 +176,7 @@ func (q *Queries) ListNotificationChannelsScoped(ctx context.Context, scope Proj
 		var ch domain.NotificationChannel
 		if err := rows.Scan(
 			&ch.ID, &ch.ProjectID, &ch.ChannelType, &ch.Name,
-			&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt,
+			&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt, &ch.EnvironmentID,
 		); err != nil {
 			return nil, fmt.Errorf("list notification channels scan: %w", err)
 		}
@@ -186,7 +208,7 @@ func (q *Queries) ListEnabledNotificationChannels(ctx context.Context, projectID
 	defer span.End()
 
 	query := `
-		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at
+		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM notification_channels
 		WHERE project_id = $1 AND enabled = true
 		ORDER BY created_at DESC`
@@ -202,7 +224,7 @@ func (q *Queries) ListEnabledNotificationChannels(ctx context.Context, projectID
 		var ch domain.NotificationChannel
 		if err := rows.Scan(
 			&ch.ID, &ch.ProjectID, &ch.ChannelType, &ch.Name,
-			&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt,
+			&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt, &ch.EnvironmentID,
 		); err != nil {
 			return nil, fmt.Errorf("list enabled notification channels scan: %w", err)
 		}
@@ -229,7 +251,7 @@ func (q *Queries) ListEnabledNotificationChannelsByProjectIDs(ctx context.Contex
 	}
 
 	query := `
-		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at
+		SELECT id, project_id, channel_type, name, config, enabled, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM notification_channels
 		WHERE project_id = ANY($1) AND enabled = true
 		ORDER BY project_id, created_at DESC`
@@ -245,7 +267,7 @@ func (q *Queries) ListEnabledNotificationChannelsByProjectIDs(ctx context.Contex
 		var ch domain.NotificationChannel
 		if err := rows.Scan(
 			&ch.ID, &ch.ProjectID, &ch.ChannelType, &ch.Name,
-			&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt,
+			&ch.Config, &ch.Enabled, &ch.CreatedAt, &ch.UpdatedAt, &ch.EnvironmentID,
 		); err != nil {
 			return nil, fmt.Errorf("list enabled channels by project IDs scan: %w", err)
 		}
@@ -260,9 +282,14 @@ func (q *Queries) ListEnabledNotificationChannelsByProjectIDs(ctx context.Contex
 	return result, nil
 }
 
-func (q *Queries) UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error {
-	q = q.forRecord(ctx, ch.ProjectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateNotificationChannel")
+// UpdateNotificationChannelScoped writes the changeable fields of a channel the
+// scope can see. The channel keeps its environment.
+func (q *Queries) UpdateNotificationChannelScoped(ctx context.Context, scope TenantScope, ch *domain.NotificationChannel) error {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update notification channel: %w", err)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateNotificationChannelScoped")
 	defer span.End()
 
 	configBytes := append([]byte(nil), ch.Config...)
@@ -278,13 +305,14 @@ func (q *Queries) UpdateNotificationChannel(ctx context.Context, ch *domain.Noti
 		configBytes = encrypted
 	}
 
+	args := sqlArgs{ch.ID, ch.Name, ch.ChannelType, configBytes, ch.Enabled, projectID}
 	query := `
 		UPDATE notification_channels
 		SET name = $2, channel_type = $3, config = $4, enabled = $5, updated_at = NOW()
-		WHERE id = $1 AND project_id = $6
+		WHERE id = $1 AND project_id = $6` + inEnvironment(&args, "environment_id", environmentID) + `
 		RETURNING updated_at`
 
-	err := q.db.QueryRow(ctx, query, ch.ID, ch.Name, ch.ChannelType, configBytes, ch.Enabled, ch.ProjectID).Scan(&ch.UpdatedAt)
+	err = q.db.QueryRow(ctx, query, args...).Scan(&ch.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotificationChannelNotFound
@@ -295,13 +323,18 @@ func (q *Queries) UpdateNotificationChannel(ctx context.Context, ch *domain.Noti
 	return nil
 }
 
-func (q *Queries) DeleteNotificationChannel(ctx context.Context, id, projectID string) error {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteNotificationChannel")
+// DeleteNotificationChannelScoped removes a channel the scope can see.
+func (q *Queries) DeleteNotificationChannelScoped(ctx context.Context, scope TenantScope, id string) error {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete notification channel: %w", err)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteNotificationChannelScoped")
 	defer span.End()
 
-	query := `DELETE FROM notification_channels WHERE id = $1 AND project_id = $2`
-	tag, err := q.db.Exec(ctx, query, id, projectID)
+	args := sqlArgs{id, projectID}
+	query := `DELETE FROM notification_channels WHERE id = $1 AND project_id = $2` + inEnvironment(&args, "environment_id", environmentID)
+	tag, err := q.db.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("delete notification channel: %w", err)
 	}
@@ -490,11 +523,11 @@ func (q *Queries) UpdateClaimedNotificationDelivery(ctx context.Context, d *doma
 }
 
 // ListNotificationDeliveriesScoped lists the deliveries of the project, newest first.
-func (q *Queries) ListNotificationDeliveriesScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
+func (q *Queries) ListNotificationDeliveriesScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListNotificationDeliveriesScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list notification deliveries: %w", err)
 	}
@@ -505,6 +538,7 @@ func (q *Queries) ListNotificationDeliveriesScoped(ctx context.Context, scope Pr
 		       last_error, next_retry_at, delivered_at, created_at, updated_at
 		FROM notification_deliveries
 		WHERE project_id = $1 AND ` + liveProject("$1") +
+		inEnvironment(&args, "environment_id", environmentID) +
 		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
 		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 

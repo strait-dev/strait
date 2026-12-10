@@ -73,9 +73,9 @@ type APIStore interface {
 
 // WorkerStore handles worker read operations needed by the API.
 type WorkerStore interface {
-	GetWorkerScoped(ctx context.Context, scope store.ProjectScope, workerID string) (*domain.Worker, error)
-	ListWorkersScoped(ctx context.Context, scope store.ProjectScope, queueName string, limit, offset int) ([]domain.Worker, error)
-	ListWorkerTasksByWorker(ctx context.Context, workerID, projectID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error)
+	GetWorkerScoped(ctx context.Context, scope store.TenantScope, workerID string) (*domain.Worker, error)
+	ListWorkersScoped(ctx context.Context, scope store.TenantScope, queueName string, limit, offset int) ([]domain.Worker, error)
+	ListWorkerTasksByWorkerScoped(ctx context.Context, scope store.TenantScope, workerID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error)
 }
 
 // ProjectStore handles project CRUD operations.
@@ -206,12 +206,12 @@ type RunEventStore interface {
 
 // RunWebhookStore handles webhook subscriptions and delivery retries.
 type RunWebhookStore interface {
-	ListWebhookDeliveriesScoped(ctx context.Context, scope store.ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
-	GetWebhookDeliveryScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error)
-	RetryWebhookDelivery(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookDelivery, error)
+	ListWebhookDeliveriesScoped(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
+	GetWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error)
+	RetryWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error)
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	ReplayWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
+	ReplayWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error)
 	CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error
 	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
 	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
@@ -301,8 +301,8 @@ type WorkflowStore interface {
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflowsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
-	ListWorkflowsByTagScoped(ctx context.Context, scope store.ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	ListWorkflowsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	ListWorkflowsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	DeleteWorkflow(ctx context.Context, id string) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
@@ -312,9 +312,9 @@ type WorkflowStore interface {
 	DeleteStepsByWorkflow(ctx context.Context, workflowID string) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
-	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByTagScoped(ctx context.Context, scope store.ProjectScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsScoped(ctx context.Context, scope store.TenantScope, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
@@ -358,11 +358,11 @@ type WorkflowStore interface {
 // DeploymentStore handles deployment version lifecycle operations.
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
-	GetDeploymentVersionScoped(ctx context.Context, scope store.ProjectScope, deploymentID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersionsScoped(ctx context.Context, scope store.ProjectScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
-	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
-	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
-	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
+	GetDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID string) (*domain.DeploymentVersion, error)
+	ListDeploymentVersionsScoped(ctx context.Context, scope store.TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
+	FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
+	PromoteDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
+	RollbackDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 }
 
 // EventTriggerStore handles event trigger operations.
@@ -483,20 +483,20 @@ type RBACStore interface {
 	RotateAuditSigningKey(ctx context.Context, projectID, actorID string) (int, error)
 
 	// Data export streaming.
-	StreamJobs(ctx context.Context, projectID string, fn func(*domain.Job) error) error
-	StreamRuns(ctx context.Context, projectID string, from, to time.Time, fn func(*domain.JobRun) error) error
-	StreamWorkflows(ctx context.Context, projectID string, fn func(*domain.Workflow) error) error
+	StreamJobsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Job) error) error
+	StreamRunsScoped(ctx context.Context, scope store.TenantScope, from, to time.Time, fn func(*domain.JobRun) error) error
+	StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error
 }
 
 // NotificationChannelStore handles notification channel and delivery operations.
 type NotificationChannelStore interface {
 	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
-	GetNotificationChannel(ctx context.Context, id, projectID string) (*domain.NotificationChannel, error)
-	ListNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
-	UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
-	DeleteNotificationChannel(ctx context.Context, id, projectID string) error
+	GetNotificationChannelScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.NotificationChannel, error)
+	ListNotificationChannelsScoped(ctx context.Context, scope store.TenantScope) ([]domain.NotificationChannel, error)
+	UpdateNotificationChannelScoped(ctx context.Context, scope store.TenantScope, ch *domain.NotificationChannel) error
+	DeleteNotificationChannelScoped(ctx context.Context, scope store.TenantScope, id string) error
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	ListNotificationDeliveriesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveriesScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.

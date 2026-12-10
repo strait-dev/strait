@@ -8430,7 +8430,7 @@ func TestRetryWebhookDelivery(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, failed))
 
-	retried, err := q.RetryWebhookDelivery(ctx, scopedProject(job.ProjectID), failed.ID)
+	retried, err := q.RetryWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), failed.ID)
 	require.NoError(t, err)
 	require.False(t, retried.
 		Status !=

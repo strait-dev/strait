@@ -23,7 +23,7 @@ type ListWebhookDeliveriesOutput struct {
 }
 
 func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWebhookDeliveriesInput) (*ListWebhookDeliveriesOutput, error) {
-	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	})}, nil
 }
 
-func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope store.ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -105,7 +105,7 @@ func (s *Server) handleGetWebhookDelivery(ctx context.Context, input *GetWebhook
 	if deliveryID == "" {
 		return nil, huma.Error400BadRequest("delivery ID is required")
 	}
-	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if deliveryID == "" {
 		return nil, huma.Error400BadRequest("delivery ID is required")
 	}
-	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if !isRetriableWebhookDeliveryStatus(d.Status) {
 		return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 	}
-	retried, err := s.store.RetryWebhookDelivery(ctx, scope, deliveryID)
+	retried, err := s.store.RetryWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookDeliveryNotRetriable) {
 			return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")

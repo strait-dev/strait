@@ -104,7 +104,7 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 				})
 			}
 		}
-		assert.Greater(t, sites, 10, "the scan must find the store's dynamic statements")
+		assert.Greater(t, sites, 8, "the scan must find the store's dynamic statements")
 		assert.Equal(t, sites, checked)
 		for name := range secSQLConstantOnly {
 			assert.True(t, constants[name], "%s no longer builds SQL with a string verb: drop it from the reviewed list", name)

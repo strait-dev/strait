@@ -164,7 +164,7 @@ func startEnvironmentError(err error, notFound string) error {
 // requireRunEnvironment refuses an environment-scoped key that would act on a
 // workflow run reaching outside its environment.
 func (s *Server) requireRunEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
-	err := s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), run.WorkflowID, run.WorkflowVersion)
+	err := s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
 	if err != nil {
 		return startEnvironmentError(err, "workflow run not found")
 	}

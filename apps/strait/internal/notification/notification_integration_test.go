@@ -171,8 +171,8 @@ func TestUpdateNotificationChannel(t *testing.T) {
 
 	ch.Name = "updated-name"
 	ch.Enabled = false
-	require.NoError(t, st.UpdateNotificationChannel(ctx,
-		ch))
+	require.NoError(t, st.UpdateNotificationChannelScoped(ctx,
+		testutil.AccessProjectScope(ch.ProjectID), ch))
 
 	got, err := st.GetNotificationChannel(ctx, ch.ID, ch.ProjectID)
 	require.NoError(t, err)
@@ -191,8 +191,8 @@ func TestDeleteNotificationChannel(t *testing.T) {
 	ch := makeChannel(testutil.ID("proj-delete"), domain.ChannelTypeWebhook, "to-delete", json.RawMessage(`{"url":"https://del"}`))
 	require.NoError(t, st.CreateNotificationChannel(ctx,
 		ch))
-	require.NoError(t, st.DeleteNotificationChannel(ctx,
-		ch.ID, ch.ProjectID,
+	require.NoError(t, st.DeleteNotificationChannelScoped(ctx,
+		testutil.AccessProjectScope(ch.ProjectID), ch.ID,
 	))
 
 	_, err := st.GetNotificationChannel(ctx, ch.ID, ch.ProjectID)
@@ -204,7 +204,7 @@ func TestDeleteNotificationChannel_NotFound(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
-	err := st.DeleteNotificationChannel(ctx, newID(), testutil.ID("proj-nope"))
+	err := st.DeleteNotificationChannelScoped(ctx, testutil.AccessProjectScope(testutil.ID("proj-nope")), newID())
 	require.ErrorIs(t, err, store.ErrNotificationChannelNotFound)
 }
 
@@ -648,8 +648,8 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 		d))
 
 	ch.Enabled = false
-	require.NoError(t, st.UpdateNotificationChannel(ctx,
-		ch))
+	require.NoError(t, st.UpdateNotificationChannelScoped(ctx,
+		testutil.AccessProjectScope(ch.ProjectID), ch))
 
 	sender := &fakeSender{}
 	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
@@ -842,8 +842,8 @@ func TestDeleteChannelCascadesDeliveries_EVT181(t *testing.T) {
 	d := makeDelivery(ch.ID, projectID, domain.NotificationEventBudgetThreshold, json.RawMessage(`{}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
-	require.NoError(t, st.DeleteNotificationChannel(ctx,
-		ch.ID, ch.ProjectID,
+	require.NoError(t, st.DeleteNotificationChannelScoped(ctx,
+		testutil.AccessProjectScope(ch.ProjectID), ch.ID,
 	))
 
 	// Deliveries referencing this channel should be cascade-deleted.

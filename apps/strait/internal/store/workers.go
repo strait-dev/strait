@@ -66,7 +66,12 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    last_seen_at   = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
 		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
-		   OR COALESCE(w.stream_lease_expires_at <= NOW(), true)`
+		   OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		       AND NOT EXISTS (
+		           SELECT 1 FROM worker_tasks t
+		           WHERE t.worker_id = w.id AND t.project_id = w.project_id
+		             AND t.status NOT IN ('completed', 'failed')
+		             AND t.environment_id IS DISTINCT FROM EXCLUDED.environment_id))`
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID,
@@ -119,21 +124,22 @@ func (q *Queries) SetWorkerStatus(ctx context.Context, workerID, projectID strin
 }
 
 // GetWorkerScoped fetches a worker of the project by id. A worker of another project is not found.
-func (q *Queries) GetWorkerScoped(ctx context.Context, scope ProjectScope, workerID string) (*domain.Worker, error) {
+func (q *Queries) GetWorkerScoped(ctx context.Context, scope TenantScope, workerID string) (*domain.Worker, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkerScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get worker: %w", err)
 	}
 
 	var w domain.Worker
 	var status string
+	args := sqlArgs{workerID, projectID}
 	err = q.db.QueryRow(ctx,
 		`SELECT id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at
-		 FROM workers WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"),
-		workerID, projectID,
+		 FROM workers WHERE id = $1 AND project_id = $2 AND `+liveProject("$2")+inEnvironment(&args, "environment_id", environmentID),
+		args...,
 	).Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &status, &w.LastSeenAt, &w.RegisteredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrWorkerNotFound
@@ -145,29 +151,23 @@ func (q *Queries) GetWorkerScoped(ctx context.Context, scope ProjectScope, worke
 	return &w, nil
 }
 
-// ListWorkersScoped returns the workers of the project, optionally filtered by queue.
-func (q *Queries) ListWorkersScoped(ctx context.Context, scope ProjectScope, queueName string, limit, offset int) ([]domain.Worker, error) {
+// ListWorkersScoped returns the workers the scope can see, optionally filtered by queue.
+func (q *Queries) ListWorkersScoped(ctx context.Context, scope TenantScope, queueName string, limit, offset int) ([]domain.Worker, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkersScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workers: %w", err)
 	}
 
+	args := sqlArgs{projectID}
 	query := `SELECT id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at
-	          FROM workers WHERE project_id = $1 AND ` + liveProject("$1")
-	args := []any{projectID}
-	param := 2
-
+	          FROM workers WHERE project_id = $1 AND ` + liveProject("$1") + inEnvironment(&args, "environment_id", environmentID)
 	if queueName != "" {
-		query += fmt.Sprintf(" AND queue_name = $%d", param)
-		args = append(args, queueName)
-		param++
+		query += " AND queue_name = " + args.add(queueName)
 	}
-
-	query += fmt.Sprintf(" ORDER BY registered_at DESC LIMIT $%d OFFSET $%d", param, param+1)
-	args = append(args, limit, offset)
+	query += " ORDER BY registered_at DESC LIMIT " + args.add(limit) + " OFFSET " + args.add(offset)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -802,19 +802,31 @@ func (q *Queries) ListWorkerTasksByWorker(ctx context.Context, workerID, project
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkerTasksByWorker")
 	defer span.End()
 
-	query := `SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at
-	          FROM worker_tasks WHERE worker_id = $1 AND project_id = $2`
-	args := []any{workerID, projectID}
-	param := 3
+	return q.listWorkerTasks(ctx, workerID, projectID, "", status, limit, offset)
+}
 
-	if status != "" {
-		query += fmt.Sprintf(" AND status = $%d", param)
-		args = append(args, string(status))
-		param++
+// ListWorkerTasksByWorkerScoped lists the tasks of one worker the scope can see,
+// newest first. A worker id can outlive the environment it was first registered
+// in, so an environment-bound scope filters the tasks as well as the worker.
+func (q *Queries) ListWorkerTasksByWorkerScoped(ctx context.Context, scope TenantScope, workerID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkerTasksByWorkerScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list worker tasks by worker: %w", err)
 	}
+	return q.listWorkerTasks(ctx, workerID, projectID, environmentID, status, limit, offset)
+}
 
-	query += fmt.Sprintf(" ORDER BY assigned_at DESC LIMIT $%d OFFSET $%d", param, param+1)
-	args = append(args, limit, offset)
+func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, environmentID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error) {
+	args := sqlArgs{workerID, projectID}
+	query := `SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at
+	          FROM worker_tasks WHERE worker_id = $1 AND project_id = $2` + inEnvironment(&args, "environment_id", environmentID)
+	if status != "" {
+		query += " AND status = " + args.add(string(status))
+	}
+	query += " ORDER BY assigned_at DESC LIMIT " + args.add(limit) + " OFFSET " + args.add(offset)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

@@ -118,7 +118,7 @@ func (s *Server) handleListDeploymentVersions(ctx context.Context, input *ListDe
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,11 @@ func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *Fin
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	deployment, err := s.store.FinalizeDeploymentVersion(ctx, input.DeploymentID, req.ProjectID, actorFromContext(ctx))
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	deployment, err := s.store.FinalizeDeploymentVersionScoped(ctx, scope, input.DeploymentID, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
@@ -178,7 +182,11 @@ func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *Prom
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	deployment, err := s.store.PromoteDeploymentVersion(ctx, input.DeploymentID, req.ProjectID, req.Environment, actorFromContext(ctx))
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	deployment, err := s.store.PromoteDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
@@ -211,7 +219,11 @@ func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *Rol
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
-	deployment, err := s.store.RollbackDeploymentVersion(ctx, input.DeploymentID, req.ProjectID, req.Environment, actorFromContext(ctx))
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	deployment, err := s.store.RollbackDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")

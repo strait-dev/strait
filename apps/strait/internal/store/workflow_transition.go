@@ -23,7 +23,7 @@ const readyStepsPerRun = 200
 
 const lockedWorkflowRunColumns = `id, workflow_id, project_id, status, triggered_by, payload,
 	workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-	retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at`
+	retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')`
 
 // LockWorkflowRuns locks the runs until the transaction ends and returns them.
 // Every step transition of a run takes this lock first, so two steps of one run

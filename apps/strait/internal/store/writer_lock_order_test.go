@@ -43,14 +43,14 @@ type writerKey struct{ fn, table string }
 // orders its locks.
 var claimedTableWriters = map[writerKey]string{
 	{"UpdateWebhookDelivery", "webhook_deliveries"}:           lockSingle,
-	{"RetryWebhookDelivery", "webhook_deliveries"}:            lockSingle,
+	{"RetryWebhookDeliveryScoped", "webhook_deliveries"}:      lockSingle,
 	{"ClaimDueWebhookDeliveries", "webhook_deliveries"}:       lockOrdered,
 	{"UpdateClaimedWebhookDeliveries", "webhook_deliveries"}:  lockOrdered,
 	{"DeleteOldWebhookDeliveries", "webhook_deliveries"}:      lockOrdered,
 	{"ResetStuckWebhookDeliveries", "webhook_deliveries"}:     lockOrdered,
 	{"deleteWebhookSubscriptionLocked", "webhook_deliveries"}: lockOrdered,
 	{"EnqueueRunWebhook", "webhook_deliveries"}:               lockInsert,
-	{"ReplayWebhookDelivery", "webhook_deliveries"}:           lockInsert,
+	{"ReplayWebhookDeliveryScoped", "webhook_deliveries"}:     lockInsert,
 	{"runDeliveryInsert", "webhook_deliveries"}:               lockInsert,
 	{"CreateOutboxWebhookDeliveries", "webhook_deliveries"}:   lockInsert,
 	{"CreateWebhookDelivery", "webhook_deliveries"}:           lockInsert,

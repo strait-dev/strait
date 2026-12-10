@@ -252,9 +252,9 @@ type WebhookDeliveryStore interface {
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error)
-	ListWebhookDeliveriesScoped(ctx context.Context, scope ProjectScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
-	GetWebhookDeliveryScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error)
-	RetryWebhookDelivery(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookDelivery, error)
+	ListWebhookDeliveriesScoped(ctx context.Context, scope TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
+	GetWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error)
+	RetryWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error)
 	ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	DeleteOldWebhookDeliveries(ctx context.Context, before time.Time, limit int) (int, error)
@@ -285,7 +285,7 @@ type WorkflowStore interface {
 	CreateWorkflow(ctx context.Context, w *domain.Workflow) error
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflowsScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	ListWorkflowsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
@@ -304,7 +304,7 @@ type WorkflowRunStore interface {
 	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProjectScoped(ctx context.Context, scope ProjectScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
@@ -362,11 +362,11 @@ type BatchOperationStore interface {
 
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
-	GetDeploymentVersionScoped(ctx context.Context, scope ProjectScope, deploymentID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersionsScoped(ctx context.Context, scope ProjectScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
-	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
-	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
-	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
+	GetDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID string) (*domain.DeploymentVersion, error)
+	ListDeploymentVersionsScoped(ctx context.Context, scope TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
+	FinalizeDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
+	PromoteDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
+	RollbackDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 }
 
 type LogDrainStore interface {
@@ -405,14 +405,14 @@ type JobMemoryStore interface {
 type NotificationStore interface {
 	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	GetNotificationChannel(ctx context.Context, id, projectID string) (*domain.NotificationChannel, error)
-	ListNotificationChannelsScoped(ctx context.Context, scope ProjectScope) ([]domain.NotificationChannel, error)
+	ListNotificationChannelsScoped(ctx context.Context, scope TenantScope) ([]domain.NotificationChannel, error)
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
-	UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
-	DeleteNotificationChannel(ctx context.Context, id, projectID string) error
+	UpdateNotificationChannelScoped(ctx context.Context, scope TenantScope, ch *domain.NotificationChannel) error
+	DeleteNotificationChannelScoped(ctx context.Context, scope TenantScope, id string) error
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	ClaimPendingNotificationDeliveries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.NotificationDelivery, error)
 	UpdateClaimedNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) (bool, error)
-	ListNotificationDeliveriesScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveriesScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 type Store interface {

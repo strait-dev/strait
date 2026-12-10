@@ -72,7 +72,7 @@ func TestEVT249_SinkStateDoesNotCrossProjects(t *testing.T) {
 
 		_, err = st.GetNotificationChannel(ctx, chB.ID, projA)
 		require.ErrorIs(t, err, store.ErrNotificationChannelNotFound)
-		require.ErrorIs(t, st.DeleteNotificationChannel(ctx, chB.ID, projA), store.ErrNotificationChannelNotFound)
+		require.ErrorIs(t, st.DeleteNotificationChannelScoped(ctx, scopedProject(projA), chB.ID), store.ErrNotificationChannelNotFound)
 
 		got, err := st.GetNotificationChannel(ctx, chB.ID, projB)
 		require.NoError(t, err)

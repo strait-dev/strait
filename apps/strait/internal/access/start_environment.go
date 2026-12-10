@@ -29,11 +29,11 @@ type StartTargets struct {
 // outside the actor's environment. An actor bound to no environment is not
 // checked.
 //
-// A job is in its own environment. A workflow has none, so it is in the actor's
-// environment only when it runs at least one job and every job it can run is
-// there: step and compensation jobs of every version a start can pick, and the
-// same for its sub-workflows. A missing target is refused. A lookup that fails
-// is ErrUnavailable.
+// A job is in its own environment. A workflow pinned to another environment is
+// refused. Any other one is in the actor's environment only when it runs at least
+// one job and every job it can run is there: step and compensation jobs of every
+// version a start can pick, and the same for its sub-workflows. A missing target
+// is refused. A lookup that fails is ErrUnavailable.
 func (t StartTargets) CheckEnvironment(ctx context.Context, actor Actor, targetType, targetID string) error {
 	if actor.EnvironmentID == "" {
 		return nil
@@ -66,7 +66,7 @@ func (t StartTargets) CheckRunEnvironment(ctx context.Context, actor Actor, work
 		return startOutsideEnvironment()
 	case err != nil:
 		return startCheckFailed(fmt.Errorf("get workflow %s: %w", workflowID, err))
-	case wf == nil:
+	case wf == nil || outside(wf.EnvironmentID, actor.EnvironmentID):
 		return startOutsideEnvironment()
 	}
 	project, err := store.NewProjectScope(wf.ProjectID)
@@ -77,6 +77,51 @@ func (t StartTargets) CheckRunEnvironment(ctx context.Context, actor Actor, work
 		return err
 	}
 	return walk.requireJob()
+}
+
+// CheckWorkflowRead refuses an environment-bound actor a read of a workflow
+// outside its environment. A workflow pinned to the actor's environment is
+// readable whatever it runs; any other one must pass CheckEnvironment.
+func (t StartTargets) CheckWorkflowRead(ctx context.Context, actor Actor, workflowID string) error {
+	if actor.EnvironmentID == "" {
+		return nil
+	}
+	wf, err := t.Store.GetWorkflow(ctx, workflowID)
+	switch {
+	case errors.Is(err, store.ErrWorkflowNotFound):
+		return startOutsideEnvironment()
+	case err != nil:
+		return startCheckFailed(fmt.Errorf("get workflow %s: %w", workflowID, err))
+	case wf != nil && wf.EnvironmentID == actor.EnvironmentID:
+		return nil
+	}
+	return t.CheckEnvironment(ctx, actor, "workflow", workflowID)
+}
+
+// CheckWorkflowRun is CheckRunEnvironment for an action on a run, which a run
+// pinned to another environment refuses.
+func (t StartTargets) CheckWorkflowRun(ctx context.Context, actor Actor, run *domain.WorkflowRun) error {
+	if actor.EnvironmentID == "" {
+		return nil
+	}
+	if outside(run.EnvironmentID, actor.EnvironmentID) {
+		return startOutsideEnvironment()
+	}
+	return t.CheckRunEnvironment(ctx, actor, run.WorkflowID, run.WorkflowVersion)
+}
+
+// CheckWorkflowRunRead is CheckWorkflowRun for a read: a run pinned to the
+// actor's environment is readable whatever its workflow runs now.
+func (t StartTargets) CheckWorkflowRunRead(ctx context.Context, actor Actor, run *domain.WorkflowRun) error {
+	if actor.EnvironmentID != "" && run.EnvironmentID == actor.EnvironmentID {
+		return nil
+	}
+	return t.CheckWorkflowRun(ctx, actor, run)
+}
+
+// outside reports a row pinned to an environment other than environmentID.
+func outside(rowEnvironmentID, environmentID string) bool {
+	return rowEnvironmentID != "" && rowEnvironmentID != environmentID
 }
 
 // CheckStepsEnvironment is CheckEnvironment for steps about to be saved as a
@@ -189,7 +234,7 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 		return startOutsideEnvironment()
 	case err != nil:
 		return startCheckFailed(fmt.Errorf("get workflow %s: %w", id, err))
-	case wf == nil:
+	case wf == nil || outside(wf.EnvironmentID, w.environmentID):
 		return startOutsideEnvironment()
 	}
 

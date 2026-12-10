@@ -86,7 +86,7 @@ func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string,
 		if requireProjectMatch(ctx, run.ProjectID) != nil {
 			continue
 		}
-		err = s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), run.WorkflowID, run.WorkflowVersion)
+		err = s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
 		if errors.Is(err, access.ErrForbidden) {
 			continue
 		}

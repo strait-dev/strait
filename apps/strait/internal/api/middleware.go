@@ -269,9 +269,7 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 				recordAuthTokenAge(r.Context(), "jwt", claims.IssuedAt.Time)
 			}
 			ctx := context.WithValue(r.Context(), ctxProjectIDKey, claims.ProjectID)
-			if claims.EnvironmentID != "" {
-				ctx = context.WithValue(ctx, ctxEnvironmentIDKey, claims.EnvironmentID)
-			}
+			ctx = bindEnvironment(ctx, claims.EnvironmentID)
 			ctx = context.WithValue(ctx, ctxScopesKey, claims.Scopes)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 			ctx = context.WithValue(ctx, ctxActorIDKey, "sse:"+claims.ProjectID)
@@ -281,6 +279,17 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bindEnvironment limits the request to one environment: handlers read it to
+// reject another environment's resources, and the store pins the rows the
+// request creates to it. An empty id keeps the request project-wide.
+func bindEnvironment(ctx context.Context, environmentID string) context.Context {
+	if environmentID == "" {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, environmentID)
+	return store.ContextWithCallerEnvironment(ctx, environmentID)
 }
 
 func projectIDFromContext(ctx context.Context) string {
@@ -548,9 +557,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		// handlers can reject requests targeting a different environment
 		// (see requireEnvironmentMatch). A key with no EnvironmentID has
 		// project-wide reach and is unaffected.
-		if apiKey.EnvironmentID != "" {
-			ctx = context.WithValue(ctx, ctxEnvironmentIDKey, apiKey.EnvironmentID)
-		}
+		ctx = bindEnvironment(ctx, apiKey.EnvironmentID)
 
 		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
 		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID)

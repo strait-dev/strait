@@ -274,11 +274,11 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 				return &mockRow{scanFn: webhookDeliveryScanFn(now, true)}
 			},
 		}
-		got, err := New(db).RetryWebhookDelivery(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
+		got, err := New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.NoError(t, err)
 		require.Equal(t, "delivery-1", got.ID)
 
-		got, err = New(db).ReplayWebhookDelivery(context.Background(), "project-1", "delivery-1")
+		got, err = New(db).ReplayWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.NoError(t, err)
 		require.Equal(t, "delivery-1", got.ID)
 
@@ -290,15 +290,15 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 				return nil
 			}}
 		}
-		_, err = New(db).RetryWebhookDelivery(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
+		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.ErrorIs(t, err, ErrWebhookDeliveryNotRetriable)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		_, err = New(db).RetryWebhookDelivery(context.Background(), scopedProject(unitScopeProjectID), "missing")
+		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorIs(t, err, ErrWebhookDeliveryNotFound)
-		_, err = New(db).ReplayWebhookDelivery(context.Background(), "project-1", "missing")
+		_, err = New(db).ReplayWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorContains(t, err, "webhook delivery not found")
 	})
 }

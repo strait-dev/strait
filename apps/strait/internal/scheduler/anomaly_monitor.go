@@ -210,7 +210,9 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 	seen := make(map[string]bool)
 	for _, projectID := range projectIDs {
 		for _, ch := range channelsByProject[projectID] {
-			if seen[ch.ID] {
+			// A spend anomaly is of the whole project, which a channel pinned to
+			// one environment does not hear of.
+			if seen[ch.ID] || !ch.Receives("") {
 				continue
 			}
 			seen[ch.ID] = true

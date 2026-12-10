@@ -114,7 +114,7 @@ func TestUpdateNotificationChannel_InvalidEncryptionKeyFailsClosed(t *testing.T)
 
 	q.SetSecretEncryptionKey("short")
 	ch.Config = []byte(`{"url":"https://example.com/hooks/updated"}`)
-	require.Error(t, q.UpdateNotificationChannel(ctx, ch))
+	require.Error(t, q.UpdateNotificationChannelScoped(ctx, scopedProject(ch.ProjectID), ch))
 }
 
 func TestGetNotificationChannel_NotFound(t *testing.T) {
@@ -282,7 +282,7 @@ func TestUpdateNotificationChannel(t *testing.T) {
 	ch.ChannelType = domain.ChannelTypeEmail
 	ch.Config = []byte(`{"to":"new@example.com"}`)
 	ch.Enabled = false
-	require.NoError(t, q.UpdateNotificationChannel(ctx, ch))
+	require.NoError(t, q.UpdateNotificationChannelScoped(ctx, scopedProject(ch.ProjectID), ch))
 	require.True(t, ch.UpdatedAt.
 		After(origUpdatedAt))
 
@@ -312,7 +312,7 @@ func TestUpdateNotificationChannel_NotFound(t *testing.T) {
 		Config:      []byte(`{}`),
 		Enabled:     true,
 	}
-	if err := q.UpdateNotificationChannel(ctx, ch); !errors.Is(err, store.ErrNotificationChannelNotFound) {
+	if err := q.UpdateNotificationChannelScoped(ctx, scopedProject(ch.ProjectID), ch); !errors.Is(err, store.ErrNotificationChannelNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateNotificationChannel(missing) error = %v, want ErrNotificationChannelNotFound", err)
@@ -333,7 +333,7 @@ func TestDeleteNotificationChannel(t *testing.T) {
 		Enabled:     true,
 	}
 	require.NoError(t, q.CreateNotificationChannel(ctx, ch))
-	require.NoError(t, q.DeleteNotificationChannel(ctx, ch.ID, projectID))
+	require.NoError(t, q.DeleteNotificationChannelScoped(ctx, scopedProject(projectID), ch.ID))
 
 	_, err := q.GetNotificationChannel(ctx, ch.ID, projectID)
 	require.ErrorIs(t, err, store.
@@ -345,7 +345,7 @@ func TestDeleteNotificationChannel_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	if err := q.DeleteNotificationChannel(ctx, newID(), testutil.ID("proj-missing")); !errors.Is(err, store.ErrNotificationChannelNotFound) {
+	if err := q.DeleteNotificationChannelScoped(ctx, scopedProject(testutil.ID("proj-missing")), newID()); !errors.Is(err, store.ErrNotificationChannelNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteNotificationChannel(missing) error = %v, want ErrNotificationChannelNotFound", err)

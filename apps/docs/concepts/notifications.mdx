@@ -98,6 +98,10 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
 
 Each delivery includes an `X-Strait-Signature` header containing the HMAC-SHA256 digest of the request body, computed with the channel's `secret`.
 
+## Environments
+
+A channel created by an [environment-scoped API key](/concepts/environments#what-a-key-reads) is pinned to that environment and receives only its events. A channel created by a project-wide key receives the events of every environment, and only such channels receive alerts about the whole project, such as budget and anomaly alerts.
+
 ## Delivery Tracking
 
 Every notification sent is recorded as a delivery. Query deliveries to see what was sent, when, and whether it succeeded:

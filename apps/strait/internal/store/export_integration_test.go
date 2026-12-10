@@ -34,8 +34,8 @@ func TestStreamJobs_CallbackPerRow(t *testing.T) {
 	}
 
 	var streamed []string
-	require.NoError(t, q.StreamJobs(ctx,
-		projectID,
+	require.NoError(t, q.StreamJobsScoped(ctx,
+		scopedProject(projectID),
 		func(j *domain.Job) error {
 			streamed = append(streamed,
 				j.ID)
@@ -64,8 +64,8 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 	thirdID := mustCreateJob(t, ctx, q, projectID).ID
 
 	var order []string
-	require.NoError(t, q.StreamJobs(ctx,
-		projectID,
+	require.NoError(t, q.StreamJobsScoped(ctx,
+		scopedProject(projectID),
 		func(j *domain.Job) error {
 			order = append(order, j.
 				ID)
@@ -90,7 +90,7 @@ func TestStreamJobs_CallbackError_StopsIteration_BUN022(t *testing.T) {
 
 	sentinel := errors.New("stop at 3")
 	visited := 0
-	err := q.StreamJobs(ctx, projectID, func(_ *domain.Job) error {
+	err := q.StreamJobsScoped(ctx, scopedProject(projectID), func(_ *domain.Job) error {
 		visited++
 		if visited == 3 {
 			return sentinel
@@ -107,9 +107,9 @@ func TestStreamJobs_EmptyProject_NoCallback_BUN023(t *testing.T) {
 	mustClean(t, ctx)
 
 	called := false
-	require.NoError(t, q.StreamJobs(ctx,
-		testutil.ID("proj-empty-"+
-			newID()), func(
+	require.NoError(t, q.StreamJobsScoped(ctx,
+		scopedProject(testutil.ID("proj-empty-"+
+			newID())), func(
 			_ *domain.
 				Job) error {
 			called = true
@@ -148,8 +148,8 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 	// the middle run. The query uses created_at >= $2 AND created_at <= $3
 	// so both ends are inclusive.
 	var visited []string
-	require.NoError(t, q.StreamRuns(ctx,
-		projectID,
+	require.NoError(t, q.StreamRunsScoped(ctx,
+		scopedProject(projectID),
 		middle.
 			CreatedAt,
 		middle.
@@ -165,8 +165,8 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 
 	// Wide window returns all three.
 	visited = nil
-	require.NoError(t, q.StreamRuns(ctx,
-		projectID,
+	require.NoError(t, q.StreamRunsScoped(ctx,
+		scopedProject(projectID),
 		middle.
 			CreatedAt.
 			Add(-time.
@@ -195,7 +195,7 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 
 	sentinel := errors.New("boom")
 	visited := 0
-	err := q.StreamRuns(ctx, projectID,
+	err := q.StreamRunsScoped(ctx, scopedProject(projectID),
 		time.Now().Add(-time.Hour), time.Now().Add(time.Hour),
 		func(_ *domain.JobRun) error {
 			visited++
@@ -233,7 +233,7 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 	}
 
 	var visited []string
-	require.NoError(t, q.StreamWorkflows(ctx, projectID,
+	require.NoError(t, q.StreamWorkflowsScoped(ctx, scopedProject(projectID),
 		func(w *domain.
 			Workflow) error {
 			visited = append(visited, w.ID)

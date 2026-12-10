@@ -977,7 +977,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
-	replayed, err := q.ReplayWebhookDelivery(ctx, job.ProjectID, original.ID)
+	replayed, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), original.ID)
 	require.NoError(t, err)
 	require.NotEqual(t, original.
 		ID,
@@ -998,7 +998,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_NotFound_EVT146(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.ReplayWebhookDelivery(ctx, testutil.ID("missing-project"), newID())
+	_, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(testutil.ID("missing-project")), newID())
 	require.Error(t, err)
 }
 
@@ -1014,7 +1014,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
-	replayed, err := q.ReplayWebhookDelivery(ctx, job.ProjectID, original.ID)
+	replayed, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), original.ID)
 	require.NoError(t, err)
 	require.Equal(t, original.
 		JobID,

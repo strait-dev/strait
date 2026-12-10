@@ -121,15 +121,27 @@ An API key scoped to one environment is held to that environment when it starts,
 | Create, edit, delete, or clone a workflow, or create, change, or roll back its canary | The workflow before the change and after it |
 | Create, edit, or clone a job that [chains](/concepts/job-chaining) to another job or workflow | Every chain target of the saved job |
 
-A workflow has no environment of its own, so Strait derives one from the jobs it can run. It is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
+A workflow created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned workflow or run.
 
-A workflow that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key.
+Whether a key may start or change a workflow also depends on the jobs it can run, pinned or not. A workflow is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
+
+Starting or changing a workflow that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key. A key can still read such a workflow when it is pinned to the key's environment.
 
 A key outside the environment gets `404`, the same answer as for something that does not exist. A bulk request leaves such runs out.
 
 An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the workflow it holds up. An emitting workflow is in the environment of the jobs it can run. A workflow of project-wide jobs, or of none, wakes only waits of that kind. A workflow whose jobs span environments, or that runs no job, is in none too. Each wait records its environment when it is created, and a step wakes only a wait recorded in its own environment, so a wait in another environment ends by its own timeout.
 
-The same key lists and reads only the jobs, job versions, and [batch operations](/concepts/batch-operations) of its environment, and a page of a list is full whenever its environment has enough rows to fill it.
+## What a key reads
+
+What an environment-scoped key creates is pinned to its environment, and the key reads only what is in that environment: jobs, job versions, runs, workflows, workflow runs, [batch operations](/concepts/batch-operations), deployment versions, [notification channels](/concepts/notifications) and their deliveries, webhook deliveries, workers and their tasks, and the exports. A row of the whole project, such as a notification channel created by a project-wide key, is not listed for it. A page of a list is full whenever its environment has enough rows to fill it.
+
+A workflow of the whole project can still be read by its id when every job it can run is in the key's environment, but it is not listed.
+
+Each environment has its own promoted deployment for each environment label. A promotion by a project-wide key demotes every other deployment of that label, and a promotion by an environment-scoped key demotes only its own.
+
+A worker ID cannot move to another environment while the worker is connected or has unfinished tasks. Strait refuses the registration.
+
+A notification channel pinned to an environment receives only that environment's events. Alerts about the whole project, such as budget and anomaly alerts, go only to channels of the whole project.
 
 ### What the limit does not cover
 

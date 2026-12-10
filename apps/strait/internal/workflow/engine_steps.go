@@ -17,6 +17,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/telemetry"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -1010,8 +1011,9 @@ func cloneRaw(in json.RawMessage) json.RawMessage {
 }
 
 // enqueueApprovalNotification creates notification deliveries for all enabled
-// notification channels in the project for a given approval event.
-func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, projectID, eventType string, payload map[string]any) {
+// notification channels that hear of the pipeline run, for a given approval event.
+func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, wfRun *domain.WorkflowRun, eventType string, payload map[string]any) {
+	projectID := wfRun.ProjectID
 	scope, err := projectScopeOf(projectID)
 	if err != nil {
 		e.logger.Warn("failed to scope notification channels for approval", "project_id", projectID, "error", err)
@@ -1022,6 +1024,7 @@ func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, projec
 		e.logger.Warn("failed to list notification channels for approval", "project_id", projectID, "error", err)
 		return
 	}
+	channels = lo.Filter(channels, func(ch domain.NotificationChannel, _ int) bool { return ch.Receives(wfRun.EnvironmentID) })
 	if len(channels) == 0 {
 		return
 	}
@@ -1057,7 +1060,7 @@ func (e *WorkflowEngine) enqueueApprovalNotifications(
 	stepRun *domain.WorkflowStepRun,
 	wfRun *domain.WorkflowRun,
 ) {
-	e.enqueueApprovalNotification(ctx, projectID, domain.NotificationEventApprovalRequested, map[string]any{
+	e.enqueueApprovalNotification(ctx, wfRun, domain.NotificationEventApprovalRequested, map[string]any{
 		"approval_id":     approval.ID,
 		"workflow_run_id": wfRun.ID,
 		"workflow_id":     wfRun.WorkflowID,

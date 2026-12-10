@@ -527,7 +527,7 @@ func (d *TimerDriver) approvalExpired(ctx context.Context, approval *domain.Work
 	if err != nil {
 		d.logger.Warn("failed to get pipeline run for approval notification", "workflow_run_id", approval.WorkflowRunID, "error", err)
 	} else {
-		d.callback.engine.enqueueApprovalNotification(ctx, run.ProjectID, domain.NotificationEventApprovalExpired, map[string]any{
+		d.callback.engine.enqueueApprovalNotification(ctx, run, domain.NotificationEventApprovalExpired, map[string]any{
 			"approval_id":     approval.ID,
 			"workflow_run_id": approval.WorkflowRunID,
 			"workflow_id":     run.WorkflowID,

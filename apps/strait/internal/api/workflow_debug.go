@@ -83,6 +83,10 @@ func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWo
 	if err := s.requireWorkflowRunReadAccess(ctx, runB.ID); err != nil {
 		return nil, err
 	}
+	// The route's gate has checked run A; run B comes from the path too.
+	if err := s.startTargets().CheckWorkflowRunRead(ctx, accessActor(ctx), runB); err != nil {
+		return nil, startEnvironmentError(err, "workflow run B not found")
+	}
 
 	scopeA, err := requestProjectScope(runA.ProjectID)
 	if err != nil {

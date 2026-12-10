@@ -410,7 +410,7 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 
 	s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, approver, "workflow.step.approved", "approved", "")
 
-	s.notifyApprovalDecided(ctx, wc.run.ProjectID, map[string]any{
+	s.notifyApprovalDecided(ctx, wc.run, map[string]any{
 		"approval_id":     approval.ID,
 		"decision":        "approved",
 		"workflow_run_id": wc.run.ID,
@@ -433,13 +433,13 @@ func (s *StepCallback) recordStepDuration(ctx context.Context, wc *wfCtx, step d
 	})
 }
 
-func (s *StepCallback) notifyApprovalDecided(ctx context.Context, projectID string, payload map[string]any) {
+func (s *StepCallback) notifyApprovalDecided(ctx context.Context, wfRun *domain.WorkflowRun, payload map[string]any) {
 	if s.engine == nil {
 		return
 	}
 	engine := s.engine.outside()
 	s.after(ctx, func(ctx context.Context) {
-		engine.enqueueApprovalNotification(ctx, projectID, domain.NotificationEventApprovalCompleted, payload)
+		engine.enqueueApprovalNotification(ctx, wfRun, domain.NotificationEventApprovalCompleted, payload)
 	})
 }
 
@@ -486,7 +486,7 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 			return fmt.Errorf("reject approval on skip: %w", stepMovedError(stepRef, updErr))
 		}
 		s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, actor, "workflow.step.rejected", "rejected", reason)
-		s.notifyApprovalDecided(ctx, wc.run.ProjectID, map[string]any{
+		s.notifyApprovalDecided(ctx, wc.run, map[string]any{
 			"approval_id":     approval.ID,
 			"decision":        "rejected",
 			"workflow_run_id": wc.run.ID,

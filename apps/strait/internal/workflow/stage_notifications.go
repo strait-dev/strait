@@ -11,6 +11,7 @@ import (
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 
+	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 )
 
@@ -98,6 +99,7 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
+	channels = lo.Filter(channels, func(ch domain.NotificationChannel, _ int) bool { return ch.Receives(wfRun.EnvironmentID) })
 	if len(channels) == 0 {
 		return
 	}

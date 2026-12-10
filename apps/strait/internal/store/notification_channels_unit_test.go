@@ -192,7 +192,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 			require.Equal(t, []any{"channel-1", "Renamed", "email"}, args[:3])
 			require.NotEmpty(t, args[3])
 			require.False(t, args[4].(bool))
-			require.Equal(t, "project-1", args[5])
+			require.Equal(t, unitScopeProjectID, args[5])
 			return &mockRow{scanFn: func(dest ...any) error {
 				*dest[0].(*time.Time) = now.Add(2 * time.Minute)
 				return nil
@@ -228,7 +228,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 	}
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		require.Contains(t, sql, "DELETE FROM notification_channels")
-		require.Equal(t, []any{"channel-1", "project-1"}, args)
+		require.Equal(t, []any{"channel-1", unitScopeProjectID}, args)
 		return pgconn.NewCommandTag("DELETE 1"), nil
 	}
 	q.db = db
@@ -258,10 +258,10 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 	got.Name = "Renamed"
 	got.ChannelType = "email"
 	got.Enabled = false
-	require.NoError(t, q.UpdateNotificationChannel(context.Background(), got))
+	require.NoError(t, q.UpdateNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), got))
 	require.Equal(t, now.Add(2*time.Minute), got.UpdatedAt)
 
-	require.NoError(t, q.DeleteNotificationChannel(context.Background(), "channel-1", "project-1"))
+	require.NoError(t, q.DeleteNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), "channel-1"))
 }
 
 func TestNotificationChannelErrorPathsUnit(t *testing.T) {
@@ -328,7 +328,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}}
-				err := New(db).UpdateNotificationChannel(context.Background(), &domain.NotificationChannel{ID: "missing", ProjectID: "project-1"})
+				err := New(db).UpdateNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), &domain.NotificationChannel{ID: "missing"})
 				require.ErrorIs(t, err, ErrNotificationChannelNotFound)
 			},
 		},
@@ -339,7 +339,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.NewCommandTag("DELETE 0"), nil
 				}}
-				err := New(db).DeleteNotificationChannel(context.Background(), "missing", "project-1")
+				err := New(db).DeleteNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 				require.ErrorIs(t, err, ErrNotificationChannelNotFound)
 			},
 		},
@@ -351,7 +351,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.CommandTag{}, execErr
 				}}
-				err := New(db).DeleteNotificationChannel(context.Background(), "channel-1", "project-1")
+				err := New(db).DeleteNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), "channel-1")
 				require.ErrorIs(t, err, execErr)
 				require.Contains(t, err.Error(), "delete notification channel")
 			},

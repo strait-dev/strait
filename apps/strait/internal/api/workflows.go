@@ -288,7 +288,7 @@ func (s *Server) handleListWorkflows(ctx context.Context, input *ListWorkflowsIn
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}

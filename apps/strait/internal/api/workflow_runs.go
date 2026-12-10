@@ -49,7 +49,11 @@ func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflow
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	runs, err := s.store.ListWorkflowRuns(ctx, input.WorkflowID, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.store.ListWorkflowRunsScoped(ctx, scope, input.WorkflowID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list workflow runs", err)
 	}
@@ -96,7 +100,7 @@ func (s *Server) handleListWorkflowRunsByProject(ctx context.Context, input *Lis
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}

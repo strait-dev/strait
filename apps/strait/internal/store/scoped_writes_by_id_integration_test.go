@@ -113,14 +113,14 @@ func TestScopedWritesByIDHoldTheProject(t *testing.T) {
 		require.NoError(t, q.CreateWebhookDelivery(ctx, delivery))
 
 		before := rowText(t, "webhook_deliveries", delivery.ID)
-		_, err := q.RetryWebhookDelivery(ctx, other, delivery.ID)
+		_, err := q.RetryWebhookDeliveryScoped(ctx, other, delivery.ID)
 		require.ErrorIs(t, err, store.ErrWebhookDeliveryNotFound)
 		assert.Equal(t, before, rowText(t, "webhook_deliveries", delivery.ID))
 
-		retried, err := q.RetryWebhookDelivery(ctx, owner, delivery.ID)
+		retried, err := q.RetryWebhookDeliveryScoped(ctx, owner, delivery.ID)
 		require.NoError(t, err)
 		assert.Equal(t, delivery.ID, retried.ID)
-		_, err = q.RetryWebhookDelivery(ctx, owner, delivery.ID)
+		_, err = q.RetryWebhookDeliveryScoped(ctx, owner, delivery.ID)
 		require.ErrorIs(t, err, store.ErrWebhookDeliveryNotRetriable, "a pending delivery is in scope but cannot be retried")
 	})
 

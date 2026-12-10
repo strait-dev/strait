@@ -28,6 +28,10 @@ func (s *Server) handleExportJobs(ctx context.Context, input *ExportJobsInput) (
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	format, err := normalizeExportFormat(input.Format, false, "format must be one of: json, ndjson")
 	if err != nil {
@@ -51,7 +55,7 @@ func (s *Server) handleExportJobs(ctx context.Context, input *ExportJobsInput) (
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=jobs.ndjson")
 		enc := json.NewEncoder(w)
-		if err := s.store.StreamJobs(ctx, projectID, func(job *domain.Job) error {
+		if err := s.store.StreamJobsScoped(ctx, scope, func(job *domain.Job) error {
 			sanitizeJob(job)
 			if err := enc.Encode(job); err != nil {
 				return err
@@ -67,7 +71,7 @@ func (s *Server) handleExportJobs(ctx context.Context, input *ExportJobsInput) (
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", "attachment; filename=jobs.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.store.StreamJobs(ctx, projectID, func(job *domain.Job) error {
+			return s.store.StreamJobsScoped(ctx, scope, func(job *domain.Job) error {
 				sanitizeJob(job)
 				return write(job)
 			})
@@ -93,6 +97,10 @@ func (s *Server) handleExportRuns(ctx context.Context, input *ExportRunsInput) (
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	if input.From == "" || input.To == "" {
@@ -132,7 +140,7 @@ func (s *Server) handleExportRuns(ctx context.Context, input *ExportRunsInput) (
 		w.Header().Set("Content-Disposition", "attachment; filename=runs.csv")
 		cw := csv.NewWriter(w)
 		_ = cw.Write([]string{"id", "job_id", "status", "attempt", "triggered_by", "created_at", "started_at", "finished_at", "error"})
-		if err := s.store.StreamRuns(ctx, projectID, from, to, func(run *domain.JobRun) error {
+		if err := s.store.StreamRunsScoped(ctx, scope, from, to, func(run *domain.JobRun) error {
 			startedAt := ""
 			if run.StartedAt != nil {
 				startedAt = run.StartedAt.Format(time.RFC3339Nano)
@@ -157,7 +165,7 @@ func (s *Server) handleExportRuns(ctx context.Context, input *ExportRunsInput) (
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=runs.ndjson")
 		enc := json.NewEncoder(w)
-		if err := s.store.StreamRuns(ctx, projectID, from, to, func(run *domain.JobRun) error {
+		if err := s.store.StreamRunsScoped(ctx, scope, from, to, func(run *domain.JobRun) error {
 			if err := enc.Encode(run); err != nil {
 				return err
 			}
@@ -172,7 +180,7 @@ func (s *Server) handleExportRuns(ctx context.Context, input *ExportRunsInput) (
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", "attachment; filename=runs.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.store.StreamRuns(ctx, projectID, from, to, func(run *domain.JobRun) error {
+			return s.store.StreamRunsScoped(ctx, scope, from, to, func(run *domain.JobRun) error {
 				return write(run)
 			})
 		})
@@ -198,6 +206,10 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	format, err := normalizeExportFormat(input.Format, false, "format must be one of: json, ndjson")
 	if err != nil {
@@ -216,7 +228,7 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=workflows.ndjson")
 		enc := json.NewEncoder(w)
-		if err := s.store.StreamWorkflows(ctx, projectID, func(wf *domain.Workflow) error {
+		if err := s.store.StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
 			if err := enc.Encode(wf); err != nil {
 				return err
 			}
@@ -231,7 +243,7 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", "attachment; filename=workflows.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.store.StreamWorkflows(ctx, projectID, func(wf *domain.Workflow) error {
+			return s.store.StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
 				return write(wf)
 			})
 		})

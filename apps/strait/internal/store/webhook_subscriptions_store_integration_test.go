@@ -269,7 +269,7 @@ func TestWebhookDeliverySubscriptionPayloadRoundTrip(t *testing.T) {
 		got.Payload,
 		payload))
 
-	replay, err := q.ReplayWebhookDelivery(ctx, sub.ProjectID, delivery.ID)
+	replay, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(sub.ProjectID), delivery.ID)
 	require.NoError(t, err)
 	require.Equal(t, sub.ID,
 

@@ -56,8 +56,9 @@ func fillWorkflowRunDest(dest []any, id string, createdAt time.Time) {
 	*(dest[19].(*[]byte)) = []byte(`{"trace_id":"abc"}`)
 	*(dest[20].(**string)) = &snapshotID
 	*(dest[21].(**time.Time)) = &expectedCompletionAt
-	if len(dest) > 22 {
-		*(dest[22].(*int64)) = 42
+	*(dest[22].(*string)) = "environment-1"
+	if len(dest) > 23 {
+		*(dest[23].(*int64)) = 42
 	}
 }
 

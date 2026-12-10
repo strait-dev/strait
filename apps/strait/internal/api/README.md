@@ -64,7 +64,10 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 2. **Authenticate** (`middleware.go`): `Bearer strait_...` is an API key looked up by hash through
    `apikeycache` (revocation is a barrier, see `specs/revoke-barrier`); other bearers are the
    internal secret, an SDK run token (`sdk*.go`), a dashboard session or an OIDC token. The caller's
-   project (and environment, for an environment-bound key) is put on the context.
+   project (and environment, for an environment-bound key) is put on the context. `bindEnvironment`
+   also tells the store, so a row the caller creates is pinned to that environment, and a handler
+   reads with `requestTenantScope`. `requireWorkflowReach` and `requireWorkflowRunReach` guard
+   every route under a workflow or a workflow run.
 3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requireUUIDPath`,
    `requirePermission`, and `refuseUnwritableProject` (a suspended or deleting project answers before
    any work). `requireUUIDPath` is attached by the router `routes()` registers on, so a new route needs

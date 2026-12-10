@@ -30,15 +30,6 @@ func (q *Queries) CreateBatchOperation(ctx context.Context, op *domain.BatchOper
 // operation.
 var ErrBatchOperationNotFound = errors.New("batch operation not found")
 
-// batchJobInScope is the clause that holds a batch_operations statement to an
-// environment: an operation belongs to the environment of its job.
-func batchJobInScope(project, environment string) string {
-	return `(` + environment + `::text = '' OR EXISTS (SELECT 1 FROM jobs owner
-		WHERE owner.id = batch_operations.job_id AND owner.project_id = ` + project + `
-		AND owner.environment_id = NULLIF(` + environment + `::text, '')::uuid))
-		AND ` + liveProject(project)
-}
-
 // FinalizeBatchOperation records how many runs a batch operation of the scope
 // created.
 func (q *Queries) FinalizeBatchOperation(ctx context.Context, scope ProjectScope, batchID string, createdCount int) error {
@@ -71,10 +62,11 @@ func (q *Queries) GetBatchOperation(ctx context.Context, scope TenantScope, batc
 	}
 
 	var op domain.BatchOperation
+	args := sqlArgs{batchID, projectID}
 	err = q.db.QueryRow(ctx, `
 		SELECT id, project_id, job_id, item_count, created_count, created_by, created_at, finished_at
 		FROM batch_operations
-		WHERE id = $1 AND project_id = $2 AND `+batchJobInScope("$2", "$3"), batchID, projectID, environmentID).Scan(
+		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2")+inEnvironment(&args, "environment_id", environmentID), args...).Scan(
 		&op.ID, &op.ProjectID, &op.JobID, &op.ItemCount,
 		&op.CreatedCount, &op.CreatedBy, &op.CreatedAt, &op.FinishedAt,
 	)
@@ -97,9 +89,9 @@ func (q *Queries) ListBatchOperations(ctx context.Context, scope TenantScope, li
 		return nil, fmt.Errorf("list batch operations: %w", err)
 	}
 
+	args := sqlArgs{projectID}
 	query := `SELECT id, project_id, job_id, item_count, created_count, created_by, created_at, finished_at
-		FROM batch_operations WHERE project_id = $1 AND ` + batchJobInScope("$1", "$2")
-	args := sqlArgs{projectID, environmentID}
+		FROM batch_operations WHERE project_id = $1 AND ` + liveProject("$1") + inEnvironment(&args, "environment_id", environmentID)
 
 	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
 	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
