@@ -66,20 +66,19 @@ import {
   RefreshIcon,
   TagIcon,
 } from "@/lib/icons";
-import { loadOrNotFound } from "@/lib/missing-entity";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/schedules/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await loadOrNotFound(() =>
-      Promise.all([
-        context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
+    await loadEntityOrNotFound(
+      () => context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
+      () =>
         context.queryClient.ensureQueryData(
           runsQueryOptions({ job_id: params.id })
-        ),
-      ])
+        )
     );
     return { session };
   },

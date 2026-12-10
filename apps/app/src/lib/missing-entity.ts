@@ -26,3 +26,21 @@ export const loadOrNotFound = async <T>(load: () => Promise<T>): Promise<T> => {
     throw error;
   }
 };
+
+/**
+ * Loads a detail page's entity and what the page shows beside it, in parallel,
+ * and lets the entity's answer decide. A request about an entity that is not
+ * there can fail some other way (a list filtered by a malformed id is a 400),
+ * and which one failed first must not choose the page.
+ */
+export const loadEntityOrNotFound = async (
+  entity: () => Promise<unknown>,
+  related: () => Promise<unknown>
+): Promise<void> => {
+  const beside = related();
+  // Read below, once the entity has answered; until then it must not count as
+  // unhandled.
+  beside.catch(() => undefined);
+  await loadOrNotFound(entity);
+  await loadOrNotFound(() => beside);
+};
