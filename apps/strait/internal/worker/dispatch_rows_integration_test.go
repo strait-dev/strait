@@ -360,8 +360,8 @@ func TestRUNS211_QueuedRunOverQuotaStillDispatches(t *testing.T) {
 	projectID := testutil.ID("project-over-quota")
 	job := mustCreateJob(t, ctx, st, projectID, srv.URL)
 	_, err := env.DB.Pool.Exec(ctx, `
-		INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 1, 1)
-		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = 1, max_executing_runs = 1`, projectID)
+		INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs) VALUES ($1, 1, 1)
+		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = 1, max_running_runs = 1`, projectID)
 	require.NoError(t, err)
 	exec, q := newExecutor(t, env, srv.URL, 2, srv.Client())
 	ids := make([]string, 3)
