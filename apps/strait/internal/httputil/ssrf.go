@@ -104,7 +104,7 @@ func lookupHostContext(ctx context.Context, host string) ([]string, error) {
 	}
 }
 
-// SetLookupHostForTest replaces the DNS resolver used by ValidateExternalURL.
+// SetLookupHostForTest replaces the DNS resolver every Guard uses.
 // It returns a restore function that must be called to reset the original resolver.
 // This is intended for use in tests outside the httputil package.
 func SetLookupHostForTest(fn func(string) ([]string, error)) func() {
@@ -146,14 +146,18 @@ func Allowing(list *PrivateAllowlist) Guard {
 // resolving the target host itself, refusing every private or internal answer
 // that allow does not permit, and dialing the vetted IP literal. The check runs
 // on each dial, so a name that later resolves outside the list is still
-// refused. With a list, a public destination must also use a port of
-// CheckPublicPort: a listed destination registered on any port, and its name can
-// answer a public address by the time of the dial. dial is the final dial, injected so tests can observe which address
-// the guard hands to the network without opening sockets.
+// refused.
+//
+// With a list, a public address must also use a port of CheckPublicPort: a
+// listed destination may be registered on any port, and its name can answer a
+// public address by the time of the dial.
 //
 // A guard that allows private destinations tries each vetted answer until one
 // connects, as a plain dialer would: on a self-host machine a name such as
 // localhost often has an answer nothing listens on.
+//
+// dial is the final dial, injected so tests can observe which address the guard
+// hands to the network without opening sockets.
 func safeDialContext(
 	allow *PrivateAllowlist,
 	dial func(context.Context, string, string) (net.Conn, error),
@@ -550,33 +554,44 @@ func (g Guard) ValidateViaList(ctx context.Context, rawURL string) (viaList bool
 	return validateExternalURL(ctx, rawURL, g.allow)
 }
 
-func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllowlist) (viaList bool, err error) {
+// ValidateWritten is Validate for a caller that dials through
+// NewExternalTransport of the same Guard: it judges rawURL as written, the
+// scheme, the host name, and an IP literal, and resolves nothing. The dial judges
+// the addresses a name answers with, so a name server that fails or is slow does
+// not change what the caller decides.
+func (g Guard) ValidateWritten(rawURL string) error {
+	_, _, err := judgeWritten(rawURL, g.allow)
+	return err
+}
+
+// judgeWritten applies the checks that need no lookup. It returns the normalized
+// host, and the address when the host is an IP literal.
+func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal net.IP, err error) {
 	if rawURL == "" {
-		return false, fmt.Errorf("URL must not be empty")
+		return "", nil, fmt.Errorf("URL must not be empty")
 	}
 
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return false, fmt.Errorf("invalid URL: %w", err)
+		return "", nil, fmt.Errorf("invalid URL: %w", err)
 	}
 
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return false, fmt.Errorf("URL scheme must be http or https, got %q", u.Scheme)
+		return "", nil, fmt.Errorf("URL scheme must be http or https, got %q", u.Scheme)
 	}
 
 	if u.Host == "" {
-		return false, fmt.Errorf("URL must have a host")
+		return "", nil, fmt.Errorf("URL must have a host")
 	}
 
-	host, err := normalizeHost(u.Hostname())
+	host, err = normalizeHost(u.Hostname())
 	if err != nil {
-		return false, fmt.Errorf("URL host is not valid")
+		return "", nil, fmt.Errorf("URL host is not valid")
 	}
 
 	// Block well-known internal hostnames and their subdomains.
-	named := allow.permitsName(host)
-	if isBlockedHostName(host) && !named {
-		return false, fmt.Errorf("URL must not point to internal host")
+	if isBlockedHostName(host) && !allow.permitsName(host) {
+		return "", nil, fmt.Errorf("URL must not point to internal host")
 	}
 
 	// Reject ambiguous IP representations that Go's net.ParseIP does not
@@ -584,26 +599,33 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 	// (e.g. 0177.0.0.1 = 127.0.0.1), the short and decimal-integer forms, and
 	// other non-standard notations.
 	if hostIsNonCanonicalIPv4(host) {
-		return false, fmt.Errorf("ssrf: URL host uses non-standard IP notation")
+		return "", nil, fmt.Errorf("ssrf: URL host uses non-standard IP notation")
+	}
+
+	// If the host is an IP literal, validate it directly.
+	literal = net.ParseIP(host)
+	if literal != nil && isPrivateIP(literal) && !allow.permitsIP(literal, false) {
+		if allow.allowsAll() {
+			return "", nil, fmt.Errorf("URL must not point to a metadata or link-local address")
+		}
+		return "", nil, fmt.Errorf("URL must not point to private or internal address")
+	}
+	return host, literal, nil
+}
+
+func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllowlist) (viaList bool, err error) {
+	host, literal, err := judgeWritten(rawURL, allow)
+	if err != nil {
+		return false, err
 	}
 
 	// A guard that allows private destinations keeps no port list, whatever the
 	// answers are.
 	anyPort := allow.allowsAll()
-
-	// If the host is an IP literal, validate it directly.
-	if ip := net.ParseIP(host); ip != nil {
-		if isPrivateIP(ip) {
-			if !allow.permitsIP(ip, false) {
-				if anyPort {
-					return false, fmt.Errorf("URL must not point to a metadata or link-local address")
-				}
-				return false, fmt.Errorf("URL must not point to private or internal address")
-			}
-			viaList = true
-		}
-		return viaList || anyPort, nil
+	if literal != nil {
+		return isPrivateIP(literal) || anyPort, nil
 	}
+	named := allow.permitsName(host)
 
 	// Resolve hostname and check all returned IPs. DNS resolution failure
 	// is treated as a rejection to prevent DNS rebinding attacks where an

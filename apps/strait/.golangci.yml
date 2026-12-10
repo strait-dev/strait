@@ -209,7 +209,6 @@ linters:
             - "strait/internal/usage$"
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
-            - "strait/internal/worker$"
             - "strait/internal/workflow$"
             - "strait/schemas$"
           deny:

@@ -10,6 +10,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/queue"
 	"strait/internal/telemetry"
 
@@ -22,11 +23,14 @@ type Executor struct {
 	concurrencyLimit ConcurrencyLimitProvider
 	queue            queue.Queue
 	// gates is queue when it can hold runs behind an endpoint gate, else nil.
-	gates          GateParker
-	wake           <-chan struct{}
-	store          ExecutorStore
-	completions    *completionCoalescer // nil without a database pool
-	httpClient     *http.Client
+	gates       GateParker
+	wake        <-chan struct{}
+	store       ExecutorStore
+	completions *completionCoalescer // nil without a database pool
+	httpClient  *http.Client
+	// endpointGuard is the deployment's outbound guard, for the URLs the executor
+	// chooses itself.
+	endpointGuard  httputil.Guard
 	pollInterval   time.Duration
 	wakePollGap    time.Duration
 	wakePollGapMax time.Duration

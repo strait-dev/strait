@@ -17,7 +17,7 @@ You have an `order-processing` job that calls your API. In development, it shoul
 
 ## How It Works
 
-An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, a dispatch reads one of its variables, `ENDPOINT_URL`, and sends the run to that URL instead of the job's `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch.
+An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, a dispatch reads one of its variables, `ENDPOINT_URL`, and sends the run to that URL instead of the job's `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch. A self-hosted instance with `ALLOW_PRIVATE_ENDPOINTS=true` accepts and uses a private address.
 
 No other variable reaches your endpoint or your worker. To send a value with each HTTP call, use a [job secret](/concepts/jobs), which arrives as an `X-Secret-<name>` header.
 
@@ -102,7 +102,7 @@ An update that includes `variables` replaces the whole set.
 
 ## URL Validation
 
-When an environment defines `ENDPOINT_URL`, Strait validates the URL to prevent requests to private networks. Private IP ranges (`10.0.0.0/8`, `192.168.0.0/16`) and loopback addresses (`127.0.0.1`) are blocked. Validation runs both when you update the environment and when the job dispatches.
+When an environment defines `ENDPOINT_URL`, Strait validates the URL to prevent requests to private networks. Private IP ranges (`10.0.0.0/8`, `192.168.0.0/16`) and loopback addresses (`127.0.0.1`) are blocked unless the instance sets `ALLOW_PRIVATE_ENDPOINTS=true`; cloud metadata and link-local addresses are always blocked. Validation runs when you update the environment and again when the job dispatches. At dispatch, a value the rules refuse is ignored and the run goes to the job's `endpoint_url`. A host name is checked against the addresses it resolves to on every connection.
 
 Every variable value is sealed at rest with its own data key, wrapped by the configured [key provider](/configuration/environment-variables). If `ENDPOINT_URL` cannot be opened at dispatch, for example while the key store is unavailable, the run is not sent and is retried. A dispatch opens no other variable of the environment.
 

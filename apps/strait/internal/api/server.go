@@ -27,7 +27,6 @@ import (
 	"strait/internal/ratelimit"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-	"strait/internal/worker"
 	"strait/schemas"
 
 	"sync"
@@ -1466,17 +1465,14 @@ func validateWithPortList(rawURL string, guard httputil.Guard) error {
 // validateOutboundURL checks the shape of rawURL and then asks guard about its
 // destination.
 func validateOutboundURL(rawURL string, guard httputil.Guard, requireTLS bool) (viaList bool, err error) {
-	if err := worker.ValidateEndpointURL(
-		rawURL,
-		worker.WithRequireTLS(requireTLS),
-		// The guard below judges every destination, private literals included.
-		worker.WithAllowPrivateEndpoints(true),
-	); err != nil {
-		msg := err.Error()
-		if strings.HasPrefix(msg, "URL") {
-			msg = "url" + msg[3:]
+	if requireTLS {
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return false, fmt.Errorf("invalid url: %w", err)
 		}
-		return false, errors.New(msg)
+		if u.Scheme != "https" {
+			return false, errors.New("url must use https when TLS is required")
+		}
 	}
 
 	viaList, err = guard.ValidateViaList(context.Background(), rawURL)

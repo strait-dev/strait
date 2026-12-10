@@ -23,7 +23,6 @@ internal/api strait/internal/queue P3 runs
 internal/api strait/internal/ratelimit P7 rest
 internal/api strait/internal/usage P7 rest
 internal/api strait/internal/webhook P6 events
-internal/api strait/internal/worker P3 runs
 internal/api strait/internal/workflow P5 pipelines
 internal/api/grpc strait/internal/apikeycache P4 workers
 internal/api/grpc strait/internal/cache P4 workers

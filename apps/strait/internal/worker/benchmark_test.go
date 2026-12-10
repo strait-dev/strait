@@ -23,19 +23,6 @@ func BenchmarkPoolSubmit(b *testing.B) {
 	_ = p.Shutdown(context.Background())
 }
 
-func BenchmarkValidateEndpointURL(b *testing.B) {
-	endpoint := "https://example.com/webhook"
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for range b.N {
-		if err := validateEndpointURL(endpoint); err != nil {
-			b.Fatalf("validateEndpointURL() error = %v", err)
-		}
-	}
-}
-
 func BenchmarkEndpointStateKey(b *testing.B) {
 	projectID := "project-0123456789abcdef"
 	endpoint := "https://example.com/webhook?tenant=project-0123456789abcdef"

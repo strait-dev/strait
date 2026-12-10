@@ -5,14 +5,17 @@ import (
 	"errors"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 )
 
 // endpointOverrideVariable is the one environment variable a dispatch reads.
 const endpointOverrideVariable = "ENDPOINT_URL"
 
-// applyEnvironmentEndpointOverride only swaps the URL when the override passes
-// SSRF validation and the dispatch has no job secrets to redirect. A failed
+// applyEnvironmentEndpointOverride only swaps the URL when the deployment's
+// outbound guard accepts the override as written and the dispatch has no job
+// secrets to redirect. The guard resolves no name here: the dial judges the
+// answers, so a failed lookup never sends the run to the job's endpoint instead. A failed
 // lookup keeps the job's own endpoint. An override that is there but cannot be
 // opened fails the dispatch, so no run goes to an endpoint it was moved away
 // from. Other variables are not opened: the dispatch does not use them.
@@ -36,11 +39,12 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 	if override == "" {
 		return nil
 	}
-	if err := validateEndpointURL(override); err != nil {
+	if err := e.endpointGuard.ValidateWritten(override); err != nil {
 		e.logger.Warn("environment ENDPOINT_URL failed SSRF validation",
 			"run_id", run.ID,
 			"environment_id", job.EnvironmentID,
-			"error", err,
+			// The variable is sealed at rest; a parse error would repeat it.
+			"error", httputil.SanitizeHTTPClientError(err),
 		)
 		return nil
 	}

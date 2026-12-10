@@ -9,6 +9,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -177,6 +178,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		wake:                     cfg.Wake,
 		store:                    cfg.Store,
 		httpClient:               httpClient,
+		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints),
 		pollInterval:             cfg.PollInterval,
 		wakePollGap:              cfg.WakePollGap,
 		wakePollGapMax:           cfg.WakePollGapMax,
