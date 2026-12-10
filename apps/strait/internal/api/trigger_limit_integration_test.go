@@ -140,6 +140,56 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 	require.Equal(t, 1, queued)
 }
 
+func TestIntegration_TriggerLimitGuard_ExistingKeyAtQuota(t *testing.T) {
+	ctx := context.Background()
+	db := getTriggerLimitTestDB(t)
+
+	t.Run("RUNS-206 a full queue refuses a new trigger and still answers an existing key", func(t *testing.T) {
+		require.NoError(t, db.CleanTables(ctx))
+		st := store.NewWithContextRouting(appRoleScopedPool(t, db))
+		srv := NewServer(ServerDeps{
+			Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+			Store:  st,
+			Queue:  newTriggerLimitPgQueQueue(t, db),
+		})
+		closeOnCleanup(t, srv)
+
+		projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
+		require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-trigger-limit", Name: "full queue"}))
+		_, err := db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)`, projectID)
+		require.NoError(t, err)
+		job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
+		reqCtx := context.WithValue(ctx, ctxProjectIDKey, projectID)
+		reqCtx = context.WithValue(reqCtx, ctxActorTypeKey, "api_key")
+		reqCtx = context.WithValue(reqCtx, ctxActorIDKey, "apikey:test")
+		trigger := func(key string) error {
+			_, err := srv.handleTriggerJob(reqCtx, &TriggerJobInput{
+				JobID:           job.ID,
+				XIdempotencyKey: key,
+				Body:            TriggerRequest{Payload: []byte(`{"ok":true}`)},
+			})
+			return err
+		}
+		require.NoError(t, trigger("held"))
+
+		var refused huma.StatusError
+		require.ErrorAs(t, trigger("new"), &refused)
+		assert.Equal(t, http.StatusTooManyRequests, refused.GetStatus())
+		assert.Contains(t, refused.Error(), "project queued quota exceeded")
+
+		var replay *rawStatusError
+		require.ErrorAs(t, trigger("held"), &replay)
+		assert.Equal(t, http.StatusOK, replay.status)
+		body, ok := replay.body.(triggerIdempotencyResponse)
+		require.True(t, ok)
+		assert.True(t, body.IdempotencyHit)
+
+		queued, err := st.CountProjectQueuedRuns(ctx, projectID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, queued)
+	})
+}
+
 func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit_RUNS200(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()

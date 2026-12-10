@@ -811,44 +811,48 @@ func TestHandleTriggerJob_Success(t *testing.T) {
 func TestHandleTriggerJob_WaitsForUnsatisfiedDependencies(t *testing.T) {
 	t.Parallel()
 
-	createdRunStatus := domain.RunStateQueued
-	enqueueCalled := false
-	ms := &APIStoreMock{
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{
-				ID:          id,
-				ProjectID:   "proj-1",
-				Name:        "Dependent",
-				Slug:        "dependent",
-				EndpointURL: "https://example.com/callback",
-				Enabled:     true,
-				TimeoutSecs: 300,
-				MaxAttempts: 3,
-			}, nil
-		},
-		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
-			return false, nil
-		},
-		CreateRunFunc: func(_ context.Context, run *domain.JobRun) error {
-			createdRunStatus = run.Status
-			return nil
-		},
-	}
-	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-		enqueueCalled = true
-		return nil
-	}}
+	t.Run("RUNS-239 a run with unmet dependencies waits", func(t *testing.T) {
+		t.Parallel()
 
-	srv := newTestServer(t, ms, mq, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger", `{}`))
-	require.Equal(t, http.StatusCreated,
-		w.Code,
-	)
-	require.Equal(t, domain.RunStateWaiting,
-		createdRunStatus,
-	)
-	require.False(t, enqueueCalled)
+		createdRunStatus := domain.RunStateQueued
+		enqueueCalled := false
+		ms := &APIStoreMock{
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+				return &domain.Job{
+					ID:          id,
+					ProjectID:   "proj-1",
+					Name:        "Dependent",
+					Slug:        "dependent",
+					EndpointURL: "https://example.com/callback",
+					Enabled:     true,
+					TimeoutSecs: 300,
+					MaxAttempts: 3,
+				}, nil
+			},
+			AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
+				return false, nil
+			},
+			CreateRunFunc: func(_ context.Context, run *domain.JobRun) error {
+				createdRunStatus = run.Status
+				return nil
+			},
+		}
+		mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
+			enqueueCalled = true
+			return nil
+		}}
+
+		srv := newTestServer(t, ms, mq, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger", `{}`))
+		require.Equal(t, http.StatusCreated,
+			w.Code,
+		)
+		require.Equal(t, domain.RunStateWaiting,
+			createdRunStatus,
+		)
+		require.False(t, enqueueCalled)
+	})
 }
 
 func TestHandleTriggerJob_WaitingDependencyConflictReturnsIdempotentHit(t *testing.T) {

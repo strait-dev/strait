@@ -54,13 +54,17 @@ func reqWithAPIKey(apiKeyID string, apiKey *domain.APIKey) *http.Request {
 
 func TestProjectRateLimit_NoRedis_FailsOpen(t *testing.T) {
 	t.Parallel()
-	ts := newRLTestServer(nil, nil)
 
-	rr := httptest.NewRecorder()
-	ts.handler.ServeHTTP(rr, reqWithAPIKey("key-1", nil))
-	require.Equal(t, http.StatusOK,
-		rr.
-			Code)
+	t.Run("USE-053 without Redis the project rate limit is off", func(t *testing.T) {
+		t.Parallel()
+		ts := newRLTestServer(nil, nil)
+
+		rr := httptest.NewRecorder()
+		ts.handler.ServeHTTP(rr, reqWithAPIKey("key-1", nil))
+		require.Equal(t, http.StatusOK,
+			rr.
+				Code)
+	})
 }
 
 func TestGlobalRateLimit_DoesNotThrottleHealthProbes_REST104(t *testing.T) {
@@ -157,27 +161,31 @@ func TestProjectRateLimit_DefaultFallback_UsesConfig(t *testing.T) {
 
 func TestProjectRateLimit_InternalSecret_NoRateLimit_REST110(t *testing.T) {
 	t.Parallel()
-	cfg := &config.Config{
-		DefaultAPIKeyRateLimit:      1,
-		DefaultAPIKeyRateWindowSecs: 60,
-	}
-	limiter := ratelimit.NewRedisRateLimiter(nil, false)
-	ts := newRLTestServer(cfg, limiter)
 
-	// Request with no API key and no project (internal secret auth).
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	t.Run("USE-053 REST-110 the management secret bypasses the project rate limit", func(t *testing.T) {
+		t.Parallel()
+		cfg := &config.Config{
+			DefaultAPIKeyRateLimit:      1,
+			DefaultAPIKeyRateWindowSecs: 60,
+		}
+		limiter := ratelimit.NewRedisRateLimiter(nil, false)
+		ts := newRLTestServer(cfg, limiter)
 
-	rr := httptest.NewRecorder()
-	ts.handler.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.
-			Code)
-	require.Empty(t, rr.
-		Header().Get("X-RateLimit-Limit"))
+		// Request with no API key and no project (internal secret auth).
+		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
 
-	// No API key ID and no project ID means limit stays 0 -> pass through.
+		rr := httptest.NewRecorder()
+		ts.handler.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK,
+			rr.
+				Code)
+		require.Empty(t, rr.
+			Header().Get("X-RateLimit-Limit"))
 
-	// No rate limit headers should be set.
+		// No API key ID and no project ID means limit stays 0 -> pass through.
+
+		// No rate limit headers should be set.
+	})
 }
 
 func TestProjectRateLimit_Headers_SetWhenLimited_REST111(t *testing.T) {
@@ -207,8 +215,8 @@ func TestREST113_ProjectRateLimitFallsBackToALocalLimit(t *testing.T) {
 	cfg := &config.Config{DefaultAPIKeyRateLimit: 2, DefaultAPIKeyRateWindowSecs: 60}
 
 	for name, fault := range map[string]func(*netfault.Proxy){
-		"REST-113 a stopped Redis leaves a limit counted on this node":    (*netfault.Proxy).Refuse,
-		"REST-113 a blackholed Redis leaves a limit counted on this node": (*netfault.Proxy).Blackhole,
+		"REST-113 USE-053 a stopped Redis leaves a limit counted on this node":    (*netfault.Proxy).Refuse,
+		"REST-113 USE-053 a blackholed Redis leaves a limit counted on this node": (*netfault.Proxy).Blackhole,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

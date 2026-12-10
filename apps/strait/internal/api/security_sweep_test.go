@@ -796,12 +796,16 @@ func TestSecuritySweepTenantIsolation(t *testing.T) {
 	// Every route is replayed as tenant B once; the classes below read the
 	// same results.
 	results := make([]secSweepResult, 0, len(routes))
-	for _, rt := range routes {
-		res := secSweepRun(t, srv, st, bodies, rt, secSweepCaller)
-		results = append(results, res)
-		assert.NotContains(t, res.body, secSweepCanary, "%s leaked tenant A data", secSweepName(rt))
-		assert.NotContains(t, res.body, secSweepOwner, "%s named tenant A", secSweepName(rt))
-	}
+	// The routes come from the router itself, so a new route is swept without
+	// being listed anywhere.
+	t.Run("SEC-001 every route of the router is replayed as another tenant", func(t *testing.T) {
+		for _, rt := range routes {
+			res := secSweepRun(t, srv, st, bodies, rt, secSweepCaller)
+			results = append(results, res)
+			assert.NotContains(t, res.body, secSweepCanary, "%s leaked tenant A data", secSweepName(rt))
+			assert.NotContains(t, res.body, secSweepOwner, "%s named tenant A", secSweepName(rt))
+		}
+	})
 
 	t.Run("SEC-002 read by id of another project's resource is refused", func(t *testing.T) {
 		n := 0

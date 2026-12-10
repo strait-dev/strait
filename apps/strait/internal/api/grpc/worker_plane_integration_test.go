@@ -202,6 +202,67 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 	})
 }
 
+func TestIntegration_WorkerPlane_CancelReachesWorker(t *testing.T) {
+	ctx := context.Background()
+	env := cleanIntegrationEnv(t, ctx)
+	q := store.New(env.DB.Pool)
+
+	t.Run("RUNS-152 canceling a dispatch in flight sends the worker a cancel message", func(t *testing.T) {
+		const (
+			rawKey   = "strait_cancelReachesWorkerKey00001"
+			workerID = "cancel-worker"
+		)
+		projectID := testutil.ID("proj-" + uuid.Must(uuid.NewV7()).String())
+		seedGRPCAPIKey(t, ctx, q, projectID, testutil.ID("key-"+projectID), rawKey)
+		job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
+		job.Queue = "default"
+		require.NoError(t, q.CreateJob(ctx, job))
+		run := testutil.BuildRun(job, nil)
+		run.ExecutionMode = domain.ExecutionModeWorker
+		require.NoError(t, q.CreateRun(ctx, run))
+
+		svc := newIntegrationService(q, &noopPublisher{})
+		dispatcher := NewWorkerDispatcher(svc.registry, q, "cancel-session-jwt-signing-key-0001", svc.resultChannels)
+		live := startLiveStream(t, svc, rawKey, workerID, []string{"default"}, 1)
+
+		dispatchCtx, cancelDispatch := context.WithTimeout(ctx, 20*time.Second)
+		defer cancelDispatch()
+		dispatched := make(chan error, 1)
+		go func() {
+			_, err := dispatcher.WorkerDispatch(dispatchCtx, run, job)
+			dispatched <- err
+		}()
+
+		var assignment *workerv1.TaskAssignment
+		select {
+		case msg := <-live.stream.sentCh:
+			assignment = msg.GetTaskAssignment()
+			require.NotNil(t, assignment)
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "no assignment pushed to the worker")
+		}
+		cancelDispatch()
+
+		select {
+		case msg := <-live.stream.sentCh:
+			require.NotNil(t, msg.GetCancelTask(), "got %T", msg.Payload)
+			assert.Equal(t, run.ID, msg.GetCancelTask().RunId)
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "no cancel message pushed to the worker")
+		}
+		select {
+		case err := <-dispatched:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "the canceled dispatch did not return")
+		}
+		assert.Equal(t, string(domain.WorkerTaskStatusFailed), workerTaskRowStatus(t, ctx, env, assignment.AssignmentId),
+			"the task is closed, so a result sent later is refused")
+		close(live.stream.recvCh)
+		require.NoError(t, ignoreEOF(live.requireEnds(t, 5*time.Second)))
+	})
+}
+
 func TestIntegration_WorkerPlane_CancelIgnoredByWorker(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)

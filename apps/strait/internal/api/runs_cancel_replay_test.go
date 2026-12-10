@@ -316,54 +316,58 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 func TestRunsReplayCopiesPriorityTagsAndConcurrencyKey(t *testing.T) {
 	t.Parallel()
 
-	original := &domain.JobRun{
-		ID:             "run-orig",
-		JobID:          "job-1",
-		ProjectID:      "proj-1",
-		Status:         domain.RunStateFailed,
-		Payload:        json.RawMessage(`{"a":1}`),
-		Priority:       7,
-		Tags:           map[string]string{"team": "billing"},
-		ConcurrencyKey: "tenant-9",
-		IdempotencyKey: "idem-orig",
-		JobVersion:     3,
-	}
-	var enqueued []*domain.JobRun
-	ms := &APIStoreMock{
-		GetRunFunc: func(context.Context, string) (*domain.JobRun, error) {
-			copied := *original
-			return &copied, nil
-		},
-		GetJobFunc: func(context.Context, string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, Version: 3}, nil
-		},
-	}
-	mq := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
-		enqueued = append(enqueued, run)
-		return nil
-	}}
-	srv := newTestServer(t, ms, mq, nil)
+	t.Run("RUNS-179 RUNS-180 a replay copies priority, tags and the concurrency key", func(t *testing.T) {
+		t.Parallel()
 
-	for range 2 {
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-orig/replay", ""))
-		require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
-	}
+		original := &domain.JobRun{
+			ID:             "run-orig",
+			JobID:          "job-1",
+			ProjectID:      "proj-1",
+			Status:         domain.RunStateFailed,
+			Payload:        json.RawMessage(`{"a":1}`),
+			Priority:       7,
+			Tags:           map[string]string{"team": "billing"},
+			ConcurrencyKey: "tenant-9",
+			IdempotencyKey: "idem-orig",
+			JobVersion:     3,
+		}
+		var enqueued []*domain.JobRun
+		ms := &APIStoreMock{
+			GetRunFunc: func(context.Context, string) (*domain.JobRun, error) {
+				copied := *original
+				return &copied, nil
+			},
+			GetJobFunc: func(context.Context, string) (*domain.Job, error) {
+				return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, Version: 3}, nil
+			},
+		}
+		mq := &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+			enqueued = append(enqueued, run)
+			return nil
+		}}
+		srv := newTestServer(t, ms, mq, nil)
 
-	require.Len(t, enqueued, 2, "RUNS-179 two replays make two runs")
-	assert.NotSame(t, enqueued[0], enqueued[1])
-	for _, replay := range enqueued {
-		assert.NotEqual(t, "run-orig", replay.ID, "RUNS-179 the replay is its own run")
-		assert.Equal(t, 7, replay.Priority, "RUNS-180")
-		assert.Equal(t, map[string]string{"team": "billing"}, replay.Tags, "RUNS-180")
-		assert.Equal(t, "tenant-9", replay.ConcurrencyKey, "RUNS-180")
-		assert.Empty(t, replay.IdempotencyKey, "RUNS-180 the idempotency key is not copied")
-		assert.Equal(t, "job-1", replay.JobID)
-		assert.Equal(t, "run-orig", replay.ReplayOfRunID, "RUNS-179 the link is correct")
-		assert.Equal(t, domain.TriggerReplay, replay.TriggeredBy, "RUNS-180")
-		assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
-	}
-	assert.Equal(t, domain.RunStateFailed, original.Status, "RUNS-179 the original is unchanged")
+		for range 2 {
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-orig/replay", ""))
+			require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+		}
+
+		require.Len(t, enqueued, 2, "RUNS-179 two replays make two runs")
+		assert.NotSame(t, enqueued[0], enqueued[1])
+		for _, replay := range enqueued {
+			assert.NotEqual(t, "run-orig", replay.ID, "RUNS-179 the replay is its own run")
+			assert.Equal(t, 7, replay.Priority, "RUNS-180")
+			assert.Equal(t, map[string]string{"team": "billing"}, replay.Tags, "RUNS-180")
+			assert.Equal(t, "tenant-9", replay.ConcurrencyKey, "RUNS-180")
+			assert.Empty(t, replay.IdempotencyKey, "RUNS-180 the idempotency key is not copied")
+			assert.Equal(t, "job-1", replay.JobID)
+			assert.Equal(t, "run-orig", replay.ReplayOfRunID, "RUNS-179 the link is correct")
+			assert.Equal(t, domain.TriggerReplay, replay.TriggeredBy, "RUNS-180")
+			assert.JSONEq(t, `{"a":1}`, string(replay.Payload))
+		}
+		assert.Equal(t, domain.RunStateFailed, original.Status, "RUNS-179 the original is unchanged")
+	})
 }
 
 func TestRunsErrorChainStaysOutOfResponses(t *testing.T) {
