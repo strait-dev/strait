@@ -390,7 +390,7 @@ func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, 
 		if currentStatus == to {
 			return nil // idempotent: already in target state
 		}
-		return fmt.Errorf("update workflow run status conflict: id %s from %s", id, from)
+		return fmt.Errorf("%w: id %s from %s", ErrWorkflowRunStatusConflict, id, from)
 	}
 
 	return nil

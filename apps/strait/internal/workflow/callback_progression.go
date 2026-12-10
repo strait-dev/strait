@@ -583,7 +583,7 @@ func (s *StepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID stri
 		return fmt.Errorf("workflow run not found: %s", workflowRunID)
 	}
 	if wfRun.Status != domain.WfStatusPaused {
-		return fmt.Errorf("workflow run %s is not paused", workflowRunID)
+		return fmt.Errorf("%w: %s", domain.ErrWorkflowRunNotPaused, workflowRunID)
 	}
 
 	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil); err != nil {

@@ -2134,7 +2134,7 @@ func TestHandleResumeWorkflowRun_ErrorPaths(t *testing.T) {
 		t.Parallel()
 		cb := &mockWorkflowTrigger{
 			resumeWorkflowFn: func(_ context.Context, _ string) error {
-				return errors.New("resume rejected")
+				return domain.ErrWorkflowRunNotPaused
 			},
 		}
 		ms := &APIStoreMock{

@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -38,7 +37,7 @@ func (p *WorkflowPolicy) checkFanOut(steps []WorkflowStep) error {
 	}
 	for ref, fanOut := range fanOutByRef {
 		if fanOut > p.MaxFanOut {
-			return fmt.Errorf("workflow policy violation: step %s fan-out %d exceeds max_fan_out %d", ref, fanOut, p.MaxFanOut)
+			return fmt.Errorf("%w: step %s fan-out %d exceeds max_fan_out %d", ErrWorkflowPolicyViolation, ref, fanOut, p.MaxFanOut)
 		}
 	}
 	return nil
@@ -59,12 +58,12 @@ func (p *WorkflowPolicy) checkDepth(steps []WorkflowStep) error {
 	for _, step := range steps {
 		depth, err := policyStepDepth(step.StepRef, stepByRef, memo, visiting)
 		if err != nil {
-			return fmt.Errorf("workflow policy violation: %w", err)
+			return fmt.Errorf("%w: %w", ErrWorkflowPolicyViolation, err)
 		}
 		maxDepth = max(maxDepth, depth)
 	}
 	if maxDepth > p.MaxDepth {
-		return fmt.Errorf("workflow policy violation: workflow depth %d exceeds max_depth %d", maxDepth, p.MaxDepth)
+		return fmt.Errorf("%w: workflow depth %d exceeds max_depth %d", ErrWorkflowPolicyViolation, maxDepth, p.MaxDepth)
 	}
 	return nil
 }
@@ -106,7 +105,7 @@ func (p *WorkflowPolicy) checkStepTypes(steps []WorkflowStep) error {
 	for _, step := range steps {
 		stepType := step.StepType.OrJob()
 		if _, blocked := forbidden[strings.ToLower(string(stepType))]; blocked {
-			return fmt.Errorf("workflow policy violation: step %s uses forbidden step_type %s", step.StepRef, stepType)
+			return fmt.Errorf("%w: step %s uses forbidden step_type %s", ErrWorkflowPolicyViolation, step.StepRef, stepType)
 		}
 	}
 	return nil
@@ -129,7 +128,7 @@ func (p *WorkflowPolicy) checkDeployApproval(steps []WorkflowStep) error {
 		return strings.Contains(ref, "deploy") || strings.Contains(ref, "release")
 	})
 	if hasDeployLikeStep && !hasApproval {
-		return errors.New("workflow policy violation: approval step is required for deploy-like workflows")
+		return fmt.Errorf("%w: approval step is required for deploy-like workflows", ErrWorkflowPolicyViolation)
 	}
 	return nil
 }

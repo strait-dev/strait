@@ -52,6 +52,7 @@ var (
 	ErrWorkflowNotFound                 = errors.New("workflow not found")
 	ErrWorkflowStepNotFound             = errors.New("workflow step not found")
 	ErrWorkflowRunNotFound              = errors.New("workflow run not found")
+	ErrWorkflowRunStatusConflict        = errors.New("update workflow run status conflict")
 	ErrWorkflowStepRunNotFound          = errors.New("workflow step run not found")
 	ErrEventKeyConflict                 = errors.New("event key conflict")
 	ErrEventTriggerConflict             = errors.New("event trigger status update conflict")

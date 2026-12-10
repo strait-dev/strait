@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -144,7 +145,7 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		return nil, err
 	}
 	if err := s.validateWorkflowPolicy(ctx, req.ProjectID, candidateSteps); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, workflowPolicyError(err, http.StatusBadRequest)
 	}
 
 	enabled := true
@@ -443,7 +444,7 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 		return err
 	}
 	if err := s.validateWorkflowPolicy(ctx, wf.ProjectID, candidateSteps); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return workflowPolicyError(err, http.StatusBadRequest)
 	}
 	if err := s.ensureWorkflowStepRefsNotRemoved(ctx, wf, *req.Steps); err != nil {
 		return err
@@ -724,7 +725,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		return nil, internalError("failed to load workflow steps", err)
 	}
 	if err := s.validateWorkflowPolicy(ctx, wf.ProjectID, steps); err != nil {
-		return nil, huma.Error409Conflict(err.Error())
+		return nil, workflowPolicyError(err, http.StatusConflict)
 	}
 
 	triggeredBy := req.TriggeredBy

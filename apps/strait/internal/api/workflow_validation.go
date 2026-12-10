@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/robfig/cron/v3"
 
 	"strait/internal/domain"
@@ -94,6 +95,15 @@ func (s *Server) validateWorkflowPolicy(ctx context.Context, projectID string, s
 		return fmt.Errorf("load workflow policy: %w", err)
 	}
 	return policy.CheckSteps(steps)
+}
+
+// workflowPolicyError answers a failed validateWorkflowPolicy: status with the
+// rule a definition breaks, and a server error when the policy could not be read.
+func workflowPolicyError(err error, status int) error {
+	if errors.Is(err, domain.ErrWorkflowPolicyViolation) {
+		return huma.NewError(status, err.Error())
+	}
+	return internalError("failed to check the workflow policy", err)
 }
 
 const maxWorkflowSteps = 1000

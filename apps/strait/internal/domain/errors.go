@@ -31,6 +31,13 @@ var (
 	// to create.
 	ErrChainAlreadyStarted = errors.New("chain already has a workflow run")
 
+	// ErrWorkflowRunNotPaused is returned when a workflow run that is not paused is resumed.
+	ErrWorkflowRunNotPaused = errors.New("workflow run is not paused")
+
+	// ErrWorkflowPolicyViolation is wrapped by the error naming the rule of the project's
+	// workflow policy that a definition breaks.
+	ErrWorkflowPolicyViolation = errors.New("workflow policy violation")
+
 	// ErrWorkflowDisabled is returned when a disabled workflow is started or retried.
 	ErrWorkflowDisabled = errors.New("workflow is disabled")
 

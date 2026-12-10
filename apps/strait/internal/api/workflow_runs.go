@@ -281,7 +281,7 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 	}
 
 	if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-		return nil, huma.Error409Conflict(err.Error())
+		return nil, resumeError(err)
 	}
 
 	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
@@ -729,7 +729,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	// ReopenSteps leaves a paused run paused: resuming it starts the step.
 	if run.Status == domain.WfStatusPaused {
 		if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-			return nil, huma.Error409Conflict(err.Error())
+			return nil, resumeError(err)
 		}
 	}
 
@@ -808,7 +808,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	}
 	if run.Status == domain.WfStatusPaused {
 		if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-			return nil, huma.Error409Conflict(err.Error())
+			return nil, resumeError(err)
 		}
 	}
 
@@ -818,6 +818,14 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	})
 
 	return &ReplayWorkflowSubtreeOutput{Body: map[string]any{"reset_steps": reset}}, nil
+}
+
+// resumeError is the answer to a run the engine did not resume.
+func resumeError(err error) error {
+	if errors.Is(err, domain.ErrWorkflowRunNotPaused) || errors.Is(err, store.ErrWorkflowRunStatusConflict) {
+		return huma.Error409Conflict(domain.ErrWorkflowRunNotPaused.Error())
+	}
+	return internalError("failed to resume workflow run", err)
 }
 
 // reopenError is the answer to a retry or replay the engine did not reopen: a state it does not
