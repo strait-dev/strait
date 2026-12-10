@@ -63,6 +63,12 @@ Expected result: a run object.
 | Set job endpoint | `POST /v1/jobs/{jobID}/endpoint` |
 | Verify job endpoint | `POST /v1/jobs/{jobID}/endpoint/verify` |
 
+## Batch Create
+
+`POST /v1/jobs/batch` takes a `jobs` array. Strait creates each job the way `POST /v1/jobs` does, and each one on its own: a job it refuses appears in `errors` with its `index`, and the others are still created. The answer is `400` when none was created. Batch creates of one project run one at a time.
+
+The batch enable, batch disable, bulk cancel, and bulk replay endpoints answer `400` for the whole request when a list holds a value that is not an ID.
+
 ## Failure Cases
 
 | Status | Meaning |
