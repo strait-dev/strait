@@ -53,7 +53,7 @@ func newRunListFixture(tb testing.TB, db *testutil.TestDB, payload []byte) runLi
 	child := testutil.MustCreateRun(tb, ctx, q, job, &testutil.RunOpts{Status: &completed, Payload: payload, ParentRunID: &parent.ID})
 	dead := testutil.MustCreateRun(tb, ctx, q, job, &testutil.RunOpts{Status: &deadLetter, Payload: payload})
 
-	_, err = db.Pool.Exec(ctx, `UPDATE runs SET result = '{"ok":true}', execution_trace = '{"total_ms":5}',
+	_, err = db.Pool.Exec(ctx, `UPDATE runs SET result = '{"ok":true}', dispatch_trace = '{"total_ms":5}',
 		metadata = '{"team":"infra"}' WHERE project_id = $1`, projectID)
 	require.NoError(tb, err)
 

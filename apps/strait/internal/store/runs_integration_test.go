@@ -176,7 +176,7 @@ func TestRunTenantScope(t *testing.T) {
 	t.Run("REST-189 a scoped list carries summaries", func(t *testing.T) {
 		fx := seed(t)
 		_, err := testDB.Pool.Exec(ctx,
-			`UPDATE runs SET payload = '{"a":1}', result = '{"b":2}', execution_trace = '{"total_ms":3}' WHERE id = $1`, fx.run.ID)
+			`UPDATE runs SET payload = '{"a":1}', result = '{"b":2}', dispatch_trace = '{"total_ms":3}' WHERE id = $1`, fx.run.ID)
 		require.NoError(t, err)
 
 		listed, err := q.ListRunsScoped(ctx, fx.owner, 10, nil)
