@@ -130,12 +130,14 @@ created by Strait v1 is refused.
   body fails it with `22P02` (or `22021` for a NUL byte), which the API turns into a 400.
 - **A constraint violation is the caller's mistake, and the API says so.** A unique or foreign key violation
   fails the statement and aborts the request transaction, which the API rolls back on every 4xx. The store keeps
-  no handling of its own for that: no `ON CONFLICT DO NOTHING` that hides a violation, no savepoint. The pool's
-  `RefusalTracer` records the first refusal of the request (`refusal.go`), and the API answers a 500 over it with
-  409 (a duplicate, or a row still referenced) or 400 (a reference to a row that does not exist), naming no
-  constraint. A store call returns a sentinel error only where the handler needs a message that names the
-  conflict ("a job with this slug already exists"), and it maps the violation to that sentinel by the name of
-  the index (`violatesUnique` and the names in `pg_errors.go`), never by "any unique violation".
+  no handling of its own for that: no `ON CONFLICT DO NOTHING` that hides a violation, no savepoint.
+  `RefusalOf` (`refusal.go`) classifies the error a call returned: 409 (a duplicate, or a row still referenced)
+  or 400 (a reference to a row that does not exist, a value that cannot be read), with a message that names no
+  constraint. The API applies it to the cause of a 500 it is about to answer. A store call returns a sentinel
+  error only where the handler needs a message that names the conflict ("a job with this slug already exists"),
+  and it maps the violation to that sentinel by the name of the index (`violatesUnique` and the names in
+  `pg_errors.go`), never by "any unique violation". The sentinel keeps the violation as a second cause
+  (`refusedAs`), so `RefusalOf` still sees it.
 - **A migration is never edited once applied,** and each has an up and a down file
   (`docs/contributing/migrations.md`).
 

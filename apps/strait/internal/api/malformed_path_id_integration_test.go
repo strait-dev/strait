@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -20,25 +21,13 @@ import (
 	"strait/internal/testutil"
 )
 
-// textPathParams are the path parameters that are text, not UUIDs: a key, a reference, an id the
-// sign-in service or a worker chooses. Any other parameter of a route is a uuid key and answers 404
-// for text that is no UUID. The sets of the workflow routes that are text keyed by a version are
-// named by route, because a job version of the same parameter name is a UUID.
-var textPathParams = []string{"eventKey", "prefix", "key", "stepRef", "orgID", "userID", "workerID", "fromVersionID", "toVersionID"}
-
-func isTextPathParam(pattern, name string) bool {
-	if name == "versionID" && strings.Contains(pattern, "/workflows/") {
-		return true
-	}
-	return slices.Contains(textPathParams, name)
-}
-
-// TestRoutesAnswerAMalformedPathIDWith404 walks the route table and calls every route once per
-// uuid path parameter, with that parameter set to text that is no UUID and every other parameter
+// TestRoutesAnswerAMalformedPathIDWith404 walks the route table, streams and the SDK plane
+// included, and calls every route once per uuid path parameter, with that parameter set to text that is no UUID and every other parameter
 // to an absent but well-formed id. The server's pool reports refusals as in a deployment. The
 // answer is the route's own 404 "not found", sent before the handler runs: never a 500, never a 400,
-// and a body that carries nothing of a statement or a driver. A route added later is in the table,
-// so it is covered without a change here.
+// and a body that carries nothing of a statement or a driver. The SDK plane answers 403 instead,
+// because a run token is compared with the run id of the path before anything else reads it. A
+// route added later is in the table, so it is covered without a change here.
 func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 	ctx := context.Background()
 	api := newAppRoleAPI(t)
@@ -51,14 +40,14 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 	var routes []route
 	require.NoError(t, chi.Walk(api.srv.router, func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		pattern = strings.ReplaceAll(pattern, "/*", "")
-		// Streams stay open, and the SDK routes answer to a run token before any path id is read.
-		if strings.Contains(pattern, "/stream") || strings.HasPrefix(pattern, "/sdk/") {
-			return nil
-		}
 		routes = append(routes, route{method, pattern})
 		return nil
 	}))
 	require.NotEmpty(t, routes)
+	for _, plane := range []string{"/stream", "/sdk/"} {
+		require.True(t, slices.ContainsFunc(routes, func(r route) bool { return strings.Contains(r.pattern, plane) }), "the walk sees %s", plane)
+	}
+	runToken := generateRunToken(t, absent)
 
 	leaks := []string{"failed to get", "failed to list", "invalid input syntax", "invalid byte sequence", "SQLSTATE", "pgx", "uuid:", "SELECT ", "strait_app", "invalid id: ids are UUIDs"}
 	// The variants cover text of every shape a client can put in a path segment.
@@ -73,8 +62,8 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 		{"dot segments", "%2e%2e"},
 		{"a space", "a%20b"},
 		{"a quote", "%27%20OR%20%271%27%3D%271"},
-		{"a UUID with a brace", "%7B" + absent + "%7D"},
-		{"a UUID without hyphens", strings.ReplaceAll(absent, "-", "")},
+		{"a UUID with one brace", "%7B" + absent},
+		{"a UUID short of one digit", absent[:len(absent)-1]},
 		{"a long run", strings.Repeat("a", 4096)},
 	}
 
@@ -101,15 +90,26 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 					if r.method != http.MethodGet && r.method != http.MethodDelete {
 						body = `{}`
 					}
-					rec := api.internal(r.method, path, projectID, body)
-
 					label := r.method + " " + r.pattern + " with " + bad[1]
-					assert.Equal(t, http.StatusNotFound, rec.Code, "%s: %s", label, rec.Body.String())
+					status, message := http.StatusNotFound, "not found"
+					var rec *httptest.ResponseRecorder
+					if strings.HasPrefix(r.pattern, "/sdk/") {
+						status, message = http.StatusForbidden, "token does not match run ID"
+						req := httptest.NewRequestWithContext(ctx, r.method, path, strings.NewReader(body))
+						req.Header.Set("Authorization", "Bearer "+runToken)
+						req.Header.Set("Content-Type", "application/json")
+						rec = httptest.NewRecorder()
+						api.srv.ServeHTTP(rec, req)
+					} else {
+						rec = api.internal(r.method, path, projectID, body)
+					}
+
+					assert.Equal(t, status, rec.Code, "%s: %s", label, rec.Body.String())
 					var answer struct {
 						Error struct{ Message string }
 					}
 					if assert.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer), label) {
-						assert.Equal(t, "not found", answer.Error.Message, "the router answers, not the handler: %s", label)
+						assert.Equal(t, message, answer.Error.Message, "the router answers, not the handler: %s", label)
 					}
 					for _, leak := range leaks {
 						assert.NotContains(t, rec.Body.String(), leak, label)
@@ -147,4 +147,40 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 			assert.NotContains(t, rec.Body.String(), leak)
 		}
 	})
+}
+
+// TestRoutesTakeEverySpellingOfAUUID pins that an id written the ways Postgres reads one still
+// names its row, on a route with a permission check of its own and on a stream of them.
+func TestRoutesTakeEverySpellingOfAUUID(t *testing.T) {
+	ctx := context.Background()
+	api := newAppRoleAPI(t)
+
+	projectID := testutil.ID("project-uuid-spellings")
+	require.NoError(t, api.admin.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-uuid-spellings", Name: "spellings"}))
+	job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
+	run := testutil.MustCreateRun(t, ctx, api.admin, job, nil)
+
+	spellings := map[string]func(string) string{
+		"hyphenated": func(id string) string { return id },
+		"upper case": strings.ToUpper,
+		"no hyphens": func(id string) string { return strings.ReplaceAll(id, "-", "") },
+		"braced":     func(id string) string { return "%7B" + id + "%7D" },
+		"urn":        func(id string) string { return "urn:uuid:" + id },
+	}
+	for name, spell := range spellings {
+		t.Run("REST-228 a "+name+" id answers 200 with its row", func(t *testing.T) {
+			for path, id := range map[string]string{
+				"/v1/jobs/" + spell(job.ID):        job.ID,
+				"/v1/runs/" + spell(run.ID):        run.ID,
+				"/v1/projects/" + spell(projectID): projectID,
+			} {
+				rec := api.internal(http.MethodGet, path, projectID, "")
+
+				require.Equal(t, http.StatusOK, rec.Code, "%s: %s", path, rec.Body.String())
+				var answer struct{ ID string }
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer), path)
+				assert.Equal(t, id, answer.ID, path)
+			}
+		})
+	}
 }

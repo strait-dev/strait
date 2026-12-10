@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // noPool stands for the pool a database-backed server has.
@@ -16,18 +18,59 @@ type noPool struct{}
 
 func (noPool) Begin(context.Context) (pgx.Tx, error) { return nil, nil } //nolint:nilnil // never called
 
-func pathIDRouter(s *Server, handled *int) http.Handler {
-	r := chi.NewRouter()
-	r.Route("/jobs/{jobID}", func(r chi.Router) {
-		r.Use(s.requireUUIDPath("jobID"))
-		r.Get("/", func(w http.ResponseWriter, _ *http.Request) { *handled++; w.WriteHeader(http.StatusOK) })
-	})
-	r.With(s.requireUUIDPath("runID", "depID")).Get("/runs/{runID}/deps/{depID}", func(w http.ResponseWriter, _ *http.Request) {
-		*handled++
+// pathIDCall is what the endpoint and its own middleware saw of one request.
+type pathIDCall struct {
+	handled  int
+	params   map[string]string
+	inline   map[string]string
+	inlineOK bool
+}
+
+// pathIDRouter registers routes of every shape routes() uses on the router
+// that checks ids.
+func pathIDRouter(s *Server, call *pathIDCall) http.Handler {
+	read := func(r *http.Request) map[string]string {
+		params := map[string]string{}
+		for _, name := range []string{"jobID", "runID", "depID", "key", "versionID"} {
+			if value := chi.URLParam(r, name); value != "" {
+				params[name] = value
+			}
+		}
+		return params
+	}
+	endpoint := func(w http.ResponseWriter, r *http.Request) {
+		call.handled++
+		call.params = read(r)
 		w.WriteHeader(http.StatusOK)
+	}
+	permission := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			call.inlineOK = true
+			call.inline = read(r)
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	mux := chi.NewRouter()
+	var r chi.Router = idCheckedRouter{Router: mux, check: s.requireUUIDPath}
+	r.Route("/jobs/{jobID}", func(r chi.Router) {
+		r.With(permission).Get("/", endpoint)
+		r.Get("/versions/{versionID}", endpoint)
 	})
-	r.Get("/keys/{key}", func(w http.ResponseWriter, _ *http.Request) { *handled++; w.WriteHeader(http.StatusOK) })
-	return r
+	r.With(permission).Get("/runs/{runID}/deps/{depID}", endpoint)
+	r.Group(func(r chi.Router) {
+		r.With(permission).Route("/grouped", func(r chi.Router) { r.Post("/{runID}", endpoint) })
+	})
+	r.Get("/keys/{key}", endpoint)
+	r.Get("/workflows/{runID}/versions/{versionID}", endpoint)
+	return mux
+}
+
+func servePathID(s *Server, method, path string) (*httptest.ResponseRecorder, *pathIDCall) {
+	call := &pathIDCall{}
+	rec := httptest.NewRecorder()
+	pathIDRouter(s, call).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec, call
 }
 
 func TestRequireUUIDPath(t *testing.T) {
@@ -36,19 +79,26 @@ func TestRequireUUIDPath(t *testing.T) {
 	const id = "0190c7b2-0000-7000-8000-00000000abcd"
 	database := &Server{txPool: noPool{}}
 
-	t.Run("REST-222 a UUID in either case reaches the handler", func(t *testing.T) {
+	t.Run("REST-222 every spelling of a UUID reaches the handler in canonical form", func(t *testing.T) {
 		t.Parallel()
-		for _, segment := range []string{id, "0190C7B2-0000-7000-8000-00000000ABCD"} {
-			var handled int
-			rec := httptest.NewRecorder()
-			pathIDRouter(database, &handled).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/"+segment, nil))
+		compact := strings.ReplaceAll(id, "-", "")
+		for name, segment := range map[string]string{
+			"canonical":  id,
+			"upper case": strings.ToUpper(id),
+			"no hyphens": compact,
+			"braced":     "%7B" + id + "%7D",
+			"urn":        "urn:uuid:" + id,
+		} {
+			rec, call := servePathID(database, http.MethodGet, "/jobs/"+segment)
 
-			assert.Equal(t, http.StatusOK, rec.Code, segment)
-			assert.Equal(t, 1, handled, segment)
+			assert.Equal(t, http.StatusOK, rec.Code, name)
+			assert.Equal(t, 1, call.handled, name)
+			assert.Equal(t, id, call.params["jobID"], name)
+			assert.Equal(t, id, call.inline["jobID"], "the route's own middleware sees the canonical id: %s", name)
 		}
 	})
 
-	t.Run("REST-222 text that is no UUID is a 404 and the handler never runs", func(t *testing.T) {
+	t.Run("REST-222 text that is no UUID is a 404 before the route's own middleware", func(t *testing.T) {
 		t.Parallel()
 		for name, segment := range map[string]string{
 			"word":                  "job-1",
@@ -56,53 +106,59 @@ func TestRequireUUIDPath(t *testing.T) {
 			"UUID then NUL":         id + "%00",
 			"not UTF-8":             "%ff%fe",
 			"multibyte":             "%C3%BCber",
-			"no hyphens":            "0190c7b200007000800000000000abcd",
-			"braced":                "%7B" + id + "%7D",
-			"urn":                   "urn:uuid:" + id,
 			"trailing space":        id + "%20",
 			"hyphens off one place": "0190c7b20-000-7000-8000-00000000abcd",
 			"non hex":               "0190c7b2-0000-7000-8000-00000000abcg",
-			"long":                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"wrong braces":          "x" + id + "x",
+			"wrong urn":             "urn:guid:" + id,
+			"long":                  strings.Repeat("a", 80),
 		} {
-			var handled int
-			rec := httptest.NewRecorder()
-			pathIDRouter(database, &handled).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/"+segment, nil))
+			rec, call := servePathID(database, http.MethodGet, "/jobs/"+segment)
 
-			assert.Equal(t, http.StatusNotFound, rec.Code, name)
+			require.Equal(t, http.StatusNotFound, rec.Code, name)
 			assert.Equal(t, "not found", decodeAPIError(t, rec).Message, name)
-			assert.Zero(t, handled, name)
+			assert.Zero(t, call.handled, name)
+			assert.False(t, call.inlineOK, name)
 		}
 	})
 
-	t.Run("REST-222 every named parameter is checked", func(t *testing.T) {
+	t.Run("REST-222 every parameter of a route is checked, however it was registered", func(t *testing.T) {
 		t.Parallel()
-		for _, path := range []string{"/runs/" + id + "/deps/nope", "/runs/nope/deps/" + id} {
-			var handled int
-			rec := httptest.NewRecorder()
-			pathIDRouter(database, &handled).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		for method, paths := range map[string][]string{
+			http.MethodGet: {
+				"/runs/" + id + "/deps/nope", "/runs/nope/deps/" + id,
+				"/jobs/" + id + "/versions/nope", "/workflows/nope/versions/v2",
+			},
+			http.MethodPost: {"/grouped/nope"},
+		} {
+			for _, path := range paths {
+				rec, call := servePathID(database, method, path)
 
-			assert.Equal(t, http.StatusNotFound, rec.Code, path)
-			assert.Zero(t, handled, path)
+				assert.Equal(t, http.StatusNotFound, rec.Code, path)
+				assert.Zero(t, call.handled, path)
+			}
 		}
-	})
-
-	t.Run("REST-223 a parameter nobody names takes any text", func(t *testing.T) {
-		t.Parallel()
-		var handled int
-		rec := httptest.NewRecorder()
-		pathIDRouter(database, &handled).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/keys/order.created", nil))
-
+		rec, call := servePathID(database, http.MethodPost, "/grouped/"+id)
 		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, 1, handled)
+		assert.True(t, call.inlineOK, "a route group keeps its own middleware")
+	})
+
+	t.Run("REST-223 a text parameter takes any text", func(t *testing.T) {
+		t.Parallel()
+		rec, call := servePathID(database, http.MethodGet, "/keys/order.created")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "order.created", call.params["key"])
+
+		rec, call = servePathID(database, http.MethodGet, "/workflows/"+id+"/versions/v2")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "v2", call.params["versionID"])
 	})
 
 	t.Run("REST-222 a server with no database pool takes the ids its store takes", func(t *testing.T) {
 		t.Parallel()
-		var handled int
-		rec := httptest.NewRecorder()
-		pathIDRouter(&Server{}, &handled).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/job-1", nil))
+		rec, call := servePathID(&Server{}, http.MethodGet, "/jobs/job-1")
 
 		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.Equal(t, 1, handled)
+		assert.Equal(t, "job-1", call.params["jobID"])
 	})
 }

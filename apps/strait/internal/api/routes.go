@@ -47,7 +47,9 @@ func corsOriginPolicy(cfg *config.Config) ([]string, func(*http.Request, string)
 }
 
 func (s *Server) routes() chi.Router {
-	r := chi.NewRouter()
+	mux := chi.NewRouter()
+	// Every endpoint registered on r takes only well formed ids in its path.
+	var r chi.Router = idCheckedRouter{Router: mux, check: s.requireUUIDPath}
 	corsOrigins, corsOriginFunc := corsOriginPolicy(s.config)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   corsOrigins,
@@ -60,10 +62,10 @@ func (s *Server) routes() chi.Router {
 	}))
 	r.Use(s.securityHeaders)
 	r.NotFound(notFoundHandler)
-	r.MethodNotAllowed(methodNotAllowedHandler(r))
+	r.MethodNotAllowed(methodNotAllowedHandler(mux))
 
 	r.Use(chimw.RequestID)
-	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(r)))
+	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(mux)))
 	r.Use(s.attachAuditContext)
 	r.Use(s.requestLogger)
 	r.Use(s.requestMetrics)
@@ -224,7 +226,6 @@ func (s *Server) routes() chi.Router {
 	// Run stream route without timeout middleware so SSE connections stay open.
 	r.Route("/v1/runs/{runID}/stream", func(r chi.Router) {
 		r.Use(s.apiKeyOrSecretAuth)
-		r.Use(s.requireUUIDPath("runID"))
 		r.Use(s.projectContextMiddleware)
 		r.Use(s.projectRateLimit)
 		r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", s.handleRunStream)
@@ -240,7 +241,6 @@ func (s *Server) routes() chi.Router {
 	r.Route("/v1/projects/{projectID}/activity/stream", func(r chi.Router) {
 		r.Use(s.sseTokenAuth)
 		r.Use(s.apiKeyOrSecretAuth)
-		r.Use(s.requireUUIDPath("projectID"))
 		r.Use(s.projectContextMiddleware)
 		r.Use(s.projectRateLimit)
 		r.With(s.requireActivityStreamPermissions).Get("/", s.handleProjectActivityStream)
@@ -261,7 +261,7 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requireInternalSecretMiddleware).Delete("/members/{userID}", TypedHandler(s, http.StatusNoContent, s.handleRemoveOrgMember))
 		r.With(s.requireOrgBudget(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListOrgCostBudgets))
 		r.With(s.requireOrgBudget(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutOrgCostBudget))
-		r.With(s.requireUUIDPath("budgetID"), s.requireOrgBudget(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOrgCostBudget))
+		r.With(s.requireOrgBudget(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOrgCostBudget))
 		r.With(s.requireOrgBudget(domain.ScopeProjectsManage)).Put("/cost-budget-timezone", TypedHandler(s, http.StatusOK, s.handlePutOrgCostTimezone))
 	})
 
@@ -277,9 +277,9 @@ func (s *Server) routes() chi.Router {
 		r.Route("/secrets", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeSecretsWrite), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateSecret))
 			r.With(s.requirePermission(domain.ScopeSecretsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListSecrets))
-			r.With(s.requireUUIDPath("secretID"), s.requirePermission(domain.ScopeSecretsRead)).Get("/{secretID}", TypedHandler(s, http.StatusOK, s.handleGetSecret))
-			r.With(s.requireUUIDPath("secretID"), s.requirePermission(domain.ScopeSecretsWrite), rateLimit(20, time.Minute)).Patch("/{secretID}", TypedHandler(s, http.StatusOK, s.handleUpdateSecret))
-			r.With(s.requireUUIDPath("secretID"), s.requirePermission(domain.ScopeSecretsWrite)).Delete("/{secretID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteSecret))
+			r.With(s.requirePermission(domain.ScopeSecretsRead)).Get("/{secretID}", TypedHandler(s, http.StatusOK, s.handleGetSecret))
+			r.With(s.requirePermission(domain.ScopeSecretsWrite), rateLimit(20, time.Minute)).Patch("/{secretID}", TypedHandler(s, http.StatusOK, s.handleUpdateSecret))
+			r.With(s.requirePermission(domain.ScopeSecretsWrite)).Delete("/{secretID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteSecret))
 		})
 
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/usage/history", TypedHandler(s, http.StatusOK, s.handleGetUsageHistory))
@@ -291,9 +291,9 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/project-budget", TypedHandler(s, http.StatusOK, s.handleUpdateProjectBudget))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-budgets", TypedHandler(s, http.StatusOK, s.handleListCostBudgets))
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/cost-budgets", TypedHandler(s, http.StatusOK, s.handlePutCostBudget))
-		r.With(s.requireUUIDPath("budgetID"), s.requirePermission(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteCostBudget))
+		r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/cost-budgets/{budgetID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteCostBudget))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/cost-holds", TypedHandler(s, http.StatusOK, s.handleListCostHolds))
-		r.With(s.requireUUIDPath("runID"), s.requireHoldApproval).Post("/cost-holds/{runID}/approve", TypedHandler(s, http.StatusOK, s.handleApproveCostHold))
+		r.With(s.requireHoldApproval).Post("/cost-holds/{runID}/approve", TypedHandler(s, http.StatusOK, s.handleApproveCostHold))
 		r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/anomaly-config", TypedHandler(s, http.StatusOK, s.handleGetAnomalyConfig))
 		r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/anomaly-config", TypedHandler(s, http.StatusOK, s.handleUpdateAnomalyConfig))
 		r.Route("/projects", func(r chi.Router) {
@@ -301,7 +301,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListProjects))
 
 			r.Route("/{projectID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("projectID"))
 				r.With(s.requirePermission(domain.ScopeProjectsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetProject))
 				r.With(s.requirePermission(domain.ScopeProjectsManage)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteProject))
 				r.With(s.requireInternalSecretMiddleware).Put("/suspension", TypedHandler(s, http.StatusOK, s.handleSuspendProject))
@@ -322,7 +321,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/batch-disable", TypedHandler(s, http.StatusOK, s.handleBatchDisableJobs))
 
 			r.Route("/{jobID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("jobID"))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteJob))
@@ -330,9 +328,9 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeJobsTrigger), rateLimit(5, time.Minute)).Post("/trigger/bulk", TypedHandler(s, http.StatusCreated, s.handleBulkTriggerJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/dependencies", TypedHandler(s, http.StatusCreated, s.handleCreateJobDependency))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/dependencies", TypedHandler(s, http.StatusOK, s.handleListJobDependencies))
-				r.With(s.requireUUIDPath("depID"), s.requirePermission(domain.ScopeJobsWrite)).Delete("/dependencies/{depID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteJobDependency))
+				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/dependencies/{depID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteJobDependency))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/versions", TypedHandler(s, http.StatusOK, s.handleListJobVersions))
-				r.With(s.requireUUIDPath("versionID"), s.requirePermission(domain.ScopeJobsRead)).Get("/versions/{versionID}", TypedHandler(s, http.StatusOK, s.handleGetJobVersion))
+				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/versions/{versionID}", TypedHandler(s, http.StatusOK, s.handleGetJobVersion))
 				r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/clone", TypedHandler(s, http.StatusCreated, s.handleCloneJob))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/health", TypedHandler(s, http.StatusOK, s.handleGetJobHealth))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/pause", TypedHandler(s, http.StatusOK, s.handlePauseJob))
@@ -350,7 +348,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateJobGroup))
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListJobGroups))
 			r.Route("/{groupID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("groupID"))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetJobGroup))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateJobGroup))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteJobGroup))
@@ -365,7 +362,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateEnvironment))
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListEnvironments))
 			r.Route("/{envID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("envID"))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetEnvironment))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateEnvironment))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteEnvironment))
@@ -383,7 +379,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/bulk-cancel-all", TypedHandler(s, http.StatusOK, s.handleBulkCancelAll))
 			r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/bulk-replay", TypedHandler(s, http.StatusOK, s.handleBulkReplayRuns))
 			r.Route("/{runID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("runID"))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetRun))
 				r.With(s.requirePermission(domain.ScopeRunsWrite)).Delete("/", TypedHandler(s, http.StatusOK, s.handleCancelRun))
 				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/replay", TypedHandler(s, http.StatusCreated, s.handleReplayRun))
@@ -408,7 +403,7 @@ func (s *Server) routes() chi.Router {
 
 		r.Route("/batch-operations", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListBatchOperations))
-			r.With(s.requireUUIDPath("batchID"), s.requirePermission(domain.ScopeRunsRead)).Get("/{batchID}", TypedHandler(s, http.StatusOK, s.handleGetBatchOperation))
+			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/{batchID}", TypedHandler(s, http.StatusOK, s.handleGetBatchOperation))
 		})
 
 		r.Route("/workers", func(r chi.Router) {
@@ -421,22 +416,22 @@ func (s *Server) routes() chi.Router {
 		})
 
 		r.With(s.requireProjectContext, s.requirePermission(domain.ScopeRunsRead)).Get("/webhook-deliveries", TypedHandler(s, http.StatusOK, s.handleListWebhookDeliveries))
-		r.With(s.requireUUIDPath("deliveryID"), s.requireProjectContext, s.requirePermission(domain.ScopeRunsWrite)).Post("/webhook-deliveries/{deliveryID}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
+		r.With(s.requireProjectContext, s.requirePermission(domain.ScopeRunsWrite)).Post("/webhook-deliveries/{deliveryID}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
 
 		r.Route("/webhooks", func(r chi.Router) {
 			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeWebhooksWrite), s.idempotencyMiddleware, rateLimit(5, time.Minute)).Post("/test", TypedHandler(s, http.StatusOK, s.handleTestWebhook))
 			r.Route("/deliveries", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWebhookDeliveries))
-				r.With(s.requireUUIDPath("id"), s.requirePermission(domain.ScopeRunsRead)).Get("/{id}", TypedHandler(s, http.StatusOK, s.handleGetWebhookDelivery))
-				r.With(s.requireUUIDPath("id"), s.requirePermission(domain.ScopeRunsWrite)).Post("/{id}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
-				r.With(s.requireUUIDPath("id"), s.requirePermission(domain.ScopeRunsWrite)).Post("/{id}/replay", TypedHandler(s, http.StatusCreated, s.handleReplayWebhookDelivery))
+				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/{id}", TypedHandler(s, http.StatusOK, s.handleGetWebhookDelivery))
+				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/{id}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
+				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/{id}/replay", TypedHandler(s, http.StatusCreated, s.handleReplayWebhookDelivery))
 			})
 			r.Route("/subscriptions", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopeWebhooksWrite)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateWebhookSubscription))
 				r.With(s.requirePermission(domain.ScopeWebhooksRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWebhookSubscriptions))
-				r.With(s.requireUUIDPath("id"), s.requirePermission(domain.ScopeWebhooksWrite)).Delete("/{id}", TypedHandler(s, http.StatusNoContent, s.handleDeleteWebhookSubscription))
-				r.With(s.requireUUIDPath("id"), s.requirePermission(domain.ScopeWebhooksWrite)).Post("/{id}/rotate-secret", TypedHandler(s, http.StatusOK, s.handleRotateWebhookSecret))
+				r.With(s.requirePermission(domain.ScopeWebhooksWrite)).Delete("/{id}", TypedHandler(s, http.StatusNoContent, s.handleDeleteWebhookSubscription))
+				r.With(s.requirePermission(domain.ScopeWebhooksWrite)).Post("/{id}/rotate-secret", TypedHandler(s, http.StatusOK, s.handleRotateWebhookSecret))
 			})
 		})
 
@@ -444,7 +439,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateNotificationChannel))
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListNotificationChannels))
 			r.Route("/{channelID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("channelID"))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetNotificationChannel))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateNotificationChannel))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteNotificationChannel))
@@ -457,7 +451,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListLogDrains))
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateLogDrain))
 			r.Route("/{drainID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("drainID"))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetLogDrain))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateLogDrain))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteLogDrain))
@@ -468,8 +461,8 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateAPIKey))
 			r.With(s.requireAPIKeyList).Get("/", TypedHandler(s, http.StatusOK, s.handleListAPIKeys))
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Get("/expiring-soon", TypedHandler(s, http.StatusOK, s.handleListExpiringKeys))
-			r.With(s.requireUUIDPath("keyID"), s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Post("/{keyID}/rotate", TypedHandler(s, http.StatusCreated, s.handleRotateAPIKey))
-			r.With(s.requireUUIDPath("keyID"), s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Delete("/{keyID}", TypedHandler(s, http.StatusOK, s.handleRevokeAPIKey))
+			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Post("/{keyID}/rotate", TypedHandler(s, http.StatusCreated, s.handleRotateAPIKey))
+			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Delete("/{keyID}", TypedHandler(s, http.StatusOK, s.handleRevokeAPIKey))
 		})
 
 		r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Post("/cli/device-codes/approve", TypedHandler(s, http.StatusOK, s.handleApproveDeviceCode))
@@ -507,7 +500,7 @@ func (s *Server) routes() chi.Router {
 					r.Get("/by-version", TypedHandler(s, http.StatusOK, s.handleRunsByVersion))
 					r.Get("/cost-ranking", TypedHandler(s, http.StatusOK, s.handleJobCostRanking))
 					r.Get("/top-failing", TypedHandler(s, http.StatusOK, s.handleTopFailingJobs))
-					r.With(s.requireUUIDPath("jobID")).Get("/{jobID}/history", TypedHandler(s, http.StatusOK, s.handleJobHistory))
+					r.Get("/{jobID}/history", TypedHandler(s, http.StatusOK, s.handleJobHistory))
 				})
 
 				r.Route("/tags", func(r chi.Router) {
@@ -519,7 +512,7 @@ func (s *Server) routes() chi.Router {
 				r.Route("/workflows", func(r chi.Router) {
 					r.Get("/completion-rates", TypedHandler(s, http.StatusOK, s.handleWorkflowCompletionRates))
 					r.Get("/summary", TypedHandler(s, http.StatusOK, s.handleWorkflowAnalyticsSummary))
-					r.With(s.requireUUIDPath("workflowID")).Get("/{workflowID}/step-durations", TypedHandler(s, http.StatusOK, s.handleWorkflowStepDurations))
+					r.Get("/{workflowID}/step-durations", TypedHandler(s, http.StatusOK, s.handleWorkflowStepDurations))
 				})
 
 				r.Route("/webhooks", func(r chi.Router) {
@@ -542,9 +535,9 @@ func (s *Server) routes() chi.Router {
 			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateRole))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListRoles))
-			r.With(s.requireUUIDPath("roleID"), s.requirePermission(domain.ScopeRBACManage)).Get("/{roleID}", TypedHandler(s, http.StatusOK, s.handleGetRole))
-			r.With(s.requireUUIDPath("roleID"), s.requirePermission(domain.ScopeRBACManage), rateLimit(20, time.Minute)).Patch("/{roleID}", TypedHandler(s, http.StatusOK, s.handleUpdateRole))
-			r.With(s.requireUUIDPath("roleID"), s.requirePermission(domain.ScopeRBACManage), rateLimit(20, time.Minute)).Delete("/{roleID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteRole))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/{roleID}", TypedHandler(s, http.StatusOK, s.handleGetRole))
+			r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(20, time.Minute)).Patch("/{roleID}", TypedHandler(s, http.StatusOK, s.handleUpdateRole))
+			r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(20, time.Minute)).Delete("/{roleID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteRole))
 		})
 
 		// The sign-in service ends sessions here; their tokens stop at once.
@@ -553,7 +546,7 @@ func (s *Server) routes() chi.Router {
 		r.Route("/oidc-mappings", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(20, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateOIDCMapping))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListOIDCMappings))
-			r.With(s.requireUUIDPath("mappingID"), s.requirePermission(domain.ScopeRBACManage)).Delete("/{mappingID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOIDCMapping))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Delete("/{mappingID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteOIDCMapping))
 		})
 
 		r.Route("/members", func(r chi.Router) {
@@ -572,7 +565,7 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListAuditEvents))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/export", TypedHandler(s, http.StatusOK, s.handleExportAuditEvents))
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.auditVerifyRateLimit).Get("/verify", TypedHandler(s, http.StatusOK, s.handleVerifyAuditChain))
-			r.With(s.requireUUIDPath("id"), s.requirePermission(domain.ScopeRBACManage)).Get("/{id}", TypedHandler(s, http.StatusOK, s.handleGetAuditEvent))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/{id}", TypedHandler(s, http.StatusOK, s.handleGetAuditEvent))
 		})
 
 		// Audit admin surface. Mounted under /v1 so they pick up the shared
@@ -582,17 +575,16 @@ func (s *Server) routes() chi.Router {
 		r.Route("/audit", func(r chi.Router) {
 			r.Use(s.requireInternalSecretMiddleware)
 			r.Get("/deadletter", TypedHandler(s, http.StatusOK, s.handleListDeadletter))
-			r.With(s.requireUUIDPath("id")).Post("/deadletter/{id}/replay", TypedHandler(s, http.StatusOK, s.handleReplayDeadletter))
-			r.With(s.requireUUIDPath("id")).Delete("/deadletter/{id}", TypedHandler(s, http.StatusOK, s.handleDropDeadletter))
+			r.Post("/deadletter/{id}/replay", TypedHandler(s, http.StatusOK, s.handleReplayDeadletter))
+			r.Delete("/deadletter/{id}", TypedHandler(s, http.StatusOK, s.handleDropDeadletter))
 		})
 		r.Route("/projects/{id}/audit", func(r chi.Router) {
 			r.Use(s.requireInternalSecretMiddleware)
-			r.Use(s.requireUUIDPath("id"))
 			r.Get("/retention", TypedHandler(s, http.StatusOK, s.handleGetAuditRetention))
 			r.Put("/retention", TypedHandler(s, http.StatusOK, s.handleSetAuditRetention))
 			r.Post("/rotate-key", TypedHandler(s, http.StatusOK, s.handleRotateAuditSigningKey))
 		})
-		r.With(s.requireUUIDPath("id"), s.requireInternalSecretMiddleware).Put("/projects/{id}/quotas/audit-export-cap", TypedHandler(s, http.StatusOK, s.handleUpdateAuditExportCap))
+		r.With(s.requireInternalSecretMiddleware).Put("/projects/{id}/quotas/audit-export-cap", TypedHandler(s, http.StatusOK, s.handleUpdateAuditExportCap))
 
 		r.Route("/export", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/jobs", TypedHandler(s, http.StatusOK, s.handleExportJobs))
@@ -604,26 +596,25 @@ func (s *Server) routes() chi.Router {
 			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateResourcePolicy))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListResourcePolicies))
-			r.With(s.requireUUIDPath("policyID"), s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteResourcePolicy))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteResourcePolicy))
 		})
 
 		r.Route("/tag-policies", func(r chi.Router) {
 			r.Use(s.requireProjectContext)
 			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateTagPolicy))
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Get("/", TypedHandler(s, http.StatusOK, s.handleListTagPolicies))
-			r.With(s.requireUUIDPath("policyID"), s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteTagPolicy))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteTagPolicy))
 		})
 
 		r.Route("/workflow-policies", func(r chi.Router) {
-			r.With(s.requireUUIDPath("projectID"), s.requirePermission(domain.ScopeWorkflowsRead)).Get("/{projectID}", TypedHandler(s, http.StatusOK, s.handleGetWorkflowPolicy))
-			r.With(s.requireUUIDPath("projectID"), s.requirePermission(domain.ScopeRBACManage)).Put("/{projectID}", TypedHandler(s, http.StatusOK, s.handleUpsertWorkflowPolicy))
+			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/{projectID}", TypedHandler(s, http.StatusOK, s.handleGetWorkflowPolicy))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Put("/{projectID}", TypedHandler(s, http.StatusOK, s.handleUpsertWorkflowPolicy))
 		})
 
 		r.Route("/workflows", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateWorkflow))
 			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflows))
 			r.Route("/{workflowID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("workflowID"))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetWorkflow))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateWorkflow))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteWorkflow))
@@ -653,7 +644,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateDeploymentVersion))
 			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListDeploymentVersions))
 			r.Route("/{deploymentID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("deploymentID"))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/finalize", TypedHandler(s, http.StatusOK, s.handleFinalizeDeploymentVersion))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
@@ -664,13 +654,12 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListEventSources))
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateEventSource))
 			r.Route("/{sourceID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("sourceID"))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetEventSource))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusNoContent, s.handleUpdateEventSource))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteEventSource))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/subscriptions", TypedHandler(s, http.StatusOK, s.handleListEventSourceSubscriptions))
 				r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/subscribe", TypedHandler(s, http.StatusCreated, s.handleSubscribeToEventSource))
-				r.With(s.requireUUIDPath("subID"), s.requirePermission(domain.ScopeJobsWrite)).Delete("/subscriptions/{subID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteEventSubscription))
+				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/subscriptions/{subID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteEventSubscription))
 			})
 		})
 		r.With(
@@ -694,7 +683,7 @@ func (s *Server) routes() chi.Router {
 
 		r.Route("/workflow-dead-letters", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflowDeadLetters))
-			r.With(s.requireUUIDPath("deadLetterID"), s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayWorkflowDeadLetter))
+			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayWorkflowDeadLetter))
 		})
 
 		r.Route("/workflow-runs", func(r chi.Router) {
@@ -702,7 +691,6 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/bulk-cancel", TypedHandler(s, http.StatusOK, s.handleBulkCancelWorkflowRuns))
 			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/bulk-replay", TypedHandler(s, http.StatusOK, s.handleBulkReplayWorkflowRuns))
 			r.Route("/{workflowRunID}", func(r chi.Router) {
-				r.Use(s.requireUUIDPath("workflowRunID"))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRun))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Delete("/", TypedHandler(s, http.StatusOK, s.handleCancelWorkflowRun))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/pause", TypedHandler(s, http.StatusOK, s.handlePauseWorkflowRun))
@@ -719,7 +707,7 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/steps/{stepRef}/replay-subtree", TypedHandler(s, http.StatusOK, s.handleReplayWorkflowSubtree))
 				r.With(s.requirePermission(domain.ScopeWorkflowsTrigger)).Post("/retry", TypedHandler(s, http.StatusCreated, s.handleRetryWorkflowRun))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/debug", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRunDebug))
-				r.With(s.requireUUIDPath("otherRunID"), s.requirePermission(domain.ScopeWorkflowsRead)).Get("/compare/{otherRunID}", TypedHandler(s, http.StatusOK, s.handleCompareWorkflowRuns))
+				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/compare/{otherRunID}", TypedHandler(s, http.StatusOK, s.handleCompareWorkflowRuns))
 				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/compensate", TypedHandler(s, http.StatusOK, s.handleCompensateWorkflowRun))
 				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/compensation-plan", TypedHandler(s, http.StatusOK, s.handleGetCompensationPlan))
 			})
@@ -730,22 +718,21 @@ func (s *Server) routes() chi.Router {
 		// writes an audit entry with actor and before/after state.
 		r.Route("/admin/dlq", func(r chi.Router) {
 			r.Get("/", TypedHandler(s, http.StatusOK, s.handleAdminListDLQ))
-			r.With(s.requireUUIDPath("run_id")).Post("/{run_id}/replay", TypedHandler(s, http.StatusOK, s.handleAdminReplayDLQ))
-			r.With(s.requireUUIDPath("run_id")).Post("/{run_id}/unmask", TypedHandler(s, http.StatusOK, s.handleAdminUnmaskDLQ))
-			r.With(s.requireUUIDPath("run_id")).Post("/{run_id}/purge", TypedHandler(s, http.StatusOK, s.handleAdminPurgeDLQ))
+			r.Post("/{run_id}/replay", TypedHandler(s, http.StatusOK, s.handleAdminReplayDLQ))
+			r.Post("/{run_id}/unmask", TypedHandler(s, http.StatusOK, s.handleAdminUnmaskDLQ))
+			r.Post("/{run_id}/purge", TypedHandler(s, http.StatusOK, s.handleAdminPurgeDLQ))
 		})
 		r.Route("/admin/outbox", func(r chi.Router) {
 			r.Get("/", TypedHandler(s, http.StatusOK, s.handleAdminListOutbox))
-			r.With(s.requireUUIDPath("outbox_id")).Get("/{outbox_id}", TypedHandler(s, http.StatusOK, s.handleAdminGetOutbox))
-			r.With(s.requireUUIDPath("outbox_id"), rateLimit(10, time.Minute)).Post("/{outbox_id}/retry", TypedHandler(s, http.StatusOK, s.handleAdminRetryOutbox))
-			r.With(s.requireUUIDPath("outbox_id"), rateLimit(10, time.Minute)).Post("/{outbox_id}/purge", TypedHandler(s, http.StatusOK, s.handleAdminPurgeOutbox))
+			r.Get("/{outbox_id}", TypedHandler(s, http.StatusOK, s.handleAdminGetOutbox))
+			r.With(rateLimit(10, time.Minute)).Post("/{outbox_id}/retry", TypedHandler(s, http.StatusOK, s.handleAdminRetryOutbox))
+			r.With(rateLimit(10, time.Minute)).Post("/{outbox_id}/purge", TypedHandler(s, http.StatusOK, s.handleAdminPurgeOutbox))
 		})
 	})
 
 	r.Route("/sdk/v1", func(r chi.Router) {
 		r.Route("/runs/{runID}", func(r chi.Router) {
 			r.Use(s.runTokenAuth) // must be inside {runID} group so chi.URLParam("runID") is populated
-			r.Use(s.requireUUIDPath("runID"))
 			r.Use(s.sdkResponseHeaders)
 			r.Get("/payload", TypedHandler(s, http.StatusOK, s.handleSDKGetPayload))
 			r.Post("/log", TypedHandler(s, http.StatusCreated, s.handleSDKLog))
@@ -787,7 +774,7 @@ func (s *Server) routes() chi.Router {
 
 	// Agent discovery (RFC 9728 OAuth Protected Resource Metadata).
 	r.Get("/.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
-	return r
+	return mux
 }
 
 func isOperationalHealthPath(path string) bool {

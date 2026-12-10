@@ -59,16 +59,18 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 ## How it works
 
 1. **Outer chain** (`routes.go`): CORS, security headers, request id, tracing, audit context, logging,
-   metrics, Sentry, panic recovery, the record of database refusals, API version header, the database backpressure
+   metrics, Sentry, panic recovery, API version header, the database backpressure
    gate, then the per-IP rate limit.
 2. **Authenticate** (`middleware.go`): `Bearer strait_...` is an API key looked up by hash through
    `apikeycache` (revocation is a barrier, see `specs/revoke-barrier`); other bearers are the
    internal secret, an SDK run token (`sdk*.go`), a dashboard session or an OIDC token. The caller's
    project (and environment, for an environment-bound key) is put on the context.
-3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requirePermission`,
-   `requireUUIDPath` (a path parameter that is no UUID is a 404 before the handler runs, on every route
-   that holds a uuid key, see `path_ids.go`), and `refuseUnwritableProject` (a suspended or deleting project
-   answers before any work).
+3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requireUUIDPath`,
+   `requirePermission`, and `refuseUnwritableProject` (a suspended or deleting project answers before
+   any work). `requireUUIDPath` is attached by the router `routes()` registers on, so a new route needs
+   nothing: every path parameter is a uuid key unless `path_ids.go` lists it as text. A parameter that
+   is no UUID is a 404 before the handler runs; every spelling of a UUID (hyphenated or not, braced,
+   urn) is accepted and reaches the handler in canonical form.
 4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any
    transaction, and a workflow trigger tops up the project's rate limit lease first
    (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
@@ -83,11 +85,12 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
    exception). An audit entry about a refused request is written outside that transaction by
    `emitAuditEventAsync`. The response buffered under the transaction is released only after the
-   commit or rollback. The idempotency key's result is stored in the same transaction. A handler that
-   answers 500 over a statement the database refused (a duplicate, a missing or referenced row, a value that
-   is no UUID) is answered with the client error instead: `respondError` and `writeTypedError` read the
-   first refusal that the pool's `store.RefusalTracer` recorded on the request (`refusal.go`), so no
-   handler maps a constraint by hand.
+   commit or rollback. The idempotency key's result is stored in the same transaction. A handler
+   returns a failed call as `internalError(message, err)` (`internal_error.go`). When `err` is a
+   statement the database refused (a duplicate, a missing or referenced row, a value that is no UUID),
+   `respondError` and `writeTypedError` answer the client error `store.RefusalOf` names instead, so no
+   handler maps a constraint by hand; any other 500 is logged with its cause and request id. A 4xx or a
+   503 a handler chose is never rewritten.
 7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
    buffered transaction and use the project context only, so the handler must filter by project.
 8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,
