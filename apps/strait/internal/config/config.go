@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"strait/internal/domain"
@@ -858,7 +859,7 @@ func validateOperatorAlertConfig(cfg *Config) error {
 // validateEmailConfig refuses a Resend key with no from address. There is no
 // default sender: a default would send as a domain the operator does not own.
 func validateEmailConfig(cfg *Config) error {
-	from := strings.TrimSpace(cfg.ResendFromEmail)
+	from := strings.Trim(cfg.ResendFromEmail, asciiSpace)
 	if cfg.ResendAPIKey != "" && from == "" {
 		return &domain.ConfigError{Field: "RESEND_FROM_EMAIL", Message: "is required when RESEND_API_KEY is set"}
 	}
@@ -876,14 +877,18 @@ func validateEmailConfig(cfg *Config) error {
 // RFC 5322 (with the UTF-8 of RFC 6532) and the domain has a dot. The display
 // name is words or quoted strings; comments, quoted local parts and domain
 // literals are refused. It is a subset of what net/mail.ParseAddress reads.
+// Only ASCII whitespace around the value is trimmed, and a control or format
+// character anywhere refuses it: Go and JavaScript disagree on which of those a
+// trim removes, and none of them can be seen.
 //
 // The dashboard checks the same setting with the same rule
 // (apps/app/src/lib/resend.server.ts), and both are tested against
 // testdata/from_addresses.json.
 const (
-	fromAtext   = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\x00-\\x7F])"
+	asciiSpace  = " \t\n\v\f\r"
+	fromAtext   = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\x00-\\x7F\\p{Z}])"
 	fromQuoted  = `"(?:[ \t!#-\[\]-~]|[^\x00-\x7F]|\\[ \t!-~])*"`
-	fromName    = "(?:" + fromQuoted + "|" + fromAtext + "|[. \t])*"
+	fromName    = "(?:" + fromQuoted + "|" + fromAtext + "|[. \t\\p{Zs}])*"
 	fromLabel   = fromAtext + "+"
 	fromAddress = fromLabel + `(?:\.` + fromLabel + `)*@` + fromLabel + `(?:\.` + fromLabel + `)+`
 )
@@ -892,7 +897,14 @@ var fromPattern = regexp.MustCompile("^(?:" + fromAddress + "|" + fromName + "<"
 
 // isFromAddress reports whether from, already trimmed, is a usable from address.
 func isFromAddress(from string) bool {
-	return utf8.ValidString(from) && fromPattern.MatchString(from)
+	return utf8.ValidString(from) && !strings.ContainsFunc(from, isInvisible) && fromPattern.MatchString(from)
+}
+
+// isInvisible reports a control or format character (the byte order mark, NEL,
+// zero width characters) or a Unicode line or paragraph separator. A tab is
+// ordinary whitespace.
+func isInvisible(r rune) bool {
+	return r != '\t' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 func validateWorkerStreamConfig(cfg *Config) error {

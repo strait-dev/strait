@@ -20,17 +20,25 @@ const LOCAL_OUTBOX_FROM = "noreply@localhost";
 // after an optional display name. Both parts of the address are dot-atoms of
 // RFC 5322 (with the UTF-8 of RFC 6532) and the domain has a dot. The display
 // name is words or quoted strings; comments, quoted local parts and domain
-// literals are refused. The server checks the same setting with the same rule
+// literals are refused. Only ASCII whitespace around the value is trimmed, and
+// a control or format character anywhere refuses it: Go and JavaScript disagree
+// on which of those a trim removes, and none of them can be seen. The server
+// checks the same setting with the same rule
 // (apps/strait/internal/config), and both are tested against
 // apps/strait/internal/config/testdata/from_addresses.json.
-const ATEXT = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|\\P{ASCII})";
+const ASCII_PADDING = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
+// The byte order mark, NEL, zero width characters, and the other control and
+// format characters, with the Unicode line and paragraph separators.
+const INVISIBLE = /(?!\t)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const ATEXT = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\p{ASCII}\\p{Z}])";
 const QUOTED = String.raw`"(?:[ \t!#-\[\]-~]|\P{ASCII}|\\[ \t!-~])*"`;
-const NAME = `(?:${QUOTED}|${ATEXT}|[. \t])*`;
+const NAME = `(?:${QUOTED}|${ATEXT}|[. \t\\p{Zs}])*`;
 const LABEL = `${ATEXT}+`;
 const ADDRESS = `${LABEL}(?:\\.${LABEL})*@${LABEL}(?:\\.${LABEL})+`;
 const FROM_PATTERN = new RegExp(`^(?:${ADDRESS}|${NAME}<${ADDRESS}>)$`, "u");
 
-const isFromAddress = (from: string): boolean => FROM_PATTERN.test(from);
+const isFromAddress = (from: string): boolean =>
+  !INVISIBLE.test(from) && FROM_PATTERN.test(from);
 
 /**
  * True when the dashboard is set up to send real mail through Resend.
@@ -49,7 +57,7 @@ function isEmailConfigured(): boolean {
  * sending from a domain the operator does not own.
  */
 function getFromEmail(): string {
-  const from = process.env.RESEND_FROM_EMAIL?.trim();
+  const from = process.env.RESEND_FROM_EMAIL?.replace(ASCII_PADDING, "");
   if (from) {
     if (isEmailConfigured() && !isFromAddress(from)) {
       throw new Error(

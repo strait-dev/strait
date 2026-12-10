@@ -40,5 +40,28 @@
     "Strait, Inc. <noreply@example.com>",
     "a@example.com, b@example.com",
     "Strait <a@example.com>\r\nBcc: <b@example.com>"
+  ],
+  "ascii_padded": [
+    " noreply@example.com ",
+    "\t\r\nnoreply@example.com\n",
+    "\u000b\fnoreply@example.com\f\u000b"
+  ],
+  "invisible": [
+    "\ufeffnoreply@example.com",
+    "noreply@example.com\ufeff",
+    "\u0085noreply@example.com",
+    "noreply@example.com\u0085",
+    "no\u200breply@example.com",
+    "noreply@exam\u00adple.com",
+    "Strait\u200b <noreply@example.com>",
+    "Strait\u0085 <noreply@example.com>",
+    "\"Strait\ufeff\" <noreply@example.com>",
+    "Strait\u007f <noreply@example.com>",
+    "\u001fnoreply@example.com",
+    "\u00a0noreply@example.com",
+    "noreply@example.com\u3000",
+    "noreply@example.com\u2028",
+    "Strait\u2029<noreply@example.com>",
+    "\u200b"
   ]
 }

@@ -233,7 +233,12 @@ describe("sendEmail", () => {
 });
 
 describe("the from address rule the server shares", () => {
-  const table: { accepted: string[]; refused: string[] } = JSON.parse(
+  const table: {
+    accepted: string[];
+    refused: string[];
+    ascii_padded: string[];
+    invisible: string[];
+  } = JSON.parse(
     fs.readFileSync(
       path.resolve(
         import.meta.dirname,
@@ -262,6 +267,17 @@ describe("the from address rule the server shares", () => {
   });
 
   it.each(table.refused)("CFG-052 refuses %j", async (from) => {
+    expect((await statusFor(from)).ok).toBe(false);
+  });
+
+  it.each(table.ascii_padded)("CFG-053 trims %j", async (from) => {
+    expect(await statusFor(from)).toEqual({
+      ok: true,
+      from: "noreply@example.com",
+    });
+  });
+
+  it.each(table.invisible)("CFG-053 refuses %j", async (from) => {
     expect((await statusFor(from)).ok).toBe(false);
   });
 });

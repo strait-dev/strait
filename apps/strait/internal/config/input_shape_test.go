@@ -131,7 +131,7 @@ func TestResendFromEmailSharedTable(t *testing.T) {
 	t.Run("CFG-052 an accepted value is one address that net/mail reads the same way", func(t *testing.T) {
 		t.Parallel()
 		for _, from := range table.Accepted {
-			trimmed := strings.TrimSpace(from)
+			trimmed := strings.Trim(from, asciiSpace)
 			assert.True(t, isFromAddress(trimmed), "%q", from)
 			parsed, err := mail.ParseAddress(trimmed)
 			if assert.NoError(t, err, "%q", from) {
@@ -143,7 +143,48 @@ func TestResendFromEmailSharedTable(t *testing.T) {
 	t.Run("CFG-052 a refused value", func(t *testing.T) {
 		t.Parallel()
 		for _, from := range table.Refused {
-			assert.False(t, isFromAddress(strings.TrimSpace(from)), "%q", from)
+			assert.False(t, isFromAddress(strings.Trim(from, asciiSpace)), "%q", from)
+		}
+	})
+}
+
+// Go and JavaScript disagree on which characters a trim removes (U+0085,
+// U+FEFF), so both trim ASCII whitespace only and refuse what cannot be seen.
+// The dashboard's test reads the same table.
+func TestResendFromEmailInvisibleCharacters(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("testdata/from_addresses.json")
+	require.NoError(t, err)
+	var table struct {
+		ASCIIPadded []string `json:"ascii_padded"`
+		Invisible   []string `json:"invisible"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &table))
+	require.NotEmpty(t, table.ASCIIPadded)
+	require.NotEmpty(t, table.Invisible)
+
+	validate := func(from string) error {
+		cfg := validConfig()
+		cfg.ResendAPIKey = "re_example_key"
+		cfg.ResendFromEmail = from
+		return validateEmailConfig(cfg)
+	}
+
+	t.Run("CFG-053 ASCII whitespace around the address is trimmed", func(t *testing.T) {
+		t.Parallel()
+		for _, from := range table.ASCIIPadded {
+			assert.NoError(t, validate(from), "%q", from)
+		}
+	})
+
+	t.Run("CFG-053 a control, format, or non ASCII space character is refused", func(t *testing.T) {
+		t.Parallel()
+		for _, from := range table.Invisible {
+			var configErr *domain.ConfigError
+			if assert.ErrorAs(t, validate(from), &configErr, "%q", from) {
+				assert.Equal(t, "RESEND_FROM_EMAIL", configErr.Field, "%q", from)
+			}
 		}
 	})
 }
