@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"fmt"
-
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -27,7 +25,7 @@ func newWorkflowIsolationStore() *APIStoreMock {
 			case "wf-b":
 				return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Name: "Workflow B", Slug: "wf-b", Version: 1, CreatedAt: now, UpdatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow not found")
+			return nil, store.ErrWorkflowNotFound
 		},
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			switch id {
@@ -38,7 +36,7 @@ func newWorkflowIsolationStore() *APIStoreMock {
 			case "wfr-b":
 				return &domain.WorkflowRun{ID: "wfr-b", ProjectID: projectB, WorkflowID: "wf-b", WorkflowVersion: 1, Status: domain.WfStatusFailed, CreatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow run not found")
+			return nil, store.ErrWorkflowRunNotFound
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{

@@ -3183,7 +3183,7 @@ func TestHandleRetryWorkflowStep_ErrorPaths(t *testing.T) {
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusNotFound, w.Code)
+		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 
 	t.Run("step_not_terminal", func(t *testing.T) {
@@ -3558,7 +3558,7 @@ func TestHandleWorkflowVersionDiff_ErrorPaths(t *testing.T) {
 				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
 			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowVersion, error) {
-				return nil, errors.New("not found")
+				return nil, store.ErrWorkflowVersionNotFound
 			},
 		}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -3579,7 +3579,7 @@ func TestHandleWorkflowVersionDiff_ErrorPaths(t *testing.T) {
 				if versionID == "v1" {
 					return &domain.WorkflowVersion{ID: "v1", Version: 1}, nil
 				}
-				return nil, errors.New("not found")
+				return nil, store.ErrWorkflowVersionNotFound
 			},
 		}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
@@ -3601,7 +3601,7 @@ func TestHandleWorkflowVersionImpact_ErrorPaths(t *testing.T) {
 				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
 			},
 			GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowVersion, error) {
-				return nil, errors.New("not found")
+				return nil, store.ErrWorkflowVersionNotFound
 			},
 		}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)

@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"strings"
+	"fmt"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -111,16 +111,13 @@ func (s *Server) handleGetWebhookDelivery(ctx context.Context, input *GetWebhook
 	}
 	delivery, err := s.store.GetWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return nil, huma.Error404NotFound("delivery not found")
-		}
-		return nil, internalError("failed to get delivery", err)
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to get delivery")
 	}
 	if delivery == nil {
 		return nil, huma.Error404NotFound("delivery not found")
 	}
 	if err := s.verifyDeliveryProjectAccess(ctx, delivery); err != nil {
-		return nil, huma.Error404NotFound("delivery not found")
+		return nil, deliveryAccessError(err)
 	}
 	return &GetWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(delivery)}, nil
 }
@@ -148,30 +145,23 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	}
 	d, err := s.store.GetWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return nil, huma.Error404NotFound("delivery not found")
-		}
-		return nil, internalError("failed to get delivery", err)
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to get delivery")
 	}
 	if d == nil {
 		return nil, huma.Error404NotFound("delivery not found")
 	}
 	if err := s.verifyDeliveryProjectAccess(ctx, d); err != nil {
-		return nil, huma.Error404NotFound("delivery not found")
+		return nil, deliveryAccessError(err)
 	}
 	if !isRetriableWebhookDeliveryStatus(d.Status) {
 		return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 	}
 	retried, err := s.store.RetryWebhookDelivery(ctx, scope, deliveryID)
 	if err != nil {
-		errMsg := err.Error()
-		if strings.Contains(errMsg, "not found") {
-			return nil, huma.Error404NotFound("delivery not found")
-		}
-		if strings.Contains(errMsg, "not retriable") {
+		if errors.Is(err, store.ErrWebhookDeliveryNotRetriable) {
 			return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 		}
-		return nil, internalError("failed to retry delivery", err)
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to retry delivery")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryRetried, "webhook_delivery", deliveryID, map[string]any{
 		"subscription_id": d.SubscriptionID,
@@ -229,8 +219,11 @@ func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.Webh
 		return nil // no job association to verify
 	}
 	job, err := s.tenantJob(ctx, d.JobID)
-	if err != nil {
+	if errors.Is(err, store.ErrJobNotFound) {
 		return errProjectMismatch
+	}
+	if err != nil {
+		return fmt.Errorf("get delivery job: %w", err)
 	}
 	if job == nil {
 		return errProjectMismatch
@@ -239,4 +232,13 @@ func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.Webh
 		return err
 	}
 	return requireEnvironmentMatch(ctx, job.EnvironmentID)
+}
+
+// deliveryAccessError answers a refusal of verifyDeliveryProjectAccess. A
+// delivery of another tenant looks like one that does not exist.
+func deliveryAccessError(err error) error {
+	if errors.Is(err, errProjectMismatch) || errors.Is(err, errEnvironmentMismatch) {
+		return huma.Error404NotFound("delivery not found")
+	}
+	return internalError("failed to check delivery access", err)
 }

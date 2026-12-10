@@ -205,7 +205,14 @@ func (q *Queries) GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, scope
 		FROM workflow_step_runs
 		WHERE workflow_run_id = $1 AND step_ref = $2 AND ` + stepRunOfProject("", "$3")
 
-	return scanWorkflowStepRun(q.db.QueryRow(ctx, query, workflowRunID, stepRef, projectID))
+	stepRun, err := scanWorkflowStepRun(q.db.QueryRow(ctx, query, workflowRunID, stepRef, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkflowStepRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get step run by workflow run and ref: %w", err)
+	}
+	return stepRun, nil
 }
 
 func scanWorkflowStepApproval(scanner scanTarget) (*domain.WorkflowStepApproval, error) {

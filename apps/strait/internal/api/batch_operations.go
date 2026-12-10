@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -42,7 +43,7 @@ func (s *Server) handleGetBatchOperation(ctx context.Context, input *GetBatchOpe
 	}
 	op, err := s.store.GetBatchOperation(ctx, scope, input.BatchID)
 	if err != nil {
-		return nil, huma.Error404NotFound("batch operation not found")
+		return nil, lookupError(err, store.ErrBatchOperationNotFound, "batch operation not found", "failed to get batch operation")
 	}
 	return &GetBatchOperationOutput{Body: op}, nil
 }

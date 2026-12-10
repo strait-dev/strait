@@ -207,10 +207,10 @@ func TestHandleDeleteWorker_UnknownWorker404(t *testing.T) {
 		GetStatus())
 }
 
-// TestHandleDeleteWorker_StoreError404 — store failures should also yield
-// 404 (existence-leak avoidance), and we must reach this branch BEFORE the
-// publish path so a store outage doesn't turn into a misleading 503.
-func TestHandleDeleteWorker_StoreError404(t *testing.T) {
+// TestHandleDeleteWorker_StoreErrorStopsBeforePublish pins that a failed lookup
+// is a server error answered before the publish path, so a store outage does not
+// turn into a misleading 503.
+func TestHandleDeleteWorker_StoreErrorStopsBeforePublish(t *testing.T) {
 	t.Parallel()
 	srv, ctx := newDeleteWorkerServer(t, &mockPublisher{}, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
 		return nil, errors.New("db down")
@@ -222,6 +222,6 @@ func TestHandleDeleteWorker_StoreError404(t *testing.T) {
 	var statusErr huma.StatusError
 	require.ErrorAs(
 		t, err, &statusErr)
-	require.Equal(t, 404, statusErr.
+	require.Equal(t, 500, statusErr.
 		GetStatus())
 }

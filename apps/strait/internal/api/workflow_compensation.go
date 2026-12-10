@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 	"strait/internal/workflow"
 )
 
@@ -31,7 +32,7 @@ type CompensateWorkflowRunOutput struct {
 func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *CompensateWorkflowRunInput) (*CompensateWorkflowRunOutput, error) {
 	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 
 	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
@@ -196,7 +197,7 @@ type GetCompensationPlanOutput struct {
 func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompensationPlanInput) (*GetCompensationPlanOutput, error) {
 	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 
 	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {

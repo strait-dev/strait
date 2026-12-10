@@ -345,7 +345,7 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 	}
 	key, err := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 	if err != nil {
-		return nil, huma.Error404NotFound("api key not found")
+		return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found", "failed to get api key")
 	}
 	if key == nil {
 		return nil, huma.Error404NotFound("api key not found")
@@ -363,7 +363,7 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 	cacheVersion := key.CacheVersion
 	if !alreadyRevoked {
 		if err := s.store.RevokeAPIKey(ctx, scope, input.KeyID); err != nil {
-			return nil, huma.Error404NotFound("api key not found or already revoked")
+			return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found or already revoked", "failed to revoke api key")
 		}
 		revoked, getErr := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 		cacheVersion = apiKeyCacheVersionAfterMutation(key.CacheVersion, revoked, getErr)
@@ -419,7 +419,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	}
 	oldKey, err := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 	if err != nil {
-		return nil, huma.Error404NotFound("api key not found")
+		return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found", "failed to get api key")
 	}
 	if oldKey == nil {
 		return nil, huma.Error404NotFound("api key not found")

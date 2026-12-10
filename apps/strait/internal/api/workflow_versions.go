@@ -153,11 +153,11 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 	}
 	fromVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.FromVersionID)
 	if err != nil {
-		return nil, huma.Error404NotFound("from workflow version not found")
+		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "from workflow version not found", "failed to get workflow version")
 	}
 	toVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.ToVersionID)
 	if err != nil {
-		return nil, huma.Error404NotFound("to workflow version not found")
+		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "to workflow version not found", "failed to get workflow version")
 	}
 	fromSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
 	if err != nil {
@@ -216,7 +216,7 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	}
 	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow version not found")
+		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "workflow version not found", "failed to get workflow version")
 	}
 	runs, err := s.store.ListWorkflowRuns(ctx, input.WorkflowID, 500, nil)
 	if err != nil {

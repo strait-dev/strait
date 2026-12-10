@@ -11,7 +11,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -84,7 +83,7 @@ func TestScopedProjectConfigReadsHoldTheProject(t *testing.T) {
 		}},
 		{"GetWorkerScoped", func(scope store.ProjectScope) (int, error) {
 			_, err := q.GetWorkerScoped(ctx, scope, workerID)
-			return found(err, pgx.ErrNoRows)
+			return found(err, store.ErrWorkerNotFound)
 		}},
 		{"ListWorkersScoped", func(scope store.ProjectScope) (int, error) {
 			rows, err := q.ListWorkersScoped(ctx, scope, "", 10, 0)

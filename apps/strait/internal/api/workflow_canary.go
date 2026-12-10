@@ -218,7 +218,7 @@ func (s *Server) canaryScope(ctx context.Context, workflowID string) (store.Proj
 func (s *Server) workflowForCanaryDeployment(ctx context.Context, workflowID string) (*domain.Workflow, error) {
 	wf, err := s.tenantWorkflow(ctx, workflowID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
 	}
 	if wf == nil {
 		return nil, huma.Error404NotFound("workflow not found")

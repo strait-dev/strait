@@ -205,7 +205,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	}
 	job, err := s.store.GetJobBySlug(ctx, targetScope, req.JobSlug)
 	if err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, lookupError(err, store.ErrJobNotFound, "job not found", "failed to get job")
 	}
 	if job == nil {
 		return nil, huma.Error404NotFound("job not found")

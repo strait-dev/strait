@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
@@ -172,11 +173,12 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
-		jobErr error
+		name       string
+		jobErr     error
+		wantStatus int
 	}{
-		{name: "lookup error", jobErr: fmt.Errorf("job lookup failed")},
-		{name: "missing job"},
+		{name: "lookup error", jobErr: fmt.Errorf("job lookup failed"), wantStatus: http.StatusInternalServerError},
+		{name: "missing job", wantStatus: http.StatusNotFound},
 	}
 
 	for _, tt := range tests {
@@ -207,7 +209,7 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 			w := httptest.NewRecorder()
 
 			TypedHandler(srv, http.StatusCreated, srv.handleReplayWebhookDelivery)(w, r)
-			require.Equal(t, http.StatusNotFound, w.Code)
+			require.Equal(t, tt.wantStatus, w.Code)
 		})
 	}
 }
@@ -265,7 +267,7 @@ func TestHandleReplayWebhookDelivery_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, store.ErrWebhookDeliveryNotFound
 		},
 	}
 	srv := newTestServer(t, ms, nil, nil)

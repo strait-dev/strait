@@ -18,6 +18,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -146,12 +147,12 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 	}
 	original, err := s.store.GetWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {
-		return nil, huma.Error404NotFound("webhook delivery not found")
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "webhook delivery not found", "failed to get webhook delivery")
 	}
 	if original.JobID != "" {
 		job, jobErr := s.tenantJob(ctx, original.JobID)
 		if jobErr != nil {
-			return nil, huma.Error404NotFound("webhook delivery not found")
+			return nil, lookupError(jobErr, store.ErrJobNotFound, "webhook delivery not found", "failed to get webhook delivery job")
 		}
 		if job == nil {
 			return nil, huma.Error404NotFound("webhook delivery not found")

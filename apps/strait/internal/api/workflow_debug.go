@@ -6,6 +6,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/workflow"
 )
 
@@ -20,7 +21,7 @@ type GetWorkflowRunDebugOutput struct {
 func (s *Server) handleGetWorkflowRunDebug(ctx context.Context, input *GetWorkflowRunDebugInput) (*GetWorkflowRunDebugOutput, error) {
 	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 
 	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
@@ -61,7 +62,7 @@ type CompareWorkflowRunsOutput struct {
 func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWorkflowRunsInput) (*CompareWorkflowRunsOutput, error) {
 	runA, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run A not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run A not found", "failed to get workflow run")
 	}
 
 	if err := requireProjectMatch(ctx, runA.ProjectID); err != nil {
@@ -73,7 +74,7 @@ func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWo
 
 	runB, err := s.tenantWorkflowRun(ctx, input.OtherRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run B not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run B not found", "failed to get workflow run")
 	}
 
 	if err := requireProjectMatch(ctx, runB.ProjectID); err != nil {

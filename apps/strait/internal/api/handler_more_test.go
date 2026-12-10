@@ -1895,7 +1895,7 @@ func TestHandleGetWebhookDelivery_NotFound(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, store.ErrWebhookDeliveryNotFound
 		},
 	}
 
@@ -1981,7 +1981,7 @@ func TestHandleRetryWebhookDelivery_GetNotFoundErrorReturns404(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, store.ErrWebhookDeliveryNotFound
 		},
 		RetryWebhookDeliveryFunc: func(context.Context, store.ProjectScope, string) (*domain.WebhookDelivery, error) {
 			require.Fail(t,
@@ -2008,7 +2008,7 @@ func TestHandleRetryWebhookDelivery_NoLongerRetriableReturns409(t *testing.T) {
 			return &domain.WebhookDelivery{ProjectID: "proj-1", ID: "del-1", Status: domain.WebhookStatusFailed}, nil
 		},
 		RetryWebhookDeliveryFunc: func(context.Context, store.ProjectScope, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not retriable")
+			return nil, store.ErrWebhookDeliveryNotRetriable
 		},
 	}
 

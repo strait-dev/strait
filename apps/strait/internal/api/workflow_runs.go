@@ -38,7 +38,7 @@ func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflow
 	// Verify the parent workflow belongs to the caller's project.
 	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
 	}
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -579,7 +579,7 @@ type GetWorkflowRunGraphOutput struct{ Body any }
 func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkflowRunGraphInput) (*GetWorkflowRunGraphOutput, error) {
 	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
@@ -699,7 +699,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 
 	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
@@ -714,7 +714,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	}
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow step run not found")
+		return nil, lookupError(err, store.ErrWorkflowStepRunNotFound, "workflow step run not found", "failed to get workflow step run")
 	}
 	if stepRun == nil {
 		return nil, huma.Error404NotFound("workflow step run not found")
@@ -755,7 +755,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	}
 	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")

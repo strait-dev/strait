@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // -- List workers --.
@@ -136,8 +137,7 @@ func (s *Server) getProjectWorker(ctx context.Context, workerID, projectID strin
 	}
 	worker, err := s.store.GetWorkerScoped(ctx, scope, workerID)
 	if err != nil {
-		// Return 404 regardless of the error to avoid existence leak across projects.
-		return nil, huma.Error404NotFound("worker not found")
+		return nil, lookupError(err, store.ErrWorkerNotFound, "worker not found", "failed to get worker")
 	}
 	if worker == nil {
 		return nil, huma.Error404NotFound("worker not found")

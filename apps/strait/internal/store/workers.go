@@ -128,6 +128,9 @@ func (q *Queries) GetWorkerScoped(ctx context.Context, scope ProjectScope, worke
 		 FROM workers WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"),
 		workerID, projectID,
 	).Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &status, &w.LastSeenAt, &w.RegisteredAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkerNotFound
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get worker: %w", err)
 	}

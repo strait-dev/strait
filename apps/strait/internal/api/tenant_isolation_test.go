@@ -1150,7 +1150,7 @@ func TestTenantIsolation_GetWebhookDelivery_CrossProject(t *testing.T) {
 		case "del-b":
 			return &domain.WebhookDelivery{ID: "del-b", JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusDelivered, CreatedAt: now, UpdatedAt: now}, nil
 		}
-		return nil, fmt.Errorf("webhook delivery not found")
+		return nil, store.ErrWebhookDeliveryNotFound
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 

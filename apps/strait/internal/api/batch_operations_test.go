@@ -60,7 +60,7 @@ func TestHandleGetBatchOperation_NotFound(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{
 		GetBatchOperationFunc: func(ctx context.Context, _ store.TenantScope, batchID string) (*domain.BatchOperation, error) {
-			return nil, fmt.Errorf("not found")
+			return nil, store.ErrBatchOperationNotFound
 		},
 	}, &mockQueue{}, nil)
 

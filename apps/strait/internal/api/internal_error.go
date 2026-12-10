@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -58,4 +59,13 @@ func requestIDOf(r *http.Request) string {
 		return ""
 	}
 	return chimw.GetReqID(r.Context())
+}
+
+// lookupError answers a failed read or write of one row. Only the missing row is
+// not found: any other failure says nothing about whether the row exists.
+func lookupError(err, missing error, notFound, failed string) error {
+	if errors.Is(err, missing) {
+		return huma.Error404NotFound(notFound)
+	}
+	return internalError(failed, err)
 }

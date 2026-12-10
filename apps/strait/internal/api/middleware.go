@@ -464,7 +464,10 @@ func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.Job
 		// raw events/payloads/outputs, so this gate prevents staging
 		// keys from pulling production telemetry.
 		job, jobErr := s.tenantJob(ctx, run.JobID)
-		if jobErr != nil || job == nil {
+		if jobErr != nil {
+			return nil, lookupError(jobErr, store.ErrJobNotFound, "run not found", "failed to get run job")
+		}
+		if job == nil {
 			return nil, huma.Error404NotFound("run not found")
 		}
 		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
