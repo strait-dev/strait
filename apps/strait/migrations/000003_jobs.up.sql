@@ -111,7 +111,7 @@ CREATE TABLE job_versions (
     retry_delays_secs integer[],
     environment_id uuid,
     group_id uuid,
-    project_id uuid,
+    project_id uuid NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     version_id uuid,
     backwards_compatible boolean DEFAULT false NOT NULL,

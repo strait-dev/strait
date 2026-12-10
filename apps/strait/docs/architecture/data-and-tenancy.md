@@ -51,6 +51,100 @@ The schema starts from eleven files in `apps/strait/migrations`, one per area, w
 table on an empty PostgreSQL 18 or newer. [Migrations](../contributing/migrations.md) lists
 the files and the rules for changing the schema.
 
+## Project and environment
+
+Every tenant row has `project_id`, which is `NULL` only for an organization budget, a device code
+that is not approved yet, and a workflow snapshot. A table is either project-level, its rows
+belonging to the whole project, or environment-level.
+
+An environment-level table names its environment in one of three ways:
+
+- `column`: the row has `environment_id`. Only `connections` requires it, because a job may have no
+  environment, and `NULL` means the whole project. A key bound to an environment is refused such a
+  resource, so giving it a default environment would widen what that key reaches.
+- `parent's`: the row is in the environment of the job, run or pipeline it hangs off.
+- `later`: the column comes with the phase that reshapes the table.
+
+`internal/store/schema_tenancy_integration_test.go` reads the catalog and this table, and fails
+until a new table with `project_id` is in both.
+
+| Table | Level | `environment_id` | Why |
+|---|---|---|---|
+| `api_keys` | environment | column | A key may be bound to one environment; `NULL` is a project-wide key. |
+| `connections` | environment | column | A signed-in account belongs to one environment. `NOT NULL`. |
+| `event_outbox` | environment | column | The environment of the change; `NULL` for a change to the project. |
+| `event_triggers` | environment | column | The environment of the run that waits. |
+| `job_versions` | environment | column | A copy of the job row. |
+| `jobs` | environment | column | A job is in one environment, or in none and then belongs to the project. |
+| `record_entries` | environment | column | The environment the action touched; `NULL` for a project action. |
+| `run_slots` | environment | column | The environment of the running run. |
+| `runs` | environment | column | The environment of the job at trigger time. |
+| `secrets` | environment | column | A value of one environment; `NULL` applies to all of them. |
+| `trigger_keys` | environment | column | A trigger is deduplicated within its environment. |
+| `batch_buffer` | environment | parent's | Triggers waiting for one job. |
+| `batch_operations` | environment | parent's | A bulk request on one job. |
+| `billing_cost_events` | environment | parent's | The cost of one run. |
+| `canary_deployments` | environment | parent's | A traffic split of one job or pipeline. |
+| `cost_holds` | environment | parent's | A budget hold on one run. |
+| `cost_reservations` | environment | parent's | Money reserved for one run. |
+| `debounce_pending` | environment | parent's | A trigger waiting for one job. |
+| `enqueue_outbox` | environment | parent's | A trigger of one job not yet turned into a run. |
+| `enqueue_outbox_history` | environment | parent's | The consumed rows of `enqueue_outbox`. |
+| `event_export_dead` | environment | parent's | An outbox event that could not be exported. |
+| `job_memory` | environment | parent's | Memory of one job. |
+| `job_slos` | environment | parent's | A target for one job. |
+| `job_stats_hourly` | environment | parent's | Totals of one job. |
+| `run_attempts` | environment | parent's | An attempt of one run. |
+| `run_chains` | environment | parent's | A follow-up of one run. |
+| `run_cost_owed` | environment | parent's | A cost debt of one run. |
+| `run_parked` | environment | parent's | One run held back from the queue. |
+| `run_stats` | environment | parent's | Totals of one job. |
+| `schedules` | environment | parent's | The cron of one job or pipeline. |
+| `timers` | environment | parent's | A deadline of one run or pipeline step. |
+| `webhook_deliveries` | environment | parent's | A delivery about one run. |
+| `worker_tasks` | environment | parent's | One run handed to a worker. |
+| `deployment_versions` | environment | later | A deploy to a named environment (phase 6). |
+| `log_drain_cursors` | environment | later | Where a log drain has read to (phase 6). |
+| `log_drain_feed` | environment | later | Entries waiting for the log drains (phase 6). |
+| `log_drains` | environment | later | Log forwarding of one environment (phase 6). |
+| `notification_channels` | environment | later | Alert settings of one environment (phase 6). |
+| `notification_deliveries` | environment | later | A send through a channel (phase 6). |
+| `webhook_subscriptions` | environment | later | A customer endpoint of one environment (phase 6). |
+| `workers` | environment | later | A connected worker serves one environment (phase 4). |
+| `workflow_dead_letters` | environment | later | A failed pipeline step (phase 5). |
+| `workflow_runs` | environment | later | A pipeline run (phase 5). |
+| `workflow_simulations` | environment | later | A dry run of a pipeline (phase 5). |
+| `workflow_snapshots` | environment | later | A frozen pipeline definition (phase 5). |
+| `workflow_versions` | environment | later | A pipeline version (phase 5). |
+| `workflows` | environment | later | A pipeline (phase 5). |
+| `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
+| `audit_signing_keys` | project | none | The Record is one chain per project. |
+| `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
+| `cost_budgets` | project | none | A limit on an organization, a project or a job. |
+| `cost_stats_hourly` | project | none | Cost totals of the project. |
+| `environments` | project | none | The environments themselves. |
+| `event_sources` | project | none | An inbound event source is shared by the project. |
+| `events` | project | none | An event received from a source of the project. |
+| `idempotency_keys` | project | none | A replayed API request is matched across the project. |
+| `job_groups` | project | none | A folder that may hold jobs of several environments. |
+| `oidc_claim_mappings` | project | none | Roles are granted per project. |
+| `project_member_roles` | project | none | Roles are granted per project. |
+| `project_rate_limits` | project | none | One enqueue bucket per project. |
+| `project_roles` | project | none | Roles are defined per project. |
+| `project_settings` | project | none | Limits and retention of the project. |
+| `project_tombstones` | project | none | A deleted project. |
+| `record_checkpoints` | project | none | The Record is one chain per project. |
+| `record_heads` | project | none | The Record is one chain per project. |
+| `record_legal_holds` | project | none | A hold keeps the whole chain. |
+| `resource_policies` | project | none | Access is granted per project. |
+| `tag_policies` | project | none | Access is granted per project. |
+| `usage_daily` | project | none | Usage totals of the project. |
+| `usage_leases` | project | none | Metered allowance of the project. |
+| `workflow_policies` | project | none | Pipeline policy of the project. |
+
+An index of a table with `project_id` leads with it. `schema_indexes_integration_test.go` lists the
+ones that do not, under why.
+
 ## Row level security
 
 The tables named in `000010_rls` have `ENABLE` and `FORCE ROW LEVEL SECURITY` and one tenant
@@ -267,7 +361,7 @@ into a `ProjectScope` and refuses a `Scope` with `ErrEnvironmentNotAllowed`.
   even if a row of another project points at the group.
 
 The scoped queries are the ones for projects, project settings, environments, secrets,
-connections, job groups, idempotency keys, organization members, the organization lists of runs
+connections, job groups, job memory, idempotency keys, organization members, the organization lists of runs
 and jobs, and the event relay's outbox queries, which run under a
 `SystemScope` except where they write or look up rows of one project. A request's writes to
 jobs, runs, workflow runs, their step runs, event triggers and API keys are scoped too, and a run
