@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -326,7 +327,7 @@ func appendJSONKey(dst []byte, key string) []byte {
 
 func (s *StepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
 	if approver == "" {
-		return fmt.Errorf("approver is required")
+		return refuseStep("approver is required")
 	}
 	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
 		return s.approveStep(ctx, workflowRunID, stepRef, approver)
@@ -353,14 +354,14 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 		return err
 	}
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, workflowRunID, stepRef)
+	if errors.Is(err, storepkg.ErrWorkflowStepRunNotFound) || (err == nil && stepRun == nil) {
+		return refuseStep("step run not found for %s", stepRef)
+	}
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
 	}
-	if stepRun == nil {
-		return fmt.Errorf("step run not found for %s", stepRef)
-	}
 	if stepRun.Status.IsTerminal() {
-		return fmt.Errorf("step %s is already in terminal state", stepRef)
+		return refuseStep("step %s is already in terminal state", stepRef)
 	}
 
 	approval, err := s.store.GetWorkflowStepApprovalByStepRunIDScoped(ctx, scope, stepRun.ID)
@@ -368,26 +369,26 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 		return fmt.Errorf("get workflow step approval: %w", err)
 	}
 	if approval == nil {
-		return fmt.Errorf("approval not found for step %s", stepRef)
+		return refuseStep("approval not found for step %s", stepRef)
 	}
 	if approval.Status != domain.ApprovalStatusPending {
-		return fmt.Errorf("approval for step %s is already %s", stepRef, approval.Status)
+		return refuseStep("approval for step %s is already %s", stepRef, approval.Status)
 	}
 
 	// Empty approvers list means any authenticated user can approve (e.g. cost gates).
 	if len(approval.Approvers) > 0 && !slices.Contains(approval.Approvers, approver) {
-		return fmt.Errorf("approver %s is not allowed for step %s", approver, stepRef)
+		return refuseStep("approver %s is not allowed for step %s", approver, stepRef)
 	}
 
 	now := time.Now()
 	if err := s.store.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusApproved, approver, &now, ""); err != nil {
-		return fmt.Errorf("update approval: %w", err)
+		return fmt.Errorf("update approval: %w", stepMovedError(stepRef, err))
 	}
 	// The step moves from the status this call read. A skip, a timeout, or a
 	// second approval that moved it first makes this a conflict, not an
 	// overwrite, so the step's dependents are started once.
 	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepCompleted, map[string]any{"finished_at": now}); err != nil {
-		return fmt.Errorf("complete approval step run: %w", err)
+		return fmt.Errorf("complete approval step run: %w", stepMovedError(stepRef, err))
 	}
 	previous, startedAt := stepRun.Status, stepRun.StartedAt
 	s.after(ctx, func(ctx context.Context) {
@@ -458,14 +459,14 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 		return err
 	}
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, workflowRunID, stepRef)
+	if errors.Is(err, storepkg.ErrWorkflowStepRunNotFound) || (err == nil && stepRun == nil) {
+		return refuseStep("step run not found for %s", stepRef)
+	}
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
 	}
-	if stepRun == nil {
-		return fmt.Errorf("step run not found for %s", stepRef)
-	}
 	if !isPendingOrWaitingStepStatus(stepRun.Status) {
-		return fmt.Errorf("cannot skip step in %s status", stepRun.Status)
+		return refuseStep("cannot skip step in %s status", stepRun.Status)
 	}
 
 	now := time.Now()
@@ -482,7 +483,7 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 			rejectedBy = "skip"
 		}
 		if updErr := s.store.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusRejected, rejectedBy, &now, reason); updErr != nil {
-			return fmt.Errorf("reject approval on skip: %w", updErr)
+			return fmt.Errorf("reject approval on skip: %w", stepMovedError(stepRef, updErr))
 		}
 		s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, actor, "workflow.step.rejected", "rejected", reason)
 		s.notifyApprovalDecided(ctx, wc.run.ProjectID, map[string]any{
@@ -502,7 +503,7 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 		fields["error"] = reason
 	}
 	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepSkipped, fields); err != nil {
-		return fmt.Errorf("skip step: %w", err)
+		return fmt.Errorf("skip step: %w", stepMovedError(stepRef, err))
 	}
 	previous := stepRun.Status
 	s.after(ctx, func(ctx context.Context) {
@@ -533,14 +534,14 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 		return err
 	}
 	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, workflowRunID, stepRef)
+	if errors.Is(err, storepkg.ErrWorkflowStepRunNotFound) || (err == nil && stepRun == nil) {
+		return refuseStep("step run not found for %s", stepRef)
+	}
 	if err != nil {
 		return fmt.Errorf("get step run: %w", err)
 	}
-	if stepRun == nil {
-		return fmt.Errorf("step run not found for %s", stepRef)
-	}
 	if !isPendingOrWaitingStepStatus(stepRun.Status) {
-		return fmt.Errorf("cannot force-complete step in %s status", stepRun.Status)
+		return refuseStep("cannot force-complete step in %s status", stepRun.Status)
 	}
 
 	now := time.Now()

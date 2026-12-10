@@ -586,10 +586,10 @@ func (q *Queries) UpdateStepRunStatusFrom(ctx context.Context, id string, from, 
 		return fmt.Errorf("update step run status from: %w", err)
 	}
 	if !found {
-		return fmt.Errorf("update step run status conflict: id %s from %s", id, from)
+		return fmt.Errorf("%w: id %s from %s", ErrStepRunStatusConflict, id, from)
 	}
 	if !updated && from != to {
-		return fmt.Errorf("update step run status conflict: id %s from %s", id, from)
+		return fmt.Errorf("%w: id %s from %s", ErrStepRunStatusConflict, id, from)
 	}
 	return nil
 }

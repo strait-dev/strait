@@ -11,7 +11,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 - `WorkflowEngine` starts pipeline runs (`TriggerWorkflow`, `TriggerSubWorkflow`, `RetryWorkflowRun`).
 - `StepCallback` advances them. `OnJobRunTerminal`, `OnEventReceived`, `OnStepCompleted` and `OnStepFailed`
   report that something ended; `ApproveStep`, `SkipStep`, `ForceCompleteStep` and `ResumeWorkflowRun` are a
-  person's decisions; `ReopenSteps` is the retry and replay routes (it takes a failed or timed out run back
+  person's decisions, and the first three return a `StepRefusedError` for what the step or its approval does
+  not allow, so that any other error is a failure; `ReopenSteps` is the retry and replay routes (it takes a failed or timed out run back
   to running and the named job steps to pending, and refuses with `domain.ErrReopenRefused` a run that
   completed, was canceled or compensated, a wait step, a running step, a step with an unfinished dependency
   and a step whose dependents already ran); `ReconcileWorkflowRun` repairs a run that stopped moving.
