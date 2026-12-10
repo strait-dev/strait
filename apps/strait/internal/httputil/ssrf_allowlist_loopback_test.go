@@ -85,6 +85,7 @@ func TestEVT278_ListedNameNeverReachesLoopbackThroughAnEmbeddedForm(t *testing.T
 		"2002:7f00:1::",     // 6to4
 		"2002:7f00:1::1",    // 6to4 with an interface id
 		"::ffff:127.0.0.2",  // IPv4-mapped, elsewhere in 127.0.0.0/8
+		"::ffff:0:7f00:1",   // IPv4-translated (SIIT)
 		"::1",               // IPv6 loopback
 	}
 

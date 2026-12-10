@@ -77,6 +77,10 @@ func TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044(
 		// In NAT64/DNS64 deployments (AWS IPv6-only subnets, IPv6-mostly
 		// Kubernetes) an attacker hostname can resolve to these and reach
 		// IMDS, loopback, or RFC1918 ranges through the synthesized IPv6.
+		{"EVT-283 ipv4-translated imds", "http://[::ffff:0:a9fe:a9fe]/"},
+		{"EVT-283 ipv4-translated loopback", "http://[::ffff:0:7f00:1]/"},
+		{"EVT-283 ipv4-translated rfc1918", "http://[::ffff:0:10.0.0.1]/"},
+		{"EVT-283 ipv4-translated public-but-prefix-blocked", "http://[::ffff:0:8.8.8.8]/"},
 		{"nat64 imds", "http://[64:ff9b::a9fe:a9fe]/"},
 		{"nat64 loopback", "http://[64:ff9b::7f00:1]/"},
 		{"nat64 rfc1918 10.x", "http://[64:ff9b::a00:1]/"},

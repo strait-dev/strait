@@ -37,6 +37,7 @@ func mustParsePrivateRanges() []*net.IPNet {
 		"240.0.0.0/4",        // reserved
 		"255.255.255.255/32", // limited broadcast
 		"::1/128",            // IPv6 loopback
+		"::ffff:0:0:0/96",    // IPv4-translated, SIIT (RFC 7915)
 		"fc00::/7",           // IPv6 unique local
 		"fe80::/10",          // IPv6 link-local
 		"fec0::/10",          // deprecated IPv6 site-local
@@ -361,6 +362,8 @@ func isPrivateIP(ip net.IP) bool {
 	return false
 }
 
+var siitNet = mustParseNets("::ffff:0:0:0/96")[0]
+
 // embeddedIPv4 returns the IPv4 address embedded inside an IPv6 transition or
 // translation form, or nil if ip does not carry one. Callers re-run the
 // private-IP check against the returned address so that IMDS, loopback, and
@@ -369,6 +372,7 @@ func isPrivateIP(ip net.IP) bool {
 // Forms handled:
 //   - ::ffff:x.x.x.x    IPv4-mapped, caught by net.IP.To4
 //   - ::x.x.x.x         IPv4-compatible (deprecated, RFC 4291)
+//   - ::ffff:0:x.x.x.x  IPv4-translated, SIIT (RFC 7915)
 //   - 64:ff9b::/96      NAT64 well-known prefix (RFC 6052)
 //   - 2002::/16         6to4 (RFC 3056); embedded IPv4 lives in bytes 2..6
 //
@@ -391,6 +395,10 @@ func embeddedIPv4(ip net.IP) net.IP {
 		}
 	}
 	if allZero && (ip[12] != 0 || ip[13] != 0 || ip[14] != 0 || ip[15] != 0) {
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	}
+	// IPv4-translated ::ffff:0:x.x.x.x, one group to the left of IPv4-mapped.
+	if siitNet.Contains(ip) {
 		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 	}
 	// NAT64 well-known prefix 64:ff9b:: — embedded IPv4 in the low 32 bits.
