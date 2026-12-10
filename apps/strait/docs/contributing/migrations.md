@@ -107,6 +107,8 @@ must equal the schema before the rollback.
 
 The linter reports migrations numbered above `migrationlint.BaselineCutoff`, the last baseline
 file. The baseline creates every table from zero, so rules about live tables do not apply to it.
+`big-table-foreign-key` is about the schema that results, so it is reported for a baseline file
+too. A foreign key kept on a big table until a later phase carries `-- safety-ok: <reason>`.
 `TestMigrationRoundtrip_EveryMigration` rolls each migration back and forward on a real Postgres
 and requires the schema to match, so a `down` file that leaves a column default, index or
 constraint behind fails it. `TestSchemaConformance` in `internal/store` pins the key and

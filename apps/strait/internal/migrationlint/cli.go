@@ -17,8 +17,8 @@ const (
 // Run lints the migration folder dir and writes the findings to w, one block per finding:
 // `file:line [rule] message` and the statement text, cut at 140 characters, on the next line.
 // It reports findings only for migrations numbered above cutoff, because older migrations are
-// history that was written before the rules. Orphaned up or down files are reported at any
-// number. The result is the process exit code: ExitClean when nothing is found, ExitFindings when
+// history that was written before the rules. Orphaned up or down files, and findings marked
+// AnyNumber, are reported at any number. The result is the process exit code: ExitClean when nothing is found, ExitFindings when
 // anything is, and ExitError when the folder cannot be read.
 func Run(w io.Writer, dir string, cutoff int) int {
 	violations, err := LintDir(dir)
@@ -34,7 +34,7 @@ func Run(w io.Writer, dir string, cutoff int) int {
 
 	var findings []Violation
 	for _, v := range violations {
-		if num, ok := migrationNumber(v.File); ok && num <= cutoff {
+		if num, ok := migrationNumber(v.File); ok && num <= cutoff && !v.AnyNumber {
 			continue
 		}
 		findings = append(findings, v)

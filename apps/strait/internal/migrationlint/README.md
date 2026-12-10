@@ -14,7 +14,8 @@ imports it.
 - `Rule` constants name each check (`create-index-non-concurrent`, `alter-set-not-null`,
   `add-column-not-null-default`, `drop-column`, `vacuum-full`, `lock-table`, `rename-table`,
   `unpaired-migration`, and the rest in `lint.go`); `Violation` carries file, line, rule and message.
-- `BaselineCutoff` (10): the number of the last baseline migration. Findings apply only above it.
+- `BaselineCutoff` (10): the number of the last baseline migration. Findings apply only above it,
+  except a `Violation` marked `AnyNumber` (`big-table-foreign-key`).
 
 ## Hides
 
@@ -44,7 +45,8 @@ Reads `apps/strait/migrations/*.sql`. No tables.
 ## Invariants and gotchas
 
 - The baseline migrations create every table on an empty database, where nothing can block, so they
-  are exempt. Never edit a historical migration to satisfy the linter; write a new pair.
+  are exempt from the rules about live tables. A big table with a foreign key is reported there too,
+  because the rule is about the schema that results. Never edit a historical migration to satisfy the linter; write a new pair.
 - A finding means the statement is dangerous on a live database, not that it is wrong. Fix it with the
   safe form (`CREATE INDEX CONCURRENTLY`, add the column nullable and backfill, `NOT VALID` then
   `VALIDATE`), or opt out with a `safety-ok` reason a reviewer accepts.

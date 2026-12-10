@@ -271,8 +271,10 @@ ALTER TABLE ONLY event_subscriptions
 ALTER TABLE ONLY notification_deliveries
     ADD CONSTRAINT notification_deliveries_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES notification_channels(id) ON DELETE CASCADE;
 
+-- safety-ok: webhook delivery keeps its keys until P6 rebuilds it without any
 ALTER TABLE ONLY webhook_deliveries
     ADD CONSTRAINT webhook_deliveries_event_trigger_id_fkey FOREIGN KEY (event_trigger_id) REFERENCES event_triggers(id) ON DELETE CASCADE;
 
+-- safety-ok: webhook delivery keeps its keys until P6 rebuilds it without any
 ALTER TABLE ONLY webhook_deliveries
     ADD CONSTRAINT webhook_deliveries_workflow_run_id_fkey FOREIGN KEY (workflow_run_id) REFERENCES workflow_runs(id) ON DELETE SET NULL;

@@ -477,18 +477,23 @@ ALTER TABLE ONLY workflow_step_decisions
 ALTER TABLE ONLY workflow_step_decisions
     ADD CONSTRAINT workflow_step_decisions_workflow_run_id_fkey FOREIGN KEY (workflow_run_id) REFERENCES workflow_runs(id) ON DELETE CASCADE;
 
+-- safety-ok: today's pipeline step rows keep their keys until P5 rebuilds them as pipeline_step_runs without any
 ALTER TABLE ONLY workflow_step_runs
     ADD CONSTRAINT workflow_step_runs_workflow_run_id_fkey FOREIGN KEY (workflow_run_id) REFERENCES workflow_runs(id) ON DELETE CASCADE;
 
+-- safety-ok: today's pipeline step rows keep their keys until P5 rebuilds them as pipeline_step_runs without any
 ALTER TABLE ONLY workflow_step_runs
     ADD CONSTRAINT workflow_step_runs_workflow_step_id_fkey FOREIGN KEY (workflow_step_id) REFERENCES workflow_steps(id);
 
+-- safety-ok: today's workflow_steps is the small table of pipeline step definitions; the v2 step journal of that name arrives in P5 without keys
 ALTER TABLE ONLY workflow_steps
     ADD CONSTRAINT workflow_steps_compensation_job_id_fkey FOREIGN KEY (compensation_job_id) REFERENCES jobs(id);
 
+-- safety-ok: today's workflow_steps is the small table of pipeline step definitions; the v2 step journal of that name arrives in P5 without keys
 ALTER TABLE ONLY workflow_steps
     ADD CONSTRAINT workflow_steps_job_id_fkey FOREIGN KEY (job_id) REFERENCES jobs(id);
 
+-- safety-ok: today's workflow_steps is the small table of pipeline step definitions; the v2 step journal of that name arrives in P5 without keys
 ALTER TABLE ONLY workflow_steps
     ADD CONSTRAINT workflow_steps_workflow_id_fkey FOREIGN KEY (workflow_id) REFERENCES workflows(id) ON DELETE CASCADE;
 

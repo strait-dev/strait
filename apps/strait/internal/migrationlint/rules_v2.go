@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// The rules for migrations written on top of the v2 baseline.
+// The rules for migrations written on top of the v2 baseline. The big table
+// foreign key rule holds for the baseline as well.
 const (
 	RuleForeignKeyValidated      Rule = "add-foreign-key-without-not-valid"
 	RuleCheckValidated           Rule = "add-check-without-not-valid"
@@ -38,7 +39,7 @@ var hotTables = tableSet(
 // bigTables carry no foreign keys: the application keeps them consistent and
 // retention deletes children first.
 var bigTables = tableSet(
-	"actions", "event_outbox", "events", "outbox", "pipeline_step_runs", "record_entries",
+	"actions", "enqueue_outbox", "enqueue_outbox_history", "event_outbox", "events", "outbox", "pipeline_step_runs", "record_entries",
 	"run_attempts", "run_events", "runs", "timers", "webhook_deliveries", "workflow_step_runs", "workflow_steps",
 )
 
@@ -74,12 +75,28 @@ func withV2Rules(dir string, found []Violation) ([]Violation, error) {
 	}
 	tenants := tenantTables(contents)
 	for _, path := range paths {
+		findings := lintV2File(path, contents[path], tenants)
 		if num, ok := migrationNumber(path); ok && num <= BaselineCutoff {
-			continue
+			findings = baselineFindings(findings)
 		}
-		found = append(found, lintV2File(path, contents[path], tenants)...)
+		found = append(found, findings...)
 	}
 	return found, nil
+}
+
+// baselineFindings keeps the findings that hold for the baseline too. The other
+// rules are about a statement that runs against a live table, which a file that
+// builds the schema from zero never does. A big table without foreign keys is
+// about the schema that results.
+func baselineFindings(found []Violation) []Violation {
+	var out []Violation
+	for _, v := range found {
+		if v.Rule == RuleBigTableForeignKey {
+			v.AnyNumber = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 const tableName = `((?:"?[A-Za-z_][A-Za-z0-9_]*"?\.)?"?[A-Za-z_][A-Za-z0-9_]*"?)`

@@ -251,3 +251,36 @@ func TestV2RulesStartAfterTheBaseline(t *testing.T) {
 		assert.Empty(t, found)
 	})
 }
+
+func TestV2BigTableForeignKeyRuleCoversTheBaseline(t *testing.T) {
+	lint := func(t *testing.T, baseline string) (int, string) {
+		t.Helper()
+		var out bytes.Buffer
+		code := Run(&out, writeHistory(t, map[string]string{
+			v2BaselineMarker:                   baseline,
+			"000001_extensions_pgque.down.sql": "SELECT 1;",
+		}), BaselineCutoff)
+		return code, out.String()
+	}
+
+	t.Run("DB-052 a baseline file that gives a big table a foreign key fails", func(t *testing.T) {
+		for _, baseline := range []string{
+			`CREATE TABLE runs (id uuid, definition_id uuid REFERENCES jobs (id));`,
+			"CREATE TABLE enqueue_outbox (id uuid);\nALTER TABLE ONLY enqueue_outbox ADD CONSTRAINT f FOREIGN KEY (id) REFERENCES jobs (id);",
+		} {
+			code, out := lint(t, baseline)
+			assert.Equal(t, ExitFindings, code, baseline)
+			assert.Contains(t, out, "[big-table-foreign-key]", baseline)
+		}
+	})
+
+	t.Run("DB-052 the other rules still start after the baseline", func(t *testing.T) {
+		code, out := lint(t, "DROP TABLE leftovers;\nCREATE TABLE jobs (id uuid, project_id uuid);\nCREATE INDEX idx ON jobs (id);")
+		assert.Equal(t, ExitClean, code, out)
+	})
+
+	t.Run("DB-052 an accepted key carries its reason", func(t *testing.T) {
+		code, out := lint(t, "-- safety-ok: P6 rebuilds this table\nCREATE TABLE webhook_deliveries (run_id uuid REFERENCES runs (id));")
+		assert.Equal(t, ExitClean, code, out)
+	})
+}

@@ -51,6 +51,9 @@ type Violation struct {
 	Rule    Rule
 	Message string
 	Snippet string
+	// AnyNumber marks a finding about the resulting schema, which is reported
+	// for a baseline file too.
+	AnyNumber bool
 }
 
 func (v Violation) String() string {
