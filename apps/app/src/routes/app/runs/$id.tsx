@@ -70,20 +70,16 @@ import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { formatDuration } from "@/lib/format";
 import { AlertCircleIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
-import { loadOrNotFound } from "@/lib/missing-entity";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/runs/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await loadOrNotFound(() =>
-      Promise.all([
-        context.queryClient.ensureQueryData(runQueryOptions(params.id)),
-        context.queryClient
-          .prefetchQuery(runEventsQueryOptions(params.id))
-          .catch(() => undefined),
-      ])
+    await loadEntityOrNotFound(
+      () => context.queryClient.ensureQueryData(runQueryOptions(params.id)),
+      () => context.queryClient.prefetchQuery(runEventsQueryOptions(params.id))
     );
     return { session };
   },

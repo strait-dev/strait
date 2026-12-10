@@ -2,9 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { nanoid } from "nanoid";
 import z from "zod/v4";
-import { apiPath } from "@/lib/api-client.server";
 import { getAuth, getAuthPool } from "@/lib/auth.server";
-import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import { deleteBackendProjects } from "@/lib/delete-backend-projects.server";
 import {
   organizationDeletedEmail,
   organizationVerificationCodeEmail,
@@ -170,24 +169,6 @@ async function listOrganizationProjectIds(
     [organizationId]
   );
   return result.rows.map((row) => row.id);
-}
-
-async function deleteBackendProjects(projectIds: string[]): Promise<void> {
-  for (const projectId of projectIds) {
-    try {
-      await runWithSentryReport(
-        apiEffect(apiPath`/v1/projects/${projectId}`, {
-          method: "DELETE",
-          projectId,
-        })
-      );
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("(404)")) {
-        continue;
-      }
-      throw error;
-    }
-  }
 }
 
 async function clearActiveProjectIds(projectIds: string[]): Promise<void> {

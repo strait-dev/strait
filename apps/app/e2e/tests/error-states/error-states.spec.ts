@@ -17,11 +17,6 @@ test.describe("Error States", () => {
     await context.close();
   });
 
-  test("invalid job ID shows error or not found", async ({ page }) => {
-    await page.goto("/app/jobs/invalid-id-that-does-not-exist");
-    await expect(page.locator("body")).toBeVisible({ timeout: 10_000 });
-  });
-
   test("app handles errors gracefully", async ({ page }) => {
     await page.goto("/app/dashboard");
     await expect(page.locator("body")).toBeVisible();

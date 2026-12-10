@@ -1,0 +1,33 @@
+import { test } from "../../fixtures";
+import {
+  expectNotFoundOnLoad,
+  expectNotFoundOnNavigation,
+} from "../../support/not-found";
+
+const UNKNOWN_ID = "00000000-0000-7000-8000-000000000000";
+
+const pages = [
+  { list: "/app/jobs", title: "Job not found" },
+  { list: "/app/workflows", title: "Workflow not found" },
+  { list: "/app/webhooks", title: "Webhook not found" },
+];
+
+test.describe("Detail pages of what is not there", () => {
+  test.describe.configure({ timeout: 120_000 });
+
+  for (const { list, title } of pages) {
+    for (const id of ["not-a-real-id", UNKNOWN_ID]) {
+      test(`${list}/${id} on a full load`, async ({ page }) => {
+        await expectNotFoundOnLoad(page, `${list}/${id}`, title);
+      });
+
+      test(`${list}/${id} on a client navigation`, async ({ page }) => {
+        await expectNotFoundOnNavigation(page, {
+          from: list,
+          path: `${list}/${id}`,
+          title,
+        });
+      });
+    }
+  }
+});

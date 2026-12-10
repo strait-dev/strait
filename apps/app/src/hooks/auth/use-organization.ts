@@ -126,14 +126,27 @@ const listOrganizationsServerFn = createServerFn({ method: "GET" }).handler(
   }
 );
 
+// An organization the caller is no member of reads like one that does not exist.
+const NO_SUCH_ORGANIZATION = new Set([
+  "ORGANIZATION_NOT_FOUND",
+  "USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION",
+]);
+
 const getOrganizationServerFn = createServerFn({ method: "GET" })
   .inputValidator((data: { organizationId: string }) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
-    const organization = await (await getAuth()).api.getFullOrganization({
-      query: { organizationId: data.organizationId },
-      headers,
-    });
+    const organization = await (await getAuth()).api
+      .getFullOrganization({
+        query: { organizationId: data.organizationId },
+        headers,
+      })
+      .catch((error: { body?: { code?: string } }) => {
+        if (NO_SUCH_ORGANIZATION.has(error.body?.code ?? "")) {
+          return null;
+        }
+        throw error;
+      });
 
     if (!organization) {
       return null;

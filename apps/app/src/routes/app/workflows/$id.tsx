@@ -90,6 +90,7 @@ import {
   TagIcon,
   WorkflowIcon,
 } from "@/lib/icons";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { shortRunId } from "@/lib/run-id";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
@@ -97,16 +98,26 @@ import type { AppRouteContext } from "@/routes/app/layout";
 export const Route = createFileRoute("/app/workflows/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await Promise.all([
-      context.queryClient.ensureQueryData(workflowQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(workflowStepsQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(workflowRunsQueryOptions(params.id)),
-    ]);
+    await loadEntityOrNotFound(
+      () =>
+        context.queryClient.ensureQueryData(workflowQueryOptions(params.id)),
+      () =>
+        context.queryClient.ensureQueryData(
+          workflowStepsQueryOptions(params.id)
+        ),
+      () =>
+        context.queryClient.ensureQueryData(workflowRunsQueryOptions(params.id))
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Workflow" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/workflows" entity="Workflow" />
+    </Shell>
+  ),
   component: WorkflowDetailPage,
 });
 

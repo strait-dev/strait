@@ -32,15 +32,20 @@ export const loadOrNotFound = async <T>(load: () => Promise<T>): Promise<T> => {
  * and lets the entity's answer decide. A request about an entity that is not
  * there can fail some other way (a list filtered by a malformed id is a 400),
  * and which one failed first must not choose the page.
+ *
+ * It answers only once every request has. A server render that gives up while a
+ * query is still pending sends the browser its promise, which rejects there with
+ * nothing to catch it.
  */
 export const loadEntityOrNotFound = async (
   entity: () => Promise<unknown>,
-  related: () => Promise<unknown>
+  ...related: (() => Promise<unknown>)[]
 ): Promise<void> => {
-  const beside = related();
-  // Read below, once the entity has answered; until then it must not count as
-  // unhandled.
-  beside.catch(() => undefined);
-  await loadOrNotFound(entity);
-  await loadOrNotFound(() => beside);
+  const results = await Promise.allSettled(
+    [entity, ...related].map((load) => load())
+  );
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) {
+    await loadOrNotFound(() => Promise.reject(failed.reason));
+  }
 };

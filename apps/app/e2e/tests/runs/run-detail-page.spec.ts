@@ -1,5 +1,9 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { selectTab } from "../../support/navigation";
+import {
+  expectNotFoundOnLoad,
+  expectNotFoundOnNavigation,
+} from "../../support/not-found";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Run detail page", () => {
@@ -75,13 +79,18 @@ test.describe("Run detail page", () => {
   });
 
   test("shows not-found state for invalid run IDs", async ({ page }) => {
-    await page.goto("/app/runs/not-a-real-run", {
-      waitUntil: "domcontentloaded",
-    });
+    await expectNotFoundOnLoad(
+      page,
+      "/app/runs/not-a-real-run",
+      "Run not found"
+    );
+  });
 
-    await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.getByText(/not found|couldn't find|error/i)
-    ).toBeVisible();
+  test("shows not-found state on a client navigation", async ({ page }) => {
+    await expectNotFoundOnNavigation(page, {
+      from: "/app/runs",
+      path: "/app/runs/not-a-real-run",
+      title: "Run not found",
+    });
   });
 });

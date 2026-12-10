@@ -7,7 +7,7 @@ import {
   TabsTrigger,
 } from "@strait/ui/components/tabs";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 import ApiKeysManagement from "@/components/(settings)/api-keys-management";
 import DeleteOrganization from "@/components/(settings)/delete-organization";
 import OrganizationInfo from "@/components/(settings)/organization-info";
@@ -25,9 +25,12 @@ import type { AppRouteContext } from "@/routes/app/layout";
 export const Route = createFileRoute("/app/org/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await context.queryClient.ensureQueryData(
+    const organization = await context.queryClient.ensureQueryData(
       organizationQueryOptions(params.id)
     );
+    if (!organization) {
+      throw notFound();
+    }
     return { session };
   },
   head: () => ({ meta: seo({ title: "Organization" }) }),
