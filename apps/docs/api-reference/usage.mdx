@@ -78,7 +78,7 @@ Every authenticated project response carries the tightest run limit of the proje
 
 ## Limit errors
 
-A call that would pass a limit returns `429`:
+A call that would pass a limit returns `429`. A subscribe to a full event source (`subscriptions_per_source`) returns `409` with the same body, because only removing a subscription or raising the limit lifts it:
 
 ```json
 {

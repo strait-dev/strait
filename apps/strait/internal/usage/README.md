@@ -24,6 +24,9 @@ product view.
   environments, members, log drains, channels, cron schedules, workers, projects, event triggers).
   `scope` is a project id, or an organization id for `projects`. With a nil `tx` the check is not atomic with
   the insert. `Admit` and `AdmitResource` publish `usage.limit_reached` from the call that uses up a limit.
+- `AdmitSubscription(ctx, tx, project, source)`: `AdmitResource` for one more subscription of an event
+  source. The count is the source's, the lock the project's (`specs/subscription-cap`). The API answers its
+  refusal with `409`, not `429`.
 - `Record(ctx, tx, project, meter, amount)`: add usage that already happened, such as cost, with no check.
 - `Check`, `Status`, `Tightest`, `Report`: reads. `Check` is a cheap pre-check and never decides admission.
   `Report` is exact: it includes what leases have not flushed.
@@ -66,8 +69,10 @@ sorted set (or memory without Redis), renewed in one pipelined call; existing co
 **Limits config** (`limits.go`, types in `domain/usage_limits.go`): `ParseLimits(json)` from `USAGE_LIMITS`.
 Keys are `<meter>_per_day` and `<meter>_per_month`, the counted resources, `concurrency`,
 `run_retention_days`, `record_retention_days`, `rest_requests_per_minute`, `projects`,
-`max_dispatch_priority` and `pipeline_steps`. A value is a positive integer or `"unlimited"`; anything else,
-and any unknown key, fails the load with a `*ConfigError` naming the key. The user-facing table is on the
+`max_dispatch_priority`, `pipeline_steps` and `subscriptions_per_source`. A value is a positive integer or
+`"unlimited"`; anything else, and any unknown key, fails the load with a `*ConfigError` naming the key.
+`subscriptions_per_source` is the one key with a built-in value (100), used when neither the project nor
+`default` sets it. The user-facing table is on the
 [environment variables page](../../../docs/configuration/environment-variables.mdx). `USAGE_ENFORCEMENT` is
 `enforce` (default), `warn` (allow, report the breach through `OnBreach`) or `disabled` (skip the check,
 still record).

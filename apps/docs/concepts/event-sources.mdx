@@ -29,6 +29,8 @@ A subscription connects a source to a target. Two target types are supported:
 
 A single event source can have multiple subscriptions, each pointing to a different target with its own filter expression. This lets one inbound event trigger several jobs and workflows at once.
 
+A source holds at most 100 subscriptions, disabled ones included. Subscribing one more returns `409` with code `limit_exceeded`. Set the [`subscriptions_per_source` limit](/configuration/environment-variables#usage-limits) to change the number.
+
 ## Filter Expressions
 
 The optional `filter_expr` field on a subscription is a JSON object that decides whether an event fires the subscription. It has three lists, and every condition in all of them must hold:

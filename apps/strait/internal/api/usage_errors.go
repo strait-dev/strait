@@ -12,10 +12,11 @@ import (
 
 // usageAPIError maps an error from the Usage module to the error the caller sees, or nil
 // when err is not a usage error. A limit refusal is 429 with code limit_exceeded and the
-// limit, the amount used, and the reset time (REST-088). A usage store that cannot answer
-// is 503 with code service_degraded (REST-089); the cause is logged and not sent to the
-// client. A check that deadlocked or timed out on its lock is answered like any other
-// write that lost to a concurrent one.
+// limit, the amount used, and the reset time (REST-088). A full event source is 409 with
+// the same body: no wait lifts it, only removing a subscription does. A usage store that
+// cannot answer is 503 with code service_degraded (REST-089); the cause is logged and not
+// sent to the client. A check that deadlocked or timed out on its lock is answered like
+// any other write that lost to a concurrent one.
 func usageAPIError(err error) error {
 	var over *usage.OverLimitError
 	if errors.As(err, &over) {
@@ -35,7 +36,11 @@ func usageAPIError(err error) error {
 				headers["Retry-After"] = strconv.Itoa(int(math.Ceil(wait.Seconds())))
 			}
 		}
-		return &typedAPIError{status: http.StatusTooManyRequests, apiError: body, headers: headers}
+		status := http.StatusTooManyRequests
+		if over.Kind == string(usage.LimitSubscriptionsPerSource) {
+			status = http.StatusConflict
+		}
+		return &typedAPIError{status: status, apiError: body, headers: headers}
 	}
 	if errors.Is(err, usage.ErrServiceDegraded) {
 		// A check that lost to a concurrent write says nothing of the usage store.

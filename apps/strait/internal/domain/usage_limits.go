@@ -15,7 +15,7 @@ import (
 type UsageLimitKey string
 
 // Counted resources. They have no period (USE-Q16): the limit is the most rows a project
-// may hold at once.
+// may hold at once, except where a key names a narrower owner.
 const (
 	UsageLimitJobs          UsageLimitKey = "jobs"
 	UsageLimitEnvironments  UsageLimitKey = "environments"
@@ -30,6 +30,9 @@ const (
 	// UsageLimitProjects counts the live projects of one organization. It has no per-project
 	// entry: only the instance default applies.
 	UsageLimitProjects UsageLimitKey = "projects"
+	// UsageLimitSubscriptionsPerSource counts the subscriptions of one event source: every
+	// event of the source starts each of them. It has a built-in value.
+	UsageLimitSubscriptionsPerSource UsageLimitKey = "subscriptions_per_source"
 )
 
 // Value limits.
@@ -54,7 +57,13 @@ const usageUnlimitedWord = "unlimited"
 var usageResourceKeys = []UsageLimitKey{
 	UsageLimitJobs, UsageLimitEnvironments, UsageLimitMembers, UsageLimitLogDrains,
 	UsageLimitChannels, UsageLimitCronSchedules, UsageLimitWorkers, UsageLimitProjects,
-	UsageLimitEventTriggers,
+	UsageLimitEventTriggers, UsageLimitSubscriptionsPerSource,
+}
+
+// usageBuiltinLimits apply to a project when neither it nor the instance default sets the
+// key. "unlimited" in config lifts one.
+var usageBuiltinLimits = UsageLimitSet{
+	UsageLimitSubscriptionsPerSource: {Value: 100},
 }
 
 var usageValueKeys = []UsageLimitKey{
@@ -104,27 +113,25 @@ type UsageLimits struct {
 	projects map[string]UsageLimitSet
 }
 
-// NoUsageLimits returns a UsageLimits with nothing configured: no project is limited (USE-Q15).
+// NoUsageLimits returns a UsageLimits with nothing configured: only the built-in limits apply.
 func NoUsageLimits() *UsageLimits {
 	return &UsageLimits{defaults: UsageLimitSet{}, projects: map[string]UsageLimitSet{}}
 }
 
-// Lookup returns the limit that applies to projectID for key. The second result is false
-// when there is no limit: neither the project nor the instance default sets one, or the
-// project set it to unlimited (USE-Q15).
+// Lookup returns the limit that applies to projectID for key: the project's, else the
+// instance default, else the built-in one. The second result is false when there is no
+// limit: none of the three sets one, or config set it to unlimited (USE-Q15).
 func (l *UsageLimits) Lookup(projectID string, key UsageLimitKey) (int64, bool) {
-	if l == nil {
-		return 0, false
-	}
-	if set, ok := l.projects[projectID]; ok {
-		if lim, ok := set[key]; ok {
+	if l != nil {
+		if lim, ok := l.projects[projectID][key]; ok {
+			return lim.Value, !lim.Unlimited
+		}
+		if lim, ok := l.defaults[key]; ok {
 			return lim.Value, !lim.Unlimited
 		}
 	}
-	if lim, ok := l.defaults[key]; ok {
-		return lim.Value, !lim.Unlimited
-	}
-	return 0, false
+	lim, ok := usageBuiltinLimits[key]
+	return lim.Value, ok && !lim.Unlimited
 }
 
 // Projects returns the project ids that have their own limit set, sorted.
@@ -144,7 +151,8 @@ func (l *UsageLimits) Projects() []string {
 //
 //	{"default": {"runs_per_month": 100000}, "projects": {"<project id>": {"jobs": 20}}}
 //
-// A value is a positive integer or the word "unlimited". Empty input means no limits.
+// A value is a positive integer or the word "unlimited". Empty input sets nothing, which
+// leaves the built-in limits.
 // Any unknown key, zero, negative, fractional, or non-numeric value returns a
 // *ConfigError whose Field names the key, and nothing is applied (USE-127).
 func ParseUsageLimits(raw string) (*UsageLimits, error) {

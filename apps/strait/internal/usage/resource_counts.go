@@ -8,7 +8,9 @@ import (
 
 // resourceCountSQL counts the rows a project holds of each counted resource. Every query
 // takes the project id as $1. LimitProjects is counted per organization and takes the
-// organization id; LimitWorkers counts live connections, not rows, so it has no query.
+// organization id. LimitWorkers counts live connections, not rows, and
+// LimitSubscriptionsPerSource counts the rows of one event source (AdmitSubscription), so
+// neither has a query here.
 var resourceCountSQL = map[LimitKey]string{
 	LimitJobs:         `SELECT COUNT(*) FROM jobs WHERE project_id = $1`,
 	LimitEnvironments: `SELECT COUNT(*) FROM environments WHERE project_id = $1`,
@@ -45,6 +47,20 @@ func (s *Service) AdmitCreate(ctx context.Context, tx DBTX, scopeID string, key 
 	}
 	return s.AdmitResource(ctx, tx, scopeID, key, func(ctx context.Context) (int64, error) {
 		return CountResource(ctx, s.txOrDB(tx), scopeID, key)
+	})
+}
+
+// AdmitSubscription is AdmitResource for one more subscription of sourceID, a source of
+// projectID. The lock is the project's, so creates on its sources are checked one at a
+// time. Call it with the transaction that inserts the subscription, just before the insert.
+func (s *Service) AdmitSubscription(ctx context.Context, tx DBTX, projectID, sourceID string) error {
+	if tx == nil && s.db == nil {
+		return errors.New("usage: a transaction or a database is required")
+	}
+	return s.AdmitResource(ctx, tx, projectID, LimitSubscriptionsPerSource, func(ctx context.Context) (int64, error) {
+		var n int64
+		err := s.txOrDB(tx).QueryRow(ctx, `SELECT COUNT(*) FROM event_subscriptions WHERE source_id = $1`, sourceID).Scan(&n)
+		return n, err
 	})
 }
 

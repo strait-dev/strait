@@ -31,6 +31,11 @@ func (f *fakeResourceLimit) LockCreate(context.Context, usage.DBTX, string, usag
 	return nil
 }
 
+func (f *fakeResourceLimit) AdmitSubscription(context.Context, usage.DBTX, string, string) error {
+	f.keys = append(f.keys, usage.LimitSubscriptionsPerSource)
+	return f.err
+}
+
 func newResourceLimitServer(t *testing.T, ms *APIStoreMock, limit ResourceLimit) *Server {
 	t.Helper()
 	srv := NewServer(ServerDeps{

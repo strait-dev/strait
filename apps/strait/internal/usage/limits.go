@@ -21,21 +21,22 @@ type (
 
 // Counted resources and value limits.
 const (
-	LimitJobs                  = domain.UsageLimitJobs
-	LimitEnvironments          = domain.UsageLimitEnvironments
-	LimitMembers               = domain.UsageLimitMembers
-	LimitLogDrains             = domain.UsageLimitLogDrains
-	LimitChannels              = domain.UsageLimitChannels
-	LimitCronSchedules         = domain.UsageLimitCronSchedules
-	LimitWorkers               = domain.UsageLimitWorkers
-	LimitProjects              = domain.UsageLimitProjects
-	LimitEventTriggers         = domain.UsageLimitEventTriggers
-	LimitConcurrency           = domain.UsageLimitConcurrency
-	LimitRunRetentionDays      = domain.UsageLimitRunRetentionDays
-	LimitRecordRetentionDays   = domain.UsageLimitRecordRetentionDays
-	LimitRESTRequestsPerMinute = domain.UsageLimitRESTRequestsPerMinute
-	LimitMaxDispatchPriority   = domain.UsageLimitMaxDispatchPriority
-	LimitPipelineSteps         = domain.UsageLimitPipelineSteps
+	LimitJobs                   = domain.UsageLimitJobs
+	LimitEnvironments           = domain.UsageLimitEnvironments
+	LimitMembers                = domain.UsageLimitMembers
+	LimitLogDrains              = domain.UsageLimitLogDrains
+	LimitChannels               = domain.UsageLimitChannels
+	LimitCronSchedules          = domain.UsageLimitCronSchedules
+	LimitWorkers                = domain.UsageLimitWorkers
+	LimitProjects               = domain.UsageLimitProjects
+	LimitEventTriggers          = domain.UsageLimitEventTriggers
+	LimitSubscriptionsPerSource = domain.UsageLimitSubscriptionsPerSource
+	LimitConcurrency            = domain.UsageLimitConcurrency
+	LimitRunRetentionDays       = domain.UsageLimitRunRetentionDays
+	LimitRecordRetentionDays    = domain.UsageLimitRecordRetentionDays
+	LimitRESTRequestsPerMinute  = domain.UsageLimitRESTRequestsPerMinute
+	LimitMaxDispatchPriority    = domain.UsageLimitMaxDispatchPriority
+	LimitPipelineSteps          = domain.UsageLimitPipelineSteps
 )
 
 // Enforcement modes.
@@ -45,7 +46,7 @@ const (
 	ModeDisabled = domain.UsageModeDisabled
 )
 
-// NoLimits returns a Limits with nothing configured.
+// NoLimits returns a Limits with nothing configured: only the built-in limits apply.
 func NoLimits() *Limits { return domain.NoUsageLimits() }
 
 // ParseLimits reads the usage limits config.

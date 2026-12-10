@@ -102,7 +102,7 @@ func TestParseLimits(t *testing.T) {
 		raw := `{"default":{"concurrency":10,"run_retention_days":30,"record_retention_days":90,` +
 			`"rest_requests_per_minute":600,"jobs":1,"environments":1,"members":1,"log_drains":1,` +
 			`"channels":1,"cron_schedules":1,"workers":1,"projects":1,"event_triggers":1,` +
-			`"max_dispatch_priority":5,"pipeline_steps":20}}`
+			`"max_dispatch_priority":5,"pipeline_steps":20,"subscriptions_per_source":50}}`
 		limits, err := ParseLimits(raw)
 		require.NoError(t, err)
 		for _, key := range []LimitKey{
@@ -131,6 +131,41 @@ func TestParseLimits(t *testing.T) {
 		v, _ := limits.Lookup("p", MeterLimitKey(MeterTokenCost, PeriodMonth))
 		assert.Equal(t, int64(9223372036854775807), v)
 	})
+}
+
+func TestSubscriptionsPerSourceDefault(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		raw     string
+		project string
+		want    int64
+		limited bool
+	}{
+		{name: "TRIG-084 nothing configured limits a source to 100", raw: "", project: "p", want: 100, limited: true},
+		{name: "TRIG-084 the instance default replaces it", raw: `{"default":{"subscriptions_per_source":7}}`, project: "p", want: 7, limited: true},
+		{
+			name: "TRIG-084 a project value replaces both", project: "A", want: 3, limited: true,
+			raw: `{"default":{"subscriptions_per_source":7},"projects":{"A":{"subscriptions_per_source":3}}}`,
+		},
+		{name: "TRIG-084 unlimited lifts it for the instance", raw: `{"default":{"subscriptions_per_source":"unlimited"}}`, project: "p"},
+		{name: "TRIG-084 unlimited lifts it for one project", raw: `{"projects":{"A":{"subscriptions_per_source":"unlimited"}}}`, project: "A"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			limits, err := ParseLimits(tc.raw)
+			require.NoError(t, err)
+
+			got, limited := limits.Lookup(tc.project, LimitSubscriptionsPerSource)
+
+			assert.Equal(t, tc.limited, limited)
+			if tc.limited {
+				assert.Equal(t, tc.want, got)
+			}
+		})
+	}
 }
 
 func TestServiceLimits(t *testing.T) {

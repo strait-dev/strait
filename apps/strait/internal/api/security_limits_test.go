@@ -462,6 +462,10 @@ func (l *secProjectLimit) AdmitCreate(_ context.Context, _ usage.DBTX, scopeID s
 	return nil
 }
 
+func (l *secProjectLimit) AdmitSubscription(ctx context.Context, tx usage.DBTX, projectID, _ string) error {
+	return l.AdmitCreate(ctx, tx, projectID, usage.LimitSubscriptionsPerSource)
+}
+
 // TestSecurityNoisyNeighbor shows one project reaching its limits leaves
 // another project's requests admitted.
 func TestSecurityNoisyNeighbor(t *testing.T) {

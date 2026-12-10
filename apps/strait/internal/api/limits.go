@@ -35,12 +35,14 @@ type DispatchPriorityLimit interface {
 }
 
 // ResourceLimit guards the create path of a counted resource: jobs, environments, members, log
-// drains, notification channels, cron schedules, and event waits. It is implemented by
-// usage.Service.
+// drains, notification channels, cron schedules, event waits, and the subscriptions of an
+// event source. It is implemented by usage.Service.
 type ResourceLimit interface {
 	AdmitCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
 	// LockCreate takes the lock of AdmitCreate ahead of it.
 	LockCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
+	// AdmitSubscription is AdmitCreate for the subscriptions of one event source.
+	AdmitSubscription(ctx context.Context, tx usage.DBTX, projectID, sourceID string) error
 }
 
 // admitCreate refuses a create that would pass the project's limit on key. When the request
@@ -75,6 +77,23 @@ func (s *Server) lockCreate(ctx context.Context, projectID string, key usage.Lim
 	}
 	if err := s.resourceLimit.LockCreate(ctx, tx, projectID, key); err != nil {
 		return limitSeamError("lock "+string(key), err)
+	}
+	return nil
+}
+
+// admitSubscription refuses a subscription that would pass the project's
+// subscriptions_per_source limit on sourceID. As in admitCreate, the count and the insert
+// are serialized inside the per-request database transaction.
+func (s *Server) admitSubscription(ctx context.Context, projectID, sourceID string) error {
+	if s.resourceLimit == nil {
+		return nil
+	}
+	var tx usage.DBTX
+	if t, ok := store.TxFromContext(ctx); ok {
+		tx = t
+	}
+	if err := s.resourceLimit.AdmitSubscription(ctx, tx, projectID, sourceID); err != nil {
+		return limitSeamError("create "+string(usage.LimitSubscriptionsPerSource), err)
 	}
 	return nil
 }

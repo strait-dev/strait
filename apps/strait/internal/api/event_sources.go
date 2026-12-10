@@ -270,6 +270,9 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 		TargetID: req.TargetID, FilterExpr: req.FilterExpr, Enabled: enabled,
 		CreatedBy: actorFromContext(ctx),
 	}
+	if err := s.admitSubscription(ctx, projectID, input.SourceID); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateEventSubscription(ctx, sub); err != nil {
 		return nil, internalError("failed to create event subscription", err)
 	}

@@ -179,7 +179,7 @@ Every error response follows the same shape:
 |`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
 |`rate_limited`|429|Too many requests. Wait and retry.|
 |`enqueue_throttled`|429|Per-job or per-project enqueue throttle exceeded. Retry with backoff.|
-|`limit_exceeded`|429|A per-project limit from `USAGE_LIMITS` refused the call. The body names the limit. See [Usage API](/api-reference/usage).|
+|`limit_exceeded`|429, 409|A per-project limit refused the call. The body names the limit. `409` is a full event source (`subscriptions_per_source`). See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
 |`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff.|
 |`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
