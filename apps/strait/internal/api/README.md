@@ -69,8 +69,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    `requirePermission`, and `refuseUnwritableProject` (a suspended or deleting project answers before
    any work). `requireUUIDPath` is attached by the router `routes()` registers on, so a new route needs
    nothing: every path parameter is a uuid key unless `path_ids.go` lists it as text. A parameter that
-   is no UUID is a 404 before the handler runs; every spelling of a UUID (hyphenated or not, braced,
-   urn) is accepted and reaches the handler in canonical form. Ids in a query or a body are spelled the
+   is no UUID is a 404 before the handler runs; every spelling Postgres reads (a hyphen or none after
+   each group of four digits, braces, either case) and the urn form are accepted and reach the handler
+   in canonical form. Ids in a query or a body are spelled the
    same way when they are bound (`huma_bridge.go`): every field named `ids`, `..._id` or `..._ids` is
    a uuid key unless `path_ids.go` lists it as text.
 4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any

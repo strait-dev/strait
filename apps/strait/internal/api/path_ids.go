@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"slices"
@@ -33,9 +34,9 @@ func isTextPathParam(pattern, name string) bool {
 // byte included. Ids in a query string or a body are checked by request
 // validation and answer 400 there.
 //
-// A UUID is what google/uuid accepts: hyphenated or not, braced or as a urn, in
-// either case. The handler gets the canonical form, so that what compares ids as
-// text (a cache key, a channel name, a policy) sees one spelling of each.
+// A UUID is what canonicalUUID reads. The handler gets the canonical form, so
+// that what compares ids as text (a cache key, a channel name, a policy) sees one
+// spelling of each.
 //
 // A server built without a database pool (a unit test over a mock store) has no
 // uuid key to protect and takes the ids its store takes.
@@ -59,13 +60,44 @@ func (s *Server) requireUUIDPath(next http.Handler) http.Handler {
 	})
 }
 
-// canonicalUUID reads an id a caller wrote, in any spelling google/uuid takes as
-// valid, and returns the one form ids are compared in.
+// canonicalUUID reads an id a caller wrote and returns the one form ids are
+// compared in. It takes every spelling Postgres's uuid input takes, since a
+// spelling left as written names the same row to a statement and another id to a
+// comparison in this process, and the urn form google/uuid takes besides.
 func canonicalUUID(value string) (string, bool) {
-	if uuid.Validate(value) != nil {
+	if uuid.Validate(value) == nil {
+		return uuid.MustParse(value).String(), true
+	}
+	return postgresUUID(value)
+}
+
+// postgresUUID reads value as string_to_uuid of Postgres does: 32 hex digits in
+// either case, with an optional hyphen after each group of four but the last,
+// the whole optionally in braces.
+func postgresUUID(value string) (string, bool) {
+	if inner, braced := strings.CutPrefix(value, "{"); braced {
+		closed := false
+		if value, closed = strings.CutSuffix(inner, "}"); !closed {
+			return "", false
+		}
+	}
+	var id uuid.UUID
+	for i := range id {
+		if len(value) < 2 {
+			return "", false
+		}
+		if _, err := hex.Decode(id[i:i+1], []byte(value[:2])); err != nil {
+			return "", false
+		}
+		value = value[2:]
+		if i%2 == 1 && i < len(id)-1 {
+			value = strings.TrimPrefix(value, "-")
+		}
+	}
+	if value != "" {
 		return "", false
 	}
-	return uuid.MustParse(value).String(), true
+	return id.String(), true
 }
 
 // A field of a query or a body named "ids", "..._id" or "..._ids" holds a uuid
