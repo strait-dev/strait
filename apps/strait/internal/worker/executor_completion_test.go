@@ -242,12 +242,13 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 	require.Len(t, store.statusUpdates(), 3)
 }
 
-func TestCompleteRunKeepsTheResultThroughAFullDatabase(t *testing.T) {
+func TestCompleteRunKeepsTheResultTheDatabaseDidNotTake(t *testing.T) {
 	t.Parallel()
 
-	for name, code := range map[string]string{
-		"DUR-102 a full disk does not drop the result of a run the endpoint finished":             "53100",
-		"DUR-074 an exhausted lock table does not drop the result of a run the endpoint finished": "53200",
+	for name, refusal := range map[string]error{
+		"DUR-102 a full disk does not drop the result of a run the endpoint finished":             &pgconn.PgError{Code: "53100"},
+		"DUR-074 an exhausted lock table does not drop the result of a run the endpoint finished": &pgconn.PgError{Code: "53200"},
+		"DUR-072 a refused connection does not drop the result of a run the endpoint finished":    refusedConnectError(context.Background(), t),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -256,7 +257,7 @@ func TestCompleteRunKeepsTheResultThroughAFullDatabase(t *testing.T) {
 			store := &mockExecutorStore{
 				updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 					if attempts.Add(1) == 1 {
-						return fmt.Errorf("move runs: %w", &pgconn.PgError{Code: code})
+						return fmt.Errorf("move runs: %w", refusal)
 					}
 					return nil
 				},

@@ -43,8 +43,9 @@ func refusedConnectError(ctx context.Context, t *testing.T) error {
 
 // TestIsRetryablePostgresError_PgxClassification pins how the classifier reads
 // real pgx errors. pgx 5.13 made pgconn.SafeToRetry unwrap with errors.As, so a
-// wrapped error that reports SafeToRetry is retryable; a connect error, which
-// does not report it, is not.
+// wrapped error that reports SafeToRetry is retryable. A connect error does not
+// report it, but nothing was sent, so it is retried too unless the caller gave
+// up or the server answered with a reason that will not pass.
 func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
 	t.Parallel()
 
@@ -66,7 +67,7 @@ func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
 		{name: "DUR-074 out of shared memory", err: fmt.Errorf("move runs: %w", &pgconn.PgError{Code: "53200"}), want: true},
 		{name: "DUR-072 the server is shutting down", err: &pgconn.PgError{Code: "57P01"}, want: true},
 		{name: "DUR-072 the server crashed", err: &pgconn.PgError{Code: "57P02"}, want: true},
-		{name: "connect refused", err: refusedConnectError(context.Background(), t), want: false},
+		{name: "DUR-072 connect refused", err: fmt.Errorf("move runs: %w", refusedConnectError(context.Background(), t)), want: true},
 		{name: "connect with a canceled context", err: refusedConnectError(canceled, t), want: false},
 		{name: "plain context cancel", err: context.Canceled, want: false},
 		{name: "plain deadline exceeded", err: context.DeadlineExceeded, want: true},

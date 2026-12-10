@@ -25,7 +25,9 @@ func isRetryablePostgresError(err error) bool {
 
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {
-		return false
+		// No server answered a connection that was never made, so nothing was sent.
+		var connectErr *pgconn.ConnectError
+		return errors.As(err, &connectErr) && !errors.Is(err, context.Canceled)
 	}
 
 	switch pgErr.Code {
