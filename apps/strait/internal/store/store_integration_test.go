@@ -6614,7 +6614,7 @@ func TestGetKnownActor_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	actor, err := q.GetKnownActor(ctx, "nonexistent")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrKnownActorNotFound)
 	require.Nil(t, actor)
 }
 

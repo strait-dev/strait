@@ -148,7 +148,7 @@ func (s *StepCallback) loadDefinition(ctx context.Context, wfRun *domain.Workflo
 		switch {
 		case err == nil:
 			return d, nil
-		case !errors.Is(err, errSnapshotNotFound):
+		case !errors.Is(err, storepkg.ErrWorkflowSnapshotNotFound):
 			s.logger.Warn("failed to load snapshot, falling back to live table",
 				"workflow_run_id", wfRun.ID, "snapshot_id", wfRun.WorkflowSnapshotID, "error", err)
 		}

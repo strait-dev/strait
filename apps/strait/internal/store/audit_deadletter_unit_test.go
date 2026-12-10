@@ -422,7 +422,7 @@ func TestAuditDeadletterByProjectAndGetUnit(t *testing.T) {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
 		got, err = New(db).GetAuditEventDeadletter(context.Background(), "missing", "project-1")
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrAuditDeadletterNotFound)
 		require.Nil(t, got)
 
 		scanErr := errors.New("scan failed")

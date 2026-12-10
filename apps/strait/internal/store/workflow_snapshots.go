@@ -128,7 +128,7 @@ func (q *Queries) GetWorkflowSnapshot(ctx context.Context, projectID, id string)
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrWorkflowSnapshotNotFound
 		}
 		return nil, fmt.Errorf("get workflow snapshot: %w", err)
 	}

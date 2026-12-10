@@ -3,7 +3,6 @@ package workflow
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 
 	straitcache "strait/internal/cache"
@@ -45,8 +44,6 @@ type snapshotCache = straitcache.Tier[snapshotKey, *definition]
 // snapshotCacheSteps bounds the cache by the steps it holds.
 const snapshotCacheSteps = 100_000
 
-var errSnapshotNotFound = errors.New("workflow snapshot not found")
-
 func newSnapshotCache() *snapshotCache {
 	return straitcache.NewTier[snapshotKey, *definition](straitcache.TierConfig[snapshotKey, *definition]{
 		Name:          "workflow_snapshot_definition",
@@ -71,7 +68,7 @@ func (s *StepCallback) snapshotDefinition(ctx context.Context, run *domain.Workf
 			return nil, err
 		}
 		if snapshot == nil {
-			return nil, errSnapshotNotFound
+			return nil, storepkg.ErrWorkflowSnapshotNotFound
 		}
 		parsed, err := storepkg.ParseSnapshotDefinition(snapshot.Definition)
 		if err != nil {

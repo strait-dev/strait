@@ -111,7 +111,7 @@ func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
 	require.NoError(t, q.DeleteJobSLO(ctx, slo.ID))
 
 	got, err := q.GetJobSLO(ctx, slo.ID)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrJobSLONotFound)
 	require.Nil(t, got)
 }
 
@@ -182,7 +182,7 @@ func TestSLO_GetJobSLO_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	got, err := q.GetJobSLO(ctx, newID())
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrJobSLONotFound)
 	require.Nil(t, got)
 }
 
@@ -812,7 +812,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	got, err := q.GetWorkflowSnapshot(ctx, newID(), newID())
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrWorkflowSnapshotNotFound)
 	require.Nil(t, got)
 }
 
@@ -842,7 +842,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant(t *testing.T) {
 	require.NotNil(t, owned)
 
 	other, err := q.GetWorkflowSnapshot(ctx, testutil.ID("project-wf-snap-attacker-"+newID()), snapshot.ID)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrWorkflowSnapshotNotFound)
 	require.Nil(t, other, "snapshot must not resolve under a different project")
 }
 
@@ -973,6 +973,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
@@ -1009,6 +1010,7 @@ func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay-job"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
@@ -1030,6 +1032,7 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	if _, err := q.EnqueueRunWebhook(ctx, job, run, 3); err != nil {
 		require.Failf(t, "test failure",
 
@@ -1062,6 +1065,7 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *test
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count-delivered"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	delivery, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 

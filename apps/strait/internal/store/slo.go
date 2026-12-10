@@ -120,7 +120,7 @@ func (q *Queries) GetJobSLO(ctx context.Context, id string) (*domain.JobSLO, err
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrJobSLONotFound
 		}
 		return nil, fmt.Errorf("get job slo: %w", err)
 	}

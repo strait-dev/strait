@@ -709,6 +709,9 @@ func (q *Queries) GetWorkerTask(ctx context.Context, taskID string) (*domain.Wor
 		&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt,
 		&resultStatus, &resultOutput, &resultError, &resultDurationMS, &resultReceivedAt,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkerTaskNotFound
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get worker task: %w", err)
 	}

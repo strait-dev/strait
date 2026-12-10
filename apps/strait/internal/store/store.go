@@ -68,6 +68,11 @@ var (
 	ErrWorkerNotFound                   = errors.New("worker not found")
 	ErrWebhookDeliveryNotFound          = errors.New("webhook delivery not found")
 	ErrEventTriggerNotFound             = errors.New("event trigger not found")
+	ErrAuditDeadletterNotFound          = errors.New("audit dead letter not found")
+	ErrJobSLONotFound                   = errors.New("slo not found")
+	ErrKnownActorNotFound               = errors.New("known actor not found")
+	ErrWorkerTaskNotFound               = errors.New("worker task not found")
+	ErrWorkflowSnapshotNotFound         = errors.New("workflow snapshot not found")
 	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
 	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
 )

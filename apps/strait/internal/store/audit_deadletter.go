@@ -218,9 +218,9 @@ func parseAuditDeadletterCursor(cursor string) (time.Time, string, error) {
 }
 
 // GetAuditEventDeadletter fetches a single deadletter event by id,
-// constrained to projectID for tenant isolation. Returns ErrNotFound-style
-// nil, nil when the row doesn't exist or belongs to a different project —
-// callers must map nil to a 404 without leaking cross-tenant existence.
+// constrained to projectID for tenant isolation. A row that doesn't exist or
+// belongs to a different project is ErrAuditDeadletterNotFound either way, so
+// a caller's 404 leaks no cross-tenant existence.
 func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID string) (*domain.AuditEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAuditEventDeadletter")
 	defer span.End()
@@ -242,7 +242,7 @@ func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID str
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrAuditDeadletterNotFound
 		}
 		return nil, fmt.Errorf("get audit deadletter: %w", err)
 	}

@@ -379,14 +379,14 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 			},
 		},
 		{
-			name: "secrets not found returns empty",
+			name: "secrets not found is a missing subscription",
 			run: func(t *testing.T) {
 				t.Helper()
 				db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}}
 				current, previous, grace, err := New(db).GetWebhookSubscriptionSecrets(context.Background(), "missing")
-				require.NoError(t, err)
+				require.ErrorIs(t, err, ErrWebhookSubscriptionNotFound)
 				require.Empty(t, current)
 				require.Empty(t, previous)
 				require.Nil(t, grace)

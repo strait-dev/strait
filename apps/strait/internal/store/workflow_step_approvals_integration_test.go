@@ -248,7 +248,7 @@ func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
 
 	// Not found.
 	_, err = q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, "nonexistent-ref")
-	require.Error(t, err)
+	require.ErrorIs(t, err, store.ErrWorkflowStepRunNotFound)
 }
 
 func TestGetWorkflowStepApprovalByStepRunID_NotFound(t *testing.T) {

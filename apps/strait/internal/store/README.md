@@ -83,6 +83,9 @@ created by Strait v1 is refused.
 
 ## Invariants and gotchas
 
+- **A missing record is a typed error.** A getter of one record by its id returns its `Err...NotFound`. A
+  lookup that asks whether a record has something (a checkpoint, an event wait, an open worker task) returns
+  nil and no error. `nil_id_integration_test.go` lists both kinds with the nil UUID; add a new getter there.
 - **Scope guards (tests, not conventions).** `TestScopedWritesBind` fails for a scoped or `projectID` write
   that does not bind its project; a method may stay unbound only if it is in `takesProjectUnbound` or
   `boundByCaller` in `scoped_write_test.go` with a reason. `unscopedReads` in `unscoped_reads_test.go` lists

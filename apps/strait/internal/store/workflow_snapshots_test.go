@@ -168,7 +168,7 @@ func TestGetWorkflowSnapshot(t *testing.T) {
 		}
 
 		got, err := New(db).GetWorkflowSnapshot(context.Background(), "project-1", "missing")
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrWorkflowSnapshotNotFound)
 		require.Nil(t, got)
 	})
 

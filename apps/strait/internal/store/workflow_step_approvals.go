@@ -186,7 +186,14 @@ func (q *Queries) GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRun
 		FROM workflow_step_runs
 		WHERE workflow_run_id = $1 AND step_ref = $2`
 
-	return scanWorkflowStepRun(q.db.QueryRow(ctx, query, workflowRunID, stepRef))
+	stepRun, err := scanWorkflowStepRun(q.db.QueryRow(ctx, query, workflowRunID, stepRef))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkflowStepRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get step run by workflow run and ref: %w", err)
+	}
+	return stepRun, nil
 }
 
 // GetStepRunByWorkflowRunAndRefScoped is GetStepRunByWorkflowRunAndRef for a step run of a workflow

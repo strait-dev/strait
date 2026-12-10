@@ -141,7 +141,7 @@ func TestAuditDeadletter_MarkReclaimed_PersistsMarker(t *testing.T) {
 	))
 
 	got, err := q.GetAuditEventDeadletter(ctx, testutil.ID("dlq-marker-1"), testutil.ID("proj-marker"))
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrAuditDeadletterNotFound)
 	require.Nil(t, got)
 
 	_, _, infos, err := q.ListAuditEventsDeadletterWithAttempts(ctx, 100)

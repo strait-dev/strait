@@ -360,7 +360,7 @@ func (q *Queries) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptio
 	err := q.db.QueryRow(ctx, query, subscriptionID).Scan(&secret, &previousSecret, &graceExpiresAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", nil, nil
+			return "", "", nil, ErrWebhookSubscriptionNotFound
 		}
 		return "", "", nil, fmt.Errorf("get webhook subscription secrets: %w", err)
 	}
