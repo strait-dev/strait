@@ -22,12 +22,12 @@ import (
 )
 
 // TestRoutesAnswerAMalformedPathIDWith404 walks the route table, streams and the SDK plane
-// included, and calls every route once per uuid path parameter, with that parameter set to text that is no UUID and every other parameter
-// to an absent but well-formed id. The server's pool reports refusals as in a deployment. The
-// answer is the route's own 404 "not found", sent before the handler runs: never a 500, never a 400,
-// and a body that carries nothing of a statement or a driver. The SDK plane answers 403 instead,
-// because a run token is compared with the run id of the path before anything else reads it. A
-// route added later is in the table, so it is covered without a change here.
+// included, and calls every route once per uuid path parameter, with that parameter set to text
+// that is no UUID and every other parameter to an absent but well-formed id. The answer is the
+// route's own 404 "not found", sent before the handler runs: never a 500, never a 400, and a body
+// that carries nothing of a statement or a driver. The SDK plane answers 403 instead, because a
+// run token is compared with the run id of the path before anything else reads it. A route added
+// later is in the table, so it is covered without a change here.
 func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 	ctx := context.Background()
 	api := newAppRoleAPI(t)

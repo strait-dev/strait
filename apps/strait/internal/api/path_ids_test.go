@@ -154,6 +154,34 @@ func TestRequireUUIDPath(t *testing.T) {
 		assert.Equal(t, "v2", call.params["versionID"])
 	})
 
+	t.Run("REST-256 a mount keeps the middlewares of its With", func(t *testing.T) {
+		t.Parallel()
+		deny := func(http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+		}
+		reached := 0
+		mounted := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			reached++
+			w.WriteHeader(http.StatusOK)
+		})
+		mux := chi.NewRouter()
+		var r chi.Router = idCheckedRouter{Router: mux, check: database.requireUUIDPath}
+		r.With(deny).Mount("/denied", mounted)
+		r.Mount("/jobs/{jobID}/files", mounted)
+		serve := func(path string) int {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			return rec.Code
+		}
+
+		assert.Equal(t, http.StatusForbidden, serve("/denied"))
+		assert.Equal(t, http.StatusForbidden, serve("/denied/deeper"))
+		assert.Equal(t, http.StatusNotFound, serve("/jobs/nope/files/a"))
+		assert.Zero(t, reached)
+		assert.Equal(t, http.StatusOK, serve("/jobs/"+id+"/files/a"))
+		assert.Equal(t, 1, reached)
+	})
+
 	t.Run("REST-222 a server with no database pool takes the ids its store takes", func(t *testing.T) {
 		t.Parallel()
 		rec, call := servePathID(&Server{}, http.MethodGet, "/jobs/job-1")

@@ -95,6 +95,11 @@ func (c idCheckedRouter) Route(pattern string, fn func(chi.Router)) chi.Router {
 	})
 }
 
+// Mount puts a handler behind the same chain as an endpoint, or the middlewares
+// of its With would be dropped. Only the parameters of the mount pattern are
+// checked: a mounted router reads its own.
+func (c idCheckedRouter) Mount(pattern string, h http.Handler) { c.endpoint().Mount(pattern, h) }
+
 func (c idCheckedRouter) Handle(pattern string, h http.Handler) { c.endpoint().Handle(pattern, h) }
 
 func (c idCheckedRouter) HandleFunc(pattern string, h http.HandlerFunc) {
