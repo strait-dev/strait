@@ -10,6 +10,7 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"strait/internal/store"
+	"strait/internal/workflow"
 )
 
 const (
@@ -52,11 +53,14 @@ func answerOf(err error) errorAnswer {
 }
 
 // answerOfCause reads an error that names no status: a value the database or the
-// store refused, a write that lost to a concurrent one (or gave up waiting for
-// it), or a failure of the server.
+// store refused, a run of a project that cannot run, a write that lost to a
+// concurrent one (or gave up waiting for it), or a failure of the server.
 func answerOfCause(cause error) errorAnswer {
 	if status, message, refused := store.RefusalOf(cause); refused {
 		return errorAnswer{status: status, body: APIError{Message: message}, cause: cause}
+	}
+	if errors.Is(cause, workflow.ErrProjectNotRunnable) {
+		return errorAnswer{status: http.StatusNotFound, body: APIError{Message: "project not found or not active"}, cause: cause}
 	}
 	if store.IsTxConflict(cause) || errors.Is(store.ClassifyDBError(cause), store.ErrLockTimeout) {
 		return errorAnswer{status: http.StatusServiceUnavailable, body: APIError{Message: concurrentWriteMessage}, cause: cause}

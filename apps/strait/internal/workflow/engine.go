@@ -77,6 +77,10 @@ type workflowCanaryStore interface {
 	GetWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error)
 }
 
+// ErrProjectNotRunnable refuses a workflow run in a project that does not exist,
+// was deleted or is suspended.
+var ErrProjectNotRunnable = errors.New("project is not active for workflow execution")
+
 type projectExecutionStateStore interface {
 	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
 }
@@ -415,7 +419,7 @@ func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, p
 			return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
 		}
 		if !runnable {
-			return nil, "", false, fmt.Errorf("project %s is not active for workflow execution", projectID)
+			return nil, "", false, fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
 		}
 	}
 	// A schedule's overlap is judged on the live definition, the one the

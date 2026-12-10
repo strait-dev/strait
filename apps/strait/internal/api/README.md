@@ -93,8 +93,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    request. When `err` is a statement the database refused (a duplicate, a missing or referenced row,
    a value it cannot store) the answer is the client error `store.RefusalOf` names, so no handler maps
    a constraint by hand. A deadlock, a serialization failure or a lock wait that timed out answers 503
-   asking for a retry. Any other failure is a 500, logged with its cause and request id. A 4xx or a
-   503 a handler chose is never rewritten.
+   asking for a retry, and a workflow run refused because its project cannot run answers 404. Any
+   other failure is a 500, logged with its cause and request id. A 4xx or a 503 a handler chose is
+   never rewritten.
 
    A bulk request runs each item through `runItem` (`bulk_item.go`): a savepoint of its own, the same
    reading of its error, and no idempotency replay when the server failed an item.

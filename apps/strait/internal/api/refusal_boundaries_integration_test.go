@@ -412,3 +412,19 @@ func TestStepActionRefusalsOfTheEngine(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowTriggerInAProjectThatDoesNotExist(t *testing.T) {
+	api := newDispatchAPI(t)
+	projectID := testutil.ID("no-such-project")
+	job := testutil.MustCreateJob(t, context.Background(), api.admin, &testutil.JobOpts{ProjectID: &projectID})
+	rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+		`","name":"orphan","slug":"orphan","steps":[{"step_ref":"work","step_type":"job","job_id":"`+job.ID+`"}]}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	workflowID := jsonField(t, rec.Body.String(), "id")
+
+	t.Run("REST-293 the trigger is refused, not a server error", func(t *testing.T) {
+		rec := api.internal(http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+		assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "project not found or not active")
+	})
+}
