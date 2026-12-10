@@ -309,6 +309,8 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked
   run, before and after the commit (DUR-062, RUNS-185). The test holds the job's park lock to stop
   the transaction there.
+- `drain_test.go`: a worker stopped with SIGTERM while it holds every slot of a job with
+  `max_concurrency`, with the drain outlasting its calls and ending before them (RUNS-197).
 
 ## Changing it
 
