@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -56,63 +58,17 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 
 	var resp BatchCreateJobsResponse
 	for i, jobReq := range req.Jobs {
-		if err := s.validateCreateJobFields(ctx, &jobReq); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		execMode, err := s.resolveAndCheckExecMode(ctx, &jobReq)
+		// A statement the database refuses aborts the transaction it ran on, so
+		// each item has a savepoint of its own: one refused item leaves the
+		// others to be created.
+		var job *domain.Job
+		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
+			var err error
+			job, err = s.createBatchJob(itemCtx, jobReq)
+			return err
+		})
 		if err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		signingSecret, err := s.resolveCreateJobSigningSecret(jobReq)
-		if err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: "failed to encrypt endpoint signing secret"})
-			continue
-		}
-
-		job := &domain.Job{
-			ProjectID:             jobReq.ProjectID,
-			GroupID:               jobReq.GroupID,
-			Name:                  jobReq.Name,
-			Slug:                  jobReq.Slug,
-			Description:           jobReq.Description,
-			Cron:                  jobReq.Cron,
-			PayloadSchema:         jobReq.PayloadSchema,
-			Tags:                  jobReq.Tags,
-			EndpointURL:           jobReq.EndpointURL,
-			EndpointSigningSecret: signingSecret,
-			FallbackEndpointURL:   jobReq.FallbackEndpointURL,
-			MaxAttempts:           jobReq.MaxAttempts,
-			TimeoutSecs:           jobReq.TimeoutSecs,
-			MaxConcurrency:        jobReq.MaxConcurrency,
-			ExecutionWindowCron:   jobReq.ExecutionWindowCron,
-			Timezone:              jobReq.Timezone,
-			RateLimitMax:          jobReq.RateLimitMax,
-			RateLimitWindowSecs:   jobReq.RateLimitWindowSecs,
-			DedupWindowSecs:       jobReq.DedupWindowSecs,
-			RunTTLSecs:            jobReq.RunTTLSecs,
-			RetryStrategy:         jobReq.RetryStrategy,
-			RetryDelaysSecs:       jobReq.RetryDelaysSecs,
-			RetryPolicy:           jobReq.RetryPolicy,
-			RunTimeoutSecs:        jobReq.RunTimeoutSecs,
-			RetryPriorityBoost:    jobReq.RetryPriorityBoost,
-			EnvironmentID:         jobReq.EnvironmentID,
-			Enabled:               true,
-			ExecutionMode:         execMode,
-			Queue:                 normalizeJobQueueName(jobReq.QueueName),
-			CronOverlapPolicy:     domain.CronOverlapPolicy(jobReq.CronOverlapPolicy),
-			VersionPolicy:         domain.VersionPolicyPin,
-			CreatedBy:             actorFromContext(ctx),
-			UpdatedBy:             actorFromContext(ctx),
-		}
-
-		if err := s.admitCreateJob(ctx, job); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		if err := s.store.CreateJob(ctx, job); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
+			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(ctx, i, err)})
 			continue
 		}
 
@@ -138,17 +94,88 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	return &BatchCreateJobsOutput{Body: resp}, nil
 }
 
-func batchJobErrorMessage(err error) string {
-	if err == nil {
-		return ""
+// createBatchJob validates, admits and stores one job of a batch.
+func (s *Server) createBatchJob(ctx context.Context, jobReq CreateJobRequest) (*domain.Job, error) {
+	if err := s.validateCreateJobFields(ctx, &jobReq); err != nil {
+		return nil, err
 	}
-	var rse *rawStatusError
-	if errors.As(err, &rse) {
-		if msg, ok := rse.body.(string); ok && msg != "" {
-			return msg
-		}
+	execMode, err := s.resolveAndCheckExecMode(ctx, &jobReq)
+	if err != nil {
+		return nil, err
 	}
-	return err.Error()
+	signingSecret, err := s.resolveCreateJobSigningSecret(jobReq)
+	if err != nil {
+		return nil, internalError("failed to encrypt endpoint signing secret", err)
+	}
+
+	job := &domain.Job{
+		ProjectID:             jobReq.ProjectID,
+		GroupID:               jobReq.GroupID,
+		Name:                  jobReq.Name,
+		Slug:                  jobReq.Slug,
+		Description:           jobReq.Description,
+		Cron:                  jobReq.Cron,
+		PayloadSchema:         jobReq.PayloadSchema,
+		Tags:                  jobReq.Tags,
+		EndpointURL:           jobReq.EndpointURL,
+		EndpointSigningSecret: signingSecret,
+		FallbackEndpointURL:   jobReq.FallbackEndpointURL,
+		MaxAttempts:           jobReq.MaxAttempts,
+		TimeoutSecs:           jobReq.TimeoutSecs,
+		MaxConcurrency:        jobReq.MaxConcurrency,
+		ExecutionWindowCron:   jobReq.ExecutionWindowCron,
+		Timezone:              jobReq.Timezone,
+		RateLimitMax:          jobReq.RateLimitMax,
+		RateLimitWindowSecs:   jobReq.RateLimitWindowSecs,
+		DedupWindowSecs:       jobReq.DedupWindowSecs,
+		RunTTLSecs:            jobReq.RunTTLSecs,
+		RetryStrategy:         jobReq.RetryStrategy,
+		RetryDelaysSecs:       jobReq.RetryDelaysSecs,
+		RetryPolicy:           jobReq.RetryPolicy,
+		RunTimeoutSecs:        jobReq.RunTimeoutSecs,
+		RetryPriorityBoost:    jobReq.RetryPriorityBoost,
+		EnvironmentID:         jobReq.EnvironmentID,
+		Enabled:               true,
+		ExecutionMode:         execMode,
+		Queue:                 normalizeJobQueueName(jobReq.QueueName),
+		CronOverlapPolicy:     domain.CronOverlapPolicy(jobReq.CronOverlapPolicy),
+		VersionPolicy:         domain.VersionPolicyPin,
+		CreatedBy:             actorFromContext(ctx),
+		UpdatedBy:             actorFromContext(ctx),
+	}
+
+	if err := s.admitCreateJob(ctx, job); err != nil {
+		return nil, err
+	}
+	if err := s.store.CreateJob(ctx, job); err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
+// batchJobErrorMessage is what the caller is told about an item that was not
+// created: the message of a refusal the API or the database chose, and for any
+// other failure only the request id, with the cause in the log.
+func batchJobErrorMessage(ctx context.Context, index int, err error) string {
+	if errors.Is(err, store.ErrJobSlugConflict) {
+		return err.Error()
+	}
+	var statusErr huma.StatusError
+	if errors.As(err, &statusErr) && statusErr.GetStatus() < http.StatusInternalServerError {
+		return statusErr.Error()
+	}
+	if _, public, refused := store.RefusalOf(err); refused {
+		return public
+	}
+	cause := err
+	var failure *internalServerError
+	if errors.As(err, &failure) {
+		cause = failure.cause
+	}
+	requestID := chimw.GetReqID(ctx)
+	slog.ErrorContext(ctx, "batch job create failed", "index", index,
+		"project_id", projectIDFromContext(ctx), "request_id", requestID, "error", cause)
+	return fmt.Sprintf("internal error (request id %s)", requestID)
 }
 
 // BatchEnableJobsInput is the typed input for batch enabling jobs.
