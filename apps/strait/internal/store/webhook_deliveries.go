@@ -98,6 +98,7 @@ func webhookDeliveryPayload(d *domain.WebhookDelivery) json.RawMessage {
 }
 
 // NewRunWebhookDelivery is the delivery of a job's own webhook for the state run is in.
+// That state must be final: the webhook says how the run ended.
 func NewRunWebhookDelivery(job *domain.Job, run *domain.JobRun, maxAttempts int) (RunDelivery, error) {
 	switch {
 	case job == nil:
@@ -110,6 +111,8 @@ func NewRunWebhookDelivery(job *domain.Job, run *domain.JobRun, maxAttempts int)
 		return RunDelivery{}, errors.New("missing job id")
 	case job.WebhookURL == "":
 		return RunDelivery{}, errors.New("missing webhook url")
+	case !run.Status.IsFinal():
+		return RunDelivery{}, errors.New("run is not in a final state")
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = 3

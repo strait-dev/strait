@@ -85,6 +85,19 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 			map[string]any{"result": json.RawMessage(`{"ok":true}`)})
 	}
 
+	t.Run("EVT-137 a job with no webhook URL completes with no delivery", func(t *testing.T) {
+		t.Parallel()
+		run, job, completions := batchedRun()
+		job.WebhookURL = ""
+		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
+
+		require.NoError(t, complete(exec, context.Background(), run, job))
+
+		moves := completions.written()
+		require.Len(t, moves, 1)
+		assert.Empty(t, moves[0].Deliveries)
+	})
+
 	t.Run("USE-056 a final move carries the debt of the run's cost, at the rate of its mode", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {

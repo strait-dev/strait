@@ -204,7 +204,7 @@ func TestWebhookDeliveryRunWebhookUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return enqueueErr }}
 		}
-		_, err = New(db).EnqueueRunWebhook(context.Background(), &domain.Job{WebhookURL: "https://example.com"}, &domain.JobRun{ID: "run-1", JobID: "job-1"}, 1)
+		_, err = New(db).EnqueueRunWebhook(context.Background(), &domain.Job{WebhookURL: "https://example.com"}, &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateFailed}, 1)
 		require.ErrorContains(t, err, "enqueue run webhook")
 		require.ErrorIs(t, err, enqueueErr)
 	})
@@ -513,4 +513,51 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 		_, err = scanClaimedWebhookDelivery(&mockRow{scanFn: func(...any) error { return scanErr }})
 		require.ErrorIs(t, err, scanErr)
 	})
+}
+
+// EVT-137: a job webhook announces how a run ended. A run that can still move,
+// a job with no URL, or a missing job or run writes nothing.
+func TestRunWebhookNeedsAFinishedRunAndAURL(t *testing.T) {
+	t.Parallel()
+
+	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/webhook"}
+	run := func(state domain.RunStateName) *domain.JobRun {
+		return &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "project-1", Status: state}
+	}
+	type refusal struct {
+		name string
+		job  *domain.Job
+		run  *domain.JobRun
+	}
+	cases := []refusal{
+		{"empty URL", &domain.Job{ID: "job-1"}, run(domain.RunStateCompleted)},
+		{"nil job", nil, run(domain.RunStateCompleted)},
+		{"nil run", job, nil},
+		{"run with no state", job, run("")},
+	}
+	for _, state := range domain.RunStates() {
+		if !state.IsFinal() {
+			cases = append(cases, refusal{string(state) + " run", job, run(state)})
+		}
+	}
+	for _, tc := range cases {
+		t.Run("EVT-137 nothing is created for a "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := New(scopedRefusingDB{t}).EnqueueRunWebhook(context.Background(), tc.job, tc.run, 3)
+
+			require.Error(t, err)
+		})
+	}
+
+	for _, state := range domain.FinalRunStates() {
+		t.Run("EVT-137 a "+string(state)+" run is announced", func(t *testing.T) {
+			t.Parallel()
+
+			built, err := NewRunWebhookDelivery(job, run(state), 3)
+
+			require.NoError(t, err)
+			require.Equal(t, "run."+string(state), built.EventType)
+		})
+	}
 }
