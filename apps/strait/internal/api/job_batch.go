@@ -64,7 +64,7 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 		var job *domain.Job
 		err := s.withTriggerTx(ctx, nil, func(itemCtx context.Context, _ store.DBTX) error {
 			var err error
-			job, err = s.createBatchJob(itemCtx, jobReq)
+			job, err = s.createJob(itemCtx, jobReq)
 			return err
 		})
 		if err != nil {
@@ -94,72 +94,10 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	return &BatchCreateJobsOutput{Body: resp}, nil
 }
 
-// createBatchJob validates, admits and stores one job of a batch.
-func (s *Server) createBatchJob(ctx context.Context, jobReq CreateJobRequest) (*domain.Job, error) {
-	if err := s.validateCreateJobFields(ctx, &jobReq); err != nil {
-		return nil, err
-	}
-	execMode, err := s.resolveAndCheckExecMode(ctx, &jobReq)
-	if err != nil {
-		return nil, err
-	}
-	signingSecret, err := s.resolveCreateJobSigningSecret(jobReq)
-	if err != nil {
-		return nil, internalError("failed to encrypt endpoint signing secret", err)
-	}
-
-	job := &domain.Job{
-		ProjectID:             jobReq.ProjectID,
-		GroupID:               jobReq.GroupID,
-		Name:                  jobReq.Name,
-		Slug:                  jobReq.Slug,
-		Description:           jobReq.Description,
-		Cron:                  jobReq.Cron,
-		PayloadSchema:         jobReq.PayloadSchema,
-		Tags:                  jobReq.Tags,
-		EndpointURL:           jobReq.EndpointURL,
-		EndpointSigningSecret: signingSecret,
-		FallbackEndpointURL:   jobReq.FallbackEndpointURL,
-		MaxAttempts:           jobReq.MaxAttempts,
-		TimeoutSecs:           jobReq.TimeoutSecs,
-		MaxConcurrency:        jobReq.MaxConcurrency,
-		ExecutionWindowCron:   jobReq.ExecutionWindowCron,
-		Timezone:              jobReq.Timezone,
-		RateLimitMax:          jobReq.RateLimitMax,
-		RateLimitWindowSecs:   jobReq.RateLimitWindowSecs,
-		DedupWindowSecs:       jobReq.DedupWindowSecs,
-		RunTTLSecs:            jobReq.RunTTLSecs,
-		RetryStrategy:         jobReq.RetryStrategy,
-		RetryDelaysSecs:       jobReq.RetryDelaysSecs,
-		RetryPolicy:           jobReq.RetryPolicy,
-		RunTimeoutSecs:        jobReq.RunTimeoutSecs,
-		RetryPriorityBoost:    jobReq.RetryPriorityBoost,
-		EnvironmentID:         jobReq.EnvironmentID,
-		Enabled:               true,
-		ExecutionMode:         execMode,
-		Queue:                 normalizeJobQueueName(jobReq.QueueName),
-		CronOverlapPolicy:     domain.CronOverlapPolicy(jobReq.CronOverlapPolicy),
-		VersionPolicy:         domain.VersionPolicyPin,
-		CreatedBy:             actorFromContext(ctx),
-		UpdatedBy:             actorFromContext(ctx),
-	}
-
-	if err := s.admitCreateJob(ctx, job); err != nil {
-		return nil, err
-	}
-	if err := s.store.CreateJob(ctx, job); err != nil {
-		return nil, err
-	}
-	return job, nil
-}
-
 // batchJobErrorMessage is what the caller is told about an item that was not
 // created: the message of a refusal the API or the database chose, and for any
 // other failure only the request id, with the cause in the log.
 func batchJobErrorMessage(ctx context.Context, index int, err error) string {
-	if errors.Is(err, store.ErrJobSlugConflict) {
-		return err.Error()
-	}
 	var statusErr huma.StatusError
 	if errors.As(err, &statusErr) && statusErr.GetStatus() < http.StatusInternalServerError {
 		return statusErr.Error()

@@ -71,8 +71,29 @@ type CreateJobOutput struct {
 }
 
 func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*CreateJobOutput, error) {
-	req := input.Body
+	job, err := s.createJob(ctx, input.Body)
+	if err != nil {
+		return nil, err
+	}
 
+	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, "job", job.ID, map[string]any{
+		"name":           job.Name,
+		"slug":           job.Slug,
+		"cron":           job.Cron,
+		"execution_mode": string(job.ExecutionMode),
+		"group_id":       job.GroupID,
+		"environment_id": job.EnvironmentID,
+		"enabled":        job.Enabled,
+	})
+
+	return &CreateJobOutput{Body: job}, nil
+}
+
+// createJob validates, admits and stores one job and tells the caches and the
+// analytics export about it. It is the one way a create request becomes a job:
+// the single route and each item of a batch run it. Each route writes its own
+// audit event.
+func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
 	if err := s.validateCreateJobFields(ctx, &req); err != nil {
 		return nil, err
 	}
@@ -163,17 +184,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 
 	s.enqueueJobMetadata(job)
 
-	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, "job", job.ID, map[string]any{
-		"name":           job.Name,
-		"slug":           job.Slug,
-		"cron":           job.Cron,
-		"execution_mode": string(job.ExecutionMode),
-		"group_id":       job.GroupID,
-		"environment_id": job.EnvironmentID,
-		"enabled":        job.Enabled,
-	})
-
-	return &CreateJobOutput{Body: job}, nil
+	return job, nil
 }
 
 func (s *Server) resolveCreateJobSigningSecret(req CreateJobRequest) (string, error) {
