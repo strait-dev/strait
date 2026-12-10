@@ -1310,7 +1310,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 
 	// Transition the run to its terminal state.
 	finishedAt := time.Now()
-	fields := map[string]any{"finished_at": finishedAt, "cost_owed": store.FlatRunCostOwed(domain.ExecutionModeWorker)}
+	fields := map[string]any{"finished_at": finishedAt}
 	if tr.ErrorMessage != "" {
 		fields["error"] = tr.ErrorMessage
 	}
@@ -1534,7 +1534,6 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			} else {
 				reconcileFields := map[string]any{
 					"finished_at": time.Now(),
-					"cost_owed":   store.FlatRunCostOwed(domain.ExecutionModeWorker),
 				}
 				if len(t.OutputJson) > 0 {
 					reconcileFields["result"] = copyJSONBytes(t.OutputJson)
@@ -1692,7 +1691,6 @@ func (s *workerService) reconcileMarkFailed(ctx context.Context, scope store.Pro
 	fields := map[string]any{
 		"finished_at":    time.Now(),
 		"failure_reason": reason,
-		"cost_owed":      store.FlatRunCostOwed(domain.ExecutionModeWorker),
 	}
 	target := domain.RunStateDeadLetter
 	trim := s.deadLetterCap.TrimOnEntry()

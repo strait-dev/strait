@@ -49,7 +49,7 @@ func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.J
 		Fields:     completion.fields,
 		Claim:      store.RunClaim(ctx, run.ID),
 		Deliveries: deliveries,
-		CostOwed:   e.costOwedBy(job),
+		Charge:     &store.RunCharge{},
 	}
 	if completion.to == domain.RunStateDeadLetter {
 		move.DeadLetterLimits = e.deadLetterTrim()
@@ -62,7 +62,7 @@ func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.J
 	if err != nil && move.ClosedCircuit != "" {
 		e.clearCircuitSuccessSample(endpointKey)
 	}
-	if err == nil && move.CostOwed != nil && move.CostOwed.Settled {
+	if err == nil && e.runCostRecorder != nil && move.Charge.Settled {
 		e.noteCostSettled(run.ID)
 	}
 	return err

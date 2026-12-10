@@ -38,10 +38,11 @@ func TestRunMoveEffectsDropTheStartOfARunOnlyWhenNothingStarts(t *testing.T) {
 }
 
 func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
-	plain := runMoveRow{move: &RunMove{To: domain.RunStateCompleted}}
+	plain := runMoveRow{move: &RunMove{To: domain.RunStatePaused}}
+	ends := runMoveRow{move: &RunMove{To: domain.RunStateCompleted}}
 	into := runMoveRow{move: &RunMove{To: domain.RunStateRunning}}
 	circuit := runMoveRow{move: &RunMove{To: domain.RunStateFailed, ClosedCircuit: "https://e.example"}}
-	costed := runMoveRow{move: &RunMove{To: domain.RunStateCompleted, CostOwed: &RunCostOwed{}}}
+	requeue := runMoveRow{move: &RunMove{To: domain.RunStateQueued}}
 
 	for _, tc := range []struct {
 		name       string
@@ -49,14 +50,14 @@ func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 		deliveries runDeliveryRows
 		want       int
 	}{
-		{"plain", []runMoveRow{plain}, nil, 0},
+		{"plain", []runMoveRow{plain, requeue}, nil, 0},
 		{"into running", []runMoveRow{plain, into}, nil, runBatchIntoRunning},
-		{"circuit", []runMoveRow{circuit}, nil, runBatchCircuits},
-		{"cost", []runMoveRow{costed}, nil, runBatchCosts},
+		{"circuit", []runMoveRow{circuit}, nil, runBatchCircuits | runBatchEndings},
+		{"ends a run", []runMoveRow{plain, ends}, nil, runBatchEndings},
 		{"deliveries", []runMoveRow{plain}, runDeliveryRows{{}}, runBatchDeliveries},
 		{
-			"all", []runMoveRow{into, circuit, costed}, runDeliveryRows{{}},
-			runBatchDeliveries | runBatchCircuits | runBatchCosts | runBatchIntoRunning,
+			"all", []runMoveRow{into, circuit, ends}, runDeliveryRows{{}},
+			runBatchDeliveries | runBatchCircuits | runBatchEndings | runBatchIntoRunning,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,7 +70,7 @@ func TestRunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
 	markers := map[int]string{
 		runBatchDeliveries:  "run_deliveries AS",
 		runBatchCircuits:    "run_circuits AS",
-		runBatchCosts:       "run_costs AS",
+		runBatchEndings:     "run_charged AS",
 		runBatchIntoRunning: "run_slot_take AS",
 	}
 	for shape, statement := range runBatchStatements {

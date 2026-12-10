@@ -25,10 +25,15 @@ func TestRunCostRecorderSweepOwed(t *testing.T) {
 		t.Helper()
 		f := newBudgetFixture(t)
 		claim := f.claim(t)
+		if workerMode {
+			_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET dispatch_mode = 'worker' WHERE id = $1`, claim.RunID)
+			require.NoError(t, err)
+		}
+		// A budget keeps the move from writing the cost itself, so it leaves the debt.
+		f.projectBudget(t, domain.CostPeriodDay, 1_000_000, domain.CostBudgetHold)
 		results, err := q.MoveRuns(ctx, []store.RunMove{{
 			RunID: claim.RunID, From: domain.RunStateRunning, To: domain.RunStateCompleted, Claim: claim.Generation,
-			Fields:   map[string]any{"finished_at": time.Now()},
-			CostOwed: &store.RunCostOwed{WorkerMode: workerMode},
+			Fields: map[string]any{"finished_at": time.Now()},
 		}})
 		require.NoError(t, err)
 		require.NoError(t, results[0])

@@ -31,7 +31,9 @@ Days and months begin at midnight in the project's timezone. For an organization
 
 ## Reporting what a run costs
 
-Strait records its own flat price for each completed run. A run can also report what it spends itself, for example on a model provider, so that your budgets count it.
+Strait records its own flat price once for each run that made a call, however the run ends: completed, failed, dead-lettered, timed out, or canceled. A run that never made a call is not charged, such as one canceled while it was still queued, or one a budget refused or held before its call. A call that Strait itself failed to make (`failure_reason` `system_error`) is not charged either.
+
+A run can also report what it spends itself, for example on a model provider, so that your budgets count it.
 
 Call the SDK endpoint from your job with the run token Strait sent in the `X-Run-Token` header. Send the **total** this execution has spent so far, not the amount since the last call:
 

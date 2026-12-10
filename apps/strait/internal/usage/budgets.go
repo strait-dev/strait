@@ -63,6 +63,8 @@ type BudgetTx interface {
 		budgets []domain.CostBudgetWindow) (bool, map[string]domain.CostUse, error)
 	AnnounceCostBreach(ctx context.Context, scope store.ProjectScope, breach domain.CostBreach) (bool, error)
 	OpenCostHold(ctx context.Context, scope store.ProjectScope, hold domain.CostHold) error
+	// RecordUncalledClaim keeps a claim that was held before its call from being charged.
+	RecordUncalledClaim(ctx context.Context, scope store.ProjectScope, runID string) error
 	CloseCostHold(ctx context.Context, scope store.ProjectScope, runID, releasedBy string, approved []string) (bool, error)
 	GetCostHold(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostHold, error)
 	ApprovedCostBudgets(ctx context.Context, scope store.ProjectScope, runID string) ([]string, error)

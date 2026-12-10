@@ -47,8 +47,8 @@ Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, 
 Writes a run's state, attempt and claim through `store` (`MoveRuns`, `UpdateRunStatus`), the run's webhook
 delivery rows with the move that ends it, the endpoint circuit and health score rows, and the heartbeat of
 `run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, workflows and the
-step run of a pipeline job. It never writes `usage_daily` or the cost ledger directly: a final move carries
-`RunMove.CostOwed` and `usage` settles the rest.
+step run of a pipeline job. It never writes `usage_daily` or the cost ledger directly: the store records the
+cost with the final move and `usage` settles what is left owed (`RunMove.Charge`).
 
 ## How it works
 
@@ -77,7 +77,7 @@ step run of a pipeline job. It never writes `usage_daily` or the cost ledger dir
    spends a snooze, bounded by `MAX_SNOOZE_COUNT` and `maxSnoozeDelay` (24 h), and the wake time is held to
    the run's expiry in SQL.
 5. **Complete.** `completeRunWithWebhook` builds a `store.RunMove` (the state change, the job's own webhook
-   delivery, the endpoint circuit to close, the dead-letter trim limits, and `CostOwed`) and submits it to the
+   delivery, the endpoint circuit to close, the dead-letter trim limits, and `Charge`) and submits it to the
    completion coalescer.
 
 ### Completion group commit

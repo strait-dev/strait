@@ -131,6 +131,8 @@ func admissionBackoff(failures int) time.Duration {
 func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, job *domain.Job, reason string) {
 	transition := newSystemFailureTransition(run, reason, time.Now())
 	transition.fields = terminalStatusFields(transition.finished, reason, domain.FailureReasonNonRetryable)
+	// The run was refused before its call, so this claim of it is not charged.
+	transition.fields["no_call"] = true
 	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
 	if err := e.endRun(ctx, run, transition); err != nil {
 		e.logger.Error("failed to end refused run", "run_id", run.ID, "job_id", run.JobID, "error", err)

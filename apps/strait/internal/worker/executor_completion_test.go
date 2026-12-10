@@ -98,29 +98,6 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		assert.Empty(t, moves[0].Deliveries)
 	})
 
-	t.Run("USE-056 a final move carries the debt of the run's cost, at the rate of its mode", func(t *testing.T) {
-		t.Parallel()
-		for _, tc := range []struct {
-			mode domain.ExecutionMode
-			want orcstore.RunCostOwed
-		}{
-			{mode: domain.ExecutionModeHTTP, want: orcstore.RunCostOwed{AmountMicroUSD: domain.HTTPRunCostMicroUSD}},
-			{mode: domain.ExecutionModeWorker, want: orcstore.RunCostOwed{WorkerMode: true, AmountMicroUSD: domain.WorkerRunCostMicroUSD}},
-		} {
-			run, job, completions := batchedRun()
-			job.ExecutionMode = tc.mode
-			exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
-			exec.runCostRecorder = &fakeRunCostRecorder{}
-
-			require.NoError(t, complete(exec, context.Background(), run, job))
-
-			moves := completions.written()
-			require.Len(t, moves, 1, tc.mode)
-			require.NotNil(t, moves[0].CostOwed, tc.mode)
-			assert.Equal(t, tc.want, *moves[0].CostOwed, tc.mode)
-		}
-	})
-
 	t.Run("USE-057 a move that wrote the cost leaves nothing for the recorder, and one that did not does", func(t *testing.T) {
 		t.Parallel()
 		for _, settled := range []bool{true, false} {
@@ -144,16 +121,16 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		}
 	})
 
-	t.Run("USE-056 a move owes nothing when no recorder is set", func(t *testing.T) {
+	t.Run("USE-057 a worker with no recorder keeps no note of a settled cost", func(t *testing.T) {
 		t.Parallel()
 		run, job, completions := batchedRun()
+		completions.settlesCost = true
 		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
 
 		require.NoError(t, complete(exec, context.Background(), run, job))
 
-		moves := completions.written()
-		require.Len(t, moves, 1)
-		assert.Nil(t, moves[0].CostOwed)
+		_, left := exec.costSettled.Load(run.ID)
+		assert.False(t, left, "nothing would consume it")
 	})
 
 	t.Run("EVT-121 EVT-136 the move carries the claim, the job webhook and the endpoint circuit", func(t *testing.T) {
@@ -559,8 +536,8 @@ func newCompletionTestExecutor(t *testing.T, s *mockExecutorStore, completions *
 type fakeCompletionStore struct {
 	batchErr error
 	rowErr   error
-	// settlesCost makes the store answer a move that owes a cost as the statement does when it
-	// writes the cost with the move.
+	// settlesCost makes the store answer a move that asks about its cost as the statement does
+	// when it leaves no debt.
 	settlesCost bool
 	holdBusy    chan struct{} // holds the write of the run named busyRun
 	holding     atomic.Bool
@@ -582,8 +559,8 @@ func (f *fakeCompletionStore) MoveRuns(_ context.Context, moves []orcstore.RunMo
 	f.moves = append(f.moves, moves...)
 	if f.settlesCost {
 		for i := range moves {
-			if moves[i].CostOwed != nil {
-				moves[i].CostOwed.Settled = true
+			if moves[i].Charge != nil {
+				moves[i].Charge.Settled = true
 			}
 		}
 	}

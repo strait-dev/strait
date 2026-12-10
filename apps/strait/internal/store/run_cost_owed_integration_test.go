@@ -55,24 +55,23 @@ func TestRunCostOwed(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
-	t.Run("USE-056 a move that owes a cost writes the debt in the same statement", func(t *testing.T) {
+	t.Run("USE-056 a move that ends a run under a budget writes the debt in the same statement", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-owed-move")
 		budgetProject(t, ctx, q, project)
 		http, httpClaim := batchRun(t, ctx, q, project)
 		worker, workerClaim := batchRun(t, ctx, q, project)
-		free, freeClaim := batchRun(t, ctx, q, project)
+		require.NoError(t, execSQL(ctx, `UPDATE runs SET dispatch_mode = 'worker' WHERE id = $1`, worker.ID))
+		retried, retriedClaim := batchRun(t, ctx, q, project)
 		refused, refusedClaim := batchRun(t, ctx, q, project)
 		require.NoError(t, q.UpdateRunStatus(ctx, refused.ID, domain.RunStateRunning, domain.RunStateCanceled, nil))
+		require.NoError(t, execSQL(ctx, `DELETE FROM run_cost_owed WHERE run_id = $1`, refused.ID))
 
-		moves := []store.RunMove{
-			completion(http, httpClaim), completion(worker, workerClaim),
-			completion(free, freeClaim), completion(refused, refusedClaim),
-		}
-		moves[0].CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}
-		moves[1].CostOwed = &store.RunCostOwed{WorkerMode: true, AmountMicroUSD: 20}
-		moves[3].CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}
-		results, err := q.MoveRuns(ctx, moves)
+		requeue := completion(retried, retriedClaim)
+		requeue.To, requeue.Fields = domain.RunStateQueued, map[string]any{"attempt": 2}
+		results, err := q.MoveRuns(ctx, []store.RunMove{
+			completion(http, httpClaim), completion(worker, workerClaim), requeue, completion(refused, refusedClaim),
+		})
 		require.NoError(t, err)
 		require.ErrorIs(t, results[3], store.ErrRunConflict)
 
@@ -82,8 +81,8 @@ func TestRunCostOwed(t *testing.T) {
 		n, workerMode = owedRows(t, ctx, worker.ID)
 		assert.Equal(t, 1, n)
 		assert.True(t, workerMode, "the worker rate is kept with the debt")
-		n, _ = owedRows(t, ctx, free.ID)
-		assert.Zero(t, n, "a move that owes nothing writes no debt")
+		n, _ = owedRows(t, ctx, retried.ID)
+		assert.Zero(t, n, "a move that does not end the run writes no debt")
 		n, _ = owedRows(t, ctx, refused.ID)
 		assert.Zero(t, n, "a refused move leaves no debt")
 	})
@@ -93,9 +92,7 @@ func TestRunCostOwed(t *testing.T) {
 		project := testutil.ID("project-owed-settle")
 		budgetProject(t, ctx, q, project)
 		run, claim := batchRun(t, ctx, q, project)
-		move := completion(run, claim)
-		move.CostOwed = &store.RunCostOwed{}
-		results, err := q.MoveRuns(ctx, []store.RunMove{move})
+		results, err := q.MoveRuns(ctx, []store.RunMove{completion(run, claim)})
 		require.NoError(t, err)
 		require.NoError(t, results[0])
 		scope, err := store.NewProjectScope(project)
@@ -123,9 +120,7 @@ func TestRunCostOwed(t *testing.T) {
 		project := testutil.ID("project-owed-other")
 		budgetProject(t, ctx, q, project)
 		run, claim := batchRun(t, ctx, q, project)
-		move := completion(run, claim)
-		move.CostOwed = &store.RunCostOwed{}
-		_, err := q.MoveRuns(ctx, []store.RunMove{move})
+		_, err := q.MoveRuns(ctx, []store.RunMove{completion(run, claim)})
 		require.NoError(t, err)
 		scope, err := store.NewProjectScope(project)
 		require.NoError(t, err)
@@ -145,21 +140,21 @@ func TestRunCostOwed(t *testing.T) {
 		a, aClaim := batchRun(t, ctx, q, project)
 		b, bClaim := batchRun(t, ctx, q, project)
 		w, wClaim := batchRun(t, ctx, q, project)
+		require.NoError(t, execSQL(ctx, `UPDATE runs SET dispatch_mode = 'worker' WHERE id = $1`, w.ID))
 		moves := []store.RunMove{completion(a, aClaim), completion(b, bClaim), completion(w, wClaim)}
 		for i := range moves {
-			moves[i].CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}
+			moves[i].Charge = &store.RunCharge{}
 		}
-		moves[2].CostOwed = &store.RunCostOwed{WorkerMode: true, AmountMicroUSD: 25}
 
 		results, err := q.MoveRuns(ctx, moves)
 
 		require.NoError(t, err)
 		for i, result := range results {
 			require.NoError(t, result, i)
-			assert.True(t, moves[i].CostOwed.Settled, "move %d wrote its cost", i)
+			assert.True(t, moves[i].Charge.Settled, "move %d wrote its cost", i)
 		}
-		assert.Equal(t, costBooks{Ledger: 1, Daily: 65}, readCostBooks(t, ctx, a.ID, project),
-			"one meter row holds the three runs: 20 + 20 + 25")
+		assert.Equal(t, costBooks{Ledger: 1, Daily: 2*domain.HTTPRunCostMicroUSD + domain.WorkerRunCostMicroUSD},
+			readCostBooks(t, ctx, a.ID, project), "one meter row holds the three runs")
 		assert.Equal(t, 1, readCostBooks(t, ctx, b.ID, project).Ledger)
 		var mode, org string
 		var amount int64
@@ -167,42 +162,38 @@ func TestRunCostOwed(t *testing.T) {
 			`SELECT dispatch_mode, org_id, compute_cost_microusd FROM billing_cost_events WHERE run_id = $1`, w.ID).
 			Scan(&mode, &org, &amount))
 		assert.Equal(t, "worker", mode)
-		assert.Equal(t, int64(25), amount)
+		assert.EqualValues(t, domain.WorkerRunCostMicroUSD, amount)
 		var key string
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
 			`SELECT idempotency_key FROM billing_cost_events WHERE run_id = $1`, a.ID).Scan(&key))
 		assert.Equal(t, store.RunCostKey(a.ID), key, "the recorder's key, so a recorder that runs anyway writes nothing twice")
 	})
 
-	t.Run("USE-057 a move with no amount, or a run under a budget or a reservation, leaves the debt", func(t *testing.T) {
+	t.Run("USE-057 a run under a budget or a reservation leaves the debt", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-inline-debt")
-		noAmount, noAmountClaim := batchRun(t, ctx, q, project)
 		reserved, reservedClaim := batchRun(t, ctx, q, project)
 		require.NoError(t, execSQL(ctx,
 			`INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd)
 			 SELECT id, project_id, definition_id, ready_generation, 20 FROM runs WHERE id = $1`, reserved.ID))
-		moves := []store.RunMove{completion(noAmount, noAmountClaim), completion(reserved, reservedClaim)}
-		moves[0].CostOwed = &store.RunCostOwed{}
-		moves[1].CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}
+		move := completion(reserved, reservedClaim)
+		move.Charge = &store.RunCharge{}
 
-		_, err := q.MoveRuns(ctx, moves)
+		_, err := q.MoveRuns(ctx, []store.RunMove{move})
 
 		require.NoError(t, err)
-		assert.False(t, moves[0].CostOwed.Settled)
-		assert.False(t, moves[1].CostOwed.Settled)
-		assert.Equal(t, costBooks{Owed: 1}, readCostBooks(t, ctx, noAmount.ID, project))
+		assert.False(t, move.Charge.Settled)
 		assert.Equal(t, costBooks{Owed: 1}, readCostBooks(t, ctx, reserved.ID, project))
 
 		mustClean(t, ctx)
 		budgeted := testutil.ID("project-inline-budgeted")
 		budgetProject(t, ctx, q, budgeted)
 		run, claim := batchRun(t, ctx, q, budgeted)
-		move := completion(run, claim)
-		move.CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}
+		move = completion(run, claim)
+		move.Charge = &store.RunCharge{}
 		_, err = q.MoveRuns(ctx, []store.RunMove{move})
 		require.NoError(t, err)
-		assert.False(t, move.CostOwed.Settled)
+		assert.False(t, move.Charge.Settled)
 		assert.Equal(t, costBooks{Owed: 1}, readCostBooks(t, ctx, run.ID, budgeted), "a budget is applied by the recorder")
 	})
 
@@ -214,12 +205,12 @@ func TestRunCostOwed(t *testing.T) {
 			`INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd, run_id)
 			 VALUES ($1, '', $2, CURRENT_DATE, 'http', 20, $3)`, store.RunCostKey(run.ID), project, run.ID))
 		move := completion(run, claim)
-		move.CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}
+		move.Charge = &store.RunCharge{}
 
 		_, err := q.MoveRuns(ctx, []store.RunMove{move})
 
 		require.NoError(t, err)
-		assert.False(t, move.CostOwed.Settled)
+		assert.False(t, move.Charge.Settled)
 		assert.Equal(t, 1, readCostBooks(t, ctx, run.ID, project).Ledger)
 		assert.Equal(t, int64(0), readCostBooks(t, ctx, run.ID, project).Daily, "no second meter amount")
 	})
@@ -230,15 +221,9 @@ func TestRunCostOwed(t *testing.T) {
 		budgetProject(t, ctx, q, project)
 		old, oldClaim := batchRun(t, ctx, q, project)
 		fresh, freshClaim := batchRun(t, ctx, q, project)
-		for _, run := range []struct {
-			run   *domain.JobRun
-			claim int64
-		}{{old, oldClaim}, {fresh, freshClaim}} {
-			move := completion(run.run, run.claim)
-			move.CostOwed = &store.RunCostOwed{WorkerMode: run.run == old}
-			_, err := q.MoveRuns(ctx, []store.RunMove{move})
-			require.NoError(t, err)
-		}
+		require.NoError(t, execSQL(ctx, `UPDATE runs SET dispatch_mode = 'worker' WHERE id = $1`, old.ID))
+		_, err := q.MoveRuns(ctx, []store.RunMove{completion(old, oldClaim), completion(fresh, freshClaim)})
+		require.NoError(t, err)
 		require.NoError(t, execSQL(ctx, `UPDATE run_cost_owed SET owed_at = now() - interval '5 minutes' WHERE run_id = $1`, old.ID))
 
 		owed, err := q.ListOwedRunCosts(ctx, store.NewSystemScope("test"), time.Minute, 10)

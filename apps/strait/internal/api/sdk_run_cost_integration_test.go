@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,6 +99,46 @@ func TestRUNS146_RunsEndedByTheSDKAreCharged(t *testing.T) {
 			call()
 
 			assert.Equal(t, runCost{Owed: 1}, readRunCost(t, api, projectID, run.ID))
+		})
+	}
+}
+
+// TestRUNS146_RunsCanceledThroughTheAPIAreCharged pins that canceling a run whose call is out
+// costs what ending it any other way would, once, under the role the server connects with.
+func TestRUNS146_RunsCanceledThroughTheAPIAreCharged(t *testing.T) {
+	api := newAppRoleAPI(t)
+	ctx := context.Background()
+
+	cancels := []struct {
+		name string
+		call func(projectID, runID string) *httptest.ResponseRecorder
+	}{
+		{name: "cancel", call: func(projectID, runID string) *httptest.ResponseRecorder {
+			return api.internal(http.MethodDelete, "/v1/runs/"+runID, projectID, "")
+		}},
+		{name: "bulk cancel", call: func(projectID, runID string) *httptest.ResponseRecorder {
+			return api.internal(http.MethodPost, "/v1/runs/bulk-cancel", projectID, `{"run_ids":["`+runID+`"]}`)
+		}},
+	}
+	for _, cancel := range cancels {
+		t.Run("RUNS-146 "+cancel.name+" of a running run charges it once", func(t *testing.T) {
+			projectID := newAppProject(t, api, "cancel-cost-"+testutil.ID(t.Name()))
+			job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
+			queued := domain.RunStateQueued
+			run := testutil.MustCreateRun(t, ctx, api.admin, job, &testutil.RunOpts{Status: &queued})
+			require.NoError(t, api.admin.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning,
+				map[string]any{"started_at": time.Now()}))
+
+			w := cancel.call(projectID, run.ID)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			repeat := cancel.call(projectID, run.ID)
+			assert.Less(t, repeat.Code, http.StatusInternalServerError, repeat.Body.String())
+
+			stored, err := api.admin.GetRun(ctx, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateCanceled, stored.Status)
+			assert.Equal(t, runCost{LedgerRows: 1, Ledger: domain.HTTPRunCostMicroUSD, Meter: domain.HTTPRunCostMicroUSD},
+				readRunCost(t, api, projectID, run.ID))
 		})
 	}
 }

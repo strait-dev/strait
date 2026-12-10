@@ -365,7 +365,10 @@ func (b *Budgets) admit(ctx context.Context, scope store.ProjectScope, set domai
 		case domain.CostBudgetBlock:
 			return tx.DeleteCostReservation(ctx, scope, claim.RunID)
 		case domain.CostBudgetHold:
-			return b.hold(ctx, tx, scope, claim, decision)
+			if err := b.hold(ctx, tx, scope, claim, decision); err != nil {
+				return err
+			}
+			return tx.RecordUncalledClaim(ctx, scope, claim.RunID)
 		default:
 			return tx.ReserveRunCost(ctx, scope, admission.Reservation, admission.ChargeKey)
 		}

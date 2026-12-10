@@ -1,0 +1,456 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// chargedOnce is the books of a run charged the flat HTTP cost, and uncharged those of a run
+// that owes nothing.
+var (
+	chargedOnce = costBooks{Ledger: 1, Daily: domain.HTTPRunCostMicroUSD}
+	uncharged   = costBooks{}
+)
+
+// chargeFixture drives runs of one job of one project along the moves a deployment makes.
+type chargeFixture struct {
+	q   *store.Queries
+	job *domain.Job
+}
+
+func newChargeFixture(t *testing.T, ctx context.Context) chargeFixture {
+	t.Helper()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	return chargeFixture{q: q, job: mustCreateJob(t, ctx, q, testutil.ID("project-charge"))}
+}
+
+func (f chargeFixture) books(t *testing.T, ctx context.Context, run *domain.JobRun) costBooks {
+	t.Helper()
+	return readCostBooks(t, ctx, run.ID, f.job.ProjectID)
+}
+
+func (f chargeFixture) move(t *testing.T, ctx context.Context, run *domain.JobRun, from, to domain.RunStateName, fields map[string]any) {
+	t.Helper()
+	require.NoError(t, f.q.UpdateRunStatus(ctx, run.ID, from, to, fields))
+}
+
+// queued is a run that was never claimed.
+func (f chargeFixture) queued(t *testing.T, ctx context.Context, opts ...func(*domain.JobRun)) *domain.JobRun {
+	t.Helper()
+	run := baseRun(f.job, newID())
+	for _, opt := range opts {
+		opt(run)
+	}
+	require.NoError(t, f.q.CreateRun(ctx, run))
+	return run
+}
+
+// claimed is a run a claim moved into running, which opens the attempt of its call.
+func (f chargeFixture) claimed(t *testing.T, ctx context.Context, opts ...func(*domain.JobRun)) *domain.JobRun {
+	t.Helper()
+	run := f.queued(t, ctx, opts...)
+	f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning, nil)
+	return run
+}
+
+// retrying is a run whose first call failed and that waits for its second.
+func (f chargeFixture) retrying(t *testing.T, ctx context.Context, opts ...func(*domain.JobRun)) *domain.JobRun {
+	t.Helper()
+	run := f.claimed(t, ctx, opts...)
+	f.move(t, ctx, run, domain.RunStateRunning, domain.RunStateQueued, map[string]any{"attempt": 2, "started_at": nil})
+	return run
+}
+
+// reached returns a run in state that made a call, or, with called false, one that made none.
+// It returns nil for a pair no run can be in.
+func (f chargeFixture) reached(t *testing.T, ctx context.Context, state domain.RunStateName, called bool, opts ...func(*domain.JobRun)) *domain.JobRun {
+	t.Helper()
+	switch {
+	case state == domain.RunStateScheduled && !called:
+		return f.queued(t, ctx, append(slices.Clone(opts), func(run *domain.JobRun) {
+			at := time.Now().Add(time.Hour)
+			run.Status, run.ScheduledAt = domain.RunStateScheduled, &at
+		})...)
+	case state == domain.RunStateQueued && !called:
+		return f.queued(t, ctx, opts...)
+	case state == domain.RunStateQueued:
+		return f.retrying(t, ctx, opts...)
+	case state == domain.RunStateRunning && called:
+		return f.claimed(t, ctx, opts...)
+	case state == domain.RunStateWaiting:
+		run := f.claimed(t, ctx, opts...)
+		var fields map[string]any
+		if !called {
+			// A snooze: the run waits for its wake time and its claim made no call.
+			fields = map[string]any{"next_retry_at": time.Now().Add(time.Hour), "started_at": nil}
+		}
+		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStateWaiting, fields)
+		return run
+	case state == domain.RunStatePaused:
+		run := f.claimed(t, ctx, opts...)
+		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
+		if !called {
+			// A cost budget held the claim before its call.
+			require.NoError(t, f.q.RecordUncalledClaim(ctx, scopedProject(f.job.ProjectID), run.ID))
+		}
+		return run
+	default:
+		return nil
+	}
+}
+
+// singleMovers are the two ways one run is ended by the mover that names it.
+func (f chargeFixture) singleMovers() map[string]func(context.Context, *domain.JobRun, domain.RunStateName, domain.RunStateName, map[string]any) error {
+	return map[string]func(context.Context, *domain.JobRun, domain.RunStateName, domain.RunStateName, map[string]any) error{
+		"single move": func(ctx context.Context, run *domain.JobRun, from, to domain.RunStateName, fields map[string]any) error {
+			return f.q.UpdateRunStatus(ctx, run.ID, from, to, fields)
+		},
+		"batch move": func(ctx context.Context, run *domain.JobRun, from, to domain.RunStateName, fields map[string]any) error {
+			results, err := f.q.MoveRuns(ctx, []store.RunMove{{RunID: run.ID, From: from, To: to, Fields: fields}})
+			if err != nil {
+				return err
+			}
+			return results[0]
+		},
+	}
+}
+
+// TestRUNS146_EveryFinalMoveHasACostDecision lists every move of the move table into a final
+// state. A run that made a call is charged once when it ends, one that made none is not. A new
+// final move fails the test until it is listed here with its decision.
+func TestRUNS146_EveryFinalMoveHasACostDecision(t *testing.T) {
+	ctx := context.Background()
+
+	const (
+		charged = true
+		free    = false
+		// none marks a case no run can be in.
+		none = "none"
+	)
+	type decision any
+	moves := []struct {
+		from, to domain.RunStateName
+		// afterCall and withoutCall say whether the move charges a run that made a call, and
+		// one that made none.
+		afterCall, withoutCall decision
+	}{
+		{domain.RunStateScheduled, domain.RunStateCanceled, none, free},
+		{domain.RunStateScheduled, domain.RunStateExpired, none, free},
+		{domain.RunStateQueued, domain.RunStateCanceled, charged, free},
+		{domain.RunStateQueued, domain.RunStateExpired, charged, free},
+		{domain.RunStateQueued, domain.RunStateTimedOut, charged, free},
+		{domain.RunStateRunning, domain.RunStateCompleted, charged, none},
+		{domain.RunStateRunning, domain.RunStateFailed, charged, none},
+		{domain.RunStateRunning, domain.RunStateTimedOut, charged, none},
+		{domain.RunStateRunning, domain.RunStateCanceled, charged, none},
+		{domain.RunStateRunning, domain.RunStateDeadLetter, charged, none},
+		{domain.RunStateWaiting, domain.RunStateTimedOut, charged, free},
+		{domain.RunStateWaiting, domain.RunStateCanceled, charged, free},
+		{domain.RunStatePaused, domain.RunStateTimedOut, charged, free},
+		{domain.RunStatePaused, domain.RunStateCanceled, charged, free},
+	}
+
+	var legal, listed []stateMove
+	for _, from := range domain.RunStates() {
+		for _, to := range domain.NextRunStates(from) {
+			if to.IsFinal() {
+				legal = append(legal, stateMove{from, to})
+			}
+		}
+	}
+	for _, m := range moves {
+		listed = append(listed, stateMove{m.from, m.to})
+	}
+	require.ElementsMatch(t, legal, listed, "every move into a final state needs a cost decision here")
+
+	for _, m := range moves {
+		for _, c := range []struct {
+			name   string
+			called bool
+			want   decision
+		}{{"after a call", true, m.afterCall}, {"without a call", false, m.withoutCall}} {
+			if c.want == none {
+				continue
+			}
+			for mover := range (chargeFixture{}).singleMovers() {
+				t.Run("RUNS-146 "+string(m.from)+" to "+string(m.to)+" "+c.name+" by a "+mover, func(t *testing.T) {
+					f := newChargeFixture(t, ctx)
+					run := f.reached(t, ctx, m.from, c.called)
+					require.NotNil(t, run)
+					want := uncharged
+					if c.want == charged {
+						want = chargedOnce
+					}
+
+					require.NoError(t, f.singleMovers()[mover](ctx, run, m.from, m.to, moveFields(m.to)))
+
+					assert.Equal(t, want, f.books(t, ctx, run))
+					require.NoError(t, f.singleMovers()[mover](ctx, run, m.from, m.to, moveFields(m.to)),
+						"a repeat of the move succeeds")
+					assert.Equal(t, want, f.books(t, ctx, run), "a repeat charges nothing more")
+				})
+			}
+		}
+	}
+}
+
+// TestRUNS146_SetCancelsChargeTheRunsThatMadeACall covers every statement that cancels the runs
+// it selects itself.
+func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
+	ctx := context.Background()
+
+	cancels := []struct {
+		name string
+		// states are the states a run the statement selects can be in.
+		states []domain.RunStateName
+		// parented makes the run the child of another, and stepped the run of a pipeline step.
+		parented, stepped bool
+		cancel            func(ctx context.Context, f chargeFixture, run *domain.JobRun, parentID, workflowRunID string) error
+	}{
+		{name: "BulkCancelRuns", cancel: func(ctx context.Context, f chargeFixture, run *domain.JobRun, _, _ string) error {
+			_, err := f.q.BulkCancelRuns(ctx, []string{run.ID}, time.Now(), "stop")
+			return err
+		}},
+		{name: "BulkCancelRunsScoped", cancel: func(ctx context.Context, f chargeFixture, run *domain.JobRun, _, _ string) error {
+			_, err := f.q.BulkCancelRunsScoped(ctx, scopedProject(f.job.ProjectID), []string{run.ID}, time.Now(), "stop")
+			return err
+		}},
+		{name: "CancelActiveRunsForJob", cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, _, _ string) error {
+			_, err := f.q.CancelActiveRunsForJob(ctx, f.job.ID, "stop")
+			return err
+		}},
+		{name: "CancelChildRunsByParentIDs", parented: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, parentID, _ string) error {
+			_, err := f.q.CancelChildRunsByParentIDs(ctx, []string{parentID}, time.Now(), "stop")
+			return err
+		}},
+		{name: "CancelRunDescendants", parented: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, parentID, _ string) error {
+			_, err := f.q.CancelRunDescendants(ctx, parentID, time.Now(), "stop")
+			return err
+		}},
+		{name: "CancelJobRunsByWorkflowRun", stepped: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, _, workflowRunID string) error {
+			_, err := f.q.CancelJobRunsByWorkflowRun(ctx, workflowRunID, time.Now(), "stop")
+			return err
+		}},
+		{
+			name: "BulkCancelByFilterScoped", states: []domain.RunStateName{domain.RunStateScheduled, domain.RunStateQueued},
+			cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, _, _ string) error {
+				_, err := f.q.BulkCancelByFilterScoped(ctx, scopedProject(f.job.ProjectID),
+					store.BulkCancelFilter{JobID: f.job.ID}, time.Now(), "stop")
+				return err
+			},
+		},
+	}
+
+	for _, tc := range cancels {
+		states := tc.states
+		if states == nil {
+			states = []domain.RunStateName{
+				domain.RunStateScheduled, domain.RunStateQueued, domain.RunStateRunning,
+				domain.RunStateWaiting, domain.RunStatePaused,
+			}
+		}
+		for _, state := range states {
+			for _, called := range []bool{true, false} {
+				name := "without a call"
+				if called {
+					name = "after a call"
+				}
+				t.Run("RUNS-146 "+tc.name+" of a "+string(state)+" run "+name, func(t *testing.T) {
+					f := newChargeFixture(t, ctx)
+					var opts []func(*domain.JobRun)
+					var parentID, workflowRunID string
+					if tc.parented {
+						parent := f.queued(t, ctx)
+						parentID = parent.ID
+						opts = append(opts, func(run *domain.JobRun) { run.ParentRunID = parentID })
+					}
+					run := f.reached(t, ctx, state, called, opts...)
+					if run == nil {
+						t.Skip("no run can be in this state")
+					}
+					if tc.stepped {
+						workflowRunID = linkToWorkflowRun(t, ctx, f, run)
+					}
+					want := uncharged
+					if called {
+						want = chargedOnce
+					}
+
+					require.NoError(t, tc.cancel(ctx, f, run, parentID, workflowRunID))
+					stored, err := f.q.GetRun(ctx, run.ID)
+					require.NoError(t, err)
+					require.Equal(t, domain.RunStateCanceled, stored.Status)
+
+					assert.Equal(t, want, f.books(t, ctx, run))
+					require.NoError(t, tc.cancel(ctx, f, run, parentID, workflowRunID))
+					assert.Equal(t, want, f.books(t, ctx, run), "a second cancel charges nothing more")
+				})
+			}
+		}
+	}
+}
+
+func linkToWorkflowRun(t *testing.T, ctx context.Context, f chargeFixture, run *domain.JobRun) string {
+	t.Helper()
+	workflow := testutil.MustCreateWorkflow(t, ctx, f.q, &testutil.WorkflowOpts{ProjectID: &f.job.ProjectID})
+	step := testutil.MustCreateWorkflowStep(t, ctx, f.q, workflow.ID, &testutil.WorkflowStepOpts{JobID: &f.job.ID})
+	workflowRun := testutil.MustCreateWorkflowRun(t, ctx, f.q, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &f.job.ProjectID})
+	testutil.MustCreateWorkflowStepRun(t, ctx, f.q, workflowRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
+	return workflowRun.ID
+}
+
+// TestRUNS146_AttemptsThatMadeNoCall covers the endings that say their own claim made no call:
+// a platform failure (system_error) and a move that names it (no_call).
+func TestRUNS146_AttemptsThatMadeNoCall(t *testing.T) {
+	ctx := context.Background()
+
+	systemError := map[string]any{"failure_reason": domain.FailureReasonSystemError}
+	refused := map[string]any{"failure_reason": domain.FailureReasonNonRetryable, "no_call": true}
+
+	for mover := range (chargeFixture{}).singleMovers() {
+		for _, tc := range []struct {
+			name   string
+			run    func(t *testing.T, f chargeFixture) *domain.JobRun
+			fields map[string]any
+			want   costBooks
+		}{
+			{
+				name: "RUNS-141 a platform failure on the first attempt is not charged",
+				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.claimed(t, ctx) }, fields: systemError, want: uncharged,
+			},
+			{
+				name: "RUNS-141 a platform failure after a call that failed charges that call",
+				run: func(t *testing.T, f chargeFixture) *domain.JobRun {
+					run := f.retrying(t, ctx)
+					f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning, nil)
+					return run
+				}, fields: systemError, want: chargedOnce,
+			},
+			{
+				name: "RUNS-146 a run refused before its call is not charged",
+				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.claimed(t, ctx) }, fields: refused, want: uncharged,
+			},
+			{
+				name: "RUNS-146 a claim that stamps its own start time and is refused is not charged",
+				run: func(t *testing.T, f chargeFixture) *domain.JobRun {
+					run := f.queued(t, ctx)
+					f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning,
+						map[string]any{"started_at": time.Now().Add(-time.Second)})
+					return run
+				}, fields: refused, want: uncharged,
+			},
+			{
+				name: "RUNS-146 a run refused when it resumes a call it had made is charged",
+				run: func(t *testing.T, f chargeFixture) *domain.JobRun {
+					run := f.claimed(t, ctx)
+					f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
+					f.move(t, ctx, run, domain.RunStatePaused, domain.RunStateQueued, map[string]any{"started_at": nil})
+					f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning, nil)
+					return run
+				}, fields: refused, want: chargedOnce,
+			},
+		} {
+			t.Run(tc.name+" by a "+mover, func(t *testing.T) {
+				f := newChargeFixture(t, ctx)
+				run := tc.run(t, f)
+
+				require.NoError(t, f.singleMovers()[mover](ctx, run, domain.RunStateRunning, domain.RunStateDeadLetter, tc.fields))
+
+				assert.Equal(t, tc.want, f.books(t, ctx, run))
+			})
+		}
+	}
+}
+
+// TestRUNS146_ChargeUnderABudget pins that a run a budget applies to is left to the recorder,
+// whatever ends it.
+func TestRUNS146_ChargeUnderABudget(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("RUNS-146 a canceled run under a budget owes its cost once", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		budgetProject(t, ctx, f.q, f.job.ProjectID)
+		run := f.claimed(t, ctx)
+
+		_, err := f.q.BulkCancelRuns(ctx, []string{run.ID}, time.Now(), "stop")
+		require.NoError(t, err)
+
+		assert.Equal(t, costBooks{Owed: 1}, f.books(t, ctx, run))
+	})
+
+	t.Run("RUNS-146 a worker run is charged at the worker rate", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.claimed(t, ctx, func(run *domain.JobRun) { run.ExecutionMode = domain.ExecutionModeWorker })
+
+		_, err := f.q.BulkCancelRuns(ctx, []string{run.ID}, time.Now(), "stop")
+		require.NoError(t, err)
+
+		var mode string
+		var amount int64
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT dispatch_mode, compute_cost_microusd FROM billing_cost_events WHERE run_id = $1`, run.ID).Scan(&mode, &amount))
+		assert.Equal(t, "worker", mode)
+		assert.EqualValues(t, domain.WorkerRunCostMicroUSD, amount)
+	})
+}
+
+// TestRUNS146_RecordUncalledClaim pins what a claim held before its call leaves behind.
+func TestRUNS146_RecordUncalledClaim(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("RUNS-146 the held claim ends canceled and the run has no start deadline left", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.claimed(t, ctx, func(run *domain.JobRun) {
+			expires := time.Now().Add(time.Hour)
+			run.ExpiresAt = &expires
+		})
+		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
+
+		require.NoError(t, f.q.RecordUncalledClaim(ctx, scopedProject(f.job.ProjectID), run.ID))
+
+		var outcome string
+		var expires *time.Time
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			SELECT a.outcome, r.expires_at FROM runs r JOIN run_attempts a ON a.run_id = r.id WHERE r.id = $1`, run.ID).
+			Scan(&outcome, &expires))
+		assert.Equal(t, "canceled", outcome)
+		assert.Nil(t, expires, "a held run did not expire before, and does not now")
+	})
+
+	t.Run("RUNS-146 a claim that resumes a call it had made is left as it is", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.claimed(t, ctx)
+		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
+		f.move(t, ctx, run, domain.RunStatePaused, domain.RunStateQueued, map[string]any{"started_at": nil})
+		f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning, nil)
+		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
+
+		require.NoError(t, f.q.RecordUncalledClaim(ctx, scopedProject(f.job.ProjectID), run.ID))
+		f.move(t, ctx, run, domain.RunStatePaused, domain.RunStateCanceled, nil)
+
+		assert.Equal(t, chargedOnce, f.books(t, ctx, run))
+	})
+
+	t.Run("RUNS-146 another project's claim is not touched", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.claimed(t, ctx)
+		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
+
+		require.NoError(t, f.q.RecordUncalledClaim(ctx, scopedProject(newID()), run.ID))
+		f.move(t, ctx, run, domain.RunStatePaused, domain.RunStateCanceled, nil)
+
+		assert.Equal(t, chargedOnce, f.books(t, ctx, run))
+	})
+}

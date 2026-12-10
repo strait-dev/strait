@@ -103,14 +103,18 @@ created by Strait v1 is refused.
   by id the engine, worker, scheduler and gRPC server still make unscoped.
 - **Batched moves.** A batch writes only the fields in `runMoveFields`, answers each move alone, and its
   second return is a failure of the batch itself, after which some moves may have committed and a repeat is
-  safe. A move into `dead_letter` trims the queue in the same transaction. `RunMove.CostOwed` writes the
-  run's cost with the move when no budget applies, and a debt row otherwise; a move of one run does the same
-  with the `cost_owed` field.
+  safe. A move into `dead_letter` trims the queue in the same transaction.
+- **Every statement that ends a run records its cost** (`run_charge.go`): the move of one run, the batch and
+  the set cancels, so a caller cannot leave it out. A run that made a call is charged once, with the ledger
+  row when no budget or reservation applies and a debt row otherwise (`RunMove.Charge` reports which). A
+  claim made no call when its attempt closed `canceled`, when the move says so (the `no_call` field), when
+  the run ends `system_error`, or after `RecordUncalledClaim`. `run_charge_writers_test.go` lists every
+  statement that writes `runs`; a new one states its cost decision there.
 - **A run statement carries only the effects a row of it can have.** Each data-modifying CTE costs the
   statement the setup of its table and fires that table's statement triggers even when it writes no row, so
   the run insert (`runInsertStatements`, 16 shapes by key, spawn, running and link), the claim
-  (`RunClaimEffects`) and the batch of moves (`runBatchStatements`, 16 shapes by deliveries, circuits, costs and
-  a move into running) leave out the slot, attempt, child count, delivery, circuit and cost effects that
+  (`RunClaimEffects`) and the batch of moves (`runBatchStatements`, 16 shapes by deliveries, circuits, a final
+  move and a move into running) leave out the slot, attempt, child count, delivery, circuit and cost effects that
   none of their rows can have. A parameter only some shapes use is the last one (the insert's heartbeat), so
   the statement never leaves a gap in its numbering. A new effect on these statements joins a shape, and
   `run_slim_statements_test.go` and `TestRunInsertSQLMemoMatchesTheBuilder` fix which shapes carry which.

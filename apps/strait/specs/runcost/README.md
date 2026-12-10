@@ -1,12 +1,12 @@
 # Run cost
 
-A run that finishes owes its flat cost. The process that saved the result writes the cost in the
-background and can be killed first. The promises: a finished run is charged at most once, and a
-saved result whose writer is gone is still charged, or has a row that says it is owed.
+A run that made a call owes its flat cost when it ends. The process that ended it may write the
+cost in the background and can be killed first. The promises: a finished run is charged at most
+once, and a run whose writer is gone is still charged, or has a row that says it is owed.
 
 | Action | Stands for |
 |---|---|
-| `SaveResult` | `store.MoveRuns` with `RunMove.CostOwed`, from the executor or, for a running run past its run timeout, from `workflow.TimerDriver`; or a move of one run with the `cost_owed` field, from `api.handleSDKComplete`, `api.handleSDKFail` and the worker plane when it has no finalizer (`grpc.handleTaskResult`, `grpc.reconcileInFlightTasks`, `grpc.reconcileMarkFailed`): the move to a final state and either the ledger row and the day's meter (`SettleWithResult`, when no budget or reservation applies) or the row in `run_cost_owed`, one statement |
+| `SaveResult` | any statement that moves a run to a final state (`store.moveRun`, `store.MoveRuns`, `store.moveRunsSQL`), which carries `runChargeEffect`: the move and either the ledger row and the day's meter (`SettleWithResult`, when no budget or reservation applies) or the row in `run_cost_owed`, one statement. A run that made no call has no `SaveResult` here: it owes nothing |
 | `MarkOwed` | only when the debt is written apart from the result (`OwedWithResult = FALSE`, the old shape) |
 | `Claim`, `WriteFails` | `usage.RunCostRecorder.record`: the Redis `SetNX` claim `strait:cost_recorded:<run>`, released when the database write fails |
 | `Write`, `Record` | `store.SettleCost`: the ledger row `ON CONFLICT (idempotency_key) DO NOTHING`, and the delete of the debt, in one transaction |

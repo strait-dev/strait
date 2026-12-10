@@ -19,19 +19,10 @@ type RunCostRecorder interface {
 // stops, and the debt the final move left is recorded by the sweep.
 const runCostTimeout = 30 * time.Second
 
-// costOwedBy returns the cost a run's final move writes with it. A run no budget applies to has
-// its cost written by the move itself; any other owes it from the moment the move commits, so a
-// process killed before it records the cost leaves the debt for the sweep
-// (usage.RunCostRecorder.SweepOwed). It is nil when no recorder is set.
-func (e *Executor) costOwedBy(job *domain.Job) *store.RunCostOwed {
-	if e.runCostRecorder == nil || job == nil {
-		return nil
-	}
-	return store.FlatRunCostOwed(job.ExecutionMode)
-}
-
-// noteCostSettled remembers that the move which finished the run wrote its cost, so the
-// recorder that follows the move has nothing to write.
+// noteCostSettled remembers that the move which finished the run left no debt, so the recorder
+// that follows the move has nothing to write. The store records the cost with the move when no
+// budget applies, and a debt otherwise (store.RunCharge): a process killed before it records a
+// debt leaves it for the sweep (usage.RunCostRecorder.SweepOwed).
 func (e *Executor) noteCostSettled(runID string) {
 	e.costSettled.Store(runID, struct{}{})
 }

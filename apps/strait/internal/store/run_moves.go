@@ -29,10 +29,9 @@ func (a *sqlArgs) add(value any) string {
 
 // runStatusColumns are the fields a status change may write, by the column they write. A field
 // with no column adds to another or to the statement: next_retry_before_expiry holds the wake
-// time of next_retry_at at or before the run's expiry while that is ahead, and cost_owed, a
-// *RunCostOwed, makes the move write the run's cost as RunMove.CostOwed does in a batch. Both are
-// for a move of one run. The heartbeat belongs to the attempt, not to the run, so a status change
-// ignores it.
+// time of next_retry_at at or before the run's expiry while that is ahead, for a move of one run,
+// and no_call says the claim the move ends made no call, so it is not charged (runChargeEffect).
+// The heartbeat belongs to the attempt, not to the run, so a status change ignores it.
 var runStatusColumns = map[string]string{
 	"attempt":                  "attempt",
 	"payload":                  "payload",
@@ -46,7 +45,7 @@ var runStatusColumns = map[string]string{
 	"heartbeat_at":             "",
 	"next_retry_at":            "next_retry_at",
 	"next_retry_before_expiry": "",
-	"cost_owed":                "",
+	runFieldNoCall:             "",
 	"expires_at":               "expires_at",
 	"dispatch_trace":           "dispatch_trace",
 	"workflow_step_run_id":     "workflow_step_run_id",
@@ -229,9 +228,9 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		"\n\tWHERE "+strings.Join(where, " AND ")+
 		"\n\tRETURNING old.state AS from_state, r.*\n)")
 	effects := RunMoveEffects(RunNoLease)
-	if owed, _ := fields["cost_owed"].(*RunCostOwed); owed != nil {
-		effects += ",\ncandidates AS (\n\tSELECT " + idArg + "::uuid AS id, " + args.add(runCostOwedMode(owed)) +
-			"::text AS owed, " + args.add(runCostOwedAmount(owed)) + "::bigint AS owed_cost\n),\n" + runCostOwedInsert
+	if to.IsFinal() {
+		noCall, _ := fields[runFieldNoCall].(bool)
+		effects += ",\n" + runChargeEffect("moved m", args.add(noCall)+"::boolean")
 	}
 	query := "WITH " + strings.Join(with, ",\n") + effects + "\nSELECT count(*) FROM moved"
 
@@ -438,10 +437,15 @@ func quietMoveRunsSQL(candidates, set, result string, before ...string) string {
 	return buildMoveRunsSQL(false, candidates, "TRUE", set, result, runLateClaimEffect, before...)
 }
 
-// buildMoveRunsSQL builds the statement. A statement that endsChildren takes the locks of
-// runChildEndLocks before it reads its candidates.
+// buildMoveRunsSQL builds the statement. A statement that endsChildren moves its runs into a
+// final state: it takes the locks of runChildEndLocks before it reads its candidates, and records
+// the cost of the runs it ends.
 func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
-	return buildMoveRunsSQLWith(RunMoveEffects(RunNoLease), endsChildren, candidates, fence, set, result, late, before...)
+	effects := RunMoveEffects(RunNoLease)
+	if endsChildren {
+		effects += ",\n" + runChargeEffect("moved m", "false")
+	}
+	return buildMoveRunsSQLWith(effects, endsChildren, candidates, fence, set, result, late, before...)
 }
 
 // buildMoveRunsSQLWith is buildMoveRunsSQL with the effects that follow moved named by the caller.

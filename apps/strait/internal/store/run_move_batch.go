@@ -41,50 +41,9 @@ type RunMove struct {
 	// DeadLetterLimits, on a move into dead_letter, hides the oldest dead letters past the limits
 	// in the transaction of the move. A batch trims to the first limits one of its moves carries.
 	DeadLetterLimits DLQLimits
-	// CostOwed, when set, makes the move write the run's cost. A run that no budget can apply to
-	// has its cost row and its day's meter written by the statement that moves it. Any other
-	// run gets a debt row instead, so that a process killed before it writes the cost leaves
-	// the debt for the sweep.
-	CostOwed *RunCostOwed
-}
-
-// RunCostOwed is the cost a finished run owes. WorkerMode selects the worker rate.
-type RunCostOwed struct {
-	WorkerMode bool
-	// AmountMicroUSD is the flat cost of the run. A move writes the cost itself only when this
-	// is positive; with none it leaves the debt for the recorder.
-	AmountMicroUSD int64
-	// Settled is set by MoveRuns when the statement that moved the run also wrote its cost,
-	// so the run owes nothing and the recorder has nothing to write.
-	Settled bool
-}
-
-// FlatRunCostOwed is the cost a run of the given execution mode owes when it finishes.
-func FlatRunCostOwed(mode domain.ExecutionMode) *RunCostOwed {
-	if mode == domain.ExecutionModeWorker {
-		return &RunCostOwed{WorkerMode: true, AmountMicroUSD: domain.WorkerRunCostMicroUSD}
-	}
-	return &RunCostOwed{AmountMicroUSD: domain.HTTPRunCostMicroUSD}
-}
-
-// runCostOwedMode is the text of a move's debt in the batch input: empty for none.
-func runCostOwedMode(owed *RunCostOwed) string {
-	switch {
-	case owed == nil:
-		return ""
-	case owed.WorkerMode:
-		return "worker"
-	default:
-		return "http"
-	}
-}
-
-// runCostOwedAmount is the cost a move may write itself, or zero when it must leave a debt.
-func runCostOwedAmount(owed *RunCostOwed) int64 {
-	if owed == nil {
-		return 0
-	}
-	return max(owed.AmountMicroUSD, 0)
+	// Charge, when set, is told what a move that ended the run left to be done about its cost.
+	// The cost itself needs no asking (runChargeEffect).
+	Charge *RunCharge
 }
 
 // RunSilence is the last heartbeat a mover saw before it decided the holder was gone. The move
@@ -120,6 +79,7 @@ var runMoveFields = map[string]int32{
 	"dispatch_trace": 64,
 	"failure_reason": 0,
 	"heartbeat_at":   0,
+	runFieldNoCall:   0,
 }
 
 // MoveRuns applies a batch of moves and returns one result per move, in order: nil for a move
@@ -296,8 +256,7 @@ const (
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
-		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, owed text,
-		owed_cost bigint)
+		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, no_call boolean)
 )`
 
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
@@ -346,50 +305,6 @@ func runDeliveryInsert(number int, source string) string {
 )`
 }
 
-// runCostOwedInsert writes the cost of the moves that owe one and happened. A run that no budget
-// of its project, its organization or its job can apply to, and that holds no reservation, has
-// its ledger row and its day's meter written here: the cost commits with the move, so a process
-// killed after the move owes nothing, and the run costs the recorder no transaction. The ledger
-// key is the one the recorder uses, so a retry of the move or a recorder that runs anyway writes
-// nothing twice. The triggers of billing_cost_events count the row against budgets, which there
-// are none of unless one was created since the check; creating one seeds its counter under a lock
-// this statement's trigger holds shared until it commits.
-//
-// Every other move that owes a cost, and a cost row already in the ledger, leaves the debt row,
-// which the recorder settles after the commit as before. The meters of one statement are written
-// in key order so that concurrent batches cannot deadlock on them.
-const runCostOwedInsert = `run_costs AS (
-	INSERT INTO billing_cost_events (
-		idempotency_key, org_id, project_id, period_date, dispatch_mode,
-		compute_cost_microusd, created_at, run_id, job_id)
-	SELECT 'strait:cost_recorded:' || m.id, COALESCE(org_ref_of(p.org_id), ''), m.project_id,
-	       (now() AT TIME ZONE 'UTC')::date, c.owed, c.owed_cost, now(), m.id, m.definition_id
-	FROM candidates c
-	JOIN moved m ON m.id = c.id
-	LEFT JOIN projects p ON p.id = m.project_id
-	WHERE c.owed <> '' AND c.owed_cost > 0
-	  AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)
-	  AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.org_id = p.org_id)
-	  AND NOT EXISTS (SELECT 1 FROM cost_reservations r WHERE r.run_id = m.id)
-	ORDER BY m.id
-	ON CONFLICT (idempotency_key) DO NOTHING
-	RETURNING run_id, project_id, period_date, compute_cost_microusd
-),
-run_cost_meters AS (
-	INSERT INTO usage_daily (project_id, day, meter, shard, amount)
-	SELECT k.project_id, k.period_date, 'compute_cost', ` + usageDailyShard + `, LEAST(sum(k.compute_cost_microusd), 9223372036854775807)::bigint
-	FROM run_costs k
-	GROUP BY k.project_id, k.period_date
-	ORDER BY k.project_id, k.period_date` + addToUsageDay + `
-),
-run_owed AS (
-	INSERT INTO run_cost_owed (run_id, project_id, worker_mode)
-	SELECT m.id, m.project_id, c.owed = 'worker'
-	FROM candidates c JOIN moved m ON m.id = c.id
-	WHERE c.owed <> '' AND NOT EXISTS (SELECT 1 FROM run_costs k WHERE k.run_id = m.id)
-	ON CONFLICT (run_id) DO NOTHING
-)`
-
 // A success closes its endpoint's circuit, and only a circuit that is not already closed has
 // anything to close: a missing row reads as closed everywhere, and rewriting a closed row on every
 // success made all the finishes of one endpoint queue on its single row. The rows to close are
@@ -411,24 +326,25 @@ func runCircuitClose(source string) string {
 // The side effects of a batch of moves are as many tables as the moves can touch, and each one
 // the statement names costs it the setup of that table and the statement triggers on it, whether
 // or not a row is written. A batch says which effects it can have: a delivery, a closed circuit,
-// a cost owed, a move into running. The statement of its shape names only those.
+// a run that ends, which is charged, and a move into running. The statement of its shape names
+// only those.
 const (
 	runBatchDeliveries = 1 << iota
 	runBatchCircuits
-	runBatchCosts
+	runBatchEndings
 	runBatchIntoRunning
 )
 
-var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircuits | runBatchCosts | runBatchIntoRunning + 1]string) {
+var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircuits | runBatchEndings | runBatchIntoRunning + 1]string) {
 	for shape := range statements {
 		var effects strings.Builder
 		if shape&runBatchDeliveries != 0 {
 			effects.WriteString(",\n" + runDeliveryInsert(2, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id"))
 		}
-		costed := "false"
-		if shape&runBatchCosts != 0 {
-			effects.WriteString(",\n" + runCostOwedInsert)
-			costed = "EXISTS (SELECT 1 FROM run_costs k WHERE k.run_id = m.id)"
+		owed := "false"
+		if shape&runBatchEndings != 0 {
+			effects.WriteString(",\n" + runChargeEffect("moved m JOIN candidates c ON c.id = m.id", "c.no_call"))
+			owed = "EXISTS (SELECT 1 FROM run_owed o WHERE o.run_id = m.id)"
 		}
 		if shape&runBatchCircuits != 0 {
 			effects.WriteString(",\n" + runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''"))
@@ -436,7 +352,7 @@ var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircui
 		statements[shape] = buildMoveRunsSQLWith(
 			runMoveEffects(RunNoLease, shape&runBatchIntoRunning != 0), true,
 			runBatchCandidates, runBatchSilence, runBatchSet,
-			"", effects.String()+"\nSELECT c.ord, "+costed+" FROM candidates c JOIN moved m ON m.id = c.id",
+			"", effects.String()+"\nSELECT c.ord, "+owed+" FROM candidates c JOIN moved m ON m.id = c.id",
 			runBatchInput)
 	}
 	return statements
@@ -453,8 +369,8 @@ func runBatchShape(rows []runMoveRow, deliveries runDeliveryRows) int {
 		if move.ClosedCircuit != "" {
 			shape |= runBatchCircuits
 		}
-		if move.CostOwed != nil {
-			shape |= runBatchCosts
+		if move.To.IsFinal() {
+			shape |= runBatchEndings
 		}
 		if move.To == domain.RunStateRunning {
 			shape |= runBatchIntoRunning
@@ -544,8 +460,7 @@ type runMoveJSON struct {
 	ToQueued      bool            `json:"to_queued"`
 	Releases      bool            `json:"releases"`
 	Circuit       string          `json:"circuit,omitempty"`
-	Owed          string          `json:"owed,omitempty"`
-	OwedCost      int64           `json:"owed_cost,omitempty"`
+	NoCall        bool            `json:"no_call"`
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
@@ -562,8 +477,9 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 			NextRetryIn: row.nextRetryIn, Trace: row.trace,
 			ToFinal: move.To.IsFinal(), ToRunning: move.To == domain.RunStateRunning,
 			ToQueued: move.To == domain.RunStateQueued, Releases: releasesRunClaim(move.To),
-			Circuit: move.ClosedCircuit, Owed: runCostOwedMode(move.CostOwed), OwedCost: runCostOwedAmount(move.CostOwed),
+			Circuit: move.ClosedCircuit,
 		}
+		input[i].NoCall, _ = move.Fields[runFieldNoCall].(bool)
 		if move.Silence != nil {
 			input[i].CheckSilence, input[i].LastBeat = true, move.Silence.LastBeat
 		}
@@ -600,8 +516,8 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 		}
 	}
 	for i := range rows {
-		if owed := rows[i].move.CostOwed; owed != nil && outcomes.costed[i] {
-			owed.Settled = true
+		if charge := rows[i].move.Charge; charge != nil && outcomes.moved[i] {
+			charge.Settled = !outcomes.owed[i]
 		}
 	}
 	if count == n {
@@ -618,13 +534,13 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 }
 
 // moveOutcomes says, for each row of a batch, whether the statement moved it and whether it
-// also wrote the run's cost.
+// left the run's cost owed.
 type moveOutcomes struct {
-	moved, costed []bool
+	moved, owed []bool
 }
 
 func newMoveOutcomes(n int) *moveOutcomes {
-	return &moveOutcomes{moved: make([]bool, n), costed: make([]bool, n)}
+	return &moveOutcomes{moved: make([]bool, n), owed: make([]bool, n)}
 }
 
 // readMovedRows marks the rows the batch statement returns and closes cursor.
@@ -633,12 +549,12 @@ func readMovedRows(cursor pgx.Rows, out *moveOutcomes) (int, error) {
 	count := 0
 	for cursor.Next() {
 		var ord int
-		var costed bool
-		if err := cursor.Scan(&ord, &costed); err != nil {
+		var owed bool
+		if err := cursor.Scan(&ord, &owed); err != nil {
 			return 0, fmt.Errorf("move runs: scan: %w", err)
 		}
 		out.moved[ord] = true
-		out.costed[ord] = costed
+		out.owed[ord] = owed
 		count++
 	}
 	if err := cursor.Err(); err != nil {

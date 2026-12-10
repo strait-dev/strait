@@ -41,14 +41,17 @@ func budgetFixtureIn(t *testing.T, org, project string) budgetFixture {
 	return budgetFixture{org: org, project: project, scope: scope, job: job}
 }
 
-// claim creates a running run and returns the claim a worker would hold on it.
+// claim claims a queued run, which opens its attempt, and returns the claim a worker would hold.
 func (f budgetFixture) claim(t *testing.T) usage.RunClaim {
 	t.Helper()
-	status := domain.RunStateRunning
-	run := testutil.MustCreateRun(t, t.Context(), store.New(testDB.Pool), f.job, &testutil.RunOpts{Status: &status})
+	q := store.New(testDB.Pool)
+	queued := domain.RunStateQueued
+	run := testutil.MustCreateRun(t, t.Context(), q, f.job, &testutil.RunOpts{Status: &queued})
+	require.NoError(t, q.UpdateRunStatus(t.Context(), run.ID, domain.RunStateQueued, domain.RunStateRunning,
+		map[string]any{"started_at": time.Now()}))
 	var generation int64
 	require.NoError(t, testDB.Pool.QueryRow(t.Context(), `SELECT ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&generation))
-	return usage.RunClaim{ProjectID: f.project, JobID: f.job.ID, RunID: run.ID, Generation: generation, State: status}
+	return usage.RunClaim{ProjectID: f.project, JobID: f.job.ID, RunID: run.ID, Generation: generation, State: domain.RunStateRunning}
 }
 
 func (f budgetFixture) projectBudget(t *testing.T, period domain.CostBudgetPeriod, limit int64, action domain.CostBudgetAction) domain.CostBudget {
@@ -186,6 +189,64 @@ func TestBudgetsPostgres(t *testing.T) {
 		assert.EqualValues(t, 51, usedTotal(t, testDB.Pool, f.project, usage.MeterReportedCost))
 		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterTokenCost), "a priced meter never holds reported cost")
 		assert.Zero(t, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
+	})
+
+	// recorded returns the ledger rows of the run's compute cost, which a run may hold next to the
+	// cost it reported itself, and the debts it still owes.
+	recorded := func(t *testing.T, runID string) (rows, owed int) {
+		t.Helper()
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM billing_cost_events WHERE idempotency_key = $2),
+			(SELECT count(*) FROM run_cost_owed WHERE run_id = $1)`, runID, "strait:cost_recorded:"+runID).Scan(&rows, &owed))
+		return rows, owed
+	}
+	// sweep makes the debt old enough for the sweep and records it.
+	sweep := func(t *testing.T, runID string) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, `UPDATE run_cost_owed SET owed_at = now() - interval '5 minutes' WHERE run_id = $1`, runID)
+		require.NoError(t, err)
+		_, err = usage.NewRunCostRecorder(usage.NewCostPGStore(testDB.Pool), nil, nil).SweepOwed(ctx)
+		require.NoError(t, err)
+	}
+
+	t.Run("RUNS-146 a run the budget stops during its call is charged once", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		_, err := store.New(testDB.Pool).UpsertCostBudget(ctx, f.scope, domain.CostBudget{
+			Scope: domain.CostBudgetJob, ScopeID: f.job.ID, Period: domain.CostPeriodRun,
+			LimitMicroUSD: 50, OnBreach: domain.CostBudgetBlock,
+		})
+		require.NoError(t, err)
+		claim := f.claim(t)
+
+		_, err = reportCost(ctx, t, newPGBudgets(), claim, 51)
+		require.ErrorIs(t, err, usage.ErrBudgetExhausted)
+		require.Equal(t, "dead_letter", runState(t, claim.RunID))
+
+		rows, owed := recorded(t, claim.RunID)
+		assert.Zero(t, rows, "a run under a budget owes its cost")
+		assert.Equal(t, 1, owed)
+
+		sweep(t, claim.RunID)
+		sweep(t, claim.RunID)
+
+		rows, owed = recorded(t, claim.RunID)
+		assert.Equal(t, 1, rows)
+		assert.Zero(t, owed)
+		assert.EqualValues(t, usage.HTTPCostPerRunMicrousd, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
+	})
+
+	t.Run("RUNS-146 a run held at its claim and then canceled is not charged", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		f.projectBudget(t, domain.CostPeriodDay, 0, domain.CostBudgetHold)
+		claim := f.claim(t)
+		require.ErrorIs(t, newPGBudgets().Admit(ctx, claim), usage.ErrBudgetHeld)
+
+		require.NoError(t, store.New(testDB.Pool).UpdateRunStatus(ctx, claim.RunID,
+			domain.RunStatePaused, domain.RunStateCanceled, map[string]any{"finished_at": time.Now()}))
+
+		rows, owed := recorded(t, claim.RunID)
+		assert.Zero(t, rows)
+		assert.Zero(t, owed)
 	})
 
 	t.Run("RUNS-142 a stop under DropOldest hides what it overflows in its own transaction", func(t *testing.T) {

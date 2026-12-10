@@ -141,11 +141,14 @@ run_slot_take AS (
 	ON CONFLICT (run_id) DO NOTHING
 )`
 
+// runAttemptOpenEffect opens the attempt of the claim, or reopens the one the claim continues. A
+// new attempt starts when its run says it did, which is how runChargeEffect knows the attempt the
+// current claim opened from one it continues.
 func runAttemptOpenEffect(lease, heartbeat string) string {
 	return `
 run_attempt_open AS (
 	INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, heartbeat_at, started_at)
-	SELECT m.id, m.project_id, m.attempt, m.ready_generation, ` + lease + `, ` + heartbeat + `, now()
+	SELECT m.id, m.project_id, m.attempt, m.ready_generation, ` + lease + `, ` + heartbeat + `, COALESCE(m.started_at, now())
 	FROM moved m
 	WHERE m.state = 'running'
 	ON CONFLICT (run_id, attempt_number) DO UPDATE SET

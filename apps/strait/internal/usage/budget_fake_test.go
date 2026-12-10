@@ -20,6 +20,8 @@ type fakeBudgetRun struct {
 	attempt    int
 	jobID      string
 	failure    map[string]any
+	// uncalled counts the claims recorded as made without a call.
+	uncalled int
 }
 
 type fakeBudgetHold struct {
@@ -320,6 +322,13 @@ func (f *fakeBudgetData) OpenCostHold(_ context.Context, scope store.ProjectScop
 		hold.ApprovedBudgetIDs = before.ApprovedBudgetIDs
 	}
 	f.holds[hold.RunID] = &fakeBudgetHold{CostHold: hold, open: true}
+	return nil
+}
+
+func (f *fakeBudgetData) RecordUncalledClaim(_ context.Context, _ store.ProjectScope, runID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[runID].uncalled++
 	return nil
 }
 

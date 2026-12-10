@@ -2,7 +2,7 @@
 
 The Usage module. It records usage meters per project (runs, turns, actions, compute cost, token cost,
 reported cost) in `usage_daily` and decides whether a per-project limit from config lets an operation
-through. It also records the cost of each completed run in a ledger, enforces cost budgets and releases
+through. It also records the cost of each run that made a call in a ledger, enforces cost budgets and releases
 the runs they hold, and serves the cost reads (history, per-project costs, CSV export). Runs, workers,
 projects, pipelines and the REST layer call it. Pricing happens outside Strait, which only exposes the
 meters and the costs; see [usage and limits](../../docs/architecture/usage-and-limits.md) for the
@@ -142,20 +142,21 @@ limit of 64 or less is decided one at a time in the database. `LeaseOptions` tun
 
 ### The cost ledger and the debt row
 
-A completed run adds a flat 20 microusd to `compute_cost` (token cost goes to `token_cost`); the run count is
-metered once, at creation. The statement that moves a run to a final state also writes its cost
-(`store.RunMove.CostOwed`):
+A run that made a call adds its flat cost to `compute_cost` once, however it ends (token cost goes to
+`token_cost`); the run count is metered once, at creation. Every store statement that moves a run to a final
+state also writes its cost (`store/run_charge.go`):
 
 - **Settled inline.** When no budget of the run's project or organization applies and the run holds no
   reservation, the move inserts the ledger row under the recorder's key and adds to the day's meter, so the
-  cost commits with the move. `CostOwed.Settled` tells the worker, and the recorder skips the run.
+  cost commits with the move. `RunMove.Charge.Settled` tells the worker, and the recorder skips the run.
 - **Debt row.** Otherwise the move writes `run_cost_owed`, and the recorder's write (which also settles the
   run's reservation) deletes it in its transaction. One transaction of two round trips after its begin:
   `CostBudgetsForRun` reads the run's job and budgets, and `SettleCostCounted` writes the ledger row, the
   meters, the debt delete and the reservation delete in one statement, and reads the counters it counted into.
-- **`SweepOwed`** records the cost of a debt older than 30 s (`owedCostGrace`), which only a process killed
-  after the move and before the write leaves. It skips the Redis claim, whose holder may be the dead
-  process, and relies on the ledger key. `cmd/strait` runs it every 30 s on nodes that execute runs.
+- **`SweepOwed`** records the cost of a debt older than 30 s (`owedCostGrace`): what a cancel, a timeout, the
+  reaper or a budget stop leaves under a budget, and what a worker killed after the move and before its own
+  write leaves. It skips the Redis claim, whose holder may be the dead process, and relies on the ledger key.
+  `cmd/strait` runs it every 30 s on nodes that execute runs.
 - The recorder's write is retried with backoff and deduplicated by run id in Redis and by the ledger key.
   Model: `specs/runcost`.
 

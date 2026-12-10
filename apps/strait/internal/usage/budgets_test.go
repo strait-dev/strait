@@ -239,6 +239,12 @@ func TestBudgetHolds(t *testing.T) {
 		return budgets, data
 	}
 
+	t.Run("RUNS-146 a run held at its claim is recorded as not having called", func(t *testing.T) {
+		t.Parallel()
+		_, data := held(t)
+		assert.Equal(t, 1, data.runs["run-1"].uncalled)
+	})
+
 	t.Run("USE-059 a held run stays held while the budget has no room", func(t *testing.T) {
 		t.Parallel()
 		budgets, data := held(t)
