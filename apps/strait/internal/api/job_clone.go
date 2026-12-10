@@ -110,6 +110,10 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	if err := s.requireChainEnvironment(ctx, clone); err != nil {
 		return nil, err
 	}
+	// The source may predate the project's minimum interval.
+	if err := s.checkProjectScheduleInterval(ctx, clone.ProjectID, clone.Cron); err != nil {
+		return nil, err
+	}
 	clone.EndpointSigningSecret, err = s.ensureEndpointSigningSecret(clone.EndpointSigningSecret)
 	if err != nil {
 		return nil, internalError("failed to generate signing secret", err)

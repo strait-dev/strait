@@ -1135,6 +1135,10 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	if err := s.requireStepsEnvironment(ctx, sourceSteps); err != nil {
 		return nil, err
 	}
+	// The source may predate the project's minimum interval.
+	if err := s.checkProjectScheduleInterval(ctx, newWf.ProjectID, newWf.Cron); err != nil {
+		return nil, err
+	}
 
 	// Enforce plan gates on the cloned workflow's step count and types.
 	for _, step := range sourceSteps {
