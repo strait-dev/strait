@@ -79,7 +79,7 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
 			return nil, err
 		}
-		if err := s.validateEnvironmentEndpointOverride(req.Variables); err != nil {
+		if err := s.validateEnvironmentEndpointOverride(ctx, req.Variables); err != nil {
 			return nil, err
 		}
 	}
@@ -245,7 +245,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
 			return nil, err
 		}
-		if err := s.validateEnvironmentEndpointOverride(*req.Variables); err != nil {
+		if err := s.validateEnvironmentEndpointOverride(ctx, *req.Variables); err != nil {
 			return nil, err
 		}
 		env.Variables = *req.Variables
@@ -290,7 +290,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 // ENDPOINT_URL variable, which dispatch uses in place of a job's own endpoint.
 // The executor re-validates the value at dispatch; refusing it at write time
 // keeps a private or malformed URL from being stored at all.
-func (s *Server) validateEnvironmentEndpointOverride(vars map[string]string) error {
+func (s *Server) validateEnvironmentEndpointOverride(ctx context.Context, vars map[string]string) error {
 	for name, value := range vars {
 		if value == maskedVariableValue {
 			return huma.Error400BadRequest("variable " + name + " holds the response mask, not a value")
@@ -300,7 +300,7 @@ func (s *Server) validateEnvironmentEndpointOverride(vars map[string]string) err
 	if raw == "" {
 		return nil
 	}
-	if err := s.validateEndpointURL(raw); err != nil {
+	if err := s.validateEndpointURL(ctx, raw); err != nil {
 		return huma.Error400BadRequest("invalid ENDPOINT_URL variable: " + err.Error())
 	}
 	return nil

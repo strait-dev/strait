@@ -74,7 +74,7 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 	}
 
 	if req.JobID == "" {
-		if err := s.validateEnvironmentEndpointOverride(map[string]string{req.SecretKey: req.Value}); err != nil {
+		if err := s.validateEnvironmentEndpointOverride(ctx, map[string]string{req.SecretKey: req.Value}); err != nil {
 			return nil, err
 		}
 	}
@@ -305,7 +305,7 @@ func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInpu
 		return nil, err
 	}
 	if current.JobID == "" {
-		if err := s.validateEnvironmentEndpointOverride(map[string]string{current.SecretKey: input.Body.Value}); err != nil {
+		if err := s.validateEnvironmentEndpointOverride(ctx, map[string]string{current.SecretKey: input.Body.Value}); err != nil {
 			return nil, err
 		}
 	}

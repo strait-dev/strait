@@ -109,7 +109,7 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 	if err := s.requireChainEnvironment(ctx, job); err != nil {
 		return nil, err
 	}
-	if err := s.finalizeUpdatedJobFields(job); err != nil {
+	if err := s.finalizeUpdatedJobFields(ctx, job); err != nil {
 		return nil, err
 	}
 
@@ -161,7 +161,7 @@ func (s *Server) applyJobEndpointUpdate(ctx context.Context, job *domain.Job, re
 		return err
 	}
 	if req.EndpointURL != nil {
-		if err := s.validateEndpointURL(*req.EndpointURL); err != nil {
+		if err := s.validateEndpointURL(ctx, *req.EndpointURL); err != nil {
 			return huma.Error400BadRequest("invalid endpoint_url: " + err.Error())
 		}
 		job.EndpointURL = *req.EndpointURL
@@ -305,9 +305,9 @@ func (s *Server) applyJobChainingUpdate(ctx context.Context, job *domain.Job, re
 	return nil
 }
 
-func (s *Server) finalizeUpdatedJobFields(job *domain.Job) error {
+func (s *Server) finalizeUpdatedJobFields(ctx context.Context, job *domain.Job) error {
 	if job.FallbackEndpointURL != "" {
-		if err := s.validateEndpointURL(job.FallbackEndpointURL); err != nil {
+		if err := s.validateEndpointURL(ctx, job.FallbackEndpointURL); err != nil {
 			return huma.Error400BadRequest("invalid fallback_endpoint_url: " + err.Error())
 		}
 	}

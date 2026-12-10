@@ -239,12 +239,12 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 		return huma.Error400BadRequest(err.Error())
 	}
 	if req.EndpointURL != "" {
-		if err := s.validateEndpointURL(req.EndpointURL); err != nil {
+		if err := s.validateEndpointURL(ctx, req.EndpointURL); err != nil {
 			return huma.Error400BadRequest("invalid endpoint_url: " + err.Error())
 		}
 	}
 	if req.FallbackEndpointURL != "" {
-		if err := s.validateEndpointURL(req.FallbackEndpointURL); err != nil {
+		if err := s.validateEndpointURL(ctx, req.FallbackEndpointURL); err != nil {
 			return huma.Error400BadRequest("invalid fallback_endpoint_url: " + err.Error())
 		}
 	}

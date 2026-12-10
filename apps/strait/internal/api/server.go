@@ -1413,7 +1413,7 @@ func (s *Server) logDrainGuard() httputil.Guard {
 // validateURL validates a URL Strait calls later: it must pass the deployment
 // guard, and a public destination must use a listed port.
 func (s *Server) validateURL(rawURL string) error {
-	return validateWithPortList(rawURL, s.outboundGuard())
+	return validateWithPortList(context.Background(), rawURL, s.outboundGuard())
 }
 
 // validateEndpointURL validates a job endpoint (or fallback endpoint) URL using
@@ -1423,8 +1423,8 @@ func (s *Server) validateURL(rawURL string) error {
 // operators can mandate TLS for these endpoints the same way WEBHOOK_REQUIRE_TLS
 // does for webhook delivery. The knob defaults off, preserving the historical
 // http-permitting behavior for self-host/dev topologies.
-func (s *Server) validateEndpointURL(rawURL string) error {
-	if err := s.validateURL(rawURL); err != nil {
+func (s *Server) validateEndpointURL(ctx context.Context, rawURL string) error {
+	if err := validateWithPortList(ctx, rawURL, s.outboundGuard()); err != nil {
 		return err
 	}
 	if s.config != nil && s.config.EndpointRequireTLS {
@@ -1441,17 +1441,17 @@ func (s *Server) validateEndpointURL(rawURL string) error {
 
 // validateLogDrainURL validates the endpoint of a log drain.
 func (s *Server) validateLogDrainURL(rawURL string) error {
-	return validateWithPortList(rawURL, s.logDrainGuard())
+	return validateWithPortList(context.Background(), rawURL, s.logDrainGuard())
 }
 
 // validateURLWithTLS validates a webhook receiver, which may listen on any port.
 func (s *Server) validateURLWithTLS(rawURL string, requireTLS bool) error {
-	_, err := validateOutboundURL(rawURL, s.outboundGuard(), requireTLS)
+	_, err := validateOutboundURL(context.Background(), rawURL, s.outboundGuard(), requireTLS)
 	return err
 }
 
-func validateWithPortList(rawURL string, guard httputil.Guard) error {
-	viaList, err := validateOutboundURL(rawURL, guard, false)
+func validateWithPortList(ctx context.Context, rawURL string, guard httputil.Guard) error {
+	viaList, err := validateOutboundURL(ctx, rawURL, guard, false)
 	if err != nil || viaList {
 		return err
 	}
@@ -1464,7 +1464,7 @@ func validateWithPortList(rawURL string, guard httputil.Guard) error {
 
 // validateOutboundURL checks the shape of rawURL and then asks guard about its
 // destination.
-func validateOutboundURL(rawURL string, guard httputil.Guard, requireTLS bool) (viaList bool, err error) {
+func validateOutboundURL(ctx context.Context, rawURL string, guard httputil.Guard, requireTLS bool) (viaList bool, err error) {
 	if requireTLS {
 		u, err := url.Parse(rawURL)
 		if err != nil {
@@ -1475,7 +1475,7 @@ func validateOutboundURL(rawURL string, guard httputil.Guard, requireTLS bool) (
 		}
 	}
 
-	viaList, err = guard.ValidateViaList(context.Background(), rawURL)
+	viaList, err = guard.ValidateViaList(ctx, rawURL)
 	if err != nil {
 		return false, fmt.Errorf("url rejected: %w", err)
 	}

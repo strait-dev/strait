@@ -138,3 +138,12 @@ func TestBatchInsertOrder(t *testing.T) {
 		assert.Equal(t, []int{3, 4, 1, 0}, got)
 	})
 }
+
+func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	t.Run("REST-292 a request that is gone does not wait for the name lookup", func(t *testing.T) {
+		require.Error(t, strictURLServer().validateEndpointURL(ctx, "https://example.com/hook"))
+	})
+}
