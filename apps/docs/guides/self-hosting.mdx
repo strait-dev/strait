@@ -90,6 +90,10 @@ Both are required. Strait fails fast when PostgreSQL or Redis is missing or unre
 
 Set server settings in `.env.selfhost`. Each one reaches the API, including the sign-in settings (`OIDC_*`, `SESSION_*`) and the AWS credentials that `KEY_PROVIDER=aws-kms` and `BLOB_S3_BUCKET` use. A setting you leave out keeps its default.
 
+The API also gets the variables its libraries read: `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (either case), `SSL_CERT_FILE` and `SSL_CERT_DIR`, the `OTEL_EXPORTER_OTLP_*` headers, timeout, compression, and certificates, `OTEL_RESOURCE_ATTRIBUTES`, the AWS SDK settings, and the Go runtime's `GOMEMLIMIT` and `GOMAXPROCS`. Compose reads the shell that runs it before `.env.selfhost`, so an exported `HTTPS_PROXY` or `AWS_SECRET_ACCESS_KEY` wins over the file. The proxy carries calls to your own services only, such as your collector and your mail provider; calls to project URLs never use it. Name services inside your network in `NO_PROXY`.
+
+The dashboard does not read `.env.selfhost` whole. It gets its own sign-in, mail, and Sentry settings and `INTERNAL_SECRET`, and none of the server's keys or database passwords. To give it another variable, add it under `strait-app` in `docker-compose.selfhost.yml`.
+
 The stack decides a few settings itself, and a value in `.env.selfhost` does not change them: `DATABASE_URL`, `DATABASE_PURGE_URL`, `DATABASE_ALLOW_INSECURE_LOCAL`, `REDIS_URL`, `PORT`, `MIGRATION_MODE`, and `ALLOW_PRIVATE_ENDPOINTS` (always `false`). It also never passes `STRAIT_ENV` or `ROUTE_RATE_LIMIT_MULTIPLIER`, so the API always runs as production. To change one of these, edit `docker-compose.selfhost.yml`.
 
 The variables teams change most often:

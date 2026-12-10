@@ -22,25 +22,16 @@ x-dashboard-image: &dashboard-image
     dockerfile: apps/app/Dockerfile
   pull_policy: ${STRAIT_PULL_POLICY:-build}
 
-# The dashboard reads .env.selfhost for its sign-in settings. The database
-# passwords and the server's keys in that file are blanked for it.
+# .env.selfhost holds every credential of the installation, so the dashboard does
+# not load it: each dashboard service names what it is given. A bare name passes
+# the value of .env.selfhost through and leaves the variable unset otherwise.
+# These are what the schema step needs; the running dashboard adds the rest.
 x-dashboard-env: &dashboard-env
-  POSTGRES_PASSWORD: ""
-  STRAIT_APP_DB_PASSWORD: ""
-  STRAIT_PURGE_DB_PASSWORD: ""
-  STRAIT_DASHBOARD_DB_PASSWORD: ""
-  DATABASE_URL: ""
-  DATABASE_DIRECT_URL: ""
-  DATABASE_PURGE_URL: ""
-  JWT_SIGNING_KEY: ""
-  ENCRYPTION_KEY: ""
-  INTERNAL_SECRET: ""
-  SECRET_ENCRYPTION_KEY: ""
   AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
   BETTER_AUTH_URL: ${DASHBOARD_ORIGIN:-http://localhost:3000}
-  # Sign-up and password mail needs a real key. With a real key the dashboard
-  # also needs RESEND_FROM_EMAIL (the from address, shared with the API) from .env.selfhost.
-  RESEND_API_KEY: ${RESEND_API_KEY:-re_selfhost_placeholder}
+  BETTER_AUTH_SECRET:
+  OIDC_ISSUER:
+  OIDC_AUDIENCE:
 
 services:
   strait-migrate:
@@ -121,9 +112,53 @@ services:
       SESSION_AUDIENCE:
       # Read by the AWS SDK for KEY_PROVIDER=aws-kms and BLOB_S3_BUCKET.
       AWS_REGION:
+      AWS_DEFAULT_REGION:
       AWS_ACCESS_KEY_ID:
       AWS_SECRET_ACCESS_KEY:
       AWS_SESSION_TOKEN:
+      AWS_ROLE_ARN:
+      AWS_ROLE_SESSION_NAME:
+      AWS_WEB_IDENTITY_TOKEN_FILE:
+      AWS_CONTAINER_CREDENTIALS_RELATIVE_URI:
+      AWS_CONTAINER_CREDENTIALS_FULL_URI:
+      AWS_CONTAINER_AUTHORIZATION_TOKEN:
+      AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE:
+      AWS_EC2_METADATA_DISABLED:
+      AWS_CA_BUNDLE:
+      AWS_ENDPOINT_URL:
+      AWS_ENDPOINT_URL_KMS:
+      AWS_ENDPOINT_URL_S3:
+      AWS_ENDPOINT_URL_STS:
+      # An egress proxy for the server's calls to operator services (traces,
+      # error reports, mail, AWS). Calls to project URLs never use it: they dial
+      # through the outbound guard. Compose also takes these from the shell that
+      # runs it, ahead of .env.selfhost. Name your collector and other local
+      # services in NO_PROXY.
+      HTTP_PROXY:
+      HTTPS_PROXY:
+      NO_PROXY:
+      http_proxy:
+      https_proxy:
+      no_proxy:
+      SSL_CERT_FILE:
+      SSL_CERT_DIR:
+      # Read by the OpenTelemetry exporters, for a collector that needs
+      # credentials or its own certificates.
+      OTEL_EXPORTER_OTLP_HEADERS:
+      OTEL_EXPORTER_OTLP_TRACES_HEADERS:
+      OTEL_EXPORTER_OTLP_LOGS_HEADERS:
+      OTEL_EXPORTER_OTLP_TIMEOUT:
+      OTEL_EXPORTER_OTLP_COMPRESSION:
+      OTEL_EXPORTER_OTLP_CERTIFICATE:
+      OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE:
+      OTEL_EXPORTER_OTLP_CLIENT_KEY:
+      OTEL_RESOURCE_ATTRIBUTES:
+      # The Go runtime.
+      GOMAXPROCS:
+      GOMEMLIMIT:
+      GOGC:
+      GODEBUG:
+      GOTRACEBACK:
       # Tuning, observability, and optional integrations.
       DATABASE_DIRECT_URL:
       DATABASE_PLATFORM_URL:
@@ -344,8 +379,6 @@ services:
     container_name: strait-app-migrate
     restart: "no"
     command: [".output/migrate.mjs"]
-    env_file:
-      - .env.selfhost
     environment:
       <<: *dashboard-env
     depends_on:
@@ -359,14 +392,35 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
-    env_file:
-      - .env.selfhost
     environment:
       <<: *dashboard-env
       STRAIT_API_URL: http://strait:8080
       # The same value the server checks, or the dashboard cannot call it.
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       PORT: "3000"
+      # Sign-up and password mail needs a real key. With a real key the dashboard
+      # also needs RESEND_FROM_EMAIL (the from address, shared with the API).
+      RESEND_API_KEY: ${RESEND_API_KEY:-re_selfhost_placeholder}
+      RESEND_FROM_EMAIL:
+      LOCAL_EMAIL_OUTBOX:
+      LOCAL_EMAIL_OUTBOX_PATH:
+      # Sign-in providers, session tokens, and optional services. cmd/strait's
+      # compose test fails when the dashboard reads a name that is missing here,
+      # or is given one that is not a dashboard setting.
+      BETTER_AUTH_TRUSTED_ORIGINS:
+      BETTER_AUTH_TELEMETRY:
+      GOOGLE_CLIENT_ID:
+      GOOGLE_CLIENT_SECRET:
+      GITHUB_CLIENT_ID:
+      GITHUB_CLIENT_SECRET:
+      OIDC_PRIVATE_KEY_PEM:
+      OIDC_PUBLIC_KEY_PEM:
+      SESSION_ISSUER:
+      SESSION_AUDIENCE:
+      UPSTASH_REDIS_REST_URL:
+      UPSTASH_REDIS_REST_TOKEN:
+      VITE_SENTRY_DSN:
+      VITE_SENTRY_ENVIRONMENT:
     depends_on:
       strait:
         condition: service_healthy

@@ -116,9 +116,7 @@ func TestSelfhostComposeStack(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, secret, selfhost["strait"].Environment["INTERNAL_SECRET"])
 		assert.Equal(t, secret, selfhost["strait-app"].Environment["INTERNAL_SECRET"])
-		migrate, set := selfhost["strait-app-migrate"].Environment["INTERNAL_SECRET"]
-		assert.True(t, set, "the migration step must blank the secret its env file carries")
-		assert.Empty(t, migrate)
+		assert.NotContains(t, selfhost["strait-app-migrate"].Environment, "INTERNAL_SECRET")
 	})
 
 	t.Run("a mail key set by the operator reaches the dashboard", func(t *testing.T) {
@@ -246,18 +244,11 @@ func requireSelfhostDatabaseRoles(t *testing.T, base, selfhost string) {
 	require.NotContains(t, script, " SET app.current_project_id")
 	require.NotContains(t, script, "app.platform_scope", "the server asks for the platform scope itself")
 
-	// The dashboard connects as its own role and is given none of the other
-	// credentials that its env file carries.
+	// The dashboard connects as its own role. TestSelfhostComposeSecretsStayOnTheirSide
+	// checks that it is given none of the other credentials.
 	dashboard := indentedBlock(selfhost, "x-dashboard-env: &dashboard-env", "")
 	requireContains(t, dashboard, "AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:"+required)
 	require.NotContains(t, selfhost, "AUTH_DATABASE_URL: "+owner)
-	for _, name := range []string{
-		"POSTGRES_PASSWORD", "STRAIT_APP_DB_PASSWORD", "STRAIT_PURGE_DB_PASSWORD", "STRAIT_DASHBOARD_DB_PASSWORD",
-		"DATABASE_URL", "DATABASE_DIRECT_URL", "DATABASE_PURGE_URL",
-		"JWT_SIGNING_KEY", "ENCRYPTION_KEY", "SECRET_ENCRYPTION_KEY",
-	} {
-		requireContains(t, dashboard, "\n  "+name+`: ""`)
-	}
 	for _, service := range []string{"  strait-app-migrate:", "  strait-app:"} {
 		block := indentedBlock(selfhost, service, "  ")
 		requireContains(t, block, "<<: *dashboard-env")

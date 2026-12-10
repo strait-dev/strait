@@ -59,6 +59,17 @@ Redis addresses, `PORT`, `MIGRATION_MODE`, and `ALLOW_PRIVATE_ENDPOINTS` (always
 never passes `STRAIT_ENV`, so the API runs as production. See
 [Configuration](apps/docs/guides/self-hosting.mdx#configuration).
 
+The API also gets the variables its libraries read when you set them: `HTTP_PROXY`, `HTTPS_PROXY`,
+and `NO_PROXY` (either case), `SSL_CERT_FILE` and `SSL_CERT_DIR`, the `OTEL_EXPORTER_OTLP_*` headers,
+timeout, compression, and certificates, `OTEL_RESOURCE_ATTRIBUTES`, the AWS SDK settings, and the Go
+runtime's `GOMEMLIMIT` and `GOMAXPROCS`. Compose reads the shell that runs it before
+`.env.selfhost`, so an exported `HTTPS_PROXY` or `AWS_SECRET_ACCESS_KEY` wins over the file. The
+proxy carries calls to your own services only; calls to project URLs never use it.
+
+The dashboard does not read `.env.selfhost` whole. It gets its own settings and `INTERNAL_SECRET`,
+and none of the server's keys or database passwords. The list is under `strait-app` in
+`docker-compose.selfhost.yml`; add a line there for anything else you want the dashboard to see.
+
 A log drain may not point into your network unless you allow it: set
 `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` in `.env.selfhost` to the host names, addresses, or CIDR ranges of
 your collectors. It is passed to the API and is empty by default.
