@@ -104,7 +104,7 @@ func TestEngineClockDayAhead(t *testing.T) {
 	dayBudget(ctx, t, s, spentJob, 1_000)
 	dayBudget(ctx, t, s, openJob, 1_000_000)
 	_, err = s.DB.Exec(ctx, `
-		INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode, compute_cost_microusd, job_id)
+		INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd, job_id)
 		VALUES ($1, '', $2, (now() AT TIME ZONE 'UTC')::date, 'http', 5000, $3)`,
 		"day-ahead-spent-today", s.ProjectID(), spentJob)
 	require.NoError(t, err)
