@@ -69,7 +69,11 @@ func TestRelayMarksRowlessEventsExportedWhenPublished(t *testing.T) {
 	}
 
 	for _, sample := range samples {
-		t.Run("EVT-064 "+sample.name, func(t *testing.T) {
+		name := "EVT-064 " + sample.name
+		if !sample.rows {
+			name = "EVT-064 EVT-219 " + sample.name
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			memory := newRelayMemory()
@@ -97,12 +101,16 @@ func TestRelayMarksRowlessEventsExportedWhenPublished(t *testing.T) {
 // EVT-064: with no analytics store every published event is marked, as before.
 func TestRelayWithoutAnalyticsMarksEveryEventExported(t *testing.T) {
 	t.Parallel()
-	project := testutil.ID("export-mark-none-project")
-	memory := newRelayMemory()
-	for _, sample := range exportSamples(t, project) {
-		memory.events = append(memory.events, sample.event)
-	}
-	relay, _ := newTestRelay(t, memory)
-	require.NoError(t, relay.Drain(context.Background()))
-	assert.Len(t, memory.exported, len(memory.events))
+
+	t.Run("EVT-219 with no exporter the export is skipped and every published event is marked", func(t *testing.T) {
+		t.Parallel()
+		project := testutil.ID("export-mark-none-project")
+		memory := newRelayMemory()
+		for _, sample := range exportSamples(t, project) {
+			memory.events = append(memory.events, sample.event)
+		}
+		relay, _ := newTestRelay(t, memory)
+		require.NoError(t, relay.Drain(context.Background()))
+		assert.Len(t, memory.exported, len(memory.events))
+	})
 }

@@ -254,7 +254,7 @@ func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 
 	for _, tc := range cases {
 		for _, fail := range failures {
-			t.Run(fmt.Sprintf("EVT-202 %s on a %s answer", tc.name, fail.name), func(t *testing.T) {
+			t.Run(fmt.Sprintf("EVT-202 EVT-248 %s on a %s answer", tc.name, fail.name), func(t *testing.T) {
 				var logBuf bytes.Buffer
 				previous := slog.Default()
 				slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))

@@ -24,7 +24,7 @@ func TestOutboxRelayDashboardLatencySteady(t *testing.T) {
 	defer cancel()
 	s := startRelayStack(t, nil)
 
-	t.Run("EVT-204 LOAD-008 write to dashboard p99 stays under 1 s under steady writes", func(t *testing.T) {
+	t.Run("EVT-016 EVT-203 EVT-204 LOAD-008 write to dashboard p99 stays under 1 s under steady writes", func(t *testing.T) {
 		p := s.leaderA(ctx, t)
 		stream := p.StartStream(ctx, interval)
 		require.NoError(t, sleepCtx(ctx, duration))

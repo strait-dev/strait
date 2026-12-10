@@ -575,7 +575,7 @@ func TestRelayNeverCallsACustomerEndpoint(t *testing.T) {
 
 func TestRelayKeepsProjectsApart(t *testing.T) {
 	t.Parallel()
-	t.Run("EVT-038 every sink carries the event's project", func(t *testing.T) {
+	t.Run("EVT-038 SEC-011 every sink carries the event's project", func(t *testing.T) {
 		projectA, projectB := testutil.ID("relay-tenant-a"), testutil.ID("relay-tenant-b")
 		memory := newRelayMemory()
 		memory.subscriptions = []domain.WebhookSubscription{
@@ -934,8 +934,8 @@ func TestRelayPayloadBytes(t *testing.T) {
 	job := testutil.ID("relay-job")
 
 	for name, detail := range map[string]store.OutboxRunDetail{
-		"EVT-027 with a result and an error": {ProjectID: project, Result: json.RawMessage(`{"b":1,"a":"<>"}`), Error: "a<b"},
-		"EVT-027 with neither":               {ProjectID: project},
+		"EVT-027 EVT-182 with a result and an error": {ProjectID: project, Result: json.RawMessage(`{"b":1,"a":"<>"}`), Error: "a<b"},
+		"EVT-027 EVT-182 with neither":               {ProjectID: project},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
