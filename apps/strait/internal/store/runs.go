@@ -358,32 +358,20 @@ func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter Run
 }
 
 // ListRunsByProjectScoped lists the runs of the project, newest first, narrowed by the filter. A
+// scope that names an environment lists only the runs of that environment's jobs, and a
 // soft-deleted project lists none.
-func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope ProjectScope, filter RunListFilter) ([]domain.JobRun, error) {
+func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope TenantScope, filter RunListFilter) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectScoped")
-	defer span.End()
-
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return nil, fmt.Errorf("list runs by project: %w", err)
-	}
-	return q.listRuns(ctx, "list runs by project", projectID, filter)
-}
-
-// ListRunsByProjectFilteredScoped is ListRunsByProjectScoped for a scope that may name one
-// environment: such a scope lists only the runs of that environment's jobs.
-func (q *Queries) ListRunsByProjectFilteredScoped(ctx context.Context, scope TenantScope, filter RunListFilter) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectFilteredScoped")
 	defer span.End()
 
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
-		return nil, fmt.Errorf("list runs by project filtered: %w", err)
+		return nil, fmt.Errorf("list runs by project: %w", err)
 	}
 	if environmentID != "" {
 		filter.environmentID = &environmentID
 	}
-	return q.listRuns(ctx, "list runs by project filtered", projectID, filter)
+	return q.listRuns(ctx, "list runs by project", projectID, filter)
 }
 
 // ListStaleRuns lists running runs whose attempt stopped heartbeating for threshold, or for the

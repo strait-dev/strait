@@ -22,7 +22,7 @@ type jobFilterStore struct {
 	scoped string
 }
 
-func (s *jobFilterStore) ListRunsByProjectScoped(_ context.Context, scope store.ProjectScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+func (s *jobFilterStore) ListRunsByProjectScoped(_ context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
 	s.calls++
 	s.jobID = filter.JobID
 	s.scoped = scope.ProjectID()

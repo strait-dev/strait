@@ -145,7 +145,7 @@ type envListStore struct {
 	filter      store.RunListFilter
 }
 
-func (s *envListStore) ListRunsByProjectFilteredScoped(_ context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+func (s *envListStore) ListRunsByProjectScoped(_ context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
 	s.environment = tenantEnvironmentID(scope)
 	s.filter = filter
 	return []domain.JobRun{{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", CreatedAt: time.Now().Add(-time.Minute)}}, nil

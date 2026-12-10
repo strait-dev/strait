@@ -482,11 +482,7 @@ func (mock *APIStoreMock) ListNotificationDeliveriesScoped(ctx context.Context, 
 	return mock.ListNotificationDeliveries(ctx, scope.ProjectID(), limit, cursor)
 }
 
-func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.ProjectScope, filter store.RunListFilter) ([]domain.JobRun, error) {
-	return mock.ListRunsByProject(ctx, scope.ProjectID(), filter.Status, filter.MetadataKey, filter.MetadataValue, filter.TriggeredBy, filter.BatchID, filter.PayloadContains, filter.ExecutionMode, filter.FailureReason, filter.Limit, filter.Cursor)
-}
-
-func (mock *APIStoreMock) ListRunsByProjectFilteredScoped(ctx context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
 	return mock.ListRunsByProject(ctx, scope.ProjectID(), filter.Status, filter.MetadataKey, filter.MetadataValue, filter.TriggeredBy, filter.BatchID, filter.PayloadContains, filter.ExecutionMode, filter.FailureReason, filter.Limit, filter.Cursor)
 }
 

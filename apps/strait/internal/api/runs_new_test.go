@@ -242,7 +242,7 @@ type runFilterStore struct {
 	filter store.RunListFilter
 }
 
-func (s *runFilterStore) ListRunsByProjectScoped(_ context.Context, _ store.ProjectScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+func (s *runFilterStore) ListRunsByProjectScoped(_ context.Context, _ store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
 	s.filter = filter
 	return []domain.JobRun{}, nil
 }

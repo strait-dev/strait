@@ -188,7 +188,7 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 	))
 
 	envID := testutil.ID("env-prod")
-	runs, err := q.ListRunsByProjectFilteredScoped(ctx, scopedProjectEnvironment(t, projectID, envID), store.RunListFilter{Statuses: []domain.RunStateName{domain.RunStateQueued}, TagKey: "team", TagValue: "core", Limit: 20})
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProjectEnvironment(t, projectID, envID), store.RunListFilter{Statuses: []domain.RunStateName{domain.RunStateQueued}, TagKey: "team", TagValue: "core", Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, wantRun.

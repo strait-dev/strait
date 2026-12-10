@@ -68,27 +68,14 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 	if err != nil {
 		return nil, err
 	}
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
 
-	filter := query.storeFilter()
-	var (
-		runs    []domain.JobRun
-		listErr error
-	)
-	if environmentIDFromContext(ctx) != "" {
-		tenant, tenantErr := requestScopeIn(ctx, projectID)
-		if tenantErr != nil {
-			return nil, tenantErr
-		}
-		runs, listErr = s.store.ListRunsByProjectFilteredScoped(ctx, tenant, filter)
-	} else {
-		runs, listErr = s.store.ListRunsByProjectScoped(ctx, scope, filter)
-	}
-	if listErr != nil {
-		return nil, internalError("failed to list runs", listErr)
+	runs, err := s.store.ListRunsByProjectScoped(ctx, scope, query.storeFilter())
+	if err != nil {
+		return nil, internalError("failed to list runs", err)
 	}
 
 	return &ListRunsOutput{Body: runListPage(runs, query.limit)}, nil

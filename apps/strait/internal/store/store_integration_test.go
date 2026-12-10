@@ -1918,7 +1918,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		listed[0].ID !=
 			activeRun.ID)
 
-	filtered, err := q.ListRunsByProjectFilteredScoped(ctx, scopedProject(activeRun.ProjectID), store.RunListFilter{MetadataKey: &metadataKey, MetadataValue: &metadataValue, Limit: 10})
+	filtered, err := q.ListRunsByProjectScoped(ctx, scopedProject(activeRun.ProjectID), store.RunListFilter{MetadataKey: &metadataKey, MetadataValue: &metadataValue, Limit: 10})
 	require.NoError(t, err)
 	require.False(t, len(filtered) !=
 		1 || filtered[0].ID !=
@@ -7802,7 +7802,7 @@ func TestListRunsByProjectFilteredByTag(t *testing.T) {
 	require.NoError(t, pq.Enqueue(ctx,
 		run2))
 
-	runs, err := q.ListRunsByProjectFilteredScoped(ctx, scopedProject(projectID), store.RunListFilter{TagKey: "team", TagValue: "infra", Limit: 100})
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{TagKey: "team", TagValue: "infra", Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run.ID,
