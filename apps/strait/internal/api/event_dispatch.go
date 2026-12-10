@@ -72,6 +72,9 @@ type eventDispatch struct {
 	scope    store.ProjectScope
 	event    *domain.InboundEvent
 	eventKey string
+	// accepted means the database took the event, so a failure after it is not
+	// about what the sender sent.
+	accepted bool
 	// duplicate means an earlier delivery stored the event, so only the targets
 	// that failed then are tried again.
 	duplicate bool
@@ -153,6 +156,11 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
 	}
 	if err != nil {
+		// An event the database refuses would be refused again, so the sender
+		// is told what is wrong with it instead of being asked to redeliver.
+		if _, _, refused := store.RefusalOf(err); refused && !d.accepted {
+			return nil, internalError("failed to store the event", err)
+		}
 		slog.Error("event dispatch failed, event not accepted",
 			"source_id", source.ID, "project_id", source.ProjectID, "failed", d.failed, "error", err)
 		return nil, huma.Error503ServiceUnavailable("failed to dispatch the event; retry")
@@ -199,7 +207,7 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 	if err != nil {
 		return err
 	}
-	d.duplicate = duplicate
+	d.accepted, d.duplicate = true, duplicate
 	d.outcomes = append([]domain.InboundEventOutcome{}, d.event.Outcomes...)
 
 	subs, err := s.store.ListEventSubscriptionsBySource(ctx, d.scope, d.source.ID)

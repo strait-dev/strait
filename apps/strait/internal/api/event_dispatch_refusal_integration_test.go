@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -180,5 +182,61 @@ func TestEventDispatchKeepsTheEventWhenTheDatabaseRefusesATarget(t *testing.T) {
 		require.Len(t, response.Results, 1)
 		assert.Equal(t, domain.InboundEventFailed, response.Results[0].Result)
 		assert.Equal(t, 1, events(t, "all-1"))
+	})
+}
+
+// TestEventDispatchRefusesAnEventTheDatabaseCannotStore pins that a value the
+// database refuses in the event itself is the sender's error: asking for a
+// redelivery would ask for the same refusal forever.
+func TestEventDispatchRefusesAnEventTheDatabaseCannotStore(t *testing.T) {
+	ctx := context.Background()
+	api := newDispatchAPI(t)
+
+	projectID := testutil.ID("dispatch-unstorable")
+	require.NoError(t, api.admin.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-dispatch-unstorable", Name: "dispatch"}))
+	job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
+	api.subscribedSource(t, projectID, "orders", jobTarget(job.ID))
+
+	send := func(body string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/events/dispatch", strings.NewReader(body))
+		req.Header.Set("X-Internal-Secret", "test-secret-value")
+		req.Header.Set("X-Project-Id", projectID)
+		req.Header.Set("Content-Type", "application/json")
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		rec := httptest.NewRecorder()
+		api.srv.ServeHTTP(rec, req)
+		return rec
+	}
+	body := func(source, extra string) string {
+		return `{"source":"` + source + `","project_id":"` + projectID + `"` + extra + `}`
+	}
+
+	for _, tc := range []struct {
+		name    string
+		body    string
+		headers map[string]string
+	}{
+		{name: "TRIG-098 a payload with a NUL escape", body: body("orders", `,"payload":{"v":"a\u0000b"},"dedupe_key":"nul-payload"`)},
+		{name: "TRIG-099 an Idempotency-Key that is not UTF-8", body: body("orders", `,"payload":{"v":1}`), headers: map[string]string{"Idempotency-Key": "key-\xff\xfe"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureRunsLogs(t)
+
+			rec := send(tc.body, tc.headers)
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Contains(t, logs.String(), "SQLSTATE 22", "the cause is logged")
+			assert.Zero(t, api.count(t, `SELECT count(*) FROM events WHERE project_id = $1`, projectID))
+			assert.Zero(t, api.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, job.ID))
+		})
+	}
+
+	t.Run("REST-250 a run payload with a NUL escape", func(t *testing.T) {
+		rec := api.internal(http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", projectID, `{"payload":{"v":"a\u0000b"}}`)
+
+		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Zero(t, api.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, job.ID))
 	})
 }

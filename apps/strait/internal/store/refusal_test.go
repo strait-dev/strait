@@ -34,6 +34,7 @@ func TestRefusalOf(t *testing.T) {
 		{name: "REST-219 uuid array element", err: errors.New("failed to encode args[0]: unable to encode []string{\"nope\"} into binary format for _uuid (OID 2951): cannot parse UUID nope"), wantStatus: http.StatusBadRequest, wantMessage: refusedMalformedID},
 		{name: "REST-219 empty uuid array element", err: errors.New("failed to encode args[0]: unable to encode []string{\"\"} into binary format for _uuid (OID 2951): cannot parse UUID ")},
 		{name: "REST-219 an id the store refuses", err: fmt.Errorf("scope: %w", &domain.InvalidIDError{Reason: domain.IDBadCharacter}), wantStatus: http.StatusBadRequest, wantMessage: refusedMalformedID},
+		{name: "REST-250 NUL escape in JSON", err: pgErr("22P05", "unsupported Unicode escape sequence", ""), wantStatus: http.StatusBadRequest, wantMessage: refusedMalformedText},
 		{name: "REST-219 NUL byte", err: pgErr("22021", "invalid byte sequence for encoding \"UTF8\": 0x00", ""), wantStatus: http.StatusBadRequest, wantMessage: refusedMalformedText},
 		{name: "REST-219 unique violation", err: duplicate, wantStatus: http.StatusConflict, wantMessage: refusedDuplicate},
 		{name: "REST-219 unique violation behind a sentinel", err: fmt.Errorf("create: %w", refusedAs(ErrJobSlugConflict, duplicate)), wantStatus: http.StatusConflict, wantMessage: refusedDuplicate},

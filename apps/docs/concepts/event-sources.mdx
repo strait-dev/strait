@@ -128,6 +128,8 @@ A `503` asks for the same event again after a short wait. It comes in two forms,
 - A target failed on an event with a dedupe key or a signature. The body is the same as for a `200`, with the failures in `results`. The event is stored, and the targets that started or woke stay that way.
 - Strait could not read the source or store the event. The body is an error without `results`, and nothing was started.
 
+An event that Strait cannot store because of what it holds answers `400`, and nothing is started. Examples are a payload with the escape `\u0000` and an `Idempotency-Key` that is not UTF-8. Sending it again gives the same answer, so correct the event first.
+
 An event without a dedupe key or a signature cannot be sent again safely: the redelivery would be a new event and would start the targets that already succeeded a second time. So a failed target of such an event answers `200`, with the failure in `results`, and nothing retries it. Send a `dedupe_key` with every event whose targets must be retried.
 
 ## Schema

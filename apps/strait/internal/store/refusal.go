@@ -49,7 +49,8 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 			if value, found := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); found && value != `""` {
 				return http.StatusBadRequest, refusedMalformedID, true
 			}
-		case "22021":
+		// 22P05 is a JSON value jsonb cannot hold, such as the escape of a NUL.
+		case "22021", "22P05":
 			return http.StatusBadRequest, refusedMalformedText, true
 		case sqlStateUniqueViolation:
 			return http.StatusConflict, refusedDuplicate, true
