@@ -33,6 +33,21 @@ func TestHarness(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "harness"})
 	require.NoError(t, err)
 
+	t.Run("DUR-092 a stall waits until the due-run activation lock is free", func(t *testing.T) {
+		tx, err := s.DB.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('strait:activate-due-runs', 0))`)
+		require.NoError(t, err)
+		worker := s.Process("worker")
+
+		require.Error(t, s.PauseOutsideReaperCycle(ctx, worker), "paused while the activation lock was held")
+
+		require.NoError(t, tx.Rollback(ctx))
+		require.NoError(t, s.PauseOutsideReaperCycle(ctx, worker))
+		require.NoError(t, worker.Resume())
+	})
+
 	t.Run("runs finish and the ledger has one effect per key without kills", func(t *testing.T) {
 		accepted := make(map[string]string)
 		for _, key := range []string{"h-1", "h-2", "h-3"} {

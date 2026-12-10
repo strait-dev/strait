@@ -32,9 +32,9 @@ Everything except `doc.go` builds only with `-tags crash`.
 - `Kill()` (SIGKILL, bounded wait), `TryKill()` (also says whether it sent a signal; false
   when the process had already exited), `Terminate(ctx)` (SIGTERM, then SIGKILL),
   `Pause()` and `Resume()` (SIGSTOP and SIGCONT).
-- `Stack.PauseOutsideReaperCycle(ctx, p)` pauses `p` at a moment it does not hold the reaper's
-  advisory lock; `Stack.ReaperLockHeld(ctx)` reads the lock and `Stack.DescribeDatabase(ctx,
-  runIDs...)` reports open transactions, advisory locks, and run state for a failure message.
+- `Stack.PauseOutsideReaperCycle(ctx, p)` pauses `p` at a moment it holds neither the reaper's
+  advisory lock nor the due-run activation lock; `Stack.DescribeDatabase(ctx, runIDs...)` reports
+  open transactions, advisory locks, and run state for a failure message.
 - `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point), `CrashpointHits()`,
   `RefusedStatementLogs()` (log lines about a statement row level security refused),
   `Starts()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
@@ -210,6 +210,9 @@ database.
   cycle. A process paused with SIGSTOP inside a cycle keeps the lock, and no other process reaps
   until it resumes, so a test that expects another process to take over a stalled one's runs
   pauses it with `PauseOutsideReaperCycle`, which checks the lock is not the paused process's.
+  The loop that releases due retries holds a lock for one transaction in the same way; the server
+  ends that idle transaction after `DB_IDLE_IN_TRANSACTION_TIMEOUT` (30 s), which is longer than
+  the stalls here, so the helper avoids it too.
 - Lease timings: `HEARTBEAT_INTERVAL=1s`, `STALE_THRESHOLD=4s`, `REAPER_INTERVAL=1s` (the config
   validator needs `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`). A run killed many times retries
   with the reaper's stale backoff, so recovery after a long loop takes minutes.

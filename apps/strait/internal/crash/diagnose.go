@@ -69,39 +69,46 @@ const (
 	reaperLockObj   int64 = 0x69745265
 )
 
-// ReaperLockHeld reports whether some session holds the reaper's advisory
-// lock on the stack's database. Only one engine process reaps at a time, and
-// a process that is paused (SIGSTOP) while it holds the lock keeps every other
-// process from reaping until it resumes.
-func (s *Stack) ReaperLockHeld(ctx context.Context) (bool, error) {
+// activateDueRunsLock is the name the queue hashes into the advisory lock of
+// the loop that releases due retries and delayed runs.
+const activateDueRunsLock = "strait:activate-due-runs"
+
+// takeoverLockHeld reports whether some session holds a lock that another
+// process needs to take over a stalled one's runs: the reaper's, or that of
+// the due-run activation which releases the retry. Only one engine process
+// does each at a time, and a process paused (SIGSTOP) while it holds one keeps
+// every other process from it.
+func (s *Stack) takeoverLockHeld(ctx context.Context) (bool, error) {
 	var held bool
 	err := s.DB.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE a.datname = current_database() AND l.locktype = 'advisory' AND l.granted
-			  AND l.classid::bigint = $1 AND l.objid::bigint = $2)`, reaperLockClass, reaperLockObj).Scan(&held)
+			  AND ((l.classid::bigint = $1 AND l.objid::bigint = $2)
+			       OR (l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = hashtextextended($3, 0))))`,
+		reaperLockClass, reaperLockObj, activateDueRunsLock).Scan(&held)
 	if err != nil {
-		return false, fmt.Errorf("read reaper lock: %w", err)
+		return false, fmt.Errorf("read takeover locks: %w", err)
 	}
 	return held, nil
 }
 
-// PauseOutsideReaperCycle pauses p with SIGSTOP at a moment it does not hold
-// the reaper lock, so the pause measures what the other processes do about
-// p's runs and not how long p's lock keeps them from reaping. It waits for the
-// lock to be free, pauses p, and checks the lock stays free for a moment: a
-// lock held throughout is p's, taken just before the signal, so it resumes p
-// and tries again. The other process holds the lock only for the length of a
-// reaper cycle, so a lock free in any sample is not p's.
-// A pause inside the cycle is strait-v2-plan#44: no other process reaps until
-// p resumes.
+// PauseOutsideReaperCycle pauses p with SIGSTOP at a moment it holds neither
+// the reaper lock nor the due-run activation lock, so the pause measures what
+// the other processes do about p's runs and not how long p's locks keep them
+// from it. It waits for both to be free, pauses p, and checks they are free for
+// a moment: a lock held throughout is p's, taken just before the signal, so it
+// resumes p and tries again. The other process holds either only for the length
+// of one cycle, so locks free in any sample are not p's.
+// A pause inside a cycle is strait-v2-plan#44: no other process does that work
+// until p resumes or the database ends p's idle transaction.
 func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 	const (
 		attempts = 30
 		recheck  = 1500 * time.Millisecond
 	)
 	for range attempts {
-		if err := s.waitReaperLockFree(ctx, 5*time.Second); err != nil {
+		if err := s.waitTakeoverLocksFree(ctx, 5*time.Second); err != nil {
 			return err
 		}
 		if err := p.Pause(); err != nil {
@@ -109,7 +116,7 @@ func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 		}
 		heldThroughout := true
 		for deadline := time.Now().Add(recheck); time.Now().Before(deadline); {
-			held, err := s.ReaperLockHeld(ctx)
+			held, err := s.takeoverLockHeld(ctx)
 			if err != nil {
 				return err
 			}
@@ -131,13 +138,13 @@ func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 			return err
 		}
 	}
-	return fmt.Errorf("process %s held the reaper lock at each of %d pauses", p.Name(), attempts)
+	return fmt.Errorf("process %s held a takeover lock at each of %d pauses", p.Name(), attempts)
 }
 
-// waitReaperLockFree waits up to timeout for the reaper lock to be free.
-func (s *Stack) waitReaperLockFree(ctx context.Context, timeout time.Duration) error {
+// waitTakeoverLocksFree waits up to timeout for both takeover locks to be free.
+func (s *Stack) waitTakeoverLocksFree(ctx context.Context, timeout time.Duration) error {
 	for deadline := time.Now().Add(timeout); ; {
-		held, err := s.ReaperLockHeld(ctx)
+		held, err := s.takeoverLockHeld(ctx)
 		if err != nil {
 			return err
 		}
@@ -145,7 +152,7 @@ func (s *Stack) waitReaperLockFree(ctx context.Context, timeout time.Duration) e
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the reaper lock stayed held for %s", timeout)
+			return fmt.Errorf("a takeover lock stayed held for %s", timeout)
 		}
 		if err := sleepCtx(ctx, 5*time.Millisecond); err != nil {
 			return err
