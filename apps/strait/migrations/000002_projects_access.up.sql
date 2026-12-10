@@ -388,15 +388,11 @@ CREATE INDEX idx_api_keys_project_active_created ON api_keys USING btree (projec
 
 CREATE INDEX idx_api_keys_project_id ON api_keys USING btree (project_id);
 
-CREATE INDEX idx_cli_device_codes_device_code ON cli_device_codes USING btree (device_code);
-
 CREATE INDEX idx_cli_device_codes_expires_at ON cli_device_codes USING btree (expires_at);
 
 CREATE INDEX idx_environments_parent_id ON environments USING btree (parent_environment_id) WHERE (parent_environment_id IS NOT NULL);
 
 CREATE INDEX idx_member_roles_project ON project_member_roles USING btree (project_id);
-
-CREATE INDEX idx_member_roles_user ON project_member_roles USING btree (user_id);
 
 CREATE INDEX idx_project_rate_limits_updated_at_desc ON project_rate_limits USING btree (updated_at DESC NULLS LAST);
 
@@ -425,10 +421,6 @@ CREATE INDEX idx_connections_environment_id ON connections USING btree (environm
 
 -- tenant-index: purge scan across projects
 CREATE INDEX idx_connections_revoked ON connections USING btree (revoked_at) WHERE (state = 'revoked'::text);
-
-CREATE INDEX idx_resource_policies_resource ON resource_policies USING btree (resource_type, resource_id);
-
-CREATE INDEX idx_resource_policies_user ON resource_policies USING btree (user_id);
 
 CREATE INDEX idx_tag_policies_lookup ON tag_policies USING btree (project_id, resource_type, user_id);
 

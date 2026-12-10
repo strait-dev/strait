@@ -272,8 +272,6 @@ CREATE INDEX idx_job_dependencies_job_id ON job_dependencies USING btree (job_id
 
 CREATE INDEX idx_job_memory_ttl ON job_memory USING btree (ttl_expires_at) WHERE (ttl_expires_at IS NOT NULL);
 
-CREATE INDEX idx_job_versions_job_id ON job_versions USING btree (job_id);
-
 CREATE INDEX idx_jobs_default_run_metadata_gin ON jobs USING gin (default_run_metadata jsonb_path_ops);
 
 CREATE INDEX idx_jobs_group_id ON jobs USING btree (group_id) WHERE (group_id IS NOT NULL);
