@@ -73,7 +73,11 @@ func TestOutboundRegistrationAsksTheDeploymentGuard(t *testing.T) {
 					ssrfSweepRefused(t, rawURL, st, start, w)
 					return
 				}
-				assert.Equal(t, control.Code, w.Code, "%s was refused: %s", rawURL, w.Body.String())
+				// The webhook test route dials the URL, so its answer depends on the
+				// network the test runs in; accepted means only that the URL was not
+				// refused as a request error.
+				assert.NotContains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, w.Code,
+					"%s was refused: %s", rawURL, w.Body.String())
 			}
 
 			t.Run("REST-260 "+reg.name+" refuses a non standard IPv4 form "+switchName(open), func(t *testing.T) {
