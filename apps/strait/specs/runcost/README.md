@@ -6,7 +6,7 @@ saved result whose writer is gone is still charged, or has a row that says it is
 
 | Action | Stands for |
 |---|---|
-| `SaveResult` | `store.MoveRuns` with `RunMove.CostOwed`, from the executor or, for a running run past its run timeout, from `workflow.TimerDriver`: the move to a final state and either the ledger row and the day's meter (`SettleWithResult`, when no budget or reservation applies) or the row in `run_cost_owed`, one statement |
+| `SaveResult` | `store.MoveRuns` with `RunMove.CostOwed`, from the executor or, for a running run past its run timeout, from `workflow.TimerDriver`; or a move of one run with the `cost_owed` field, from `api.handleSDKComplete`, `api.handleSDKFail` and the worker plane when it has no finalizer (`grpc.handleTaskResult`, `grpc.reconcileInFlightTasks`, `grpc.reconcileMarkFailed`): the move to a final state and either the ledger row and the day's meter (`SettleWithResult`, when no budget or reservation applies) or the row in `run_cost_owed`, one statement |
 | `MarkOwed` | only when the debt is written apart from the result (`OwedWithResult = FALSE`, the old shape) |
 | `Claim`, `WriteFails` | `usage.RunCostRecorder.record`: the Redis `SetNX` claim `strait:cost_recorded:<run>`, released when the database write fails |
 | `Write`, `Record` | `store.SettleCost`: the ledger row `ON CONFLICT (idempotency_key) DO NOTHING`, and the delete of the debt, in one transaction |

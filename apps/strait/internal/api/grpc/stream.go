@@ -1310,7 +1310,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 
 	// Transition the run to its terminal state.
 	finishedAt := time.Now()
-	fields := map[string]any{"finished_at": finishedAt}
+	fields := map[string]any{"finished_at": finishedAt, "cost_owed": store.FlatRunCostOwed(domain.ExecutionModeWorker)}
 	if tr.ErrorMessage != "" {
 		fields["error"] = tr.ErrorMessage
 	}
@@ -1532,7 +1532,10 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 					continue
 				}
 			} else {
-				reconcileFields := map[string]any{"finished_at": time.Now()}
+				reconcileFields := map[string]any{
+					"finished_at": time.Now(),
+					"cost_owed":   store.FlatRunCostOwed(domain.ExecutionModeWorker),
+				}
 				if len(t.OutputJson) > 0 {
 					reconcileFields["result"] = copyJSONBytes(t.OutputJson)
 				}
@@ -1686,7 +1689,11 @@ func reconcileFailureReason(t *workerv1.InFlightTask) domain.FailureReason {
 // trims the queue in its own transaction, so the cap is not asked first.
 func (s *workerService) reconcileMarkFailed(ctx context.Context, scope store.ProjectScope, t *workerv1.InFlightTask, run *domain.JobRun) {
 	reason := reconcileFailureReason(t)
-	fields := map[string]any{"finished_at": time.Now(), "failure_reason": reason}
+	fields := map[string]any{
+		"finished_at":    time.Now(),
+		"failure_reason": reason,
+		"cost_owed":      store.FlatRunCostOwed(domain.ExecutionModeWorker),
+	}
 	target := domain.RunStateDeadLetter
 	trim := s.deadLetterCap.TrimOnEntry()
 	if trim == (domain.DLQLimits{}) {

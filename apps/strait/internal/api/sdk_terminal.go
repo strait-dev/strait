@@ -58,7 +58,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		}
 	}
 	now := time.Now()
-	fields := map[string]any{"finished_at": now}
+	fields := map[string]any{"finished_at": now, "cost_owed": store.FlatRunCostOwed(run.ExecutionMode)}
 	if len(req.Result) > 0 {
 		fields["result"] = req.Result
 	}
@@ -114,6 +114,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		"finished_at":    now,
 		"error":          req.Error,
 		"failure_reason": domain.FailureReasonJobError,
+		"cost_owed":      store.FlatRunCostOwed(run.ExecutionMode),
 	}
 	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	if err != nil {

@@ -104,7 +104,8 @@ created by Strait v1 is refused.
 - **Batched moves.** A batch writes only the fields in `runMoveFields`, answers each move alone, and its
   second return is a failure of the batch itself, after which some moves may have committed and a repeat is
   safe. A move into `dead_letter` trims the queue in the same transaction. `RunMove.CostOwed` writes the
-  run's cost with the move when no budget applies, and a debt row otherwise.
+  run's cost with the move when no budget applies, and a debt row otherwise; a move of one run does the same
+  with the `cost_owed` field.
 - **A run statement carries only the effects a row of it can have.** Each data-modifying CTE costs the
   statement the setup of its table and fires that table's statement triggers even when it writes no row, so
   the run insert (`runInsertStatements`, 16 shapes by key, spawn, running and link), the claim
