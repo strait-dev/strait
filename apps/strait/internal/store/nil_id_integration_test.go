@@ -125,7 +125,7 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"GetEventTriggerByJobRunID", func() (any, error) { return q.GetEventTriggerByJobRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunID", func() (any, error) { return q.GetEventTriggerByStepRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunIDScoped", func() (any, error) { return q.GetEventTriggerByStepRunIDScoped(ctx, p, nilID) }},
-		{"GetJobMemory", func() (any, error) { return q.GetJobMemory(ctx, nilID, "k") }},
+		{"GetJobMemory", func() (any, error) { return q.GetJobMemory(ctx, p, nilID, "k") }},
 		{"GetLatestCheckpoint", func() (any, error) { return q.GetLatestCheckpoint(ctx, nilID) }},
 		{"GetLatestCheckpointScoped", func() (any, error) { return q.GetLatestCheckpointScoped(ctx, p, nilID) }},
 		{"GetMemberRoleScoped", func() (any, error) { return q.GetMemberRoleScoped(ctx, p, nilID) }},
