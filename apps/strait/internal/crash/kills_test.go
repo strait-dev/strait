@@ -103,3 +103,67 @@ func TestTryKillReportsTheSignal(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, sent, "a process that already exited gets none")
 }
+
+// exitedStub returns a stub of the given mode that has already exited. Its next
+// start runs in nextMode.
+func exitedStub(t *testing.T, mode, nextMode string) *Process {
+	t.Helper()
+	p := stubProcess(t, mode)
+	select {
+	case <-p.Exited():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stub did not exit")
+	}
+	p.SetEnv("STUB_MODE", nextMode)
+	return p
+}
+
+// TestExitsWhileTheLoopIsNotWaiting proves a kill loop counts a target that
+// went down while the loop waited for no exit of it, such as a worker that
+// crashes between two blocks. An exit that no kill point and no signal of the
+// harness caused is unexpected whenever it happens, or a real crash passes as
+// a restart.
+func TestExitsWhileTheLoopIsNotWaiting(t *testing.T) {
+	newLoop := func(targets ...*Process) *scheduledLoop {
+		return newScheduledLoop(context.Background(), ScheduledKillPlan{
+			Kills: 100, Targets: targets, MinGap: time.Millisecond, PointTimeout: 20 * time.Second,
+		})
+	}
+
+	t.Run("DUR-341 a shared loop counts a target that crashed between blocks", func(t *testing.T) {
+		crashed := exitedStub(t, "crash", "selfkill")
+		live := stubProcess(t, "live")
+		live.SetEnv("STUB_MODE", "selfkill")
+		l := newLoop(crashed, live)
+
+		require.NoError(t, l.runBlock(crashpoint.WorkerAfterClaim, 1))
+		assert.Equal(t, 1, l.stats.Unexpected, l.stats.String())
+	})
+
+	t.Run("DUR-341 a scheduled loop counts a target that crashed before it was armed", func(t *testing.T) {
+		p := exitedStub(t, "crash", "live")
+		l := newLoop(p)
+
+		_, err := l.arm(p)
+		require.NoError(t, err)
+		assert.Equal(t, 1, l.stats.Unexpected, l.stats.String())
+	})
+
+	t.Run("DUR-341 the final restart counts a target that crashed after the last kill", func(t *testing.T) {
+		p := exitedStub(t, "crash", "live")
+		stats, err := newLoop(p).finish(time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, 1, stats.Unexpected, stats.String())
+		assert.Zero(t, stats.Total, "the final restarts are not kills of the plan")
+	})
+
+	t.Run("DUR-341 a kill point or a signal of the harness is not a crash", func(t *testing.T) {
+		atPoint := exitedStub(t, "selfkill", "live")
+		killed := stubProcess(t, "live")
+		require.NoError(t, killed.Kill())
+
+		stats, err := newLoop(atPoint, killed).finish(time.Now())
+		require.NoError(t, err)
+		assert.Zero(t, stats.Unexpected, stats.String())
+	})
+}

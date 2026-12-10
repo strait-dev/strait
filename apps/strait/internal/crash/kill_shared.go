@@ -68,6 +68,8 @@ func (l *scheduledLoop) runBlock(point crashpoint.Point, blockLen int) error {
 			if err := killVictim(p, &l.stats); err != nil {
 				return err
 			}
+		} else {
+			countCrash(p, &l.stats)
 		}
 	}
 	for _, p := range l.plan.Targets {

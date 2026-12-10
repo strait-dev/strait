@@ -89,6 +89,8 @@ type Process struct {
 	// selfKilled is set when the current incarnation wrote a crashpoint hit
 	// line, so an exit can be told apart from an unexpected crash.
 	selfKilled bool
+	// stopped is set when the harness signalled the current incarnation to end.
+	stopped bool
 }
 
 func newProcess(binary string, spec ProcessSpec, port int, baseEnv map[string]string, readyWait time.Duration) *Process {
@@ -189,6 +191,17 @@ func (p *Process) SelfKilled() bool {
 	return p.selfKilled
 }
 
+// diedOnItsOwn reports whether the last incarnation is down although the
+// harness did not signal it and it did not die at a kill point.
+func (p *Process) diedOnItsOwn() bool {
+	if p.Running() {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.done != nil && !p.selfKilled && !p.stopped
+}
+
 // Start launches the process and waits until it is ready: an API process
 // answers /health, a worker process logged that its executor started. It
 // fails if the process is already running.
@@ -233,6 +246,7 @@ func (p *Process) Start(ctx context.Context) error {
 	p.exitErr = nil
 	p.paused = false
 	p.selfKilled = false
+	p.stopped = false
 	p.starts++
 	p.mu.Unlock()
 
@@ -384,6 +398,11 @@ func (p *Process) signal(sig syscall.Signal) (bool, error) {
 			return false, nil
 		}
 		return true, fmt.Errorf("process %s: send %v: %w", p.spec.Name, sig, err)
+	}
+	if sig == syscall.SIGKILL || sig == syscall.SIGTERM {
+		p.mu.Lock()
+		p.stopped = true
+		p.mu.Unlock()
 	}
 	return true, nil
 }

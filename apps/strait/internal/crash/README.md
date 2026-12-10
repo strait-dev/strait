@@ -98,6 +98,9 @@ processes were given.
   `MaxGap` (100 ms to 1.5 s), restarts any target that exits within `RestartTimeout` (60 s), and
   returns after `Kills` kills with every target running. `KillStats` splits harness kills,
   kill point kills (`ByPoint`), and unexpected exits.
+- In every kill loop an exit that no kill point and no signal of the harness caused is
+  `Unexpected`, also while the loop waits for no exit of that process: between two blocks and
+  before the final restarts. A test asserts `Unexpected` is zero.
 - `RunScheduledKills(ctx, ScheduledKillPlan) (KillStats, error)` is `RunKills` without chance in
   the kill points. One target at a time is armed with one point at probability 1, in a fixed order
   (`Points` by process name, `BlockLen` kills per target in turn), and the target kills itself at

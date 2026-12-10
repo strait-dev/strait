@@ -165,6 +165,7 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 		if err := p.Kill(); err != nil {
 			return stats, err
 		}
+		countCrash(p, &stats)
 		if err := restart(p); err != nil {
 			return stats, err
 		}
@@ -172,6 +173,15 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	}
 	stats.Duration = time.Since(start)
 	return stats, nil
+}
+
+// countCrash counts a target that went down on its own while the loop waited for
+// no exit of it, such as between two blocks. A loop asks before it starts the
+// target again, which forgets how the last incarnation ended.
+func countCrash(p *Process, stats *KillStats) {
+	if p.diedOnItsOwn() {
+		stats.Unexpected++
+	}
 }
 
 // killVictim SIGKILLs a running target and counts what ended it. The victim can

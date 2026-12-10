@@ -257,6 +257,7 @@ func (l *scheduledLoop) finish(start time.Time) (KillStats, error) {
 		if err := p.Kill(); err != nil {
 			return l.stats, err
 		}
+		countCrash(p, &l.stats)
 		if err := l.restart(p); err != nil {
 			return l.stats, err
 		}
@@ -277,6 +278,8 @@ func (l *scheduledLoop) arm(p *Process) (*Process, error) {
 		if err := killVictim(p, &l.stats); err != nil {
 			return nil, err
 		}
+	} else {
+		countCrash(p, &l.stats)
 	}
 	return l.startFor(p)
 }
