@@ -53,6 +53,12 @@ email, on a domain verified in your Resend account. It has no default: with a re
 the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting. The API
 works without any of this.
 
+Any other server setting, such as `RATE_LIMIT_REQUESTS` or the sign-in settings `OIDC_*` and
+`SESSION_*`, goes in `.env.selfhost` too, and reaches the API. The stack decides the database and
+Redis addresses, `PORT`, `MIGRATION_MODE`, and `ALLOW_PRIVATE_ENDPOINTS` (always `false`) itself, and
+never passes `STRAIT_ENV`, so the API runs as production. See
+[Configuration](apps/docs/guides/self-hosting.mdx#configuration).
+
 A log drain may not point into your network unless you allow it: set
 `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` in `.env.selfhost` to the host names, addresses, or CIDR ranges of
 your collectors. It is passed to the API and is empty by default.
