@@ -48,6 +48,7 @@ type RetentionSettings interface {
 type RetentionStore interface {
 	ListRecordChains(ctx context.Context, system store.SystemScope) ([]store.RecordChain, error)
 	TrimRecordChain(ctx context.Context, chain store.RecordChain, cutoff time.Time) (store.RecordTrim, error)
+	DatabaseTime(ctx context.Context) (time.Time, error)
 }
 
 var (
@@ -60,13 +61,12 @@ type Retention struct {
 	store       RetentionStore
 	settings    RetentionSettings
 	defaultDays int
-	now         func() time.Time
 }
 
 // NewRetention returns the retention job. defaultDays is the shortest window,
 // applied to the platform chain as it is; zero or less turns the job off.
 func NewRetention(s RetentionStore, settings RetentionSettings, defaultDays int) *Retention {
-	return &Retention{store: s, settings: settings, defaultDays: defaultDays, now: time.Now}
+	return &Retention{store: s, settings: settings, defaultDays: defaultDays}
 }
 
 // Run trims each chain once and returns the number of entries removed. A chain
@@ -76,6 +76,12 @@ func (r *Retention) Run(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	chains, err := r.store.ListRecordChains(ctx, store.NewSystemScope("record-retention"))
+	if err != nil {
+		return 0, fmt.Errorf("record retention: %w", err)
+	}
+	// The window is counted on the database clock, so a process whose clock is
+	// off trims nothing early.
+	now, err := r.store.DatabaseTime(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("record retention: %w", err)
 	}
@@ -95,7 +101,7 @@ func (r *Retention) Run(ctx context.Context) (int64, error) {
 		if days == 0 {
 			continue
 		}
-		trim, err := r.store.TrimRecordChain(ctx, chain, r.now().UTC().AddDate(0, 0, -days))
+		trim, err := r.store.TrimRecordChain(ctx, chain, now.UTC().AddDate(0, 0, -days))
 		if err != nil {
 			failures = append(failures, fmt.Errorf("project %q: %w", chain.ProjectID(), err))
 			continue

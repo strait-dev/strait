@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -28,6 +29,9 @@ type fakeRetentionStore struct {
 	deletes     []domain.ProjectDelete
 	announced   map[string]bool
 	announceErr map[string]error
+
+	dbNow time.Time
+	dbErr error
 }
 
 func (f *fakeRetentionStore) ListRetentionProjects(context.Context, store.SystemScope) ([]store.RetentionProject, error) {
@@ -334,4 +338,42 @@ func TestRetention_Components(t *testing.T) {
 	assert.Equal(t, []string{"retention_runs", "retention_events", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "purge_connections"}, names)
 	assert.Len(t, locks, len(names), "every job has a lock of its own")
 	assert.Len(t, r.components(), len(names))
+}
+
+// DatabaseTime answers with dbNow, or with the test process's clock.
+func (f *fakeRetentionStore) DatabaseTime(context.Context) (time.Time, error) {
+	if f.dbErr != nil {
+		return time.Time{}, f.dbErr
+	}
+	return cmp.Or(f.dbNow, time.Now()), nil
+}
+
+func TestRetention_DatabaseClock(t *testing.T) {
+	t.Parallel()
+	project := uuid.Must(uuid.NewV7()).String()
+	runsJob := func(r *Retention) retentionJob { return r.jobs()[0] }
+
+	t.Run("DUR-091 a window is counted from the database clock, not the process's", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore(store.RetentionProject{ProjectID: project, RunsDays: 30, DeadLetterDays: 90})
+		s.dbNow = time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
+		r := quietRetention(RetentionConfig{Store: s})
+
+		require.NoError(t, r.runOnce(context.Background(), runsJob(r)))
+
+		assert.Equal(t, s.dbNow.AddDate(0, 0, -30), s.cutoffs[project].Finished)
+		assert.Equal(t, s.dbNow.AddDate(0, 0, -90), s.cutoffs[project].DeadLetter)
+	})
+
+	t.Run("DUR-091 a pass that cannot read the database clock deletes nothing", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore(store.RetentionProject{ProjectID: project, RunsDays: 30, DeadLetterDays: 30})
+		s.dbErr = errors.New("connection refused")
+		r := quietRetention(RetentionConfig{Store: s})
+
+		err := r.runOnce(context.Background(), runsJob(r))
+
+		require.ErrorIs(t, err, s.dbErr)
+		assert.Empty(t, s.order, "deletes made on a guess of the time")
+	})
 }

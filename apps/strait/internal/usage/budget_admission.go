@@ -117,7 +117,7 @@ type appliedBudget struct {
 
 // apply returns each budget of the set with the window it counts now for a run.
 func (b *Budgets) apply(set domain.CostBudgetSet, runID string) ([]appliedBudget, error) {
-	now := b.now()
+	now := b.instant(set)
 	applied := make([]appliedBudget, 0, len(set.Budgets))
 	for _, budget := range set.Budgets {
 		a := appliedBudget{CostBudgetWindow: domain.CostBudgetWindow{Budget: budget}, key: runID}

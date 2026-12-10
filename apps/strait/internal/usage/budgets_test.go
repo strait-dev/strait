@@ -778,3 +778,19 @@ func TestBudgetsCombined(t *testing.T) {
 func projectApprover(id string) BudgetApprover {
 	return BudgetApprover{ID: id, Project: true}
 }
+
+func TestBudgetsFollowTheDatabaseClock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DUR-091 DUR-103 a process a day ahead still counts the database's day", func(t *testing.T) {
+		t.Parallel()
+		data := newFakeBudgetData(projectBudget("day", domain.CostPeriodDay, 100, domain.CostBudgetBlock))
+		data.set.Now = budgetNow
+		data.charges["k"] = domain.CostCharge{Key: "k", AmountMicroUSD: 100, At: budgetNow}
+		budgets := newTestBudgets(data, budgetNow.AddDate(0, 0, 1))
+
+		err := budgets.Admit(context.Background(), data.claim("run-1"))
+
+		assert.ErrorIs(t, err, ErrBudgetExhausted)
+	})
+}

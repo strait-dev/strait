@@ -1185,3 +1185,37 @@ func BenchmarkReaper_ReapApprovalReminders_ManyProjects(b *testing.B) {
 		r.reapApprovalReminders(context.Background())
 	}
 }
+
+func TestReaper_RetentionDatabaseClock(t *testing.T) {
+	t.Parallel()
+	dbNow := time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
+	passes := func(ms *mockReaperStore) map[string]time.Time {
+		cutoffs := map[string]time.Time{}
+		ms.deleteOldWorkflowRunsFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
+			cutoffs["workflow runs"] = before
+			return 0, nil
+		}
+		ms.deleteEventTriggersFinishedBeforeFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
+			cutoffs["event triggers"] = before
+			return 0, nil
+		}
+		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).
+			WithWorkflowRetention(48 * time.Hour).WithEventTriggerRetention(72 * time.Hour)
+		r.reapOldWorkflowRuns(context.Background())
+		r.reapOldEventTriggers(context.Background())
+		return cutoffs
+	}
+
+	t.Run("DUR-091 workflow runs and event triggers age on the database clock", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]time.Time{
+			"workflow runs":  dbNow.Add(-48 * time.Hour),
+			"event triggers": dbNow.Add(-72 * time.Hour),
+		}, passes(&mockReaperStore{dbNow: dbNow}))
+	})
+
+	t.Run("DUR-091 nothing is deleted when the database clock cannot be read", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, passes(&mockReaperStore{dbErr: errors.New("connection refused")}))
+	})
+}

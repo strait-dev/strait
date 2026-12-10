@@ -126,7 +126,8 @@ created by Strait v1 is refused.
   `run_slim_statements_test.go` and `TestRunInsertSQLMemoMatchesTheBuilder` fix which shapes carry which.
 - **The database clock decides due.** Statements add a delay to `now()`; a caller that has a `time.Time` on
   its own clock hands it over and the store converts it to a delay (`db_clock.go`), so a skewed process moves
-  neither the delay nor the due time.
+  neither the delay nor the due time. What deletes by age reads `DatabaseTime`, and `CostBudgetSet.Now` is
+  the clock a budget's day or month and a cost's date follow.
 - **Usage and budget rows are sharded.** `usage_daily` is up to 16 rows per key, written on shard
   `mod(pg_backend_pid(), 16)` and never read back by a writer; a lease counts into 64 shard rows; budget counter
   shards follow the same rule. A total is always the sum of its shards. Lock order for a cost path: the seed

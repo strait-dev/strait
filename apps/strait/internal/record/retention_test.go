@@ -1,6 +1,7 @@
 package record_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -22,6 +23,9 @@ type retentionFake struct {
 	readErr map[string]error
 	trimErr map[string]error
 	cutoffs map[string]time.Time
+
+	dbNow time.Time
+	dbErr error
 }
 
 func (f *retentionFake) ListRecordChains(context.Context, store.SystemScope) ([]store.RecordChain, error) {
@@ -172,5 +176,40 @@ func TestRetentionRun(t *testing.T) {
 		require.ErrorIs(t, err, failure)
 		assert.EqualValues(t, 1, removed)
 		assertKeptDays(t, f, second, 400)
+	})
+}
+
+// DatabaseTime answers with dbNow, or with the test process's clock.
+func (f *retentionFake) DatabaseTime(context.Context) (time.Time, error) {
+	if f.dbErr != nil {
+		return time.Time{}, f.dbErr
+	}
+	return cmp.Or(f.dbNow, time.Now()), nil
+}
+
+func TestRetentionRun_DatabaseClock(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("retention-clock")
+
+	t.Run("DUR-091 the Record is trimmed by the database clock", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, project)
+		f.dbNow = time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
+
+		_, err := record.NewRetention(f, f, 365).Run(t.Context())
+
+		require.NoError(t, err)
+		assert.Equal(t, f.dbNow.AddDate(0, 0, -365), f.cutoffs[project])
+	})
+
+	t.Run("DUR-091 nothing is trimmed when the database clock cannot be read", func(t *testing.T) {
+		t.Parallel()
+		f := newRetentionFake(t, project)
+		f.dbErr = errors.New("connection refused")
+
+		_, err := record.NewRetention(f, f, 365).Run(t.Context())
+
+		require.ErrorIs(t, err, f.dbErr)
+		assert.Empty(t, f.cutoffs)
 	})
 }

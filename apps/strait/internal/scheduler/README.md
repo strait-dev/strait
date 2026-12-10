@@ -98,6 +98,10 @@ tables to decide moves.
   or rescheduled publishes nothing.
 - The reconciler interval plus `queue.ReadyEmitStaleAfter` must fit inside the shortest start
   deadline (61 s), or a run lost to a crash expires instead of being repaired.
+- Every window that deletes (the retention jobs, the reaper's retention passes, the partition
+  reclaimer) is counted from `DatabaseTime`, never the process clock, and a pass that cannot read it
+  deletes nothing. A cron run's execution window is judged at the database time its schedule was
+  taken at.
 - Retention calls that touch a project take a `store.ProjectScope`; the cross-project listing takes
   a `store.SystemScope` with a name. Do not widen a delete beyond one project's scope.
 - Retention of runs waits while the ClickHouse export lags more than six hours, because the export

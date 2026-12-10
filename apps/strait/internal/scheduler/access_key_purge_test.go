@@ -15,6 +15,12 @@ type accessKeyPurgeFake struct {
 	cutoffs []time.Time
 }
 
+// The database clock of this fake is far from the process's, as a skewed
+// process sees it.
+func (f *accessKeyPurgeFake) DatabaseTime(context.Context) (time.Time, error) {
+	return time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC), nil
+}
+
 func (f *accessKeyPurgeFake) PurgeDeadAPIKeys(_ context.Context, cutoff time.Time, _ int) (int64, error) {
 	f.cutoffs = append(f.cutoffs, cutoff)
 	return 0, nil
@@ -27,7 +33,7 @@ func TestReaperPurgesDeadKeysAfterRetention(t *testing.T) {
 
 	(&Reaper{store: fake}).purgeDeadAPIKeys(t.Context())
 
-	assert.Len(t, fake.cutoffs, 1)
-	assert.WithinDuration(t, time.Now().Add(-domain.APIKeyRetention), fake.cutoffs[0], time.Minute)
+	dbNow := time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
+	assert.Equal(t, []time.Time{dbNow.Add(-domain.APIKeyRetention)}, fake.cutoffs, "DUR-091 counted on the database clock")
 	assert.Equal(t, 90*24*time.Hour, domain.APIKeyRetention)
 }

@@ -206,6 +206,15 @@ func (b *Budgets) SetProjectBudget(ctx context.Context, scope store.ProjectScope
 	return b.data.UpsertCostBudget(ctx, scope, budget)
 }
 
+// instant is when a decision over set is made: the database clock of the read.
+// Only a store that keeps no clock leaves it to the process's.
+func (b *Budgets) instant(set domain.CostBudgetSet) time.Time {
+	if set.Now.IsZero() {
+		return b.now()
+	}
+	return set.Now
+}
+
 // ListProjectBudgets returns the project's own budgets and what each has used.
 func (b *Budgets) ListProjectBudgets(ctx context.Context, scope store.ProjectScope) ([]BudgetStatus, error) {
 	budgets, err := b.data.ListCostBudgets(ctx, scope)
@@ -220,7 +229,7 @@ func (b *Budgets) ListProjectBudgets(ctx context.Context, scope store.ProjectSco
 			if err != nil {
 				return nil, err
 			}
-			window, err := budgetWindow(budget.Period, set.ProjectTimezone, b.now())
+			window, err := budgetWindow(budget.Period, set.ProjectTimezone, b.instant(set))
 			if err != nil {
 				return nil, err
 			}
@@ -256,7 +265,7 @@ func (b *Budgets) ProjectMonth(ctx context.Context, scope store.ProjectScope) (*
 	if err != nil {
 		return nil, 0, err
 	}
-	window, err := budgetWindow(domain.CostPeriodMonth, set.ProjectTimezone, b.now())
+	window, err := budgetWindow(domain.CostPeriodMonth, set.ProjectTimezone, b.instant(set))
 	if err != nil {
 		return nil, 0, err
 	}

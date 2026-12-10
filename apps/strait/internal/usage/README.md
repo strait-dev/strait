@@ -162,7 +162,8 @@ state also writes its cost (`store/run_charge.go`):
 
 ### The budget gate
 
-A day or month budget is decided from its counter, never by summing the ledger. What a budget has used is the
+A day or month budget is decided from its counter, never by summing the ledger. Which day or month that is, and
+the date a cost is written with, follow the database clock read with the budgets (`CostBudgetSet.Now`). What a budget has used is the
 counter row plus the sum of its shard rows, clamped at zero. A claim that no budget stops is one conditional
 write under a lock of its own per budget (`cost_admit:`, taken organization first) that no cost ever takes,
 so claims against one budget take turns only for that write and every claim sees every reservation

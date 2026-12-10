@@ -97,7 +97,8 @@ range.
    the chain ends where the head and the last `verified` checkpoint say.
 5. A trim locks the head, picks the longest run from the start that is older than the cutoff and
    not held, writes a `retention_anchor` with the last removed hash, calls `record_trim`, and
-   appends `audit.retention_trimmed`, all in one transaction.
+   appends `audit.retention_trimmed`, all in one transaction. The cutoff is counted from the database
+   clock, so a process whose clock is off trims nothing early.
 6. The outbox relay reads the announced ranges and hands the entries to the log drain after it
    commits.
 

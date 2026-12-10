@@ -65,13 +65,14 @@ func (q *Queries) MaskOldDLQRows(ctx context.Context, retention time.Duration, l
 		WHERE id IN (
 			SELECT r.id FROM runs r
 			LEFT JOIN project_settings s ON s.project_id = r.project_id
-			WHERE r.state = 'dead_letter' AND r.visible_until IS NULL AND r.finished_at < $1
+			WHERE r.state = 'dead_letter' AND r.visible_until IS NULL
+			  AND r.finished_at < now() - make_interval(secs => $1::double precision)
 			  AND (s.retention_dead_letter_days IS NULL
 			       OR r.finished_at < now() - make_interval(days => s.retention_dead_letter_days))
 			ORDER BY r.finished_at
 			LIMIT $2
 		) AND state = 'dead_letter' AND visible_until IS NULL`,
-		time.Now().UTC().Add(-retention), limit)
+		retention.Seconds(), limit)
 	if err != nil {
 		return 0, fmt.Errorf("mask old dlq rows: %w", err)
 	}

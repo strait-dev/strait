@@ -148,6 +148,10 @@ func (m *mockSchedulerStore) DeleteEventTriggersFinishedBefore(ctx context.Conte
 	return m.reaper.DeleteEventTriggersFinishedBefore(ctx, before, limit)
 }
 
+func (m *mockSchedulerStore) DatabaseTime(ctx context.Context) (time.Time, error) {
+	return m.reaper.DatabaseTime(ctx)
+}
+
 func (m *mockSchedulerStore) ReindexIndexConcurrently(ctx context.Context, indexName string) error {
 	if m.index == nil {
 		return nil

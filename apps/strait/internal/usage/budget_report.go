@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
@@ -83,7 +84,7 @@ func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, r
 			ProjectID: scope.ProjectID(), JobID: run.JobID, RunID: report.RunID,
 			Generation: report.Claim, State: run.State,
 		}
-		if err := b.recordReport(ctx, tx, scope, claim, report.TotalMicroUSD); err != nil {
+		if err := b.recordReport(ctx, tx, scope, claim, report.TotalMicroUSD, b.instant(set)); err != nil {
 			return err
 		}
 		use, err := tx.SumCostUse(ctx, scope, domain.CostUseQuery{RunID: report.RunID}, BudgetCostGrace)
@@ -133,7 +134,9 @@ func reportsCost(state domain.RunStateName) bool {
 
 // recordReport records the difference between total and what the claim has reported, once
 // the run stays within the project's cap with it.
-func (b *Budgets) recordReport(ctx context.Context, tx BudgetTx, scope store.ProjectScope, claim RunClaim, total int64) error {
+func (b *Budgets) recordReport(ctx context.Context, tx BudgetTx, scope store.ProjectScope, claim RunClaim, total int64,
+	at time.Time,
+) error {
 	settings, err := tx.GetProjectSettings(ctx, scope)
 	if err != nil {
 		return err
@@ -158,7 +161,7 @@ func (b *Budgets) recordReport(ctx context.Context, tx BudgetTx, scope store.Pro
 	_, err = tx.SettleCost(ctx, scope, domain.CostCharge{
 		Key: prefix + strconv.FormatInt(total, 10), RunID: claim.RunID,
 		ExecutionMode: domain.CostExecutionModeReported, Meter: domain.UsageMeterReportedCost,
-		AmountMicroUSD: total - recorded, At: b.now(), KeepReservation: true,
+		AmountMicroUSD: total - recorded, At: at, KeepReservation: true,
 	})
 	return err
 }

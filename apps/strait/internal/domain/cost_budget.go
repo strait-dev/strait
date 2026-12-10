@@ -86,6 +86,9 @@ type CostBudgetSet struct {
 	OrgKey          string
 	ProjectTimezone string
 	OrgTimezone     string
+	// Now is the database clock when the set was read. It picks the day or month a
+	// decision counts, so a process whose clock is off counts the same one.
+	Now time.Time
 }
 
 // CostUseQuery selects the spend and reservations one budget counts.

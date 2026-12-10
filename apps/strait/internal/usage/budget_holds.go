@@ -268,6 +268,10 @@ func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge d
 			return err
 		}
 		var counters map[string]domain.CostUse
+		// The cost is dated where its window was picked.
+		if !set.Now.IsZero() {
+			charge.At = set.Now
+		}
 		recorded, counters, err = tx.SettleCostCounted(ctx, scope, charge, windowsOf(applied))
 		if err != nil || !recorded {
 			return err

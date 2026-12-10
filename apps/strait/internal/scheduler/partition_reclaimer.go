@@ -29,6 +29,7 @@ type PartitionReclaimerStore interface {
 	ListOutboxHistoryPartitions(ctx context.Context) ([]string, error)
 	PartitionEstimatedRowCount(ctx context.Context, partition string) (int64, error)
 	DropPartitionIfEmptyWithTimeout(ctx context.Context, partition string, timeout time.Duration) (bool, error)
+	DatabaseTime(ctx context.Context) (time.Time, error)
 }
 
 type PartitionReclaimerConfig struct {
@@ -113,13 +114,20 @@ func (p *PartitionReclaimer) runLocked(ctx context.Context) error {
 		p.errors.Add(1)
 		return err
 	}
-	p.reclaimPartitions(ctx, outboxPartitions)
+	// Which month is old enough is decided on the database clock.
+	now, err := p.store.DatabaseTime(ctx)
+	if err != nil {
+		p.logger.Warn("partition reclaimer: read database time failed", "error", err)
+		p.errors.Add(1)
+		return err
+	}
+	p.reclaimPartitions(ctx, outboxPartitions, now)
 
 	return nil
 }
 
-func (p *PartitionReclaimer) reclaimPartitions(ctx context.Context, partitions []string) {
-	cutoff := time.Now().UTC().AddDate(0, -p.safetyMonths, 0)
+func (p *PartitionReclaimer) reclaimPartitions(ctx context.Context, partitions []string, now time.Time) {
+	cutoff := now.UTC().AddDate(0, -p.safetyMonths, 0)
 	cutoffMonth := time.Date(cutoff.Year(), cutoff.Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	for _, name := range partitions {

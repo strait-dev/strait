@@ -165,8 +165,10 @@ func (cs *CronScheduler) settleFailedJobFire(ctx context.Context, f *cronJobFire
 
 // applyCronRunTiming delays a run that fires outside the execution window until
 // the window opens, and starts its TTL from that moment.
-func (cs *CronScheduler) applyCronRunTiming(job *domain.Job, run *domain.JobRun, timezone string) error {
-	now := cs.now()
+func (cs *CronScheduler) applyCronRunTiming(job *domain.Job, run *domain.JobRun, timezone string, now time.Time) error {
+	// now, the database clock, decides whether the window is open. The time to
+	// live is counted from this process's clock, because the store takes it
+	// back out as a delay from that clock.
 	startsAt := time.Now()
 
 	if job.ExecutionWindowCron != "" {
@@ -176,7 +178,9 @@ func (cs *CronScheduler) applyCronRunTiming(job *domain.Job, run *domain.JobRun,
 		}
 		if opens.After(now) {
 			run.ScheduledAt = &opens
-			startsAt = opens
+			if opens.After(startsAt) {
+				startsAt = opens
+			}
 		}
 	}
 

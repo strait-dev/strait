@@ -299,7 +299,8 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   and a start key across a deploy (DUR-077, DUR-078, RUNS-035). A restarted worker makes one pass of
   every retention job, so these tests age rows and then restart the workers.
 - `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
-  (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095).
+  (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095). `clock_day_test.go`: engine processes
+  a day ahead run no retention, budget, or cron action early (DUR-091, DUR-103).
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).

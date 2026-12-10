@@ -32,7 +32,11 @@ func (r *Reaper) purgeDeadAPIKeys(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.PurgeDeadAPIKeys")
 	defer span.End()
 
-	purged, err := keys.PurgeDeadAPIKeys(ctx, time.Now().Add(-domain.APIKeyRetention), accessKeyPurgeBatch)
+	now, ok := r.retentionNow(ctx, "purge_dead_api_keys")
+	if !ok {
+		return
+	}
+	purged, err := keys.PurgeDeadAPIKeys(ctx, now.Add(-domain.APIKeyRetention), accessKeyPurgeBatch)
 	if err != nil {
 		slog.Error("failed to purge dead api keys", "error", err)
 		return

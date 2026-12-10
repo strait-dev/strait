@@ -268,7 +268,8 @@ func (q *Queries) CostBudgetsForRun(ctx context.Context, scope ProjectScope, run
 		ORDER BY b.id`, projectID, runID)
 	batch.Queue(`
 		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, ''),
-		       COALESCE((SELECT u.definition_id::text FROM runs u WHERE u.project_id = $1 AND u.id = NULLIF($2, '')::uuid), '')
+		       COALESCE((SELECT u.definition_id::text FROM runs u WHERE u.project_id = $1 AND u.id = NULLIF($2, '')::uuid), ''),
+		       statement_timestamp()
 		FROM (SELECT $1::uuid AS id) me
 		LEFT JOIN projects p ON p.id = me.id
 		LEFT JOIN project_settings s ON s.project_id = me.id
@@ -285,7 +286,7 @@ func (q *Queries) CostBudgetsForRun(ctx context.Context, scope ProjectScope, run
 		if set.Budgets, err = collectCostBudgets(rows); err != nil {
 			return err
 		}
-		return results.QueryRow().Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone, &jobID)
+		return results.QueryRow().Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone, &jobID, &set.Now)
 	})
 	if err != nil {
 		return "", domain.CostBudgetSet{}, fmt.Errorf("cost budgets for run: %w", err)
@@ -313,7 +314,7 @@ func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, job
 		OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1)
 		ORDER BY b.id`, projectID, job)
 	batch.Queue(`
-		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, '')
+		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, ''), statement_timestamp()
 		FROM (SELECT $1::uuid AS id) me
 		LEFT JOIN projects p ON p.id = me.id
 		LEFT JOIN project_settings s ON s.project_id = me.id
@@ -327,7 +328,7 @@ func (q *Queries) CostBudgetsForJob(ctx context.Context, scope ProjectScope, job
 		if set.Budgets, err = collectCostBudgets(rows); err != nil {
 			return err
 		}
-		return results.QueryRow().Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone)
+		return results.QueryRow().Scan(&set.OrgKey, &set.ProjectTimezone, &set.OrgTimezone, &set.Now)
 	})
 	if err != nil {
 		return domain.CostBudgetSet{}, fmt.Errorf("cost budgets for job: %w", err)

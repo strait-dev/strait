@@ -65,6 +65,8 @@ type cronJobFire struct {
 	key  string
 	ttl  time.Duration
 	run  *domain.JobRun
+	// now is the database clock the fire was taken at.
+	now time.Time
 
 	// What the fire transaction did.
 	status string
@@ -81,6 +83,7 @@ func newCronJobFire(job domain.Job, fire cronFire, now time.Time) *cronJobFire {
 		job:  job,
 		fire: fire,
 		key:  key,
+		now:  now,
 		ttl:  cronFireTTL(parseCronSchedule(job.Cron, job.Timezone), fire.scheduledAt, now),
 		run: &domain.JobRun{
 			ID:             uuid.Must(uuid.NewV7()).String(),
@@ -630,7 +633,7 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 	if timezone == "" && quota != nil {
 		timezone = quota.Timezone
 	}
-	if err := cs.applyCronRunTiming(job, f.run, timezone); err != nil {
+	if err := cs.applyCronRunTiming(job, f.run, timezone, f.now); err != nil {
 		return false, err
 	}
 	return true, nil

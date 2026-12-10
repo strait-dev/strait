@@ -26,6 +26,8 @@ import (
 // baseReaperStore provides stub implementations for all ReaperStore methods.
 type baseReaperStore struct{}
 
+func (baseReaperStore) DatabaseTime(context.Context) (time.Time, error) { return time.Now(), nil }
+
 func (baseReaperStore) ListStaleRuns(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 	return nil, nil
 }

@@ -1,11 +1,23 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+// DatabaseTime reads the database clock. A job that deletes what is older than
+// a window counts the window from here, so a process whose clock is off deletes
+// nothing early.
+func (q *Queries) DatabaseTime(ctx context.Context) (time.Time, error) {
+	var now time.Time
+	if err := q.db.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("database time: %w", err)
+	}
+	return now, nil
+}
 
 // processNow reads the clock of this process. Tests replace it to stand for a
 // process whose clock is off.

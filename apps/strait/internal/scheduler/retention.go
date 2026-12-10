@@ -62,6 +62,7 @@ type RetentionStore interface {
 	SweepRetainedEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
 	AnnounceProjectDelete(ctx context.Context, system store.SystemScope, deleted domain.ProjectDelete) (bool, error)
+	DatabaseTime(ctx context.Context) (time.Time, error)
 }
 
 var _ RetentionStore = (*store.Queries)(nil)
@@ -186,7 +187,14 @@ func (r *Retention) RunOnce(ctx context.Context) error {
 // runOnce makes one pass of a job, unless another scheduler is making it.
 func (r *Retention) runOnce(ctx context.Context, job retentionJob) error {
 	_, err := runWithOptionalAdvisoryLock(ctx, r.cfg.Locker, job.lockID, func(ctx context.Context) error {
-		deleted, err := job.pass(ctx, r.now())
+		// Every window is counted on the database clock, and a pass that cannot
+		// read it deletes nothing.
+		now, err := r.cfg.Store.DatabaseTime(ctx)
+		if err != nil {
+			r.record(ctx, job.name, 0, err)
+			return err
+		}
+		deleted, err := job.pass(ctx, now)
 		r.record(ctx, job.name, deleted, err)
 		return err
 	})

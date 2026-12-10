@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"testing"
@@ -19,6 +20,8 @@ type fakeReclaimerStore struct {
 	dropped          []string
 	ddlErr           error
 	atomicDropCalled map[string]bool
+	dbNow            time.Time
+	dbErr            error
 }
 
 func (f *fakeReclaimerStore) ListOutboxHistoryPartitions(_ context.Context) ([]string, error) {
@@ -222,4 +225,26 @@ func TestPartitionReclaimer_UsesAtomicDropAfterEstimateZero(t *testing.T) {
 			Background()))
 	require.True(t, s.atomicDropCalled[name])
 	require.Empty(t, s.dropped)
+}
+
+// DatabaseTime answers with dbNow, or with the test process's clock.
+func (f *fakeReclaimerStore) DatabaseTime(context.Context) (time.Time, error) {
+	if f.dbErr != nil {
+		return time.Time{}, f.dbErr
+	}
+	return cmp.Or(f.dbNow, time.Now()), nil
+}
+
+func TestPartitionReclaimer_AgesOnTheDatabaseClock(t *testing.T) {
+	t.Run("DUR-091 which month is old enough follows the database clock", func(t *testing.T) {
+		s := &fakeReclaimerStore{
+			outboxPartitions: []string{"enqueue_outbox_history_p2020_01", "enqueue_outbox_history_p2020_02"},
+			rowCounts:        map[string]int64{},
+			dbNow:            time.Date(2020, 3, 31, 23, 0, 0, 0, time.UTC),
+		}
+
+		require.NoError(t, NewPartitionReclaimer(s, PartitionReclaimerConfig{SafetyMonths: 2}).RunOnceForTest(t.Context()))
+
+		assert.Empty(t, s.dropped, "a partition inside the safety months")
+	})
 }

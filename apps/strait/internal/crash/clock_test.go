@@ -277,8 +277,14 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 // with its own clock at zero offset.
 func clockStack(ctx context.Context, t *testing.T) (*Stack, map[string]*Clock) {
 	t.Helper()
+	return clockStackWith(ctx, t, clockLeaseEnv)
+}
+
+// clockStackWith is clockStack with the environment of every process.
+func clockStackWith(ctx context.Context, t *testing.T, env map[string]string) (*Stack, map[string]*Clock) {
+	t.Helper()
 	bin := ClockBinary(t)
-	s := Start(t, Config{Env: clockLeaseEnv})
+	s := Start(t, Config{Env: env})
 	clocks := make(map[string]*Clock)
 	for _, p := range s.Processes() {
 		c := NewClock(t)

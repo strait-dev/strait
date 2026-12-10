@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"sync"
@@ -27,6 +28,9 @@ func (m *mockPollerStore) ActivateDueRuns(ctx context.Context, limit int) (int64
 
 // mockReaperStore implements ReaperStore for testing.
 type mockReaperStore struct {
+	dbNow time.Time
+	dbErr error
+
 	listStaleRunsFn                           func(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	listExpiredRunsFn                         func(ctx context.Context) ([]domain.JobRun, error)
 	listStalledWorkflowRunsFn                 func(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
@@ -471,4 +475,12 @@ func (m *mockWorkflowCallback) ApproveStep(ctx context.Context, workflowRunID, s
 		return m.approveStepFn(ctx, workflowRunID, stepRef, approver)
 	}
 	return nil
+}
+
+// DatabaseTime answers with dbNow, or with the test process's clock.
+func (m *mockReaperStore) DatabaseTime(context.Context) (time.Time, error) {
+	if m.dbErr != nil {
+		return time.Time{}, m.dbErr
+	}
+	return cmp.Or(m.dbNow, time.Now()), nil
 }

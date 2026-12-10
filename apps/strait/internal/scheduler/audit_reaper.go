@@ -154,7 +154,11 @@ func (r *Reaper) reapDeadletter(ctx context.Context) {
 	if r.auditDLQMaxAgeDays <= 0 {
 		return
 	}
-	cutoff, ok := auditRetentionCutoff(time.Now().UTC(), r.auditDLQMaxAgeDays)
+	now, ok := r.retentionNow(ctx, "audit_dlq_retention")
+	if !ok {
+		return
+	}
+	cutoff, ok := auditRetentionCutoff(now.UTC(), r.auditDLQMaxAgeDays)
 	if !ok {
 		r.logger.Error("invalid audit deadletter max age days",
 			"days", r.auditDLQMaxAgeDays, "max_days", domain.MaxAuditRetentionDays)

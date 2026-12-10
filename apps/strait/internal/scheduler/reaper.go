@@ -48,6 +48,8 @@ type ReaperStore interface {
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
+	// DatabaseTime is the clock every retention window of the reaper is counted on.
+	DatabaseTime(ctx context.Context) (time.Time, error)
 	ListAuditEventsDeadletter(ctx context.Context, limit int) ([]domain.AuditEvent, []string, error)
 	ListAuditEventsDeadletterWithAttempts(ctx context.Context, limit int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error)
 	IncrementAuditDeadletterAttempt(ctx context.Context, id string) error
@@ -475,6 +477,19 @@ func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
 	r.reapDeadletter(ctx)
 }
 
+// retentionNow reads the database clock for a pass that deletes what is older
+// than a window. ok is false when it cannot be read, and the pass then deletes
+// nothing: the process clock must not stand in for it.
+func (r *Reaper) retentionNow(ctx context.Context, operation string) (time.Time, bool) {
+	now, err := r.store.DatabaseTime(ctx)
+	if err != nil {
+		slog.Error("failed to read the database clock for retention", "operation", operation, "error", err)
+		r.recordOperation(ctx, operation, "error")
+		return time.Time{}, false
+	}
+	return now, true
+}
+
 func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldWorkflowRuns")
 	defer span.End()
@@ -484,7 +499,11 @@ func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
 		return
 	}
 
-	before := time.Now().Add(-r.workflowRetention)
+	now, ok := r.retentionNow(ctx, operation)
+	if !ok {
+		return
+	}
+	before := now.Add(-r.workflowRetention)
 	count, err := r.store.DeleteWorkflowRunsFinishedBefore(ctx, before, r.deleteBatchLimit)
 	if err != nil {
 		slog.Error("failed to delete old workflow runs", "error", err)
@@ -741,7 +760,11 @@ func (r *Reaper) reapOldEventTriggers(ctx context.Context) {
 		return
 	}
 
-	before := time.Now().Add(-r.eventTriggerRetention)
+	now, ok := r.retentionNow(ctx, operation)
+	if !ok {
+		return
+	}
+	before := now.Add(-r.eventTriggerRetention)
 	count, err := r.store.DeleteEventTriggersFinishedBefore(ctx, before, r.deleteBatchLimit)
 	if err != nil {
 		slog.Error("failed to delete old event triggers", "error", err)
@@ -1002,7 +1025,11 @@ func (r *Reaper) reapOutboxHistoryRetention(ctx context.Context) {
 		batchSize = 100
 	}
 
-	cutoff := time.Now().Add(-r.longRetention)
+	now, ok := r.retentionNow(ctx, operation)
+	if !ok {
+		return
+	}
+	cutoff := now.Add(-r.longRetention)
 	deleted, err := r.store.DeleteOutboxHistoryPastRetention(ctx, cutoff, batchSize)
 	if err != nil {
 		slog.Error("failed to delete outbox history past retention", "error", err)
@@ -1023,7 +1050,11 @@ func (r *Reaper) purgeStaleQuarantinedOutbox(ctx context.Context) {
 		batchSize = 100
 	}
 
-	cutoff := time.Now().Add(-r.longRetention)
+	now, ok := r.retentionNow(ctx, operation)
+	if !ok {
+		return
+	}
+	cutoff := now.Add(-r.longRetention)
 	deleted, err := r.store.PurgeQuarantinedOutboxOlderThan(ctx, cutoff, batchSize)
 	if err != nil {
 		slog.Error("failed to purge stale quarantined outbox rows", "error", err)
