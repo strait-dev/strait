@@ -87,7 +87,7 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if cfg.URL == "" {
 		return fmt.Errorf("webhook url is empty")
 	}
-	if err := httputil.Strict().Validate(ctx, cfg.URL); err != nil && !w.allowPrivateEndpoints {
+	if err := httputil.AllowPrivate(w.allowPrivateEndpoints).Validate(ctx, cfg.URL); err != nil {
 		return fmt.Errorf("webhook url rejected: %w", err)
 	}
 

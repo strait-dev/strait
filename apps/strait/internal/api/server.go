@@ -1450,7 +1450,7 @@ func validateURLWithAllowPrivate(rawURL string, allowPrivate bool) error {
 // with the private destinations of LOG_DRAIN_ALLOWED_PRIVATE_HOSTS let through;
 // no other endpoint kind sees that list.
 func (s *Server) validateLogDrainURL(rawURL string) error {
-	return validateURLAllowing(rawURL, globalAllowPrivateEndpoints.Load(), s.logDrainAllow)
+	return validateURLAllowing(rawURL, s.config != nil && s.config.AllowPrivateEndpoints, s.logDrainAllow)
 }
 
 // validateURLAllowing is validateURLWithAllowPrivate with the private

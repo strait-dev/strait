@@ -493,7 +493,8 @@ func TestAutoRotateAPIKeys_NilRotationDays_NoNextRotation(t *testing.T) {
 
 func rotationWebhookURLForTest(t *testing.T) string {
 	t.Helper()
-	return "https://rotation.example.test/hook"
+	// A literal, so the guard of newSignedAutoRotateReaper has no name to look up.
+	return "https://10.0.0.10/hook"
 }
 
 func rotationWebhookSecretForTest() []byte {
