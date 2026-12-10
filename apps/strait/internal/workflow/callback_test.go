@@ -915,48 +915,52 @@ func TestOnStepFailed_StepNotFound(t *testing.T) {
 func TestOnJobRunTerminal_ReleasesWaitingDependencyRuns(t *testing.T) {
 	t.Parallel()
 
-	queuedRunID := ""
-	ms := &mockCallbackStore{
-		listDependentsByDependencyJobFn: func(_ context.Context, dependsOnJobID string) ([]domain.JobDependency, error) {
-			require.Equal(t, "job-upstream",
-				dependsOnJobID,
-			)
+	t.Run("RUNS-239 a waiting run is queued once its dependencies are met", func(t *testing.T) {
+		t.Parallel()
 
-			return []domain.JobDependency{{JobID: "job-downstream", DependsOnJobID: dependsOnJobID, Condition: "completed"}}, nil
-		},
-		listWaitingRunsByJobIDsFn: func(_ context.Context, jobIDs []string, _ int) ([]domain.JobRun, error) {
-			require.False(t, len(jobIDs) != 1 ||
-				jobIDs[0] != "job-downstream",
-			)
+		queuedRunID := ""
+		ms := &mockCallbackStore{
+			listDependentsByDependencyJobFn: func(_ context.Context, dependsOnJobID string) ([]domain.JobDependency, error) {
+				require.Equal(t, "job-upstream",
+					dependsOnJobID,
+				)
 
-			return []domain.JobRun{{ID: "run-waiting", JobID: "job-downstream", Status: domain.RunStateWaiting}}, nil
-		},
-		areJobDependenciesSatisfiedFn: func(_ context.Context, run *domain.JobRun) (bool, error) {
-			require.Equal(t, "run-waiting",
-				run.
-					ID)
+				return []domain.JobDependency{{JobID: "job-downstream", DependsOnJobID: dependsOnJobID, Condition: "completed"}}, nil
+			},
+			listWaitingRunsByJobIDsFn: func(_ context.Context, jobIDs []string, _ int) ([]domain.JobRun, error) {
+				require.False(t, len(jobIDs) != 1 ||
+					jobIDs[0] != "job-downstream",
+				)
 
-			return true, nil
-		},
-		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
-			require.False(t, from !=
-				domain.RunStateWaiting ||
-				to !=
-					domain.RunStateQueued,
-			)
+				return []domain.JobRun{{ID: "run-waiting", JobID: "job-downstream", Status: domain.RunStateWaiting}}, nil
+			},
+			areJobDependenciesSatisfiedFn: func(_ context.Context, run *domain.JobRun) (bool, error) {
+				require.Equal(t, "run-waiting",
+					run.
+						ID)
 
-			queuedRunID = id
-			return nil
-		},
-	}
+				return true, nil
+			},
+			updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
+				require.False(t, from !=
+					domain.RunStateWaiting ||
+					to !=
+						domain.RunStateQueued,
+				)
 
-	cb := newTestCallback(ms)
-	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-upstream", JobID: "job-upstream", Status: domain.RunStateCompleted})
-	require.NoError(t,
-		err)
-	require.Equal(t, "run-waiting",
-		queuedRunID,
-	)
+				queuedRunID = id
+				return nil
+			},
+		}
+
+		cb := newTestCallback(ms)
+		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-upstream", JobID: "job-upstream", Status: domain.RunStateCompleted})
+		require.NoError(t,
+			err)
+		require.Equal(t, "run-waiting",
+			queuedRunID,
+		)
+	})
 }
 
 // emitEventIfConfigured: nil step is a no-op.

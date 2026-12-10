@@ -153,8 +153,8 @@ func TestLateResults(t *testing.T) {
 		writeErr error
 		kept     int
 	}{
-		"RUNS-127 an answer the run refuses is kept as a late result": {writeErr: orcstore.ErrRunConflict, kept: 1},
-		"a write that failed for another reason is not a late result": {writeErr: errors.New("connection reset")},
+		"RUNS-127 RUNS-152 an answer the run refuses is kept as a late result": {writeErr: orcstore.ErrRunConflict, kept: 1},
+		"a write that failed for another reason is not a late result":          {writeErr: errors.New("connection reset")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

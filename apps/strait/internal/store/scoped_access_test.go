@@ -508,57 +508,61 @@ var platformAccess = map[string]int{
 func TestPlatformAccessIsListed(t *testing.T) {
 	t.Parallel()
 
-	asks := map[string]bool{
-		"PlatformContext": true, "goPlatform": true, "EnterPlatformScope": true,
-		"inPlatformScope": true, "ContextAcrossProjects": true, "acrossOrganization": true,
-	}
-	found := map[string]int{}
-	for _, root := range []string{"../../cmd", "../../internal"} {
-		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			// The harnesses arrange the very access they test.
-			if entry.IsDir() && (entry.Name() == "testutil" || entry.Name() == "crash") {
-				return filepath.SkipDir
-			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-			if err != nil {
-				return err
-			}
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok {
-					continue
-				}
-				ast.Inspect(fn, func(node ast.Node) bool {
-					call, ok := node.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					var name string
-					switch callee := call.Fun.(type) {
-					case *ast.Ident:
-						name = callee.Name
-					case *ast.SelectorExpr:
-						name = callee.Sel.Name
-					}
-					if asks[name] {
-						found[strings.TrimPrefix(filepath.ToSlash(path), "../../")+" "+fn.Name.Name]++
-					}
-					return true
-				})
-			}
-			return nil
-		})
-		require.NoError(t, err)
-	}
-
-	t.Run("DB-025 only the listed functions ask to read across projects", func(t *testing.T) {
+	t.Run("DB-025 every path that reads across projects is listed", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, platformAccess, found)
+
+		asks := map[string]bool{
+			"PlatformContext": true, "goPlatform": true, "EnterPlatformScope": true,
+			"inPlatformScope": true, "ContextAcrossProjects": true, "acrossOrganization": true,
+		}
+		found := map[string]int{}
+		for _, root := range []string{"../../cmd", "../../internal"} {
+			err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				// The harnesses arrange the very access they test.
+				if entry.IsDir() && (entry.Name() == "testutil" || entry.Name() == "crash") {
+					return filepath.SkipDir
+				}
+				if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+					return nil
+				}
+				file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+				if err != nil {
+					return err
+				}
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok {
+						continue
+					}
+					ast.Inspect(fn, func(node ast.Node) bool {
+						call, ok := node.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						var name string
+						switch callee := call.Fun.(type) {
+						case *ast.Ident:
+							name = callee.Name
+						case *ast.SelectorExpr:
+							name = callee.Sel.Name
+						}
+						if asks[name] {
+							found[strings.TrimPrefix(filepath.ToSlash(path), "../../")+" "+fn.Name.Name]++
+						}
+						return true
+					})
+				}
+				return nil
+			})
+			require.NoError(t, err)
+		}
+
+		t.Run("DB-025 only the listed functions ask to read across projects", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, platformAccess, found)
+		})
 	})
 }

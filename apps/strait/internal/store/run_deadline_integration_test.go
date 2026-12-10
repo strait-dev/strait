@@ -161,7 +161,7 @@ func TestRunsPastTheirRunTimeout(t *testing.T) {
 		assert.Equal(t, domain.RunStateCompleted, got.Status)
 	})
 
-	t.Run("RUNS-129 a child spawned after the parent deadline is refused", func(t *testing.T) {
+	t.Run("RUNS-129 RUNS-234 a child spawned after the parent deadline is refused", func(t *testing.T) {
 		parent := newRun(t, domain.RunStateRunning, "")
 		passDeadline(t, parent.ID)
 
@@ -178,7 +178,7 @@ func TestRecordLateRunResult(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
-	t.Run("WRK-087 a canceled run keeps one late result and does not change", func(t *testing.T) {
+	t.Run("RUNS-152 WRK-087 a canceled run keeps one late result and does not change", func(t *testing.T) {
 		mustClean(t, ctx)
 		projectID := testutil.ID("project-late-result")
 		run := executingRun(t, ctx, q, projectID)

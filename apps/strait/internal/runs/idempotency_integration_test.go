@@ -178,6 +178,19 @@ func TestTriggerIdempotency(t *testing.T) {
 		stored, err := env.store.GetRun(ctx, got.Run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateScheduled, stored.Status)
+
+		activated, err := env.queue.ActivateDueRuns(ctx, 100)
+		require.NoError(t, err)
+		assert.Zero(t, activated, "the run is not due yet")
+
+		_, err = env.db.Pool.Exec(ctx, `UPDATE runs SET scheduled_at = now() - interval '1 second' WHERE id = $1`, got.Run.ID)
+		require.NoError(t, err)
+		activated, err = env.queue.ActivateDueRuns(ctx, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, activated)
+		stored, err = env.store.GetRun(ctx, got.Run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateQueued, stored.Status)
 	})
 
 	t.Run("a waiting run holds its key", func(t *testing.T) {

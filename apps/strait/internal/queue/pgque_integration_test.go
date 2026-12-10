@@ -14,6 +14,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -750,6 +751,52 @@ func TestPgQue_DequeueCatchesUpAcrossEmptyTickLag(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	require.Equal(t, run.ID, claimed[0].ID)
+}
+
+// Two queues with one consumer name are two engine processes sharing the log.
+func TestPgQue_TwoEnginesRaceForOneRun(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	t.Run("DUR-054 two engine processes racing for one run claim it once", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, mustStore(t), testutil.ID("project-pgque-claim-race"))
+		consumer := "test-" + newID()
+		engine := func() *queue.PgQueQueue {
+			return queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
+				TickInterval:  10 * time.Millisecond,
+				ConsumerName:  consumer,
+				NackDelay:     10 * time.Millisecond,
+				ReceiveWindow: 100,
+			})
+		}
+		first, second := engine(), engine()
+		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
+		require.NoError(t, first.Enqueue(ctx, run))
+		require.NoError(t, first.ForceTick(ctx, "http"))
+
+		var claims [2][]domain.JobRun
+		var errs [2]error
+		start := make(chan struct{})
+		var wg conc.WaitGroup
+		for i, q := range []*queue.PgQueQueue{first, second} {
+			wg.Go(func() {
+				<-start
+				claims[i], errs[i] = q.DequeueN(ctx, 1)
+			})
+		}
+		close(start)
+		wg.Wait()
+
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		claimed := append(claims[0], claims[1]...)
+		require.Len(t, claimed, 1)
+		require.Equal(t, run.ID, claimed[0].ID)
+		again, err := second.DequeueN(ctx, 1)
+		require.NoError(t, err)
+		require.Empty(t, again, "a claimed run is refused to the other engine")
+	})
 }
 
 func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates_RUNS192(t *testing.T) {

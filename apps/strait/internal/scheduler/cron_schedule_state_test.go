@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -476,5 +478,28 @@ func TestTRIG038_SkipPolicyCountFailure(t *testing.T) {
 		setClock(cs, start.Add(time.Minute))
 		cs.triggerJob(context.Background(), job)
 		require.Equal(t, 1, sink.count())
+	})
+}
+
+// Not parallel: it reads the process wide logger.
+func TestTRIG038_SkippedFireIsLogged(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	st := &mockCronStore{countActiveRunsForJobFn: func(context.Context, string) (int, error) { return 1, nil }}
+	sink := &trigRunSink{}
+	cs := NewCronScheduler(st, sink.queue(), nil)
+	setClock(cs, time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC))
+
+	t.Run("TRIG-038 a skipped fire is logged with its job", func(t *testing.T) {
+		cs.triggerJob(context.Background(), domain.Job{
+			ID: "job-skip-logged", ProjectID: "proj-1", Cron: "* * * * *", CronOverlapPolicy: domain.OverlapPolicySkip,
+		})
+
+		require.Zero(t, sink.count())
+		assert.Contains(t, logs.String(), "skipping cron fire")
+		assert.Contains(t, logs.String(), "job_id=job-skip-logged")
 	})
 }

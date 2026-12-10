@@ -456,7 +456,7 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 			runIDKey   string
 		}{
 			{name: "completed satisfied", condition: "completed", runStatus: domain.RunStateCompleted, wantOK: true, wantFilter: "idempotency_key = $2", runIDKey: "idem-1"},
-			{name: "completed not satisfied", condition: "completed", runStatus: domain.RunStateFailed, wantOK: false, wantFilter: "metadata->>'dependency_key' = $2", runMeta: map[string]string{"dependency_key": "batch-1"}},
+			{name: "RUNS-239 a dependency key picks the run that decides", condition: "completed", runStatus: domain.RunStateFailed, wantOK: false, wantFilter: "metadata->>'dependency_key' = $2", runMeta: map[string]string{"dependency_key": "batch-1"}},
 			{name: "failed satisfied", condition: "failed", runStatus: domain.RunStateTimedOut, wantOK: true},
 			{name: "failed not satisfied by canceled", condition: "failed", runStatus: domain.RunStateCanceled, wantOK: false},
 			{name: "any satisfied by terminal", condition: "any", runStatus: domain.RunStateDeadLetter, wantOK: true},

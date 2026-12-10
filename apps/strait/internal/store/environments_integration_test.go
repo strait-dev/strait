@@ -355,56 +355,60 @@ func TestGetResolvedEnvironmentVariables(t *testing.T) {
 }
 
 func TestEnvironmentVariablesEncryptedWithoutPlaintextCopy(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
+	t.Run("PROJ-032 environment values are sealed with no plaintext copy", func(t *testing.T) {
+		ctx := context.Background()
+		q := mustStore(t)
+		mustClean(t, ctx)
 
-	env := &domain.Environment{
-		ProjectID: testutil.ID("proj-env-encrypted-" + newID()),
-		Name:      "Encrypted",
-		Slug:      "encrypted",
-		Variables: map[string]string{"API_TOKEN": "super-secret-token"},
-	}
-	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env))
+		env := &domain.Environment{
+			ProjectID: testutil.ID("proj-env-encrypted-" + newID()),
+			Name:      "Encrypted",
+			Slug:      "encrypted",
+			Variables: map[string]string{"API_TOKEN": "super-secret-token"},
+		}
+		require.NoError(t, q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env))
 
-	var row string
-	require.NoError(t, testDB.Pool.QueryRow(ctx,
-		`SELECT s::text || encode(s.value_sealed, 'escape') FROM secrets s WHERE s.environment_id = $1`,
-		env.ID).Scan(&row))
-	require.NotContains(t, row, "super-secret-token")
-	var plainColumns int
-	require.NoError(t, testDB.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'environments' AND column_name LIKE 'variables%'`,
-	).Scan(&plainColumns))
-	require.Zero(t, plainColumns)
+		var row string
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT s::text || encode(s.value_sealed, 'escape') FROM secrets s WHERE s.environment_id = $1`,
+			env.ID).Scan(&row))
+		require.NotContains(t, row, "super-secret-token")
+		var plainColumns int
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'environments' AND column_name LIKE 'variables%'`,
+		).Scan(&plainColumns))
+		require.Zero(t, plainColumns)
 
-	got, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
-	require.NoError(t, err)
-	require.Equal(t, "super-secret-token", got["API_TOKEN"])
+		got, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
+		require.NoError(t, err)
+		require.Equal(t, "super-secret-token", got["API_TOKEN"])
+	})
 }
 
 func TestEnvironmentVariablesDoNotFallbackToPlaintextOnDecryptFailure_PROJ033(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
+	t.Run("PROJ-032 PROJ-033 a stored value that is not sealed is refused", func(t *testing.T) {
+		ctx := context.Background()
+		q := mustStore(t)
+		mustClean(t, ctx)
 
-	env := &domain.Environment{
-		ProjectID: testutil.ID("proj-env-no-plaintext-fallback-" + newID()),
-		Name:      "No Fallback",
-		Slug:      "no-fallback",
-		Variables: map[string]string{"API_TOKEN": "encrypted-token"},
-	}
-	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env))
+		env := &domain.Environment{
+			ProjectID: testutil.ID("proj-env-no-plaintext-fallback-" + newID()),
+			Name:      "No Fallback",
+			Slug:      "no-fallback",
+			Variables: map[string]string{"API_TOKEN": "encrypted-token"},
+		}
+		require.NoError(t, q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env))
 
-	unsealed := store.New(testDB.Pool)
-	_, err := unsealed.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
-	require.ErrorIs(t, err, store.ErrSealerNotConfigured)
+		unsealed := store.New(testDB.Pool)
+		_, err := unsealed.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
+		require.ErrorIs(t, err, store.ErrSealerNotConfigured)
 
-	_, err = testDB.Pool.Exec(ctx, `UPDATE secrets SET value_sealed = 'not-an-envelope' WHERE environment_id = $1`, env.ID)
-	require.NoError(t, err)
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
-	require.Error(t, err)
-	require.Nil(t, resolved)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE secrets SET value_sealed = 'not-an-envelope' WHERE environment_id = $1`, env.ID)
+		require.NoError(t, err)
+		resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(env.ProjectID), env.ID)
+		require.Error(t, err)
+		require.Nil(t, resolved)
+	})
 }
 
 // TestLookupResolvedEnvironmentVariable pins PROJ-062: the nearest environment

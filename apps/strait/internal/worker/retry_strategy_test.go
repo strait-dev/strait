@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -86,5 +87,51 @@ func TestJobRunRetryUsesConfiguredStrategy(t *testing.T) {
 		t.Parallel()
 		job := testJob("", 6, 5)
 		within(t, scheduledRetryDelay(t, job, 3), 4*time.Second)
+	})
+}
+
+// A retry's attempt count and next time travel in one write, so no crash or
+// failed write can leave one without the other.
+func TestRetryScheduleIsOneWrite(t *testing.T) {
+	t.Parallel()
+
+	execute := func(t *testing.T, writeErr error) []statusUpdateCall {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		t.Cleanup(server.Close)
+
+		job := testJob(server.URL, 3, 5)
+		store := &mockExecutorStore{}
+		store.getJobFn = func(context.Context, string) (*domain.Job, error) { return job, nil }
+		store.updateRunStatusFn = func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+			if to == domain.RunStateQueued {
+				return writeErr
+			}
+			return nil
+		}
+		exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
+		exec.execute(context.Background(), testRun(1))
+		return store.statusUpdates()
+	}
+
+	t.Run("PIPE-098 a retry writes the attempt count and the next time in one write", func(t *testing.T) {
+		t.Parallel()
+		calls := execute(t, nil)
+
+		require.Len(t, calls, 1)
+		assert.Equal(t, domain.RunStateRunning, calls[0].from)
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
+		assert.Equal(t, 2, calls[0].fields["attempt"])
+		assert.Contains(t, calls[0].fields, "next_retry_at")
+	})
+
+	t.Run("PIPE-098 a failed retry write schedules nothing", func(t *testing.T) {
+		t.Parallel()
+		calls := execute(t, errors.New("connection reset"))
+
+		require.Len(t, calls, 1, "no second write adds the attempt or the time on its own")
+		assert.Equal(t, domain.RunStateQueued, calls[0].to)
 	})
 }

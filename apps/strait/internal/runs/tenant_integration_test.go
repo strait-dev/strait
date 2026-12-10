@@ -6,7 +6,9 @@ import (
 	"context"
 	"testing"
 
+	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,5 +43,26 @@ func TestTriggerTenantIsolation(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, listed, 1)
 		assert.Equal(t, b.Run.ID, listed[0].ID)
+	})
+
+	t.Run("RUNS-025 the same key in two environments of one project creates two runs", func(t *testing.T) {
+		env := newIntegrationEnv(t)
+		projectID := testutil.ID("proj-runs-025-env")
+		job := func(slug string) *domain.Job {
+			environment := &domain.Environment{ProjectID: projectID, Name: slug, Slug: slug}
+			require.NoError(t, env.store.CreateEnvironment(ctx, testutil.AccessProjectScope(projectID), environment))
+			job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
+			job.EnvironmentID = environment.ID
+			require.NoError(t, env.store.CreateJob(ctx, job))
+			return job
+		}
+		staging, production := job("staging"), job("production")
+
+		a := env.trigger(t, staging, "shared-key")
+		b := env.trigger(t, production, "shared-key")
+
+		assert.False(t, b.Existing)
+		assert.NotEqual(t, a.Run.ID, b.Run.ID)
+		assert.Equal(t, 2, env.count(t, `SELECT count(DISTINCT environment_id) FROM trigger_keys WHERE key = 'shared-key'`))
 	})
 }
