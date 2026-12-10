@@ -29,7 +29,7 @@ type workflowStepRequest struct {
 	StepType                domain.WorkflowStepType   `json:"step_type,omitempty"`
 	ApprovalTimeoutSecs     int                       `json:"approval_timeout_secs,omitempty"`
 	ApprovalApprovers       []string                  `json:"approval_approvers,omitempty"`
-	RetryMaxAttempts        int                       `json:"retry_max_attempts,omitempty"`
+	RetryMaxAttempts        int                       `json:"retry_max_attempts,omitempty" minimum:"0" doc:"Attempts each run of the step may make. 0 or absent keeps the job's max_attempts."`
 	RetryBackoff            domain.RetryBackoffPolicy `json:"retry_backoff,omitempty"`
 	RetryInitialDelaySecs   int                       `json:"retry_initial_delay_secs,omitempty"`
 	RetryMaxDelaySecs       int                       `json:"retry_max_delay_secs,omitempty"`

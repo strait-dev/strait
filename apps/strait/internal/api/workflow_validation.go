@@ -178,6 +178,9 @@ func (s *Server) validateWorkflowStepFields(step workflowStepRequest, knownRefs 
 	if err := validateWorkflowStepEventFilter(step, stepType); err != nil {
 		return err
 	}
+	if step.RetryMaxAttempts < 0 {
+		return fmt.Errorf("step %s: retry_max_attempts must be >= 0", step.StepRef)
+	}
 	if step.TimeoutSecsOverride < 0 {
 		return errors.New("timeout_secs_override must be >= 0")
 	}
