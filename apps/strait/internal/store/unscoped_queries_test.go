@@ -186,7 +186,7 @@ var unscopedStatements = map[string][]string{
 	},
 	"writes no tenant row, or creates the tenant": {
 		"AdvisoryXactLock", "AtomicRecordHealthResult", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
-		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject",
+		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject", "DatabaseTime",
 		"DropPartitionIfEmptyWithTimeout", "DropPartitionWithTimeout", "EnsureCacheNamespaceVersion",
 		"EnsureOutboxHistoryPartitions", "Explain", "IsSessionRevoked", "LockAdmission",
 		"PartitionEstimatedRowCount", "PartitionExists", "PartitionRowCount", "Ping", "PostgresSettings",
