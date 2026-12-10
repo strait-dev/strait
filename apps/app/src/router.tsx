@@ -9,11 +9,11 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
+import { apiErrorStatus } from "@/lib/api-error-status";
 import { captureException, initializeSentry } from "@/lib/sentry";
 import { routeTree } from "./routeTree.gen";
 
 const MAX_QUERY_RETRIES = 3;
-const HTTP_STATUS_PATTERN = /failed \((\d{3})\):/;
 
 function getErrorStatus(error: unknown): number | undefined {
   if (error && typeof error === "object" && "cause" in error) {
@@ -28,12 +28,7 @@ function getErrorStatus(error: unknown): number | undefined {
     }
   }
 
-  if (error instanceof Error) {
-    const match = HTTP_STATUS_PATTERN.exec(error.message);
-    if (match?.[1]) {
-      return Number.parseInt(match[1], 10);
-    }
-  }
+  return apiErrorStatus(error);
 }
 
 function shouldRetryQuery(failureCount: number, error: unknown): boolean {

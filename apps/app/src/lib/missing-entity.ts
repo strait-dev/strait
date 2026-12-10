@@ -1,20 +1,15 @@
 import { notFound } from "@tanstack/react-router";
+import { apiErrorStatus, REFUSED_PATH_SEGMENT } from "@/lib/api-error-status";
 
 /**
  * The Go API answers an unknown entity, and any path id that is not a UUID, with
  * a 404. A 400 means the request itself was wrong, so it is a real failure and
- * never a not-found page. The server function error carries the API's HTTP
- * status as a typed `status` field; the message is for people and is not read.
+ * never a not-found page. An id the dashboard will not even put in an API path
+ * names no entity either.
  */
-const statusOf = (error: unknown): number | undefined => {
-  if (typeof error !== "object" || error === null || !("status" in error)) {
-    return;
-  }
-  return typeof error.status === "number" ? error.status : undefined;
-};
-
 export const isMissingEntityError = (error: unknown): boolean =>
-  statusOf(error) === 404;
+  apiErrorStatus(error) === 404 ||
+  (error instanceof Error && error.message.startsWith(REFUSED_PATH_SEGMENT));
 
 /**
  * Runs a detail-page loader and turns a missing entity into the router's

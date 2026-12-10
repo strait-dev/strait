@@ -1,5 +1,9 @@
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { Data, Effect } from "effect";
+import {
+  apiFailureMessage,
+  REFUSED_PATH_SEGMENT,
+} from "@/lib/api-error-status";
 import { getAuth } from "@/lib/auth.server";
 import { runPromiseUnwrapped } from "@/lib/run-unwrapped";
 
@@ -41,8 +45,8 @@ export type ApiRequestError = Error & { status?: number };
 
 /**
  * Converts a typed client failure into the legacy `Error` shape thrown by `apiRequest`.
- * The status is an own property so callers decide on it, not on the message text, and
- * it survives the server function boundary, which a `cause` does not.
+ * The status is an own property for callers on the server. Only the message crosses the
+ * server function boundary, so browser code reads the status with `apiErrorStatus`.
  */
 export function apiClientErrorToError(error: ApiClientError): ApiRequestError {
   const converted: ApiRequestError = new Error(error.message, { cause: error });
@@ -113,16 +117,18 @@ function validateRawApiPath(path: string): void {
 
 export function apiPathSegment(value: string): string {
   if (!value) {
-    throw new Error("API path segment cannot be empty");
+    throw new Error(`${REFUSED_PATH_SEGMENT}cannot be empty`);
   }
   if (value === "." || value === "..") {
-    throw new Error("API path segment cannot be a dot segment");
+    throw new Error(`${REFUSED_PATH_SEGMENT}cannot be a dot segment`);
   }
   if (routeControlCharPattern.test(value)) {
-    throw new Error("API path segment contains route-control characters");
+    throw new Error(`${REFUSED_PATH_SEGMENT}contains route-control characters`);
   }
   if (encodedRouteControlPattern.test(value)) {
-    throw new Error("API path segment contains encoded route-control bytes");
+    throw new Error(
+      `${REFUSED_PATH_SEGMENT}contains encoded route-control bytes`
+    );
   }
   return encodeURIComponent(value);
 }
@@ -361,7 +367,7 @@ export function apiRequestEffect<T>(
       return yield* Effect.fail(
         new ApiClientError({
           reason: "http_error",
-          message: `API ${method} ${path} failed (${response.status}): ${detail}`,
+          message: apiFailureMessage(method, path, response.status, detail),
           path,
           method,
           status: response.status,

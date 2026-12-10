@@ -31,9 +31,14 @@ describe("isMissingEntityError", () => {
     expect(isMissingEntityError(apiError(409, "conflict"))).toBe(false);
   });
 
-  it("does not read the message", () => {
+  it("REST-232 reads the status at the start of the message when that is all there is", () => {
     expect(
       isMissingEntityError(new Error("API GET /v1/jobs/x failed (404): gone"))
+    ).toBe(true);
+    expect(
+      isMissingEntityError(
+        new Error("upstream said API GET /v1/jobs/x failed (404): gone")
+      )
     ).toBe(false);
     expect(
       isMissingEntityError(apiError(400, "failed (404) in the text"))
