@@ -39,7 +39,10 @@ describe("checkEmailConfig", () => {
 
     const { checkEmailConfig } = await import("@/lib/resend.server");
 
-    expect(checkEmailConfig()).toEqual({ ok: true });
+    expect(checkEmailConfig()).toEqual({
+      ok: true,
+      from: "Strait <noreply@mail.example.com>",
+    });
   });
 
   it("reports a missing sender for a real key instead of throwing", async () => {
@@ -87,7 +90,7 @@ describe("checkEmailConfig", () => {
 
     const { checkEmailConfig } = await import("@/lib/resend.server");
 
-    expect(checkEmailConfig()).toEqual({ ok: true });
+    expect(checkEmailConfig().ok).toBe(true);
   });
 
   it("does not require a sender for the self-host placeholder key", async () => {
@@ -97,7 +100,7 @@ describe("checkEmailConfig", () => {
     );
     vi.stubEnv("RESEND_API_KEY", SELFHOST_PLACEHOLDER_KEY);
 
-    expect(checkEmailConfig()).toEqual({ ok: true });
+    expect(checkEmailConfig().ok).toBe(true);
   });
 
   it("does not require a sender when the local outbox is forced", async () => {
@@ -107,7 +110,7 @@ describe("checkEmailConfig", () => {
 
     const { checkEmailConfig } = await import("@/lib/resend.server");
 
-    expect(checkEmailConfig()).toEqual({ ok: true });
+    expect(checkEmailConfig().ok).toBe(true);
   });
 
   it("works the setting out once and keeps the answer", async () => {
@@ -179,6 +182,21 @@ describe("sendEmail", () => {
         subject: "Hello",
       }),
     ]);
+  });
+
+  it("CFG-050 sends from the address the startup check accepted", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_real_key");
+    vi.stubEnv("RESEND_FROM_EMAIL", "noreply@mail.example.com");
+
+    const { checkEmailConfig, sendEmail } = await import("@/lib/resend.server");
+    checkEmailConfig();
+    vi.stubEnv("RESEND_FROM_EMAIL", "not an address");
+    await sendEmail(message);
+
+    expect(resendSend).toHaveBeenCalledWith({
+      from: "noreply@mail.example.com",
+      ...message,
+    });
   });
 
   it("never falls back to a strait.dev address", async () => {

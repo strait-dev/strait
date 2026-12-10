@@ -60,7 +60,9 @@ function getFromEmail(): string {
   return LOCAL_OUTBOX_FROM;
 }
 
-export type EmailConfigStatus = { ok: true } | { ok: false; message: string };
+export type EmailConfigStatus =
+  | { ok: true; from: string }
+  | { ok: false; message: string };
 
 let emailConfigStatus: EmailConfigStatus | null = null;
 
@@ -73,8 +75,7 @@ let emailConfigStatus: EmailConfigStatus | null = null;
 export function checkEmailConfig(): EmailConfigStatus {
   if (!emailConfigStatus) {
     try {
-      getFromEmail();
-      emailConfigStatus = { ok: true };
+      emailConfigStatus = { ok: true, from: getFromEmail() };
     } catch (error) {
       emailConfigStatus = {
         ok: false,
@@ -136,5 +137,5 @@ export function sendEmail(message: EmailMessage) {
   if (!status.ok) {
     return Promise.reject(new Error(status.message));
   }
-  return getResend().emails.send({ from: getFromEmail(), ...message });
+  return getResend().emails.send({ from: status.from, ...message });
 }
