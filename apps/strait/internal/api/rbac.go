@@ -819,7 +819,12 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 	if err != nil {
 		return nil, err
 	}
-	memberRole, _ := s.store.GetMemberRoleScoped(ctx, scope, userID)
+	// A failed read aborts the request transaction, so its error is the answer:
+	// the removal after it could only report the abort.
+	memberRole, err := s.store.GetMemberRoleScoped(ctx, scope, userID)
+	if err != nil {
+		return nil, internalError("failed to get member", err)
+	}
 	if err := s.roles().Remove(ctx, projectID, userID); err != nil {
 		if errors.Is(err, access.ErrLastAdmin) {
 			return nil, huma.Error409Conflict(access.LastAdminReason)

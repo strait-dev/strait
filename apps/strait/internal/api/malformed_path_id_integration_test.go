@@ -137,4 +137,14 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 			assert.NotEqual(t, http.StatusInternalServerError, rec.Code, "%s %s: %s", method, path, rec.Body.String())
 		}
 	})
+	// A write route that reads before it writes: the refused read aborts the
+	// request transaction, so its error is the one that must be answered.
+	t.Run("REST-225 text the database cannot store is a client error on a write route", func(t *testing.T) {
+		rec := api.internal(http.MethodDelete, "/v1/members/a%00b", projectID, "")
+
+		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		for _, leak := range leaks {
+			assert.NotContains(t, rec.Body.String(), leak)
+		}
+	})
 }
