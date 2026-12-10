@@ -192,6 +192,14 @@ describe.each([
 
     expect(await load(route, "there").outcome).toContain("(409)");
   });
+
+  it("REST-290 shows a 404 of a related request as an error, not as not found", async () => {
+    stubApi((path) =>
+      related.test(path) ? { status: 404 } : { body: { data: [] } }
+    );
+
+    expect(await load(route, "there").outcome).toContain("(404)");
+  });
 });
 
 describe("the organization detail loader", () => {
