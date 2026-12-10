@@ -522,23 +522,6 @@ async function cleanupDogfoodDatabase() {
     // are removed by hand. Rows that cascade from a job or a workflow (versions,
     // dependencies, steps, SLOs) go with it.
     await client.query(`
-      DELETE FROM workflow_progression_event_claims
-      WHERE event_id IN (
-        SELECT id
-        FROM workflow_progression_events
-        WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
-      );
-
-      DELETE FROM workflow_progression_event_processed
-      WHERE event_id IN (
-        SELECT id
-        FROM workflow_progression_events
-        WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
-      );
-
-      DELETE FROM workflow_progression_events
-      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs);
-
       DELETE FROM webhook_deliveries
       WHERE subscription_id IN (SELECT id FROM dogfood_target_webhooks)
          OR run_id IN (SELECT id FROM dogfood_target_runs)
