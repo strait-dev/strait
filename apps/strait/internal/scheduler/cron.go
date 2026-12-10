@@ -149,7 +149,7 @@ func (cs *CronScheduler) recordCronTrigger(ctx context.Context, status string) {
 func (cs *CronScheduler) settleFailedJobFire(ctx context.Context, f *cronJobFire, err error) bool {
 	job := &f.job
 	if errors.Is(err, domain.ErrIdempotencyConflict) || isCronAdmissionLimitError(err) {
-		if claimErr := cs.recordCronClaim(ctx, job.ProjectID, f.key, f.ttl); claimErr != nil {
+		if claimErr := cs.dropCronFire(ctx, f, cronRejectReason(err)); claimErr != nil {
 			slog.Warn("failed to record skipped cron fire", "project_id", job.ProjectID, "fire_key", f.key, "error", claimErr)
 			return false
 		}
@@ -221,6 +221,17 @@ func (cs *CronScheduler) withCronFireTx(ctx context.Context, fn func(context.Con
 	return fn(ctx, nil)
 }
 
+// cronRejectReason names why a scheduled time was refused.
+func cronRejectReason(err error) string {
+	if reason, ok := runs.RejectionReason(err); ok {
+		return reason
+	}
+	if errors.Is(err, queue.ErrEnqueueThrottled) {
+		return "rate_limit"
+	}
+	return domain.RejectedRefused
+}
+
 func isCronAdmissionLimitError(err error) bool {
 	return errors.Is(err, runs.ErrLimitReached) ||
 		errors.Is(err, queue.ErrEnqueueThrottled) ||
@@ -261,6 +272,28 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 		}
 		return true
 	}
+	// dropped decides a fire that starts no run, recording why with the claim.
+	dropped := func(reason string) bool {
+		err := cs.withCronFireTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+			if replayable {
+				if err := replay.KeepCronFire(ctx, workflow.ProjectID, fireKey, ttl); err != nil {
+					return err
+				}
+			}
+			return runs.PublishRejections(ctx, tx, runs.Rejection{
+				ProjectID: workflow.ProjectID,
+				TriggerRejection: domain.TriggerRejection{
+					TargetType: domain.RejectedTargetWorkflow, TargetID: workflow.ID, Reason: reason, FireKey: fireKey,
+				},
+			})
+		})
+		if err != nil {
+			slog.Warn("failed to record dropped cron fire", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+			return false
+		}
+		cs.recordCronTrigger(ctx, cronStatusSkipped)
+		return true
+	}
 
 	if replayable {
 		exists, err := replay.CronWorkflowRunExists(ctx, workflow.ProjectID, workflow.ID, fireKey)
@@ -286,8 +319,10 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 		overLimit := workflow.MaxConcurrentRuns > 0 && running >= workflow.MaxConcurrentRuns
 		if overLimit || (workflow.SkipIfRunning && running > 0) {
 			slog.Info("skipping cron workflow trigger because run is active", "workflow_id", workflow.ID, "running", running)
-			cs.recordCronTrigger(ctx, cronStatusSkipped)
-			return decided()
+			if overLimit {
+				return dropped(cronRejectReason(domain.ErrWorkflowRunLimit))
+			}
+			return dropped(domain.RejectedOverlapSkip)
 		}
 	}
 
@@ -302,13 +337,11 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 		// last place by the time this one is written.
 		if errors.Is(err, domain.ErrWorkflowRunLimit) {
 			slog.Info("skipping cron workflow trigger because run is active", "workflow_id", workflow.ID, "error", err)
-			cs.recordCronTrigger(ctx, cronStatusSkipped)
-			return decided()
+			return dropped(cronRejectReason(err))
 		}
 		if isCronAdmissionLimitError(err) {
 			slog.Info("skipping cron workflow trigger: admission limit exceeded", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
-			cs.recordCronTrigger(ctx, cronStatusSkipped)
-			return decided()
+			return dropped(cronRejectReason(err))
 		}
 		slog.Error("failed to trigger cron workflow", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
 		cs.recordCronTrigger(ctx, cronStatusError)

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
+	"strait/internal/store"
 
 	"github.com/robfig/cron/v3"
 )
@@ -193,9 +195,14 @@ func cronWorkflowTags(fireKey string, fire cronFire) map[string]string {
 	return tags
 }
 
-// recordCronClaim claims a fire that was decided without a run, so it is not
-// fired later.
-func (cs *CronScheduler) recordCronClaim(ctx context.Context, projectID, fireKey string, ttl time.Duration) error {
-	_, err := cs.store.TryAcquireCronFire(ctx, projectID, fireKey, ttl)
-	return err
+// dropCronFire claims a fire refused by a transaction that rolled back, so it is
+// not fired later, and records the drop with the claim.
+func (cs *CronScheduler) dropCronFire(ctx context.Context, f *cronJobFire, reason string) error {
+	return cs.withCronFireTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+		claimed, err := cs.store.TryAcquireCronFire(ctx, f.job.ProjectID, f.key, f.ttl)
+		if err != nil || !claimed {
+			return err
+		}
+		return runs.PublishRejections(ctx, tx, jobFireRejection(f, reason))
+	})
 }

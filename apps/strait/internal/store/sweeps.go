@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
 
 	"strait/internal/domain"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
@@ -375,7 +377,8 @@ func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, l
 
 // SweepStaleBuffers deletes up to limit debounce rows, and up to limit batch
 // items, whose fire time is more than SweepBufferGrace past. Their triggers never
-// start. It returns how many rows it dropped.
+// start. Each dropped debounce trigger is recorded as a trigger.rejected event in
+// the same transaction. It returns how many rows it dropped.
 func (q *Queries) SweepStaleBuffers(ctx context.Context, system SystemScope, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepStaleBuffers")
 	defer span.End()
@@ -387,16 +390,9 @@ func (q *Queries) SweepStaleBuffers(ctx context.Context, system SystemScope, lim
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
 		// The delete tests the fire time itself, so a trigger that moves it while
 		// the statement waits keeps its row.
-		debounced, err := tq.db.Exec(ctx, `
-			DELETE FROM debounce_pending
-			WHERE fire_at < now() - make_interval(secs => $1)
-			  AND id IN (
-				SELECT id FROM debounce_pending
-				WHERE fire_at < now() - make_interval(secs => $1)
-				ORDER BY fire_at
-				LIMIT $2)`, SweepBufferGrace.Seconds(), limit)
+		debounced, err := tq.dropStaleDebounces(ctx, limit)
 		if err != nil {
-			return fmt.Errorf("debounce rows: %w", err)
+			return err
 		}
 		// A batch item is due its job's window after it arrived. Items are never
 		// updated, so nothing can move one while this runs.
@@ -413,13 +409,57 @@ func (q *Queries) SweepStaleBuffers(ctx context.Context, system SystemScope, lim
 		if err != nil {
 			return fmt.Errorf("batch items: %w", err)
 		}
-		deleted = debounced.RowsAffected() + batched.RowsAffected()
+		deleted = debounced + batched.RowsAffected()
 		return nil
 	})
 	if err != nil {
 		return 0, fmt.Errorf("sweep stale buffers: %w", err)
 	}
 	return deleted, nil
+}
+
+// dropStaleDebounces deletes up to limit debounce rows long past their fire
+// time and records each as a rejected trigger.
+func (q *Queries) dropStaleDebounces(ctx context.Context, limit int) (int64, error) {
+	rows, err := q.db.Query(ctx, `
+		DELETE FROM debounce_pending
+		WHERE fire_at < now() - make_interval(secs => $1)
+		  AND id IN (
+			SELECT id FROM debounce_pending
+			WHERE fire_at < now() - make_interval(secs => $1)
+			ORDER BY fire_at
+			LIMIT $2)
+		RETURNING id::text, project_id::text, job_id::text`, SweepBufferGrace.Seconds(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("debounce rows: %w", err)
+	}
+	dropped, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OutboxEvent, error) {
+		var projectID string
+		rejection := domain.TriggerRejection{TargetType: domain.RejectedTargetJob, Reason: domain.RejectedExpired}
+		if err := row.Scan(&rejection.PendingID, &projectID, &rejection.TargetID); err != nil {
+			return OutboxEvent{}, err
+		}
+		payload, err := json.Marshal(rejection)
+		if err != nil {
+			return OutboxEvent{}, fmt.Errorf("marshal rejection: %w", err)
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return OutboxEvent{}, fmt.Errorf("generate event id: %w", err)
+		}
+		aggregateType, aggregateID := rejection.Aggregate()
+		return OutboxEvent{
+			ID: id.String(), ProjectID: projectID, Topic: domain.TriggerRejectedTopic,
+			AggregateType: aggregateType, AggregateID: aggregateID, Payload: payload,
+		}, nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("debounce rows: %w", err)
+	}
+	if err := insertOutboxEvents(ctx, q.db, dropped); err != nil {
+		return 0, fmt.Errorf("record dropped debounce triggers: %w", err)
+	}
+	return int64(len(dropped)), nil
 }
 
 // SweepExpiredKeys deletes keys and short-lived entries past their own expiry:

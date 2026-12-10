@@ -16,7 +16,6 @@ import (
 	"strait/internal/events"
 	"strait/internal/runs"
 	"strait/internal/store"
-	"strait/internal/usage"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -26,7 +25,6 @@ const (
 	// eventDispatchDedupeWindow is how long a sender's dedupe key names one event.
 	eventDispatchDedupeWindow     = 24 * time.Hour
 	eventDispatchMaxDedupeKeyLen  = 256
-	eventDispatchRejectedTopic    = "trigger.rejected"
 	eventDispatchAggregateType    = "event"
 	eventDispatchWaitTargetType   = "wait"
 	eventDispatchSignatureKeyName = "signature:"
@@ -285,7 +283,7 @@ func publishEventDispatchRejections(ctx context.Context, tx store.DBTX, d *event
 	for _, outcome := range rejected {
 		published = append(published, events.Event{
 			ProjectID:     d.source.ProjectID,
-			Topic:         eventDispatchRejectedTopic,
+			Topic:         domain.TriggerRejectedTopic,
 			AggregateType: eventDispatchAggregateType,
 			AggregateID:   d.event.ID,
 			Payload: map[string]string{
@@ -399,25 +397,8 @@ func eventDispatchError(d *eventDispatch, outcome domain.InboundEventOutcome, st
 }
 
 func eventDispatchRejectReason(err error) (reason string, final bool) {
-	var invalid *runs.InvalidTriggerError
-	switch {
-	case errors.As(err, &invalid):
-		return string(invalid.Reason), true
-	case errors.Is(err, runs.ErrDeadLetterFull):
-		return "dead_letter_full", true
-	case errors.Is(err, errTriggerProjectQueuedQuotaExceeded),
-		errors.Is(err, errTriggerProjectExecutingQuotaExceeded):
-		return "project_quota", true
-	case errors.Is(err, errTriggerJobRateLimitExceeded):
-		return "rate_limit", true
-	case errors.Is(err, usage.ErrOverLimit):
-		return "usage_limit", true
-	case errors.Is(err, domain.ErrWorkflowRunLimit):
-		return "run_limit", true
-	case errors.Is(err, runs.ErrLimitReached):
-		return "limit_reached", true
-	case errors.Is(err, domain.ErrIdempotencyConflict):
-		return "idempotency_conflict", true
+	if reason, ok := runs.RejectionReason(err); ok {
+		return reason, true
 	}
 	var statusErr huma.StatusError
 	if errors.As(err, &statusErr) && statusErr.GetStatus() < http.StatusInternalServerError {

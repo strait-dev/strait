@@ -14,7 +14,7 @@ firing starts a run: a trigger that arrives during one waits for it and starts t
 | `Claim` | `store.ClaimDueDebouncePendingInTx`, which locks the row |
 | `Fire` | `DebouncePoller.fireDue`: the run and `store.CompleteDebouncePendingInTx` in one transaction |
 | `Abort` | the rollback of that transaction, on an error or a dead process |
-| `Sweep` | the `debounce_pending` delete of `store.SweepStaleBuffers` |
+| `Sweep` | the `debounce_pending` delete of `store.SweepStaleBuffers`, which records a `trigger.rejected` event in its transaction |
 | `Age` | time passing: the fire time arrives, then is a day past |
 
 ## Run

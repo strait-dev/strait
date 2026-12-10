@@ -1,0 +1,275 @@
+//go:build integration
+
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// rejectedEvent is a trigger.rejected event as a consumer reads it.
+type rejectedEvent struct {
+	ProjectID     string
+	AggregateType string
+	AggregateID   string
+	Payload       map[string]string
+}
+
+func (f trigCronFixture) rejections(t *testing.T, ctx context.Context) []rejectedEvent {
+	t.Helper()
+	rows, err := f.pool.Query(ctx, `
+		SELECT project_id::text, aggregate_type, aggregate_id, payload
+		FROM event_outbox WHERE topic = 'trigger.rejected' ORDER BY aggregate_id`)
+	require.NoError(t, err)
+	got, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (rejectedEvent, error) {
+		var (
+			e   rejectedEvent
+			raw []byte
+		)
+		if err := row.Scan(&e.ProjectID, &e.AggregateType, &e.AggregateID, &raw); err != nil {
+			return e, err
+		}
+		return e, json.Unmarshal(raw, &e.Payload)
+	})
+	require.NoError(t, err)
+	return got
+}
+
+// scheduleRejection is the event a dropped fire of targetID at at publishes.
+func (f trigCronFixture) scheduleRejection(targetType, targetID, reason string, at time.Time) rejectedEvent {
+	key := cronFireKey(targetID, at)
+	return rejectedEvent{
+		ProjectID: f.job.ProjectID, AggregateType: "schedule_fire", AggregateID: key,
+		Payload: map[string]string{
+			"target_type": targetType, "target_id": targetID, "reason": reason, "fire_key": key,
+		},
+	}
+}
+
+func (f trigCronFixture) setSettings(t *testing.T, ctx context.Context, maxQueued int) {
+	t.Helper()
+	_, err := f.pool.Exec(ctx, `
+		INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, $2)
+		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = $2`, f.job.ProjectID, maxQueued)
+	require.NoError(t, err)
+}
+
+// overLimitAtWrite refuses every run as it is written, which is where a usage
+// limit is enforced.
+type overLimitAtWrite struct{ queue.Queue }
+
+func (overLimitAtWrite) EnqueueInTx(context.Context, store.DBTX, *domain.JobRun) error {
+	return overLimit()
+}
+
+func TestRUNS204_DroppedScheduleFireIsRecorded(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("RUNS-204 a fire a job rate limit skips records trigger.rejected", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		limited := f.addJob(t, ctx, func(j *domain.Job) { j.RateLimitMax, j.RateLimitWindowSecs = 1, 60 })
+		f.enqueue(t, ctx, limited)
+		at := f.makeAllDue(t, ctx)
+
+		fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+
+		require.Equal(t, 1, f.runsOf(t, ctx, f.job), "the other job fires")
+		assert.Equal(t, []rejectedEvent{f.scheduleRejection("job", limited.ID, "rate_limit", at)}, f.rejections(t, ctx))
+	})
+
+	t.Run("RUNS-204 each fire a project quota skips records trigger.rejected", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		f.addJob(t, ctx, nil)
+		f.addJob(t, ctx, nil)
+		f.setSettings(t, ctx, 1)
+		f.makeAllDue(t, ctx)
+
+		fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+
+		require.Equal(t, 1, f.count(t, ctx, `SELECT count(*) FROM runs`))
+		got := f.rejections(t, ctx)
+		require.Len(t, got, 2)
+		for _, e := range got {
+			assert.Equal(t, "project_quota", e.Payload["reason"])
+		}
+	})
+
+	t.Run("RUNS-204 a fire the overlap policy skips records trigger.rejected", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		f.setOverlapPolicy(t, ctx, domain.OverlapPolicySkip)
+		f.enqueue(t, ctx, f.job)
+		at := f.makeAllDue(t, ctx)
+
+		fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+
+		require.Equal(t, 1, f.runsOf(t, ctx, f.job))
+		assert.Equal(t, []rejectedEvent{f.scheduleRejection("job", f.job.ID, "overlap_skip", at)}, f.rejections(t, ctx))
+	})
+
+	t.Run("RUNS-204 a fire refused as its run is written records trigger.rejected once", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		at := f.makeAllDue(t, ctx)
+		refusing := overLimitAtWrite{Queue: f.pq}
+
+		fireDue(t, f.scheduler(ctx, refusing, time.Now()))
+		_, err := f.pool.Exec(ctx, `UPDATE schedules SET next_fire_at = $1`, at)
+		require.NoError(t, err)
+		fireDue(t, f.scheduler(ctx, refusing, time.Now()))
+
+		require.Zero(t, f.runsOf(t, ctx, f.job))
+		assert.Equal(t, []rejectedEvent{f.scheduleRejection("job", f.job.ID, "usage_limit", at)}, f.rejections(t, ctx))
+	})
+
+	t.Run("RUNS-204 a fire that starts its run records nothing", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		f.makeAllDue(t, ctx)
+
+		fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+
+		require.Equal(t, 1, f.runsOf(t, ctx, f.job))
+		assert.Empty(t, f.rejections(t, ctx))
+	})
+}
+
+type refusingWorkflowTrigger struct{ err error }
+
+func (r refusingWorkflowTrigger) TriggerWorkflow(context.Context, string, string, json.RawMessage, string,
+	[]domain.StepOverride, map[string]string,
+) (*domain.WorkflowRun, error) {
+	return nil, r.err
+}
+
+func TestRUNS204_DroppedWorkflowScheduleFireIsRecorded(t *testing.T) {
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name   string
+		reason string
+		setup  func(t *testing.T, f trigCronFixture, wf *domain.Workflow)
+		err    error
+	}{
+		{
+			name: "RUNS-204 a workflow skipped while a run is active records trigger.rejected", reason: "overlap_skip",
+			setup: func(t *testing.T, f trigCronFixture, wf *domain.Workflow) {
+				wf.SkipIfRunning = true
+				require.NoError(t, f.st.CreateWorkflowRun(ctx, &domain.WorkflowRun{
+					ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: wf.ID, ProjectID: wf.ProjectID,
+					Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,
+				}))
+			},
+		},
+		{
+			name: "RUNS-204 a workflow at its run limit records trigger.rejected", reason: "run_limit",
+			err: domain.ErrWorkflowRunLimit,
+		},
+		{
+			name: "RUNS-204 a workflow refused by a usage limit records trigger.rejected", reason: "usage_limit",
+			err: overLimit(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTrigCronFixture(t, ctx)
+			wf := f.cronWorkflow(t, ctx)
+			if tc.setup != nil {
+				tc.setup(t, f, wf)
+			}
+			at := time.Now().UTC().Truncate(time.Minute)
+			cs := NewCronScheduler(store.NewWithContextRouting(f.pool), f.pq, refusingWorkflowTrigger{err: tc.err})
+			cs.now = fixedClock(at)
+
+			cs.triggerWorkflow(ctx, *wf)
+			cs.triggerWorkflow(ctx, *wf)
+
+			assert.Equal(t, []rejectedEvent{f.scheduleRejection("workflow", wf.ID, tc.reason, at)}, f.rejections(t, ctx))
+		})
+	}
+}
+
+func TestRUNS204_DroppedDebounceTriggerIsRecorded(t *testing.T) {
+	ctx := context.Background()
+
+	pend := func(t *testing.T, f trigCronFixture) *domain.DebouncePending {
+		t.Helper()
+		d := &domain.DebouncePending{
+			JobID: f.job.ID, ProjectID: f.job.ProjectID, DebounceKey: "k", Payload: json.RawMessage(`{}`),
+			TriggeredBy: "api", FireAt: time.Now().UTC().Add(-time.Second),
+		}
+		require.NoError(t, f.st.UpsertDebouncePending(ctx, d))
+		return d
+	}
+	poll := func(f trigCronFixture, q queue.Queue) {
+		NewDebouncePoller(store.NewWithContextRouting(f.pool), q, time.Minute).poll(ctx)
+	}
+	pendingRows := func(t *testing.T, f trigCronFixture) int {
+		t.Helper()
+		return f.count(t, ctx, `SELECT count(*) FROM debounce_pending`)
+	}
+	rejection := func(f trigCronFixture, d *domain.DebouncePending, reason string) []rejectedEvent {
+		return []rejectedEvent{{
+			ProjectID: f.job.ProjectID, AggregateType: "debounce_trigger", AggregateID: d.ID,
+			Payload: map[string]string{
+				"target_type": "job", "target_id": f.job.ID, "reason": reason, "pending_id": d.ID,
+			},
+		}}
+	}
+
+	for _, tc := range []struct{ name, change, reason string }{
+		{name: "RUNS-204 a debounce of a paused job records trigger.rejected", change: `paused = true`, reason: "job_paused"},
+		{name: "RUNS-204 a debounce of a disabled job records trigger.rejected", change: `enabled = false`, reason: "job_disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTrigCronFixture(t, ctx)
+			d := pend(t, f)
+			_, err := f.pool.Exec(ctx, `UPDATE jobs SET `+tc.change+` WHERE id = $1`, f.job.ID)
+			require.NoError(t, err)
+
+			poll(f, f.pq)
+
+			require.Zero(t, pendingRows(t, f))
+			assert.Equal(t, rejection(f, d, tc.reason), f.rejections(t, ctx))
+		})
+	}
+
+	t.Run("RUNS-204 a debounce a usage limit drops records trigger.rejected", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		d := pend(t, f)
+
+		poll(f, overLimitAtWrite{Queue: f.pq})
+
+		require.Zero(t, pendingRows(t, f))
+		assert.Equal(t, rejection(f, d, "usage_limit"), f.rejections(t, ctx))
+	})
+
+	t.Run("RUNS-204 a debounce that is rescheduled is not a drop", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		f.setSettings(t, ctx, 1)
+		f.enqueue(t, ctx, f.job)
+		pend(t, f)
+
+		poll(f, f.pq)
+
+		require.Equal(t, 1, pendingRows(t, f))
+		assert.Empty(t, f.rejections(t, ctx))
+	})
+
+	t.Run("RUNS-204 a debounce that starts its run records nothing", func(t *testing.T) {
+		f := newTrigCronFixture(t, ctx)
+		pend(t, f)
+
+		poll(f, f.pq)
+
+		require.Equal(t, 1, f.runsOf(t, ctx, f.job))
+		assert.Empty(t, f.rejections(t, ctx))
+	})
+}

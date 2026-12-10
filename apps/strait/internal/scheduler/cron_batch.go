@@ -67,8 +67,11 @@ type cronJobFire struct {
 	run  *domain.JobRun
 
 	// What the fire transaction did.
-	status   string
-	reason   string
+	status string
+	reason string
+	// rejected is set when the time is dropped, and names why in its
+	// trigger.rejected event.
+	rejected string
 	replaced []store.CanceledRun
 }
 
@@ -381,6 +384,9 @@ func (cs *CronScheduler) fireJobsInTx(ctx context.Context, tx store.DBTX, fires 
 			starting = append(starting, f)
 		}
 	}
+	if err := runs.PublishRejections(ctx, tx, droppedCronFires(open)...); err != nil {
+		return err
+	}
 	if err := cs.createCronRuns(ctx, tx, starting); err != nil {
 		return err
 	}
@@ -592,10 +598,12 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 		}
 		if active > 0 {
 			f.status, f.reason = cronStatusSkipped, "job has active runs, policy skip"
+			f.rejected = domain.RejectedOverlapSkip
 			return false, nil
 		}
 	default:
 		f.status, f.reason = cronStatusError, "unknown overlap policy "+string(job.CronOverlapPolicy)
+		f.rejected = domain.RejectedRefused
 		return false, nil
 	}
 
@@ -608,6 +616,7 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 		err = checkCronLimits(ctx, limits, job, quota)
 		if errors.Is(err, runs.ErrLimitReached) {
 			f.status, f.reason = cronStatusSkipped, err.Error()
+			f.rejected = cronRejectReason(err)
 			return false, nil
 		}
 		if err != nil {
@@ -625,6 +634,19 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 		return false, err
 	}
 	return true, nil
+}
+
+// droppedCronFires returns the rejections of the fires decided without a run.
+func droppedCronFires(fires []*cronJobFire) []runs.Rejection {
+	return lo.FilterMap(fires, func(f *cronJobFire, _ int) (runs.Rejection, bool) {
+		return jobFireRejection(f, f.rejected), f.rejected != ""
+	})
+}
+
+func jobFireRejection(f *cronJobFire, reason string) runs.Rejection {
+	return runs.Rejection{ProjectID: f.job.ProjectID, TriggerRejection: domain.TriggerRejection{
+		TargetType: domain.RejectedTargetJob, TargetID: f.job.ID, Reason: reason, FireKey: f.key,
+	}}
 }
 
 // checkCronLimits holds a fire to the limits every trigger source is held to.

@@ -169,7 +169,7 @@ curl -X POST http://localhost:8080/v1/jobs/send-welcome-email/trigger \
 
 Use `dedup_window_secs` or `debounce_window_secs` when duplicate triggers come from events rather than client retries.
 
-`debounce_window_secs` and `batch_window_secs` are at most 86400 (24 hours); a longer window is a `400`. A buffered trigger that has still not started 24 hours after its window ended, for example because its job stayed disabled, is dropped and never starts.
+`debounce_window_secs` and `batch_window_secs` are at most 86400 (24 hours); a longer window is a `400`. A buffered trigger that has still not started 24 hours after its window ended, for example because its job stayed disabled, is dropped and never starts. A debounced trigger that is dropped, this way or because its job is paused or disabled or a usage limit refuses it, is recorded as a `trigger.rejected` event with the reason.
 
 ## Environments
 

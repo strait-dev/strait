@@ -18,6 +18,9 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   cost budget. `Guard(ctx, job, quota, fn)` checks the queued and executing quotas and the job's
   rate limit and calls `fn` in the transaction that holds them; `CountQueued`, `CountExecuting` and
   `CountRunsSince` are the same counts for a caller that checks many items at once.
+- `PublishRejections(ctx, tx, rejections...)` records triggers dropped for good as
+  `trigger.rejected` events, in the transaction that drops them. `RejectionReason(err)` names a
+  refusal for such an event; event dispatch and the scheduler share the names.
 - `Chain` starts what a finished run chains to. `Enqueue` creates the run of a chained job;
   `TriggerWorkflow` starts a chained workflow. Both start a target once per finished run.
 - `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`. `List` returns summaries:
@@ -73,7 +76,7 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 
 ## Edges
 
-Imports `deadletter`, `domain` and `store`. Imported by `api`, `scheduler` and `cmd/strait`.
+Imports `deadletter`, `domain`, `events`, `store` and `usage`. Imported by `api`, `scheduler` and `cmd/strait`.
 
 ## Data
 

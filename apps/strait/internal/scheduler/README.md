@@ -93,6 +93,9 @@ tables to decide moves.
   moved on first answers `ErrRunConflict` and is skipped, not an error.
 - A job that cannot be read leaves its stale runs for the next pass: ending them could end a run
   with attempts left.
+- A trigger dropped for good publishes `trigger.rejected` in the transaction that decides it: a
+  scheduled time with its claim, a debounce with the delete of its row. A trigger that is deferred
+  or rescheduled publishes nothing.
 - The reconciler interval plus `queue.ReadyEmitStaleAfter` must fit inside the shortest start
   deadline (61 s), or a run lost to a crash expires instead of being repaired.
 - Retention calls that touch a project take a `store.ProjectScope`; the cross-project listing takes

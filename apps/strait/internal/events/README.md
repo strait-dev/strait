@@ -77,7 +77,8 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append except the relay's own, one event per chain | log drain |
-| `usage.limit_reached`, `budget.breached`, `trigger.rejected` | `internal/store` and event dispatch | none |
+| `usage.limit_reached`, `budget.breached` | `internal/store` | none |
+| `trigger.rejected` | event dispatch, the scheduler (through `internal/runs`) and the stale buffer sweep | none |
 
 ## How it works
 

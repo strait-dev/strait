@@ -334,7 +334,7 @@ func TestSweepBuffers(t *testing.T) {
 		}
 	}
 
-	t.Run("a debounce row is dropped a day after its fire time and not before", func(t *testing.T) {
+	t.Run("RUNS-204 a debounce row is dropped a day after its fire time and not before, and recorded", func(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-buffers-debounce"))
 		late, due := pending(job, "late", `{}`), pending(job, "due", `{}`)
@@ -348,6 +348,14 @@ func TestSweepBuffers(t *testing.T) {
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
 		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM debounce_pending WHERE id = $1`, due.ID))
+		assert.Equal(t, 1, sweepCount(t, ctx, `
+			SELECT count(*) FROM event_outbox
+			WHERE topic = 'trigger.rejected' AND project_id = $1
+			  AND aggregate_type = 'debounce_trigger' AND aggregate_id = $2
+			  AND payload = jsonb_build_object(
+			      'target_type', 'job', 'target_id', $3::text, 'reason', 'expired', 'pending_id', $2::text)`,
+			job.ProjectID, late.ID, job.ID))
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM event_outbox WHERE topic = 'trigger.rejected'`))
 	})
 
 	t.Run("a batch item is dropped a day after its job's window ends", func(t *testing.T) {

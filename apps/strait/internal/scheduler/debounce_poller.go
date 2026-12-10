@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/usage"
 )
@@ -90,10 +91,11 @@ func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePendin
 			return err
 		}
 		claimed = pending
-		if err := p.fireDebounce(txCtx, tx, *pending); err != nil {
+		rejected, err := p.fireDebounce(txCtx, tx, *pending)
+		if err != nil {
 			return err
 		}
-		return p.completePending(txCtx, tx, *pending)
+		return p.completePending(txCtx, tx, *pending, rejected)
 	})
 	switch {
 	case err == nil:
@@ -107,10 +109,12 @@ func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePendin
 // settleFailedFire decides what happens to a pending trigger whose transaction
 // rolled back. It runs outside that transaction.
 func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.DebouncePending, fireErr error) {
+	var rejected string
 	if errors.Is(fireErr, usage.ErrOverLimit) {
 		// A project limit refused the run, exactly as it would refuse a direct trigger.
 		// The pending fire is dropped so it does not retry into the next period.
 		slog.Warn("debounce poller: dropping fire, project limit reached", "id", d.ID, "job_id", d.JobID, "error", fireErr)
+		rejected, _ = runs.RejectionReason(fireErr)
 	} else {
 		existing, getErr := p.getPendingRun(ctx, d)
 		if getErr != nil && !errors.Is(getErr, store.ErrRunNotFound) {
@@ -124,7 +128,7 @@ func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.Debounce
 			return
 		}
 	}
-	if err := p.completePending(ctx, nil, d); err != nil {
+	if err := p.completeApart(ctx, d, rejected); err != nil {
 		slog.Error("debounce poller: complete claimed pending", "id", d.ID, "job_id", d.JobID, "error", err)
 	}
 }
@@ -136,8 +140,21 @@ func (p *DebouncePoller) claimPending(ctx context.Context, tx store.DBTX, id str
 	return p.store.ClaimDueDebouncePending(ctx, id)
 }
 
+// completeApart completes a pending trigger whose fire transaction rolled back.
+func (p *DebouncePoller) completeApart(ctx context.Context, d domain.DebouncePending, rejected string) error {
+	txStore, ok := p.store.(debounceTxStore)
+	if !ok {
+		return p.completePending(ctx, nil, d, rejected)
+	}
+	return txStore.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+		return p.completePending(ctx, tx, d, rejected)
+	})
+}
+
 // completePending deletes the pending trigger unless a newer one replaced it.
-func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d domain.DebouncePending) error {
+// rejected is set when the trigger is dropped without a run, and is recorded
+// with the delete.
+func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d domain.DebouncePending, rejected string) error {
 	var (
 		completed bool
 		err       error
@@ -152,8 +169,18 @@ func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d d
 	}
 	if !completed {
 		slog.Info("debounce poller: claimed pending superseded before completion", "id", d.ID, "job_id", d.JobID)
+		return nil
 	}
-	return nil
+	if rejected == "" {
+		return nil
+	}
+	slog.Info("debounce poller: trigger dropped", "id", d.ID, "job_id", d.JobID, "reason", rejected)
+	return runs.PublishRejections(ctx, tx, runs.Rejection{
+		ProjectID: d.ProjectID,
+		TriggerRejection: domain.TriggerRejection{
+			TargetType: domain.RejectedTargetJob, TargetID: d.JobID, Reason: rejected, PendingID: d.ID,
+		},
+	})
 }
 
 func (p *DebouncePoller) rescheduleThrottledPending(ctx context.Context, d domain.DebouncePending) {
@@ -178,22 +205,27 @@ func (p *DebouncePoller) getPendingRun(ctx context.Context, d domain.DebouncePen
 	return p.store.GetRunScoped(ctx, scope, d.ID)
 }
 
-func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d domain.DebouncePending) error {
+// fireDebounce starts the run of a pending trigger. A job that takes no runs
+// drops the trigger instead, and rejected says why.
+func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d domain.DebouncePending) (rejected string, err error) {
 	scope, err := store.NewProjectScope(d.ProjectID)
 	if err != nil {
-		return fmt.Errorf("debounce poller: read job %s: %w", d.JobID, err)
+		return "", fmt.Errorf("debounce poller: read job %s: %w", d.JobID, err)
 	}
 	job, err := p.store.GetJobScoped(ctx, scope, d.JobID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !job.Enabled || job.Paused {
-		return nil
+	if err := runs.CheckJob(job); err != nil {
+		if reason, ok := runs.RejectionReason(err); ok {
+			return reason, nil
+		}
+		return "", err
 	}
 	if err := p.checkFireLimits(ctx, job); err != nil {
-		return err
+		return "", err
 	}
-	return triggerAcceptedRun(ctx, p.queue, tx, newDebounceRun(d, job, time.Now()))
+	return "", triggerAcceptedRun(ctx, p.queue, tx, newDebounceRun(d, job, time.Now()))
 }
 
 // inFireTx runs fn in a transaction that holds the project's admission lock, so

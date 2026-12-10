@@ -155,6 +155,10 @@ This is useful for long-running workflows where a second copy would produce dupl
 
 Only the scheduler starts scheduled runs. A trigger request with `triggered_by: "cron"`, or with a tag key that starts with `cron_`, is refused with `400`.
 
+## Skipped Times
+
+A scheduled time that starts no run because the overlap policy, `skip_if_running`, `max_concurrent_runs` or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or workflow and the reason.
+
 ## Related
 
 - [Jobs](/concepts/jobs)
