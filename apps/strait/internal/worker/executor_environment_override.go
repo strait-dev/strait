@@ -15,10 +15,11 @@ const endpointOverrideVariable = "ENDPOINT_URL"
 // applyEnvironmentEndpointOverride only swaps the URL when the deployment's
 // outbound guard accepts the override as written and the dispatch has no job
 // secrets to redirect. The guard resolves no name here: the dial judges the
-// answers, so a failed lookup never sends the run to the job's endpoint instead. A failed
-// lookup keeps the job's own endpoint. An override that is there but cannot be
-// opened fails the dispatch, so no run goes to an endpoint it was moved away
-// from. Other variables are not opened: the dispatch does not use them.
+// answers, so an override whose name does not resolve never sends the run to the
+// job's endpoint instead. A failed read of the variable keeps the job's own
+// endpoint. An override that is there but cannot be opened fails the dispatch, so
+// no run goes to an endpoint it was moved away from. Other variables are not
+// opened: the dispatch does not use them.
 func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *domain.JobRun, job *domain.Job) error {
 	if job.EnvironmentID == "" {
 		return nil
