@@ -163,8 +163,13 @@ loadtest-chaos:
 # self-host compose service: a docker kill counts as a manual stop, so only the
 # scenario's docker start brings it back, but a crash on startup is retried.
 # Stop the dev stack first: it uses the same container names and ports.
+# The Postgres data directory sits on its own ext4 image, so the disk_full
+# scenario can fill it for real without filling this machine's disk. The image
+# is sparse, and the container is privileged only to mount it.
 CHAOS_STRAIT_BIN = .strait/loadtest/strait
 CHAOS_NETWORK = strait-chaos
+CHAOS_DISK_VOLUME = strait-chaos-disk
+CHAOS_DISK_SIZE ?= 24G
 
 # wait_until polls a shell condition once a second and fails the target when it
 # is still false after the given number of seconds:
@@ -179,11 +184,16 @@ endef
 
 loadtest-chaos-stack-up:
 	docker network inspect $(CHAOS_NETWORK) >/dev/null 2>&1 || docker network create $(CHAOS_NETWORK)
+	docker run --rm -v $(CHAOS_DISK_VOLUME):/chaos-disk postgres:19-alpine \
+		sh -c 'apk add --no-cache -q e2fsprogs && truncate -s $(CHAOS_DISK_SIZE) /chaos-disk/postgres.ext4 && \
+		mkfs.ext4 -q -F -m 0 -i 262144 -E lazy_itable_init=0,lazy_journal_init=0 /chaos-disk/postgres.ext4'
 	docker run -d --name strait-postgres --network $(CHAOS_NETWORK) --network-alias postgres -p 15432:5432 \
+		--privileged --restart on-failure \
 		-e POSTGRES_USER=strait -e POSTGRES_PASSWORD=strait -e POSTGRES_DB=strait \
 		-v $(CURDIR)/../../packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro \
-		postgres:19-alpine \
-		-c max_connections=100 -c shared_buffers=256MB
+		-v $(CHAOS_DISK_VOLUME):/chaos-disk --entrypoint sh \
+		postgres:19-alpine -c 'mount -o loop /chaos-disk/postgres.ext4 /var/lib/postgresql && \
+		exec docker-entrypoint.sh postgres -c max_connections=100 -c shared_buffers=256MB'
 	docker run -d --name strait-redis --network $(CHAOS_NETWORK) --network-alias redis -p 16379:6379 redis:8-alpine
 	CGO_ENABLED=0 go build -o $(CHAOS_STRAIT_BIN) ./cmd/strait
 	$(call wait_until,postgres,90,docker exec strait-postgres pg_isready -U strait -d strait -h 127.0.0.1 >/dev/null 2>&1)
@@ -208,6 +218,7 @@ loadtest-chaos-stack-up:
 loadtest-chaos-stack-down:
 	-docker rm -f -v strait-api strait-redis strait-postgres
 	-docker network rm $(CHAOS_NETWORK)
+	-docker volume rm $(CHAOS_DISK_VOLUME)
 
 loadtest-errors:
 	$(LOADTEST_RUN) go test -tags=loadtest -run TestErrorScenarios -timeout 1h -v ./internal/loadtest/...

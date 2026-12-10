@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -321,7 +322,12 @@ func (h *Harness) ResolveJobID(slug string) string {
 	return slug
 }
 
-// CreateJob creates a job via the Strait API for load testing.
+// createJobAttempts bounds how often a throttled job create is sent again.
+const createJobAttempts = 30
+
+// CreateJob creates a job via the Strait API for load testing. A server that has
+// just started, or is recovering from a fault, may shed the request with 429 and
+// say when to try again; without its jobs a scenario would send nothing.
 func (h *Harness) CreateJob(ctx context.Context, projectID string, job JobConfig) (string, error) {
 	if err := validateLoadTestEndpointURL(job.EndpointURL); err != nil {
 		return "", err
@@ -332,10 +338,26 @@ func (h *Harness) CreateJob(ctx context.Context, projectID string, job JobConfig
 		return "", fmt.Errorf("marshaling job config: %w", err)
 	}
 
+	for attempt := 1; ; attempt++ {
+		id, retryAfter, err := h.postJob(ctx, projectID, body)
+		if retryAfter < 0 || attempt == createJobAttempts {
+			return id, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("create job throttled: %w", ctx.Err())
+		case <-time.After(retryAfter):
+		}
+	}
+}
+
+// postJob sends one job create. retryAfter is how long the server asked to wait
+// before sending it again, and negative when it did not.
+func (h *Harness) postJob(ctx context.Context, projectID string, body []byte) (id string, retryAfter time.Duration, err error) {
 	url := fmt.Sprintf("%s/v1/jobs", h.Config.StraitURL)
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("creating job request: %w", err)
+		return "", -1, fmt.Errorf("creating job request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -344,23 +366,31 @@ func (h *Harness) CreateJob(ctx context.Context, projectID string, job JobConfig
 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("creating job: %w", err)
+		return "", -1, fmt.Errorf("creating job: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
+		retryAfter = -1
+		if resp.StatusCode == http.StatusTooManyRequests {
+			seconds, convErr := strconv.Atoi(resp.Header.Get("Retry-After"))
+			if convErr != nil {
+				seconds = 1
+			}
+			retryAfter = time.Duration(seconds) * time.Second
+		}
 		respBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("create job returned status %d: %s", resp.StatusCode, respBody)
+		return "", retryAfter, fmt.Errorf("create job returned status %d: %s", resp.StatusCode, respBody)
 	}
 
 	var result struct {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("decoding job response: %w", err)
+		return "", -1, fmt.Errorf("decoding job response: %w", err)
 	}
 
-	return result.ID, nil
+	return result.ID, -1, nil
 }
 
 func validateLoadTestEndpointURL(rawURL string) error {

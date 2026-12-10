@@ -167,6 +167,58 @@ func TestChaosVerdict(t *testing.T) {
 			want: "no run completed while the fault was on",
 		},
 		{
+			name:     "DUR-102 disk_full passes when writes are refused on a full disk and nothing is corrupt",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+			},
+		},
+		{
+			name:     "DUR-102 disk_full fails when no write was refused, so the disk was not full",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.DiskFullError = ""
+			},
+			want: "no write was refused for lack of space",
+		},
+		{
+			name:     "DUR-102 disk_full fails when the corruption check finds damage",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.CorruptionError = "heap table damaged"
+			},
+			want: "corruption check failed: heap table damaged",
+		},
+		{
+			name:     "DUR-102 disk_full fails when the corruption check did not run",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.CorruptionChecked = false
+			},
+			want: "corruption was not checked",
+		},
+		{
+			name:     "DUR-102 disk_full fails when the engine crashed on the full disk",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.EngineRestarts = 2
+			},
+			want: "the engine restarted 2 times",
+		},
+		{
+			name:     "DUR-102 disk_full fails when runs take more than 30 s to resume",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.FirstProgressAfterClear = 31 * time.Second
+			},
+			want: "first completed run 31s after the fault cleared exceeds 30s",
+		},
+		{
 			name:     "DUR-103 clock_skew fails when a future-dated run is delivered early",
 			scenario: "clock_skew",
 			mutate: func(r *ChaosResult) {

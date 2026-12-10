@@ -356,6 +356,9 @@ type chaosExpectation struct {
 	maxLeaderRecovery time.Duration
 	// needProgressDuringFault requires runs to complete while the fault is on.
 	needProgressDuringFault bool
+	// needFullDisk requires a write refused for lack of space, a clean
+	// corruption check after it, and an engine that never restarted.
+	needFullDisk bool
 }
 
 // chaosExpectations holds each scenario's pass bar. The bounds come from the
@@ -387,6 +390,10 @@ var chaosExpectations = map[string]chaosExpectation{
 	"cascading_failure": {
 		allowRepeats:            true,
 		maxLastFinishAfterStart: 10 * time.Minute,
+	},
+	"disk_full": {
+		needFullDisk:               true,
+		maxFirstProgressAfterClear: 30 * time.Second,
 	},
 	"advisory_lock_hold": {
 		needAllCompleted:           true,
@@ -468,6 +475,20 @@ func evaluateChaos(exp chaosExpectation, r ChaosResult) []string {
 			add("flood insert reported success but stored %d of %d events", m.FloodEventsStored, m.FloodEvents)
 		case m.FloodInsertError != "" && m.FloodEventsStored != 0:
 			add("flood insert failed (%s) but left %d events behind", m.FloodInsertError, m.FloodEventsStored)
+		}
+	}
+	if exp.needFullDisk {
+		if m.DiskFullError == "" {
+			add("no write was refused for lack of space, so the disk was never full")
+		}
+		switch {
+		case !m.CorruptionChecked:
+			add("corruption was not checked after the disk filled")
+		case m.CorruptionError != "":
+			add("corruption check failed: %s", m.CorruptionError)
+		}
+		if m.EngineRestarts > 0 {
+			add("the engine restarted %d times", m.EngineRestarts)
 		}
 	}
 	if m.SkewRowsInserted > 0 {

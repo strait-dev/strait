@@ -5,7 +5,10 @@ package loadtest
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,6 +165,25 @@ func TestDUR106_FindContainerPropagatesDockerListError(t *testing.T) {
 	require.ErrorIs(t, err, want)
 }
 
+func TestDUR106_DiskFullFillsOnlyABoundedLoopImage(t *testing.T) {
+	t.Parallel()
+
+	loop := "overlay / overlay rw 0 0\n/dev/vda1 /var/lib/postgresql ext4 rw 0 0\n/dev/loop3 /var/lib/postgresql ext4 rw 0 0\n"
+	require.NoError(t, requireChaosDisk(loop, 16<<30))
+
+	err := requireChaosDisk("/dev/vda1 /var/lib/postgresql ext4 rw 0 0\n", 16<<30)
+	require.ErrorContains(t, err, "not on its own loop image")
+	require.ErrorContains(t, requireChaosDisk("overlay / overlay rw 0 0\n", 16<<30), "not on its own loop image")
+	require.ErrorContains(t, requireChaosDisk(loop, 500<<30), "is not a chaos disk")
+
+	size, free, err := parseDiskFree("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/loop3 16000 1000 15000 7% /var/lib/postgresql\n")
+	require.NoError(t, err)
+	assert.Equal(t, int64(16000*1024), size)
+	assert.Equal(t, int64(15000*1024), free)
+	_, _, err = parseDiskFree("df: not found")
+	require.Error(t, err)
+}
+
 func TestDUR104_CascadingFailureFailsClosedWhenRedisMissing(t *testing.T) {
 	restore := stubDockerContainerNames(t, []string{"strait"})
 	defer restore()
@@ -232,5 +254,76 @@ func stubDockerContainerNames(t *testing.T, names []string) func() {
 	}
 	return func() {
 		listDockerContainerNames = orig
+	}
+}
+
+// A throttled job create must not leave the scenarios without their jobs.
+func TestDUR105_CreateJobWaitsOutAThrottledAPI(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) < 3 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"job-1"}`))
+	}))
+	t.Cleanup(srv.Close)
+	h := &Harness{Config: HarnessConfig{StraitURL: srv.URL}, httpClient: srv.Client()}
+
+	id, err := h.CreateJob(t.Context(), "project", JobConfig{Slug: "throttled"})
+	require.NoError(t, err)
+	assert.Equal(t, "job-1", id)
+	assert.Equal(t, int64(3), calls.Load())
+}
+
+// A server that is still coming back cannot be read yet, which says nothing
+// about corruption; a report from one that can be read is final.
+func TestDUR102_CorruptionCheckWaitsForTheServer(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		outputs []string
+		calls   int
+		failed  bool
+	}{
+		"a server in recovery is asked again": {
+			outputs: []string{
+				`pg_amcheck: error: connection to server on socket "/run/postgresql/.s.PGSQL.5432" failed: FATAL:  the database system is in recovery mode`,
+				`pg_amcheck: error: query failed: server closed the connection unexpectedly`,
+				"",
+			},
+			calls: 3,
+		},
+		"a corruption report is not retried": {
+			outputs: []string{`heap table "strait.public.job_runs", block 3, offset 1: tuple data is invalid`, ""},
+			calls:   1,
+			failed:  true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			calls := 0
+			out, err := checkWhenServerUp(t.Context(), time.Millisecond, func(context.Context) (string, error) {
+				out := tc.outputs[calls]
+				calls++
+				if out == "" {
+					return out, nil
+				}
+				return out, errors.New("exit status 1")
+			})
+
+			assert.Equal(t, tc.calls, calls)
+			if tc.failed {
+				require.Error(t, err)
+				assert.Equal(t, tc.outputs[0], out)
+				return
+			}
+			require.NoError(t, err)
+		})
 	}
 }

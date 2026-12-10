@@ -122,6 +122,7 @@ pass bar and `evaluateChaos` applies it:
 | `redis_total_failure` | SIGKILL `strait-redis` for 2 min | Every run completes; runs keep completing during the fault; a run stream event arrives within 10 s of Redis returning |
 | `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted. Runs that end `failed` or `dead_letter` while no connection is free are reported in `EndedBy`, not judged. |
 | `run_event_flood` | Insert `LOADTEST_RUN_EVENT_FLOOD_EVENTS` run events in one statement | Every run completes; runs keep completing; the insert lands whole or not at all |
+| `disk_full` | Take every free byte of the Postgres data disk for 60 s | A write is refused for lack of space; the engine does not restart; `pg_amcheck` over every table and index is clean afterwards; first completed run within 30 s of the space returning |
 | `clock_skew` | Insert 100 runs dated 24 h ahead | Every run completes; all 100 survive the reaper and none is delivered |
 | `cascading_failure` | Redis killed, 10x spike, `strait-api` killed after 5 s, both restarted after 2 min | Last run settles within 10 min of the fault. A repeat is allowed, as in `worker_sigkill`. |
 | `advisory_lock_hold` | Hold the reaper leader lock for 70 s, end the holder's session, then fill the lock table for 15 s | Every run completes; the reaper skips cycles while the lock is held and runs again within 45 s of the holder dying; runs keep completing |
@@ -129,10 +130,12 @@ pass bar and `evaluateChaos` applies it:
 Scenarios that kill the engine or the database mid-call (`worker_sigkill`, `database_failover`,
 `cascading_failure`) do not require every run to complete: a run in flight may end failed. The
 same holds for `connection_pool_exhaustion`, where the engine ends some runs while no connection
-is free. The others do not interrupt a dispatch, so a run that ends another way fails them.
+is free, and for `disk_full`, where it cannot record what a run did. The others do not interrupt a dispatch, so a run that ends another way fails them.
 
 The chaos stack runs each service in its own container so scenarios can kill them by exact
-name. Stop the dev stack first (same names and ports):
+name. The Postgres data directory is on its own ext4 image (`CHAOS_DISK_SIZE`, default 24G,
+sparse) that the container mounts on a loop device, so it runs privileged. Stop the dev stack
+first (same names and ports):
 
 ```bash
 make loadtest-chaos-stack-up
@@ -145,9 +148,15 @@ make loadtest-chaos-stack-down
 
 ## Invariants and gotchas
 
-- `run_event_flood` is write volume, not a full disk: the insert lands or fails whole, but the
-  disk of the test machine is rarely full. The scenario proves runs keep completing while
-  millions of rows are written, and that a failed insert leaves no partial rows.
+- `run_event_flood` is write volume, not a full disk: it proves runs keep completing while
+  millions of rows are written, and that a failed insert leaves no partial rows. `disk_full`
+  is the full disk.
+- `disk_full` fills only a loop-mounted image no larger than 64 GiB and fails otherwise, so it
+  cannot fill the disk of the machine. It runs `CREATE TABLE` and `DROP TABLE chaos_disk_probe`
+  and installs the `amcheck` extension for the corruption check.
+- A Postgres that runs out of room for its WAL stops and cannot start again until there is
+  some. `disk_full` then stops the container, frees the space from a helper container that
+  mounts the same image, and starts it again.
 - `LOADTEST_UNSIGNED_DISPATCH=true` creates the load test jobs without an endpoint signing
   secret. Dispatches served from the worker's job cache are sent without signature headers, so a
   signing test endpoint rejects every run after the first with 401 and the endpoint health check
