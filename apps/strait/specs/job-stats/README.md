@@ -1,6 +1,6 @@
 # Job stats rollup model
 
-`JobStats.tla` models how finished runs reach `job_run_stats`: a run that reaches a final state
+`JobStats.tla` models how finished runs reach `run_stats`: a run that reaches a final state
 commits one outbox event, and the relay pass that publishes the event adds the run to the rollup
 in the same transaction. Passes roll back, and a successor takes the relay over.
 

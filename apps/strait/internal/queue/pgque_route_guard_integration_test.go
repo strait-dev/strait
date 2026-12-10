@@ -35,7 +35,7 @@ func oneConnectionQueue(t *testing.T, ctx context.Context) (*queue.PgQueQueue, *
 
 func workerJob(t *testing.T, ctx context.Context, job *domain.Job) *domain.Job {
 	t.Helper()
-	_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET execution_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET dispatch_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
 	require.NoError(t, err)
 	job.ExecutionMode, job.Queue = domain.ExecutionModeWorker, "reports"
 	return job

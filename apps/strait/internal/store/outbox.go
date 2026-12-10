@@ -81,7 +81,7 @@ const claimOutboxSQL = `
 	)
 	SELECT eo.id, eo.project_id, eo.job_id, eo.payload, eo.metadata,
 	       eo.idempotency_key, eo.scheduled_at, eo.priority, eo.created_at, eo.retry_of_outbox_id,
-	       COALESCE(j.execution_mode, 'http'),
+	       COALESCE(j.dispatch_mode, 'http'),
 	       COALESCE(NULLIF(j.queue_name, ''), 'default')
 	FROM enqueue_outbox eo
 	JOIN leased l ON l.outbox_id = eo.id

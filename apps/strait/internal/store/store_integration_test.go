@@ -4467,7 +4467,7 @@ func TestQuota_GetProjectQuota(t *testing.T) {
 
 	projectID := testutil.ID("project-quota-get")
 	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs, max_jobs, timezone)
+		INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs, max_jobs, timezone)
 		VALUES ($1, $2, $3, $4, $5)
 	`, projectID, 15, 7, 40, "America/New_York"); err != nil {
 		require.Failf(t, "test failure",
@@ -5362,7 +5362,7 @@ func TestSumRunCostMicrousd(t *testing.T) {
 
 	_, err = testDB.Pool.Exec(ctx, `
 		INSERT INTO billing_cost_events (
-			idempotency_key, org_id, project_id, period_date, execution_mode,
+			idempotency_key, org_id, project_id, period_date, dispatch_mode,
 			compute_cost_microusd, created_at
 		) VALUES ($1, $2, $3, CURRENT_DATE, $4, $5, NOW())
 	`, "strait:cost_recorded:"+run.ID, "org-sum-cost", job.ProjectID, "http", int64(3500))
@@ -5383,7 +5383,7 @@ func TestSumProjectDailyCostMicrousd(t *testing.T) {
 	projectID := testutil.ID("project-daily-cost")
 	if _, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO billing_cost_events (
-			idempotency_key, org_id, project_id, period_date, execution_mode,
+			idempotency_key, org_id, project_id, period_date, dispatch_mode,
 			compute_cost_microusd, created_at
 		) VALUES ($1, $2, $3, CURRENT_DATE, $4, $5, NOW())
 	`, "test:daily-cost:"+newID(), "org-daily-cost", projectID, "http", int64(5000)); err != nil {

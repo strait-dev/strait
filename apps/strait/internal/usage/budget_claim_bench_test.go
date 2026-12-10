@@ -76,7 +76,7 @@ func seedBudgetBench(b *testing.B, rows int) *budgetBenchFixture {
 	job := testutil.MustCreateJob(b, ctx, store.New(testDB.Pool), &testutil.JobOpts{ProjectID: &project})
 
 	exec(`
-		INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode,
+		INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode,
 		                                 compute_cost_microusd, created_at, run_id, job_id)
 		SELECT 'bench:' || $1::text || ':' || g, $2, $1::uuid, (now() AT TIME ZONE 'UTC')::date, 'http', 1,
 		       date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'

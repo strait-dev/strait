@@ -45,7 +45,7 @@ func BenchmarkHandleTriggerJobEnvelope(b *testing.B) {
 	projectID := testutil.ID("envelope-bench-project")
 	require.NoError(b, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-envelope-bench", Name: "envelope bench"}))
 	_, err = db.Pool.Exec(ctx,
-		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 1000000, 1000000)`, projectID)
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs) VALUES ($1, 1000000, 1000000)`, projectID)
 	require.NoError(b, err)
 	job := testutil.MustCreateJob(b, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 

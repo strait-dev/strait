@@ -216,7 +216,7 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 	}
 
 	query := `
-		SELECT project_id, max_queued_runs, max_executing_runs, max_jobs, timezone,
+		SELECT project_id, max_queued_runs, max_running_runs, max_jobs, timezone,
 		       (SELECT b.limit_microusd FROM cost_budgets b
 		        WHERE b.project_id = $1 AND b.scope_kind = 'project' AND b.period = 'day' AND b.on_breach = 'block'),
 		       rate_limit_requests, rate_limit_window_secs, default_region,

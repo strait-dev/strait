@@ -114,7 +114,7 @@ func mustEnqueueRun(t *testing.T, ctx context.Context, q enqueueQueue, job *doma
 func markWorkerJobQueue(t *testing.T, ctx context.Context, job *domain.Job, queueName string) {
 	t.Helper()
 	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE jobs SET execution_mode = 'worker', queue_name = $2 WHERE id = $1`,
+		`UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2 WHERE id = $1`,
 		job.ID, queueName,
 	); err != nil {
 		require.Failf(t, "test failure",
@@ -142,7 +142,7 @@ func mustCreateEnvironment(t *testing.T, ctx context.Context, st *store.Queries,
 func markWorkerJobQueueEnvironment(t *testing.T, ctx context.Context, job *domain.Job, queueName, environmentID string) {
 	t.Helper()
 	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE jobs SET execution_mode = 'worker', queue_name = $2, environment_id = $3 WHERE id = $1`,
+		`UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2, environment_id = $3 WHERE id = $1`,
 		job.ID, queueName, environmentID,
 	); err != nil {
 		require.Failf(t, "test failure",

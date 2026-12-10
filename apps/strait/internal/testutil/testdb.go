@@ -720,7 +720,7 @@ var cleanedTables = []string{
 	"webhook_subscriptions",
 	"notification_deliveries",
 	"notification_channels",
-	"job_run_stats",
+	"run_stats",
 	"api_keys",
 	"cli_device_codes",
 	"job_versions",

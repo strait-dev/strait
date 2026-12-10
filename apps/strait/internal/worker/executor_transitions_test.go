@@ -85,7 +85,7 @@ func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
 			fields["result"].(json.RawMessage)))
 	require.Equal(t, trace,
 		transition.
-			fields["execution_trace"])
+			fields["dispatch_trace"])
 }
 
 func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
@@ -113,10 +113,10 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 
 			"empty result should not be persisted")
 	}
-	if _, ok := transition.fields["execution_trace"]; ok {
+	if _, ok := transition.fields["dispatch_trace"]; ok {
 		require.Fail(t,
 
-			"trace mode off should not persist execution_trace")
+			"trace mode off should not persist dispatch_trace")
 	}
 }
 

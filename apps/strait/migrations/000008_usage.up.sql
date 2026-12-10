@@ -18,7 +18,7 @@ CREATE TABLE billing_cost_events (
     org_id text NOT NULL,
     project_id uuid NOT NULL,
     period_date date NOT NULL,
-    execution_mode text NOT NULL,
+    dispatch_mode text NOT NULL,
     compute_cost_microusd bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     run_id uuid,

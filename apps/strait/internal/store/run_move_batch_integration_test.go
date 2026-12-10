@@ -336,7 +336,7 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 		to     domain.RunStateName
 		fields map[string]any
 	}{
-		{name: "RUNS-070 completed", to: domain.RunStateCompleted, fields: map[string]any{"finished_at": at, "result": json.RawMessage(`{"a":1}`), "execution_trace": trace}},
+		{name: "RUNS-070 completed", to: domain.RunStateCompleted, fields: map[string]any{"finished_at": at, "result": json.RawMessage(`{"a":1}`), "dispatch_trace": trace}},
 		{name: "RUNS-070 completed with an empty result", to: domain.RunStateCompleted, fields: map[string]any{"result": json.RawMessage(nil), "error": ""}},
 		{name: "RUNS-071 failed", to: domain.RunStateFailed, fields: map[string]any{"finished_at": at, "error": "boom", "failure_reason": domain.FailureReasonCrash}},
 		{name: "RUNS-074 dead letter", to: domain.RunStateDeadLetter, fields: map[string]any{"error": "heartbeat lost", "failure_reason": domain.FailureReasonCrash}},

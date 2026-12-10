@@ -45,7 +45,7 @@ func TestDB039_RequestsOnANewRouteNeedOneConnection(t *testing.T) {
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(t, seed.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-route-setup", Name: "route setup"}))
 	job := testutil.MustCreateJob(t, ctx, seed, &testutil.JobOpts{ProjectID: &projectID})
-	_, err = db.Pool.Exec(ctx, `UPDATE jobs SET execution_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
+	_, err = db.Pool.Exec(ctx, `UPDATE jobs SET dispatch_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
 	require.NoError(t, err)
 
 	reqCtx := context.WithValue(ctx, ctxProjectIDKey, projectID)

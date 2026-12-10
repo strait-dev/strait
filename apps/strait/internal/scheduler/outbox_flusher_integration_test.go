@@ -1154,7 +1154,7 @@ func TestDB039_OutboxFlusherPromotesARowOnANewRouteWithOneConnection(t *testing.
 			job := intCreateJob(t, ctx, st, testutil.ID("proj-outbox-one-conn"))
 			if worker {
 				_, err := getTestDB(t).Pool.Exec(ctx,
-					`UPDATE jobs SET execution_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
+					`UPDATE jobs SET dispatch_mode = 'worker', queue_name = 'reports' WHERE id = $1`, job.ID)
 				require.NoError(t, err)
 			}
 			entry := queue.OutboxEntry{

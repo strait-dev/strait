@@ -77,7 +77,7 @@ func TestJobRunEndSchedulesStepAdvance(t *testing.T) {
 		job := s.jobID
 		var runID string
 		require.NoError(t, s.db.Pool.QueryRow(ctx, `
-			INSERT INTO runs (id, project_id, definition_id, state, attempt, max_attempts, queue_name, execution_mode, triggered_by)
+			INSERT INTO runs (id, project_id, definition_id, state, attempt, max_attempts, queue_name, dispatch_mode, triggered_by)
 			SELECT gen_random_uuid(), project_id, id, 'running', 1, 1, 'default', 'http', 'manual' FROM jobs WHERE id = $1
 			RETURNING id`, job).Scan(&runID))
 

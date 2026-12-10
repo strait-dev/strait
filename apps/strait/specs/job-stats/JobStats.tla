@@ -2,7 +2,7 @@
 (* The job stats rollup, folded by the outbox relay.
 
    A run that reaches a final state commits one outbox event. The relay reads a
-   batch of unpublished events, adds each finished run to job_run_stats and marks
+   batch of unpublished events, adds each finished run to run_stats and marks
    the events published, all in the pass's transaction. A pass can be rolled back
    at any point, and a successor can take the relay over.
 

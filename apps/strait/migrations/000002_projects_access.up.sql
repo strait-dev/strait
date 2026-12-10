@@ -89,7 +89,7 @@ CREATE TABLE project_member_roles (
 CREATE TABLE project_settings (
     project_id uuid NOT NULL,
     max_queued_runs integer,
-    max_executing_runs integer,
+    max_running_runs integer,
     max_jobs integer,
     timezone text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,

@@ -122,7 +122,7 @@ func TestRelayExportsTheRunAndItsTimeline(t *testing.T) {
 		f := newOutboxFixture(t)
 		run := f.completedRun(t, f.job)
 		f.exec(t, `
-			INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode, compute_cost_microusd, run_id)
+			INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd, run_id)
 			VALUES ('strait:cost_recorded:' || $2::text, '', $1, current_date, 'http', 20, $2::uuid),
 			       ('report:' || $2::text || ':1', '', $1, current_date, 'reported', 700, $2::uuid),
 			       ('report:' || $2::text || ':2', '', $1, current_date, 'reported', 50, $2::uuid)`, f.project, run.ID)
@@ -188,7 +188,7 @@ func TestRelayExportsTheRunAndItsTimeline(t *testing.T) {
 		other, otherJob := f.newProject(t, "b")
 		victim := f.completedRun(t, otherJob)
 		f.exec(t, `
-			INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode, compute_cost_microusd, run_id)
+			INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd, run_id)
 			VALUES ('forged-cost', '', $1, current_date, 'http', 20, $2::uuid)`, other, victim.ID)
 		f.clearOutbox(t)
 		f.exec(t, `

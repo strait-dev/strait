@@ -252,7 +252,7 @@ func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, cha
 			WITH`+deletes+`
 			written AS (
 				INSERT INTO billing_cost_events (
-					idempotency_key, org_id, project_id, period_date, execution_mode,
+					idempotency_key, org_id, project_id, period_date, dispatch_mode,
 					compute_cost_microusd, created_at, run_id, job_id
 				) VALUES (
 					$1,

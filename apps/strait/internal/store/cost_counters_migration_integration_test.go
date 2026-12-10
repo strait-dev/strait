@@ -52,7 +52,7 @@ func TestCostBudgetCountersMigration(t *testing.T) {
 
 		spend := func(key, projectID string, jobID any, amount int64, at string) {
 			_, err := pool.Exec(ctx, `
-				INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode,
+				INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode,
 					compute_cost_microusd, created_at, job_id)
 				VALUES ($1, $2, $3, current_date, 'http', $4, `+at+`, $5)`, key, org, projectID, amount, jobID)
 			require.NoError(t, err)

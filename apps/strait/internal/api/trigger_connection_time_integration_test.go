@@ -157,7 +157,7 @@ func newConnTimeHarness(tb testing.TB) *connTimeHarness {
 	projectID := testutil.ID("conn-time-project")
 	require.NoError(tb, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-conn-time", Name: projectID}))
 	_, err = db.Pool.Exec(ctx,
-		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 100000000, 100000000)`, projectID)
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs) VALUES ($1, 100000000, 100000000)`, projectID)
 	require.NoError(tb, err)
 	job := testutil.MustCreateJob(tb, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 

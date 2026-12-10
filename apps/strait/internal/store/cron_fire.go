@@ -254,7 +254,7 @@ func (q *Queries) ScheduleProjectLimits(ctx context.Context, system SystemScope,
 	}
 
 	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
-		SELECT s.project_id, COALESCE(s.max_queued_runs, 0), COALESCE(s.max_executing_runs, 0),
+		SELECT s.project_id, COALESCE(s.max_queued_runs, 0), COALESCE(s.max_running_runs, 0),
 		       COALESCE(s.timezone, ''),
 		       COALESCE((SELECT b.limit_microusd FROM cost_budgets b
 		        WHERE b.project_id = s.project_id AND b.scope_kind = 'project' AND b.period = 'day'

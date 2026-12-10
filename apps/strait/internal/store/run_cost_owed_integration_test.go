@@ -164,7 +164,7 @@ func TestRunCostOwed(t *testing.T) {
 		var mode, org string
 		var amount int64
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT execution_mode, org_id, compute_cost_microusd FROM billing_cost_events WHERE run_id = $1`, w.ID).
+			`SELECT dispatch_mode, org_id, compute_cost_microusd FROM billing_cost_events WHERE run_id = $1`, w.ID).
 			Scan(&mode, &org, &amount))
 		assert.Equal(t, "worker", mode)
 		assert.Equal(t, int64(25), amount)
@@ -211,7 +211,7 @@ func TestRunCostOwed(t *testing.T) {
 		project := testutil.ID("project-inline-repeat")
 		run, claim := batchRun(t, ctx, q, project)
 		require.NoError(t, execSQL(ctx,
-			`INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, execution_mode, compute_cost_microusd, run_id)
+			`INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd, run_id)
 			 VALUES ($1, '', $2, CURRENT_DATE, 'http', 20, $3)`, store.RunCostKey(run.ID), project, run.ID))
 		move := completion(run, claim)
 		move.CostOwed = &store.RunCostOwed{AmountMicroUSD: 20}

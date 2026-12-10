@@ -130,7 +130,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	insertE2EProject(t, projectID, "org-"+newID(), "Quota Atomicity")
 
 	_, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs, max_jobs)
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs, max_jobs)
 		 VALUES ($1, 100, 50, 20)`, projectID)
 	require.NoError(t, err)
 

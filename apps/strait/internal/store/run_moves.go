@@ -45,7 +45,7 @@ var runStatusColumns = map[string]string{
 	"next_retry_at":            "next_retry_at",
 	"next_retry_before_expiry": "",
 	"expires_at":               "expires_at",
-	"execution_trace":          "execution_trace",
+	"dispatch_trace":           "dispatch_trace",
 	"workflow_step_run_id":     "workflow_step_run_id",
 	"debug_mode":               "debug_mode",
 	"continuation_of":          "continued_from_run_id",
@@ -669,7 +669,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID string, excl
 		`SELECT id FROM runs WHERE definition_id = $3::uuid AND state IN `+runUnfinishedStates+`
 		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
 		runCancelSet,
-		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), execution_mode
+		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), dispatch_mode
 		 FROM moved ORDER BY id`,
 	)
 	rows, err := q.db.Query(ctx, query, time.Now().UTC(), reason, jobID, excludeRunID)

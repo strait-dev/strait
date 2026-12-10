@@ -17,8 +17,8 @@ type JobStatsWindow struct {
 }
 
 // GetJobHealthStats returns health metrics for a job's finished runs since a
-// time. It reads the job_run_stats rollup, never runs, so its cost does not grow
-// with the job's run volume; see job_run_stats for what the rollup rounds.
+// time. It reads the run_stats rollup, never runs, so its cost does not grow
+// with the job's run volume; see run_stats for what the rollup rounds.
 //
 // It is the read on the dispatch path, so it has a statement of its own: the
 // planner reuses its plan, and plans the multi-window one anew on every call.
@@ -62,12 +62,12 @@ func (q *Queries) getJobHealthStats(ctx context.Context, jobID string, since tim
 			MIN(s.duration_secs_min), MAX(s.duration_secs_max)
 		FROM (
 			SELECT outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max
-			FROM job_run_stats
+			FROM run_stats
 			WHERE project_id = `+projectOfJob+` AND job_id = $1
 				AND span_secs = $4 AND bucket >= $2`+live+`
 			UNION ALL
 			SELECT outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max
-			FROM job_run_stats
+			FROM run_stats
 			WHERE project_id = `+projectOfJob+` AND job_id = $1
 				AND span_secs = $5 AND bucket >= $3 AND bucket < $2`+live+`
 		) s
@@ -111,12 +111,12 @@ func (q *Queries) GetJobHealthStatsForWindows(ctx context.Context, windows []Job
 		JOIN jobs j ON j.id = w.job_id
 		CROSS JOIN LATERAL (
 			SELECT h.outcome, h.latency_bin, h.runs, h.duration_secs_sum, h.duration_secs_min, h.duration_secs_max
-			FROM job_run_stats h
+			FROM run_stats h
 			WHERE h.project_id = j.project_id AND h.job_id = w.job_id AND h.span_secs = $4
 				AND h.bucket >= w.hour_from
 			UNION ALL
 			SELECT f.outcome, f.latency_bin, f.runs, f.duration_secs_sum, f.duration_secs_min, f.duration_secs_max
-			FROM job_run_stats f
+			FROM run_stats f
 			WHERE f.project_id = j.project_id AND f.job_id = w.job_id AND f.span_secs = $5
 				AND f.bucket >= w.fine_from AND f.bucket < w.hour_from
 		) s

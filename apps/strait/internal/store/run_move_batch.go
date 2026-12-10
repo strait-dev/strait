@@ -111,15 +111,15 @@ func RunClaim(ctx context.Context, runID string) int64 {
 // field that needs none: the failure reason is written by every move, and the heartbeat belongs
 // to the attempt.
 var runMoveFields = map[string]int32{
-	"attempt":         1,
-	"result":          2,
-	"error":           4,
-	"started_at":      8,
-	"finished_at":     16,
-	"next_retry_at":   32,
-	"execution_trace": 64,
-	"failure_reason":  0,
-	"heartbeat_at":    0,
+	"attempt":        1,
+	"result":         2,
+	"error":          4,
+	"started_at":     8,
+	"finished_at":    16,
+	"next_retry_at":  32,
+	"dispatch_trace": 64,
+	"failure_reason": 0,
+	"heartbeat_at":   0,
 }
 
 // MoveRuns applies a batch of moves and returns one result per move, in order: nil for a move
@@ -248,7 +248,7 @@ func (row *runMoveRow) set(key string, value any) error {
 		if due, err = runMoveTime(key, value); due != nil {
 			row.nextRetryIn = new(dueIn(*due).Seconds())
 		}
-	case "execution_trace":
+	case "dispatch_trace":
 		switch typed := value.(type) {
 		case nil:
 		case *domain.ExecutionTrace:
@@ -295,7 +295,7 @@ const (
 	SELECT * FROM jsonb_to_recordset($1::jsonb) AS i(
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
-		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, execution_trace jsonb,
+		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
 		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, owed text,
 		owed_cost bigint)
 )`
@@ -324,7 +324,7 @@ const (
 	                   WHEN c.mask & 16 <> 0 THEN c.finished_at ELSE r.finished_at END,
 	next_retry_at = CASE WHEN c.mask & 32 <> 0 THEN now() + make_interval(secs => c.next_retry_in)
 	                     WHEN c.to_final THEN NULL ELSE r.next_retry_at END,
-	execution_trace = CASE WHEN c.mask & 64 <> 0 THEN c.execution_trace ELSE r.execution_trace END,
+	dispatch_trace = CASE WHEN c.mask & 64 <> 0 THEN c.dispatch_trace ELSE r.dispatch_trace END,
 	ready_generation = r.ready_generation + c.releases::int,
 	queued_at = CASE WHEN c.to_queued THEN now() ELSE r.queued_at END`
 )
@@ -360,7 +360,7 @@ func runDeliveryInsert(number int, source string) string {
 // in key order so that concurrent batches cannot deadlock on them.
 const runCostOwedInsert = `run_costs AS (
 	INSERT INTO billing_cost_events (
-		idempotency_key, org_id, project_id, period_date, execution_mode,
+		idempotency_key, org_id, project_id, period_date, dispatch_mode,
 		compute_cost_microusd, created_at, run_id, job_id)
 	SELECT 'strait:cost_recorded:' || m.id, COALESCE(org_ref_of(p.org_id), ''), m.project_id,
 	       (now() AT TIME ZONE 'UTC')::date, c.owed, c.owed_cost, now(), m.id, m.definition_id
@@ -538,7 +538,7 @@ type runMoveJSON struct {
 	StartedAt     *time.Time      `json:"started_at,omitempty"`
 	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
 	NextRetryIn   *float64        `json:"next_retry_in,omitempty"`
-	Trace         json.RawMessage `json:"execution_trace,omitempty"`
+	Trace         json.RawMessage `json:"dispatch_trace,omitempty"`
 	ToFinal       bool            `json:"to_final"`
 	ToRunning     bool            `json:"to_running"`
 	ToQueued      bool            `json:"to_queued"`

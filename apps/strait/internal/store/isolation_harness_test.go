@@ -122,7 +122,7 @@ var isolationUnscoped = map[string]string{
 	"webhook_subscriptions":   "phase 6",
 	"job_slos":                "phase 6",
 	"job_stats_hourly":        "phase 6",
-	"job_run_stats":           "phase 6",
+	"run_stats":               "phase 6",
 	"deployment_versions":     "phase 6",
 
 	// Written only by the statements that move a run, or by the outbox

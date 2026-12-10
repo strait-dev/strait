@@ -64,7 +64,7 @@ the two marks of a row land on its page), `event_outbox_relay` (the fence) and `
 Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `event_triggers`, webhook
 subscriptions, notification channels, which projects have a log drain, and the Record entries a
 `record.appended` event names. Writes `webhook_deliveries`, `notification_deliveries`,
-`job_run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
+`run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
 of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in the Record
 (`record_entries`).
 
@@ -93,7 +93,7 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 3. A pass is one transaction. In order, it holds the fence; reads up to 500 due events in `seq` order;
    plans every row in memory from one read of the delivery targets, one of the runs something is to be
    sent about and one of the new event waits; reads the announced Record entries; then, under one
-   savepoint, writes the webhook deliveries, the notification deliveries, the `job_run_stats` upsert
+   savepoint, writes the webhook deliveries, the notification deliveries, the `run_stats` upsert
    and the log drain feed, one statement per table; settles the cache barriers; publishes live updates
    and invalidations; marks the events; and appends the Record entries last (`passAppendingLast`), so
    a chain's head is locked only for that append and the commit. Round trips do not grow with the
@@ -136,7 +136,7 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   and a session with neither a project nor the platform scope cannot insert.
 - **`exportsNothing` must match the export.** A new analytics row for an existing topic needs that
   function to change with it (`TestRelayMarksRowlessEventsExportedWhenPublished`).
-- **`job_run_stats` adds to what a row holds**, so only the transaction that marks the event may run
+- **`run_stats` adds to what a row holds**, so only the transaction that marks the event may run
   it. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
 - **`log_drain_feed` is written only here**, and passes run one at a time behind the fence, so its
   `seq` is in commit order, which the drain cursors rely on. An outbox `seq` is not.
@@ -214,6 +214,6 @@ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 - A change to the pass order changes `specs/outbox`; one to the export changes `specs/timeline-export`.
 
 What not to do: do not send a request or call a customer URL from the relay; do not publish
-from a goroutine outside the writing transaction; do not write `log_drain_feed`, `job_run_stats` or
+from a goroutine outside the writing transaction; do not write `log_drain_feed`, `run_stats` or
 Record entries from anywhere else; do not append to the Record before the last write of a pass; and
 do not add a second delivery writer for a subscription, because each delivery carries its event id.

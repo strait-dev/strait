@@ -335,7 +335,7 @@ func (f RunListFilter) conditions(args *sqlArgs) (join string, where []string) {
 		where = append(where, "r.payload @> "+args.add(f.PayloadContains)+"::jsonb")
 	}
 	if f.ExecutionMode != nil {
-		where = append(where, "r.execution_mode = "+args.add(string(*f.ExecutionMode)))
+		where = append(where, "r.dispatch_mode = "+args.add(string(*f.ExecutionMode)))
 	}
 	if f.FailureReason != nil {
 		where = append(where, "r.failure_reason = "+args.add(*f.FailureReason))
@@ -390,7 +390,7 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 		JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
 		WHERE r.state = 'running'
 		  AND (a.heartbeat_at < now() - $1::interval OR a.heartbeat_at < now() - a.lease_duration)
-		  AND (r.execution_mode <> 'worker' OR NOT EXISTS (
+		  AND (r.dispatch_mode <> 'worker' OR NOT EXISTS (
 		    SELECT 1 FROM worker_tasks wt
 		    WHERE wt.run_id = r.id AND wt.attempt = r.attempt
 		      AND wt.status IN ('assigned', 'accepted', 'result_received', 'finalizing')

@@ -40,7 +40,7 @@ func TestTriggerLimitGuardKeepsTimeoutsInsideTheGuard(t *testing.T) {
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-guard-timeouts", Name: "guard timeouts"}))
 	_, err := db.Pool.Exec(ctx,
-		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 100, 100)`, projectID)
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs) VALUES ($1, 100, 100)`, projectID)
 	require.NoError(t, err)
 	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
 	job.RateLimitMax, job.RateLimitWindowSecs = 100, 60

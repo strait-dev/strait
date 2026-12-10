@@ -113,7 +113,7 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 		projectID := testutil.ID("pool-load-" + strconv.Itoa(i))
 		require.NoError(t, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-pool-load", Name: projectID}))
 		_, err := db.Pool.Exec(ctx,
-			`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 100000000, 100000000)`, projectID)
+			`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs) VALUES ($1, 100000000, 100000000)`, projectID)
 		require.NoError(t, err)
 		job := testutil.MustCreateJob(t, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
 		targets[i] = target{projectID: projectID, jobID: job.ID}

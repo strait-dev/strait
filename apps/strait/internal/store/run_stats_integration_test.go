@@ -29,7 +29,7 @@ func TestJobRunStatsOnPostgres(t *testing.T) {
 	rowCount := func(t *testing.T, jobID string) (n int) {
 		t.Helper()
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM job_run_stats WHERE job_id = $1`, jobID).Scan(&n))
+			`SELECT count(*) FROM run_stats WHERE job_id = $1`, jobID).Scan(&n))
 		return n
 	}
 
@@ -64,7 +64,7 @@ func TestJobRunStatsOnPostgres(t *testing.T) {
 			sample(job, now, domain.RunStateCompleted, 1),
 		}))
 		_, err := testDB.Pool.Exec(ctx, `
-			UPDATE job_run_stats SET bucket = bucket - CASE span_secs
+			UPDATE run_stats SET bucket = bucket - CASE span_secs
 				WHEN 300 THEN interval '50 hours' ELSE interval '32 days' END
 			WHERE job_id = $1`, job.ID)
 		require.NoError(t, err)

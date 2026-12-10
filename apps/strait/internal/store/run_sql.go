@@ -76,7 +76,7 @@ run_outbox AS (
 	SELECT m.project_id, m.environment_id, 'run.state_changed', 'run', m.id::text,
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
-	           'state', m.state, 'from_state', m.from_state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
+	           'state', m.state, 'from_state', m.from_state, 'attempt', m.attempt, 'execution_mode', m.dispatch_mode,
 	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
 	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
 	FROM changed m
@@ -89,7 +89,7 @@ run_outbox AS (
 	SELECT m.project_id, m.environment_id, 'run.created', 'run', m.id::text,
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
-	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.execution_mode,
+	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.dispatch_mode,
 	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
 	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
 	FROM moved m
@@ -345,16 +345,16 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"id", "definition_id", "project_id", "state", "attempt", "payload", "result", "metadata",
 		"error", "failure_reason", "triggered_by", "scheduled_at", "started_at", "finished_at",
 		"", "next_retry_at", "expires_at", "parent_run_id", "priority", "idempotency_key",
-		"job_version", "created_at", "workflow_step_run_id", "execution_trace", "debug_mode",
+		"job_version", "created_at", "workflow_step_run_id", "dispatch_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", "tags", "version_id", "created_by", "batch_id",
-		"concurrency_key", "execution_mode", "is_rollback", "replay_of_run_id", "max_attempts",
+		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
 		"deadline_at",
 	}
 	for i, column := range columns {
 		switch {
 		case column == "":
 			columns[i] = heartbeat
-		case summary && (column == "payload" || column == "result" || column == "execution_trace"):
+		case summary && (column == "payload" || column == "result" || column == "dispatch_trace"):
 			columns[i] = "NULL::jsonb"
 		default:
 			columns[i] = r + "." + column
@@ -441,7 +441,7 @@ func runClaimGeneration(ctx context.Context, runID string) (int64, bool) {
 
 const runInsertColumns = `id, project_id, environment_id, definition_id, version_id, job_version,
 	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
-	execution_mode, payload, result, error, metadata, tags, debug_mode, execution_trace,
+	dispatch_mode, payload, result, error, metadata, tags, debug_mode, dispatch_trace,
 	parent_run_id, root_run_id, workflow_step_run_id, replay_of_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
@@ -464,7 +464,7 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 	COALESCE(NULLIF($9::int, 0), CASE WHEN v.version = j.version THEN j.max_attempts ELSE v.max_attempts END, 1),
 	CASE WHEN v.version = j.version OR $37::int IS NULL THEN COALESCE($10::text, j.queue_name) ELSE COALESCE(NULLIF(v.queue_name, ''), $10::text, j.queue_name) END,
 	$11::int, $12::text,
-	CASE WHEN v.version = j.version OR $37::int IS NULL THEN COALESCE($13::text, j.execution_mode) ELSE COALESCE(NULLIF(v.execution_mode, ''), $13::text, j.execution_mode) END,
+	CASE WHEN v.version = j.version OR $37::int IS NULL THEN COALESCE($13::text, j.dispatch_mode) ELSE COALESCE(NULLIF(v.dispatch_mode, ''), $13::text, j.dispatch_mode) END,
 	$14::jsonb, $15::jsonb, $16::text, $17::jsonb, $18::jsonb,
 	$19::boolean, $20::jsonb, $21::uuid,
 	COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $21::uuid), $21::uuid,
@@ -548,7 +548,7 @@ type RunWrite interface {
 }
 
 const runInsertResult = `m.created_at, m.job_version, COALESCE(m.version_id::text, ''), m.max_attempts, m.deadline_at,` +
-	` m.queue_name, m.execution_mode, m.state`
+	` m.queue_name, m.dispatch_mode, m.state`
 
 // With returns the insert with the writes added to its statement. A write that finds nothing
 // to do reports no rows and leaves the run to be created without it. all fails the statement
@@ -844,7 +844,7 @@ gone_events AS (DELETE FROM run_events x USING gone g WHERE x.run_id = g.id),
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
 	       jsonb_build_object(
 	           'run_id', g.id, 'job_id', g.definition_id, 'project_id', g.project_id,
-	           'state', g.state, 'attempt', g.attempt, 'execution_mode', g.execution_mode,
+	           'state', g.state, 'attempt', g.attempt, 'execution_mode', g.dispatch_mode,
 	           'created_at', g.created_at)
 	FROM gone g
 )

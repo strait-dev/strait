@@ -62,7 +62,7 @@ func benchmarkTriggerRequests(b *testing.B, quota bool) {
 	require.NoError(b, setup.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-trigger-bench", Name: "trigger bench"}))
 	if quota {
 		_, err = db.Pool.Exec(ctx,
-			`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 100000000, 100000000)`, projectID)
+			`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs) VALUES ($1, 100000000, 100000000)`, projectID)
 		require.NoError(b, err)
 	}
 	job := testutil.MustCreateJob(b, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})

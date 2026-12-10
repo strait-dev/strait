@@ -82,7 +82,7 @@ alert of its own.
 **A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run
 token, calls `usage.Budgets.ReportRunCost` with the total this execution has spent. One
 transaction takes the run row, records the difference to what the claim has
-reported (a ledger row with `execution_mode` `reported`, on the `reported_cost` meter), announces
+reported (a ledger row with `dispatch_mode` `reported`, on the `reported_cost` meter), announces
 each budget used up, and applies the per-run budgets: `block` moves a running run to
 `dead_letter`, `hold` moves it to `paused`. The executor's later write for that call then finds
 the run moved and changes nothing. A report that would take the run's reported cost, over all its

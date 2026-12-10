@@ -228,7 +228,7 @@ func TestTRIG043_ScheduleLimitReadsCoverEveryProjectAtOnce(t *testing.T) {
 
 	limited, unlimited := newID(), newID()
 	_, err := testDB.Pool.Exec(ctx,
-		`INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs, timezone) VALUES ($1, 5, 2, 'UTC')`, limited)
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs, timezone) VALUES ($1, 5, 2, 'UTC')`, limited)
 	require.NoError(t, err)
 
 	limits, err := q.ScheduleProjectLimits(ctx, leaderScope, []string{limited, unlimited})

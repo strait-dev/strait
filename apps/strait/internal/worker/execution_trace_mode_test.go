@@ -75,7 +75,7 @@ func TestExecutorExecutionTraceModeFieldSelection(t *testing.T) {
 			exec := &Executor{executionTraceMode: tt.mode}
 			fields := map[string]any{}
 			exec.addExecutionTraceField(fields, tt.status, trace)
-			_, got := fields["execution_trace"]
+			_, got := fields["dispatch_trace"]
 			require.Equal(t,
 				tt.want, got,
 			)
@@ -164,7 +164,7 @@ func BenchmarkExecutionTraceModeFieldSelection(b *testing.B) {
 			for b.Loop() {
 				fields := make(map[string]any, 1)
 				exec.addExecutionTraceField(fields, bb.status, trace)
-				if _, ok := fields["execution_trace"]; ok {
+				if _, ok := fields["dispatch_trace"]; ok {
 					fieldsWritten++
 				}
 			}

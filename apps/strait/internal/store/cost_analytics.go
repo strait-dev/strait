@@ -342,9 +342,9 @@ func (q *Queries) AggregateCostStatsHourly(ctx context.Context, hour time.Time) 
 			b.project_id,
 			$1 AS hour,
 			0 AS usage_cost_microusd,
-			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode <> $3), 0) AS compute_cost_microusd,
-			COUNT(*) FILTER (WHERE b.execution_mode <> $3) AS run_count,
-			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode = $3), 0) AS reported_cost_microusd
+			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.dispatch_mode <> $3), 0) AS compute_cost_microusd,
+			COUNT(*) FILTER (WHERE b.dispatch_mode <> $3) AS run_count,
+			COALESCE(SUM(b.compute_cost_microusd) FILTER (WHERE b.dispatch_mode = $3), 0) AS reported_cost_microusd
 		FROM billing_cost_events b
 		WHERE b.created_at >= $1 AND b.created_at < $2
 		GROUP BY b.project_id

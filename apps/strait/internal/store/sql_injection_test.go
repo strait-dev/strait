@@ -200,7 +200,7 @@ func TestUpdateRunStatus_AllowlistAcceptsAllKnown(t *testing.T) {
 	knownCols := []string{
 		"attempt", "payload", "result", "error", "failure_reason",
 		"triggered_by", "scheduled_at", "started_at", "finished_at",
-		"heartbeat_at", "next_retry_at", "expires_at", "execution_trace",
+		"heartbeat_at", "next_retry_at", "expires_at", "dispatch_trace",
 		"workflow_step_run_id", "debug_mode", "continuation_of",
 		"lineage_depth", "priority", "metadata",
 	}

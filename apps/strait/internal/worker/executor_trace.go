@@ -42,7 +42,7 @@ func (e *Executor) shouldPersistExecutionTrace(status domain.RunStateName, execT
 
 func (e *Executor) addExecutionTraceField(fields map[string]any, status domain.RunStateName, execTrace *domain.ExecutionTrace) {
 	if e.shouldPersistExecutionTrace(status, execTrace) {
-		fields["execution_trace"] = execTrace
+		fields["dispatch_trace"] = execTrace
 	}
 }
 

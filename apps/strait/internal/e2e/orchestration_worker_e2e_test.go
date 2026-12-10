@@ -41,7 +41,7 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 	}
 
 	rows, err := testEnv.DB.Pool.Query(ctx,
-		`SELECT jr.id, jr.execution_mode, jr.queue_name
+		`SELECT jr.id, jr.dispatch_mode, jr.queue_name
 		 FROM runs jr
 		 WHERE jr.definition_id = $1`,
 		jobID,

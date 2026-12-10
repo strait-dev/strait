@@ -96,7 +96,7 @@ func (q *PgQueQueue) newReadyEventWrite(run *domain.JobRun) *readyEventWrite {
 func (w *readyEventWrite) RunWrite(bind func(any) string) (expressions, written string) {
 	return `ready_sent AS (
 	SELECT m.id, pgque.send(` + bind(w.queueName) + `::text, ` + bind(pgQueReadyEventType) + `::text, ` + bind(w.payload) + `::text)
-	FROM moved m WHERE m.state = 'queued' AND m.execution_mode = 'http'
+	FROM moved m WHERE m.state = 'queued' AND m.dispatch_mode = 'http'
 ),
 ready_marked AS (
 	INSERT INTO strait_pgque_ready_events (run_id, ready_generation)
@@ -451,7 +451,7 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain.JobRun, error) {
 	rows, err := db.Query(ctx, `
 		SELECT r.id, r.definition_id, r.project_id, r.state, r.attempt, r.priority,
-		       r.execution_mode, r.queue_name
+		       r.dispatch_mode, r.queue_name
 		FROM runs r
 		JOIN jobs j ON j.id = r.definition_id
 		LEFT JOIN strait_pgque_ready_events emit

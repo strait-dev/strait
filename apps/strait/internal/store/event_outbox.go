@@ -378,8 +378,8 @@ const outboxRunCostDetailsSQL = `SELECT ` + outboxRunDetailColumns + `,
 	       COALESCE(c.compute, 0), COALESCE(c.reported, 0)
 	FROM runs r
 	LEFT JOIN LATERAL (
-		SELECT LEAST(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode <> $3), 9223372036854775807)::bigint AS compute,
-		       LEAST(SUM(b.compute_cost_microusd) FILTER (WHERE b.execution_mode = $3), 9223372036854775807)::bigint AS reported
+		SELECT LEAST(SUM(b.compute_cost_microusd) FILTER (WHERE b.dispatch_mode <> $3), 9223372036854775807)::bigint AS compute,
+		       LEAST(SUM(b.compute_cost_microusd) FILTER (WHERE b.dispatch_mode = $3), 9223372036854775807)::bigint AS reported
 		FROM billing_cost_events b
 		WHERE b.project_id = r.project_id AND b.run_id = r.id
 	) c ON true

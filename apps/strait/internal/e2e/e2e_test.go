@@ -1881,7 +1881,7 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 			domain.
 				RunStateCompleted, map[string]any{"finished_at": time.Now().
 				UTC(),
-				"execution_trace": &domain.
+				"dispatch_trace": &domain.
 					ExecutionTrace{TotalMs: 150, DispatchMs: 100}}))
 
 	gw := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")

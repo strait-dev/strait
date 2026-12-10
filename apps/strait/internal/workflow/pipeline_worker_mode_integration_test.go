@@ -22,7 +22,7 @@ func TestPipelineJobRunKeepsWorkerModeAndQueue(t *testing.T) {
 	t.Run("a worker mode job in a pipeline reaches a worker of its queue", func(t *testing.T) {
 		s := newTimerStack(t)
 		const queueName = "pipeline-workers"
-		_, err := s.db.Pool.Exec(ctx, `UPDATE jobs SET execution_mode = 'worker', queue_name = $2 WHERE id = $1`, s.jobID, queueName)
+		_, err := s.db.Pool.Exec(ctx, `UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2 WHERE id = $1`, s.jobID, queueName)
 		require.NoError(t, err)
 
 		run := s.run(t, domain.WorkflowStep{StepRef: "work", StepType: domain.WorkflowStepTypeJob})
@@ -31,7 +31,7 @@ func TestPipelineJobRunKeepsWorkerModeAndQueue(t *testing.T) {
 
 		var mode, queued string
 		require.NoError(t, s.db.Pool.QueryRow(ctx,
-			`SELECT execution_mode, queue_name FROM runs WHERE id = $1`, step.JobRunID).Scan(&mode, &queued))
+			`SELECT dispatch_mode, queue_name FROM runs WHERE id = $1`, step.JobRunID).Scan(&mode, &queued))
 		assert.Equal(t, "worker", mode)
 		assert.Equal(t, queueName, queued)
 
@@ -51,7 +51,7 @@ func TestPipelineJobRunKeepsWorkerModeAndQueue(t *testing.T) {
 		step := s.step(t, run.ID, "call")
 
 		var mode string
-		require.NoError(t, s.db.Pool.QueryRow(ctx, `SELECT execution_mode FROM runs WHERE id = $1`, step.JobRunID).Scan(&mode))
+		require.NoError(t, s.db.Pool.QueryRow(ctx, `SELECT dispatch_mode FROM runs WHERE id = $1`, step.JobRunID).Scan(&mode))
 		assert.Equal(t, "http", mode)
 	})
 }

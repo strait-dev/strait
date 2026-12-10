@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// job_run_stats holds the finished runs of each job twice: in buckets of five
+// run_stats holds the finished runs of each job twice: in buckets of five
 // minutes for windows up to jobStatsFineWindow, and of an hour for longer ones.
 // A window therefore starts on a bucket edge, up to one bucket before the time
 // asked for.
@@ -166,7 +166,7 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
-		return fmt.Errorf("fold job run stats: %w", err)
+		return fmt.Errorf("fold run stats: %w", err)
 	}
 	now := time.Now()
 	deltas := jobStatsDeltas(samples, now)
@@ -201,13 +201,13 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 		), jobs_touched AS (
 			SELECT DISTINCT project_id, job_id FROM incoming
 		), expired_fine AS (
-			DELETE FROM job_run_stats s USING jobs_touched t
+			DELETE FROM run_stats s USING jobs_touched t
 			WHERE s.project_id = t.project_id AND s.job_id = t.job_id AND s.span_secs = $11 AND s.bucket < $12
 		), expired_hourly AS (
-			DELETE FROM job_run_stats s USING jobs_touched t
+			DELETE FROM run_stats s USING jobs_touched t
 			WHERE s.project_id = t.project_id AND s.job_id = t.job_id AND s.span_secs = $13 AND s.bucket < $14
 		)
-		INSERT INTO job_run_stats AS s (project_id, job_id, span_secs, bucket, outcome, latency_bin,
+		INSERT INTO run_stats AS s (project_id, job_id, span_secs, bucket, outcome, latency_bin,
 			runs, duration_secs_sum, duration_secs_min, duration_secs_max)
 		SELECT * FROM incoming
 		ON CONFLICT (project_id, job_id, span_secs, bucket, outcome, latency_bin) DO UPDATE SET
@@ -220,7 +220,7 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 		int32(jobStatsHourSpan/time.Second), now.Add(-jobStatsKept),
 	)
 	if err != nil {
-		return fmt.Errorf("fold job run stats: %w", err)
+		return fmt.Errorf("fold run stats: %w", err)
 	}
 	return nil
 }
