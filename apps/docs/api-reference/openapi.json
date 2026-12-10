@@ -1348,6 +1348,26 @@
         ],
         "type": "object"
       },
+      "CancelRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/CancelRunRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the run is canceled. Stored as the run's error; \"canceled by user\" when absent.",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CloneJobRequest": {
         "additionalProperties": false,
         "properties": {
@@ -30383,6 +30403,15 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelRunRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

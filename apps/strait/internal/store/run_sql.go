@@ -33,7 +33,8 @@ import (
 const RunNoLease = "NULL::interval"
 
 // A move counts against the run's timeline cap: the first 10,000 events are kept, the next one is
-// replaced by a single timeline_truncated row and later ones are only counted.
+// replaced by a single timeline_truncated row and later ones are only counted. A cancel keeps why
+// it happened on its event.
 // The level of a state change follows its outcome, so a log drain that filters
 // out info still receives the runs that did not succeed.
 const runTimelineEffect = `
@@ -59,6 +60,8 @@ run_timeline AS (
 	                          'failure_reason', m.failure_reason)
 	       || CASE WHEN m.next_retry_at IS NULL THEN '{}'::jsonb
 	               ELSE jsonb_build_object('next_retry_at', m.next_retry_at) END
+	       || CASE WHEN m.state = 'canceled' AND m.error IS NOT NULL
+	               THEN jsonb_build_object('reason', m.error) ELSE '{}'::jsonb END
 	FROM changed m
 	JOIN run_counted n ON n.run_id = m.id
 	WHERE n.events <= 10000 OR n.dropped = 1

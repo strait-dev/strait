@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -389,4 +390,54 @@ func TestRunsErrorChainStaysOutOfResponses(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.NotContains(t, w.Body.String(), marker, "DOM-089 the cause chain is not serialized to the client")
 	assert.NotContains(t, w.Body.String(), "layer:")
+}
+
+func TestRunsCancelReason(t *testing.T) {
+	t.Parallel()
+
+	longest := strings.Repeat("é", maxCancelReasonLen)
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+		stored string
+	}{
+		{"no body stores the default text", "", http.StatusOK, "canceled by user"},
+		{"an empty object stores the default text", `{}`, http.StatusOK, "canceled by user"},
+		{"a blank reason stores the default text", `{"reason":"  "}`, http.StatusOK, "canceled by user"},
+		{"a reason is stored", `{"reason":"duplicate order"}`, http.StatusOK, "duplicate order"},
+		{"a reason of the longest length is stored", `{"reason":"` + longest + `"}`, http.StatusOK, longest},
+		{"a longer reason is refused", `{"reason":"` + longest + `x"}`, http.StatusBadRequest, ""},
+		{"a reason that is not text is refused", `{"reason":7}`, http.StatusBadRequest, ""},
+	} {
+		t.Run("RUNS-158 "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var stored []any
+			ms := &APIStoreMock{
+				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateQueued}, nil
+				},
+				UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, fields map[string]any) error {
+					mu.Lock()
+					defer mu.Unlock()
+					stored = append(stored, fields["error"])
+					return nil
+				},
+			}
+			srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", tc.body))
+
+			require.Equal(t, tc.status, w.Code, "body: %s", w.Body.String())
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.status != http.StatusOK {
+				assert.Empty(t, stored, "a refused cancel moves nothing")
+				return
+			}
+			assert.Equal(t, []any{tc.stored}, stored)
+		})
+	}
 }

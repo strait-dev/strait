@@ -1,15 +1,18 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -128,9 +131,17 @@ func (s *Server) moveRunForRequest(ctx context.Context, run *domain.JobRun, from
 	return s.store.UpdateRunStatusScoped(ctx, scope, run.ID, from, to, fields)
 }
 
+// CancelRunRequest is the optional body of a cancel. A body, not a query
+// parameter, so the free text stays out of request logs.
+type CancelRunRequest struct {
+	Reason string `json:"reason,omitempty" maxLength:"500" doc:"Why the run is canceled. Stored as the run's error; \"canceled by user\" when absent."`
+}
+
 // CancelRunInput is the typed input for canceling a run.
 type CancelRunInput struct {
 	RunID string `path:"runID"`
+	// A pointer so the schema marks the body optional.
+	Body *CancelRunRequest
 }
 
 // CancelRunOutput is the typed output for canceling a run.
@@ -142,7 +153,21 @@ type CancelRunOutput struct {
 // between the read and the move, for example a queued run a worker claims.
 const cancelMoveAttempts = 3
 
+// maxCancelReasonLen is counted in characters, as the maxLength of the schema is.
+const maxCancelReasonLen = 500
+
+const defaultCancelReason = "canceled by user"
+
 func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*CancelRunOutput, error) {
+	var given string
+	if input.Body != nil {
+		given = input.Body.Reason
+	}
+	if utf8.RuneCountInString(given) > maxCancelReasonLen {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("reason must be %d characters or fewer", maxCancelReasonLen))
+	}
+	reason := cmp.Or(strings.TrimSpace(given), defaultCancelReason)
+
 	run, err := s.getRunForAccess(ctx, input.RunID)
 	if err != nil {
 		return nil, err
@@ -155,7 +180,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	for attempt := 1; ; attempt++ {
 		err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
 			"finished_at": time.Now(),
-			"error":       "canceled by user",
+			"error":       reason,
 		})
 		if err == nil {
 			break
@@ -175,7 +200,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	if s.workflowCallback != nil {
 		canceledRun := *run
 		canceledRun.Status = domain.RunStateCanceled
-		canceledRun.Error = "canceled by user"
+		canceledRun.Error = reason
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
 			slog.Error("workflow callback failed", "error", cbErr)
 		}
@@ -199,6 +224,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		"job_id":            run.JobID,
 		"previous_status":   string(run.Status),
 		"children_canceled": canceledCount,
+		"reason":            reason,
 	})
 
 	return &CancelRunOutput{Body: updatedRun}, nil
