@@ -1,6 +1,10 @@
 package config
 
 import (
+	"encoding/json"
+	"net/mail"
+	"os"
+	"strings"
 	"testing"
 
 	"strait/internal/domain"
@@ -109,5 +113,37 @@ func TestResendFromEmailShape(t *testing.T) {
 	t.Run("CFG-049 no address and no key is allowed", func(t *testing.T) {
 		cfg := validConfig()
 		require.NoError(t, validateEmailConfig(cfg))
+	})
+}
+
+// The server and the dashboard send from the same setting, so they read it by one rule. The
+// dashboard's test reads the same table (apps/app/src/lib/__tests__/resend.server.test.ts).
+func TestResendFromEmailSharedTable(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("testdata/from_addresses.json")
+	require.NoError(t, err)
+	var table struct{ Accepted, Refused []string }
+	require.NoError(t, json.Unmarshal(raw, &table))
+	require.NotEmpty(t, table.Accepted)
+	require.NotEmpty(t, table.Refused)
+
+	t.Run("CFG-052 an accepted value is one address that net/mail reads the same way", func(t *testing.T) {
+		t.Parallel()
+		for _, from := range table.Accepted {
+			trimmed := strings.TrimSpace(from)
+			assert.True(t, isFromAddress(trimmed), "%q", from)
+			parsed, err := mail.ParseAddress(trimmed)
+			if assert.NoError(t, err, "%q", from) {
+				assert.Contains(t, trimmed, parsed.Address, "the address is written bare: %q", from)
+			}
+		}
+	})
+
+	t.Run("CFG-052 a refused value", func(t *testing.T) {
+		t.Parallel()
+		for _, from := range table.Refused {
+			assert.False(t, isFromAddress(strings.TrimSpace(from)), "%q", from)
+		}
 	})
 }

@@ -16,15 +16,21 @@ export const SELFHOST_PLACEHOLDER_KEY = "re_selfhost_placeholder";
 /** Used only when mail never leaves the machine (the local outbox). */
 const LOCAL_OUTBOX_FROM = "noreply@localhost";
 
-const ADDRESS = '[^\\s<>@,;"()\\[\\]]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+';
-const PLAIN_ADDRESS = new RegExp(`^${ADDRESS}$`);
-const NAMED_ADDRESS = new RegExp(
-  `^(?:"(?:[^"\\\\]|\\\\.)*"|[^<>"@,;]+?)\\s*<${ADDRESS}>$`
-);
+// The form of RESEND_FROM_EMAIL: a bare addr-spec, alone or in angle brackets
+// after an optional display name. Both parts of the address are dot-atoms of
+// RFC 5322 (with the UTF-8 of RFC 6532) and the domain has a dot. The display
+// name is words or quoted strings; comments, quoted local parts and domain
+// literals are refused. The server checks the same setting with the same rule
+// (apps/strait/internal/config), and both are tested against
+// apps/strait/internal/config/testdata/from_addresses.json.
+const ATEXT = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|\\P{ASCII})";
+const QUOTED = String.raw`"(?:[ \t!#-\[\]-~]|\P{ASCII}|\\[ \t!-~])*"`;
+const NAME = `(?:${QUOTED}|${ATEXT}|[. \t])*`;
+const LABEL = `${ATEXT}+`;
+const ADDRESS = `${LABEL}(?:\\.${LABEL})*@${LABEL}(?:\\.${LABEL})+`;
+const FROM_PATTERN = new RegExp(`^(?:${ADDRESS}|${NAME}<${ADDRESS}>)$`, "u");
 
-/** True for `noreply@example.com` and `Name <noreply@example.com>`, as the server accepts. */
-const isFromAddress = (from: string): boolean =>
-  PLAIN_ADDRESS.test(from) || NAMED_ADDRESS.test(from);
+const isFromAddress = (from: string): boolean => FROM_PATTERN.test(from);
 
 /**
  * True when the dashboard is set up to send real mail through Resend.

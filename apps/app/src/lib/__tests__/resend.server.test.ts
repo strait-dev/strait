@@ -231,3 +231,37 @@ describe("sendEmail", () => {
     expect(resendSend).not.toHaveBeenCalled();
   });
 });
+
+describe("the from address rule the server shares", () => {
+  const table: { accepted: string[]; refused: string[] } = JSON.parse(
+    fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        "../../../../strait/internal/config/testdata/from_addresses.json"
+      ),
+      "utf-8"
+    )
+  );
+
+  const statusFor = async (from: string) => {
+    clearEmailEnv();
+    vi.stubEnv("RESEND_API_KEY", "re_real_key");
+    vi.stubEnv("RESEND_FROM_EMAIL", from);
+    vi.resetModules();
+    const { checkEmailConfig } = await import("@/lib/resend.server");
+    return checkEmailConfig();
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it.each(table.accepted)("CFG-052 accepts %j", async (from) => {
+    expect((await statusFor(from)).ok).toBe(true);
+  });
+
+  it.each(table.refused)("CFG-052 refuses %j", async (from) => {
+    expect((await statusFor(from)).ok).toBe(false);
+  });
+});

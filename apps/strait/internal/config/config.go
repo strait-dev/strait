@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"strait/internal/domain"
 
@@ -871,18 +871,28 @@ func validateEmailConfig(cfg *Config) error {
 	return nil
 }
 
-// isFromAddress reports whether from is one address, with or without a display name, on a
-// domain with a dot. It is the form Resend takes in its from field.
+// The form of RESEND_FROM_EMAIL: a bare addr-spec, alone or in angle brackets
+// after an optional display name. Both parts of the address are dot-atoms of
+// RFC 5322 (with the UTF-8 of RFC 6532) and the domain has a dot. The display
+// name is words or quoted strings; comments, quoted local parts and domain
+// literals are refused. It is a subset of what net/mail.ParseAddress reads.
+//
+// The dashboard checks the same setting with the same rule
+// (apps/app/src/lib/resend.server.ts), and both are tested against
+// testdata/from_addresses.json.
+const (
+	fromAtext   = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\x00-\\x7F])"
+	fromQuoted  = `"(?:[ \t!#-\[\]-~]|[^\x00-\x7F]|\\[ \t!-~])*"`
+	fromName    = "(?:" + fromQuoted + "|" + fromAtext + "|[. \t])*"
+	fromLabel   = fromAtext + "+"
+	fromAddress = fromLabel + `(?:\.` + fromLabel + `)*@` + fromLabel + `(?:\.` + fromLabel + `)+`
+)
+
+var fromPattern = regexp.MustCompile("^(?:" + fromAddress + "|" + fromName + "<" + fromAddress + ">)$")
+
+// isFromAddress reports whether from, already trimmed, is a usable from address.
 func isFromAddress(from string) bool {
-	parsed, err := mail.ParseAddress(from)
-	if err != nil {
-		return false
-	}
-	if from != parsed.Address && !strings.HasSuffix(from, "<"+parsed.Address+">") {
-		return false
-	}
-	_, domainPart, found := strings.Cut(parsed.Address, "@")
-	return found && strings.Contains(domainPart, ".") && !strings.HasSuffix(domainPart, ".")
+	return utf8.ValidString(from) && fromPattern.MatchString(from)
 }
 
 func validateWorkerStreamConfig(cfg *Config) error {
