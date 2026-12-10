@@ -32,7 +32,7 @@ func TestSEC092_NotificationSendersNeverReachMetadata(t *testing.T) {
 					requests++
 					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 				})}
-				worker := NewWorker(&stubNotificationStore{}, client, WithAllowPrivateEndpoints(true))
+				worker := NewWorker(&stubNotificationStore{}, client, httputil.AllowPrivate(true))
 				config, err := json.Marshal(map[string]string{field: target})
 				require.NoError(t, err)
 

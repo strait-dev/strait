@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 
 	concpool "github.com/sourcegraph/conc/pool"
@@ -57,15 +59,17 @@ const (
 	notificationClaimTimeout = 30 * time.Second
 )
 
-// NewWorker creates a notification delivery worker.
-func NewWorker(ns store.NotificationStore, client *http.Client, webhookOptions ...WebhookSenderOption) *Worker {
-	webhook := NewWebhookSender(client, webhookOptions...)
+// NewWorker creates a notification delivery worker. guard is the destination
+// policy of the deployment: the webhook, Slack, and Discord channels are all
+// judged by it, whatever the webhook options say.
+func NewWorker(ns store.NotificationStore, client *http.Client, guard httputil.Guard, webhookOptions ...WebhookSenderOption) *Worker {
+	webhookOptions = append(slices.Clone(webhookOptions), func(w *WebhookSender) { w.guard = guard })
 	return &Worker{
 		store: ns,
 		senders: map[string]ChannelSender{
-			domain.ChannelTypeSlack:   NewSlackSender(client, webhook.guard),
-			domain.ChannelTypeDiscord: NewDiscordSender(client, webhook.guard),
-			domain.ChannelTypeWebhook: webhook,
+			domain.ChannelTypeSlack:   NewSlackSender(client, guard),
+			domain.ChannelTypeDiscord: NewDiscordSender(client, guard),
+			domain.ChannelTypeWebhook: NewWebhookSender(client, webhookOptions...),
 		},
 		done: make(chan struct{}),
 	}
@@ -73,8 +77,8 @@ func NewWorker(ns store.NotificationStore, client *http.Client, webhookOptions .
 
 // NewWorkerWithEmail creates a notification worker and registers the email
 // sender when an email client is configured.
-func NewWorkerWithEmail(ns store.NotificationStore, client *http.Client, emailClient EmailClient, fromEmail string, webhookOptions ...WebhookSenderOption) *Worker {
-	w := NewWorker(ns, client, webhookOptions...)
+func NewWorkerWithEmail(ns store.NotificationStore, client *http.Client, guard httputil.Guard, emailClient EmailClient, fromEmail string, webhookOptions ...WebhookSenderOption) *Worker {
+	w := NewWorker(ns, client, guard, webhookOptions...)
 	if emailClient == nil {
 		return w
 	}

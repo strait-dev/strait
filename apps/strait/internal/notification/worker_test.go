@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
@@ -49,7 +50,7 @@ func (s *stubNotificationStore) ListNotificationDeliveriesScoped(_ context.Conte
 
 func TestWorker_StopTwice_NoPanic(t *testing.T) {
 	t.Parallel()
-	w := NewWorker(&stubNotificationStore{}, &http.Client{})
+	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())
 	w.Start(t.Context())
 	w.Stop()
 	w.Stop() // must not panic
@@ -57,13 +58,13 @@ func TestWorker_StopTwice_NoPanic(t *testing.T) {
 
 func TestWorker_StopBeforeStart_NoPanic(t *testing.T) {
 	t.Parallel()
-	w := NewWorker(&stubNotificationStore{}, &http.Client{})
+	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())
 	w.Stop() // must not panic without Start
 }
 
 func TestWorker_StopIsIdempotent(t *testing.T) {
 	t.Parallel()
-	w := NewWorker(&stubNotificationStore{}, &http.Client{})
+	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())
 	w.Start(t.Context())
 
 	var wg conc.WaitGroup
@@ -78,7 +79,7 @@ func TestWorker_StopIsIdempotent(t *testing.T) {
 func TestNewWorkerWithEmail_RegistersEmailSenderWhenConfigured(t *testing.T) {
 	t.Parallel()
 
-	w := NewWorkerWithEmail(&stubNotificationStore{}, &http.Client{}, &mockNotificationEmailClient{}, "alerts@example.com")
+	w := NewWorkerWithEmail(&stubNotificationStore{}, &http.Client{}, httputil.Strict(), &mockNotificationEmailClient{}, "alerts@example.com")
 	require.True(t, w.HasSender(domain.
 		ChannelTypeEmail,
 	))
@@ -87,7 +88,7 @@ func TestNewWorkerWithEmail_RegistersEmailSenderWhenConfigured(t *testing.T) {
 func TestNewWorkerWithEmail_SkipsEmailSenderWithoutClient(t *testing.T) {
 	t.Parallel()
 
-	w := NewWorkerWithEmail(&stubNotificationStore{}, &http.Client{}, nil, "alerts@example.com")
+	w := NewWorkerWithEmail(&stubNotificationStore{}, &http.Client{}, httputil.Strict(), nil, "alerts@example.com")
 	require.False(t, w.HasSender(domain.
 		ChannelTypeEmail,
 	),
@@ -114,7 +115,7 @@ func TestWorker_PanicRecovery(t *testing.T) {
 	defer concWG.Wait()
 	t.Parallel()
 	store := &panicNotificationStore{called: make(chan struct{})}
-	w := NewWorker(store, &http.Client{})
+	w := NewWorker(store, &http.Client{}, httputil.Strict())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	w.Start(ctx)
@@ -143,7 +144,7 @@ func TestWorker_StopAfterContextCancel(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
-	w := NewWorker(&stubNotificationStore{}, &http.Client{})
+	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())
 	ctx, cancel := context.WithCancel(context.Background())
 	w.Start(ctx)
 	cancel()

@@ -8,13 +8,14 @@ due rows, sends each through the `ChannelSender` of its channel type, and record
 
 ## Interface
 
-- `NewWorker(store, client, webhookOptions...)` and `NewWorkerWithEmail(store, client, emailClient,
-  fromEmail, ...)`; `RegisterSender(channelType, sender)` adds or replaces a sender; `Start(ctx)`
+- `NewWorker(store, client, guard, webhookOptions...)` and `NewWorkerWithEmail(store, client, guard,
+  emailClient, fromEmail, ...)`, where `guard` is the `httputil.Guard` of every HTTP channel; `RegisterSender(channelType, sender)` adds or replaces a sender; `Start(ctx)`
   runs the loop; `Stop()` ends the loop and waits for sends in flight.
 - `ChannelSender.Send(ctx, channel, delivery) error`: one method, one adapter per channel type
   (`SlackSender`, `DiscordSender`, `EmailSender`, `WebhookSender`). `EmailClient` is the seam under
   the email sender; `ResendClient` is its adapter.
-- `WithWebhookRetryPolicy` and `WithWebhookAllowPrivateEndpoints` tune the webhook sender.
+- `WithWebhookRetryPolicy` and `WithAllowPrivateEndpoints` tune a `WebhookSender` built on its own; a
+  `Worker` takes its guard from the constructor.
 - A `Send` error is a failed attempt; the worker decides retry or dead letter.
 
 ## Hides

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -179,7 +180,7 @@ func TestEmailSender_SendsAnomalyEmailThroughResend(t *testing.T) {
 func TestWorkerDispatch_EmailChannelWithoutTransportFailsWithReason(t *testing.T) {
 	t.Parallel()
 
-	w := NewWorker(&stubNotificationStore{}, &http.Client{})
+	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())
 	require.False(t, w.HasSender(domain.ChannelTypeEmail))
 
 	st := &recordingDeliveryStore{

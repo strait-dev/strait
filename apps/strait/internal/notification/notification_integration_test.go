@@ -3,6 +3,7 @@
 package notification_test
 
 import (
+	"strait/internal/httputil"
 	"strait/internal/testutil/leakcheck"
 
 	"context"
@@ -613,7 +614,7 @@ func TestWorkerProcessesDeliveryFromRealDB(t *testing.T) {
 		d))
 
 	sender := &fakeSender{}
-	w := notification.NewWorker(st, &http.Client{})
+	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, sender)
 
 	workerCtx, cancel := context.WithCancel(ctx)
@@ -651,7 +652,7 @@ func TestWorkerSkipsQueuedDeliveryAfterChannelDisabled(t *testing.T) {
 		ch))
 
 	sender := &fakeSender{}
-	w := notification.NewWorker(st, &http.Client{})
+	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, sender)
 
 	workerCtx, cancel := context.WithCancel(ctx)
@@ -705,7 +706,7 @@ func TestWorkerDispatchesFastDeliveryWhileSlowEndpointBlocks_EVT180(t *testing.T
 			return nil
 		},
 	}
-	w := notification.NewWorker(st, &http.Client{})
+	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, sender)
 
 	workerCtx, cancel := context.WithCancel(ctx)
@@ -765,7 +766,7 @@ func TestWorkerMarksDeliveryFailedAfterMaxAttempts(t *testing.T) {
 			return errSendFailed
 		},
 	}
-	w := notification.NewWorker(st, &http.Client{})
+	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, sender)
 
 	workerCtx, cancel := context.WithCancel(ctx)
@@ -805,7 +806,7 @@ func TestWorkerSetsRetryOnFailureBelowMaxAttempts(t *testing.T) {
 			return errSendFailed
 		},
 	}
-	w := notification.NewWorker(st, &http.Client{})
+	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, sender)
 
 	workerCtx, cancel := context.WithCancel(ctx)

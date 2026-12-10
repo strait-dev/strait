@@ -275,7 +275,7 @@ func TestWorker_DispatchUnsupportedChannelType_EVT175(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -325,7 +325,7 @@ func TestWorker_RedactsSenderURLSecretsFromLastError_EVT178(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, &failingSender{
 		err: fmt.Errorf("Post \"https://hooks.slack.com/services/T00/B00/secret-token\": dial tcp failed"),
 	})
@@ -416,7 +416,7 @@ func TestWorker_DispatchChannelNotFound_EVT173(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -465,7 +465,7 @@ func TestWorker_DispatchSkipsDisabledChannel_EVT174(t *testing.T) {
 	}
 	sender := &recordingSender{}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, sender)
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -530,7 +530,7 @@ func TestWorker_DispatchSenderError_RetriesWithBackoff_EVT176(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("connection refused")})
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -584,7 +584,7 @@ func TestWorker_DispatchSenderError_ExhaustsMaxAttempts(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("still failing")})
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -640,7 +640,7 @@ func TestWorker_LeaseLostDuringUpdate(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	// Should not panic when lease is lost.
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -684,7 +684,7 @@ func TestWorker_UpdateClaimReturnsError(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	// Should not panic on update error.
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -700,7 +700,7 @@ func TestWorker_ClaimReturnsError(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	// Should not panic; should log and return gracefully.
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -720,7 +720,7 @@ func TestWorker_ContextCancelledDuringProcess(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	// Must not hang or panic.
 	w.process(ctx)
 }
@@ -915,7 +915,7 @@ func TestWorker_BackoffCalculation(t *testing.T) {
 				},
 			}
 
-			w := NewWorker(st, &http.Client{})
+			w := NewWorker(st, &http.Client{}, httputil.Strict())
 			w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("timeout")})
 			processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer processCancel()
@@ -984,7 +984,7 @@ func TestWorker_ZeroMaxAttempts_FailsImmediately(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("fail")})
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -1040,7 +1040,7 @@ func TestWorker_SuccessfulDelivery_SetsDeliveredAt(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -1106,7 +1106,7 @@ func TestWorker_ClaimsBatches(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -1165,7 +1165,7 @@ func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, ChannelSenderFunc(func(_ context.Context, _ *domain.NotificationChannel, d *domain.NotificationDelivery) error {
 		switch d.ID {
 		case "del-slow":
@@ -1328,7 +1328,7 @@ func TestWorker_ConcurrentStartStop(t *testing.T) {
 	t.Parallel()
 
 	st := &stubNotificationStore{}
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 
 	w.Start(t.Context())
 

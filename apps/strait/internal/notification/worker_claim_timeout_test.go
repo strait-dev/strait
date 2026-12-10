@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -33,7 +34,7 @@ func TestDUR325_ANotificationClaimHasADeadline(t *testing.T) {
 	t.Parallel()
 
 	st := &lockedClaimStore{entered: make(chan struct{}, 4)}
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.claimTimeout = 50 * time.Millisecond
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

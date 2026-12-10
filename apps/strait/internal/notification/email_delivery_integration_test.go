@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/notification"
 	"strait/internal/testutil"
 
@@ -75,7 +76,7 @@ func TestEmailChannelDeliversNotificationAndAnomalyEmailEndToEnd(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx, anomaly))
 	require.NoError(t, st.CreateNotificationDelivery(ctx, budget))
 
-	w := notification.NewWorkerWithEmail(st, &http.Client{}, client, "alerts@strait.dev")
+	w := notification.NewWorkerWithEmail(st, &http.Client{}, httputil.Strict(), client, "alerts@strait.dev")
 	runWorkerOnce(t, w)
 
 	got := calls()
@@ -108,7 +109,7 @@ func TestEmailChannelWithoutTransportEndsFailedWithReason(t *testing.T) {
 	d := makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{"severity":"high"}`))
 	require.NoError(t, st.CreateNotificationDelivery(ctx, d))
 
-	runWorkerOnce(t, notification.NewWorkerWithEmail(st, &http.Client{}, nil, ""))
+	runWorkerOnce(t, notification.NewWorkerWithEmail(st, &http.Client{}, httputil.Strict(), nil, ""))
 
 	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)

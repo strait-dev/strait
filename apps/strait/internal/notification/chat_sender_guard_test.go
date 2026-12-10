@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // A channel the API accepted is sent: Slack and Discord ask the same deployment
@@ -34,7 +35,7 @@ func TestEVT284_ChatSendersAskTheDeploymentGuard(t *testing.T) {
 					requests++
 					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 				})}
-				worker := NewWorker(&stubNotificationStore{}, client, WithAllowPrivateEndpoints(tc.allow))
+				worker := NewWorker(&stubNotificationStore{}, client, httputil.AllowPrivate(tc.allow))
 				config, err := json.Marshal(map[string]string{"webhook_url": tc.url})
 				require.NoError(t, err)
 

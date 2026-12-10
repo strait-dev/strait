@@ -36,10 +36,9 @@ func WithWebhookRetryPolicy(p failsafe.Policy[*http.Response]) WebhookSenderOpti
 	return func(w *WebhookSender) { w.retryPolicy = p }
 }
 
-// WithAllowPrivateEndpoints allows notification channels to target private
-// endpoints. On a Worker it applies to the webhook, Slack, and Discord
-// channels. This should only be enabled for explicit private deployments or
-// local development.
+// WithAllowPrivateEndpoints allows a WebhookSender to target private
+// endpoints. This should only be enabled for explicit private deployments or
+// local development. A Worker takes its guard from NewWorker instead.
 func WithAllowPrivateEndpoints(allow bool) WebhookSenderOption {
 	return func(w *WebhookSender) { w.guard = httputil.AllowPrivate(allow) }
 }

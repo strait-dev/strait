@@ -461,9 +461,10 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 		return
 	}
 
+	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
-		Transport: httputil.NewExternalTransport(httputil.AllowPrivate(cfg.AllowPrivateEndpoints)),
+		Transport: httputil.NewExternalTransport(guard),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -471,9 +472,9 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 	notifWorker := notification.NewWorkerWithEmail(
 		queries,
 		httpClient,
+		guard,
 		newEmailClient(cfg),
 		cfg.ResendFromEmail,
-		notification.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 	)
 	if metrics != nil {
 		notifWorker.WithDeliveriesCounter(metrics.NotificationDeliveriesTotal)

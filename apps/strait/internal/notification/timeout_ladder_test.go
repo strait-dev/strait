@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/stretchr/testify/assert"
@@ -38,7 +39,7 @@ func evtTimeoutWorker(t *testing.T, channelType, config string, sender ChannelSe
 			return true, nil
 		},
 	}
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(channelType, sender)
 	return w
 }
@@ -108,10 +109,7 @@ func TestEVT242_TimeoutIsRetriedOnTheThirtyOneTwentyFourEightyLadder(t *testing.
 				return true, nil
 			},
 		}
-		w := NewWorker(st, &http.Client{Timeout: 100 * time.Millisecond},
-			WithAllowPrivateEndpoints(true),
-			WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build()),
-		)
+		w := NewWorker(st, &http.Client{Timeout: 100 * time.Millisecond}, httputil.AllowPrivate(true), WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build()))
 		d := domain.NotificationDelivery{ID: "del-1", ChannelID: "ch-1", ProjectID: "proj-1", EventType: "run.failed", Payload: json.RawMessage(`{}`), Status: "pending", MaxAttempts: 3}
 
 		before := time.Now()

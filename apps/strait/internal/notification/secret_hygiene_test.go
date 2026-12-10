@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/stretchr/testify/assert"
@@ -72,8 +73,7 @@ func TestEVT248_ChannelSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
 						return true, nil
 					},
 				}
-				w := NewWorker(st, &http.Client{Transport: fault.rt}, WithAllowPrivateEndpoints(true),
-					WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build()))
+				w := NewWorker(st, &http.Client{Transport: fault.rt}, httputil.AllowPrivate(true), WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build()))
 				d := domain.NotificationDelivery{ID: "del-1", ChannelID: "ch-1", ProjectID: "proj-1", EventType: "run.failed", Payload: json.RawMessage(`{}`), Status: "pending", MaxAttempts: 3}
 
 				require.NoError(t, w.dispatch(context.Background(), &d))

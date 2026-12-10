@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,7 +78,7 @@ func TestDUR304_NotificationWorkerShutdown(t *testing.T) {
 			pending:  []domain.NotificationDelivery{{ID: "d1", ChannelID: "c1", ProjectID: "p1", MaxAttempts: 3}},
 			finished: make(chan domain.NotificationDelivery, 1),
 		}
-		w := NewWorker(st, &http.Client{})
+		w := NewWorker(st, &http.Client{}, httputil.Strict())
 		w.grace = 5 * time.Second
 		sender := &blockingSender{entered: make(chan struct{}), release: make(chan struct{})}
 		w.RegisterSender("blocking", sender)
@@ -118,7 +119,7 @@ func TestDUR304_NotificationWorkerShutdown(t *testing.T) {
 			pending:  []domain.NotificationDelivery{{ID: "d1", ChannelID: "c1", ProjectID: "p1", MaxAttempts: 3}},
 			finished: make(chan domain.NotificationDelivery, 1),
 		}
-		w := NewWorker(st, &http.Client{})
+		w := NewWorker(st, &http.Client{}, httputil.Strict())
 		w.grace = 50 * time.Millisecond
 		sender := &ctxSender{entered: make(chan struct{})}
 		w.RegisterSender("blocking", sender)
@@ -144,7 +145,7 @@ func TestDUR304_NotificationWorkerShutdown(t *testing.T) {
 	t.Run("DUR-304 a panic in one pass does not end the loop", func(t *testing.T) {
 		t.Parallel()
 		st := &shutdownStore{panicOn: 1, finished: make(chan domain.NotificationDelivery, 1)}
-		w := NewWorker(st, &http.Client{})
+		w := NewWorker(st, &http.Client{}, httputil.Strict())
 		w.interval = 10 * time.Millisecond
 
 		w.Start(t.Context())
