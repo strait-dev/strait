@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
@@ -134,8 +136,10 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 	}
 
 	events, _, cursors, err := s.store.ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
+	if errors.Is(err, store.ErrInvalidAuditDeadletterCursor) {
+		return nil, huma.Error400BadRequest("invalid cursor format")
+	}
 	if err != nil {
-		slog.Error("failed to list audit deadletter", "project_id", projectID, "error", err)
 		return nil, internalError("failed to list deadletter", err)
 	}
 

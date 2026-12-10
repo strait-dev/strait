@@ -112,6 +112,10 @@ func (q *Queries) ListAuditEventsDeadletter(ctx context.Context, limit int) ([]d
 	return events, dlqIDs, rows.Err()
 }
 
+// ErrInvalidAuditDeadletterCursor reports a pagination cursor that does not read
+// as one this store handed out.
+var ErrInvalidAuditDeadletterCursor = errors.New("invalid cursor")
+
 // ListAuditEventsDeadletterByProject returns deadletter events filtered by
 // project_id for admin inspection. Tenant isolation is enforced structurally:
 // the project_id is a required filter, not an optional one.
@@ -146,7 +150,7 @@ func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projec
 	} else {
 		cursorTime, cursorID, parseErr := parseAuditDeadletterCursor(cursor)
 		if parseErr != nil {
-			return nil, nil, nil, fmt.Errorf("invalid cursor: %w", parseErr)
+			return nil, nil, nil, fmt.Errorf("%w: %w", ErrInvalidAuditDeadletterCursor, parseErr)
 		}
 		if cursorID == "" {
 			rows, err = q.db.Query(ctx, `
