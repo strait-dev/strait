@@ -130,6 +130,16 @@ func (mock *APIStoreMock) ReplayDeadLetter(ctx context.Context, _ store.TenantSc
 	return mock.AppendAuditEvents(ctx, audit)
 }
 
+// LockDeadLetterRuns locks nothing: the mock holds no rows.
+func (mock *APIStoreMock) LockDeadLetterRuns(context.Context, store.ProjectScope, []string) error {
+	return nil
+}
+
+// LockWorkflowRunLimits locks nothing: the mock starts no runs.
+func (mock *APIStoreMock) LockWorkflowRunLimits(context.Context, store.ProjectScope, []string) error {
+	return nil
+}
+
 // ListDeadLetterRunIDs reads the ids of what ListDeadLetterRuns returns.
 func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error) {
 	runs, err := mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, nil)

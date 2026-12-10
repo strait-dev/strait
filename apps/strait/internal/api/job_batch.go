@@ -60,19 +60,22 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 
 	// Every item is checked before the first is stored, so no slug is held while
 	// the endpoints of another item are looked up.
-	jobs := make([]*domain.Job, len(req.Jobs))
-	failures := make([]*itemFailure, len(req.Jobs))
+	batch := jobBatch{
+		items:    req.Jobs,
+		inBatch:  slugsOfBatch(ctx, req.Jobs),
+		jobs:     make([]*domain.Job, len(req.Jobs)),
+		failures: make([]*itemFailure, len(req.Jobs)),
+	}
+	jobs, failures := batch.jobs, batch.failures
 	for i := range req.Jobs {
 		failures[i] = s.runItem(ctx, "batch job create", func(itemCtx context.Context) error {
 			var err error
-			jobs[i], err = s.prepareJob(itemCtx, req.Jobs[i])
+			jobs[i], err = s.prepareJob(itemCtx, req.Jobs[i], batch.inBatch)
 			return err
 		}, "index", i)
 	}
-	for _, i := range batchInsertOrder(jobs, failures) {
-		failures[i] = s.runItem(ctx, "batch job create", func(itemCtx context.Context) error {
-			return s.storeJob(itemCtx, jobs[i], "failed to create job")
-		}, "index", i)
+	if err := s.storeBatch(ctx, batch); err != nil {
+		return nil, err
 	}
 
 	var resp BatchCreateJobsResponse
@@ -81,6 +84,7 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	status := http.StatusServiceUnavailable
 	for i, failure := range failures {
 		if failure == nil {
+			s.enqueueJobMetadata(jobs[i])
 			resp.Created = append(resp.Created, *jobs[i])
 			continue
 		}

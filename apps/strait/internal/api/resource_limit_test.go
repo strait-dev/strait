@@ -27,6 +27,10 @@ func (f *fakeResourceLimit) AdmitCreate(_ context.Context, _ usage.DBTX, _ strin
 	return f.err
 }
 
+func (f *fakeResourceLimit) LockCreate(context.Context, usage.DBTX, string, usage.LimitKey) error {
+	return nil
+}
+
 func newResourceLimitServer(t *testing.T, ms *APIStoreMock, limit ResourceLimit) *Server {
 	t.Helper()
 	srv := NewServer(ServerDeps{

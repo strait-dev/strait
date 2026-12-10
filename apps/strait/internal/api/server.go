@@ -182,6 +182,7 @@ type RunLifecycleStore interface {
 	ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
+	LockDeadLetterRuns(ctx context.Context, scope store.ProjectScope, runIDs []string) error
 	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
 	UnmaskDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
@@ -342,6 +343,7 @@ type WorkflowStore interface {
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	BulkCancelWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, ids []string, now time.Time) ([]string, error)
+	LockWorkflowRunLimits(ctx context.Context, scope store.ProjectScope, workflowIDs []string) error
 	MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 	CountActiveWorkflowRunsByVersion(ctx context.Context, workflowID, versionID string) (int, error)

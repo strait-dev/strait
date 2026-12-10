@@ -118,12 +118,25 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   organization scope, else nothing. Do not add a route that widens it.
 - A write holds one connection from its first statement to its commit. Keep slow work (outbound
   calls, large reads) out of the transaction.
+- A key bound to an environment may chain a batch job to another job of the same batch. The source is
+  stored only when the batch creates the target: never with a job already under that slug
+  (`job_batch_store.go`).
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
   and never memoized. A non-2xx response releases the key, and so does a 2xx whose handler called
   `forgetIdempotentResult` because the server failed part of the work.
-- A transaction that holds more than one unique key or advisory lock takes them in one order:
-  batch job creates insert by project and slug (`specs/batch-create`), bulk workflow replays go by
-  workflow (`specs/bulk-replay`).
+- A bulk route keeps what each item locks until the request commits, so it locks in one order, and
+  takes a lock that several items need before the first of them:
+  - batch job create: the jobs and cron schedule limit locks by project, then the inserts by project
+    and slug (`specs/batch-create`);
+  - bulk dead letter replay: every run row by id, then the replays (`specs/bulk-item-locks`);
+  - bulk member assign: the member limit lock, then the items (`specs/bulk-item-locks`);
+  - bulk workflow replay: the run limit locks of its workflows and their sub-workflows, a workflow
+    before its sub-workflows and then by id, then the items by workflow (`specs/bulk-replay`).
+
+  A new bulk route that locks must say its order here. Locks a start takes inside one item (a
+  sub-workflow after a job step has taken the project's locks, or two parents whose sub-workflows
+  run in opposite order) are not ordered across requests: such a deadlock answers 503 asking for a
+  retry.
 - A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.

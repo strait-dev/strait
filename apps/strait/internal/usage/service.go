@@ -420,7 +420,7 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 	callerTx := tx != nil
 	tx = s.txOrDB(tx)
 
-	if err := s.store.Lock(ctx, tx, "usage:"+projectID+":"+string(key)); err != nil {
+	if err := s.store.Lock(ctx, tx, resourceLockKey(projectID, key)); err != nil {
 		return s.checkFailed("lock", err)
 	}
 	used, err := count(ctx)
@@ -441,6 +441,11 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 		return nil
 	}
 	return breach
+}
+
+// resourceLockKey is the advisory lock a create of a counted resource takes.
+func resourceLockKey(scopeID string, key LimitKey) string {
+	return "usage:" + scopeID + ":" + string(key)
 }
 
 func isResourceKey(key LimitKey) bool {

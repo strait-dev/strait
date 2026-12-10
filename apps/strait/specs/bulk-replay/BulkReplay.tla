@@ -1,109 +1,111 @@
 ----------------------------- MODULE BulkReplay -----------------------------
 (* Concurrent bulk replays of workflow runs. Each request is one transaction  *)
 (* that replays its items one by one, each under a savepoint. A replay of a   *)
-(* workflow with a run limit takes that workflow's lock and keeps it until    *)
-(* the transaction commits. A request that waits for a lock in a cycle is     *)
-(* picked by deadlock detection and fails that item.                          *)
+(* workflow with a run limit takes that workflow's lock, then the lock of the *)
+(* sub-workflow it starts, and keeps both until the transaction commits. A    *)
+(* single start takes the same two in the same order. A writer that waits for *)
+(* a lock in a cycle is failed by deadlock detection.                         *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Requests,  \* bulk replays
           Triggers,  \* single starts, each of one workflow
           Workflows, \* numbers: their order is the order of the workflow ids
+          Parent,    \* the workflow with a sub-workflow step
+          Sub,       \* the workflow that step starts
           Items,     \* items of one bulk replay
-          SortedItems \* FALSE: a replay takes its items in the order of the request
+          UpFront    \* "parents_first", "by_id", or "none"
+
+ASSUME Parent \in Workflows /\ Sub \in Workflows /\ Parent # Sub
 
 Writers == Requests \cup Triggers
 
+Takes(w) == IF w = Parent THEN <<Parent, Sub>> ELSE <<w>>
+Height(w) == IF w = Parent THEN 1 ELSE 0
+
 Lists(n) == [1..n -> Workflows]
-IsSorted(f) == \A i, j \in DOMAIN f : i < j => f[i] <= f[j]
-Sorted(f) == CHOOSE g \in Lists(Len(f)) :
-               /\ IsSorted(g)
-               /\ \A w \in Workflows :
-                    Cardinality({ i \in DOMAIN g : g[i] = w }) = Cardinality({ i \in DOMAIN f : f[i] = w })
+Range(f) == { f[i] : i \in DOMAIN f }
 
-VARIABLES order,    \* the workflow of each item, in the order taken
-          next,     \* the item each writer is at
+RECURSIVE Flatten(_)
+Flatten(ss) == IF ss = <<>> THEN <<>> ELSE Head(ss) \o Flatten(Tail(ss))
+
+RECURSIVE Sorted(_, _)
+Sorted(S, Before(_, _)) ==
+  IF S = {} THEN <<>>
+  ELSE LET first == CHOOSE x \in S : \A y \in S \ {x} : Before(x, y)
+       IN <<first>> \o Sorted(S \ {first}, Before)
+
+ById(a, b) == a < b
+ParentsFirst(a, b) == Height(a) > Height(b) \/ (Height(a) = Height(b) /\ a < b)
+
+(* replayOrder sorts the items by workflow id. *)
+RECURSIVE ItemOrder(_)
+ItemOrder(sent) ==
+  IF sent = <<>> THEN <<>>
+  ELSE LET least == CHOOSE i \in DOMAIN sent : \A j \in DOMAIN sent : sent[i] <= sent[j]
+           rest == [k \in 1..(Len(sent) - 1) |-> IF k < least THEN sent[k] ELSE sent[k + 1]]
+       IN <<sent[least]>> \o ItemOrder(rest)
+
+(* The workflows a replay may start a run of: its items and their sub-workflows. *)
+Closure(sent) == UNION { Range(Takes(sent[i])) : i \in DOMAIN sent }
+
+Program(sent) ==
+  LET order == ItemOrder(sent)
+      items == Flatten([i \in DOMAIN order |-> Takes(order[i])])
+  IN CASE UpFront = "parents_first" -> Sorted(Closure(sent), ParentsFirst) \o items
+       [] UpFront = "by_id" -> Sorted(Closure(sent), ById) \o items
+       [] OTHER -> items
+
+VARIABLES program,  \* the locks each writer takes, in order
+          next,     \* the lock each writer is at
           held,     \* the locks each writer holds
-          waiting,  \* the writers blocked on a lock
-          finished, \* writers that committed
-          errors    \* items that failed as a deadlock victim
+          finished  \* writers that committed
 
-vars == <<order, next, held, waiting, finished, errors>>
+vars == <<program, next, held, finished>>
 
-(* replayOrder sorts the items by workflow id before the first one runs. *)
+(* lockReplayRunLimits takes the locks of the closure before the first item. *)
 Init ==
   /\ \E sent \in [Requests -> Lists(Items)], single \in [Triggers -> Lists(1)] :
-       order = [w \in Writers |->
-                 IF w \in Triggers THEN single[w]
-                 ELSE IF SortedItems THEN Sorted(sent[w]) ELSE sent[w]]
+       program = [w \in Writers |-> IF w \in Triggers THEN Takes(single[w][1]) ELSE Program(sent[w])]
   /\ next = [w \in Writers |-> 1]
   /\ held = [w \in Writers |-> {}]
-  /\ waiting = {}
   /\ finished = {}
-  /\ errors = 0
 
-Item(w) == order[w][next[w]]
-Pending(w) == w \notin finished /\ next[w] <= Len(order[w])
+Pending(w) == w \notin finished /\ next[w] <= Len(program[w])
+Want(w) == program[w][next[w]]
 Holder(l) == { w \in Writers : l \in held[w] }
 
-(* takeWorkflowRunPlace: the lock is reentrant, and a place is kept with it. *)
-Start(w) ==
-  /\ Pending(w) /\ Holder(Item(w)) \subseteq {w}
-  /\ held' = [held EXCEPT ![w] = @ \cup {Item(w)}]
+(* pg_advisory_xact_lock: reentrant, kept until the transaction ends. *)
+Take(w) ==
+  /\ Pending(w) /\ Holder(Want(w)) \subseteq {w}
+  /\ held' = [held EXCEPT ![w] = @ \cup {Want(w)}]
   /\ next' = [next EXCEPT ![w] = @ + 1]
-  /\ waiting' = waiting \ {w}
-  /\ UNCHANGED <<order, finished, errors>>
-
-(* The workflow is at its run limit: the savepoint rolls back, which releases a *)
-(* lock the item itself took.                                                   *)
-Refuse(w) ==
-  /\ Pending(w) /\ Holder(Item(w)) \subseteq {w}
-  /\ next' = [next EXCEPT ![w] = @ + 1]
-  /\ waiting' = waiting \ {w}
-  /\ UNCHANGED <<order, held, finished, errors>>
-
-Wait(w) ==
-  /\ Pending(w) /\ w \notin waiting /\ Holder(Item(w)) \ {w} # {}
-  /\ waiting' = waiting \cup {w}
-  /\ UNCHANGED <<order, next, held, finished, errors>>
-
-RECURSIVE Reaches(_, _, _)
-Reaches(from, to, seen) ==
-  /\ from \in waiting
-  /\ \E h \in Holder(Item(from)) :
-       h = to \/ (h \notin seen /\ Reaches(h, to, seen \cup {h}))
-
-Detect(w) ==
-  /\ w \in waiting /\ Reaches(w, w, {w})
-  /\ errors' = errors + 1
-  /\ next' = [next EXCEPT ![w] = @ + 1]
-  /\ waiting' = waiting \ {w}
-  /\ UNCHANGED <<order, held, finished>>
+  /\ UNCHANGED <<program, finished>>
 
 Commit(w) ==
-  /\ w \notin finished /\ next[w] > Len(order[w])
+  /\ w \notin finished /\ next[w] > Len(program[w])
   /\ held' = [held EXCEPT ![w] = {}]
   /\ finished' = finished \cup {w}
-  /\ UNCHANGED <<order, next, waiting, errors>>
+  /\ UNCHANGED <<program, next>>
 
 Done == finished = Writers /\ UNCHANGED vars
 
-Step(w) == Start(w) \/ Refuse(w) \/ Wait(w) \/ Detect(w) \/ Commit(w)
+Next == (\E w \in Writers : Take(w) \/ Commit(w)) \/ Done
 
-Next == (\E w \in Writers : Step(w)) \/ Done
+Spec == Init /\ [][Next]_vars
 
-Spec == Init /\ [][Next]_vars /\ \A w \in Writers : SF_vars(Step(w))
+Blocked(w) == Pending(w) /\ Holder(Want(w)) \ {w} # {}
 
-TypeOK ==
-  /\ waiting \subseteq Writers
-  /\ finished \subseteq Writers
-  /\ errors \in Nat
+RECURSIVE Reaches(_, _, _)
+Reaches(from, to, seen) ==
+  /\ Blocked(from)
+  /\ \E h \in Holder(Want(from)) \ {from} :
+       h = to \/ (h \notin seen /\ Reaches(h, to, seen \cup {h}))
 
-(* No item is ever failed as a deadlock victim. *)
-NoDeadlock == errors = 0
+TypeOK == finished \subseteq Writers
+
+(* No writer waits in a cycle. *)
+NoDeadlock == \A w \in Writers : ~Reaches(w, w, {w})
 
 (* The run limit of a workflow is counted by one writer at a time. *)
 OneHolder == \A v, w \in Writers : v # w => held[v] \cap held[w] = {}
-
-AllFinish == <>(finished = Writers)
 =============================================================================

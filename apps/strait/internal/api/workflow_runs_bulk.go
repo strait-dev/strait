@@ -126,9 +126,12 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 		Error         string `json:"error,omitempty"`
 	}
 
-	order, err := s.replayOrder(ctx, req.WorkflowRunIDs)
+	order, runs, err := s.replayOrder(ctx, req.WorkflowRunIDs)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.lockReplayRunLimits(ctx, runs); err != nil {
+		return nil, internalError("failed to lock workflow run limits", err)
 	}
 
 	results := make([]replayResult, len(req.WorkflowRunIDs))
@@ -160,11 +163,10 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 }
 
 // replayOrder is the order a bulk replay takes its items in, as indexes of ids:
-// by workflow. A replay of a workflow with a run limit holds that limit's lock
-// until the request commits, so every bulk replay takes those locks in one order
-// and no two wait for each other (specs/bulk-replay). An id that names no run
-// takes no lock; its item says so.
-func (s *Server) replayOrder(ctx context.Context, ids []string) ([]int, error) {
+// by workflow. It returns the runs of the ids too, nil for one that names no run:
+// its item says so.
+func (s *Server) replayOrder(ctx context.Context, ids []string) ([]int, []*domain.WorkflowRun, error) {
+	runs := make([]*domain.WorkflowRun, len(ids))
 	workflowIDs := make([]string, len(ids))
 	order := make([]int, len(ids))
 	for i, id := range ids {
@@ -174,12 +176,12 @@ func (s *Server) replayOrder(ctx context.Context, ids []string) ([]int, error) {
 			continue
 		}
 		if err != nil {
-			return nil, internalError("failed to get workflow run", err)
+			return nil, nil, internalError("failed to get workflow run", err)
 		}
 		if run != nil {
-			workflowIDs[i] = run.WorkflowID
+			runs[i], workflowIDs[i] = run, run.WorkflowID
 		}
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(workflowIDs[a], workflowIDs[b]) })
-	return order, nil
+	return order, runs, nil
 }

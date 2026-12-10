@@ -2,18 +2,15 @@
 
 ## Promise
 
-Two bulk replays never deadlock on the run limit locks of their workflows, whatever order they
-name their runs in.
+Two bulk replays, or a bulk replay and a start of one workflow, never deadlock on the run limit
+locks of their workflows and sub-workflows, whatever order they name their runs in.
 
 ## What each action stands for
 
 | Action | Code |
 |---|---|
-| `Init` | `api.handleBulkReplayWorkflowRuns` takes its items in the order of `api.replayOrder`: by workflow id |
-| `Start` | `api.runItem` runs `api.retryWorkflowRun` on a savepoint; `store.CreateWorkflowRunBootstrap` takes the workflow's run limit lock for a workflow with a limit, and the request transaction keeps it |
-| `Refuse` | the workflow is at `max_concurrent_runs`: the item's savepoint rolls back |
-| `Wait` | `pg_advisory_xact_lock` waits for the transaction that holds the workflow's lock |
-| `Detect` | Postgres deadlock detection: SQLSTATE 40P01 fails one waiting item |
+| `Init` | `api.lockReplayRunLimits` takes the run limit lock of every workflow the request may start a run of, its sub-workflows included, with `store.LockWorkflowRunLimits`: a workflow before its sub-workflows, ties by id. Then `api.handleBulkReplayWorkflowRuns` takes its items in the order of `api.replayOrder` |
+| `Take` | `pg_advisory_xact_lock`: up front, and again in `store.CreateWorkflowRunBootstrap` for the replay and for each sub-workflow it starts |
 | `Commit` | `api.rlsTxMiddleware` commits the request transaction, which releases every lock |
 
 ## Run
@@ -21,16 +18,20 @@ name their runs in.
 ```sh
 # npm install -g everystate; `make specs` from apps/strait runs every spec
 cd apps/strait/specs/bulk-replay
-everystate BulkReplay.tla                                 # exit 0
-everystate -config BulkReplayBroken.cfg BulkReplay.tla    # exit 12, NoDeadlock
+everystate BulkReplay.tla                                    # exit 0
+everystate -config BulkReplayBroken.cfg BulkReplay.tla       # exit 12, NoDeadlock
+everystate -config BulkReplayBrokenById.cfg BulkReplay.tla   # exit 12, NoDeadlock
 ```
 
-`BulkReplayBroken.cfg` takes the items in the order of the request: two replays that name two
-workflows in opposite order deadlock about once per item.
+`BulkReplayBroken.cfg` takes each lock at its item: the sub-workflow's lock comes inside the parent's
+replay, out of order. `BulkReplayBrokenById.cfg` takes the locks first but by id: a sub-workflow is
+usually older than its parent, so this inverts the order a single start takes them in.
 
 ## Bounds and limits
 
-Two bulk replays of three items and one single start over three workflows, every list of
-workflows. Every workflow is taken to have a run limit; one without takes no lock and only removes
-waits. The count of running runs itself is left out. A wait longer than the lock timeout fails the
-item with a retry and is left out too.
+Two bulk replays of two items and one single start over three workflows, one of which starts
+another, every list of workflows. Every workflow is taken to have a run limit; one without takes no
+lock and only removes waits. A rolled back item releases only what it took itself. The count of
+running runs is left out. A definition changed while a replay runs, and a sub-workflow that only a
+canary version names, are left out: they can still end in a deadlock, which answers 503 asking for a
+retry. So can two starts of two parents that run the same two sub-workflows in opposite order.

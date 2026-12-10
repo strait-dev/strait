@@ -93,7 +93,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 // request becomes a job: the single route runs it, and a batch runs its two
 // halves. Each route writes its own audit event.
 func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
-	job, err := s.prepareJob(ctx, req)
+	job, err := s.prepareJob(ctx, req, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +104,10 @@ func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.J
 }
 
 // prepareJob validates a create request, endpoint addresses included, and
-// returns the job it asks for. It stores nothing and holds no lock.
-func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
+// returns the job it asks for. It stores nothing and holds no lock. inBatch names
+// the jobs of the request, whose chains to each other are checked when they are
+// stored.
+func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch map[batchSlug]bool) (*domain.Job, error) {
 	if err := s.validateCreateJobFields(ctx, &req); err != nil {
 		return nil, err
 	}
@@ -176,7 +178,7 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.
 		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
 	}
 
-	if err := s.requireChainEnvironment(ctx, job); err != nil {
+	if err := s.requireChainEnvironment(ctx, withoutChainsInBatch(job, inBatch)); err != nil {
 		return nil, err
 	}
 	return job, nil
@@ -186,6 +188,16 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.
 // It invalidates no cache: the id is generated here, so no node can hold anything
 // under it. failed is what a server fault says.
 func (s *Server) storeJob(ctx context.Context, job *domain.Job, failed string) error {
+	if err := s.insertJob(ctx, job, failed); err != nil {
+		return err
+	}
+	s.enqueueJobMetadata(job)
+	return nil
+}
+
+// insertJob is storeJob without the export, for a batch that may still roll an
+// insert back.
+func (s *Server) insertJob(ctx context.Context, job *domain.Job, failed string) error {
 	if err := s.admitCreateJob(ctx, job); err != nil {
 		return err
 	}
@@ -199,7 +211,6 @@ func (s *Server) storeJob(ctx context.Context, job *domain.Job, failed string) e
 		}
 		return internalError(failed, err)
 	}
-	s.enqueueJobMetadata(job)
 	return nil
 }
 

@@ -61,3 +61,21 @@ func (s *Service) PipelineStepLimit(projectID string) (int, bool) {
 	v, ok := s.limits.Lookup(projectID, LimitPipelineSteps)
 	return clampInt(v), ok
 }
+
+// LockCreate takes the lock AdmitCreate takes for key, until tx ends, and counts
+// nothing. A transaction that creates several rows takes every lock it needs with
+// it, in one order, before the first row, so that it never waits for one while it
+// holds a row another transaction wants. As in AdmitCreate, a scope with no limit
+// on key locks nothing.
+func (s *Service) LockCreate(ctx context.Context, tx DBTX, scopeID string, key LimitKey) error {
+	if s.mode == ModeDisabled {
+		return nil
+	}
+	if _, limited := s.limits.Lookup(scopeID, key); !limited {
+		return nil
+	}
+	if err := s.store.Lock(ctx, s.txOrDB(tx), resourceLockKey(scopeID, key)); err != nil {
+		return s.checkFailed("lock", err)
+	}
+	return nil
+}

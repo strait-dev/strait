@@ -39,6 +39,8 @@ type DispatchPriorityLimit interface {
 // usage.Service.
 type ResourceLimit interface {
 	AdmitCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
+	// LockCreate takes the lock of AdmitCreate ahead of it.
+	LockCreate(ctx context.Context, tx usage.DBTX, scopeID string, key usage.LimitKey) error
 }
 
 // admitCreate refuses a create that would pass the project's limit on key. When the request
@@ -56,6 +58,23 @@ func (s *Server) admitCreate(ctx context.Context, projectID string, key usage.Li
 	}
 	if err := s.resourceLimit.AdmitCreate(ctx, tx, projectID, key); err != nil {
 		return limitSeamError("create "+string(key), err)
+	}
+	return nil
+}
+
+// lockCreate takes the lock admitCreate takes, ahead of the first of several
+// creates one request transaction holds. Without that transaction nothing is held
+// between creates, and nothing is locked.
+func (s *Server) lockCreate(ctx context.Context, projectID string, key usage.LimitKey) error {
+	if s.resourceLimit == nil || projectID == "" {
+		return nil
+	}
+	tx, held := store.TxFromContext(ctx)
+	if !held {
+		return nil
+	}
+	if err := s.resourceLimit.LockCreate(ctx, tx, projectID, key); err != nil {
+		return limitSeamError("lock "+string(key), err)
 	}
 	return nil
 }

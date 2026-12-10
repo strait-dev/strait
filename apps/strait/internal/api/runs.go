@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -480,24 +481,31 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		}
 	}
 
+	if err := s.lockDeadLetterRuns(ctx, runIDs); err != nil {
+		return nil, internalError("failed to bulk replay dead letter runs", err)
+	}
+	replays := make([]*domain.JobRun, len(runIDs))
+	failures := make([]*itemFailure, len(runIDs))
+	for _, i := range orderOfIDs(runIDs) {
+		failures[i] = s.runItem(ctx, "bulk replay dead letter run", func(itemCtx context.Context) error {
+			var err error
+			replays[i], err = s.bulkReplayDeadLetterRun(itemCtx, runIDs[i])
+			return err
+		}, "run_id", runIDs[i])
+	}
+
 	runs := make([]domain.JobRun, 0, len(runIDs))
 	skipped := make([]string, 0)
 	var firstErr error
-	for _, runID := range runIDs {
-		var replayRun *domain.JobRun
-		failure := s.runItem(ctx, "bulk replay dead letter run", func(itemCtx context.Context) error {
-			var err error
-			replayRun, err = s.bulkReplayDeadLetterRun(itemCtx, runID)
-			return err
-		}, "run_id", runID)
-		if failure != nil {
-			skipped = append(skipped, runID)
-			if firstErr == nil && !errors.Is(failure.err, errRunNotReplayable) {
-				firstErr = failure.err
-			}
+	for i, failure := range failures {
+		if failure == nil {
+			runs = append(runs, *replays[i])
 			continue
 		}
-		runs = append(runs, *replayRun)
+		skipped = append(skipped, runIDs[i])
+		if firstErr == nil && !errors.Is(failure.err, errRunNotReplayable) {
+			firstErr = failure.err
+		}
 	}
 	if len(runs) == 0 {
 		if firstErr != nil {
@@ -516,6 +524,31 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 	})
 
 	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{"replayed": runs, "count": len(runs), "skipped": skipped}}, nil
+}
+
+// lockDeadLetterRuns locks the runs of a bulk replay before the first is
+// replayed. Without a request transaction each replay commits on its own and
+// nothing is locked here.
+func (s *Server) lockDeadLetterRuns(ctx context.Context, runIDs []string) error {
+	if _, held := store.TxFromContext(ctx); !held {
+		return nil
+	}
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return err
+	}
+	return s.store.LockDeadLetterRuns(ctx, scope, runIDs)
+}
+
+// orderOfIDs is the indexes of ids in the order of the ids, an id named twice in
+// the order of the request.
+func orderOfIDs(ids []string) []int {
+	order := make([]int, len(ids))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(ids[a], ids[b]) })
+	return order
 }
 
 // deadLetterRunIDs picks up to limit runs of the project's dead letter queue,

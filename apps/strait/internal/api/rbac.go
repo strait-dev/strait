@@ -681,6 +681,12 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 	if err != nil {
 		return nil, err
 	}
+	// An item that adds a member takes the member limit lock, and every item takes
+	// the project admin lock: the first is taken before the second ever is
+	// (specs/bulk-item-locks).
+	if err := s.lockCreate(ctx, projectID, usage.LimitMembers); err != nil {
+		return nil, err
+	}
 	results := make([]bulkAssignMemberResult, 0, len(req.Items))
 	for _, item := range req.Items {
 		if item.UserID == "" || item.RoleID == "" {

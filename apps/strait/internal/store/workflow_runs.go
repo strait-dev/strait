@@ -691,8 +691,8 @@ func (q *Queries) lockRunningWorkflowRuns(ctx context.Context, scope ProjectScop
 	if err != nil {
 		return 0, fmt.Errorf("lock workflow run limit: %w", err)
 	}
-	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('workflow-run-limit:' || $1::text, 0))`, workflowID); err != nil {
-		return 0, fmt.Errorf("lock workflow run limit: %w", err)
+	if err := q.lockRunLimits(ctx, []string{workflowID}); err != nil {
+		return 0, err
 	}
 	var running int
 	if err := q.db.QueryRow(ctx,
@@ -702,6 +702,30 @@ func (q *Queries) lockRunningWorkflowRuns(ctx context.Context, scope ProjectScop
 		return 0, fmt.Errorf("count running workflow runs: %w", err)
 	}
 	return running, nil
+}
+
+// LockWorkflowRunLimits takes the run limit locks of the workflows until the
+// transaction ends, in the order given. A caller that starts runs of several
+// workflows in one transaction takes them all with it first, so that every such
+// caller takes them in one order (specs/bulk-replay).
+func (q *Queries) LockWorkflowRunLimits(ctx context.Context, scope ProjectScope, workflowIDs []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunLimits")
+	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	return q.lockRunLimits(ctx, workflowIDs)
+}
+
+func (q *Queries) lockRunLimits(ctx context.Context, workflowIDs []string) error {
+	if _, err := q.db.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('workflow-run-limit:' || w.id, 0)) FROM unnest($1::text[]) AS w(id)`,
+		workflowIDs); err != nil {
+		return fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	return nil
 }
 
 func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error) {

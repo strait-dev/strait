@@ -143,6 +143,30 @@ func (q *Queries) ReplayDeadLetter(ctx context.Context, scope TenantScope, runID
 	})
 }
 
+// LockDeadLetterRuns locks, in the order of their ids, the rows of those of the
+// runs that are dead letters of the scope's project, until the transaction of ctx
+// ends. A transaction that replays several dead letters calls it first: each
+// replay takes locks of the whole project besides its run's, and a run locked
+// after those can close a cycle with another replay (specs/bulk-item-locks). As
+// in lockDeadLetter the project is locked before the runs.
+func (q *Queries) LockDeadLetterRuns(ctx context.Context, scope ProjectScope, runIDs []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockDeadLetterRuns")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock dead letter runs: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `WITH `+runProjectLock("$1")+`
+		SELECT r.id FROM runs r
+		WHERE r.id = ANY($2::uuid[]) AND r.project_id = $1 AND r.state = 'dead_letter' AND `+runProjectLive+`
+		ORDER BY r.id
+		FOR UPDATE OF r`, projectID, runIDs); err != nil {
+		return fmt.Errorf("lock dead letter runs: %w", err)
+	}
+	return nil
+}
+
 // lockDeadLetter locks the project and then the run for the rest of the
 // transaction. The check for an earlier replay is a second statement, so that it
 // reads what a replay that held the lock before this one committed.

@@ -445,6 +445,10 @@ type secProjectLimit struct {
 	seen map[string]int
 }
 
+func (l *secProjectLimit) LockCreate(context.Context, usage.DBTX, string, usage.LimitKey) error {
+	return nil
+}
+
 func (l *secProjectLimit) AdmitCreate(_ context.Context, _ usage.DBTX, scopeID string, key usage.LimitKey) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
