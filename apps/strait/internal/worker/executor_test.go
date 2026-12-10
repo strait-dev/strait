@@ -42,7 +42,6 @@ type mockExecutorStore struct {
 	getResolvedEnvVarsFn     func(ctx context.Context, id string) (map[string]string, error)
 	getLatestCheckpointFn    func(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
 	getRunFn                 func(ctx context.Context, id string) (*domain.JobRun, error)
-	getProjectQuotaFn        func(ctx context.Context, projectID string) (*orcstore.ProjectQuota, error)
 	insertEventFn            func(ctx context.Context, event *domain.RunEvent) error
 	getEndpointHealthScoreFn func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
@@ -254,13 +253,6 @@ func (m *mockExecutorStore) GetRun(ctx context.Context, id string) (*domain.JobR
 		return nil, nil
 	}
 	return m.getRunFn(ctx, id)
-}
-
-func (m *mockExecutorStore) GetProjectQuota(ctx context.Context, scope orcstore.ProjectScope) (*orcstore.ProjectQuota, error) {
-	if m.getProjectQuotaFn == nil {
-		return nil, nil
-	}
-	return m.getProjectQuotaFn(ctx, scope.ProjectID())
 }
 
 func (m *mockExecutorStore) InsertEvent(ctx context.Context, event *domain.RunEvent) error {

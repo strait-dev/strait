@@ -15,6 +15,7 @@ import (
 	"strait/internal/testutil"
 	"strait/internal/worker"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -339,4 +340,47 @@ func TestDISP160_NoTransactionIsOpenWhileCustomerCodeRuns(t *testing.T) {
 		cancel()
 		<-done
 	})
+}
+
+// Limits are checked when a run is asked for. A run that was admitted is
+// dispatched however far over its project's quotas it has since become.
+func TestRUNS211_QueuedRunOverQuotaStillDispatches(t *testing.T) {
+	ctx := context.Background()
+	env := mustEnv(t)
+	mustCleanEnv(t, ctx)
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	st := store.New(env.DB.Pool)
+	projectID := testutil.ID("project-over-quota")
+	job := mustCreateJob(t, ctx, st, projectID, srv.URL)
+	_, err := env.DB.Pool.Exec(ctx, `
+		INSERT INTO project_settings (project_id, max_queued_runs, max_executing_runs) VALUES ($1, 1, 1)
+		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = 1, max_executing_runs = 1`, projectID)
+	require.NoError(t, err)
+	exec, q := newExecutor(t, env, srv.URL, 2, srv.Client())
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = newID()
+		require.NoError(t, q.Enqueue(ctx, &domain.JobRun{ID: ids[i], JobID: job.ID, ProjectID: projectID}))
+	}
+
+	execCtx, cancel := context.WithCancel(ctx)
+	var running conc.WaitGroup
+	running.Go(func() { exec.Run(execCtx) })
+	defer running.Wait()
+	defer cancel()
+
+	require.Eventually(t, func() bool {
+		var completed int
+		err := env.DB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM runs WHERE id = ANY($1::uuid[]) AND state = 'completed'`, ids).Scan(&completed)
+		return err == nil && completed == len(ids)
+	}, 30*time.Second, 50*time.Millisecond, "every queued run is dispatched and completes")
+	assert.EqualValues(t, len(ids), calls.Load())
 }

@@ -35,7 +35,6 @@ type ExecutorStore interface {
 	GetLatestCheckpointScoped(ctx context.Context, scope store.ProjectScope, runID string) (*domain.RunCheckpoint, error)
 	// GetRun reads the run a worker result or the queue names, before its project is known.
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
-	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error

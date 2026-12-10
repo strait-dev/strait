@@ -185,3 +185,55 @@ func (r admissionRow) Scan(dest ...any) error {
 	}
 	return nil
 }
+
+// busyAdmissionStore reports more runs of the job than any limit allows.
+type busyAdmissionStore struct {
+	AdmissionStore
+	rateCounts int
+}
+
+func (s *busyAdmissionStore) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+	s.rateCounts++
+	return 1_000_000, nil
+}
+
+func (s *busyAdmissionStore) CountProjectQueuedRuns(context.Context, string) (int, error) {
+	return 0, nil
+}
+
+func TestAdmissionRateLimitOff(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		max       int
+		window    int
+		quota     *store.ProjectQuota
+		wantError error
+		counts    int
+	}{
+		{name: "a zero maximum never rejects", max: 0, window: 60},
+		{name: "a zero window never rejects", max: 1, window: 0},
+		{name: "a zero maximum and window never reject", max: 0, window: 0},
+		{name: "a zero maximum under a project quota is not counted", max: 0, window: 60, quota: &store.ProjectQuota{MaxQueuedRuns: 10}},
+		{name: "a zero window under a project quota is not counted", max: 1, window: 0, quota: &store.ProjectQuota{MaxQueuedRuns: 10}},
+		{name: "a limit that is on rejects the same job", max: 1, window: 60, wantError: ErrJobRateLimit, counts: 1},
+	} {
+		t.Run("RUNS-201 "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			counted := &busyAdmissionStore{}
+			job := &domain.Job{ID: "job-1", ProjectID: "project-1", RateLimitMax: tc.max, RateLimitWindowSecs: tc.window}
+			created := false
+
+			err := Admission{Store: counted}.Guard(context.Background(), job, tc.quota,
+				func(context.Context, store.DBTX) error {
+					created = true
+					return nil
+				})
+
+			require.ErrorIs(t, err, tc.wantError)
+			assert.Equal(t, tc.wantError == nil, created)
+			assert.Equal(t, tc.counts, counted.rateCounts)
+		})
+	}
+}
