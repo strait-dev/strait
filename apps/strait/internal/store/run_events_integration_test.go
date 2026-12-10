@@ -246,28 +246,44 @@ func TestRunMoveOutbox(t *testing.T) {
 		assert.Equal(t, before, readRunRows(t, ctx, run.ID))
 	})
 
-	t.Run("RUNS-265 outbox events carry ids and state, never customer data", func(t *testing.T) {
+	t.Run("RUNS-265 RUNS-286 outbox events carry ids and state, never customer data", func(t *testing.T) {
 		mustClean(t, ctx)
-		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-265"))
 		const marker = "customer-secret-value"
-		run := baseRun(job, newID())
-		run.Payload = []byte(`{"token":"` + marker + `","blob":"` + strings.Repeat("x", 100_000) + `"}`)
-		run.Metadata = map[string]string{"note": marker}
-		run.Tags = map[string]string{"tag": marker}
-		require.NoError(t, q.CreateRun(ctx, run))
-		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
-		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
+		job := baseJob(newID(), testutil.ID("project-runs-265"))
+		job.WebhookSecret = marker
+		job.EndpointSigningSecret = marker
+		require.NoError(t, q.CreateJob(ctx, job))
+		customerRun := func() *domain.JobRun {
+			run := baseRun(job, newID())
+			run.Payload = []byte(`{"token":"` + marker + `","blob":"` + strings.Repeat("x", 100_000) + `"}`)
+			run.Metadata = map[string]string{"note": marker}
+			run.Tags = map[string]string{"tag": marker}
+			require.NoError(t, q.CreateRun(ctx, run))
+			require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+			return run
+		}
+		result := []byte(`{"answer":"` + marker + `"}`)
+		failed, completed := customerRun(), customerRun()
+		require.NoError(t, q.UpdateRunStatus(ctx, failed.ID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
 			"failure_reason": domain.FailureReasonJobError,
 			"error":          marker,
+			"result":         result,
 		}))
+		require.NoError(t, q.UpdateRunStatus(ctx, completed.ID, domain.RunStateRunning, domain.RunStateCompleted,
+			map[string]any{"result": result}))
 
+		for _, run := range []*domain.JobRun{failed, completed} {
+			got, err := q.GetRun(ctx, run.ID)
+			require.NoError(t, err)
+			require.Contains(t, string(got.Result), marker, "the run itself holds the result")
+		}
 		var events, leaked, widest int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `
-			SELECT count(*), count(*) FILTER (WHERE payload::text LIKE '%' || $2 || '%'),
+			SELECT count(*), count(*) FILTER (WHERE o::text LIKE '%' || $2 || '%'),
 			       max(length(payload::text))
-			FROM event_outbox WHERE aggregate_type = 'run' AND aggregate_id = $1`,
-			run.ID, marker).Scan(&events, &leaked, &widest))
-		assert.Equal(t, 3, events)
+			FROM event_outbox o WHERE project_id = $1`,
+			job.ProjectID, marker).Scan(&events, &leaked, &widest))
+		assert.GreaterOrEqual(t, events, 6, "created, running and the end of both runs")
 		assert.Zero(t, leaked)
 		assert.Less(t, widest, 1024)
 	})

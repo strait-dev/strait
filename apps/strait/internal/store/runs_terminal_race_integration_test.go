@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -149,5 +150,45 @@ func TestRunsTerminalMoves(t *testing.T) {
 				require.Failf(t, "unexpected final state", "round %d: %s", round, got.Status)
 			}
 		}
+	})
+
+	t.Run("RUNS-130 a completion that loses to the run timeout is kept as a late result and in run_events", func(t *testing.T) {
+		mustClean(t, ctx)
+		projectID := testutil.ID("project-runs-130-late")
+		run := executingRun(t, ctx, q, projectID)
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateTimedOut,
+			map[string]any{"error": "execution timed out"}))
+
+		err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
+			map[string]any{"result": []byte(`{"ok":true}`)})
+		require.ErrorIs(t, err, store.ErrRunConflict)
+		// What the executor keeps for an answer whose write was refused.
+		const loser = `{"status":"completed","result":{"ok":true}}`
+		kept, err := q.RecordLateRunResult(ctx, scopedProject(projectID), run.ID, run.Attempt, json.RawMessage(loser))
+		require.NoError(t, err)
+		require.True(t, kept)
+
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateTimedOut, got.Status)
+		assert.Equal(t, "execution timed out", got.Error)
+		assert.Empty(t, got.Result)
+
+		var outcome, stored string
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT outcome, late_result::text FROM run_attempts WHERE run_id = $1 AND attempt_number = $2`,
+			run.ID, run.Attempt).Scan(&outcome, &stored))
+		assert.Equal(t, "timed_out", outcome)
+		assert.JSONEq(t, loser, stored)
+
+		assert.Equal(t, []string{"state_changed", "late_result"}, runTimelineTypes(t, ctx, run.ID))
+		var level, data string
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT level, data::text FROM run_events WHERE run_id = $1 AND type = 'late_result'`, run.ID).
+			Scan(&level, &data))
+		assert.Equal(t, "warn", level)
+		assert.JSONEq(t, `{"attempt":1}`, data)
+		assert.Equal(t, []string{"timed_out"}, runOutboxStates(t, ctx, run.ID, "run.state_changed"),
+			"the loser publishes nothing")
 	})
 }

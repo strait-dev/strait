@@ -92,6 +92,28 @@ func TestTriggerIdempotency(t *testing.T) {
 		})
 	}
 
+	t.Run("RUNS-034 a key the sweep deleted is free for a new run", func(t *testing.T) {
+		env := newIntegrationEnv(t)
+		job := env.job(t, "proj-runs-034")
+		first := env.trigger(t, job, "k")
+		env.finish(t, first.Run.ID, domain.RunStateCompleted)
+		_, err := env.db.Pool.Exec(ctx,
+			`UPDATE trigger_keys SET expires_at = now() - interval '1 second' WHERE run_id = $1::uuid`, first.Run.ID)
+		require.NoError(t, err)
+
+		_, err = env.store.SweepExpiredKeys(ctx, store.NewSystemScope("key_sweep"))
+		require.NoError(t, err)
+		require.Zero(t, env.count(t, `SELECT count(*) FROM trigger_keys WHERE scope_id = $1::uuid`, job.ID))
+
+		second := env.trigger(t, job, "k")
+
+		assert.False(t, second.Existing)
+		assert.NotEqual(t, first.Run.ID, second.Run.ID)
+		assert.Equal(t, 1, env.count(t,
+			`SELECT count(*) FROM trigger_keys WHERE scope_id = $1::uuid AND key = 'k' AND run_id = $2::uuid`,
+			job.ID, second.Run.ID))
+	})
+
 	t.Run("SEC-065 the same key with a different body replays the first run and ignores the body", func(t *testing.T) {
 		env := newIntegrationEnv(t)
 		job := env.job(t, "proj-sec-065")

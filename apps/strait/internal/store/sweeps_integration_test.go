@@ -12,6 +12,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -116,6 +117,40 @@ func TestSweepWindows(t *testing.T) {
 		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM idempotency_keys WHERE key = 'live'`))
 		assert.Equal(t, 2, sweepCount(t, ctx, `SELECT count(*) FROM trigger_keys`), "the live key and the unfinished run's")
 		assert.Zero(t, sweepCount(t, ctx, `SELECT count(*) FROM trigger_keys WHERE key = 'expired'`))
+	})
+
+	t.Run("RUNS-034 the key sweep deletes expired keys a batch at a time and keeps the rest", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-034"))
+		sweepExec(t, ctx, `DELETE FROM trigger_keys`)
+		// One pass takes 10,000 keys, the ones that expired first.
+		sweepExec(t, ctx, `INSERT INTO trigger_keys (project_id, scope_kind, scope_id, key, run_id, expires_at)
+			SELECT $1, 'job', $2, 'expired-' || n, uuidv7(), now() - make_interval(secs => n)
+			FROM generate_series(1, 10001) AS n`, job.ProjectID, job.ID)
+		sweepExec(t, ctx, `INSERT INTO trigger_keys (project_id, scope_kind, scope_id, key, run_id, expires_at)
+			VALUES ($1, 'job', $2, 'live', uuidv7(), now() + interval '1 hour')`, job.ProjectID, job.ID)
+		sweepExec(t, ctx, `INSERT INTO job_memory (job_id, project_id, memory_key, value, ttl_expires_at)
+			VALUES ($1, $2, 'forever', '1', NULL), ($1, $2, 'expired', '1', now() - interval '1 minute')`,
+			job.ID, job.ProjectID)
+		keys := func() []string {
+			rows, err := testDB.Pool.Query(ctx, `SELECT key FROM trigger_keys ORDER BY expires_at DESC`)
+			require.NoError(t, err)
+			held, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			require.NoError(t, err)
+			return held
+		}
+
+		_, err := q.SweepExpiredKeys(ctx, system)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"live", "expired-1"}, keys())
+
+		_, err = q.SweepExpiredKeys(ctx, system)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"live"}, keys())
+		assert.Equal(t, 1, sweepCount(t, ctx, `SELECT count(*) FROM job_memory WHERE job_id = $1`, job.ID))
+		assert.Equal(t, 1, sweepCount(t, ctx,
+			`SELECT count(*) FROM job_memory WHERE job_id = $1 AND memory_key = 'forever'`, job.ID),
+			"an entry with no expiry stays")
 	})
 
 	t.Run("DB-078 ready-event rows of an unfinished run are never swept", func(t *testing.T) {
