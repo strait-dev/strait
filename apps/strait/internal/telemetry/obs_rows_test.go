@@ -573,13 +573,17 @@ func TestOBS034_JoinedErrorWalksFirstBranch(t *testing.T) {
 func TestOBS034_CanceledRequestContextIsNotReported(t *testing.T) {
 	t.Parallel()
 
-	wrapped := fmt.Errorf("claim run: %w", fmt.Errorf("query: %w", context.Canceled))
-	event := &sentry.Event{Request: &sentry.Request{URL: "https://api.example.test/v1/runs"}}
-	assert.Nil(t, BeforeSend(event, &sentry.EventHint{OriginalException: wrapped}))
+	t.Run("OBS-034 a canceled request context is not reported", func(t *testing.T) {
+		t.Parallel()
 
-	deadline := fmt.Errorf("claim run: %w", context.DeadlineExceeded)
-	event = &sentry.Event{Request: &sentry.Request{URL: "https://api.example.test/v1/runs"}}
-	assert.Nil(t, BeforeSend(event, &sentry.EventHint{OriginalException: deadline}))
+		wrapped := fmt.Errorf("claim run: %w", fmt.Errorf("query: %w", context.Canceled))
+		event := &sentry.Event{Request: &sentry.Request{URL: "https://api.example.test/v1/runs"}}
+		assert.Nil(t, BeforeSend(event, &sentry.EventHint{OriginalException: wrapped}))
+
+		deadline := fmt.Errorf("claim run: %w", context.DeadlineExceeded)
+		event = &sentry.Event{Request: &sentry.Request{URL: "https://api.example.test/v1/runs"}}
+		assert.Nil(t, BeforeSend(event, &sentry.EventHint{OriginalException: deadline}))
+	})
 }
 
 func TestOBS034_RecoveredPanicIsCapturedWithStack(t *testing.T) {

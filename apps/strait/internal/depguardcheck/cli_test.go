@@ -71,6 +71,13 @@ func TestCommand(t *testing.T) {
 		start := time.Now()
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(out))
-		t.Logf("depguard over the repository took %s", time.Since(start).Round(time.Second))
+		// A wall clock bound would fail on a loaded machine, so a slow run
+		// is only reported.
+		const budget = 30 * time.Second
+		took := time.Since(start).Round(time.Second)
+		t.Logf("depguard over the repository took %s", took)
+		if took > budget {
+			t.Logf("warning: depguard took %s, over its %s budget", took, budget)
+		}
 	})
 }
