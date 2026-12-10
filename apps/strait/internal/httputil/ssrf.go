@@ -148,7 +148,9 @@ func Allowing(list *PrivateAllowlist) Guard {
 // resolving the target host itself, refusing every private or internal answer
 // that allow does not permit, and dialing the vetted IP literal. The check runs
 // on each dial, so a name that later resolves outside the list is still
-// refused. dial is the final dial, injected so tests can observe which address
+// refused. With a list, a public destination must also use a port of
+// CheckPublicPort: a listed destination registered on any port, and its name can
+// answer a public address by the time of the dial. dial is the final dial, injected so tests can observe which address
 // the guard hands to the network without opening sockets. A list that allows
 // every private address dials as given, for local and self-host deployments.
 func safeDialContext(
@@ -157,6 +159,12 @@ func safeDialContext(
 ) func(context.Context, string, string) (net.Conn, error) {
 	if allow.allowsAll() {
 		return dial
+	}
+	dialChecked := func(ctx context.Context, network string, ip net.IP, port string) (net.Conn, error) {
+		if !allow.IsEmpty() && !isPrivateIP(ip) && CheckPublicPort(port) != nil {
+			return nil, fmt.Errorf("ssrf: blocked port for a public destination")
+		}
+		return dial(ctx, network, net.JoinHostPort(ip.String(), port))
 	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -181,17 +189,17 @@ func safeDialContext(
 			if isPrivateIP(ip) && !allow.permitsIP(ip, false) {
 				return nil, fmt.Errorf("ssrf: blocked private dial address")
 			}
-			return dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			return dialChecked(ctx, network, ip, port)
 		}
 		addrs, lookupErr := lookupHostContext(ctx, host)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("ssrf: DNS lookup failed")
 		}
-		firstPublic, _, err := firstPermittedResolvedIP(addrs, allow, named)
+		first, _, err := firstPermittedResolvedIP(addrs, allow, named)
 		if err != nil {
 			return nil, err
 		}
-		return dial(ctx, network, net.JoinHostPort(firstPublic.String(), port))
+		return dialChecked(ctx, network, first, port)
 	}
 }
 

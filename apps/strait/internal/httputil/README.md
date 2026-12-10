@@ -12,7 +12,9 @@ it; nothing outbound to a customer address bypasses it.
   the zero value) reaches none, `AllowPrivate(on)` is the `ALLOW_PRIVATE_ENDPOINTS` switch of a local or
   self-host deployment (every destination when on), and `Allowing(list)` also lets an operator list through.
 - `NewExternalTransport(guard)`: an HTTP transport that resolves the host itself, refuses every private
-  answer the guard does not allow, and dials the vetted IP literal. It sets no proxy, so `HTTP_PROXY`
+  answer the guard does not allow, and dials the vetted IP literal. With a list (`Allowing`), it also
+  holds a public destination to `CheckPublicPort`, because a listed name that was saved on any port can
+  answer a public address later. It sets no proxy, so `HTTP_PROXY`
   never reroutes a call around the guard, and requires TLS 1.2 or newer.
 - `Guard.Validate(ctx, raw)` and `Guard.ValidateViaList(ctx, raw)`: refuse an empty URL, a scheme other
   than http and https, a missing host, internal host names and their subdomains, ambiguous IP spellings

@@ -82,7 +82,7 @@ LOG_DRAIN_ALLOWED_PRIVATE_HOSTS=10.20.0.0/16,loki.internal
 - A CIDR range or IP address allows an endpoint at that address, and a name whose private answers all fall inside the range.
 - A host name allows that exact name (not its subdomains) and the private addresses it resolves to, except loopback. To reach a collector on the Strait host itself, list the loopback address too, for example `127.0.0.1/32`.
 - Link-local addresses (`169.254.0.0/16`), the cloud metadata services, multicast, and the unspecified addresses (`0.0.0.0` and `::`) stay refused even when a listed range spans them. A listed name never reaches loopback, in any spelling (`::1`, `::ffff:127.0.0.1`, NAT64 and 6to4 forms of `127.0.0.1`), unless you list a loopback address or range yourself.
-- Listed destinations skip the port list that applies to public endpoints. A name that also resolves to a public address keeps the port list.
+- Listed destinations skip the port list that applies to public endpoints. A name that also resolves to a public address keeps the port list, and each delivery checks it again: a listed name that later resolves to a public address is not reached on another port.
 - The list applies to log drains only. Webhooks, job dispatch, and notification channels keep refusing private destinations.
 
 With the setting empty, which is the default, every private and loopback endpoint is refused. Strait reads the list once at startup and refuses to start if an entry is not a host name, an IP address, or a CIDR range, naming `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` in the error.
