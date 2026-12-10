@@ -438,7 +438,11 @@ func embeddedIPv4(ip net.IP) net.IP {
 		return v4
 	}
 	// IPv4-compatible: first 96 bits are zero, last 32 bits are the IPv4
-	// address. To4() returns nil for these.
+	// address. To4() returns nil for these. ::1 has that shape but is the IPv6
+	// loopback address (RFC 4291), not a spelling of 0.0.0.1.
+	if ip.Equal(net.IPv6loopback) {
+		return nil
+	}
 	allZero := true
 	for i := range 12 {
 		if ip[i] != 0 {

@@ -83,6 +83,7 @@ None.
 - A listed host name reaches any private answer except loopback, in any spelling (`::1`, IPv4-mapped,
   IPv4-compatible, IPv4-translated, NAT64, 6to4). Only an entry that lists a loopback address or range opens it. The
   unspecified addresses (`0.0.0.0`, `::`) are never dialable, because a dial to them reaches the local host.
+- `::1` has the shape of an IPv4-compatible address but is IPv6 loopback, never read as `0.0.0.1`.
 - `AllowPrivate(true)` is for self-hosted and test use. A deployment that serves untrusted customers never sets it.
 - No guard reaches the metadata set (`ssrf_metadata.go`): all of `169.254.0.0/16` and `fe80::/10`, the
   Azure wire server, the Alibaba, Oracle, Google, AWS, Akamai and Scaleway addresses outside link-local,
