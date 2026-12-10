@@ -35,7 +35,7 @@ func TestWebhookSenderAsksTheGuardOfItsDeployment(t *testing.T) {
 				requests++
 				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 			})}
-			sender := NewWebhookSender(client, WithWebhookAllowPrivateEndpoints(tc.allow))
+			sender := NewWebhookSender(client, WithAllowPrivateEndpoints(tc.allow))
 			config, err := json.Marshal(webhookConfig{URL: tc.url})
 			require.NoError(t, err)
 

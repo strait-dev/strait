@@ -27,7 +27,7 @@ func (s *Server) validateNotificationChannel(channelType string, config json.Raw
 	if channelType == domain.ChannelTypeEmail && !s.emailChannelTransportConfigured() {
 		return notification.ErrEmailTransportNotConfigured
 	}
-	return validateNotificationChannelConfig(channelType, config)
+	return s.validateNotificationChannelConfig(channelType, config)
 }
 
 func validateEmailChannelConfig(parsed map[string]any) error {
@@ -46,7 +46,7 @@ func validateEmailChannelConfig(parsed map[string]any) error {
 	return nil
 }
 
-func validateNotificationChannelConfig(channelType string, config json.RawMessage) error {
+func (s *Server) validateNotificationChannelConfig(channelType string, config json.RawMessage) error {
 	var parsed map[string]any
 	if err := json.Unmarshal(config, &parsed); err != nil {
 		return fmt.Errorf("invalid config JSON: %w", err)
@@ -70,7 +70,7 @@ func validateNotificationChannelConfig(channelType string, config json.RawMessag
 	if !ok || urlStr == "" {
 		return fmt.Errorf("%s must be a non-empty string", urlField)
 	}
-	return validateURL(urlStr)
+	return s.validateURL(urlStr)
 }
 
 type CreateNotificationChannelRequest struct {

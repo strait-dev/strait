@@ -21,9 +21,11 @@ import (
 
 // WebhookSender sends notifications via generic HTTP webhooks with HMAC-SHA256 signing.
 type WebhookSender struct {
-	client                *http.Client
-	retryPolicy           failsafe.Policy[*http.Response]
-	allowPrivateEndpoints bool
+	client      *http.Client
+	retryPolicy failsafe.Policy[*http.Response]
+	// guard is the destination policy of the deployment; the zero value is
+	// strict.
+	guard httputil.Guard
 }
 
 // WebhookSenderOption configures a WebhookSender.
@@ -34,11 +36,12 @@ func WithWebhookRetryPolicy(p failsafe.Policy[*http.Response]) WebhookSenderOpti
 	return func(w *WebhookSender) { w.retryPolicy = p }
 }
 
-// WithWebhookAllowPrivateEndpoints allows notification webhooks to target
-// private endpoints. This should only be enabled for explicit private
-// deployments or local development.
-func WithWebhookAllowPrivateEndpoints(allow bool) WebhookSenderOption {
-	return func(w *WebhookSender) { w.allowPrivateEndpoints = allow }
+// WithAllowPrivateEndpoints allows notification channels to target private
+// endpoints. On a Worker it applies to the webhook, Slack, and Discord
+// channels. This should only be enabled for explicit private deployments or
+// local development.
+func WithAllowPrivateEndpoints(allow bool) WebhookSenderOption {
+	return func(w *WebhookSender) { w.guard = httputil.AllowPrivate(allow) }
 }
 
 // NewWebhookSender creates a new WebhookSender with the given HTTP client.
@@ -63,7 +66,7 @@ func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *Webhook
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(httputil.AllowPrivate(w.allowPrivateEndpoints)),
+			Transport: httputil.NewExternalTransport(w.guard),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -87,7 +90,7 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if cfg.URL == "" {
 		return fmt.Errorf("webhook url is empty")
 	}
-	if err := httputil.AllowPrivate(w.allowPrivateEndpoints).Validate(ctx, cfg.URL); err != nil {
+	if err := w.guard.Validate(ctx, cfg.URL); err != nil {
 		return fmt.Errorf("webhook url rejected: %w", err)
 	}
 

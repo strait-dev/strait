@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"strait/internal/access"
@@ -99,7 +98,7 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 		return nil, huma.Error400BadRequest("expires_in_days must be greater than 0")
 	}
 	if req.RotationWebhookURL != "" {
-		if err := validateAPIKeyRotationWebhookURL(req.RotationWebhookURL, s.config != nil && s.config.AllowPrivateEndpoints); err != nil {
+		if err := s.outboundGuard().ValidateHTTPS(ctx, req.RotationWebhookURL); err != nil {
 			slog.Warn("rotation webhook URL rejected", "url", httputil.RedactURLForLog(req.RotationWebhookURL), "error", err)
 			return nil, huma.Error400BadRequest("invalid rotation_webhook_url")
 		}
@@ -203,20 +202,6 @@ func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID st
 			"project_id", projectID, "max_days", min(maxLifetimeDays, maxAPIKeyDurationDays))
 	}
 	return expiresAt, nil
-}
-
-func validateAPIKeyRotationWebhookURL(rawURL string, allowPrivateEndpoints bool) error {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("parse rotation webhook url: %w", err)
-	}
-	if parsed.Scheme != "https" {
-		return fmt.Errorf("rotation webhook must use https")
-	}
-	if err := httputil.AllowPrivate(allowPrivateEndpoints).Validate(context.Background(), rawURL); err != nil {
-		return fmt.Errorf("ssrf guard rejected rotation webhook url: %w", err)
-	}
-	return nil
 }
 
 type ListAPIKeysInput struct {

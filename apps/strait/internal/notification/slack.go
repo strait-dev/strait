@@ -15,20 +15,22 @@ import (
 // SlackSender sends notifications via Slack incoming webhooks.
 type SlackSender struct {
 	client *http.Client
+	guard  httputil.Guard
 }
 
-// NewSlackSender creates a new SlackSender with the given HTTP client.
-func NewSlackSender(client *http.Client) *SlackSender {
+// NewSlackSender creates a new SlackSender with the given HTTP client. guard is
+// the destination policy of the deployment; the zero value is strict.
+func NewSlackSender(client *http.Client, guard httputil.Guard) *SlackSender {
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(httputil.Strict()),
+			Transport: httputil.NewExternalTransport(guard),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 		}
 	}
-	return &SlackSender{client: client}
+	return &SlackSender{client: client, guard: guard}
 }
 
 type slackConfig struct {
@@ -43,7 +45,7 @@ func (s *SlackSender) Send(ctx context.Context, channel *domain.NotificationChan
 	if cfg.WebhookURL == "" {
 		return fmt.Errorf("slack webhook_url is empty")
 	}
-	if err := httputil.Strict().Validate(ctx, cfg.WebhookURL); err != nil {
+	if err := s.guard.Validate(ctx, cfg.WebhookURL); err != nil {
 		return fmt.Errorf("slack webhook_url rejected: %w", err)
 	}
 

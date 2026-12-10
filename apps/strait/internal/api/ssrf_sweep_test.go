@@ -227,7 +227,6 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 		w = httptest.NewRecorder()
 		on.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/", `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook"}`, secSweepCaller))
 		assert.Less(t, w.Code, 300, "with the operator option set, a private target is accepted: %s", w.Body.String())
-		globalAllowPrivateEndpoints.Store(false)
 	})
 }
 
@@ -256,7 +255,6 @@ func TestSecurityOutboundRedirects(t *testing.T) {
 			defer front.Close()
 
 			srv, st := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = true })
-			t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
 			st.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 				j := testEnabledJob(id)
 				j.ProjectID = secSweepCaller

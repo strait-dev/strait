@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 
 	"github.com/jarcoal/httpmock"
@@ -146,7 +147,7 @@ func TestSlackSender_MalformedConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sender := NewSlackSender(&http.Client{})
+			sender := NewSlackSender(&http.Client{}, httputil.Strict())
 			ch := &domain.NotificationChannel{
 				ID:          "ch-test",
 				ChannelType: domain.ChannelTypeSlack,
@@ -179,7 +180,7 @@ func TestDiscordSender_MalformedConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sender := NewDiscordSender(&http.Client{})
+			sender := NewDiscordSender(&http.Client{}, httputil.Strict())
 			ch := &domain.NotificationChannel{
 				ID:          "ch-test",
 				ChannelType: domain.ChannelTypeDiscord,
@@ -350,7 +351,7 @@ func TestSlackSender_RedactsWebhookURLInTransportError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("dial failed for %s", req.URL.String())
 	})}
-	sender := NewSlackSender(client)
+	sender := NewSlackSender(client, httputil.Strict())
 
 	err := sender.Send(context.Background(),
 		&domain.NotificationChannel{Config: json.RawMessage(`{"webhook_url":"https://hooks.slack.com/services/T00/B00/secret-token"}`)},
@@ -372,7 +373,7 @@ func TestDiscordSender_RedactsWebhookURLInTransportError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("dial failed for %s", req.URL.String())
 	})}
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 
 	err := sender.Send(context.Background(),
 		&domain.NotificationChannel{Config: json.RawMessage(`{"webhook_url":"https://discord.com/api/webhooks/123/secret-token"}`)},
@@ -770,7 +771,7 @@ func TestSlackSender_ConcurrentSends(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	sender := NewSlackSender(client)
+	sender := NewSlackSender(client, httputil.Strict())
 	cfg, _ := json.Marshal(slackConfig{WebhookURL: "https://hooks.slack.com/test"})
 	ch := &domain.NotificationChannel{
 		ID:          "ch-1",
@@ -805,7 +806,7 @@ func TestDiscordSender_ConcurrentSends(t *testing.T) {
 			return httpmock.NewStringResponse(204, ""), nil
 		})
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	cfg, _ := json.Marshal(discordConfig{WebhookURL: "https://discord.com/api/webhooks/test"})
 	ch := &domain.NotificationChannel{
 		ID:          "ch-1",

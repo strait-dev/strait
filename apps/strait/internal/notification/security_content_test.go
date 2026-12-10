@@ -79,7 +79,7 @@ func TestSecurityNotificationContent(t *testing.T) {
 		cfg, err := json.Marshal(map[string]string{"url": srv.URL, "secret": secret})
 		require.NoError(t, err)
 
-		sender := NewWebhookSender(nil, WithWebhookAllowPrivateEndpoints(true))
+		sender := NewWebhookSender(nil, WithAllowPrivateEndpoints(true))
 		require.NoError(t, sender.Send(context.Background(), &domain.NotificationChannel{Config: cfg},
 			&domain.NotificationDelivery{ID: "del-3", EventType: "run.failed", Payload: json.RawMessage(`{"run_id":"run-1"}`)}))
 

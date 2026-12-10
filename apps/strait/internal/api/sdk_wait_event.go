@@ -50,7 +50,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	if req.NotifyURL != "" {
-		if err := validateURL(req.NotifyURL); err != nil {
+		if err := s.validateURL(req.NotifyURL); err != nil {
 			return nil, huma.Error400BadRequest(fmt.Sprintf("notify_url rejected: %s", err.Error()))
 		}
 	}

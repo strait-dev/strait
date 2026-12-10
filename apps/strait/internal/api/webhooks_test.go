@@ -18,15 +18,8 @@ import (
 )
 
 func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
-	// Not parallel: sets a package-level atomic (globalAllowPrivateEndpoints)
-	// that is also written by regression_security_test.go. Running serially
-	// avoids a data race between the Store(true) here and Store(false) there.
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
-
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 	srv.config.AllowPrivateEndpoints = true
-	globalAllowPrivateEndpoints.Store(true)
 
 	// 192.0.2.1 is RFC 5737 TEST-NET-1, guaranteed unreachable. The SSRF
 	// guard is bypassed above so the HTTP client attempts the connection

@@ -41,7 +41,7 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	if err := validateURLWithTLS(req.URL, s.config.WebhookRequireTLS); err != nil {
+	if err := s.validateURLWithTLS(req.URL, s.config.WebhookRequireTLS); err != nil {
 		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
@@ -73,12 +73,12 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 	requireTLS := s.config != nil && s.config.WebhookRequireTLS
 	client := &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(httputil.AllowPrivate(s.config != nil && s.config.AllowPrivateEndpoints)),
+		Transport: httputil.NewExternalTransport(s.outboundGuard()),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return fmt.Errorf("too many redirects")
 			}
-			if err := validateURLWithTLS(req.URL.String(), requireTLS); err != nil {
+			if err := s.validateURLWithTLS(req.URL.String(), requireTLS); err != nil {
 				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
 			}
 			return nil

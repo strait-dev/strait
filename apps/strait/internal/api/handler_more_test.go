@@ -635,75 +635,64 @@ func TestHandleTriggerJob_ImmediateBatchFlushPreservesWorkerModeQueue(t *testing
 	)
 }
 
+func strictURLServer() *Server { return &Server{config: &config.Config{}} }
+
+func openURLServer() *Server { return &Server{config: &config.Config{AllowPrivateEndpoints: true}} }
+
 func TestValidateURL_ValidHTTPS(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, validateURLWithAllowPrivate(
-		"https://example.com",
-		false))
+	require.NoError(t, strictURLServer().validateURL("https://example.com"))
 }
 
 func TestValidateURL_ValidHTTP(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, validateURLWithAllowPrivate(
-		"http://example.com",
-		false))
+	require.NoError(t, strictURLServer().validateURL("http://example.com"))
 }
 
 func TestValidateURL_InvalidScheme(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("ftp://example.com",
-
-		false))
+	require.Error(t, strictURLServer().validateURL("ftp://example.com"))
 }
 
 func TestValidateURL_NoHost(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("http://",
-		false,
-	))
+	require.Error(t, strictURLServer().validateURL("http://"))
 }
 
 func TestValidateURL_LoopbackIP(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("http://127.0.0.1",
-
-		false))
+	require.Error(t, strictURLServer().validateURL("http://127.0.0.1"))
 }
 
 func TestValidateURL_PrivateIP(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("http://192.168.1.1",
-
-		false))
+	require.Error(t, strictURLServer().validateURL("http://192.168.1.1"))
 }
 
 func TestValidateURL_AllowPrivateEndpointsAllowsLoopback(t *testing.T) {
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
-	require.NoError(t, validateURL("http://127.0.0.1:49152/webhook"))
+	t.Parallel()
+	require.NoError(t, openURLServer().validateURL("http://127.0.0.1:49152/webhook"))
 }
 
 func TestValidateURLWithTLS_AllowPrivateEndpointsRespectsTLS(t *testing.T) {
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
-	require.Error(t, validateURLWithTLS("http://127.0.0.1:49152/webhook",
+	t.Parallel()
+	srv := openURLServer()
+	require.Error(t, srv.validateURLWithTLS("http://127.0.0.1:49152/webhook",
 
 		true))
-	require.NoError(t, validateURLWithTLS("http://127.0.0.1:49152/webhook",
+	require.NoError(t, srv.validateURLWithTLS("http://127.0.0.1:49152/webhook",
 
 		false))
 }
 
 func TestValidateURL_InvalidURL(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("://bad",
-		false,
-	))
+	require.Error(t, strictURLServer().validateURL("://bad"))
 }
 
 func TestValidateURL_ErrorCasing(t *testing.T) {
 	t.Parallel()
-	err := validateURLWithAllowPrivate("ftp://example.com", false)
+	err := strictURLServer().validateURL("ftp://example.com")
 	require.Error(t, err)
 
 	msg := err.Error()

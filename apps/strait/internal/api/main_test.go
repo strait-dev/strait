@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net"
 	"os"
 	"testing"
 
@@ -10,6 +11,9 @@ import (
 	"go.uber.org/goleak"
 )
 
+// unresolvedTestHost is the one name the suite's resolver does not know.
+const unresolvedTestHost = "not-yet.example.com"
+
 // TestMain installs a mock DNS resolver for the entire API test suite so that
 // ValidateExternalURL (which rejects DNS lookup failures to prevent SSRF) does
 // not fail on synthetic hostnames used in tests.
@@ -18,6 +22,8 @@ func TestMain(m *testing.M) {
 
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		switch host {
+		case unresolvedTestHost:
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 		case "internal.example.com":
 			return []string{"10.0.0.5"}, nil
 		case "sneaky.example.com":

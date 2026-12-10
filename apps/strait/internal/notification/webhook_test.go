@@ -785,7 +785,7 @@ func TestWebhookSender_AllowsPrivateEndpointWhenConfigured(t *testing.T) {
 	}))
 	defer server.Close()
 
-	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil), WithWebhookAllowPrivateEndpoints(true))
+	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil), WithAllowPrivateEndpoints(true))
 	ch := newTestChannel(server.URL, "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{"ok":true}`))
 

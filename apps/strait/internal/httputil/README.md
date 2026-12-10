@@ -19,7 +19,11 @@ it; nothing outbound to a customer address bypasses it.
   (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
   lookup has its own deadline and ends with `ctx`. `ValidateViaList` also says whether every address the
   URL can reach was admitted only because of the list, so a caller can skip its port list for it; a name
-  with one public answer does not count.
+  with one public answer does not count. `AllowPrivate(true)` checks the scheme and the IP spelling and
+  resolves nothing, so a name that does not exist yet is accepted.
+- `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https because the request carries a
+  secret (the rotation webhook of an API key).
+- `CheckPublicPort(port)`: the ports a URL a project chose may name on a public destination.
 - `ParsePrivateAllowlist(entries)` and `PrivateAllowlist`: the operator list of private destinations, for
   log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs, and CIDRs.
   Link-local, multicast, the unspecified addresses, and the cloud metadata addresses and names are never
@@ -51,7 +55,8 @@ None.
 
 ## How it works
 
-1. A URL is validated when it is stored, so a customer learns of a bad endpoint at once.
+1. A URL is validated when it is stored, so a customer learns of a bad endpoint at once. The API
+   asks the same guard its senders use, for every field that takes a URL.
 2. At send time the transport's dialer resolves the name, refuses any private answer, and dials the
    IP it checked, so a name that changed between validation and delivery is still refused.
 3. Redirects are not followed by the callers; a 3xx is an error and its `Location` is not repeated.

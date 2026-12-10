@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,7 @@ func TestDiscordSender_Success_EVT154(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewStringResponder(200, "ok"))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.completed", json.RawMessage(`{"run_id":"r-1"}`))
 
@@ -42,7 +43,7 @@ func TestDiscordSender_Success_EVT154(t *testing.T) {
 
 func TestDiscordSender_EmptyWebhookURL_EVT155(t *testing.T) {
 	t.Parallel()
-	sender := NewDiscordSender(&http.Client{})
+	sender := NewDiscordSender(&http.Client{}, httputil.Strict())
 	ch := newDiscordChannel("")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -54,7 +55,7 @@ func TestDiscordSender_EmptyWebhookURL_EVT155(t *testing.T) {
 
 func TestDiscordSender_InvalidConfig(t *testing.T) {
 	t.Parallel()
-	sender := NewDiscordSender(&http.Client{})
+	sender := NewDiscordSender(&http.Client{}, httputil.Strict())
 	ch := &domain.NotificationChannel{
 		ID:     "ch-discord-bad",
 		Config: json.RawMessage(`not-json`),
@@ -74,7 +75,7 @@ func TestDiscordSender_StatusBoundary200(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewStringResponder(200, "ok"))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -91,7 +92,7 @@ func TestDiscordSender_StatusBoundary199(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewStringResponder(199, ""))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -108,7 +109,7 @@ func TestDiscordSender_StatusBoundary299(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewStringResponder(299, ""))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -125,7 +126,7 @@ func TestDiscordSender_StatusBoundary300(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewStringResponder(300, ""))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -137,7 +138,7 @@ func TestDiscordSender_StatusBoundary300(t *testing.T) {
 
 func TestDiscordSender_NilClient(t *testing.T) {
 	t.Parallel()
-	sender := NewDiscordSender(nil)
+	sender := NewDiscordSender(nil, httputil.Strict())
 	require.NotNil(t, sender.
 		client)
 }
@@ -154,7 +155,7 @@ func TestDiscordSender_ContextCancellation(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -172,7 +173,7 @@ func TestDiscordSender_Non2xxStatus(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewStringResponder(400, "bad request"))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.failed", json.RawMessage(`{}`))
 
@@ -189,7 +190,7 @@ func TestDiscordSender_NetworkError(t *testing.T) {
 	transport.RegisterResponder("POST", "https://discord.com/api/webhooks/123/abc",
 		httpmock.NewErrorResponder(http.ErrHandlerTimeout))
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	ch := newDiscordChannel("https://discord.com/api/webhooks/123/abc")
 	del := newTestDelivery("run.failed", json.RawMessage(`{}`))
 

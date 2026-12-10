@@ -59,12 +59,13 @@ const (
 
 // NewWorker creates a notification delivery worker.
 func NewWorker(ns store.NotificationStore, client *http.Client, webhookOptions ...WebhookSenderOption) *Worker {
+	webhook := NewWebhookSender(client, webhookOptions...)
 	return &Worker{
 		store: ns,
 		senders: map[string]ChannelSender{
-			domain.ChannelTypeSlack:   NewSlackSender(client),
-			domain.ChannelTypeDiscord: NewDiscordSender(client),
-			domain.ChannelTypeWebhook: NewWebhookSender(client, webhookOptions...),
+			domain.ChannelTypeSlack:   NewSlackSender(client, webhook.guard),
+			domain.ChannelTypeDiscord: NewDiscordSender(client, webhook.guard),
+			domain.ChannelTypeWebhook: webhook,
 		},
 		done: make(chan struct{}),
 	}

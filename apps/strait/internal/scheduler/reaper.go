@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	mathrand "math/rand/v2"
 	"net/http"
-	"net/url"
 	"time"
 
 	"strait/internal/crashpoint"
@@ -270,6 +269,12 @@ func (r *Reaper) WithMetrics(m *telemetry.Metrics) *Reaper {
 func (r *Reaper) WithRotationSecretDecryptor(d SecretDecryptor) *Reaper {
 	r.rotationSecretDecryptor = d
 	return r
+}
+
+// outboundGuard is the destination policy of the rotation webhooks the reaper
+// sends.
+func (r *Reaper) outboundGuard() httputil.Guard {
+	return httputil.AllowPrivate(r.allowPrivateEndpoints)
 }
 
 // WithAllowPrivateEndpoints allows scheduler-originated webhooks to target
@@ -1244,7 +1249,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			)
 			continue
 		}
-		if err := validateRotationWebhookURL(oldKey.RotationWebhookURL, r.allowPrivateEndpoints); err != nil {
+		if err := r.outboundGuard().ValidateHTTPS(ctx, oldKey.RotationWebhookURL); err != nil {
 			r.logger.Warn("skipping api key auto-rotation with invalid rotation webhook URL",
 				"key_id", oldKey.ID,
 				"project_id", oldKey.ProjectID,
@@ -1393,7 +1398,7 @@ func (r *Reaper) notifyRotationWebhook(
 
 func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKeyRotationWebhook) error {
 	logURL := httputil.RedactURLForLog(webhook.URL)
-	if err := validateRotationWebhookURL(webhook.URL, r.allowPrivateEndpoints); err != nil {
+	if err := r.outboundGuard().ValidateHTTPS(ctx, webhook.URL); err != nil {
 		r.logger.Warn("rotation webhook URL blocked", "url", logURL, "error", err)
 		return err
 	}
@@ -1453,7 +1458,7 @@ func (r *Reaper) rotationWebhookClientForRequest() *http.Client {
 	}
 	return &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(httputil.AllowPrivate(r.allowPrivateEndpoints)),
+		Transport: httputil.NewExternalTransport(r.outboundGuard()),
 	}
 }
 
@@ -1482,20 +1487,6 @@ func canonicalRotationWebhookSecret(plaintext []byte) []byte {
 	copy(out, "whsec_")
 	hex.Encode(out[len("whsec_"):], plaintext)
 	return out
-}
-
-func validateRotationWebhookURL(rawURL string, allowPrivateEndpoints bool) error {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("parse rotation webhook url: %w", err)
-	}
-	if parsed.Scheme != "https" {
-		return fmt.Errorf("rotation webhook must use https")
-	}
-	if err := httputil.AllowPrivate(allowPrivateEndpoints).Validate(context.Background(), rawURL); err != nil {
-		return fmt.Errorf("ssrf guard rejected rotation webhook url: %w", err)
-	}
-	return nil
 }
 
 func (r *Reaper) monitorQueueDepth(ctx context.Context) {

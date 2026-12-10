@@ -109,7 +109,7 @@ func TestEVT242_TimeoutIsRetriedOnTheThirtyOneTwentyFourEightyLadder(t *testing.
 			},
 		}
 		w := NewWorker(st, &http.Client{Timeout: 100 * time.Millisecond},
-			WithWebhookAllowPrivateEndpoints(true),
+			WithAllowPrivateEndpoints(true),
 			WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build()),
 		)
 		d := domain.NotificationDelivery{ID: "del-1", ChannelID: "ch-1", ProjectID: "proj-1", EventType: "run.failed", Payload: json.RawMessage(`{}`), Status: "pending", MaxAttempts: 3}

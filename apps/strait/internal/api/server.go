@@ -45,11 +45,6 @@ import (
 	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
 )
 
-// globalAllowPrivateEndpoints is an atomic flag set by NewServer when
-// ALLOW_PRIVATE_ENDPOINTS is true. Used by the package-level validateURL
-// to skip private/loopback network checks in development.
-var globalAllowPrivateEndpoints atomic.Bool
-
 // APIStore is the subset of store operations needed by the API handlers.
 // Composed of smaller, focused interfaces for each domain.
 // ProjectContextSetter changes which rows row level security shows the current
@@ -979,8 +974,6 @@ func NewServer(deps ServerDeps) *Server {
 	})
 	srv.projectStates.register(deps.CacheRegistry)
 
-	globalAllowPrivateEndpoints.Store(deps.Config != nil && deps.Config.AllowPrivateEndpoints)
-
 	if deps.Config != nil {
 		srv.trustedProxies = parseTrustedProxies(deps.Config.TrustedProxies)
 		if len(deps.Config.TrustedProxies) > 0 && len(srv.trustedProxies) == 0 {
@@ -1401,12 +1394,27 @@ func (s *Server) decodeJSON(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
-func validateURL(rawURL string) error {
-	return validateURLWithAllowPrivate(rawURL, globalAllowPrivateEndpoints.Load())
+// outboundGuard is the destination policy of this deployment. Every URL a
+// project registers, and every call the API makes to one, is judged by it, so a
+// URL a sender would refuse is not stored.
+func (s *Server) outboundGuard() httputil.Guard {
+	return httputil.AllowPrivate(s.config != nil && s.config.AllowPrivateEndpoints)
 }
 
+// logDrainGuard is the deployment guard that, without ALLOW_PRIVATE_ENDPOINTS,
+// also lets the destinations of LOG_DRAIN_ALLOWED_PRIVATE_HOSTS through. No
+// other endpoint kind sees that list.
+func (s *Server) logDrainGuard() httputil.Guard {
+	if s.config != nil && s.config.AllowPrivateEndpoints {
+		return s.outboundGuard()
+	}
+	return httputil.Allowing(s.logDrainAllow)
+}
+
+// validateURL validates a URL Strait calls later: it must pass the deployment
+// guard, and a public destination must use a listed port.
 func (s *Server) validateURL(rawURL string) error {
-	return validateURLWithAllowPrivate(rawURL, s.config != nil && s.config.AllowPrivateEndpoints)
+	return validateWithPortList(rawURL, s.outboundGuard())
 }
 
 // validateEndpointURL validates a job endpoint (or fallback endpoint) URL using
@@ -1432,94 +1440,50 @@ func (s *Server) validateEndpointURL(rawURL string) error {
 	return nil
 }
 
-func validateURLWithAllowPrivate(rawURL string, allowPrivate bool) error {
-	return validateURLAllowing(rawURL, allowPrivate, nil)
-}
-
-// validateLogDrainURL validates the endpoint of a log drain. It is validateURL
-// with the private destinations of LOG_DRAIN_ALLOWED_PRIVATE_HOSTS let through;
-// no other endpoint kind sees that list.
+// validateLogDrainURL validates the endpoint of a log drain.
 func (s *Server) validateLogDrainURL(rawURL string) error {
-	return validateURLAllowing(rawURL, s.config != nil && s.config.AllowPrivateEndpoints, s.logDrainAllow)
+	return validateWithPortList(rawURL, s.logDrainGuard())
 }
 
-// validateURLAllowing is validateURLWithAllowPrivate with the private
-// destinations on allow let through. A nil list lets none through.
-func validateURLAllowing(rawURL string, allowPrivate bool, allow *httputil.PrivateAllowlist) error {
-	// With a list, the shared validator below judges private literals against
-	// it, so the literal check of the worker validator is left to that.
-	workerAllowsPrivate := allowPrivate || !allow.IsEmpty()
-	if err := worker.ValidateEndpointURL(rawURL, worker.WithAllowPrivateEndpoints(workerAllowsPrivate)); err != nil {
-		msg := err.Error()
-		if strings.HasPrefix(msg, "URL") {
-			msg = "url" + msg[3:]
-		}
-		return errors.New(msg)
-	}
+// validateURLWithTLS validates a webhook receiver, which may listen on any port.
+func (s *Server) validateURLWithTLS(rawURL string, requireTLS bool) error {
+	_, err := validateOutboundURL(rawURL, s.outboundGuard(), requireTLS)
+	return err
+}
 
-	// ALLOW_PRIVATE_ENDPOINTS is checked at startup via config; the flag is
-	// stored on the Server struct. For the package-level validateURL (called
-	// from handlers that have no server reference), we skip the network
-	// checks only when the global was set by the last NewServer call.
-	// This is safe because in production there is exactly one Server instance.
-	if allowPrivate {
-		return nil
+func validateWithPortList(rawURL string, guard httputil.Guard) error {
+	viaList, err := validateOutboundURL(rawURL, guard, false)
+	if err != nil || viaList {
+		return err
 	}
-
-	// Use the shared SSRF validator for comprehensive private/loopback/
-	// link-local/CGNAT IP checks, including DNS resolution of hostnames.
-	viaList, err := httputil.Allowing(allow).ValidateViaList(context.Background(), rawURL)
-	if err != nil {
-		return fmt.Errorf("url rejected: %w", err)
-	}
-	// The port list guards public destinations. A destination the operator
-	// listed by name or address is theirs to size, and collectors listen on
-	// ports such as 3100 and 8088.
-	if viaList {
-		return nil
-	}
-
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
-
-	if port := u.Port(); port != "" && port != "80" && port != "443" {
-		portNum, convErr := strconv.Atoi(port)
-		if convErr != nil || portNum < 1 || portNum > 65535 {
-			return fmt.Errorf("invalid port number")
-		}
-
-		allowedPorts := map[int]bool{80: true, 443: true, 8080: true, 8443: true, 3000: true, 4000: true, 5000: true, 9000: true}
-		if !allowedPorts[portNum] {
-			return fmt.Errorf("port %d is not allowed for webhooks", portNum)
-		}
-	}
-
-	return nil
+	return httputil.CheckPublicPort(u.Port())
 }
 
-func validateURLWithTLS(rawURL string, requireTLS bool) error {
-	allowPrivate := globalAllowPrivateEndpoints.Load()
+// validateOutboundURL checks the shape of rawURL and then asks guard about its
+// destination.
+func validateOutboundURL(rawURL string, guard httputil.Guard, requireTLS bool) (viaList bool, err error) {
 	if err := worker.ValidateEndpointURL(
 		rawURL,
 		worker.WithRequireTLS(requireTLS),
-		worker.WithAllowPrivateEndpoints(allowPrivate),
+		// The guard below judges every destination, private literals included.
+		worker.WithAllowPrivateEndpoints(true),
 	); err != nil {
 		msg := err.Error()
 		if strings.HasPrefix(msg, "URL") {
 			msg = "url" + msg[3:]
 		}
-		return errors.New(msg)
+		return false, errors.New(msg)
 	}
 
-	if !allowPrivate {
-		if err := httputil.Strict().Validate(context.Background(), rawURL); err != nil {
-			return fmt.Errorf("url rejected: %w", err)
-		}
+	viaList, err = guard.ValidateViaList(context.Background(), rawURL)
+	if err != nil {
+		return false, fmt.Errorf("url rejected: %w", err)
 	}
-
-	return nil
+	return viaList, nil
 }
 
 func (s *Server) handleAPIReference(w http.ResponseWriter, r *http.Request) {

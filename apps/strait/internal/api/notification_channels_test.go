@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -390,31 +389,6 @@ func TestHandleListNotificationChannels_ReturnsConfig(t *testing.T) {
 		t, w.Body.String(), `"config"`)
 }
 
-func TestGlobalAllowPrivateEndpoints_ResetBetweenServers(t *testing.T) {
-	cfg1 := &config.Config{
-		InternalSecret:        "test-secret-value",
-		MaxBulkTriggerItems:   500,
-		JWTSigningKey:         testJWTSigningKey,
-		AllowPrivateEndpoints: true,
-	}
-	srv1 := NewServer(ServerDeps{Config: cfg1, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	closeOnCleanup(t, srv1)
-	require.True(
-		t, globalAllowPrivateEndpoints.
-			Load())
-
-	cfg2 := &config.Config{
-		InternalSecret:        "test-secret-value",
-		MaxBulkTriggerItems:   500,
-		JWTSigningKey:         testJWTSigningKey,
-		AllowPrivateEndpoints: false,
-	}
-	srv2 := NewServer(ServerDeps{Config: cfg2, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	closeOnCleanup(t, srv2)
-	require.False(t, globalAllowPrivateEndpoints.
-		Load())
-}
-
 // Regression: notification channel config carries webhook URLs that act as
 // bearer secrets (Slack/Discord) and may include explicit secret fields.
 // The API must never echo them back to the caller verbatim.
@@ -458,16 +432,4 @@ func TestHandleNotificationChannel_ConfigRedactedOnList(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.NotContains(t, w.Body.String(), "LIST-LEAK-SECRET")
-}
-
-func TestGlobalAllowPrivateEndpoints_DefaultFalse(t *testing.T) {
-	cfg := &config.Config{
-		InternalSecret:      "test-secret-value",
-		MaxBulkTriggerItems: 500,
-		JWTSigningKey:       testJWTSigningKey,
-	}
-	srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	closeOnCleanup(t, srv)
-	require.False(t, globalAllowPrivateEndpoints.
-		Load())
 }

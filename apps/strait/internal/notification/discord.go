@@ -15,20 +15,22 @@ import (
 // DiscordSender sends notifications via Discord webhooks.
 type DiscordSender struct {
 	client *http.Client
+	guard  httputil.Guard
 }
 
-// NewDiscordSender creates a new DiscordSender with the given HTTP client.
-func NewDiscordSender(client *http.Client) *DiscordSender {
+// NewDiscordSender creates a new DiscordSender with the given HTTP client. guard is
+// the destination policy of the deployment; the zero value is strict.
+func NewDiscordSender(client *http.Client, guard httputil.Guard) *DiscordSender {
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(httputil.Strict()),
+			Transport: httputil.NewExternalTransport(guard),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 		}
 	}
-	return &DiscordSender{client: client}
+	return &DiscordSender{client: client, guard: guard}
 }
 
 type discordConfig struct {
@@ -43,7 +45,7 @@ func (d *DiscordSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if cfg.WebhookURL == "" {
 		return fmt.Errorf("discord webhook_url is empty")
 	}
-	if err := httputil.Strict().Validate(ctx, cfg.WebhookURL); err != nil {
+	if err := d.guard.Validate(ctx, cfg.WebhookURL); err != nil {
 		return fmt.Errorf("discord webhook_url rejected: %w", err)
 	}
 

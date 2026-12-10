@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -465,6 +466,9 @@ func looksLikeNonStandardIP(host string) bool {
 // is resolved with a deadline (dnsLookupTimeout) that also ends with ctx, so a
 // name server that never answers does not hold the caller. The check is for
 // registration; the transport runs it again on every dial.
+//
+// AllowPrivate(true) still refuses a URL that is not HTTP(S) or that writes an
+// IPv4 address in a non-standard notation, and resolves nothing.
 func (g Guard) Validate(ctx context.Context, rawURL string) error {
 	_, err := g.ValidateViaList(ctx, rawURL)
 	return err
@@ -517,6 +521,13 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 		return false, fmt.Errorf("ssrf: URL host uses non-standard IP notation")
 	}
 
+	// A guard that lets every destination through has no answer to judge, so a
+	// name that does not resolve yet is accepted. Self-host and local setups
+	// register a service before its name exists.
+	if allow.allowsAll() {
+		return true, nil
+	}
+
 	// If the host is an IP literal, validate it directly.
 	if ip := net.ParseIP(host); ip != nil {
 		if isPrivateIP(ip) {
@@ -543,6 +554,38 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 		return false, err
 	}
 	return allPrivate, nil
+}
+
+// ValidateHTTPS is Validate for a URL that must use https because the request
+// carries a secret, such as the rotation webhook of an API key.
+func (g Guard) ValidateHTTPS(ctx context.Context, rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	if u.Scheme != "https" {
+		return errors.New("URL must use https")
+	}
+	return g.Validate(ctx, rawURL)
+}
+
+// CheckPublicPort refuses a port that a URL a project chose may not name on a
+// public destination. An empty port is the scheme's default. A destination an
+// operator listed is theirs to size, so callers skip this for one that
+// ValidateViaList admits only because of the list.
+func CheckPublicPort(port string) error {
+	if port == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return errors.New("invalid port number")
+	}
+	switch n {
+	case 80, 443, 3000, 4000, 5000, 8080, 8443, 9000:
+		return nil
+	}
+	return fmt.Errorf("port %d is not allowed for webhooks", n)
 }
 
 // RedactURLForLog returns a URL shape that is useful for operations but does

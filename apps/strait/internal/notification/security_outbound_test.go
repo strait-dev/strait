@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,7 @@ func TestSecurityOutboundNotification(t *testing.T) {
 		cfg, err := json.Marshal(map[string]string{"url": frontURL})
 		require.NoError(t, err)
 
-		sender := NewWebhookSender(nil, WithWebhookAllowPrivateEndpoints(true))
+		sender := NewWebhookSender(nil, WithAllowPrivateEndpoints(true))
 		_ = sender.Send(context.Background(), &domain.NotificationChannel{Config: cfg}, delivery)
 
 		assert.EqualValues(t, 0, targetHits.Load(), "the redirect target must never be contacted")
@@ -57,16 +58,16 @@ func TestSecurityOutboundNotification(t *testing.T) {
 	}{
 		{
 			name:   "slack sender",
-			client: func() *http.Client { return NewSlackSender(nil).client },
+			client: func() *http.Client { return NewSlackSender(nil, httputil.Strict()).client },
 			send: func(c *http.Client, ctx context.Context, ch *domain.NotificationChannel) error {
-				return NewSlackSender(c).Send(ctx, ch, delivery)
+				return NewSlackSender(c, httputil.Strict()).Send(ctx, ch, delivery)
 			},
 		},
 		{
 			name:   "discord sender",
-			client: func() *http.Client { return NewDiscordSender(nil).client },
+			client: func() *http.Client { return NewDiscordSender(nil, httputil.Strict()).client },
 			send: func(c *http.Client, ctx context.Context, ch *domain.NotificationChannel) error {
-				return NewDiscordSender(c).Send(ctx, ch, delivery)
+				return NewDiscordSender(c, httputil.Strict()).Send(ctx, ch, delivery)
 			},
 		},
 	} {

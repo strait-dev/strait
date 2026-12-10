@@ -473,7 +473,7 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 		httpClient,
 		newEmailClient(cfg),
 		cfg.ResendFromEmail,
-		notification.WithWebhookAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
+		notification.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 	)
 	if metrics != nil {
 		notifWorker.WithDeliveriesCounter(metrics.NotificationDeliveriesTotal)
