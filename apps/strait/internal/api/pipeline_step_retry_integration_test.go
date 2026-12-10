@@ -57,3 +57,41 @@ func TestPIPE097_NegativeStepRetryMaxAttemptsIsRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestPIPE203_StepRetryMaxAttemptsAboveTheRunBoundIsRefused(t *testing.T) {
+	api := newReplayAPI(t)
+	projectID := testutil.ID("step-retry-upper")
+	job := testutil.MustCreateJob(t, t.Context(), api.admin, &testutil.JobOpts{ProjectID: &projectID})
+
+	steps := func(retryMaxAttempts string) string {
+		return `[{"step_ref":"only","job_id":"` + job.ID + `","retry_max_attempts":` + retryMaxAttempts + `}]`
+	}
+	rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+		`","name":"bound","slug":"bound","steps":`+steps("100")+`}`)
+	require.Equal(t, http.StatusCreated, rec.Code, "PIPE-203 100, the bound of max_attempts, is kept: "+rec.Body.String())
+	workflowID := jsonField(t, rec.Body.String(), "id")
+
+	for _, tc := range []struct{ name, method, path, body string }{
+		{
+			name: "PIPE-203 a create above the bound is a 400", method: http.MethodPost, path: "/v1/workflows",
+			body: `{"project_id":"` + projectID + `","name":"over","slug":"over","steps":` + steps("101") + `}`,
+		},
+		{
+			name: "PIPE-203 an update above the bound is a 400", method: http.MethodPatch,
+			path: "/v1/workflows/" + workflowID, body: `{"steps":` + steps("101") + `}`,
+		},
+		{
+			name: "PIPE-203 a dry run above the bound is a 400", method: http.MethodPost,
+			path: "/v1/workflows/" + workflowID + "/dry-run", body: `{"steps":` + steps("101") + `}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := api.internal(tc.method, tc.path, projectID, tc.body)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), `retry_max_attempts must be \u003c= 100`)
+			assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM workflows WHERE project_id = $1`, projectID), "nothing is written")
+			assert.Equal(t, 0, api.count(t, `SELECT count(*) FROM workflow_steps WHERE retry_max_attempts > 100`))
+		})
+	}
+}

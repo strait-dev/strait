@@ -116,6 +116,10 @@ func workflowPolicyError(err error, status int) error {
 
 const maxWorkflowSteps = 1000
 
+// maxStepRetryAttempts is the bound of max_attempts on a job and on a trigger,
+// which a step's retry_max_attempts replaces for its runs.
+const maxStepRetryAttempts = 100
+
 func (s *Server) validateWorkflowSteps(steps []workflowStepRequest) error {
 	if len(steps) > maxWorkflowSteps {
 		return fmt.Errorf("workflow cannot have more than %d steps", maxWorkflowSteps)
@@ -180,6 +184,9 @@ func (s *Server) validateWorkflowStepFields(step workflowStepRequest, knownRefs 
 	}
 	if step.RetryMaxAttempts < 0 {
 		return fmt.Errorf("step %s: retry_max_attempts must be >= 0", step.StepRef)
+	}
+	if step.RetryMaxAttempts > maxStepRetryAttempts {
+		return fmt.Errorf("step %s: retry_max_attempts must be <= %d", step.StepRef, maxStepRetryAttempts)
 	}
 	if step.TimeoutSecsOverride < 0 {
 		return errors.New("timeout_secs_override must be >= 0")

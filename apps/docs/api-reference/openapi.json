@@ -9431,6 +9431,7 @@
           "retry_max_attempts": {
             "description": "Attempts each run of the step may make. 0 or absent keeps the job's max_attempts.",
             "format": "int64",
+            "maximum": 100,
             "minimum": 0,
             "type": "integer"
           },

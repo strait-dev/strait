@@ -71,7 +71,7 @@ A workflow step can override retry behavior for that step's runs:
 
 | Field | Description |
 | :--- | :--- |
-| `retry_max_attempts` | Maximum attempts for this step. `0`, or leaving it out, keeps the job's `max_attempts`; a negative value is refused with `400`. |
+| `retry_max_attempts` | Maximum attempts for this step. `0`, or leaving it out, keeps the job's `max_attempts`; a negative value or a value above `100` (the bound of `max_attempts`) is refused with `400`. |
 | `retry_backoff` | `exponential` or `fixed`. |
 | `retry_initial_delay_secs` | Initial delay (and the constant delay for `fixed`). |
 | `retry_max_delay_secs` | Cap on the delay for `exponential`. |
