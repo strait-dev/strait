@@ -381,10 +381,16 @@ func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []s
 		default:
 			continue
 		}
-		moves = append(moves, store.RunMove{
+		move := store.RunMove{
 			RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
 			Fields: map[string]any{"finished_at": now, "next_retry_at": nil, "error": "run timeout exceeded"},
-		})
+		}
+		// The executor watches the same deadline and charges the run when it ends it
+		// first, so a running run owes the same cost whichever of the two wins.
+		if run.Status == domain.RunStateRunning {
+			move.CostOwed = store.FlatRunCostOwed(run.ExecutionMode)
+		}
+		moves = append(moves, move)
 		parents = append(parents, run.ID)
 		ending = append(ending, run)
 	}

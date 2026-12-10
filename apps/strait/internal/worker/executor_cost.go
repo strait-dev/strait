@@ -27,10 +27,7 @@ func (e *Executor) costOwedBy(job *domain.Job) *store.RunCostOwed {
 	if e.runCostRecorder == nil || job == nil {
 		return nil
 	}
-	if job.ExecutionMode == domain.ExecutionModeWorker {
-		return &store.RunCostOwed{WorkerMode: true, AmountMicroUSD: domain.WorkerRunCostMicroUSD}
-	}
-	return &store.RunCostOwed{AmountMicroUSD: domain.HTTPRunCostMicroUSD}
+	return store.FlatRunCostOwed(job.ExecutionMode)
 }
 
 // noteCostSettled remembers that the move which finished the run wrote its cost, so the

@@ -59,6 +59,14 @@ type RunCostOwed struct {
 	Settled bool
 }
 
+// FlatRunCostOwed is the cost a run of the given execution mode owes when it finishes.
+func FlatRunCostOwed(mode domain.ExecutionMode) *RunCostOwed {
+	if mode == domain.ExecutionModeWorker {
+		return &RunCostOwed{WorkerMode: true, AmountMicroUSD: domain.WorkerRunCostMicroUSD}
+	}
+	return &RunCostOwed{AmountMicroUSD: domain.HTTPRunCostMicroUSD}
+}
+
 // runCostOwedMode is the text of a move's debt in the batch input: empty for none.
 func runCostOwedMode(owed *RunCostOwed) string {
 	switch {

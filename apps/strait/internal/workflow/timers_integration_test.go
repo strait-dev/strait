@@ -5,6 +5,7 @@ package workflow_test
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -106,6 +107,21 @@ func (s *timerStack) timers(t *testing.T) map[store.TimerKind][]float64 {
 	}
 	require.NoError(t, rows.Err())
 	return due
+}
+
+type approvalRow struct {
+	status, approvedBy, errorText string
+	approvedAt                    *time.Time
+}
+
+func (s *timerStack) approvalRow(t *testing.T, workflowRunID string) approvalRow {
+	t.Helper()
+	var row approvalRow
+	require.NoError(t, s.db.Pool.QueryRow(context.Background(), `
+		SELECT status, COALESCE(approved_by, ''), COALESCE(error, ''), approved_at
+		FROM workflow_step_approvals WHERE workflow_run_id = $1`, workflowRunID).
+		Scan(&row.status, &row.approvedBy, &row.errorText, &row.approvedAt))
+	return row
 }
 
 // fire makes the timers of the given kinds due and fires one batch.
@@ -560,6 +576,108 @@ func TestTimerDriver(t *testing.T) {
 
 		assert.Equal(t, domain.StepFailed, s.step(t, run.ID, "ok").Status)
 	})
+
+	t.Run("APPR-041 firing the timer of a rejected approval changes nothing", func(t *testing.T) {
+		s := newTimerStack(t)
+		require.NoError(t, s.queries.CreateNotificationChannel(ctx, &domain.NotificationChannel{
+			ProjectID: s.project, ChannelType: "webhook", Name: "ops",
+			Config: []byte(`{"url":"https://example.com/hook"}`), Enabled: true,
+		}))
+		run := s.run(t, domain.WorkflowStep{
+			StepRef: "ok", StepType: domain.WorkflowStepTypeApproval,
+			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
+		})
+		require.NoError(t, s.callback.SkipStep(ctx, run.ID, "ok", "not needed", "user:reviewer"))
+		decided := s.approvalRow(t, run.ID)
+		require.Equal(t, domain.ApprovalStatusRejected, decided.status)
+		step := s.step(t, run.ID, "ok")
+		status := s.status(t, run.ID)
+
+		require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout), "the timer outlives the decision")
+
+		assert.Equal(t, decided, s.approvalRow(t, run.ID), "the decision stands")
+		assert.Equal(t, step, s.step(t, run.ID, "ok"))
+		assert.Equal(t, status, s.status(t, run.ID))
+		var expired int
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM notification_deliveries WHERE project_id = $1 AND event_type = $2`,
+			s.project, domain.NotificationEventApprovalExpired).Scan(&expired))
+		assert.Zero(t, expired, "no expired notice")
+		assert.Empty(t, s.timers(t)[store.TimerApprovalTimeout])
+	})
+
+	t.Run("RUNS-233 a run timed out by its timer cancels every unfinished run below it", func(t *testing.T) {
+		s := newTimerStack(t)
+		job, err := s.queries.GetJob(ctx, s.jobID)
+		require.NoError(t, err)
+		create := func(status domain.RunStateName, parentID string) string {
+			return testutil.MustCreateRun(t, ctx, s.queries, job, &testutil.RunOpts{Status: &status, ParentRunID: &parentID}).ID
+		}
+		parent := create(domain.RunStateRunning, "")
+		child := create(domain.RunStateQueued, parent)
+		finishedChild := create(domain.RunStateCompleted, parent)
+		underFinished := create(domain.RunStateRunning, finishedChild)
+		grandchild := create(domain.RunStateRunning, child)
+		unrelated := create(domain.RunStateRunning, "")
+		_, err = s.db.Pool.Exec(ctx,
+			`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', $1, $2, now())`, parent, s.project)
+		require.NoError(t, err)
+
+		require.Equal(t, 1, s.fire(t, store.TimerRunDeadline))
+
+		for id, want := range map[string]domain.RunStateName{
+			parent:        domain.RunStateTimedOut,
+			child:         domain.RunStateCanceled,
+			grandchild:    domain.RunStateCanceled,
+			underFinished: domain.RunStateCanceled,
+			finishedChild: domain.RunStateCompleted,
+			unrelated:     domain.RunStateRunning,
+		} {
+			got, err := s.queries.GetRun(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, want, got.Status, "run %s", id)
+			if want == domain.RunStateCanceled {
+				assert.Equal(t, "parent run timed out", got.Error)
+			}
+		}
+	})
+
+	// The executor charges a run it times out itself. Both it and the timer watch
+	// the same deadline, so the timer charges the same running run when it is first.
+	for _, tc := range []struct {
+		from  domain.RunStateName
+		mode  domain.ExecutionMode
+		costs int
+	}{
+		{domain.RunStateRunning, domain.ExecutionModeHTTP, 1},
+		{domain.RunStateRunning, domain.ExecutionModeWorker, 1},
+		{domain.RunStateQueued, domain.ExecutionModeHTTP, 0},
+	} {
+		t.Run("RUNS-146 a "+string(tc.from)+" "+string(tc.mode)+" run timed out by its timer records its cost "+strconv.Itoa(tc.costs)+" times", func(t *testing.T) {
+			s := newTimerStack(t)
+			job, err := s.queries.GetJob(ctx, s.jobID)
+			require.NoError(t, err)
+			seeded := testutil.BuildRun(job, &testutil.RunOpts{Status: &tc.from})
+			seeded.ExecutionMode = tc.mode
+			require.NoError(t, s.queries.CreateRun(ctx, seeded))
+			id := seeded.ID
+			_, err = s.db.Pool.Exec(ctx,
+				`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', $1, $2, now())`, id, s.project)
+			require.NoError(t, err)
+
+			require.Equal(t, 1, s.fire(t, store.TimerRunDeadline))
+
+			ended, err := s.queries.GetRun(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateTimedOut, ended.Status)
+			require.Equal(t, tc.mode, ended.ExecutionMode)
+			var recorded, owed int
+			require.NoError(t, s.db.Pool.QueryRow(ctx, `
+				SELECT (SELECT count(*) FROM billing_cost_events WHERE run_id = $1)::int,
+				       (SELECT count(*) FROM run_cost_owed WHERE run_id = $1)::int`, id).Scan(&recorded, &owed))
+			assert.Equal(t, tc.costs, recorded+owed, "one ledger row or one debt for the sweep")
+		})
+	}
 
 	t.Run("DUR-007 the leader sleeps until a timer is due and wakes for a sooner one", func(t *testing.T) {
 		s := newTimerStack(t)
