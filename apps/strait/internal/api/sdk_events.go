@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -51,8 +52,7 @@ func (s *Server) handleSDKEvents(ctx context.Context, input *SDKEventsInput) (*S
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		slog.Error("failed to insert events", "run_id", runID, "events", len(events), "error", err)
-		return nil, internalError("failed to insert events", err)
+		return nil, internalError("failed to insert events", fmt.Errorf("%d events of run %s: %w", len(events), runID, err))
 	}
 	s.publishSDKLogEvents(ctx, runID, events)
 	return &SDKEventsOutput{Body: SDKEventsResponse{Accepted: kept, Dropped: len(events) - kept}}, nil

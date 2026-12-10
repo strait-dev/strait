@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"log/slog"
 
 	"strait/internal/domain"
 	"strait/internal/record"
@@ -147,7 +146,6 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		"new_days": input.Body.Days,
 	})
 	if err != nil {
-		slog.Error("failed to build audit retention update event", "project_id", projectID, "error", err)
 		return nil, internalError("failed to audit retention update", err)
 	}
 	if audit == nil {
@@ -160,7 +158,6 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		}
 		return record.Append(ctx, txStore, audit)
 	}); err != nil {
-		slog.Error("failed to persist audited audit retention setting", "project_id", projectID, "error", err)
 		return nil, internalError("failed to update retention", err)
 	}
 

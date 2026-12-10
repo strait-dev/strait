@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"strait/internal/domain"
@@ -114,8 +113,7 @@ func limitSeamError(check string, err error) error {
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr
 	}
-	slog.Error("limit check failed", "check", check, "error", err)
-	return internalError("limit check failed", err)
+	return internalError("limit check failed", fmt.Errorf("check %v: %w", check, err))
 }
 
 // CostService reads run cost history, per-project cost allocation, and the CSV

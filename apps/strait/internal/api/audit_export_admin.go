@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"log/slog"
 
 	"strait/internal/domain"
 
@@ -71,12 +70,10 @@ func (s *Server) handleUpdateAuditExportCap(ctx context.Context, input *UpdateAu
 
 	oldCap, err := s.store.GetAuditExportRowCap(ctx, projectID)
 	if err != nil {
-		slog.Error("failed to read audit export row cap", "project_id", projectID, "error", err)
 		return nil, internalError("failed to read current cap", err)
 	}
 
 	if err := s.store.SetAuditExportRowCap(ctx, projectID, input.Body.RowCap); err != nil {
-		slog.Error("failed to persist audit export row cap", "project_id", projectID, "error", err)
 		return nil, internalError("failed to update cap", err)
 	}
 	if s.quotaCache != nil {

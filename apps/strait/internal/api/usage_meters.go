@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"log/slog"
+	"fmt"
 	"time"
 
 	"strait/internal/access"
@@ -130,6 +130,5 @@ func usageReadError(op string, err error) error {
 	if mapped := usageAPIError(err); mapped != nil {
 		return mapped
 	}
-	slog.Error("usage meters read failed", "op", op, "error", err)
-	return internalError("failed to read usage", err)
+	return internalError("failed to read usage", fmt.Errorf("%s: %w", op, err))
 }

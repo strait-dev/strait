@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"fmt"
 	"strings"
 	"time"
 
@@ -199,8 +199,7 @@ func (s *Server) handleAdminRetryOutbox(ctx context.Context, input *AdminOutboxM
 		case errors.Is(err, store.ErrOutboxRowConflict):
 			return nil, huma.Error409Conflict("an active retry already exists for this outbox row")
 		default:
-			slog.Error("outbox retry failed", "action", "outbox.retry", "outbox_id", input.OutboxID, "project_id", projectID, "err", err)
-			return nil, internalError("failed to retry quarantined outbox row", err)
+			return nil, internalError("failed to retry quarantined outbox row", fmt.Errorf("outbox row %s: %w", input.OutboxID, err))
 		}
 	}
 
@@ -254,8 +253,7 @@ func (s *Server) handleAdminPurgeOutbox(ctx context.Context, input *AdminOutboxM
 		case errors.Is(err, store.ErrOutboxRowConflict):
 			return nil, huma.Error409Conflict("outbox row state changed during purge")
 		default:
-			slog.Error("outbox purge failed", "action", "outbox.purge", "outbox_id", input.OutboxID, "project_id", projectID, "err", err)
-			return nil, internalError("failed to purge quarantined outbox row", err)
+			return nil, internalError("failed to purge quarantined outbox row", fmt.Errorf("outbox row %s: %w", input.OutboxID, err))
 		}
 	}
 

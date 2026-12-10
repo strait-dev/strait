@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -42,8 +42,7 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 		if errors.Is(err, store.ErrAuditEventNotFound) {
 			return nil, huma.Error404NotFound("audit event not found")
 		}
-		slog.Error("failed to get audit event", "project_id", projectID, "id", input.ID, "error", err)
-		return nil, internalError("failed to get audit event", err)
+		return nil, internalError("failed to get audit event", fmt.Errorf("audit event %s: %w", input.ID, err))
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionAuditSingleRead, "audit", ev.ID, map[string]any{

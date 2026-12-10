@@ -328,8 +328,8 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 		StatusInternalServerError,
 
 		w.Code)
-	require.Contains(t, buf.String(), "dlq purge failed")
-	require.Contains(t, buf.String(), "run_id=run-1")
+	require.Contains(t, buf.String(), "failed to purge dlq run")
+	require.Contains(t, buf.String(), "run run-1 of project proj-1")
 }
 
 // TestHandleAdminListDLQ_MaskedFilter verifies the masked filter is

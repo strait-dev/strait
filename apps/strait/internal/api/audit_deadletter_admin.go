@@ -219,9 +219,7 @@ func (s *Server) handleReplayDeadletter(ctx context.Context, input *ReplayDeadle
 	newEventID := uuid.Must(uuid.NewV7()).String()
 	newEvent, replayed, replayErr := replayer.ReplayAuditEventDeadletter(ctx, input.ID, projectID, newEventID)
 	if replayErr != nil {
-		slog.Error("audit deadletter atomic replay failed",
-			"deadletter_id", input.ID, "project_id", projectID, "error", replayErr)
-		return nil, internalError("failed to replay deadletter into audit chain", replayErr)
+		return nil, internalError("failed to replay deadletter into audit chain", fmt.Errorf("deadletter %s: %w", input.ID, replayErr))
 	}
 	if !replayed || newEvent == nil {
 		return nil, huma.Error404NotFound("deadletter entry not found")
@@ -284,14 +282,12 @@ func (s *Server) handleDropDeadletter(ctx context.Context, input *DropDeadletter
 		"reason":        reason,
 	})
 	if auditErr != nil {
-		slog.Error("failed to build audit deadletter drop event", "id", input.ID, "project_id", projectID, "error", auditErr)
-		return nil, internalError("failed to build audit event", auditErr)
+		return nil, internalError("failed to build audit event", fmt.Errorf("deadletter %s: %w", input.ID, auditErr))
 	}
 
 	dropped, dropErr := dropper.DropAuditEventDeadletterWithAudit(ctx, input.ID, projectID, auditEvent)
 	if dropErr != nil {
-		slog.Error("audit deadletter atomic drop failed", "id", input.ID, "project_id", projectID, "error", dropErr)
-		return nil, internalError("failed to drop deadletter entry", dropErr)
+		return nil, internalError("failed to drop deadletter entry", fmt.Errorf("deadletter %s: %w", input.ID, dropErr))
 	}
 	if !dropped {
 		return nil, huma.Error404NotFound("deadletter entry not found")

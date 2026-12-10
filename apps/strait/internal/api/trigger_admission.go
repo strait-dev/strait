@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -67,8 +67,7 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 	case errors.Is(err, runs.ErrCostBudget):
 		return huma.Error429TooManyRequests("project daily cost budget exceeded")
 	default:
-		slog.Error("failed to evaluate daily cost budget", "project_id", projectID, "error", err)
-		return internalError("failed to evaluate daily cost budget", err)
+		return internalError("failed to evaluate daily cost budget", fmt.Errorf("project %s: %w", projectID, err))
 	}
 }
 

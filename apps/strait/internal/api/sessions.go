@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -157,8 +158,7 @@ func (s *Server) handleRevokeSessions(ctx context.Context, input *RevokeSessions
 		return nil, huma.Error403Forbidden("revoking sessions requires the internal secret")
 	}
 	if err := s.store.RevokeSessions(ctx, input.Body.SessionIDs, time.Now().Add(access.SessionRevocationTTL)); err != nil {
-		slog.Error("failed to revoke sessions", "count", len(input.Body.SessionIDs), "error", err)
-		return nil, internalError("failed to revoke sessions", err)
+		return nil, internalError("failed to revoke sessions", fmt.Errorf("%d sessions: %w", len(input.Body.SessionIDs), err))
 	}
 	return nil, nil
 }

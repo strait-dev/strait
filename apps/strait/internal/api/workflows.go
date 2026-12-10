@@ -217,7 +217,6 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		if errors.As(err, &statusErr) {
 			return nil, err
 		}
-		slog.Error("failed to create workflow", "error", err)
 		return nil, internalError("failed to create workflow", err)
 	}
 
@@ -562,7 +561,6 @@ func (s *Server) persistWorkflowUpdate(ctx context.Context, state *updateWorkflo
 		if errors.As(err, &statusErr) {
 			return err
 		}
-		slog.Error("failed to update workflow", "error", err)
 		return internalError("failed to update workflow", err)
 	}
 	return nil
@@ -741,8 +739,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		if errors.Is(err, domain.ErrWorkflowRunLimit) {
 			return nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
 		}
-		slog.Error("failed to trigger workflow", "error", err, "workflow_id", workflowID)
-		return nil, internalError("failed to trigger workflow", err)
+		return nil, internalError("failed to trigger workflow", fmt.Errorf("workflow %s: %w", workflowID, err))
 	}
 
 	// Stamp audit field -- engine doesn't have access to actor context.
@@ -1197,7 +1194,6 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		if errors.As(err, &statusErr) {
 			return nil, err
 		}
-		slog.Error("failed to clone workflow", "error", err)
 		return nil, internalError("failed to clone workflow", err)
 	}
 
@@ -1234,8 +1230,7 @@ func (s *Server) handleGetActiveVersions(ctx context.Context, input *GetActiveVe
 	}
 	versions, err := s.store.ListActiveWorkflowVersionsScoped(ctx, scope, input.WorkflowID)
 	if err != nil {
-		slog.Error("failed to list active versions", "workflow_id", input.WorkflowID, "error", err)
-		return nil, internalError("failed to list active versions", err)
+		return nil, internalError("failed to list active versions", fmt.Errorf("workflow %s: %w", input.WorkflowID, err))
 	}
 	if versions == nil {
 		versions = []store.ActiveVersion{}

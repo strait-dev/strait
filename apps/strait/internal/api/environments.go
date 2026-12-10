@@ -523,6 +523,5 @@ func environmentAPIError(err error, action string) error {
 		slog.Error("sealing is unavailable", "action", action, "error", err)
 		return huma.Error503ServiceUnavailable("variables cannot be sealed right now")
 	}
-	slog.Error("environment operation failed", "action", action, "error", err)
 	return internalError("failed to "+action+" environment", err)
 }

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"strait/internal/access"
@@ -211,7 +210,6 @@ func budgetAPIError(err error, action string) error {
 	case errors.Is(err, store.ErrProjectDeleted):
 		return huma.Error404NotFound("project not found")
 	default:
-		slog.Error("cost budget request failed", "action", action, "error", err)
 		return internalError("failed to "+action, err)
 	}
 }

@@ -188,9 +188,7 @@ func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID st
 	}
 	quota, err := s.store.GetProjectQuota(ctx, scope)
 	if err != nil {
-		slog.Warn("failed to load project quota while creating api key",
-			"project_id", projectID, "error", err)
-		return nil, internalError("failed to load project quota", err)
+		return nil, internalError("failed to load project quota", fmt.Errorf("project %s: %w", projectID, err))
 	}
 	maxLifetimeDays := 0
 	if quota != nil {

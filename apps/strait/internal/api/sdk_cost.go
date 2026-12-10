@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -69,8 +70,7 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 				return nil, sdkErr
 			}
 		}
-		slog.Error("failed to record run cost", "run_id", input.RunID, "error", err)
-		return nil, internalError("failed to record run cost", err)
+		return nil, internalError("failed to record run cost", fmt.Errorf("run %s: %w", input.RunID, err))
 	}
 	if result.State != result.PreviousState {
 		s.afterBudgetStop(ctx, input.RunID, result)

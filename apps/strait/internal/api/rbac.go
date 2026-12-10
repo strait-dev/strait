@@ -770,8 +770,7 @@ func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.Projec
 		}
 		existing, err := s.store.GetMemberRoleScoped(ctx, scope, m.UserID)
 		if err != nil {
-			slog.Error("member limit check could not read the current member", "project_id", m.ProjectID, "error", err)
-			return internalError("limit check failed", err)
+			return internalError("limit check failed", fmt.Errorf("read the current member of project %s: %w", m.ProjectID, err))
 		}
 		if existing == nil {
 			if err := s.admitCreate(ctx, m.ProjectID, usage.LimitMembers); err != nil {

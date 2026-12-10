@@ -203,12 +203,7 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	}
 	secrets, err := s.store.ListJobSecrets(ctx, scope, job.ID, job.EnvironmentID, 1, nil)
 	if err != nil {
-		slog.Error("failed to check job secrets before endpoint change",
-			"job_id", job.ID,
-			"project_id", job.ProjectID,
-			"error", err,
-		)
-		return internalError("failed to check job secrets", err)
+		return internalError("failed to check job secrets", fmt.Errorf("job %s: %w", job.ID, err))
 	}
 	if len(secrets) > 0 {
 		return huma.Error403Forbidden("changing endpoint for a job with attached secrets requires secrets:write")

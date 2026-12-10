@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -79,8 +78,7 @@ func (s *Server) requireNewRunAllowed(ctx context.Context, projectID string, job
 	case errors.Is(err, projects.ErrProjectNotFound):
 		return huma.Error404NotFound("project not found")
 	default:
-		slog.Error("failed to check project state", "project_id", projectID, "error", err)
-		return internalError("failed to check project state", err)
+		return internalError("failed to check project state", fmt.Errorf("project %s: %w", projectID, err))
 	}
 }
 

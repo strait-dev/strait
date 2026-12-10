@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"strait/internal/access"
@@ -297,8 +298,7 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 		map[string]any{"masked": false},
 	)
 	if err != nil {
-		slog.Error("dlq audit marshal failed", "action", "dlq.unmask", "run_id", input.RunID, "project_id", original.ProjectID, "actor_id", actorID, "err", err)
-		return nil, internalError("failed to audit dlq unmask", err)
+		return nil, internalError("failed to audit dlq unmask", fmt.Errorf("run %s of project %s, actor %q: %w", input.RunID, original.ProjectID, actorID, err))
 	}
 
 	scope, err := requestScopeIn(ctx, original.ProjectID)
@@ -317,14 +317,7 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 		case errors.Is(err, store.ErrRunConflict):
 			return nil, huma.Error409Conflict("run is not in dead_letter status")
 		default:
-			slog.Error("dlq unmask failed",
-				"action", "dlq.unmask",
-				"run_id", input.RunID,
-				"project_id", original.ProjectID,
-				"actor_id", actorID,
-				"err", err,
-			)
-			return nil, internalError("failed to unmask dlq run", err)
+			return nil, internalError("failed to unmask dlq run", fmt.Errorf("run %s of project %s, actor %q: %w", input.RunID, original.ProjectID, actorID, err))
 		}
 	}
 
@@ -368,8 +361,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 		map[string]any{"deleted": true},
 	)
 	if err != nil {
-		slog.Error("dlq audit marshal failed", "action", "dlq.purge", "run_id", input.RunID, "project_id", original.ProjectID, "actor_id", actorID, "err", err)
-		return nil, internalError("failed to audit dlq purge", err)
+		return nil, internalError("failed to audit dlq purge", fmt.Errorf("run %s of project %s, actor %q: %w", input.RunID, original.ProjectID, actorID, err))
 	}
 
 	scope, err := requestScopeIn(ctx, original.ProjectID)
@@ -388,14 +380,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 		case errors.Is(err, store.ErrRunConflict):
 			return nil, huma.Error409Conflict("run is not in dead_letter status")
 		default:
-			slog.Error("dlq purge failed",
-				"action", "dlq.purge",
-				"run_id", input.RunID,
-				"project_id", original.ProjectID,
-				"actor_id", actorID,
-				"err", err,
-			)
-			return nil, internalError("failed to purge dlq run", err)
+			return nil, internalError("failed to purge dlq run", fmt.Errorf("run %s of project %s, actor %q: %w", input.RunID, original.ProjectID, actorID, err))
 		}
 	}
 

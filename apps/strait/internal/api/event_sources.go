@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -451,8 +452,7 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 
 	secret, err := s.encryptor.Decrypt(source.SignatureSecretEnc)
 	if err != nil {
-		slog.Error("failed to decrypt event source signature secret", "source_id", source.ID, "error", err)
-		return "", internalError("signature verification failed", err)
+		return "", internalError("signature verification failed", fmt.Errorf("event source %s: %w", source.ID, err))
 	}
 	if err := webhook.ValidateSignature(source.SignatureAlgorithm, string(secret), payload, sigHeader); err != nil {
 		slog.Warn("event source signature validation failed", "source_id", source.ID, "error", err)

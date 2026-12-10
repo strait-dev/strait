@@ -72,7 +72,6 @@ type DeviceCodeOutput struct{ Body deviceCodeResponse }
 
 func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*DeviceCodeOutput, error) {
 	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
-		slog.Error("failed to cleanup expired device codes before issuing new code", "error", err)
 		return nil, internalError("failed to cleanup expired device codes", err)
 	}
 	dc, err := generateDeviceCode()
@@ -85,7 +84,6 @@ func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*Dev
 	}
 	expiresAt := time.Now().Add(deviceCodeExpiresIn * time.Second)
 	if err := s.store.CreateDeviceCode(ctx, dc, uc, "", []string{}, expiresAt); err != nil {
-		slog.Error("failed to create device code", "error", err)
 		return nil, internalError("failed to create device code", err)
 	}
 	return &DeviceCodeOutput{Body: deviceCodeResponse{DeviceCode: dc, UserCode: uc, VerificationURL: "/cli/authorize", ExpiresIn: deviceCodeExpiresIn, Interval: deviceCodePollInterval}}, nil
@@ -103,7 +101,6 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 		return nil, huma.Error400BadRequest("grant_type must be device_code")
 	}
 	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
-		slog.Error("failed to cleanup expired device codes before token exchange", "error", err)
 		return nil, internalError("failed to cleanup expired device codes", err)
 	}
 	row, err := s.store.GetDeviceCodeByDeviceCode(ctx, req.DeviceCode)
@@ -246,9 +243,7 @@ func (s *Server) cliAPIKeyExpiry(ctx context.Context, projectID string) (*time.T
 	}
 	quota, err := s.store.GetProjectQuota(ctx, scope)
 	if err != nil {
-		slog.Warn("failed to load project quota while approving device code",
-			"project_id", projectID, "error", err)
-		return nil, internalError("failed to load project quota", err)
+		return nil, internalError("failed to load project quota", fmt.Errorf("project %s: %w", projectID, err))
 	}
 	if quota != nil && quota.MaxKeyLifetimeDays > 0 && quota.MaxKeyLifetimeDays < lifetimeDays {
 		lifetimeDays = quota.MaxKeyLifetimeDays

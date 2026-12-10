@@ -192,10 +192,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		var buf bytes.Buffer
 		written, err := s.streamAuditByFormat(ctx, format, io.MultiWriter(&buf, mac), nil, false, projectID, page)
 		if err != nil {
-			slog.Warn("audit export generation error",
-				"err", err, "project_id", projectID, "format", format,
-				"rows_written", written.Count)
-			return nil, internalError("failed to generate audit export", err)
+			return nil, internalError("failed to generate audit export", fmt.Errorf("format %v after %d rows: %w", format, written.Count, err))
 		}
 		sig := hex.EncodeToString(mac.Sum(nil))
 		w.Header().Set("X-Audit-Signature", fmt.Sprintf("sha256=%s", sig))

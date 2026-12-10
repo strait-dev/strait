@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -102,7 +101,6 @@ func projectAPIError(err error, action string) error {
 	case errors.Is(err, projects.ErrInvalidSettings):
 		return huma.Error400BadRequest(err.Error())
 	}
-	slog.Error("project operation failed", "action", action, "error", err)
 	return internalError("failed to "+action+" project", err)
 }
 
@@ -166,7 +164,6 @@ func (s *Server) handleGetProject(ctx context.Context, input *GetProjectInput) (
 		if errors.Is(err, store.ErrProjectNotFound) {
 			return nil, huma.Error404NotFound("project not found")
 		}
-		slog.Error("failed to get project", "error", err)
 		return nil, internalError("failed to get project", err)
 	}
 

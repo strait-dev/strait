@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -440,8 +441,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		slog.Error("failed to insert event", "run_id", runID, "error", err)
-		return nil, internalError("failed to insert event", err)
+		return nil, internalError("failed to insert event", fmt.Errorf("run %s: %w", runID, err))
 	}
 	s.publishSDKLogEvents(ctx, runID, []*domain.RunEvent{event})
 	return &SDKLogOutput{Body: event}, nil
@@ -475,8 +475,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 		if sdkErr := s.guardedSDKMutationError(ctx, eventErr); sdkErr != nil {
 			return nil, sdkErr
 		}
-		slog.Error("failed to insert progress event", "run_id", runID, "error", eventErr)
-		return nil, internalError("failed to insert event", eventErr)
+		return nil, internalError("failed to insert event", fmt.Errorf("run %s: %w", runID, eventErr))
 	}
 	if s.pubsub != nil {
 		payload, err := marshalSDKProgressEventPayload(runID, req.Message, req.Percent, req.Step, req.ETASeconds, time.Now().UTC())
@@ -545,8 +544,7 @@ func (s *Server) handleSDKHeartbeat(ctx context.Context, input *SDKRunIDInput) (
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		slog.Error("failed to update heartbeat", "run_id", input.RunID, "error", err)
-		return nil, internalError("failed to update heartbeat", err)
+		return nil, internalError("failed to update heartbeat", fmt.Errorf("run %s: %w", input.RunID, err))
 	}
 	return &SDKHeartbeatOutput{Body: map[string]string{"status": "ok"}}, nil
 }

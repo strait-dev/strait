@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -57,7 +56,6 @@ func (s *Server) handleRotateAuditSigningKey(ctx context.Context, input *RotateA
 	actorID := actorFromContext(ctx)
 	newEpoch, err := s.store.RotateAuditSigningKey(ctx, projectID, actorID)
 	if err != nil {
-		slog.Error("failed to rotate audit signing key", "project_id", projectID, "error", err)
 		return nil, internalError("failed to rotate audit signing key", err)
 	}
 

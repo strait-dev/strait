@@ -355,6 +355,5 @@ func secretAPIError(err error, action string) error {
 		slog.Error("sealing is unavailable", "action", action, "error", err)
 		return huma.Error503ServiceUnavailable("secrets cannot be sealed right now")
 	}
-	slog.Error("secret operation failed", "action", action, "error", err)
 	return internalError("failed to "+action+" secret", err)
 }
