@@ -1188,6 +1188,10 @@
             },
             "type": "object"
           },
+          "timeout_secs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "ttl_secs": {
             "format": "int64",
             "type": "integer"
@@ -7445,6 +7449,10 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "timeout_secs": {
+            "format": "int64",
+            "type": "integer"
           },
           "ttl_secs": {
             "format": "int64",

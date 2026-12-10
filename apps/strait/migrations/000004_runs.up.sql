@@ -477,6 +477,9 @@ CREATE TABLE runs (
     failure_reason text,
     attempt integer DEFAULT 1 NOT NULL,
     max_attempts integer DEFAULT 1 NOT NULL,
+    -- Attempt timeout this run has in place of its job's, from its trigger or its workflow
+    -- step. 0 means the job's.
+    timeout_secs_override integer DEFAULT 0 NOT NULL,
     queue_name text DEFAULT 'default'::text NOT NULL,
     priority integer DEFAULT 0 NOT NULL,
     concurrency_key text,

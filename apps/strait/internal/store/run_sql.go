@@ -319,7 +319,7 @@ func runInsertEffects(guards int) string {
 
 // runInsertHeartbeatArg is the number of the heartbeat parameter, which is the last one so that a
 // statement with no attempt to open has no parameter it leaves out.
-const runInsertHeartbeatArg = "39"
+const runInsertHeartbeatArg = "40"
 
 // RunHeartbeatColumn is the last heartbeat of the current attempt of runs alias r.
 func RunHeartbeatColumn(r string) string {
@@ -348,7 +348,7 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"job_version", "created_at", "workflow_step_run_id", "dispatch_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", "tags", "version_id", "created_by", "batch_id",
 		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
-		"deadline_at",
+		"deadline_at", "timeout_secs_override",
 	}
 	for i, column := range columns {
 		switch {
@@ -444,7 +444,8 @@ const runInsertColumns = `id, project_id, environment_id, definition_id, version
 	dispatch_mode, payload, result, error, metadata, tags, debug_mode, dispatch_trace,
 	parent_run_id, root_run_id, workflow_step_run_id, replay_of_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
-	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at`
+	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at,
+	timeout_secs_override`
 
 // runInsertState is the state a run is created in. A run made to follow its schedule ($38) is
 // scheduled while its scheduled time is ahead of the database clock and queued when it is not;
@@ -474,7 +475,8 @@ const runInsertValues = `$1::uuid, j.project_id, j.environment_id, j.id, COALESC
 	CASE WHEN ` + runInsertState + ` = 'queued' THEN now() END,
 	$32::timestamptz, $33::timestamptz, GREATEST($31::timestamptz, now()) + $34::interval, now() + $35::interval,
 	GREATEST($31::timestamptz, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF($36::int, 0),
-		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0))`
+		CASE WHEN v.version = j.version THEN j.run_timeout_secs ELSE v.run_timeout_secs END), 0)),
+	$39::int`
 
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
@@ -722,6 +724,7 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 			run.RunTimeoutSecsOverride,
 			canaryBucket,
 			followsSchedule,
+			run.TimeoutSecsOverride,
 		},
 	}
 	if running {

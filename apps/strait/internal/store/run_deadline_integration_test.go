@@ -21,6 +21,35 @@ func listedRunIDs(runs []domain.JobRun) []string {
 	return lo.Map(runs, func(run domain.JobRun, _ int) string { return run.ID })
 }
 
+func TestAttemptTimeoutIsStoredOnTheRun(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+
+	t.Run("RUNS-131 the run keeps its attempt timeout and the job version keeps its own", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-attempt-timeout"))
+		own := baseRun(job, newID())
+		own.TimeoutSecsOverride = job.TimeoutSecs + 7
+		require.NoError(t, q.CreateRun(ctx, own))
+		plain := baseRun(job, newID())
+		require.NoError(t, q.CreateRun(ctx, plain))
+
+		got, err := q.GetRun(ctx, own.ID)
+		require.NoError(t, err)
+		assert.Equal(t, job.TimeoutSecs+7, got.TimeoutSecsOverride)
+
+		got, err = q.GetRun(ctx, plain.ID)
+		require.NoError(t, err)
+		assert.Zero(t, got.TimeoutSecsOverride)
+
+		var versionSecs int
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT timeout_secs FROM job_versions WHERE job_id = $1 AND version = $2`,
+			job.ID, got.JobVersion).Scan(&versionSecs))
+		assert.Equal(t, job.TimeoutSecs, versionSecs)
+	})
+}
+
 func TestRunTimeoutIsStoredOnTheRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

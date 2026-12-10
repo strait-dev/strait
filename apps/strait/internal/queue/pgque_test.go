@@ -3977,9 +3977,9 @@ func (r *pgQueClaimedRunRows) Next() bool {
 
 func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 	// The claim query appends a no-budget flag to the run columns; the other
-	// run-returning statements scan the plain 38.
-	if len(dest) != 38 && len(dest) != 39 {
-		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 38 or 39", len(dest))
+	// run-returning statements scan the plain 39.
+	if len(dest) != 39 && len(dest) != 40 {
+		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 39 or 40", len(dest))
 	}
 	run := r.values[r.idx-1]
 	now := time.Now()
@@ -4021,17 +4021,18 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 		func() error { return assignStringPtrDest(dest[34], nil) },
 		func() error { return assignIntDest(dest[35], run.MaxAttempts) },
 		func() error { return assignTimePtrDest(dest[36], run.DeadlineAt) },
+		func() error { return assignIntDest(dest[37], run.TimeoutSecsOverride) },
 		func() error {
-			generation, ok := dest[37].(*int64)
+			generation, ok := dest[38].(*int64)
 			if !ok {
-				return fmt.Errorf("destination %T is not *int64", dest[37])
+				return fmt.Errorf("destination %T is not *int64", dest[38])
 			}
 			*generation = max(run.ClaimGeneration, 1)
 			return nil
 		},
 	}
-	if len(dest) == 39 {
-		assignments = append(assignments, func() error { return assignBoolDest(dest[38], run.NoCostBudget) })
+	if len(dest) == 40 {
+		assignments = append(assignments, func() error { return assignBoolDest(dest[39], run.NoCostBudget) })
 	}
 	for _, assign := range assignments {
 		if err := assign(); err != nil {

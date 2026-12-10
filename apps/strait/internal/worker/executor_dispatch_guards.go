@@ -87,7 +87,7 @@ func (e *Executor) prefetchDispatchGuards(
 }
 
 func (e *Executor) shouldLoadAdaptiveTimeoutStats(policy executionPolicy) bool {
-	return e != nil && e.adaptiveTimeoutEnabled && policy.timeoutSecs > 0
+	return e != nil && e.adaptiveTimeoutEnabled && policy.timeoutSecs > 0 && !policy.timeoutFromTrigger
 }
 
 func (e *Executor) checkEndpointGuards(

@@ -31,6 +31,11 @@ type TriggerRequest struct {
 	// of the job's run timeout. Zero keeps the job's. Like DebugMode, a
 	// debounced or batched trigger does not carry it.
 	RunTimeoutSecs int `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
+	// TimeoutSecs bounds each attempt of this run, in place of the job's timeout_secs. Zero
+	// keeps the job's. It cannot exceed 86400, as a job's cannot, nor the run timeout of the
+	// run. Adaptive timeouts do not stretch it. Like DebugMode, a debounced or batched
+	// trigger does not carry it. checkAttemptTimeout bounds it, which answers 400.
+	TimeoutSecs int `json:"timeout_secs,omitempty"`
 	// Version pins the run to one version of the job instead of the current one.
 	Version int `json:"version,omitempty" validate:"omitempty,min=1"`
 }
@@ -38,6 +43,8 @@ type TriggerRequest struct {
 const (
 	maxTriggerTTLSecs = 30 * 24 * 60 * 60
 	maxRunTimeoutSecs = 30 * 24 * 60 * 60
+	// maxAttemptTimeoutSecs bounds the attempt timeout of a job or of one run.
+	maxAttemptTimeoutSecs = 24 * 60 * 60
 	// maxRunAttempts bounds the attempt budget of a job or of one run.
 	maxRunAttempts = 100
 )
@@ -73,6 +80,9 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 	}
 	job, err = s.pinTriggerVersion(ctx, job, req.Version)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAttemptTimeout("timeout_secs", job, req.TimeoutSecs, req.RunTimeoutSecs); err != nil {
 		return nil, err
 	}
 

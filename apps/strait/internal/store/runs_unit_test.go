@@ -30,8 +30,8 @@ func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
 	*(dest[24].(*bool)) = true
 	*(dest[26].(*int)) = 4
 	*(dest[33].(*bool)) = true
-	if len(dest) > 37 {
-		*(dest[37].(*int64)) = 42
+	if len(dest) > 38 {
+		*(dest[38].(*int64)) = 42
 	}
 
 	if !includeOptional {
@@ -122,7 +122,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Equal(t, 1, run.Attempt)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
-		require.Len(t, args, 38)
+		require.Len(t, args, 39)
 		require.Equal(t, run.ID, args[0])
 		require.Nil(t, args[3], "job version id")
 		require.Equal(t, domain.RunStateQueued, args[5], "the run goes in asking to follow its schedule")

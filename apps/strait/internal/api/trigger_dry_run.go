@@ -71,6 +71,9 @@ func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req T
 	if err := ensureJobTriggerable(job); err != nil {
 		return nil, err
 	}
+	if err := checkAttemptTimeout("timeout_secs", job, req.TimeoutSecs, req.RunTimeoutSecs); err != nil {
+		return nil, err
+	}
 
 	if err := validateTriggerScheduledAt(req.ScheduledAt); err != nil {
 		return nil, err
@@ -193,7 +196,7 @@ func dryRunJobInfo(job *domain.Job, req TriggerRequest) *DryRunJobInfo {
 		Slug:          job.Slug,
 		ExecutionMode: job.ExecutionMode,
 		Queue:         job.Queue,
-		TimeoutSecs:   job.TimeoutSecs,
+		TimeoutSecs:   cmp.Or(req.TimeoutSecs, job.TimeoutSecs),
 		MaxAttempts:   cmp.Or(req.MaxAttempts, job.MaxAttempts),
 
 		RunTimeoutSecs: cmp.Or(req.RunTimeoutSecs, job.RunTimeoutSecs),

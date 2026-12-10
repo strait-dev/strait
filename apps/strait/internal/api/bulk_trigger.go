@@ -27,6 +27,7 @@ type BulkTriggerItem struct {
 	ConcurrencyKey string            `json:"concurrency_key,omitempty"`
 	MaxAttempts    int               `json:"max_attempts,omitempty"`
 	RunTimeoutSecs int               `json:"run_timeout_secs,omitempty"`
+	TimeoutSecs    int               `json:"timeout_secs,omitempty"`
 }
 
 type BulkTriggerResult struct {

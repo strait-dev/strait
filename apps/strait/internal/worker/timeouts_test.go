@@ -97,6 +97,63 @@ func TestRunTimeoutDuringACall(t *testing.T) {
 	})
 }
 
+func TestRunAttemptTimeout(t *testing.T) {
+	t.Parallel()
+
+	// run calls an endpoint that answers after delay, for a job with an attempt timeout of
+	// jobSecs and a run that asks for runSecs. A job's p95 of p95Secs feeds adaptive timeouts.
+	run := func(t *testing.T, delay time.Duration, jobSecs, runSecs int, p95Secs float64) (*mockExecutorStore, *domain.Job) {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(delay):
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}
+		}))
+		t.Cleanup(server.Close)
+		job := testJob(server.URL, 3, jobSecs)
+		store := &mockExecutorStore{
+			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
+			getJobHealthStatsFn: func(context.Context, string, time.Time) (*orcstore.JobHealthStats, error) {
+				return &orcstore.JobHealthStats{P95DurationSecs: p95Secs}, nil
+			},
+		}
+		exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
+		exec.adaptiveTimeoutEnabled = p95Secs > 0
+		attempt := testRun(1)
+		attempt.TimeoutSecsOverride = runSecs
+
+		exec.execute(context.Background(), attempt)
+
+		return store, job
+	}
+
+	t.Run("RUNS-131 a shorter timeout on the run ends its call and the run retries", func(t *testing.T) {
+		t.Parallel()
+		store, job := run(t, 3*time.Second, 30, 1, 0)
+
+		requireStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
+		assert.Equal(t, 30, job.TimeoutSecs, "the job keeps its own timeout")
+	})
+
+	t.Run("RUNS-131 a longer timeout on the run lets a slow call finish", func(t *testing.T) {
+		t.Parallel()
+		store, job := run(t, 1500*time.Millisecond, 1, 10, 0)
+
+		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateCompleted)
+		assert.Equal(t, 1, job.TimeoutSecs, "the job keeps its own timeout")
+	})
+
+	t.Run("RUNS-131 adaptive timeouts do not stretch the timeout the run asked for", func(t *testing.T) {
+		t.Parallel()
+		store, _ := run(t, 3*time.Second, 30, 1, 20)
+
+		requireStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
+	})
+}
+
 func TestAttemptContextStaysInsideTheRunTimeout(t *testing.T) {
 	t.Parallel()
 

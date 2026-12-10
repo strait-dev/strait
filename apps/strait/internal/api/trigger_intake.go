@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -94,6 +95,20 @@ func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerReq
 	}
 	if err := validateTriggerScheduledAt(req.ScheduledAt); err != nil {
 		return huma.Error400BadRequest(err.Error())
+	}
+	return nil
+}
+
+// checkAttemptTimeout refuses an attempt timeout asked for a run of job that is outside what a
+// job's can be, or that the run timeout of the run would never let an attempt reach. field names
+// the value in the error.
+func checkAttemptTimeout(field string, job *domain.Job, timeoutSecs, runTimeoutSecs int) error {
+	if timeoutSecs < 0 || timeoutSecs > maxAttemptTimeoutSecs {
+		return huma.Error400BadRequest(fmt.Sprintf("%s must be between 0 and %d", field, maxAttemptTimeoutSecs))
+	}
+	limit := cmp.Or(runTimeoutSecs, job.RunTimeoutSecs)
+	if limit > 0 && timeoutSecs > limit {
+		return huma.Error400BadRequest(fmt.Sprintf("%s must not exceed the run timeout of %d seconds", field, limit))
 	}
 	return nil
 }

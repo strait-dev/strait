@@ -63,6 +63,8 @@ type executionPolicy struct {
 	retryDelaysSecs  []int
 	retryJitterPct   *int
 	retryOn          []domain.FailureReason
+	// timeoutFromTrigger marks a timeout the run's trigger asked for, which nothing stretches.
+	timeoutFromTrigger bool
 }
 
 func (p executionPolicy) retryRules() domain.RetryPolicy {

@@ -265,7 +265,7 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	if req.TimeoutSecs == 0 {
 		req.TimeoutSecs = s.defaultJobTimeoutSecs()
 	}
-	if req.TimeoutSecs > 86400 {
+	if req.TimeoutSecs > maxAttemptTimeoutSecs {
 		return huma.Error400BadRequest("timeout_secs must not exceed 86400 (24 hours)")
 	}
 	if req.RetryPriorityBoost == 0 {

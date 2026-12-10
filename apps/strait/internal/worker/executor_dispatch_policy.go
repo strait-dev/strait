@@ -28,9 +28,15 @@ func defaultExecutionPolicy(job *domain.Job) executionPolicy {
 	}
 }
 
-// forRun applies the attempt budget the run carries.
+// forRun applies the attempt budget and the attempt timeout the run carries. A workflow run's
+// timeout is its step's, which adaptive timeouts may stretch as they do a job's; one a trigger
+// asked for is kept as asked.
 func (p executionPolicy) forRun(run *domain.JobRun) executionPolicy {
 	p.maxAttempts = run.AttemptBudget(p.maxAttempts)
+	if run.TimeoutSecsOverride > 0 {
+		p.timeoutSecs = run.TimeoutSecsOverride
+		p.timeoutFromTrigger = run.WorkflowStepRunID == ""
+	}
 	return p
 }
 

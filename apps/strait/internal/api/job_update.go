@@ -195,7 +195,7 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 		job.MaxAttempts = *req.MaxAttempts
 	}
 	if req.TimeoutSecs != nil {
-		if *req.TimeoutSecs > 86400 {
+		if *req.TimeoutSecs > maxAttemptTimeoutSecs {
 			return huma.Error400BadRequest("timeout_secs must not exceed 86400 (24 hours)")
 		}
 		job.TimeoutSecs = *req.TimeoutSecs
