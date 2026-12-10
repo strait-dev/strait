@@ -400,6 +400,8 @@ type typedAPIError struct {
 	status   int
 	apiError APIError
 	headers  map[string]string
+	// cause is what the log records of an answer the API chose over a failure.
+	cause error
 }
 
 func (e *typedAPIError) Error() string {

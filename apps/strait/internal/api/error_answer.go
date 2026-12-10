@@ -25,7 +25,7 @@ type errorAnswer struct {
 	body    APIError
 	headers map[string]string
 	// cause is what the log records. It is nil when the API itself chose to
-	// refuse, which needs no line.
+	// refuse, which needs no line outside a bulk request.
 	cause error
 }
 
@@ -39,7 +39,7 @@ func answerOf(err error) errorAnswer {
 	}
 	var typed *typedAPIError
 	if errors.As(err, &typed) {
-		return errorAnswer{status: typed.status, body: typed.apiError, headers: typed.headers}
+		return errorAnswer{status: typed.status, body: typed.apiError, headers: typed.headers, cause: typed.cause}
 	}
 	var statusErr huma.StatusError
 	if errors.As(err, &statusErr) {
@@ -62,10 +62,16 @@ func answerOfCause(cause error) errorAnswer {
 	if errors.Is(cause, workflow.ErrProjectNotRunnable) {
 		return errorAnswer{status: http.StatusNotFound, body: APIError{Message: "project not found or not active"}, cause: cause}
 	}
-	if store.IsTxConflict(cause) || errors.Is(store.ClassifyDBError(cause), store.ErrLockTimeout) {
+	if isConcurrentWrite(cause) {
 		return errorAnswer{status: http.StatusServiceUnavailable, body: APIError{Message: concurrentWriteMessage}, cause: cause}
 	}
 	return errorAnswer{status: http.StatusInternalServerError, body: APIError{Message: internalErrorMessage}, cause: cause}
+}
+
+// isConcurrentWrite reports a statement that lost to another transaction, or
+// gave up waiting for it: sending the request again may succeed.
+func isConcurrentWrite(err error) bool {
+	return store.IsTxConflict(err) || errors.Is(store.ClassifyDBError(err), store.ErrLockTimeout)
 }
 
 // log records the cause of an answer: a failure of the server as an error, a

@@ -13,7 +13,9 @@ import (
 // usageAPIError maps an error from the Usage module to the error the caller sees, or nil
 // when err is not a usage error. A limit refusal is 429 with code limit_exceeded and the
 // limit, the amount used, and the reset time (REST-088). A usage store that cannot answer
-// is 503 with code service_degraded (REST-089); the cause is not sent to the client.
+// is 503 with code service_degraded (REST-089); the cause is logged and not sent to the
+// client. A check that deadlocked or timed out on its lock is answered like any other
+// write that lost to a concurrent one.
 func usageAPIError(err error) error {
 	var over *usage.OverLimitError
 	if errors.As(err, &over) {
@@ -36,7 +38,12 @@ func usageAPIError(err error) error {
 		return &typedAPIError{status: http.StatusTooManyRequests, apiError: body, headers: headers}
 	}
 	if errors.Is(err, usage.ErrServiceDegraded) {
+		// A check that lost to a concurrent write says nothing of the usage store.
+		if isConcurrentWrite(err) {
+			return internalError("usage check lost to a concurrent write", err)
+		}
 		return &typedAPIError{
+			cause:    err,
 			status:   http.StatusServiceUnavailable,
 			apiError: APIError{Code: ErrorCodeServiceDegraded, Message: "usage service degraded, retry shortly"},
 			headers:  map[string]string{"Retry-After": "5"},

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -32,7 +33,11 @@ func (s *Server) runItem(ctx context.Context, op string, fn func(context.Context
 		return nil
 	}
 	answer := answerOf(err)
-	answer.log(ctx, op, attrs...)
+	// A request that is refused as a whole answers its caller with the reason. An
+	// item is one line among many, so a refusal the API chose is logged too.
+	logged := answer
+	logged.cause = cmp.Or(logged.cause, err)
+	logged.log(ctx, op, attrs...)
 	failure := &itemFailure{err: err, status: answer.status, message: answer.body.Message}
 	if answer.status < http.StatusInternalServerError {
 		return failure

@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -153,5 +155,60 @@ func TestResourceLimitOnCreate(t *testing.T) {
 
 		require.Equal(t, http.StatusCreated, w.Code)
 		assert.Equal(t, 1, created)
+	})
+}
+
+func TestUsageCheckThatLosesToAnotherWrite(t *testing.T) {
+	send := func(t *testing.T, limitErr error, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		ms := &APIStoreMock{CreateJobFunc: func(context.Context, *domain.Job) error { return nil }}
+		srv := newResourceLimitServer(t, ms, &fakeResourceLimit{err: limitErr})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, authedRequest(http.MethodPost, path, body))
+		return rec
+	}
+	item := `{"project_id":"proj-1","name":"Job","slug":"job","endpoint_url":"https://example.com"}`
+	lost := func(code string) error {
+		return &usage.DegradedError{Op: "lock", Err: &pgconn.PgError{Code: code, Message: "lost the lock " + code}}
+	}
+
+	for name, code := range map[string]string{"deadlock": "40P01", "lock timeout": "55P03"} {
+		t.Run("REST-301 a "+name+" on a usage lock asks for a retry and is logged", func(t *testing.T) {
+			logs := captureRunsLogs(t)
+
+			rec := send(t, lost(code), "/v1/jobs/", item)
+
+			assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), concurrentWriteMessage)
+			assert.Contains(t, logs.String(), "lost the lock "+code)
+
+			rec = send(t, lost(code), "/v1/jobs/batch", `{"jobs":[`+item+`]}`)
+
+			assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), concurrentWriteMessage)
+			assert.Contains(t, logs.String(), `"message":"batch job create"`)
+		})
+	}
+
+	t.Run("REST-301 a usage store that cannot answer is logged with its cause", func(t *testing.T) {
+		logs := captureRunsLogs(t)
+
+		rec := send(t, &usage.DegradedError{Op: "count jobs", Err: errors.New("usage store is away")}, "/v1/jobs/batch", `{"jobs":[`+item+`]}`)
+
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "usage service degraded")
+		assert.NotContains(t, rec.Body.String(), "usage store is away")
+		assert.Contains(t, logs.String(), "usage store is away")
+	})
+
+	t.Run("REST-302 an item the API refuses is logged", func(t *testing.T) {
+		logs := captureRunsLogs(t)
+
+		rec := send(t, &usage.OverLimitError{ProjectID: "proj-1", Kind: "jobs", Limit: 1, Used: 1}, "/v1/jobs/batch", `{"jobs":[`+item+`]}`)
+
+		assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Contains(t, logs.String(), `"message":"batch job create"`)
+		assert.Contains(t, logs.String(), "project limit reached: jobs")
+		assert.Contains(t, logs.String(), `"index":0`)
 	})
 }
