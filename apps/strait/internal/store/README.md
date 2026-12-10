@@ -124,6 +124,11 @@ created by Strait v1 is refused.
   none of their rows can have. A parameter only some shapes use is the last one (the insert's heartbeat), so
   the statement never leaves a gap in its numbering. A new effect on these statements joins a shape, and
   `run_slim_statements_test.go` and `TestRunInsertSQLMemoMatchesTheBuilder` fix which shapes carry which.
+- **An update of a row others rewrite never joins `changed`.** `changed` is a union that is inlined where
+  it is read. When a concurrent write (a heartbeat on an attempt) lands after the statement's snapshot,
+  Postgres checks the new row against the row it was joined to, cannot find that row again in the union,
+  and skips the update without an error. `run_attempt_close` joins the materialized `run_closing`; a new
+  update or delete of that kind does the same, or reads `moved`.
 - **The database clock decides due.** Statements add a delay to `now()`; a caller that has a `time.Time` on
   its own clock hands it over and the store converts it to a delay (`db_clock.go`), so a skewed process moves
   neither the delay nor the due time. What deletes by age reads `DatabaseTime`, and `CostBudgetSet.Now` is

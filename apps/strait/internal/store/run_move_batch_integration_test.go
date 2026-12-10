@@ -12,6 +12,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -379,4 +380,49 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 			assert.JSONEq(t, want, got)
 		})
 	}
+}
+
+// A heartbeat commits between the moment a batch move takes its snapshot and the moment it writes
+// the attempts, which makes Postgres recheck each attempt row against the moved runs.
+func TestMoveRunsClosesAttemptsAHeartbeatRewrote(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	q := mustStore(t)
+
+	t.Run("DUR-062 every run a batch move ends has its attempt closed", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-batch-heartbeat")
+		var ids []string
+		var moves []store.RunMove
+		for range 5 {
+			run, claim := batchRun(t, ctx, q, project)
+			ids = append(ids, run.ID)
+			moves = append(moves, completion(run, claim))
+		}
+
+		holder, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+		_, err = holder.Exec(ctx, `SELECT id FROM runs WHERE id = ANY($1::uuid[]) FOR NO KEY UPDATE`, ids)
+		require.NoError(t, err)
+
+		var wg conc.WaitGroup
+		var results []error
+		var moveErr error
+		wg.Go(func() { results, moveErr = q.MoveRuns(ctx, moves) })
+		waitForLockWait(t, ctx)
+
+		require.NoError(t, q.BatchUpdateHeartbeat(ctx, ids))
+		require.NoError(t, holder.Rollback(ctx))
+		wg.Wait()
+		require.NoError(t, moveErr)
+		for _, result := range results {
+			require.NoError(t, result)
+		}
+
+		var open int
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM run_attempts WHERE run_id = ANY($1::uuid[]) AND outcome IS NULL`, ids).Scan(&open))
+		assert.Zero(t, open, "attempts left open on completed runs")
+	})
 }

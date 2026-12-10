@@ -14,6 +14,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -642,15 +643,21 @@ func TestJobCountersAfterKills(t *testing.T) {
 	t.Logf("kill loop: %s", stats)
 	t.Logf("runs: %s", rep)
 
-	var slotDrift, slots, strayAttempts int
+	var slotDrift, slots int
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		SELECT
 		    (SELECT count(*) FROM runs r LEFT JOIN run_slots sl ON sl.run_id = r.id
 		     WHERE r.project_id = $1 AND (r.state = 'running') <> (sl.run_id IS NOT NULL))::int,
-		    (SELECT count(*) FROM run_slots WHERE project_id = $1)::int,
-		    (SELECT count(*) FROM run_attempts a JOIN runs r ON r.id = a.run_id
-		     WHERE r.project_id = $1 AND a.outcome IS NULL AND r.state <> 'running')::int`,
-		s.ProjectID()).Scan(&slotDrift, &slots, &strayAttempts))
+		    (SELECT count(*) FROM run_slots WHERE project_id = $1)::int`,
+		s.ProjectID()).Scan(&slotDrift, &slots))
+	rows, err := s.DB.Query(ctx, `
+		SELECT format('run %s is %s, attempt %s of %s open, started %s, heartbeat %s, finished %s',
+		              r.id, r.state, a.attempt_number, r.attempt, a.started_at, a.heartbeat_at, r.finished_at)
+		FROM run_attempts a JOIN runs r ON r.id = a.run_id
+		WHERE r.project_id = $1 AND a.outcome IS NULL AND r.state <> 'running'`, s.ProjectID())
+	require.NoError(t, err)
+	strayAttempts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
 
 	var deadLetterRuns int
 	require.NoError(t, s.DB.QueryRow(ctx,
@@ -659,7 +666,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	deadLetterCounted, err := store.New(s.DB).DLQDepthByProject(ctx, s.ProjectID())
 	require.NoError(t, err)
 	t.Logf("slot drift %d (%d slots held, %d open attempts of runs that are not running); dead_letter runs %d, counted %d",
-		slotDrift, slots, strayAttempts, deadLetterRuns, deadLetterCounted)
+		slotDrift, slots, len(strayAttempts), deadLetterRuns, deadLetterCounted)
 
 	byJob := make(map[string]map[domain.RunStateName]int)
 	for name, jobID := range map[string]string{"limited": limited, "doomed": doomed} {
@@ -674,7 +681,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	t.Run("DUR-062 the active counter returns to zero after crashes", func(t *testing.T) {
 		assert.Zero(t, slotDrift, "runs whose slot does not match their state")
 		assert.Zero(t, slots, "slots held with no run running")
-		assert.Zero(t, strayAttempts, "open attempts of runs that are not running")
+		assert.Empty(t, strayAttempts, "open attempts of runs that are not running")
 	})
 
 	t.Run("DUR-062 the dead_letter counter equals the run table after crashes", func(t *testing.T) {

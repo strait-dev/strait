@@ -105,7 +105,27 @@ run_slot_release AS (
 // the attempt: the same attempt continues when the run runs again. A run handed back to the queue
 // on the same attempt, or snoozed (waiting with a wake time), made no call, so that attempt ends
 // canceled and does not count as a start.
+//
+// The update joins run_closing, which is materialized, and never changed. A heartbeat rewrites an
+// attempt row at any moment, and when one lands after the statement's snapshot, Postgres checks the
+// new row again against the row it was joined to. It cannot find that row again in changed, a union
+// that is inlined into the join, and leaves the attempt open without an error. Any later update or
+// delete of rows that others rewrite must read the moved runs the same way, or from moved itself.
 const runAttemptCloseEffect = `
+run_closing AS MATERIALIZED (
+	SELECT m.id, m.error, m.attempt,
+	       m.state = 'queued' AND m.from_state = 'running' AS requeued,
+	       CASE
+	           WHEN m.state = 'completed' THEN 'succeeded'
+	           WHEN m.state = 'timed_out' THEN 'timed_out'
+	           WHEN m.state IN ('canceled', 'expired') THEN 'canceled'
+	           WHEN m.state IN ('failed', 'dead_letter') THEN 'failed'
+	           WHEN m.state = 'queued' AND m.from_state = 'running' THEN 'failed'
+	           WHEN m.state = 'waiting' AND m.from_state = 'running' AND m.next_retry_at IS NOT NULL THEN 'canceled'
+	       END AS outcome
+	FROM changed m
+	WHERE m.state <> 'running'
+),
 run_attempt_close AS (
 	UPDATE run_attempts a SET
 		outcome = CASE WHEN o.requeued AND a.attempt_number = o.attempt THEN 'canceled' ELSE o.outcome END,
@@ -113,20 +133,7 @@ run_attempt_close AS (
 		duration_ms = CASE WHEN o.outcome IS NOT NULL
 		                   THEN (extract(epoch FROM clock_timestamp() - a.started_at) * 1000)::bigint END,
 		error = CASE WHEN o.outcome IN ('failed', 'timed_out') THEN o.error END
-	FROM (
-		SELECT m.id, m.error, m.attempt,
-		       m.state = 'queued' AND m.from_state = 'running' AS requeued,
-		       CASE
-		           WHEN m.state = 'completed' THEN 'succeeded'
-		           WHEN m.state = 'timed_out' THEN 'timed_out'
-		           WHEN m.state IN ('canceled', 'expired') THEN 'canceled'
-		           WHEN m.state IN ('failed', 'dead_letter') THEN 'failed'
-		           WHEN m.state = 'queued' AND m.from_state = 'running' THEN 'failed'
-		           WHEN m.state = 'waiting' AND m.from_state = 'running' AND m.next_retry_at IS NOT NULL THEN 'canceled'
-		       END AS outcome
-		FROM changed m
-		WHERE m.state <> 'running'
-	) o
+	FROM run_closing o
 	WHERE a.run_id = o.id AND a.outcome IS NULL
 )`
 
