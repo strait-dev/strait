@@ -28,6 +28,8 @@ func TestMain(m *testing.M) {
 			return []string{"10.0.0.5"}, nil
 		case "sneaky.example.com":
 			return []string{"93.184.216.34", "192.168.1.1"}, nil
+		case "imds.example.com":
+			return []string{"169.254.169.254"}, nil
 		case "loopback.example.com":
 			return []string{"127.0.0.1"}, nil
 		case "ipv6private.example.com":

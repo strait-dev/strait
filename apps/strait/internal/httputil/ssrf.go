@@ -70,11 +70,7 @@ func mustParsePrivateRanges() []*net.IPNet {
 //
 // A name is blocked when it equals an entry or is a subdomain of one, so
 // "localhost.", "a.localhost", and "instance-data.ec2.internal" all match.
-var blockedHosts = []string{
-	"localhost",
-	"metadata.google.internal",
-	"instance-data.ec2.internal",
-}
+var blockedHosts = append([]string{"localhost"}, metadataHosts...)
 
 // lookupHost is the DNS resolver function, replaceable in tests.
 var lookupHost = net.LookupHost
@@ -120,7 +116,8 @@ func SetLookupHostForTest(fn func(string) ([]string, error)) func() {
 // Guard is the outbound-destination policy of one kind of sender: which private
 // destinations it may reach. The zero Guard, and Strict, refuse every private,
 // loopback, link-local, and metadata address, which is what every sender facing
-// a customer-chosen URL gets. A Guard is a small value; copy it freely.
+// a customer-chosen URL gets. No Guard reaches a metadata or link-local address
+// (metadataNets) or a metadata name. A Guard is a small value; copy it freely.
 type Guard struct {
 	allow *PrivateAllowlist
 }
@@ -129,8 +126,8 @@ type Guard struct {
 func Strict() Guard { return Guard{} }
 
 // AllowPrivate is the Guard of a deployment that sets ALLOW_PRIVATE_ENDPOINTS:
-// with on true it lets every destination through, as local and self-host work
-// needs; with on false it is Strict.
+// with on true it lets every destination through but the metadata and link-local
+// ones, as local and self-host work needs; with on false it is Strict.
 func AllowPrivate(on bool) Guard {
 	if on {
 		return Guard{allow: allowAllPrivate}
@@ -152,17 +149,17 @@ func Allowing(list *PrivateAllowlist) Guard {
 // refused. With a list, a public destination must also use a port of
 // CheckPublicPort: a listed destination registered on any port, and its name can
 // answer a public address by the time of the dial. dial is the final dial, injected so tests can observe which address
-// the guard hands to the network without opening sockets. A list that allows
-// every private address dials as given, for local and self-host deployments.
+// the guard hands to the network without opening sockets.
+//
+// A guard that allows private destinations tries each vetted answer until one
+// connects, as a plain dialer would: on a self-host machine a name such as
+// localhost often has an answer nothing listens on.
 func safeDialContext(
 	allow *PrivateAllowlist,
 	dial func(context.Context, string, string) (net.Conn, error),
 ) func(context.Context, string, string) (net.Conn, error) {
-	if allow.allowsAll() {
-		return dial
-	}
 	dialChecked := func(ctx context.Context, network string, ip net.IP, port string) (net.Conn, error) {
-		if !allow.IsEmpty() && !isPrivateIP(ip) && CheckPublicPort(port) != nil {
+		if !allow.allowsAll() && !allow.IsEmpty() && !isPrivateIP(ip) && CheckPublicPort(port) != nil {
 			return nil, fmt.Errorf("ssrf: blocked port for a public destination")
 		}
 		return dial(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -188,7 +185,7 @@ func safeDialContext(
 		}
 		if ip := net.ParseIP(host); ip != nil {
 			if isPrivateIP(ip) && !allow.permitsIP(ip, false) {
-				return nil, fmt.Errorf("ssrf: blocked private dial address")
+				return nil, allow.refusal(errors.New("ssrf: blocked private dial address"))
 			}
 			return dialChecked(ctx, network, ip, port)
 		}
@@ -196,12 +193,59 @@ func safeDialContext(
 		if lookupErr != nil {
 			return nil, fmt.Errorf("ssrf: DNS lookup failed")
 		}
-		first, _, err := firstPermittedResolvedIP(addrs, allow, named)
+		ips, _, err := permittedResolvedIPs(addrs, allow, named)
 		if err != nil {
 			return nil, err
 		}
-		return dialChecked(ctx, network, first, port)
+		if allow.allowsAll() {
+			return dialFirstAnswering(ctx, ips, func(ctx context.Context, ip net.IP) (net.Conn, error) {
+				return dialChecked(ctx, network, ip, port)
+			})
+		}
+		return dialChecked(ctx, network, ips[0], port)
 	}
+}
+
+const (
+	dialTimeout = 30 * time.Second
+	// minDialAttempt is the least time one address of several is given, as in
+	// net.Dialer.
+	minDialAttempt = 2 * time.Second
+)
+
+// dialFirstAnswering dials ips in order until one connects, and returns the first
+// error when none does. Each attempt gets an equal share of the time left, so an
+// address that never answers does not use all of it.
+func dialFirstAnswering(
+	ctx context.Context,
+	ips []net.IP,
+	dial func(context.Context, net.IP) (net.Conn, error),
+) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+
+	attempt := func(ip net.IP, left int) (net.Conn, error) {
+		share := max(time.Until(deadline)/time.Duration(left), minDialAttempt)
+		attemptCtx, done := context.WithTimeout(ctx, share)
+		defer done()
+		return dial(attemptCtx, ip)
+	}
+
+	var firstErr error
+	for i, ip := range ips {
+		conn, err := attempt(ip, len(ips)-i)
+		if err == nil {
+			return conn, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, firstErr
 }
 
 // normalizeHost returns the form of host the HTTP transport dials: ASCII
@@ -282,35 +326,39 @@ func isInetAtonNumber(part string) bool {
 	return true
 }
 
-var errResolvedPrivate = errors.New("ssrf: host resolves to private address")
+var (
+	errResolvedPrivate = errors.New("ssrf: host resolves to private address")
+	errNoUsableAddress = errors.New("ssrf: DNS lookup returned no usable IP addresses")
+)
 
-// firstPermittedResolvedIP returns the first answer to dial. Every answer must
-// be public or permitted by allow: one private answer outside the list refuses
-// the host, so a name cannot mix a listed address with an unlisted one. named
-// is true when the host itself is on the list. allPrivate reports that no answer
-// is public, so the host is admitted only because of the list.
-func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named bool) (first net.IP, allPrivate bool, err error) {
+// permittedResolvedIPs returns the answers that may be dialed, in order. Every
+// answer must be public or permitted by allow: one private answer outside the
+// list refuses the host, so a name cannot mix a listed address with an unlisted
+// one, or any address with a metadata one. named is true when the host itself is
+// on the list. allPrivate reports that no answer is public, so the host is
+// admitted only because of the list. An answer with a zone id is judged by its
+// address.
+func permittedResolvedIPs(addrs []string, allow *PrivateAllowlist, named bool) (ips []net.IP, allPrivate bool, err error) {
 	public := false
 	for _, addr := range addrs {
-		ip := net.ParseIP(addr)
+		literal, _, _ := strings.Cut(addr, "%")
+		ip := net.ParseIP(literal)
 		if ip == nil {
 			continue
 		}
 		if isPrivateIP(ip) {
 			if !allow.permitsIP(ip, named) {
-				return nil, false, errResolvedPrivate
+				return nil, false, allow.refusal(errResolvedPrivate)
 			}
 		} else {
 			public = true
 		}
-		if first == nil {
-			first = ip
-		}
+		ips = append(ips, ip)
 	}
-	if first == nil {
-		return nil, false, fmt.Errorf("ssrf: DNS lookup returned no usable IP addresses")
+	if len(ips) == 0 {
+		return nil, false, errNoUsableAddress
 	}
-	return first, !public, nil
+	return ips, !public, nil
 }
 
 // NewExternalTransport returns an HTTP transport for untrusted, user-supplied
@@ -321,7 +369,7 @@ func firstPermittedResolvedIP(addrs []string, allow *PrivateAllowlist, named boo
 // call around the guarded dialer.
 func NewExternalTransport(g Guard) *http.Transport {
 	dialer := &net.Dialer{
-		Timeout:   30 * time.Second,
+		Timeout:   dialTimeout,
 		KeepAlive: 30 * time.Second,
 	}
 	return newExternalTransport(g.allow, dialer.DialContext)
@@ -483,8 +531,10 @@ func looksLikeNonStandardIP(host string) bool {
 // name server that never answers does not hold the caller. The check is for
 // registration; the transport runs it again on every dial.
 //
-// AllowPrivate(true) still refuses a URL that is not HTTP(S) or that writes an
-// IPv4 address in a non-standard notation, and resolves nothing.
+// AllowPrivate(true) still refuses a URL that is not HTTP(S), that writes an
+// IPv4 address in a non-standard notation, or that names or resolves to a
+// metadata or link-local address. It accepts a name that does not resolve yet:
+// self-host and local setups register a service before its name exists.
 func (g Guard) Validate(ctx context.Context, rawURL string) error {
 	_, err := g.ValidateViaList(ctx, rawURL)
 	return err
@@ -537,39 +587,47 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 		return false, fmt.Errorf("ssrf: URL host uses non-standard IP notation")
 	}
 
-	// A guard that lets every destination through has no answer to judge, so a
-	// name that does not resolve yet is accepted. Self-host and local setups
-	// register a service before its name exists.
-	if allow.allowsAll() {
-		return true, nil
-	}
+	// A guard that allows private destinations keeps no port list, whatever the
+	// answers are.
+	anyPort := allow.allowsAll()
 
 	// If the host is an IP literal, validate it directly.
 	if ip := net.ParseIP(host); ip != nil {
 		if isPrivateIP(ip) {
 			if !allow.permitsIP(ip, false) {
+				if anyPort {
+					return false, fmt.Errorf("URL must not point to a metadata or link-local address")
+				}
 				return false, fmt.Errorf("URL must not point to private or internal address")
 			}
 			viaList = true
 		}
-		return viaList, nil
+		return viaList || anyPort, nil
 	}
 
 	// Resolve hostname and check all returned IPs. DNS resolution failure
 	// is treated as a rejection to prevent DNS rebinding attacks where an
-	// attacker controls a DNS server that intermittently fails.
+	// attacker controls a DNS server that intermittently fails. AllowPrivate
+	// accepts it; the dial runs the same check on the answer it then gets.
 	addrs, lookupErr := lookupHostContext(ctx, host)
 	if lookupErr != nil {
+		if anyPort {
+			return true, nil
+		}
 		return false, fmt.Errorf("ssrf: DNS lookup failed")
 	}
-	_, allPrivate, err := firstPermittedResolvedIP(addrs, allow, named)
-	if err != nil {
-		if errors.Is(err, errResolvedPrivate) {
-			return false, fmt.Errorf("URL host resolves to private address")
-		}
+	_, allPrivate, err := permittedResolvedIPs(addrs, allow, named)
+	switch {
+	case errors.Is(err, errResolvedPrivate):
+		return false, fmt.Errorf("URL host resolves to private address")
+	case errors.Is(err, errBlockedMetadata):
+		return false, fmt.Errorf("URL host resolves to a metadata or link-local address")
+	case errors.Is(err, errNoUsableAddress) && anyPort:
+		return true, nil
+	case err != nil:
 		return false, err
 	}
-	return allPrivate, nil
+	return allPrivate || anyPort, nil
 }
 
 // ValidateHTTPS is Validate for a URL that must use https because the request

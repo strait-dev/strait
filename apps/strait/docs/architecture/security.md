@@ -131,6 +131,16 @@ While an issuer cannot be reached, its last keys keep working for up to an hour;
 requests are refused. A key set URL is `https`, or `http` to a loopback address: whoever can
 rewrite the answer can sign anyone in.
 
+## Outbound destinations
+
+Every call to a URL a project chose goes through `internal/httputil`, which checks the
+destination when the URL is saved and again on every connection. Private, loopback, and
+link-local addresses are refused unless the operator opens them with
+`ALLOW_PRIVATE_ENDPOINTS`, or for log drains with `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. Cloud
+metadata and link-local addresses and the metadata host names are refused in every mode,
+because they hand out the credentials of the machine the server runs on. The SDKs Strait
+itself uses, such as the AWS SDK for KMS, read those addresses directly and are not affected.
+
 ## Secrets at rest
 
 Job secrets, environment variables, and connection tokens are sealed: each is an envelope

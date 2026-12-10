@@ -243,15 +243,15 @@ func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 func TestFirstPublicResolvedIP_DISP050(t *testing.T) {
 	t.Parallel()
 
-	got, _, err := firstPermittedResolvedIP([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"}, nil, false)
+	got, _, err := permittedResolvedIPs([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"}, nil, false)
 	require.NoError(t, err)
-	assert.Equal(t, net.ParseIP("93.184.216.34"), got)
+	assert.Equal(t, net.ParseIP("93.184.216.34"), got[0])
 
-	_, _, err = firstPermittedResolvedIP([]string{"93.184.216.34", "10.0.0.1"}, nil, false)
+	_, _, err = permittedResolvedIPs([]string{"93.184.216.34", "10.0.0.1"}, nil, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resolves to private")
 
-	_, _, err = firstPermittedResolvedIP([]string{"not-an-ip"}, nil, false)
+	_, _, err = permittedResolvedIPs([]string{"not-an-ip"}, nil, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable IP addresses")
 }

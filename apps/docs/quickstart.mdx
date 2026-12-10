@@ -128,7 +128,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/replay" \
 |---|---|
 | `401 Unauthorized` | Use the project API key as `STRAIT_API_KEY`. Do not use the dashboard password. |
 | `403 Forbidden` | Confirm `STRAIT_PROJECT_ID` belongs to the API key's project. |
-| `400 endpoint_url failed validation` | Strait refuses private IP ranges and metadata endpoints by default. Use a public HTTPS endpoint, a [private worker](/guides/private-workers), or set `ALLOW_PRIVATE_ENDPOINTS` on a trusted network. |
+| `400 endpoint_url failed validation` | Strait refuses private IP ranges and metadata endpoints by default. Use a public HTTPS endpoint, a [private worker](/guides/private-workers), or set `ALLOW_PRIVATE_ENDPOINTS` on a trusted network. Metadata and link-local addresses are refused either way. |
 | Run stays `queued` | Start Strait with API, scheduler, and worker enabled. Local `make dev` starts the full stack. |
 | Run moves to `dead_letter` | Read the run error, fix the endpoint, then replay. |
 

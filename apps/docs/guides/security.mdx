@@ -15,10 +15,10 @@ This page covers the protections Strait uses around endpoint URLs, requests, API
 To prevent SSRF, Strait validates user-provided URLs such as webhook and job endpoint URLs.
 
 ### Blocked Hosts
-The following hosts are explicitly blocked:
+The following hosts and their subdomains are explicitly blocked:
 - `localhost`
 - `metadata.google.internal`
-- `169.254.169.254` (Cloud metadata service)
+- `instance-data.ec2.internal`
 
 ### Private IP Detection
 Strait resolves DNS for submitted URLs and rejects any that point to private IP ranges. This prevents access to private network services.
@@ -29,6 +29,19 @@ Strait resolves DNS for submitted URLs and rejects any that point to private IP 
 - Link-local: `169.254.0.0/16`
 - CGNAT: `100.64.0.0/10`
 - IPv6 Unique Local: `fc00::/7`
+
+A self-hosted instance on a trusted network can open private destinations with `ALLOW_PRIVATE_ENDPOINTS=true`, or open them to log drains only with `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. Neither setting opens the addresses in the next section.
+
+### Cloud Metadata and Link-Local Addresses
+
+No request to a job endpoint, webhook, notification, log drain, or any other URL a project chooses reaches a cloud metadata or credential address, whatever the configuration. A request there would hand out the credentials of the machine Strait runs on. Strait refuses:
+
+- All link-local addresses, `169.254.0.0/16` and `fe80::/10`. This covers instance metadata at `169.254.169.254`, AWS ECS task credentials at `169.254.170.2`, the EKS Pod Identity Agent at `169.254.170.23`, and Scaleway at `169.254.42.42`.
+- `168.63.129.16` (Azure wire server), `100.100.100.200` (Alibaba Cloud), and `192.0.0.192` (Oracle Cloud Classic).
+- `fd00:ec2::254` and `fd00:ec2::23` (AWS), `fd20:ce::254` (Google Cloud), `fd00:c1::a9fe:a9fe` (Oracle Cloud), `fd00:a9fe:a9fe::1` (Akamai), and `fd00:42::42` (Scaleway).
+- `metadata.google.internal` and `instance-data.ec2.internal`.
+
+The check runs when a URL is saved and again on every connection. A host name is refused when any of its addresses is on this list. IPv6 forms that carry one of the IPv4 addresses (IPv4-mapped, IPv4-compatible, IPv4-translated, 6to4, and NAT64 with the `64:ff9b::/96` or `64:ff9b:1::/48` prefix) are refused too. A NAT64 prefix of your own outside those two is not recognized.
 
 ### URL Checks
 

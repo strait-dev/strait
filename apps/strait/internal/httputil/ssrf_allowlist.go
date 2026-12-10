@@ -8,44 +8,30 @@ import (
 
 // PrivateAllowlist is a set of private destinations an operator chose to let one
 // kind of outbound call reach. It never replaces the SSRF guard: a destination
-// that is not on it is judged as before, and the guard runs on every dial.
+// that is not on it is judged as before, and the guard runs on every dial. It
+// never opens the metadata addresses and names (metadataNets, metadataHosts).
 //
 // A nil *PrivateAllowlist allows nothing, and every method accepts it.
 type PrivateAllowlist struct {
 	hosts map[string]struct{}
 	nets  []*net.IPNet
-	// all lets every destination through and turns the dial-time check off. It
-	// is the ALLOW_PRIVATE_ENDPOINTS switch of a local or self-host deployment,
-	// never the result of parsing an operator list.
+	// all lets every destination but the metadata ones through. It is the
+	// ALLOW_PRIVATE_ENDPOINTS switch of a local or self-host deployment, never
+	// the result of parsing an operator list.
 	all bool
 }
 
 // allowAllPrivate is the list behind AllowPrivate(true).
 var allowAllPrivate = &PrivateAllowlist{all: true}
 
-// neverAllowedNets are ranges no list can open. They hold the cloud metadata
-// and host-side services that answer any guest, so a listed range that spans
-// one (a whole /16, say) still refuses it.
-var neverAllowedNets = mustParseNets(
-	"169.254.0.0/16",         // link-local, including the 169.254.169.254 metadata address
-	"fe80::/10",              // IPv6 link-local
-	"0.0.0.0/8",              // unspecified
-	"::/128",                 // IPv6 unspecified: the host's own loopback answers a dial to it
-	"224.0.0.0/4",            // multicast
-	"ff00::/8",               // IPv6 multicast
-	"168.63.129.16/32",       // Azure wire server
-	"100.100.100.200/32",     // Alibaba metadata
-	"fd00:ec2::254/128",      // AWS IMDS over IPv6
-	"fd00:ec2::23/128",       // AWS EKS Pod Identity Agent over IPv6
-	"fd20:ce::254/128",       // Google Cloud metadata over IPv6
-	"fd00:c1::a9fe:a9fe/128", // Oracle Cloud IMDS over IPv6
+// unlistableNets are the ranges that, beside the metadata ones, no operator list
+// can open, though AllowPrivate does.
+var unlistableNets = mustParseNets(
+	"0.0.0.0/8",   // unspecified
+	"::/128",      // IPv6 unspecified: the host's own loopback answers a dial to it
+	"224.0.0.0/4", // multicast
+	"ff00::/8",    // IPv6 multicast
 )
-
-// neverAllowedHosts are the metadata names no list can open.
-var neverAllowedHosts = []string{
-	"metadata.google.internal",
-	"instance-data.ec2.internal",
-}
 
 func mustParseNets(cidrs ...string) []*net.IPNet {
 	nets := make([]*net.IPNet, 0, len(cidrs))
@@ -66,7 +52,7 @@ func mustParseNets(cidrs ...string) []*net.IPNet {
 // more than the operator meant.
 //
 // A host name entry allows that exact name (not its subdomains) and whatever
-// it resolves to, except the ranges in neverAllowedNets. An IP or CIDR entry
+// it resolves to, except metadata and unlistable addresses. An IP or CIDR entry
 // allows an IP literal in it, and a name whose private answers all fall in it.
 func ParsePrivateAllowlist(entries []string) (*PrivateAllowlist, error) {
 	var list PrivateAllowlist
@@ -135,62 +121,57 @@ func (a *PrivateAllowlist) allowsAll() bool {
 
 // permitsName reports whether host, already normalized, is on the list by name.
 func (a *PrivateAllowlist) permitsName(host string) bool {
-	if a == nil {
+	if a == nil || isMetadataHost(host) {
 		return false
 	}
 	if a.all {
 		return true
 	}
-	if _, listed := a.hosts[host]; !listed {
-		return false
-	}
-	for _, never := range neverAllowedHosts {
-		if host == never || strings.HasSuffix(host, "."+never) {
-			return false
-		}
-	}
-	return true
+	_, listed := a.hosts[host]
+	return listed
 }
 
 // permitsIP reports whether the private address ip may be reached. named says
-// the host that resolved to it is on the list by name. An address in
-// neverAllowedNets is refused whatever the list holds, in its IPv4-mapped and
-// translated forms too. A listed name reaches any private answer except
-// loopback, in any spelling: the Strait host's own services (Postgres, Redis,
-// the ops port) are reached only when the operator lists a loopback address or
-// range itself, so a drain URL a project user chose cannot be pointed at them
-// through a name. The unspecified address is in neverAllowedNets because a dial
-// to it reaches the local host.
+// the host that resolved to it is on the list by name. A metadata address is
+// refused whatever the Guard, and an unlistable one whatever the list holds, in
+// their IPv4-mapped and translated forms too. A listed name reaches any private
+// answer except loopback, in any spelling: the Strait host's own services
+// (Postgres, Redis, the ops port) are reached only when the operator lists a
+// loopback address or range itself, so a drain URL a project user chose cannot be
+// pointed at them through a name. The unspecified address is unlistable because
+// a dial to it reaches the local host.
 func (a *PrivateAllowlist) permitsIP(ip net.IP, named bool) bool {
-	if a == nil {
+	if a == nil || isMetadataIP(ip) {
 		return false
 	}
 	if a.all {
 		return true
 	}
-	if neverAllowed(ip) {
+	if unlistable(ip) {
 		return false
 	}
 	if named && !reachesLoopback(ip) {
 		return true
 	}
-	for _, network := range a.nets {
-		if network.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return inNets(a.nets, ip)
 }
 
-func neverAllowed(ip net.IP) bool {
-	for _, network := range neverAllowedNets {
-		if network.Contains(ip) {
-			return true
-		}
+// refusal is the error for a destination permitsIP turned down: otherwise,
+// except under AllowPrivate, which turns down metadata addresses only.
+func (a *PrivateAllowlist) refusal(otherwise error) error {
+	if a.allowsAll() {
+		return errBlockedMetadata
+	}
+	return otherwise
+}
+
+func unlistable(ip net.IP) bool {
+	if inNets(unlistableNets, ip) {
+		return true
 	}
 	if len(ip) == net.IPv6len {
 		if v4 := embeddedIPv4(ip); v4 != nil {
-			return neverAllowed(v4)
+			return unlistable(v4)
 		}
 	}
 	return false

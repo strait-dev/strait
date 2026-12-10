@@ -3,16 +3,19 @@
 The guards for every outbound HTTP call to an address a customer chose: job endpoints, webhook
 and event-source URLs, notification and log drain targets. A request to a private, loopback,
 link-local or metadata address, or one that DNS rebinds there, is refused at validation time and again
-at dial time. `dispatch`, `webhook`, `notification`, `logdrain`, the reaper and the API call
+at dial time. Metadata and link-local addresses are refused by every guard, whatever the
+deployment allows. `dispatch`, `webhook`, `notification`, `logdrain`, the reaper and the API call
 it; nothing outbound to a customer address bypasses it.
 
 ## Interface
 
 - `Guard`: the policy of one kind of sender, which private destinations it may reach. `Strict()` (also
   the zero value) reaches none, `AllowPrivate(on)` is the `ALLOW_PRIVATE_ENDPOINTS` switch of a local or
-  self-host deployment (every destination when on), and `Allowing(list)` also lets an operator list through.
+  self-host deployment (every destination but the metadata and link-local ones when on), and
+  `Allowing(list)` also lets an operator list through.
 - `NewExternalTransport(guard)`: an HTTP transport that resolves the host itself, refuses every private
-  answer the guard does not allow, and dials the vetted IP literal. With a list (`Allowing`), it also
+  answer the guard does not allow, and dials the vetted IP literal. `AllowPrivate(true)` tries each
+  vetted answer until one connects, as a plain dialer would. With a list (`Allowing`), it also
   holds a public destination to `CheckPublicPort`, because a listed name that was saved on any port can
   answer a public address later. It sets no proxy, so `HTTP_PROXY`
   never reroutes a call around the guard, and requires TLS 1.2 or newer.
@@ -21,8 +24,8 @@ it; nothing outbound to a customer address bypasses it.
   (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
   lookup has its own deadline and ends with `ctx`. `ValidateViaList` also says whether every address the
   URL can reach was admitted only because of the list, so a caller can skip its port list for it; a name
-  with one public answer does not count. `AllowPrivate(true)` checks the scheme and the IP spelling and
-  resolves nothing, so a name that does not exist yet is accepted.
+  with one public answer does not count. `AllowPrivate(true)` checks the scheme, the IP spelling, and the
+  metadata rules, keeps no port list, and accepts a name that does not resolve yet.
 - `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https because the request carries a
   secret (the rotation webhook of an API key).
 - `CheckPublicPort(port)`: the ports a URL a project chose may name on a public destination.
@@ -44,7 +47,7 @@ The blocked ranges, name normalization, DNS timeouts, and the dial-time check.
 
 The resolver and the final dial are injected inside the package for tests. `AllowPrivate` is the one
 switch a deployment has (`ALLOW_PRIVATE_ENDPOINTS`, for local and self-host work); inside the package it
-is a list that allows everything, so there is one policy type and not a flag beside it.
+is a list that allows everything but the metadata set, so there is one policy type and not a flag beside it.
 
 ## Edges
 
@@ -78,11 +81,18 @@ None.
   IPv4-compatible, IPv4-translated, NAT64, 6to4). Only an entry that lists a loopback address or range opens it. The
   unspecified addresses (`0.0.0.0`, `::`) are never dialable, because a dial to them reaches the local host.
 - `AllowPrivate(true)` is for self-hosted and test use. A deployment that serves untrusted customers never sets it.
+- No guard reaches the metadata set (`ssrf_metadata.go`): all of `169.254.0.0/16` and `fe80::/10`, the
+  Azure wire server, the Alibaba, Oracle, Google, AWS, Akamai and Scaleway addresses outside link-local,
+  and the metadata host names. It is judged in every IPv6 form that carries an IPv4 address, including
+  each RFC 6052 embedding inside `64:ff9b:1::/48`, and one such answer refuses a name. An entry must also
+  be private to `isPrivateIP`. A NAT64 prefix of the network's own cannot be recognised. Code that needs
+  those services for Strait's own credentials (the AWS SDK for KMS) does not use this package.
 
 ## Testing
 
 Unit tests cover the range table, ambiguous spellings, DNS rebinding with an injected resolver,
-deadlines, and redirects (adversarial and sweep files). Scenario prefix: `SSRF`.
+deadlines, redirects (adversarial and sweep files), and the metadata set in every form, mode, and step
+(`ssrf_metadata_test.go`). Scenario prefix: `SSRF`.
 
 ## Changing it
 

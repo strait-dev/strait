@@ -19,11 +19,11 @@ func TestGuardConstructors(t *testing.T) {
 		}
 	})
 
-	t.Run("AllowPrivate(true) dials any address as given", func(t *testing.T) {
+	t.Run("AllowPrivate(true) dials a private address as given", func(t *testing.T) {
 		rec := &dialRecorder{}
-		_, err := safeDialContext(AllowPrivate(true).allow, rec.dial)(context.Background(), "tcp", "169.254.169.254:80")
+		_, err := safeDialContext(AllowPrivate(true).allow, rec.dial)(context.Background(), "tcp", "10.1.2.3:80")
 		require.EqualError(t, err, "recorded dial")
-		assert.Equal(t, []string{"169.254.169.254:80"}, rec.addrs())
+		assert.Equal(t, []string{"10.1.2.3:80"}, rec.addrs())
 		assert.False(t, allowAllPrivate.IsEmpty())
 	})
 
@@ -35,32 +35,32 @@ func TestGuardConstructors(t *testing.T) {
 	})
 }
 
-func TestFirstPermittedResolvedIPReportsTheList(t *testing.T) {
+func TestPermittedResolvedIPsReportsTheList(t *testing.T) {
 	allow := mustAllowlist(t, "10.20.0.0/16")
 
 	t.Run("a public walk does not use the list", func(t *testing.T) {
-		ip, viaList, err := firstPermittedResolvedIP([]string{"93.184.216.34"}, allow, false)
+		ips, viaList, err := permittedResolvedIPs([]string{"93.184.216.34"}, allow, false)
 		require.NoError(t, err)
-		assert.Equal(t, "93.184.216.34", ip.String())
+		assert.Equal(t, "93.184.216.34", ips[0].String())
 		assert.False(t, viaList)
 	})
 
 	t.Run("EVT-280 a public answer beside a listed one is not admitted by the list alone", func(t *testing.T) {
-		ip, onlyList, err := firstPermittedResolvedIP([]string{"93.184.216.34", "10.20.4.5"}, allow, false)
+		ips, onlyList, err := permittedResolvedIPs([]string{"93.184.216.34", "10.20.4.5"}, allow, false)
 		require.NoError(t, err)
-		assert.Equal(t, "93.184.216.34", ip.String(), "the first usable answer is the one to dial")
+		assert.Equal(t, "93.184.216.34", ips[0].String(), "the first usable answer is the one to dial")
 		assert.False(t, onlyList)
 	})
 
 	t.Run("EVT-280 listed private answers alone are admitted by the list", func(t *testing.T) {
-		ip, onlyList, err := firstPermittedResolvedIP([]string{"10.20.4.5", "10.20.4.6"}, allow, false)
+		ips, onlyList, err := permittedResolvedIPs([]string{"10.20.4.5", "10.20.4.6"}, allow, false)
 		require.NoError(t, err)
-		assert.Equal(t, "10.20.4.5", ip.String())
+		assert.Equal(t, "10.20.4.5", ips[0].String())
 		assert.True(t, onlyList)
 	})
 
 	t.Run("an unlisted private answer refuses the walk", func(t *testing.T) {
-		_, viaList, err := firstPermittedResolvedIP([]string{"10.20.4.5", "10.99.0.1"}, allow, false)
+		_, viaList, err := permittedResolvedIPs([]string{"10.20.4.5", "10.99.0.1"}, allow, false)
 		require.ErrorIs(t, err, errResolvedPrivate)
 		assert.False(t, viaList)
 	})

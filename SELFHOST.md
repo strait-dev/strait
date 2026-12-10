@@ -63,6 +63,11 @@ A log drain may not point into your network unless you allow it: set
 `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` in `.env.selfhost` to the host names, addresses, or CIDR ranges of
 your collectors. It is passed to the API and is empty by default.
 
+Cloud metadata and link-local addresses (`169.254.0.0/16`, `fe80::/10`) are never reachable by a job
+endpoint, webhook, notification, or log drain, even if you turn `ALLOW_PRIVATE_ENDPOINTS` on in the
+compose file or list them in `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. See
+[Security](apps/docs/guides/security.mdx#cloud-metadata-and-link-local-addresses).
+
 A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
 run `make selfhost-reset`, which deletes the data and the secrets, and start again.
 
