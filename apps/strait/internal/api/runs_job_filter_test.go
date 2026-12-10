@@ -60,7 +60,7 @@ func TestHandleListRuns_JobIDFilterReachesTheStore(t *testing.T) {
 
 	t.Run("REST-206 a job_id that is not an id is refused before the store", func(t *testing.T) {
 		t.Parallel()
-		for _, bad := range []string{"not-a-real-schedule", "01", "0192f4a0-7b1c-7d3e-9a4b-5c6d7e8f9a0b0", "urn:uuid:0192f4a0-7b1c-7d3e-9a4b-5c6d7e8f9a0b"} {
+		for _, bad := range []string{"not-a-real-schedule", "01", "0192f4a0-7b1c-7d3e-9a4b-5c6d7e8f9a0b0", "urn:guid:0192f4a0-7b1c-7d3e-9a4b-5c6d7e8f9a0b", "x0192f4a0-7b1c-7d3e-9a4b-5c6d7e8f9a0bx"} {
 			ms := &jobFilterStore{APIStoreMock: &APIStoreMock{}}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 			w := httptest.NewRecorder()

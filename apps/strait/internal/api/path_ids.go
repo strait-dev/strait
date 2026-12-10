@@ -59,6 +59,15 @@ func (s *Server) requireUUIDPath(next http.Handler) http.Handler {
 	})
 }
 
+// canonicalUUID reads an id a caller wrote, in any spelling google/uuid takes as
+// valid, and returns the one form ids are compared in.
+func canonicalUUID(value string) (string, bool) {
+	if uuid.Validate(value) != nil {
+		return "", false
+	}
+	return uuid.MustParse(value).String(), true
+}
+
 // canonicalPathID reads the value of a path parameter as a UUID and returns it in
 // canonical form. chi matches the encoded path of a request that keeps one, and
 // then hands out values still encoded: those are decoded once, so that an id is
@@ -71,10 +80,7 @@ func canonicalPathID(r *http.Request, value string) (string, bool) {
 		}
 		value = decoded
 	}
-	if uuid.Validate(value) != nil {
-		return "", false
-	}
-	return uuid.MustParse(value).String(), true
+	return canonicalUUID(value)
 }
 
 // idCheckedRouter registers every endpoint behind check, ahead of the

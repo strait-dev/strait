@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -294,6 +296,21 @@ func TestHandleListRuns_JobIDFilter(t *testing.T) {
 		want := []string{failed.ID, completed.ID, siblingRun.ID}
 		slices.Sort(want)
 		require.Equal(t, want, ids(runs))
+	})
+
+	t.Run("REST-261 job_id takes every spelling a path takes", func(t *testing.T) {
+		want := []string{failed.ID, completed.ID}
+		slices.Sort(want)
+		for name, spelled := range map[string]string{
+			"upper case": strings.ToUpper(job.ID),
+			"no hyphens": strings.ReplaceAll(job.ID, "-", ""),
+			"braced":     "{" + job.ID + "}",
+			"urn":        "urn:uuid:" + job.ID,
+		} {
+			code, runs := list(t, "job_id="+url.QueryEscape(spelled))
+			require.Equal(t, http.StatusOK, code, name)
+			require.Equal(t, want, ids(runs), name)
+		}
 	})
 
 	t.Run("REST-206 a job_id that is not an id is a 400", func(t *testing.T) {

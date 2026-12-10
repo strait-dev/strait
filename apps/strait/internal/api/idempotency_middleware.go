@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"strait/internal/crashpoint"
 	"strait/internal/store"
@@ -91,8 +90,8 @@ func idempotencyPath(r *http.Request) string {
 		if isTextPathParam(pattern, name) {
 			continue
 		}
-		if id, err := uuid.Parse(rctx.URLParam(name)); err == nil {
-			segments[i] = id.String()
+		if id, ok := canonicalUUID(rctx.URLParam(name)); ok {
+			segments[i] = id
 		}
 	}
 	return strings.Join(segments, "/")

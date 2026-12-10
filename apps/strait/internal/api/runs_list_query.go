@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -117,16 +116,15 @@ func (q listRunsQuery) storeFilter() store.RunListFilter {
 }
 
 // parseRunJobIDFilter reads the job_id filter. The column holds UUIDs, so any other
-// spelling is the caller's mistake and is answered here, not by the database.
+// text is the caller's mistake and is answered here, not by the database.
 func parseRunJobIDFilter(raw string) (*string, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	parsed, err := uuid.Parse(raw)
-	if err != nil || len(raw) != len(uuid.Nil.String()) {
+	canonical, ok := canonicalUUID(raw)
+	if !ok {
 		return nil, huma.Error400BadRequest("job_id is invalid")
 	}
-	canonical := parsed.String()
 	return &canonical, nil
 }
 
