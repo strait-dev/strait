@@ -154,6 +154,36 @@ func TestRetentionRuns(t *testing.T) {
 		assert.Zero(t, f.count(`SELECT count(*) FROM runs WHERE project_id = $1`, f.job.ProjectID))
 	})
 
+	t.Run("RUNS-257 a run that is not final is never deleted however old", func(t *testing.T) {
+		f := newRetentionFixture(t)
+		f.settings(f.job.ProjectID, 1, new(1))
+		const old = 400 * retentionDay
+		unfinished := map[string]domain.RunStateName{}
+		for _, state := range domain.RunStates() {
+			if state.IsFinal() {
+				continue
+			}
+			// The state decides, not the finish time: a run carrying a stale one
+			// stays too.
+			stamped := f.run(f.job, state, old)
+			plain := f.run(f.job, state, old)
+			f.exec(`UPDATE runs SET finished_at = NULL WHERE id = $1`, plain)
+			f.children(stamped)
+			f.children(plain)
+			unfinished[stamped], unfinished[plain] = state, state
+		}
+		require.Len(t, unfinished, 10, "two runs in each of the five states that are not final")
+		finished := f.run(f.job, domain.RunStateCompleted, old)
+
+		require.NoError(t, f.pass.RunOnce(f.ctx))
+
+		require.False(t, f.exists(finished), "the pass deletes an old final run")
+		for id, state := range unfinished {
+			assert.True(t, f.exists(id), "%s run is kept", state)
+			assert.Equal(t, 6, f.childRows(id), "%s run keeps its rows", state)
+		}
+	})
+
 	t.Run("RUNS-258 dead_letter is deleted by the same rule as the other final states", func(t *testing.T) {
 		f := newRetentionFixture(t)
 		states := []domain.RunStateName{
