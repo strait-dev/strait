@@ -223,7 +223,8 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
   `strait_queue_pgque_background_errors_total{operation="nack"}` (`"park"` for a failed park); the claim
   stands and the runs are returned like any other.
 - A database that stops answering opens the `DBCircuit` the executor wraps its claim in, so a poll skips
-  until a half-open probe succeeds.
+  until a half-open probe succeeds. The wait between probes doubles from 2 s to at most 15 s, which bounds how
+  long a poller stays idle after the database is back.
 - Metrics to watch: `strait_queue_runs_parked_total` and `strait_queue_parked_runs` by `reason`,
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a

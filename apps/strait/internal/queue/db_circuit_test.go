@@ -358,3 +358,36 @@ func FuzzCircuitTransitions(f *testing.F) {
 		_ = c.State()
 	})
 }
+
+func TestCircuit_ClaimsResumeSoonAfterALongOutage(t *testing.T) {
+	t.Run("DUR-072 DUR-102 claims resume within 15 s of the database returning however long it was gone", func(t *testing.T) {
+		now := time.Now()
+		c := NewDBCircuit(DBCircuitConfig{Clock: func() time.Time { return now }})
+		down, probes := true, 0
+		claim := func(context.Context) error {
+			if down {
+				probes++
+				return errors.New("database is down")
+			}
+			return nil
+		}
+		const poll = 100 * time.Millisecond
+		for range int(10 * time.Minute / poll) {
+			_ = c.Do(context.Background(), claim)
+			now = now.Add(poll)
+		}
+		// The worst moment for the database to return is right after a probe failed.
+		for before := probes; probes == before; now = now.Add(poll) {
+			_ = c.Do(context.Background(), claim)
+		}
+
+		down = false
+		returned := now
+		for c.Do(context.Background(), claim) != nil {
+			now = now.Add(poll)
+			require.Less(t, now.Sub(returned), 5*time.Minute, "the circuit never closed")
+		}
+
+		assert.LessOrEqual(t, now.Sub(returned), 15*time.Second+poll)
+	})
+}

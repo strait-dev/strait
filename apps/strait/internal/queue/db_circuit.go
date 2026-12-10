@@ -65,12 +65,15 @@ type DBCircuitConfig struct {
 	Logger           *slog.Logger
 }
 
+// The cap on the open duration is also the longest a poller stays idle after the
+// database is back, so it has to stay well under the recovery time the engine
+// promises; a probe every cap costs a failing database one claim.
 func defaultCircuitConfig() DBCircuitConfig {
 	return DBCircuitConfig{
 		FailureThreshold: 5,
 		FailureWindow:    30 * time.Second,
 		OpenFor:          2 * time.Second,
-		MaxOpenFor:       60 * time.Second,
+		MaxOpenFor:       15 * time.Second,
 		Clock:            time.Now,
 		Logger:           slog.Default(),
 	}
