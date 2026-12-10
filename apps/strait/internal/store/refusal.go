@@ -17,6 +17,7 @@ const MalformedIDMessage = "invalid id: ids are UUIDs"
 const (
 	refusedMalformedID      = MalformedIDMessage
 	refusedMalformedText    = "invalid request: a value contains characters that cannot be stored"
+	refusedUnstorableValue  = "invalid request: a value cannot be stored"
 	refusedDuplicate        = "a resource with the same unique value already exists"
 	refusedMissingReference = "a referenced resource does not exist"
 	refusedReferenceInUse   = "the resource is still referenced by other resources"
@@ -49,6 +50,10 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 			if value, found := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); found && value != `""` {
 				return http.StatusBadRequest, refusedMalformedID, true
 			}
+			// A JSON document jsonb cannot read, such as one with a lone surrogate.
+			if strings.HasPrefix(pgErr.Message, "invalid input syntax for type json") {
+				return http.StatusBadRequest, refusedUnstorableValue, true
+			}
 		// 22P05 is a JSON value jsonb cannot hold, such as the escape of a NUL.
 		case "22021", "22P05":
 			return http.StatusBadRequest, refusedMalformedText, true
@@ -60,6 +65,9 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 			}
 			return http.StatusConflict, refusedReferenceInUse, true
 		}
+		if isDataException(pgErr.Code) {
+			return http.StatusBadRequest, refusedUnstorableValue, true
+		}
 		return 0, "", false
 	}
 	// pgx encodes array parameters itself, so a bad element fails before the
@@ -70,6 +78,13 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 		return http.StatusBadRequest, refusedMalformedID, true
 	}
 	return 0, "", false
+}
+
+// isDataException reports a class 22 error about a value, such as a number no
+// column or jsonb can hold. 22P02 is decided by the type it names, above, and a
+// division by zero (22012) can only be the server's own arithmetic.
+func isDataException(code string) bool {
+	return strings.HasPrefix(code, "22") && code != "22P02" && code != "22012"
 }
 
 // namesMissingRow tells a foreign key violation of the row being written (it

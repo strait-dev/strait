@@ -132,8 +132,8 @@ created by Strait v1 is refused.
   fails the statement and aborts the request transaction, which the API rolls back on every 4xx. The store keeps
   no handling of its own for that: no `ON CONFLICT DO NOTHING` that hides a violation, no savepoint.
   `RefusalOf` (`refusal.go`) classifies the error a call returned: 409 (a duplicate, or a row still referenced)
-  or 400 (a reference to a row that does not exist, a value that cannot be read), with a message that names no
-  constraint. The API applies it to the cause of a 500 it is about to answer. A store call returns a sentinel
+  or 400 (a reference to a row that does not exist, a value that cannot be read or stored: class 22, except a
+  division by zero), with a message that names no constraint. The API applies it to the cause of a 500 it is about to answer. A store call returns a sentinel
   error only where the handler needs a message that names the conflict ("a job with this slug already exists"),
   and it maps the violation to that sentinel by the name of the index (`violatesUnique` and the names in
   `pg_errors.go`), never by "any unique violation". The sentinel keeps the violation as a second cause
