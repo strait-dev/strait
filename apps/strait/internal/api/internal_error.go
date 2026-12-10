@@ -1,19 +1,17 @@
 package api
 
 import (
-	"log/slog"
+	"context"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 	chimw "github.com/go-chi/chi/v5/middleware"
-
-	"strait/internal/store"
 )
 
 // internalServerError is a 500 that keeps what failed. The response writer
-// answers it with the client error of its own cause when the database refused a
-// value the caller sent, and logs the cause otherwise. Its message is the
-// public one: the cause is never part of it.
+// answers it with what answerOfCause reads in its cause: a client error when the
+// database refused a value the caller sent, and a 500 otherwise. The caller is
+// never shown the cause.
 type internalServerError struct {
 	huma.StatusError
 	cause error
@@ -21,7 +19,8 @@ type internalServerError struct {
 
 // internalError is the 500 a handler returns over a failed call. Every 500 with
 // an error in hand is built with it, so no cause is lost on the way to the
-// response.
+// response, which logs it once. Wrap cause with what is worth knowing about it
+// instead of logging it before the return.
 func internalError(msg string, cause error) error {
 	return &internalServerError{StatusError: huma.Error500InternalServerError(msg), cause: cause}
 }
@@ -29,20 +28,28 @@ func internalError(msg string, cause error) error {
 func (e *internalServerError) Unwrap() error { return e.cause }
 
 // respondServerError answers a request that failed with cause: with the client
-// error cause stands for, or with a 500 that says public. context names the
-// operation in the log.
-func respondServerError(w http.ResponseWriter, r *http.Request, public, context string, cause error) {
-	status, message, refused := store.RefusalOf(cause)
-	if !refused {
-		status, message = http.StatusInternalServerError, public
-		var path, projectID string
-		if r != nil {
-			path, projectID = r.URL.Path, projectIDFromContext(r.Context())
-		}
-		slog.Error("request failed", "status", status, "message", context,
-			"path", path, "project_id", projectID, "request_id", requestIDOf(r), "error", cause)
+// error cause stands for, or with a 500 that says public. op names the operation
+// in the log. It is for handlers that write their own response; a
+// typed handler returns internalError.
+func respondServerError(w http.ResponseWriter, r *http.Request, public, op string, cause error) {
+	answer := answerOfCause(cause)
+	if answer.status == http.StatusInternalServerError {
+		answer.body.Message = public
 	}
-	respondJSON(w, status, ErrorResponse{Error: normalizeAPIError(status, message), RequestID: requestIDOf(r)})
+	writeAnswer(w, r, answer, op)
+}
+
+// writeAnswer writes an error answer and logs its cause.
+func writeAnswer(w http.ResponseWriter, r *http.Request, answer errorAnswer, op string) {
+	for key, value := range answer.headers {
+		w.Header().Set(key, value)
+	}
+	ctx, path := context.Background(), ""
+	if r != nil {
+		ctx, path = r.Context(), r.URL.Path
+	}
+	answer.log(ctx, op, "path", path)
+	respondError(w, r, answer.status, answer.body)
 }
 
 // requestIDOf returns the request id of r, or "" when it has none.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -324,47 +323,22 @@ func extractBodyField(output any) any {
 }
 
 func writeTypedError(w http.ResponseWriter, r *http.Request, err error) {
-	// A 500 that carries its cause is looked at first: the cause may hold a
-	// status of its own, which is not this answer's.
 	var internal *internalServerError
 	if errors.As(err, &internal) {
-		respondServerError(w, r, "internal server error", internal.Error(), internal.cause)
+		writeAnswer(w, r, answerOf(err), internal.Error())
 		return
 	}
-	// Check for raw JSON status errors (SDK handlers return custom JSON bodies).
+	// Raw JSON status errors carry the whole body (SDK handlers).
 	var rse *rawStatusError
 	if errors.As(err, &rse) {
 		respondJSON(w, rse.status, rse.body)
 		return
 	}
-	// Check for typed API errors that carry a full APIError body.
-	var tae *typedAPIError
-	if errors.As(err, &tae) {
-		for key, value := range tae.headers {
-			w.Header().Set(key, value)
-		}
-		respondError(w, r, tae.status, tae.apiError)
-		return
-	}
-	// Check for huma status errors (e.g., huma.Error404NotFound).
-	var se huma.StatusError
-	if errors.As(err, &se) {
-		status := se.GetStatus()
-		if status >= http.StatusInternalServerError {
-			slog.Error("typed handler returned 5xx status error", "status", status, "error", err, "path", r.URL.Path)
-			respondError(w, r, status, "internal server error")
-			return
-		}
-		respondError(w, r, status, se.Error())
-		return
-	}
-	// An error that names no status is a failure of the server, or a refusal.
-	respondServerError(w, r, "internal server error", "unhandled error in typed handler", err)
+	writeAnswer(w, r, answerOf(err), "typed handler")
 }
 
 // typedAPIError wraps an APIError with an HTTP status code for use in typed handlers.
-// It is checked first in writeTypedError so the full APIError (with Code, Message,
-// Details) reaches the client.
+// answerOf passes the full APIError (with Code, Message, Details) to the client.
 type typedAPIError struct {
 	status   int
 	apiError APIError

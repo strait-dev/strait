@@ -42,7 +42,7 @@ func (s *Server) refuseUnwritableProject(next http.Handler) http.Handler {
 		case errors.Is(err, projects.ErrProjectNotFound):
 			respondError(w, r, http.StatusNotFound, "project not found")
 		default:
-			respondError(w, r, http.StatusInternalServerError, internalError("failed to check project state", err))
+			respondServerError(w, r, "failed to check project state", "failed to check project state", err)
 		}
 	})
 }

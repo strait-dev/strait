@@ -113,23 +113,23 @@ func accessStatus(err error) int {
 
 // respondAccessError writes an authentication or authorization refusal.
 func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
-	var denial *access.DeniedError
-	if errors.As(err, &denial) && denial.RetryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(denial.RetryAfter.Seconds())))
-	}
-	status := accessStatus(err)
-	if status == http.StatusInternalServerError {
-		respondError(w, r, status, internalError(access.Reason(err, "access denied"), err))
-		return
-	}
-	respondError(w, r, status, access.Reason(err, "access denied"))
+	writeTypedError(w, r, accessError(err))
 }
 
-// accessError is an access refusal as a typed handler returns it.
+// accessError is an access refusal as a typed handler returns it. A lockout
+// says when to retry.
 func accessError(err error) error {
 	status := accessStatus(err)
 	if status == http.StatusInternalServerError {
 		return internalError(access.Reason(err, "access denied"), err)
+	}
+	var denial *access.DeniedError
+	if errors.As(err, &denial) && denial.RetryAfter > 0 {
+		return &typedAPIError{
+			status:   status,
+			apiError: APIError{Code: defaultErrorCode(status), Message: access.Reason(err, "access denied")},
+			headers:  map[string]string{"Retry-After": strconv.Itoa(int(denial.RetryAfter.Seconds()))},
+		}
 	}
 	return huma.NewError(status, access.Reason(err, "access denied"))
 }

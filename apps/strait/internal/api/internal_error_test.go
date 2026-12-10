@@ -57,8 +57,8 @@ func TestA500OverARefusedStatementAnswersAClientError(t *testing.T) {
 	t.Parallel()
 
 	writers := map[string]func(w http.ResponseWriter, r *http.Request, cause error){
-		"respondError": func(w http.ResponseWriter, r *http.Request, cause error) {
-			respondError(w, r, http.StatusInternalServerError, internalError("failed to create job", cause))
+		"respondServerError": func(w http.ResponseWriter, r *http.Request, cause error) {
+			respondServerError(w, r, "failed to create job", "failed to create job", cause)
 		},
 		"a typed handler": func(w http.ResponseWriter, r *http.Request, cause error) {
 			writeTypedError(w, r, internalError("failed to create job", fmt.Errorf("create job: %w", cause)))
@@ -125,10 +125,10 @@ func TestARefusalLeavesOtherAnswersAlone(t *testing.T) {
 		})
 	}
 
-	t.Run("REST-220 a 500 from respondError keeps its own message", func(t *testing.T) {
+	t.Run("REST-220 a 500 from respondServerError keeps its own message", func(t *testing.T) {
 		t.Parallel()
 		rec := httptest.NewRecorder()
-		respondError(rec, anythingRequest(), http.StatusInternalServerError, internalError("failed to get job", errors.New("connection reset")))
+		respondServerError(rec, anythingRequest(), "failed to get job", "failed to get job", errors.New("connection reset"))
 
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.Equal(t, "failed to get job", decodeAPIError(t, rec).Message)
@@ -143,8 +143,8 @@ func TestAServerFailureIsLoggedWithItsCause(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	for name, write := range map[string]func(w http.ResponseWriter, r *http.Request){
-		"respondError": func(w http.ResponseWriter, r *http.Request) {
-			respondError(w, r, http.StatusInternalServerError, internalError("failed to get job", errors.New("reset by respond")))
+		"respondServerError": func(w http.ResponseWriter, r *http.Request) {
+			respondServerError(w, r, "failed to get job", "failed to get job", errors.New("reset by respond"))
 		},
 		"a typed handler": func(w http.ResponseWriter, r *http.Request) {
 			writeTypedError(w, r, internalError("failed to get job", errors.New("reset by typed")))

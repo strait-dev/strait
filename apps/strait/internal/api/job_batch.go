@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
-	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -68,7 +66,8 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 			return err
 		})
 		if err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(ctx, i, err)})
+			message, _ := itemFailure(ctx, "batch job create", err, "index", i)
+			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: message})
 			continue
 		}
 
@@ -92,28 +91,6 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	}
 
 	return &BatchCreateJobsOutput{Body: resp}, nil
-}
-
-// batchJobErrorMessage is what the caller is told about an item that was not
-// created: the message of a refusal the API or the database chose, and for any
-// other failure only the request id, with the cause in the log.
-func batchJobErrorMessage(ctx context.Context, index int, err error) string {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) && statusErr.GetStatus() < http.StatusInternalServerError {
-		return statusErr.Error()
-	}
-	if _, public, refused := store.RefusalOf(err); refused {
-		return public
-	}
-	cause := err
-	var failure *internalServerError
-	if errors.As(err, &failure) {
-		cause = failure.cause
-	}
-	requestID := chimw.GetReqID(ctx)
-	slog.ErrorContext(ctx, "batch job create failed", "index", index,
-		"project_id", projectIDFromContext(ctx), "request_id", requestID, "error", cause)
-	return fmt.Sprintf("internal error (request id %s)", requestID)
 }
 
 // BatchEnableJobsInput is the typed input for batch enabling jobs.

@@ -1157,7 +1157,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 				respondDatabaseAdmission429(w, r)
 				return
 			}
-			respondError(w, r, http.StatusInternalServerError, internalError("security context initialization failed", err))
+			respondServerError(w, r, "security context initialization failed", "security context initialization failed", err)
 			return
 		}
 
@@ -1174,7 +1174,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 					respondDatabaseAdmission429(w, r)
 					return
 				}
-				respondError(w, r, http.StatusInternalServerError, internalError("security context initialization failed", err))
+				respondServerError(w, r, "security context initialization failed", "security context initialization failed", err)
 				return
 			}
 			tx = store.TxScopedTo(tx, projectID)
@@ -1230,7 +1230,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 				respondDatabaseAdmission429(w, r)
 				return
 			}
-			respondError(w, r, http.StatusInternalServerError, internalError("security context commit failed", err))
+			respondServerError(w, r, "security context commit failed", "security context commit failed", err)
 			return
 		}
 		hooks.runCommit(context.Background())

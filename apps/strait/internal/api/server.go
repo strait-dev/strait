@@ -36,7 +36,6 @@ import (
 	"github.com/alitto/pond/v2"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
-	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
@@ -1322,18 +1321,9 @@ func respondJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func respondError(w http.ResponseWriter, r *http.Request, status int, errInput any) {
-	if failure, ok := errInput.(*internalServerError); ok {
-		respondServerError(w, r, failure.Error(), failure.Error(), failure.cause)
-		return
-	}
-	var requestID string
-	if r != nil {
-		requestID = chimw.GetReqID(r.Context())
-	}
-
 	respondJSON(w, status, ErrorResponse{
 		Error:     normalizeAPIError(status, errInput),
-		RequestID: requestID,
+		RequestID: requestIDOf(r),
 	})
 }
 
@@ -1543,7 +1533,7 @@ func (s *Server) handleAPIReference(w http.ResponseWriter, r *http.Request) {
 		DarkMode: true,
 	})
 	if err != nil {
-		respondError(w, r, http.StatusInternalServerError, internalError("failed to generate API reference", err))
+		respondServerError(w, r, "failed to generate API reference", "failed to generate API reference", err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

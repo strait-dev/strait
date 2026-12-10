@@ -44,7 +44,7 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 
 	trigger, err := s.resolveEventTriggerByKey(r.Context(), eventKey, projectID)
 	if err != nil {
-		respondError(w, r, http.StatusInternalServerError, internalError("failed to get event trigger", err))
+		respondServerError(w, r, "failed to get event trigger", "failed to get event trigger", err)
 		return
 	}
 	if trigger == nil {
@@ -96,14 +96,14 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 	channel := eventTriggerChannel(trigger.ID)
 	sub, err := s.pubsub.Subscribe(ctx, channel)
 	if err != nil {
-		respondError(w, r, http.StatusInternalServerError, internalError("failed to subscribe", err))
+		respondServerError(w, r, "failed to subscribe", "failed to subscribe", err)
 		return
 	}
 	defer sub.Close()
 
 	trigger, err = s.resolveEventTriggerByKey(r.Context(), eventKey, projectID)
 	if err != nil {
-		respondError(w, r, http.StatusInternalServerError, internalError("failed to get event trigger", err))
+		respondServerError(w, r, "failed to get event trigger", "failed to get event trigger", err)
 		return
 	}
 	if trigger == nil {
