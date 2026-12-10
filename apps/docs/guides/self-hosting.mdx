@@ -57,7 +57,7 @@ make selfhost-reset   # stop and wipe data and secrets
 
 `docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run images you already have, set `STRAIT_IMAGE`, `STRAIT_APP_IMAGE`, and `STRAIT_PULL_POLICY=missing` in `.env.selfhost`.
 
-Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification email, on a domain verified in your Resend account. It has no default: with a real key and no address, the API refuses to start and the dashboard answers every request with an error that names it.
+Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification email, on a domain verified in your Resend account. It has no default: with a real key and no address, the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting.
 
 ### Dashboard address and CORS
 
