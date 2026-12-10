@@ -106,25 +106,34 @@ func TestConcurrentWriteConflictAsksForARetry(t *testing.T) {
 }
 
 func TestAccessErrorKeepsItsHeaders(t *testing.T) {
-	w := httptest.NewRecorder()
-	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/things", nil)
+	denial := &access.DeniedError{Kind: access.ErrLockedOut, Reason: "too many failures", RetryAfter: 30 * time.Second}
+	for name, write := range map[string]func(w http.ResponseWriter, r *http.Request){
+		"REST-242 a lockout written by a middleware": func(w http.ResponseWriter, r *http.Request) {
+			respondAccessError(w, r, denial)
+		},
+		"REST-242 a lockout returned by a typed handler": func(w http.ResponseWriter, r *http.Request) {
+			writeTypedError(w, r, accessError(denial))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
 
-	respondAccessError(w, r, &access.DeniedError{Kind: access.ErrLockedOut, Reason: "too many failures", RetryAfter: 30 * time.Second})
+			write(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/things", nil))
 
-	require.Equal(t, http.StatusTooManyRequests, w.Code)
-	assert.Equal(t, "30", w.Header().Get("Retry-After"))
-	assert.Contains(t, w.Body.String(), "too many failures")
-
-	typed := httptest.NewRecorder()
-	writeTypedError(typed, r, accessError(&access.DeniedError{Kind: access.ErrLockedOut, Reason: "too many failures", RetryAfter: 30 * time.Second}))
-	assert.Equal(t, "30", typed.Header().Get("Retry-After"), "REST-242 a typed handler keeps Retry-After too")
+			require.Equal(t, http.StatusTooManyRequests, w.Code)
+			assert.Equal(t, "30", w.Header().Get("Retry-After"))
+			assert.Equal(t, "too many failures", decodeAPIError(t, w).Message)
+		})
+	}
 }
 
 func TestRespondErrorAnswersTheStatusItIsGiven(t *testing.T) {
-	w := httptest.NewRecorder()
-	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/things", nil)
+	t.Run("REST-243 a wrapped 500 does not replace the status", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/things", nil)
 
-	respondError(w, r, http.StatusBadGateway, errors.New("upstream"))
+		respondError(w, r, http.StatusBadGateway, internalError("failed to reach upstream", errors.New("refused")))
 
-	assert.Equal(t, http.StatusBadGateway, w.Code)
+		assert.Equal(t, http.StatusBadGateway, w.Code)
+	})
 }
