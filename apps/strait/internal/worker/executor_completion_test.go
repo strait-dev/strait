@@ -16,6 +16,7 @@ import (
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -239,6 +240,41 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 3, attempts.Load())
 	require.Len(t, store.statusUpdates(), 3)
+}
+
+func TestCompleteRunKeepsTheResultThroughAFullDatabase(t *testing.T) {
+	t.Parallel()
+
+	for name, code := range map[string]string{
+		"DUR-102 a full disk does not drop the result of a run the endpoint finished":             "53100",
+		"DUR-074 an exhausted lock table does not drop the result of a run the endpoint finished": "53200",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var attempts atomic.Int32
+			store := &mockExecutorStore{
+				updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
+					if attempts.Add(1) == 1 {
+						return fmt.Errorf("move runs: %w", &pgconn.PgError{Code: code})
+					}
+					return nil
+				},
+			}
+			exec := newSnoozeTestExecutor(t, store, 0)
+			exec.terminalRetryTimeout = time.Second
+			exec.terminalRetryInitial = time.Millisecond
+			exec.terminalRetryMax = time.Millisecond
+
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
+
+			err := exec.completeRunWithWebhook(context.Background(), run, &domain.Job{ID: "job-1"},
+				domain.RunStateCompleted, map[string]any{})
+
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, attempts.Load())
+		})
+	}
 }
 
 func TestCompleteRunWithWebhook_RetryableStoreErrorStopsOnContextCancel(t *testing.T) {

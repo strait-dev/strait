@@ -146,6 +146,8 @@ expiry. Model: `specs/drain`.
 - **The process dies between the move and the cost write:** `SweepOwed` records the debt.
 - **The database is slow:** the `DBCircuit` opens and polls skip; `internal/queue` and the completion write
   retry the terminal move with backoff (`retryTerminalCompletion`).
+- **The database refuses the terminal move** (disk full, out of memory or lock table, shutting down): the same
+  retry keeps the result for two minutes (`isRetryablePostgresError`); after that the reaper takes the run.
 - **The notifier is down:** the loop falls back to the degraded poll interval.
 - Metrics and traces live in `metrics.go` and `heartbeat_metrics.go`; keep them on any new path.
 
