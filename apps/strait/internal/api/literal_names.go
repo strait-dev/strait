@@ -78,7 +78,7 @@ const (
 	fieldWorkflowRunID                 = "workflow_run_id"
 	fieldWorkflowRunIDs                = "workflow_run_ids"
 	mediaTypeJSON                      = "application/json"
-	routeAPIKeys                       = "/v1/api-keys"
+	routeAPIKeys                       = "/v1/api-keys" //nolint:gosec // A name, not a credential.
 	routeEnvironmentsEnvID             = "/v1/environments/{envID}"
 	routeEventSourcesSourceID          = "/v1/event-sources/{sourceID}"
 	routeJobGroupsGroupID              = "/v1/job-groups/{groupID}"
@@ -88,7 +88,7 @@ const (
 	routeNotificationChannelsChannelID = "/v1/notification-channels/{channelID}"
 	routeRolesRoleID                   = "/v1/roles/{roleID}"
 	routeSDKRunsRunIDMemoryKey         = "/sdk/v1/runs/{runID}/memory/{key}"
-	routeSecretsSecretID               = "/v1/secrets/{secretID}"
+	routeSecretsSecretID               = "/v1/secrets/{secretID}" //nolint:gosec // A name, not a credential.
 	routeWorkflowsWorkflowID           = "/v1/workflows/{workflowID}"
 	tagAdminDLQ                        = "Admin DLQ"
 	tagAdminOutbox                     = "Admin Outbox"
