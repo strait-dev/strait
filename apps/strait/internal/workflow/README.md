@@ -72,7 +72,7 @@ cache, the order locks are taken in, the retry backoff, and the timer leader ele
 
 ## Edges
 
-Imports `cache`, `crashpoint`, `domain`, `queue`, `store` and `telemetry`. Imported by `api` and
+Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `store` and `telemetry`. Imported by `api` and
 `cmd/strait`; the scheduler's reaper and repair loops call it through narrow interfaces.
 
 ## Data

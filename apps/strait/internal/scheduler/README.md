@@ -44,8 +44,8 @@ ticks, and the order of the passes in each reaper job.
 
 ## Edges
 
-Imports `config`, `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `insights`,
-`queue`, `runs`, `store`, `telemetry` and `usage`. `cmd/strait` is the only importer. Run creation
+Imports `config`, `crashpoint`, `crypto`, `deadletter`, `domain`, `fanout`, `httputil`,
+`insights`, `queue`, `runs`, `store`, `telemetry` and `usage`. `cmd/strait` is the only importer. Run creation
 goes through `internal/runs`, never through the store directly.
 
 ## Data

@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
+	"strait/internal/fanout"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -766,19 +767,13 @@ func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, wfRun 
 		return
 	}
 
-	for i := range channels {
-		ch := &channels[i]
-		d := &domain.NotificationDelivery{
-			ChannelID:   ch.ID,
-			ProjectID:   projectID,
-			EventType:   eventType,
-			Payload:     payloadBytes,
-			Status:      "pending",
-			MaxAttempts: 3,
-		}
-		if err := e.store.CreateNotificationDelivery(ctx, d); err != nil {
+	deliveries := lo.Map(channels, func(ch domain.NotificationChannel, _ int) domain.NotificationDelivery {
+		return domain.NotificationDelivery{ChannelID: ch.ID, ProjectID: projectID, EventType: eventType, Payload: payloadBytes}
+	})
+	for i, err := range fanout.Notifications(ctx, e.store, deliveries) {
+		if err != nil {
 			e.logger.Warn("failed to create notification delivery",
-				"channel_id", ch.ID, "event_type", eventType, "error", err)
+				"channel_id", deliveries[i].ChannelID, "event_type", eventType, "error", err)
 		}
 	}
 }
