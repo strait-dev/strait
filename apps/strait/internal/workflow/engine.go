@@ -54,7 +54,7 @@ type EngineStore interface {
 	// GetWorkflowRun reads the run a retry names, before its project is known.
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
-	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
+	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	GetWorkflowRunsByParentScoped(ctx context.Context, scope store.ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	GetOrCreateWorkflowSnapshot(ctx context.Context, wf *domain.Workflow, steps []domain.WorkflowStep) (*domain.WorkflowSnapshot, error)
 	CopyRunState(ctx context.Context, fromRunID, toRunID string) error

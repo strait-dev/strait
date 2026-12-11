@@ -37,7 +37,7 @@ func (s *Server) handleGetWorkflowRunDebug(ctx context.Context, input *GetWorkfl
 		return nil, internalError("failed to load workflow steps", err)
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, wfRun.ProjectID, wfRun.ID, 1000, nil)
 	if err != nil {
 		return nil, internalError("failed to load step runs", err)
 	}
@@ -88,20 +88,12 @@ func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWo
 		return nil, startEnvironmentError(err, "workflow run B not found")
 	}
 
-	scopeA, err := requestProjectScope(runA.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	scopeB, err := requestProjectScope(runB.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	stepsA, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scopeA, runA.ID, 1000, nil)
+	stepsA, err := s.visibleStepRuns(ctx, runA.ProjectID, runA.ID, 1000, nil)
 	if err != nil {
 		return nil, internalError("failed to load step runs for run A", err)
 	}
 
-	stepsB, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scopeB, runB.ID, 1000, nil)
+	stepsB, err := s.visibleStepRuns(ctx, runB.ProjectID, runB.ID, 1000, nil)
 	if err != nil {
 		return nil, internalError("failed to load step runs for run B", err)
 	}

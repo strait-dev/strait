@@ -213,7 +213,7 @@ func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompen
 		return nil, internalError("failed to load workflow steps", err)
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, wfRun.ProjectID, wfRun.ID, 1000, nil)
 	if err != nil {
 		return nil, internalError("failed to load step runs", err)
 	}

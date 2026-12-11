@@ -186,24 +186,27 @@ func (q *Queries) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunsByWorkflowRun")
 	defer span.End()
 
-	return q.listStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor, "")
+	return q.listStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor, "", "")
 }
 
 // ListStepRunsByWorkflowRunScoped is ListStepRunsByWorkflowRun for a workflow run of the project.
-func (q *Queries) ListStepRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+// A scope held to an environment leaves out the step runs of other environments.
+func (q *Queries) ListStepRunsByWorkflowRunScoped(ctx context.Context, scope TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepRunsByWorkflowRunScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list step runs by workflow run: %w", err)
 	}
-	return q.listStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor, projectID)
+	return q.listStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor, projectID, environmentID)
 }
 
 // listStepRunsByWorkflowRun lists the step runs of a workflow run. A projectID holds the workflow
-// run to that project.
-func (q *Queries) listStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor, projectID string) ([]domain.WorkflowStepRun, error) {
+// run to that project, and an environmentID leaves out the step runs whose job run is in another
+// environment. A pipeline run pinned to one environment can hold such a step once the step's job has
+// moved. A job run that retention deleted is judged by where the step's job is now.
+func (q *Queries) listStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor, projectID, environmentID string) ([]domain.WorkflowStepRun, error) {
 	query := `
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
@@ -214,6 +217,9 @@ func (q *Queries) listStepRunsByWorkflowRun(ctx context.Context, workflowRunID s
 
 	if projectID != "" {
 		query += " AND " + stepRunOfProject("", args.add(projectID))
+	}
+	if environmentID != "" {
+		query += stepRunInEnvironment(args.add(environmentID))
 	}
 
 	query += keysetAfter(&args, cursor, "created_at", "id", oldestFirst)
@@ -239,6 +245,18 @@ func (q *Queries) listStepRunsByWorkflowRun(ctx context.Context, workflowRunID s
 	}
 
 	return stepRuns, nil
+}
+
+// stepRunInEnvironment holds the step runs of a query over workflow_step_runs to the environment
+// bound at param. A step without a job run belongs to its pipeline run.
+func stepRunInEnvironment(param string) string {
+	return `
+		AND (workflow_step_runs.job_run_id IS NULL OR CASE
+			WHEN EXISTS (SELECT 1 FROM runs r WHERE r.id = workflow_step_runs.job_run_id)
+			THEN EXISTS (SELECT 1 FROM runs r WHERE r.id = workflow_step_runs.job_run_id AND r.environment_id = ` + param + `)
+			ELSE EXISTS (SELECT 1 FROM workflow_steps s JOIN jobs j ON j.id = s.job_id
+				WHERE s.id = workflow_step_runs.workflow_step_id AND j.environment_id = ` + param + `)
+		END)`
 }
 
 func (q *Queries) ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error) {

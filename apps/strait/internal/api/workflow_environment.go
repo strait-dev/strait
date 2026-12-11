@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -76,4 +78,14 @@ func (s *Server) reachWorkflowRun(r *http.Request, runID string) error {
 		return startEnvironmentError(err, "workflow run not found")
 	}
 	return nil
+}
+
+// visibleStepRuns lists the step runs of a pipeline run that the caller may see.
+// A key bound to an environment reads only the steps that ran in it.
+func (s *Server) visibleStepRuns(ctx context.Context, projectID, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, limit, cursor)
 }

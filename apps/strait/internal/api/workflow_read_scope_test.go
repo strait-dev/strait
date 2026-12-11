@@ -28,7 +28,7 @@ func (r readScopeStore) ListStepsByWorkflowVersionScoped(ctx context.Context, sc
 	return r.APIStoreMock.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, version)
 }
 
-func (r readScopeStore) ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+func (r readScopeStore) ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	r.recorded.add(scope)
 	return r.APIStoreMock.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, limit, cursor)
 }

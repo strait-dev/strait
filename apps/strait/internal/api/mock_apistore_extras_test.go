@@ -300,7 +300,7 @@ func (mock *APIStoreMock) ListStepsByWorkflowVersionScoped(ctx context.Context, 
 	return mock.ListStepsByWorkflowVersion(ctx, workflowID, version)
 }
 
-func (mock *APIStoreMock) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+func (mock *APIStoreMock) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return mock.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
 }
 

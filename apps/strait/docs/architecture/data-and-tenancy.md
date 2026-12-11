@@ -97,6 +97,9 @@ nothing, so its statements read as before.
   where they were. A route that makes a new run of an old one (a replay) also reads the job in the
   caller's scope, so a bound key needs both. Child, lineage and dead letter lists filter on the
   run's column in SQL.
+- A step run follows its job run. A pipeline run pinned to one environment can hold a step run of
+  another once the step's job has moved, so `ListStepRunsByWorkflowRunScoped` leaves it out for a
+  bound scope (`stepRunInEnvironment`).
 - A pipeline or pipeline run pinned to another environment is not found. One that is the project's
   is reached only when every step's job is in the key's environment (`internal/access`), and a
   list shows a bound key only pinned rows.

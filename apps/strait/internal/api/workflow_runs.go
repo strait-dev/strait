@@ -347,11 +347,7 @@ func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWork
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	scope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, limit+1, cursor)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list workflow step runs", err)
 	}
@@ -606,7 +602,7 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, 10000, nil)
 	if err != nil {
 		return nil, internalError("failed to list step runs", err)
 	}
@@ -868,11 +864,7 @@ func (s *Server) handleGetWorkflowRunTimeline(ctx context.Context, input *GetWor
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
 
-	scope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, 10000, nil)
 	if err != nil {
 		return nil, internalError("failed to list step runs", err)
 	}

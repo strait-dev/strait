@@ -47,7 +47,7 @@ func (m *mockEngineStore) GetWorkflowRunScoped(ctx context.Context, _ store.Proj
 	return m.GetWorkflowRun(ctx, id)
 }
 
-func (m *mockEngineStore) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+func (m *mockEngineStore) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return m.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
 }
 
@@ -75,7 +75,7 @@ func (m *mockCallbackStore) GetWorkflowStepRunScoped(ctx context.Context, _ stor
 	return m.GetWorkflowStepRun(ctx, id)
 }
 
-func (m *mockCallbackStore) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.ProjectScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+func (m *mockCallbackStore) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return m.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
 }
 
