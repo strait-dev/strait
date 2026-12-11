@@ -275,7 +275,7 @@ func TestWRK170_SplitModeDispatchesWorkerRuns(t *testing.T) {
 
 // An api process runs the executor of the worker-mode runs it dispatches, so it
 // reports that executor and the backlog as a worker process does.
-func TestOBS070_APIProcessReportsItsExecutor(t *testing.T) {
+func TestOBS085_APIProcessReportsItsExecutor(t *testing.T) {
 	s, _, _ := startAPIProcess(t)
 
 	get := func(path string) string {
