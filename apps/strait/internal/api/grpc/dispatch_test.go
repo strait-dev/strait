@@ -866,7 +866,7 @@ func TestWorkerDispatch_DuplicateResultChannelMarksTaskFailed(t *testing.T) {
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
 }
 
-func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed(t *testing.T) {
+func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed_WRK158(t *testing.T) {
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
