@@ -25,7 +25,7 @@ type fakeBPSampler struct {
 
 func (f *fakeBPSampler) SampleAvailableTokens(_ context.Context, sampleN int) ([]queue.TokenSample, error) {
 	f.calls.Add(1)
-	f.lastSampleN.Store(int32(sampleN))
+	f.lastSampleN.Store(int32(sampleN)) //nolint:gosec // the test value is small
 	return f.samples, f.err
 }
 

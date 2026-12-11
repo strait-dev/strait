@@ -131,5 +131,5 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"key":"` + key + `"}`))
+	_, _ = w.Write([]byte(`{"key":"` + key + `"}`)) //nolint:gosec // a fake endpoint answering the harness, not a browser
 }

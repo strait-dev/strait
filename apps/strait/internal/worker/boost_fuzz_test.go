@@ -159,8 +159,8 @@ func TestProperty_Priority_HigherFirst(t *testing.T) {
 	t.Parallel()
 
 	for range 2000 {
-		current := rand.IntN(11) // 0-10.
-		boost := rand.IntN(20)   // 0-19.
+		current := rand.IntN(11) //nolint:gosec // random test inputs need no cryptographic source
+		boost := rand.IntN(20)   //nolint:gosec // random test inputs need no cryptographic source
 
 		result := boostPriority(current, boost)
 		require.GreaterOrEqual(t,

@@ -40,7 +40,7 @@ func (f *fakeAuditReclaimerStore) ListAuditEventsDeadletter(_ context.Context, _
 }
 
 func (f *fakeAuditReclaimerStore) ListAuditEventsDeadletterWithAttempts(ctx context.Context, limit int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
-	f.listLimit.Store(int32(limit))
+	f.listLimit.Store(int32(limit)) //nolint:gosec // the test value is small
 	if f.listFn != nil {
 		return f.listFn(ctx, limit)
 	}

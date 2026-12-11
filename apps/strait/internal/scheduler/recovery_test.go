@@ -274,7 +274,7 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 	exitCode.Store(-1)
 	origExit := exitFunc
 	exitFunc = func(code int) {
-		exitCode.Store(int32(code))
+		exitCode.Store(int32(code)) //nolint:gosec // the test value is small
 	}
 	defer func() { exitFunc = origExit }()
 	useOnePanicBudget(t)

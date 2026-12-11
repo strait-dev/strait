@@ -712,7 +712,7 @@ func TestRelayRetries(t *testing.T) {
 	})
 
 	t.Run("EVT-062 last_error never repeats the cause", func(t *testing.T) {
-		secret := "postgres://admin:hunter2@db.internal/strait?payload=customer-data"
+		secret := "postgres://admin:hunter2@db.internal/strait?payload=customer-data" //nolint:gosec // a made-up credential the test redacts or signs with
 		memory, relay, _ := failing(t, errors.New(secret))
 		var logs bytes.Buffer
 		relay.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))

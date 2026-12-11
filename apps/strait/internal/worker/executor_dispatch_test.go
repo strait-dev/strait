@@ -849,7 +849,7 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 func TestHTTPDispatch_RedactsEndpointURLFromClientErrors_DISP105(t *testing.T) {
 	t.Parallel()
 
-	rawURL := "https://user:pass@hooks.example.com/private/path?token=secret#frag"
+	rawURL := "https://user:pass@hooks.example.com/private/path?token=secret#frag" //nolint:gosec // a made-up credential the test redacts or signs with
 	rootErr := context.DeadlineExceeded
 	client := &http.Client{
 		Transport: dispatchRoundTripFunc(func(req *http.Request) (*http.Response, error) {

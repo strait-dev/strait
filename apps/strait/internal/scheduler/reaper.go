@@ -829,7 +829,7 @@ func requeueStaleMove(run *domain.JobRun, job *domain.Job) store.RunMove {
 		"attempt":       run.Attempt + 1,
 		"started_at":    nil,
 		"finished_at":   nil,
-		"next_retry_at": time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())),
+		"next_retry_at": time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())), //nolint:gosec // retry jitter needs no cryptographic randomness
 		"error":         "heartbeat lost; retry scheduled",
 	})
 }

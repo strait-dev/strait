@@ -53,7 +53,7 @@ func (m *mockStrategyQueue) DequeueNByProject(_ context.Context, _ int, _ string
 
 func (m *mockStrategyQueue) DequeueNForWorkerQueues(_ context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error) {
 	m.workerQueueCalled.Add(1)
-	m.workerQueueN.Store(int32(n))
+	m.workerQueueN.Store(int32(n)) //nolint:gosec // the test value is small
 	m.workerQueueInputs = queues
 	// Like the real queue, a scan that fails on a later route returns what it claimed.
 	return m.workerRuns[:min(n, len(m.workerRuns))], m.workerErr

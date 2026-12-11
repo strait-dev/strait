@@ -288,7 +288,7 @@ func TestAdaptiveDequeue_UsesIdleCount(t *testing.T) {
 	var requestedN atomic.Int32
 	q := &mockExecQueue{
 		dequeueNFn: func(_ context.Context, n int) ([]domain.JobRun, error) {
-			requestedN.Store(int32(n))
+			requestedN.Store(int32(n)) //nolint:gosec // the test value is small
 			return nil, nil
 		},
 	}
@@ -329,7 +329,7 @@ func TestAdaptiveDequeue_CapsAtMaxBatch(t *testing.T) {
 	var requestedN atomic.Int32
 	q := &mockExecQueue{
 		dequeueNFn: func(_ context.Context, n int) ([]domain.JobRun, error) {
-			requestedN.Store(int32(n))
+			requestedN.Store(int32(n)) //nolint:gosec // the test value is small
 			return nil, nil
 		},
 	}
@@ -365,7 +365,7 @@ func TestExecutorRun_DrainsBacklogAfterFullBatchCompletes(t *testing.T) {
 	q := &mockExecQueue{
 		dequeueNFn: func(_ context.Context, n int) ([]domain.JobRun, error) {
 			if n <= 0 || n > batchSize {
-				badRequest.Store(int32(n))
+				badRequest.Store(int32(n)) //nolint:gosec // the test value is small
 			}
 			call := dequeueCalls.Add(1)
 			left := int(remaining.Load())
@@ -373,7 +373,7 @@ func TestExecutorRun_DrainsBacklogAfterFullBatchCompletes(t *testing.T) {
 				return nil, nil
 			}
 			claim := min(n, left)
-			remaining.Add(int32(-claim))
+			remaining.Add(int32(-claim)) //nolint:gosec // the test value is small
 			runs := make([]domain.JobRun, 0, claim)
 			for i := range claim {
 				runs = append(runs, domain.JobRun{
@@ -566,7 +566,7 @@ func TestAdaptiveDequeue_SingleIdleWorker(t *testing.T) {
 	var requestedN atomic.Int32
 	q := &mockExecQueue{
 		dequeueNFn: func(_ context.Context, n int) ([]domain.JobRun, error) {
-			requestedN.Store(int32(n))
+			requestedN.Store(int32(n)) //nolint:gosec // the test value is small
 			return nil, nil
 		},
 	}

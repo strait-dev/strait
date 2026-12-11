@@ -19,7 +19,7 @@ import (
 // install does, so row level security holds them to what each context asks for.
 const (
 	appRole         = "strait_app"
-	appRolePassword = "strait-app-crash"
+	appRolePassword = "strait-app-crash" //nolint:gosec // the password of a throwaway test database role
 	// appRoleLock serializes changes to the role, which every stack of the
 	// cluster shares.
 	appRoleLock = 0x57a17a99

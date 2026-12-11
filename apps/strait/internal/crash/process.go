@@ -285,10 +285,10 @@ func (p *Process) writeLogFile(line string) {
 		return
 	}
 	if p.logFile == nil {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the log directory the person running the suite named; CI reads it
 			return
 		}
-		f, err := os.OpenFile(filepath.Join(dir, p.spec.Name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(filepath.Join(dir, p.spec.Name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // process logs are build artifacts under that same directory
 		if err != nil {
 			return
 		}

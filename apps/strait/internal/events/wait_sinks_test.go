@@ -106,7 +106,7 @@ func TestRelayClosedEventWaitAnalytics(t *testing.T) {
 	record := func(status string, waited time.Duration, receivedAt *time.Time) clickhouse.EventTriggerEventRecord {
 		return clickhouse.EventTriggerEventRecord{
 			TriggerID: "wait-1", EventKey: "k", ProjectID: project, SourceType: domain.EventSourceJobRun,
-			Status: status, TimeoutSecs: 60, WaitDurationMs: uint64(waited.Milliseconds()),
+			Status: status, TimeoutSecs: 60, WaitDurationMs: uint64(waited.Milliseconds()), //nolint:gosec // the test value is small
 			CreatedAt: requested, ReceivedAt: receivedAt,
 		}
 	}

@@ -224,7 +224,7 @@ func buildClockBinary(target string) (string, error) {
 	clockBuildDirs.add(dir)
 	patchedPath := filepath.Join(dir, "time.go")
 	addedPath := filepath.Join(dir, "zz_strait_crash_clock.go")
-	if err := os.WriteFile(patchedPath, []byte(patched), 0o600); err != nil {
+	if err := os.WriteFile(patchedPath, []byte(patched), 0o600); err != nil { //nolint:gosec // writes into the directory made above
 		return "", fmt.Errorf("write patched time.go: %w", err)
 	}
 	if err := os.WriteFile(addedPath, []byte(clockOverlaySource), 0o600); err != nil {

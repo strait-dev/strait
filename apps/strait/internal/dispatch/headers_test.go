@@ -19,7 +19,7 @@ import (
 
 const (
 	testSecret      = "endpoint-signing-secret"
-	testRunTokenKey = "run-token-key-0123456789abcdef0123"
+	testRunTokenKey = "run-token-key-0123456789abcdef0123" //nolint:gosec // a made-up credential the test redacts or signs with
 )
 
 // headerRecorder is an endpoint that keeps the headers of every call.

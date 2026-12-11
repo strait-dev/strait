@@ -60,7 +60,7 @@ func TestTOCTOU_RetryDelayNeverNegative(t *testing.T) {
 
 	for _, strategy := range strategies {
 		for range 1000 {
-			attempt := rand.IntN(200) + 1
+			attempt := rand.IntN(200) + 1 //nolint:gosec // random test inputs need no cryptographic source
 			delay := NextRetryDelayWithStrategy(attempt, strategy, nil)
 			require.GreaterOrEqual(t,
 				delay,

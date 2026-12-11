@@ -18,7 +18,7 @@ func (q *PgQueQueue) nextWorkerRouteStart(routeCount int) int {
 	if routeCount <= 1 {
 		return 0
 	}
-	return int((q.workerRouteCursor.Add(1) - 1) % uint64(routeCount))
+	return int((q.workerRouteCursor.Add(1) - 1) % uint64(routeCount)) //nolint:gosec // both conversions are bounded by routeCount, an int
 }
 
 func (q *PgQueQueue) ForceTick(ctx context.Context, routeKey string) error {
