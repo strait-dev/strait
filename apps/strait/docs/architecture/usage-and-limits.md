@@ -1,7 +1,7 @@
 # Usage and limits
 
 How a run, a create, and a REST request meet a per-project limit or a cost budget. Words come from the
-[glossary](../glossary.md). The module itself is documented in
+[glossary](../../../../GLOSSARY.md). The module itself is documented in
 [`internal/usage/README.md`](../../internal/usage/README.md); this file covers what crosses
 modules.
 

@@ -32,7 +32,9 @@ they start with `apps/` or `docs/`.
 - Changing code in `internal/<module>` or `cmd/<binary>`: read its `README.md` first, and update
   it in the same pull request when its interface, data, seams, or gotchas change. Writing one:
   `docs/contributing/module-readme.md`.
-- Naming a type, error, route, table, or doc page: use the words in `docs/glossary.md`.
+- Naming a type, error, route, table, or doc page: use the words in the root `GLOSSARY.md`.
+- Following a request or a run through the modules for the first time: the root
+  `ARCHITECTURE.md`.
 - Adding a module, an import between modules, or a mode, or finding where a feature lives:
   `docs/architecture/overview.md`.
 - Moving a run between states, or touching retries, timeouts, or dead letters:
@@ -90,7 +92,11 @@ golangci-lint run --timeout=10m ./...
 - Touching the database, queue, workflow, scheduler, or pub/sub: also `go test -tags integration ./...`.
 - Touching the run path, a kill point, or process lifecycle: also `go test -tags crash ./internal/crash/...`.
 - Touching code a `specs/` model describes: also `make specs`.
-- Touching `apps/docs`, `apps/strait/docs`, a `README.md`, or this file: also `cd apps/docs && bun run lint`.
+- Touching `apps/docs`, `apps/strait/docs`, a `README.md`, `ARCHITECTURE.md`, `GLOSSARY.md`, or
+  this file: also `cd apps/docs && bun run lint`.
+- Touching a `README.md`, `ARCHITECTURE.md`, or `GLOSSARY.md`: also
+  `go test -count=1 ./internal/docscheck/...`, which fails on a Go name or link they give that does
+  not exist (uncached, because root files are outside the module).
 - Touching TypeScript, JSON, or CSS: `bunx biome check .` from the repo root.
 
 Lefthook is mandatory (`lefthook install`). The hooks scan for secrets, format, and check commit

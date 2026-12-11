@@ -10,134 +10,145 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
 </p>
 
-Strait runs background jobs and multi-step workflows. Strait ships as a single Go binary backed by PostgreSQL and Redis, and you run it yourself. Your job code stays in your own infrastructure.
+Strait runs background jobs and multi-step workflows. It is one Go binary backed by PostgreSQL 19
+and Redis, and you run it yourself. Your job code stays in your own infrastructure: Strait calls
+an HTTP endpoint you expose, or streams the run to a worker you connect over gRPC.
 
-- **Jobs and runs.** Trigger work over HTTP or a connected worker, then watch each run move from `queued` to `completed`, or to `dead_letter` when its retries run out, in a live dashboard.
-- **Your code, your infrastructure.** Strait never runs your code itself. It reaches the endpoint you expose over HTTP, or a long-lived worker you connect over gRPC, and streams the results back.
-- **Workflows.** Compose multi-step workflows with branching, parallel steps, sub-workflows, human approval gates, and compensation steps that roll back partial work when something fails.
-- **Durable execution.** Workflows survive process restarts and multi-day sleeps, with checkpoints, expected-completion tracking, and stage notifications.
-- **Retries and resilience.** Exponential, linear, fixed, or custom backoff with jitter, per-endpoint circuit breakers, and adaptive concurrency that backs off under load.
-- **Scheduling and events.** Cron schedules with timezone support, plus event triggers and inbound event sources that start work when something happens elsewhere.
-- **Failure recovery.** Inspect a failed run, fix the cause, and replay it. Dead-letter runs are kept for review instead of silently dropped.
-- **Observability built in.** OpenTelemetry traces, Prometheus metrics, structured logs, and real-time SSE streaming, with optional ClickHouse analytics, audit logs, and log drains.
-- **SDKs and tooling.** Official SDKs for [TypeScript](https://github.com/strait-dev/strait-ts), [Python](https://github.com/strait-dev/strait-python), [Go](https://github.com/strait-dev/strait-go), [Ruby](https://github.com/strait-dev/strait-ruby), and [Rust](https://github.com/strait-dev/strait-rust) with the same feature set on each, plus a [CLI](https://github.com/strait-dev/cli) and an [MCP server](https://github.com/strait-dev/mcp).
-- **Self-hosted.** One Docker Compose file starts the API, dashboard, PostgreSQL, and Redis. Your data and users stay on your own infrastructure, including in air-gapped networks.
+- **Runs you can follow.** Each run moves from `queued` to `completed`, or to `dead_letter` when
+  its retries run out, with a timeline, live streaming, and replay.
+- **Workflows.** Multi-step graphs with branching, parallel steps, sub-workflows, human approvals,
+  and steps that undo finished work after a failure.
+- **Starts.** API triggers, cron schedules with timezones, and events from other systems.
+- **Resilience.** Retry backoff, per-endpoint circuit breakers, concurrency limits, usage limits,
+  and cost budgets.
+- **Operations.** OpenTelemetry traces, Prometheus metrics, structured logs, an audit record per
+  project, log drains, and optional ClickHouse analytics.
 
----
+## 5 minute start
 
-## Get Started
-
-### Self-Host
-
-Prerequisites: Docker with Compose v2, Git, and a POSIX shell.
+You need Docker with Compose v2, Git, `make`, `curl`, and `jq`. The first start builds the server
+image, which takes a few minutes.
 
 ```bash
 git clone https://github.com/strait-dev/strait.git
 cd strait
-make selfhost
+make dev
 ```
 
-That starts the Strait API, dashboard, PostgreSQL, and Redis on your machine. Open http://localhost:3000, sign up, and create your first job. Everything runs on your machine, and you need no account with anyone.
+The local stack serves the API on `http://localhost:8080` and accepts this development secret.
+Create a project and a job, then trigger a run:
 
-Full walkthrough and hardening guide: [`SELFHOST.md`](SELFHOST.md).
+```bash
+export STRAIT=http://localhost:8080
+export AUTH="Authorization: Bearer local-dev-internal-secret-change-me"
 
-### Run The Dashboard Separately
+PROJECT_ID=$(curl -sS "$STRAIT/v1/projects" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"org_id": "local-org", "name": "Local Project"}' | jq -r .id)
 
-The dashboard is a Node server that ships as a Docker image (`apps/app/Dockerfile`). To run it on its own host, see [`apps/app/README.md`](apps/app/README.md#deploy).
+JOB_ID=$(curl -sS "$STRAIT/v1/jobs" -H "$AUTH" -H "Content-Type: application/json" \
+  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"Hello\", \"slug\": \"hello\", \"endpoint_url\": \"https://httpbin.org/post\"}" | jq -r .id)
 
----
+RUN_ID=$(curl -sS "$STRAIT/v1/jobs/$JOB_ID/trigger" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"payload": {"greeting": "hello"}}' | jq -r .id)
 
-## Documentation
+sleep 3
+curl -sS "$STRAIT/v1/runs/$RUN_ID" -H "$AUTH" | jq .status
+```
 
-| Topic | Link |
+The last command prints `"completed"`. `make dev-reset` stops the stack and removes its data.
+
+Next: point a job at your own endpoint with the [quickstart](apps/docs/quickstart.mdx), or run the
+stack with its dashboard and generated secrets with `make selfhost` ([SELFHOST.md](SELFHOST.md)).
+Signing up in the dashboard sends mail, so it needs a Resend key.
+
+## Where each thing lives
+
+| Path | Holds |
 |---|---|
-| Choose the right path | [`apps/docs/choose-your-path.mdx`](apps/docs/choose-your-path.mdx) |
-| Quickstart | [`apps/docs/quickstart.mdx`](apps/docs/quickstart.mdx) |
-| Product overview | [`apps/docs/introduction.mdx`](apps/docs/introduction.mdx) |
-| Self-host walkthrough | [`SELFHOST.md`](SELFHOST.md) |
-| Use cases | [`apps/docs/use-cases/background-jobs.mdx`](apps/docs/use-cases/background-jobs.mdx) |
-| Compare Strait | [`apps/docs/compare/message-queues.mdx`](apps/docs/compare/message-queues.mdx) |
-| Architecture | [`apps/docs/architecture.mdx`](apps/docs/architecture.mdx) |
-| Core concepts | [`apps/docs/concepts/jobs.mdx`](apps/docs/concepts/jobs.mdx) |
-| API reference | [`apps/docs/api-reference/overview.mdx`](apps/docs/api-reference/overview.mdx) |
-| SDK reference | [`apps/docs/sdks/overview.mdx`](apps/docs/sdks/overview.mdx) |
-| Guides | [`apps/docs/guides/production-job.mdx`](apps/docs/guides/production-job.mdx) |
-| Contributor operating guide | [`AGENTS.md`](AGENTS.md) |
-| Design and brand context | [`DESIGN.md`](DESIGN.md) |
+| [`apps/strait/`](apps/strait/README.md) | The Go server: API, executor, scheduler, worker plane |
+| `apps/strait/internal/` | The server's modules, each with a `README.md` |
+| `apps/strait/migrations/` | SQL migrations, embedded in the binary |
+| `apps/strait/proto/` | The worker protocol |
+| [`apps/strait/specs/`](apps/strait/specs/README.md) | TLA+ models of the concurrent parts |
+| `apps/strait/monitoring/` | Prometheus rules and Grafana dashboards |
+| [`apps/app/`](apps/app/README.md) | The web dashboard |
+| [`apps/docs/`](apps/docs/README.md) | The user docs (Mintlify) |
+| `packages/` | Shared TypeScript config and repository scripts |
+| `docker-compose.*.yml` | The local and self-host stacks |
+| `.github/workflows/` | CI |
 
-Dedicated repositories:
+SDKs and tools live in their own repositories:
+[TypeScript](https://github.com/strait-dev/strait-ts),
+[Python](https://github.com/strait-dev/strait-python),
+[Go](https://github.com/strait-dev/strait-go),
+[Ruby](https://github.com/strait-dev/strait-ruby),
+[Rust](https://github.com/strait-dev/strait-rust),
+the [CLI](https://github.com/strait-dev/cli), and the [MCP server](https://github.com/strait-dev/mcp).
 
-| Component | Repository |
-|---|---|
-| CLI | [strait-dev/cli](https://github.com/strait-dev/cli) |
-| TypeScript SDK | [strait-dev/strait-ts](https://github.com/strait-dev/strait-ts) |
-| Python SDK | [strait-dev/strait-python](https://github.com/strait-dev/strait-python) |
-| Go SDK | [strait-dev/strait-go](https://github.com/strait-dev/strait-go) |
-| Ruby SDK | [strait-dev/strait-ruby](https://github.com/strait-dev/strait-ruby) |
-| Rust SDK | [strait-dev/strait-rust](https://github.com/strait-dev/strait-rust) |
-| MCP server | [strait-dev/mcp](https://github.com/strait-dev/mcp) |
+## Guides
 
----
+### Using Strait
 
-## Repository layout
+- Start: [introduction](apps/docs/introduction.mdx),
+  [choose your path](apps/docs/choose-your-path.mdx),
+  [set up a project](apps/docs/guides/project-setup.mdx),
+  [create a production job](apps/docs/guides/production-job.mdx),
+  [use the dashboard](apps/docs/guides/dashboard.mdx),
+  [SDK integration](apps/docs/guides/sdk-integration.mdx)
+- Runs: [inspect runs and logs](apps/docs/guides/inspect-runs.mdx),
+  [handle failed runs](apps/docs/guides/handle-failed-runs.mdx),
+  [idempotency](apps/docs/guides/idempotency.mdx),
+  [private workers](apps/docs/guides/private-workers.mdx),
+  [workflow approvals](apps/docs/guides/workflow-approvals.mdx)
+- Events: [webhooks and event sources](apps/docs/guides/webhooks-and-events.mdx),
+  [event triggers](apps/docs/guides/event-triggers.mdx)
+- Security: [authentication](apps/docs/guides/authentication.mdx),
+  [RBAC](apps/docs/guides/rbac.mdx), [security](apps/docs/guides/security.mdx),
+  [audit events](apps/docs/guides/audit-events.mdx)
+- Operating: [self-hosting](apps/docs/guides/self-hosting.mdx),
+  [deployment](apps/docs/guides/deployment.mdx),
+  [backup and restore](apps/docs/guides/self-host-backup-restore.mdx),
+  [upgrades](apps/docs/guides/self-host-upgrades.mdx)
+- Troubleshooting: [start here](apps/docs/guides/troubleshooting.mdx),
+  [run failed](apps/docs/guides/troubleshooting-run-failed.mdx),
+  [run stuck queued](apps/docs/guides/troubleshooting-runs-queued.mdx),
+  [private worker disconnected](apps/docs/guides/troubleshooting-private-worker.mdx),
+  [webhook not delivered](apps/docs/guides/troubleshooting-webhooks.mdx),
+  [event trigger not resuming](apps/docs/guides/troubleshooting-event-triggers.mdx),
+  [health check failing](apps/docs/guides/troubleshooting-self-host-health.mdx)
+- Reference: [API](apps/docs/api-reference/overview.mdx), [SDKs](apps/docs/sdks/overview.mdx),
+  [environment variables](apps/docs/configuration/environment-variables.mdx)
 
-Turborepo monorepo managed with Bun. The bits that matter:
+### Working on Strait
 
-```text
-apps/
-  strait/   Go service. API, worker, scheduler, all in one binary.
-  app/      TanStack Start dashboard (React 19, Vite).
-  docs/     Mintlify docs.
-packages/   Shared TS workspaces (config) plus repo config and ops helpers (configs, monitoring, scripts). The @strait/ui component library ships as an external npm package.
-docker-compose.base.yml         Shared runtime stack.
-apps/strait/docker-compose.yml  Dev dependency ports (Postgres 15432, Redis 16379).
-docker-compose.selfhost.yml     Self-host overrides and dashboard profile.
-SELFHOST.md                   Self-host walkthrough.
-AGENTS.md                     Contributor operating guide.
-```
+- First: [contributing](CONTRIBUTING.md), the [operating guide](AGENTS.md) for every contributor
+  and agent, [local setup](apps/strait/docs/contributing/local-setup.md)
+- Design: [architecture](ARCHITECTURE.md), [glossary](GLOSSARY.md),
+  [overview](apps/strait/docs/architecture/overview.md),
+  [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md),
+  [data and tenancy](apps/strait/docs/architecture/data-and-tenancy.md),
+  [security](apps/strait/docs/architecture/security.md),
+  [usage and limits](apps/strait/docs/architecture/usage-and-limits.md),
+  [cache consistency](apps/strait/docs/cache-strong-consistency.md),
+  [brand and UI](DESIGN.md)
+- Changing: [planning](apps/strait/docs/contributing/planning.md),
+  [module READMEs](apps/strait/docs/contributing/module-readme.md),
+  [migrations](apps/strait/docs/contributing/migrations.md),
+  [dependencies](apps/strait/docs/contributing/dependencies.md),
+  [releases](apps/strait/docs/contributing/releases.md)
+- Proving: [testing](apps/strait/docs/testing.md),
+  [mutation testing](apps/strait/docs/mutation-testing.md),
+  [capacity](apps/strait/docs/perf/capacity.md)
 
-Install and run workspace tasks:
+## Support and security
 
-```bash
-bun install
-bun run lint
-bun run test
-bun run build
-```
+Use [GitHub Discussions](https://github.com/strait-dev/strait/discussions) for questions, setup
+help, and design discussion. Use [GitHub Issues](https://github.com/strait-dev/strait/issues) for
+reproducible bugs and public feature requests.
 
----
-
-## Development Checks
-
-Run source-backed documentation checks before committing Markdown changes:
-
-```bash
-bun run --cwd apps/docs lint
-```
-
-Run OpenAPI route parity before committing API changes:
-
-```bash
-cd apps/strait && go run ./scripts/check-openapi-parity
-```
-
-Run hooks:
-
-```bash
-lefthook run pre-commit
-```
-
-See [`AGENTS.md`](AGENTS.md) for the full contributor guide: tech stack, module layout, coding conventions, testing patterns, and repository workflow.
-
----
-
-## Support And Security
-
-Use [GitHub Discussions](https://github.com/strait-dev/strait/discussions) for questions, setup help, and design discussion. Use [GitHub Issues](https://github.com/strait-dev/strait/issues) for reproducible bugs and public feature requests.
-
-Do not open public issues for vulnerabilities, exposed credentials, or reports that include private data. Email security reports to [security@strait.dev](mailto:security@strait.dev). See [`SECURITY.md`](SECURITY.md) for the disclosure process and response targets.
-
----
+Do not open public issues for vulnerabilities, exposed credentials, or reports that include private
+data. Email security reports to [security@strait.dev](mailto:security@strait.dev). See
+[SECURITY.md](SECURITY.md) for the disclosure process and response targets.
 
 ## License
 

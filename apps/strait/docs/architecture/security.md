@@ -2,7 +2,7 @@
 
 How the server decides who a caller is, and how it protects secrets: what is encrypted, with
 which keys, and which hashes and signatures it computes. Words come from the
-[glossary](../glossary.md).
+[glossary](../../../../GLOSSARY.md).
 
 ## Callers
 

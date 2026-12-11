@@ -1,7 +1,7 @@
 # Run lifecycle
 
 The states a job run passes through, the moves between them, and the reason a run that failed
-records. Words come from the [glossary](../glossary.md). The rules live in
+records. Words come from the [glossary](../../../../GLOSSARY.md). The rules live in
 [`internal/domain`](../../internal/domain/README.md) (`run_state.go` and `failure_reason.go`);
 this file covers who makes each move.
 

@@ -476,8 +476,8 @@ function checkReadmeCommands() {
 }
 
 // ---- maintainer docs -------------------------------------------------------
-// The maintainer docs (the agent guide, apps/strait/docs, and module READMEs
-// under apps/strait/internal) follow the same house rules as the Mintlify
+// The maintainer docs (the agent guide, the root README, architecture and
+// glossary, apps/strait/docs, and module READMEs under apps/strait/internal) follow the same house rules as the Mintlify
 // pages: no em or en dashes and a language tag on every opening code fence.
 // Their links are covered by checkFirstPartyMarkdownLinks.
 const FENCE_RE = /^(`{3,}|~{3,})/;
@@ -486,6 +486,9 @@ function isMaintainerDoc(file) {
   const r = repoRel(file).split("\\").join("/");
   return (
     r === "AGENTS.md" ||
+    r === "ARCHITECTURE.md" ||
+    r === "GLOSSARY.md" ||
+    r === "README.md" ||
     r.startsWith("apps/strait/docs/") ||
     (r.startsWith("apps/strait/internal/") && r.endsWith("/README.md"))
   );

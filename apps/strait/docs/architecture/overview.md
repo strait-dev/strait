@@ -1,7 +1,7 @@
 # Architecture overview
 
 How the Go server in `apps/strait` is put together today: the modes, the packages, and the path
-a run takes from trigger to dispatch. Words come from the [glossary](../glossary.md). A
+a run takes from trigger to dispatch. Words come from the [glossary](../../../../GLOSSARY.md). A
 package with its own `README.md` documents itself there; this file covers what crosses
 packages.
 

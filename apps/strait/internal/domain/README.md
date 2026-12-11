@@ -8,8 +8,9 @@ size limits and errors. Almost every package under `internal/` imports it; it im
 
 Job runs use `RunStateName` and `FailureReason`; the
 [run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Workflow
-versions use the `ver_` ids of `NewVersionID`; job versions use UUIDs. The public ids, step and action states, run kind,
-risk tier and limits have no caller yet.
+versions use the `ver_` ids of `NewVersionID`; job versions use UUIDs. Of the public ids only webhook
+event ids (`EncodeID`) have a caller, and of the limits only `PlaceValue`, which the store uses for large
+values. Step and action states, run kind and risk tier have none yet.
 
 | Concern | Names |
 |---|---|
@@ -94,4 +95,4 @@ the code. `error_tags_test.go` parses the whole module to keep error tags unique
 A new run state or move changes `run_state.go`, `testdata/run_state_moves.md` and the state
 list in `run_state_test.go`. A new public id needs a prefix in `ids.go`. A new tagged error
 goes in `taggedErrors` so `DecodeError` can read it. New words go in the
-[glossary](../../docs/glossary.md).
+[glossary](../../../../GLOSSARY.md).

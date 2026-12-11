@@ -2,81 +2,19 @@
 
 The core backend for Strait. This service handles the REST API, job dispatch, workflow orchestration, the gRPC worker plane, and monitoring. If you are contributing to the Go backend, this is where you work.
 
-## Table of contents
-
-- [Architecture](#architecture)
-- [One build](#one-build)
-- [Getting started](#getting-started)
-- [Source Of Truth](#source-of-truth)
-- [Packages](#packages)
-- [Configuration](#configuration)
-- [Database and migrations](#database-and-migrations)
-- [Testing](#testing)
-- [Monitoring](#monitoring)
-- [Contributing](#contributing)
-- [Docs Impact](#docs-impact)
-
----
-
-## Architecture
-
-The binary (`strait`) runs in one of three modes, set via `--mode`:
-
-| Mode | What runs |
-|---|---|
-| `api` | HTTP server only |
-| `worker` | Job execution worker only |
-| `all` | API + worker in one process (default for dev and single-node deploys) |
-
-**Request path:**
-
-```text
-Client -> chi router -> Huma middleware (auth, rate limit, idempotency)
-    -> handler -> store -> PostgreSQL
-                -> pub/sub -> subscribers
-```
-**Job execution path (HTTP mode, default):**
-```text
-POST /v1/jobs/{id}/trigger -> enqueue -> worker/executor
-    -> HTTP POST to job's endpoint_url (customer infra)
-    -> run result -> store -> webhook delivery
-```
-**Job execution path (worker mode, gRPC):**
-```text
-POST /v1/jobs/{id}/trigger -> enqueue -> worker/executor
-    -> match a connected worker (registered slugs)
-    -> stream the run over the bidirectional gRPC channel
-    -> worker executes the handler, streams result back
-    -> run result -> store -> webhook delivery
-```
-**Workflow path:**
-```text
-POST /v1/workflows/{id}/trigger -> WorkflowEngine
-    -> step execution (worker) -> StepCallback -> next step
-    -> rollback workflows on failure
-```
-
-Strait does not build, push, or run customer code itself. It dispatches to
-infrastructure the customer already operates: an HTTP endpoint they expose,
-or a long-lived worker process that connects to the API over gRPC.
-
-All service wiring happens in `cmd/strait/services.go`. Start there to understand how everything connects.
-
----
-
-## One build
-
-Strait has one edition and one build, with no build tags. It runs the orchestrator (API, scheduler, workers, gRPC worker plane) against Postgres and Redis, and customer code runs on customer infrastructure. There are no plans or billing in the server; usage meters and per-project limits come from config.
-
----
+How the parts fit together, the modes, and the path of a request and a run are in
+[ARCHITECTURE.md](../../ARCHITECTURE.md). Each package under `internal/` has its own
+`README.md`; the [package list](docs/architecture/overview.md#packages) says which one to open.
+Service wiring is in `cmd/strait/services.go`.
 
 ## Getting started
 
-**Prerequisites:** Go 1.26, Docker (testcontainers + local infra), `golangci-lint`.
+**Prerequisites:** Go (the version in `go.mod`), Docker (testcontainers + local infra),
+`golangci-lint`. [Local setup](docs/contributing/local-setup.md) has the rest.
 
 ```bash
-# Start local infrastructure (Postgres, Redis).
-docker compose up -d
+# Start the local stack (Postgres, Redis, Strait), from the repository root.
+make dev
 
 # Build.
 cd apps/strait
@@ -104,46 +42,6 @@ See `internal/config/config.go` for every supported env var and its default valu
 | Domain states and event names | `internal/domain/types.go` |
 | Database schema changes | `migrations/` |
 | Customer-facing docs | `../docs/` |
-
----
-
-## Packages
-
-| Package | Purpose |
-|---|---|
-| `api` | HTTP API layer (Huma v2 + chi). Handlers, middleware, routing. The `api/grpc/` subpackage hosts the gRPC worker-plane server (registration, dispatch, heartbeats). |
-| `store` | All database access via `pgx/v5`. Typed methods per table, custom error types. |
-| `domain` | Core types, enums, execution modes (`http`, `worker`), and status transitions shared across all packages. Zero external dependencies. |
-| `worker` | Claims and dispatches job runs. HTTP-mode dispatch posts to the job's endpoint URL; worker-mode dispatch streams the run to a connected worker over gRPC. Manages concurrency, retries, and graceful drain. |
-| `workflow` | Durable multi-step workflow engine. Sequential, conditional, loop, and compensation steps. |
-| `pubsub` | Redis (production) and in-memory (tests) pub/sub that carries run status and workflow steps to SSE. |
-| `webhook` | Durable webhook delivery with retries. Once retries are exhausted, a delivery moves to a `dead` (dead-letter) status; dead and failed deliveries are inspectable and retriable through the API. |
-| `usage` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets. |
-| `insights` | Cost-spike anomaly detection and per-organization anomaly thresholds. |
-| `clickhouse` | Optional analytics backend. Batched event export with Postgres fallback. |
-| `telemetry` | Initializes traces, metrics, profiling, and error reporting. |
-| `config` | Single config struct loaded from environment variables via `aconfig`. |
-| `scheduler` | Cron-style job triggering with timezone support. |
-| `events` | Transactional event outbox and the relay that delivers committed changes. |
-| `cache` | In-memory TTL cache (Otter) for hot-path reads like quota snapshots. |
-| `testutil` | Test helpers: real Postgres containers, in-memory Redis, domain object factories. |
-| `apikeycache` | Versioned, negative-cache-aware lookup layer for API keys, shared by REST and worker-plane auth. |
-| `bundle` | The portable YAML form of a project's configuration and its diff (config as code); a library, not yet wired to a route. |
-| `crypto` | Secret encryption, API key hashing, HMAC signing. |
-| `dbscan` | Row scanning helpers shared by the store and the queue claim statement. |
-| `debug` | The statsviz and pprof routes of a running server, behind the internal secret. |
-| `e2e` | End-to-end test suite exercising the full API and worker stack against real infrastructure. |
-| `errors` | Stack-capturing error wrapping for critical paths; no package imports it yet. |
-| `eventfilter` | Event-trigger matching rules. |
-| `health` | Health checks and scoring. |
-| `httputil` | HTTP client helpers (SSRF guards, timeouts). |
-| `logdrain` | Datadog / Splunk / HTTP log forwarding, including audit-event SIEM forwarding. |
-| `migrationlint` | Safety linter for SQL migrations; flags statements that are dangerous on a live database. |
-| `notification` | Delivery to a project's Slack, Discord, email, and signed webhook channels. |
-| `queue` | Lock-free claim, concurrency control. |
-| `ratelimit` | Per-job, per-IP, per-project limits. |
-
-For detailed package notes, contribution rules, and architecture context, see [AGENTS.md](../../AGENTS.md) and the [architecture docs](../../apps/docs/architecture.mdx).
 
 ---
 
@@ -243,7 +141,7 @@ LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
 - Raw SQL with `pgx/v5`. No ORM, no query builders.
 - Structured concurrency with `sourcegraph/conc` (safe goroutine lifecycle) and `alitto/pond` (bounded worker pools).
 - Wrap errors with `%w` and enough context to trace the call site.
-- No global state. Wire dependencies through constructors and functional options (`WithLogger`, `WithMetrics`, `WithStore`, ...).
+- No global state. Wire dependencies through constructors and functional options (`With*`).
 - No emojis in code, comments, logs, or commit messages.
 
 ### Commit style

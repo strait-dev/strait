@@ -3,7 +3,7 @@
 The words for things that exist in the code today. Use them in type, error, route, table, and
 doc names. A word joins this file in the same pull request as the code it names. Each entry
 gives the meaning, the words to avoid, and, where today's code uses another name, the name to
-look for.
+look for. How the parts fit together is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Code words
 
@@ -46,7 +46,7 @@ _In code today_: table `organizations`, whose `external_ref` is the id the sign-
 gives and the API takes. `projects.org_id` points at the row.
 
 **Project**:
-The space inside an organization that owns agents, jobs, workflows, pipelines, runs, and keys.
+The space inside an organization that owns jobs, pipelines, runs, and keys.
 _Avoid_: Workspace, account, tenant
 _In code today_: `domain.Project`, table `projects`.
 
@@ -58,15 +58,14 @@ _In code today_: `domain.Environment`, table `environments`.
 ## Work
 
 **Worker**:
-A long-running customer process that connects to Strait and runs jobs, workflow steps, and
-typed tools.
+A long-running customer process that connects to Strait and runs jobs.
 _Avoid_: Agent (for the process), runner, executor, Cloudflare Worker (that is a host for an
 HTTP endpoint), gateway (that is Strait's side)
 _In code today_: `domain.Worker`, connected over gRPC (`internal/api/grpc`). The Go package
 `internal/worker` and the `worker` mode are Strait's own executor, not a customer worker.
 
 **HTTP endpoint**:
-A customer URL that Strait calls to run a job, a workflow step, or a guard callback. On
+A customer URL that Strait calls to run a job. On
 serverless hosts such as Vercel or Cloudflare Workers, it is the SDK's serve handler.
 _Avoid_: Function, webhook (a webhook is Strait telling the customer about an event)
 _In code today_: `Job.EndpointURL`, execution mode `http`.
@@ -79,7 +78,7 @@ to look at it), fired by the schedule leader (`internal/scheduler/cron_leader.go
 
 **Job**:
 A named piece of customer code that Strait calls, through an HTTP endpoint or a connected
-worker. A job can run alone, on a schedule, in a pipeline, or behind a tool.
+worker. A job can run alone, on a schedule, or in a pipeline.
 _Avoid_: Task, function
 _In code today_: `domain.Job`, table `jobs`.
 
@@ -92,12 +91,12 @@ tables `workflows` and `workflow_*`, routes under `/v1/workflows`. A "workflow" 
 is a pipeline.
 
 **Step**:
-One node in a pipeline, or one `step.*` call in a workflow. Strait saves each step's result.
+One node in a pipeline. Strait saves each step's result.
 _Avoid_: Using "step" for anything inside an agent run
 _In code today_: pipeline steps only (`domain.WorkflowStep`, `domain.WorkflowStepRun`).
 
 **Run**:
-One execution of a job, a workflow, a pipeline, or an agent, from start to finish.
+One execution of a job or a pipeline, from start to finish.
 _Avoid_: Execution, job run, workflow run, agent run (as separate words)
 _In code today_: job runs (`domain.JobRun`, table `runs`) and pipeline runs
 (`domain.WorkflowRun`, table `workflow_runs`) are separate types with separate status sets.
@@ -156,7 +155,7 @@ _In code today_: `domain.EncodeID` and `domain.ParseID`; the REST API does not u
 Where a run is in its life: scheduled, queued, running, waiting, paused, completed, failed,
 timed_out, expired, canceled, or dead_letter.
 _Avoid_: Status values outside this list, such as delayed, dequeued, or crashed
-_In code today_: `domain.RunStateName`; see [run lifecycle](architecture/run-lifecycle.md).
+_In code today_: `domain.RunStateName`; see [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md).
 
 **Failure reason**:
 Why a run ended failed or dead_letter, or a step ended failed: job_error, system_error, crash,
@@ -205,7 +204,7 @@ Which part of the one Strait binary a process runs, picked with `--mode` or `MOD
 _Avoid_: Service (for the same binary), edition
 _In code today_: `api` (REST API and the gRPC worker plane), `worker` (executor, scheduler
 loops, notification and log drain workers), and `all` (both). See
-[architecture/overview.md](architecture/overview.md#modes).
+[architecture overview](apps/strait/docs/architecture/overview.md#modes).
 
 **Gateway**:
 The Strait process whose gRPC server holds connected workers' streams and sends them runs.
@@ -385,7 +384,7 @@ A measured pass bound for a scenario, such as timer wake p99 under 2 s or takeov
 failover bound. A test asserts the bar; a miss is recorded as a finding and gated, not hidden.
 _Avoid_: SLO (that is a promise to a customer), threshold (that is a setting)
 _In code today_: `checkBar`, `failoverBound`, and `recoveryBound` in `internal/crash`, and the
-`*Bar` constants in `test/loadtest`.
+constants of `test/loadtest` whose names end in Bar.
 
 ## Usage
 

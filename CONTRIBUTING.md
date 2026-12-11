@@ -34,7 +34,7 @@ cp .env.example .env
 # Start Postgres and Redis.
 # Postgres maps to host port 15432, Redis to 16379 (avoids clashing
 # with Postgres/Redis already running on your machine).
-cd apps/strait && docker compose up -d
+docker compose -f docker-compose.base.yml -f apps/strait/docker-compose.yml --profile core up --wait -d postgres redis
 ```
 
 ## Running Locally
@@ -113,7 +113,7 @@ The docs linter checks MDX structure, internal links, anchors, example hosts, do
 
 Keep customer documentation in `apps/docs`, `README.md`, and `SELFHOST.md`. These files should explain what customers can do with Strait and how to do it.
 
-Package READMEs are for contributors and should stay short: purpose, entry points, commands, and ownership context. Do not add launch plans, cutover plans, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
+Package READMEs are for contributors and follow [module READMEs](apps/strait/docs/contributing/module-readme.md). Do not add launch plans, cutover plans, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
 
 ## Support expectations
 
@@ -146,7 +146,7 @@ If the change is large or touches multiple subsystems, open an issue first so we
 
 ## Architecture
 
-See the [architecture docs](apps/docs/architecture.mdx) and [AGENTS.md](AGENTS.md) for a system overview.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the system, [GLOSSARY.md](GLOSSARY.md) for its words, and [AGENTS.md](AGENTS.md) for the rules.
 
 Key directories:
 - `apps/strait/`: Go API server, worker, scheduler.
