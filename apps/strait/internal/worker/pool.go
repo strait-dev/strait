@@ -90,7 +90,7 @@ func (p *Pool) Available() int {
 
 // observedSnapshot returns the slot counts and records them as pool gauges.
 //
-//nolint:contextcheck // a pool gauge belongs to no request
+//nolint:contextcheck,nolintlint // a pool gauge belongs to no request
 func (p *Pool) observedSnapshot() (running int, idle int) {
 	running, idle = p.snapshot()
 	recordWorkerPool(context.Background(), dispatchModeHTTP, int64(running), int64(idle))

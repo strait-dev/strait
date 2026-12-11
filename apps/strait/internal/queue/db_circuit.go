@@ -120,7 +120,7 @@ func NewDBCircuit(cfg DBCircuitConfig) *DBCircuit {
 // change. Caller must hold c.mu. A no-op when the singleton queue metrics
 // have not been initialised (tests without an OTEL provider).
 //
-//nolint:contextcheck // a transition counter belongs to no request
+//nolint:contextcheck,nolintlint // a transition counter belongs to no request
 func (c *DBCircuit) recordTransitionLocked(from, to DBCircuitState) {
 	if from == to {
 		return

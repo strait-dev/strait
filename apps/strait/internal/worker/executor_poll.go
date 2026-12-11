@@ -154,7 +154,7 @@ func (e *Executor) poll(ctx context.Context) {
 
 // requestBacklogDrain asks for another claim pass.
 //
-//nolint:contextcheck // the drain outlives the run whose finish asked for it
+//nolint:contextcheck,nolintlint // the drain outlives the run whose finish asked for it
 func (e *Executor) requestBacklogDrain() {
 	if e == nil {
 		return

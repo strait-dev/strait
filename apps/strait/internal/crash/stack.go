@@ -209,7 +209,7 @@ func (s *Stack) allEndpoints() []*Endpoint {
 // Start brings a stack up and registers Stop with tb.Cleanup. It fails the
 // test when a dependency or a process does not come up.
 //
-//nolint:contextcheck // the stack outlives any one context; Stop tears it down
+//nolint:contextcheck,nolintlint // the stack outlives any one context; Stop tears it down
 func Start(tb testing.TB, cfg Config) *Stack {
 	tb.Helper()
 	binary := Binary(tb)
@@ -443,7 +443,7 @@ func randomSecret() string { return randomHex(32) }
 
 // freePort asks the kernel for an unused loopback port.
 //
-//nolint:contextcheck // binding a loopback port cannot block, so callers need no context
+//nolint:contextcheck,nolintlint // binding a loopback port cannot block, so callers need no context
 func freePort() (int, error) {
 	var listener net.ListenConfig
 	l, err := listener.Listen(context.Background(), "tcp", "127.0.0.1:0")

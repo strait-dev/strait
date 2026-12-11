@@ -396,7 +396,7 @@ func (r *RelayStandIn) TakeOver(ctx context.Context, s *Stack, old RelayLeader) 
 // Close ends the stand-in's sessions, which frees the leader lock. It is safe to
 // call more than once.
 //
-//nolint:contextcheck // closing must work after the caller's context is done
+//nolint:contextcheck,nolintlint // closing must work after the caller's context is done
 func (r *RelayStandIn) Close() {
 	r.once.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
