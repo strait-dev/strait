@@ -22,7 +22,7 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
-With `make dev`, the API key can be the dev secret `my-dev-secret-change-in-production-min-32-chars`.
+With `make dev`, the API key can be the dev secret `local-dev-internal-secret-change-me`.
 
 Check that the API is reachable:
 
@@ -37,6 +37,8 @@ Expected response:
   "status": "ok"
 }
 ```
+
+With `make dev` the status is `degraded`, because the local stack connects as the database owner. The API still works.
 
 ## 2. Create A Job
 
@@ -67,7 +69,7 @@ export STRAIT_JOB_ID=$(jq -r '.id' /tmp/strait-job.json)
 ## 3. Trigger A Run
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/hello-world/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
