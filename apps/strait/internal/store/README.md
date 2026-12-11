@@ -119,6 +119,8 @@ created by Strait v1 is refused.
   which). The sender records the call, nothing infers it: `RecordCallSent` (HTTP) and `CreateWorkerTask`
   (worker) set `run_attempts.target` right before the call, and `WithdrawCall` clears it when the call was
   refused before anything was sent. A run with no attempt that has a `target` is not charged.
+  `RecordCallSent` commits asynchronously (`commitsAsync`, as a heartbeat does) unless it joins a caller's
+  transaction: a database crash can lose the record and with it that run's charge, never the run.
   `run_charge_writers_test.go` lists every statement that writes `runs`; a new one states its cost decision
   there.
 - **A run statement carries only the effects a row of it can have.** Each data-modifying CTE costs the

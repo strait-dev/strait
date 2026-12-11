@@ -32,6 +32,43 @@ func TestRunCostKilledAfterResult(t *testing.T) {
 	}
 }
 
+// TestRunCostKilledAfterCall kills the worker that holds a run after its call was answered and
+// before its result was written. The record of the call committed before the send, so the reaper
+// that ends the run for the dead worker charges it.
+func TestRunCostKilledAfterCall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))
+	defer cancel()
+
+	s := Start(t, Config{Processes: jobKillProcesses(nil), Endpoint: EndpointConfig{Dedupe: true}})
+	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	jobID, err := s.CreateJob(ctx, JobSpec{Name: "cost-after-call", MaxAttempts: 1})
+	require.NoError(t, err)
+
+	require.NoError(t, survivor.Pause())
+	owner.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerAfterDispatch))
+	require.NoError(t, owner.Restart(ctx))
+	owner.UnsetEnv(crashpoint.EnvVar)
+	runID, err := s.TriggerRun(ctx, jobID, "cost-after-call")
+	require.NoError(t, err)
+	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
+	defer wcancel()
+	require.NoError(t, waitExit(wctx, owner))
+	require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+
+	t.Run("RUNS-305 a run whose worker died after its call is charged once by the reaper", func(t *testing.T) {
+		require.NoError(t, survivor.Resume())
+		status, err := s.WaitRunStatus(ctx, runID, domain.RunStateName.IsFinal)
+		require.NoError(t, err)
+		assert.NotEqual(t, domain.RunStateCompleted, status, "the dead worker wrote no result")
+		var ledger int
+		require.NoError(t, s.DB.QueryRow(ctx,
+			`SELECT count(*) FROM billing_cost_events WHERE project_id = $1 AND run_id = $2`,
+			s.ProjectID(), runID).Scan(&ledger))
+		assert.Equal(t, 1, ledger, "the run ended %s", status)
+		assert.Len(t, s.Endpoint.CallsFor(runID), 1)
+	})
+}
+
 func runCostKilledAfterResult(t *testing.T, budget bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))

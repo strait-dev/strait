@@ -219,7 +219,8 @@ entry (a HOT update). Attempt pages are filled to 45 percent, which leaves the r
 the first heartbeat on. A heartbeat also commits without waiting for its WAL to reach disk
 (`synchronous_commit` off, local to its own transaction, never inside a caller's): a database crash
 can lose the last beats, which is safe because the next beat refreshes the lease and the reaper
-acts only on a beat older than the lease. Run state, the outbox, and the audit log always commit
+acts only on a beat older than the lease. The record that an HTTP call is going out commits the same
+way, and losing it costs only that run's charge. Run state, the outbox, and the audit log always commit
 synchronously. A slot has no lease: it is freed when its run leaves `running`, which for
 a lost holder is the reaper's move.
 

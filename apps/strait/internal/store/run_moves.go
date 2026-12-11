@@ -876,18 +876,20 @@ FROM runs r
 WHERE r.id = $1::uuid AND a.run_id = r.id AND a.attempt_number = r.attempt
   AND a.outcome IS NULL AND ($2::bigint = 0 OR a.claim_generation = $2::bigint)`
 
-// heartbeatCommitsAsync ends a heartbeat statement's WHERE clause so that its transaction commits
-// without waiting for its WAL to reach disk. A database crash can lose the last beats, which is
-// safe: a lease is tens of seconds long, the next beat refreshes it, and the reaper acts only on a
-// beat that is older than the lease. The setting is local to the statement's own transaction, so
-// the statement must never run inside a caller's transaction, where it would make that
-// transaction's other writes asynchronous too.
-const heartbeatCommitsAsync = `
+// commitsAsync ends the WHERE clause of a statement so that its transaction commits without
+// waiting for its WAL to reach disk. A database crash can lose what such a statement wrote in its
+// last moments, so each statement that uses it says why that is safe. The setting is local to the
+// statement's own transaction, so the statement must never run inside a caller's transaction,
+// where it would make that transaction's other writes asynchronous too (commitsOnItsOwn).
+//
+// A heartbeat uses it: a lease is tens of seconds long, the next beat refreshes it, and the reaper
+// acts only on a beat that is older than the lease. So does the record of a call (RecordCallSent).
+const commitsAsync = `
   AND (SELECT set_config('synchronous_commit', 'off', true)) = 'off'`
 
 const (
-	runHeartbeatAsyncSQL    = runHeartbeatSQL + heartbeatCommitsAsync
-	runHeartbeatOneAsyncSQL = runHeartbeatOneSQL + heartbeatCommitsAsync
+	runHeartbeatAsyncSQL    = runHeartbeatSQL + commitsAsync
+	runHeartbeatOneAsyncSQL = runHeartbeatOneSQL + commitsAsync
 )
 
 // beatRuns heartbeats the open attempts of ids and returns how many it found.

@@ -101,6 +101,12 @@ went out, however it ends. Right before an HTTP call, `recordCall` records the c
 (`CreateWorkerTask`) and `grpc.WorkerDispatcher` takes it back for an assignment that never reached the
 stream.
 
+The HTTP record is the one round trip between a dispatch's cached inputs and its send, and it commits
+without waiting for the disk (`synchronous_commit` off, local to that statement). It stays after the worker
+dies, so the reaper that ends the run charges it. A database crash before the WAL writer flushes it loses
+it, and that run is not charged. It is not carried by the final move instead because a cancel and the
+reaper end runs without the executor, and read from the attempt whether a call went out.
+
 The final move records the cost. If no budget of the run's project or organization applies and the run holds
 no reservation, the move writes the ledger row and the day's meter itself and sets `RunMove.Charge.Settled`;
 the executor remembers

@@ -43,25 +43,36 @@ func callMark(via CallVia, claim int64) string {
 	return string(via) + ":" + strconv.FormatInt(claim, 10)
 }
 
+const recordCallSentSQL = `
+UPDATE run_attempts a SET target = COALESCE(a.target, $3::text)
+FROM runs r
+WHERE r.id = $2::uuid AND r.project_id = $1::uuid AND r.state <> 'canceled'
+  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL`
+
 // RecordCallSent records on the open attempt of a run that a call of this claim is about to go
 // out, which is what makes the run owe its cost. It reports false when no open attempt took the
 // record: the run was canceled or ended since the claim. A cancel that is committing holds the
 // attempt, so the record waits for it and then finds the attempt closed; a cancel that comes after
 // the record reads it from the attempt it closes.
+//
+// It is the one statement between a dispatch's inputs and its send, so it commits without waiting
+// for the disk. Every session sees the record at once, and it outlives the sender: a reaper of a
+// killed worker still charges the run. Only a database crash before the WAL writer flushes it, with
+// no later commit to carry it, loses it, and that run is then not charged.
 func (q *Queries) RecordCallSent(ctx context.Context, scope ProjectScope, runID string, claim int64, via CallVia) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordCallSent")
 	defer span.End()
 
+	// Asked of the caller's Queries: the bound one hides a transaction it was given.
+	statement := recordCallSentSQL
+	if q.commitsOnItsOwn(ctx) {
+		statement += commitsAsync
+	}
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("record call sent: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `
-		UPDATE run_attempts a SET target = COALESCE(a.target, $3::text)
-		FROM runs r
-		WHERE r.id = $2::uuid AND r.project_id = $1::uuid AND r.state <> 'canceled'
-		  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL`,
-		projectID, runID, callMark(via, claim))
+	tag, err := q.db.Exec(ctx, statement, projectID, runID, callMark(via, claim))
 	if err != nil {
 		return false, fmt.Errorf("record call sent: %w", err)
 	}

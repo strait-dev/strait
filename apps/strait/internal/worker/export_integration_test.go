@@ -54,3 +54,10 @@ func (e *Executor) CompleteForTest(ctx context.Context, run *domain.JobRun, job 
 		"result":      run.Result,
 	})
 }
+
+// DispatchHTTPForTest makes the HTTP call of a claimed run the way a dispatch
+// does: it resolves the inputs, records the call and sends it.
+func (e *Executor) DispatchHTTPForTest(ctx context.Context, job *domain.Job, run *domain.JobRun) error {
+	_, _, err := e.tracedDispatch(ctx, job, run)
+	return err
+}
