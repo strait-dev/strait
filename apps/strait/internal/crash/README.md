@@ -31,7 +31,8 @@ Everything except `doc.go` builds only with `-tags crash`.
 - `Name()`, `BaseURL()`, `ServesAPI()`, `Start(ctx)` (waits until ready), `Restart(ctx)`.
 - `Kill()` (SIGKILL, bounded wait), `TryKill()` (also says whether it sent a signal; false
   when the process had already exited), `Terminate(ctx)` (SIGTERM, then SIGKILL),
-  `Pause()` and `Resume()` (SIGSTOP and SIGCONT).
+  `Pause()` and `Resume()` (SIGSTOP and SIGCONT; `Pause` returns once every thread of the
+  process has stopped).
 - `Stack.PauseOutsideReaperCycle(ctx, p)` pauses `p` at a moment it holds neither the reaper's
   advisory lock nor the due-run activation lock; `Stack.DescribeDatabase(ctx, runIDs...)` reports
   open transactions, advisory locks, and run state for a failure message.

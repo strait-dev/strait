@@ -47,11 +47,14 @@ const (
 	rowSecurityLog    = "row-level security"
 )
 
-// killWait bounds how long Kill waits for a process to exit after SIGKILL.
-// SIGKILL cannot be caught, so a process still alive after this is stuck in
-// the kernel (such as an uninterruptible disk wait) and the test must fail
-// instead of hanging.
-const killWait = 30 * time.Second
+// signalWait bounds how long Kill waits for a process to exit after SIGKILL, and
+// Pause for it to stop after SIGSTOP. Neither signal can be caught, so a process
+// that has done neither by then is stuck in the kernel (such as an
+// uninterruptible disk wait) and the test must fail instead of hanging.
+const signalWait = 30 * time.Second
+
+// stopPoll is how often Pause looks at the threads of a process.
+const stopPoll = time.Millisecond
 
 // ProcessSpec describes one strait process of a stack.
 type ProcessSpec struct {
@@ -291,8 +294,8 @@ func (p *Process) TryKill() (sent bool, err error) {
 	}
 	select {
 	case <-done:
-	case <-time.After(killWait):
-		return sent, fmt.Errorf("process %s: still running %s after SIGKILL", p.spec.Name, killWait)
+	case <-time.After(signalWait):
+		return sent, fmt.Errorf("process %s: still running %s after SIGKILL", p.spec.Name, signalWait)
 	}
 	if sent {
 		p.mu.Lock()
@@ -323,8 +326,12 @@ func (p *Process) Terminate(ctx context.Context) error {
 	}
 }
 
-// Pause stops the process with SIGSTOP. A paused process holds its database
-// connections and claims but runs no code until Resume.
+// Pause stops the process with SIGSTOP and returns once every thread has
+// stopped. A paused process holds its database connections and claims but runs
+// no code until Resume.
+//
+// The wait matters: kill returns when the signal is queued, and on a busy
+// machine the process goes on serving requests until its threads take it.
 func (p *Process) Pause() error {
 	sent, err := p.signal(syscall.SIGSTOP)
 	if err != nil || !sent {
@@ -332,12 +339,27 @@ func (p *Process) Pause() error {
 	}
 	p.mu.Lock()
 	p.paused = true
+	pid := p.cmd.Process.Pid
 	p.mu.Unlock()
-	return nil
+
+	for deadline := time.Now().Add(signalWait); ; {
+		stopped, err := threadsStopped(pid)
+		if err != nil {
+			return fmt.Errorf("process %s: pause: %w", p.spec.Name, err)
+		}
+		if stopped {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("process %s: not stopped %s after SIGSTOP", p.spec.Name, signalWait)
+		}
+		time.Sleep(stopPoll)
+	}
 }
 
 // Resume continues a paused process with SIGCONT. Resuming a process that
-// is not paused is a no-op.
+// is not paused is a no-op. It needs no wait: SIGCONT wakes every stopped
+// thread before kill returns.
 func (p *Process) Resume() error {
 	p.mu.Lock()
 	paused := p.paused

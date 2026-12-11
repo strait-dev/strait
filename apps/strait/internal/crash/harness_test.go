@@ -5,10 +5,13 @@ package crash
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +19,21 @@ import (
 	"strait/internal/domain"
 	"strait/internal/testutil"
 )
+
+// answers reports whether a GET of url got a response of any status.
+func answers(ctx context.Context, client *http.Client, url string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return true
+}
 
 // TestHarness proves the harness itself before any kill result is trusted:
 // runs finish without kills, the ledger records one effect per key, and each
@@ -93,6 +111,56 @@ func TestHarness(t *testing.T) {
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+
+	t.Run("DUR-377 a paused server answers no request", func(t *testing.T) {
+		const (
+			rounds    = 20
+			loaders   = 32
+			perRound  = 50
+			answerFor = 100 * time.Millisecond
+		)
+		api := s.Process("api")
+		url := api.BaseURL() + "/health"
+
+		// The load keeps several of the server's threads on a CPU, which is when
+		// SIGSTOP takes longest to reach all of them.
+		loadCtx, stopLoad := context.WithCancel(ctx)
+		var load conc.WaitGroup
+		defer func() {
+			stopLoad()
+			load.Wait()
+		}()
+		busy := &http.Client{Timeout: answerFor, Transport: &http.Transport{MaxIdleConnsPerHost: loaders}}
+		for range loaders {
+			load.Go(func() {
+				for loadCtx.Err() == nil {
+					answers(loadCtx, busy, url)
+				}
+			})
+		}
+
+		client := &http.Client{Timeout: answerFor, Transport: &http.Transport{MaxIdleConnsPerHost: perRound}}
+		answered := 0
+		for range rounds {
+			require.Eventually(t, func() bool { return answers(ctx, client, url) }, 10*time.Second, 10*time.Millisecond,
+				"the resumed server did not answer")
+			require.NoError(t, api.Pause())
+
+			var round atomic.Int64
+			var sent conc.WaitGroup
+			for range perRound {
+				sent.Go(func() {
+					if answers(ctx, client, url) {
+						round.Add(1)
+					}
+				})
+			}
+			sent.Wait()
+			answered += int(round.Load())
+			require.NoError(t, api.Resume())
+		}
+		assert.Zero(t, answered, "requests a paused server answered, of %d", rounds*perRound)
 	})
 
 	t.Run("kill and restart keep the process name and port", func(t *testing.T) {
