@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/queue"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -13,7 +12,6 @@ import (
 )
 
 var workflowMetrics = newWorkflowMetrics()
-var workflowProjectLabels = queue.NewProjectLabelAllowlist(100)
 
 type workflowRuntimeMetrics struct {
 	stepDuration     metric.Float64Histogram
@@ -53,7 +51,7 @@ func newWorkflowMetrics() workflowRuntimeMetrics {
 	)
 	activeRuns, _ := meter.Int64UpDownCounter(
 		"strait_workflow_active_runs",
-		metric.WithDescription("Active workflow runs by bounded project label"),
+		metric.WithDescription("Active workflow runs"),
 		metric.WithUnit("1"),
 	)
 	timerLag, _ := meter.Float64Histogram(
@@ -132,11 +130,11 @@ func recordWorkflowDurableWait(ctx context.Context, startedAt *time.Time, finish
 	workflowMetrics.durableWait.Record(ctx, duration.Seconds())
 }
 
-func recordWorkflowActiveRunDelta(ctx context.Context, projectID string, delta int64) {
+func recordWorkflowActiveRunDelta(ctx context.Context, delta int64) {
 	if delta == 0 {
 		return
 	}
-	workflowMetrics.activeRuns.Add(ctx, delta, metric.WithAttributes(attribute.String("project", projectLabel(projectID))))
+	workflowMetrics.activeRuns.Add(ctx, delta)
 }
 
 func normalizeWorkflowStepKind(kind string) string {
@@ -148,14 +146,6 @@ func normalizeWorkflowStepKind(kind string) string {
 	default:
 		return "unknown"
 	}
-}
-
-func projectLabel(projectID string) string {
-	if projectID == "" {
-		return "_other"
-	}
-	workflowProjectLabels.Add(projectID)
-	return workflowProjectLabels.Label(projectID)
 }
 
 func workflowStepKind(wc *wfCtx, stepRun *domain.WorkflowStepRun) string {

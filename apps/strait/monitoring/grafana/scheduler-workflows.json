@@ -171,8 +171,8 @@
           },
           {
             "refId": "C",
-            "expr": "sum by (project) (strait_workflow_active_runs)",
-            "legendFormat": "active {{project}}",
+            "expr": "sum(strait_workflow_active_runs)",
+            "legendFormat": "active",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

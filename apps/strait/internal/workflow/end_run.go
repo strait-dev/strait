@@ -64,8 +64,7 @@ func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) e
 	// Only a run that was still going counts as active: a compensating run left
 	// that count when it failed.
 	if closed.from == domain.WfStatusRunning || closed.from == domain.WfStatusPaused {
-		projectID := closed.run.ProjectID
-		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, projectID, -1) })
+		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
 	}
 	if err := s.propagateToParent(ctx, &closed.run, nil); err != nil {
 		return fmt.Errorf("tell the parent pipeline run: %w", err)

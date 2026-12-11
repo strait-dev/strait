@@ -16,7 +16,7 @@ import (
 // Not parallel: it swaps the package metrics.
 func TestFailWorkflowAndCancel_ActiveRunMetricWaitsForCommit(t *testing.T) {
 	t.Run("OBS-048 counts a failed pipeline run only once its transition commits", func(t *testing.T) {
-		reader := setupWorkflowRuntimeMetrics(t, 10)
+		reader := setupWorkflowRuntimeMetrics(t)
 		callback := NewStepCallback(&mockCallbackStore{}, nil, slog.Default())
 		pending := &effects{}
 		callback.effects = pending

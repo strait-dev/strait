@@ -193,7 +193,7 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		}
 		wfRun.Status = domain.WfStatusRunning
 		wfRun.StartedAt = &now
-		e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, 1) })
+		e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
 
 		// The state the completed steps left behind goes with their output.
 		for _, sr := range origStepRuns {

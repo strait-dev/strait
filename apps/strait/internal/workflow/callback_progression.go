@@ -49,7 +49,6 @@ func (s *StepCallback) recordStepWaitDuration(ctx context.Context, wfRun *domain
 	}
 	attrs := otelmetric.WithAttributes(
 		otelattr.String("workflow_id", wfRun.WorkflowID),
-		otelattr.String("workflow_run_id", wfRun.ID),
 		otelattr.String("step_ref", step.StepRef),
 	)
 	s.metrics.WorkflowStepWaitDuration.Record(ctx, wait, attrs)
@@ -84,7 +83,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"finished_at": now}); err != nil {
 			return fmt.Errorf("mark workflow run failed: %w", err)
 		}
-		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1) })
+		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
 		wfRun.Status = domain.WfStatusFailed
 		wfRun.FinishedAt = &now
 		if wfRun.ParentWorkflowRunID != "" {
@@ -100,7 +99,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{"finished_at": now}); err != nil {
 		return fmt.Errorf("mark workflow run completed: %w", err)
 	}
-	s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, -1) })
+	s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
 	wfRun.Status = domain.WfStatusCompleted
 	wfRun.FinishedAt = &now
 	if wfRun.ParentWorkflowRunID != "" {

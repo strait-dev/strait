@@ -136,7 +136,6 @@ func (e *WorkflowEngine) recordEventTriggerCreated(ctx context.Context, trigger 
 	}
 	e.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("source_type", trigger.SourceType),
-		attribute.String("project_id", trigger.ProjectID),
 		attribute.String("trigger_type", trigger.TriggerType),
 	))
 }
@@ -358,7 +357,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	roots := rootWorkflowSteps(prepared.steps, stepRuns)
 	wfRun.Status = domain.WfStatusRunning
 	wfRun.StartedAt = &now
-	e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, 1) })
+	e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow run started", map[string]any{
 		"workflow_id":     wfRun.WorkflowID,
 		"workflow_run_id": wfRun.ID,

@@ -165,8 +165,7 @@ func (s *StepCallback) ReopenSteps(ctx context.Context, workflowRunID string, st
 			}
 			wc.run.Status = domain.WfStatusRunning
 			wc.run.FinishedAt = nil
-			projectID := wc.run.ProjectID
-			s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, projectID, 1) })
+			s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
 		}
 		n, err := s.store.ReopenStepRuns(ctx, scope, workflowRunID, plan.reopen, plan.uncount)
 		if err != nil {

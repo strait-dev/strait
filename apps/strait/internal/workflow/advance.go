@@ -152,7 +152,7 @@ func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCt
 			}
 			wc.run.Status = domain.WfStatusCompleted
 			wc.run.FinishedAt = &now
-			s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, projectID, -1) })
+			s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
 		}
 	}
 	return rest, nil
