@@ -128,7 +128,7 @@ func TestCapBatch(t *testing.T) {
 			{ProjectID: "p1", JobID: "b"},
 			{ProjectID: "p2", JobID: "c"},
 		}
-		random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // reproducible scenarios, not security.
+		random := rand.New(rand.NewPCG(1, 2))
 		for scenario := range 2000 {
 			limits := deadletter.Limits{
 				MaxPerJob:     random.IntN(4),

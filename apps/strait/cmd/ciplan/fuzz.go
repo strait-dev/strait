@@ -45,7 +45,7 @@ const (
 // fuzzTargets finds every fuzz test of the module.
 func fuzzTargets(dir string) ([]Target, error) {
 	var targets []Target
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error { //nolint:gosec // the operator names the tree to scan
 		if err != nil {
 			return err
 		}

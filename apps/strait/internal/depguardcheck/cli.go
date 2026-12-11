@@ -60,7 +60,7 @@ func run(root string, write bool) ([]Finding, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(updated), 0o600); err != nil { //nolint:gosec // the operator names the module to write
 			return nil, fmt.Errorf("write configuration: %w", err)
 		}
 		config = []byte(updated)

@@ -94,7 +94,7 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 	e.Name = *event
 	var files []string
 	if *changed != "" {
-		data, err := os.ReadFile(*changed)
+		data, err := os.ReadFile(*changed) //nolint:gosec // the operator names the file to read
 		if err != nil {
 			return fmt.Errorf("read the changed files: %w", err)
 		}
@@ -229,7 +229,7 @@ func releaseGateCommand(flags *flag.FlagSet, args []string, stdout io.Writer) er
 }
 
 func readJSON(path string, into any) error {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the operator names the file to read
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
