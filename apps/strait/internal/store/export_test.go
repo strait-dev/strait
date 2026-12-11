@@ -17,7 +17,7 @@ func RoutedDBForTest(q *Queries) DBTX { return q.db }
 
 // RefuseNestedLeaderLockQuietly makes a nested leader lock answer as it does in production
 // for the rest of the test. Tests that use it must not run in parallel.
-func RefuseNestedLeaderLockQuietly(t interface{ Cleanup(func()) }) {
+func RefuseNestedLeaderLockQuietly(t interface{ Cleanup(fn func()) }) {
 	was := panicOnNestedLeaderLock
 	panicOnNestedLeaderLock = func() bool { return false }
 	t.Cleanup(func() { panicOnNestedLeaderLock = was })

@@ -31,7 +31,7 @@ func ProcessNow() time.Time { return processNow() }
 // UseProcessClockForTest makes the store read the clock of this process from
 // now for the rest of the test, as a process whose clock is off does. Tests
 // that use it must not run in parallel.
-func UseProcessClockForTest(t interface{ Cleanup(func()) }, now func() time.Time) {
+func UseProcessClockForTest(t interface{ Cleanup(fn func()) }, now func() time.Time) {
 	was := processNow
 	processNow = now
 	t.Cleanup(func() { processNow = was })

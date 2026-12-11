@@ -147,7 +147,7 @@ func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.W
 
 	var runRow, stepRow func() pgx.Row
 	if sender, ok := q.db.(interface {
-		SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+		SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults
 	}); ok {
 		batch := &pgx.Batch{}
 		batch.Queue(lockRun, value)
@@ -198,7 +198,7 @@ func (q *Queries) LockWorkflowStepsByJobRunIDs(ctx context.Context, jobRunIDs []
 
 	var runRows, stepRows func() (pgx.Rows, error)
 	if sender, ok := q.db.(interface {
-		SendBatch(context.Context, *pgx.Batch) pgx.BatchResults
+		SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults
 	}); ok {
 		batch := &pgx.Batch{}
 		batch.Queue(lockRuns, jobRunIDs)

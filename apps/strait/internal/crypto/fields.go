@@ -9,11 +9,11 @@ import (
 const encryptedFieldPrefix = "enc:v1:"
 
 type fieldEncryptor interface {
-	Encrypt([]byte) ([]byte, error)
+	Encrypt(plaintext []byte) ([]byte, error)
 }
 
 type fieldDecryptor interface {
-	Decrypt([]byte) ([]byte, error)
+	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
 func IsEncryptedField(value string) bool {
