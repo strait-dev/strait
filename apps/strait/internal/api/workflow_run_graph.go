@@ -50,7 +50,7 @@ func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[stri
 	pathEnd := -1
 	pathDistance := int64(0)
 	for stepIdx, distance := range longestByStep {
-		if distance > pathDistance || (distance == pathDistance && (pathEnd < 0 || steps[stepIdx].StepRef < steps[pathEnd].StepRef)) {
+		if distance > pathDistance || (distance == pathDistance && (pathEnd < 0 || steps[stepIdx].StepRef < steps[pathEnd].StepRef)) { //nolint:gosec // pathEnd is -1 only while the left side of the inner or is true.
 			pathEnd = stepIdx
 			pathDistance = distance
 		}
