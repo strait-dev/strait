@@ -100,7 +100,7 @@ func TestTOOL055_GoIsTheLatestRelease(t *testing.T) {
 			".github/workflows/publish-runtimes.yml":       "base_version: \"" + minor + "\"\n            version_arg: GO_VERSION",
 			"CONTRIBUTING.md":                              "(https://go.dev/dl/) " + minor + "+",
 			"apps/strait/Dockerfile":                       "golang:" + release + "-alpine@sha256:",
-			"apps/strait/README.md":                        "Go " + minor + ",",
+			"apps/strait/README.md":                        "Go (the version in `go.mod`)",
 			"apps/strait/build/runtimes/golang.Dockerfile": "ARG GO_VERSION=" + minor + "\n",
 		} {
 			assert.Contains(t, string(repoFile(t, file)), want, file)
