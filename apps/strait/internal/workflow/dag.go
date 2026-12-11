@@ -215,16 +215,35 @@ func ValidateDAG(steps []domain.WorkflowStep) error {
 		return errors.New("workflow must have at least one step")
 	}
 
-	listed := make(map[string]struct{}, len(steps))
-	ordered := true
+	listed, ordered, err := listStepRefs(steps)
+	if err != nil {
+		return err
+	}
+	// A definition that lists every dependency first has no unknown step and no cycle.
+	if ordered {
+		return nil
+	}
+
+	if err := checkKnownDependencies(steps, listed); err != nil {
+		return err
+	}
+	return checkNoCycle(steps)
+}
+
+// listStepRefs returns the refs of the steps and reports whether every
+// dependency is listed before the step that names it. It refuses a ref listed
+// twice and a step that depends on itself.
+func listStepRefs(steps []domain.WorkflowStep) (listed map[string]struct{}, ordered bool, err error) {
+	listed = make(map[string]struct{}, len(steps))
+	ordered = true
 	for i := range steps {
 		s := &steps[i]
 		if _, exists := listed[s.StepRef]; exists {
-			return fmt.Errorf("duplicate step_ref: %q", s.StepRef)
+			return nil, false, fmt.Errorf("duplicate step_ref: %q", s.StepRef)
 		}
 		for _, dep := range s.DependsOn {
 			if dep == s.StepRef {
-				return fmt.Errorf("step %q depends on itself", s.StepRef)
+				return nil, false, fmt.Errorf("step %q depends on itself", s.StepRef)
 			}
 			if _, exists := listed[dep]; !exists {
 				ordered = false
@@ -232,11 +251,10 @@ func ValidateDAG(steps []domain.WorkflowStep) error {
 		}
 		listed[s.StepRef] = struct{}{}
 	}
-	// A definition that lists every dependency first has no unknown step and no cycle.
-	if ordered {
-		return nil
-	}
+	return listed, ordered, nil
+}
 
+func checkKnownDependencies(steps []domain.WorkflowStep, listed map[string]struct{}) error {
 	for i := range steps {
 		s := &steps[i]
 		for _, dep := range s.DependsOn {
@@ -245,7 +263,10 @@ func ValidateDAG(steps []domain.WorkflowStep) error {
 			}
 		}
 	}
+	return nil
+}
 
+func checkNoCycle(steps []domain.WorkflowStep) error {
 	order := newStepGraph(steps).topoOrder()
 	if len(order) == len(steps) {
 		return nil

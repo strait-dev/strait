@@ -49,15 +49,8 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
-	var eventType string
-	switch newStatus {
-	case domain.StepCompleted:
-		eventType = "step.completed"
-	case domain.StepFailed:
-		eventType = "step.failed"
-	case domain.StepSkipped:
-		eventType = "step.skipped"
-	default:
+	eventType, ok := stageEventType(newStatus)
+	if !ok {
 		return
 	}
 
@@ -70,17 +63,7 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
-	shouldNotify := false
-	switch newStatus { //nolint:exhaustive // only terminal states trigger notifications.
-	case domain.StepCompleted:
-		shouldNotify = cfg.OnComplete
-	case domain.StepFailed:
-		shouldNotify = cfg.OnFailure
-	case domain.StepSkipped:
-		shouldNotify = cfg.OnSkipped
-	}
-
-	if !shouldNotify {
+	if !stageNotificationWanted(cfg, newStatus) {
 		return
 	}
 
@@ -108,11 +91,22 @@ func (n *StageNotifier) NotifyStepTransition(
 
 	payload, _ := marshalStageNotificationPayload(wfRun.WorkflowID, wfRun.ID, step.StepRef, stepRun.ID, string(newStatus), time.Now().UTC())
 
+	n.deliver(ctx, channels, eventType, wfRun.ProjectID, step.StepRef, newStatus, payload)
+}
+
+// deliver queues one delivery per channel and logs each that fails.
+func (n *StageNotifier) deliver(
+	ctx context.Context,
+	channels []domain.NotificationChannel,
+	eventType, projectID, stepRef string,
+	status domain.StepRunStatus,
+	payload []byte,
+) {
 	for i := range channels {
 		ch := &channels[i]
 		delivery := &domain.NotificationDelivery{
 			ChannelID:   ch.ID,
-			ProjectID:   wfRun.ProjectID,
+			ProjectID:   projectID,
 			EventType:   eventType,
 			Payload:     payload,
 			Status:      "pending",
@@ -122,18 +116,46 @@ func (n *StageNotifier) NotifyStepTransition(
 			n.logger.Warn("failed to create stage notification delivery",
 				"channel_id", ch.ID,
 				"event_type", eventType,
-				"step_ref", step.StepRef,
+				"step_ref", stepRef,
 				"error", createErr,
 			)
 		}
 	}
 
 	n.logger.Info("stage notification enqueued",
-		"step_ref", step.StepRef,
-		"status", string(newStatus),
+		"step_ref", stepRef,
+		"status", string(status),
 		"event_type", eventType,
 		"channels", strconv.Itoa(len(channels)),
 	)
+}
+
+// stageEventType names the event of a step status. Only a step that ended by
+// completing, failing or being skipped has one.
+func stageEventType(status domain.StepRunStatus) (string, bool) {
+	switch status {
+	case domain.StepCompleted:
+		return "step.completed", true
+	case domain.StepFailed:
+		return "step.failed", true
+	case domain.StepSkipped:
+		return "step.skipped", true
+	default:
+		return "", false
+	}
+}
+
+func stageNotificationWanted(cfg domain.StageNotificationConfig, status domain.StepRunStatus) bool {
+	switch status {
+	case domain.StepCompleted:
+		return cfg.OnComplete
+	case domain.StepFailed:
+		return cfg.OnFailure
+	case domain.StepSkipped:
+		return cfg.OnSkipped
+	default:
+		return false
+	}
 }
 
 func parseStageNotificationConfig(raw []byte) (domain.StageNotificationConfig, error) {

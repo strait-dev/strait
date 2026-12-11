@@ -416,36 +416,34 @@ func conditionOperandString(result gjson.Result, stepStatuses map[string]domain.
 	if !result.Exists() {
 		return "", false
 	}
-	switch result.Type {
+	if result.Type != gjson.JSON {
+		return scalarOperandString(result)
+	}
+	if !result.IsObject() {
+		return "", false
+	}
+	if stepRef := result.Get("step_ref"); stepRef.Type == gjson.String {
+		// A step with no status compares as the empty string.
+		return string(stepStatuses[stepRef.Str]), true
+	}
+	if value := result.Get("value"); value.Exists() {
+		return scalarOperandString(value)
+	}
+	return "", false
+}
+
+// scalarOperandString spells a scalar the way the document does. It reports
+// false for an object or an array.
+func scalarOperandString(value gjson.Result) (string, bool) {
+	switch value.Type {
 	case gjson.Null:
 		return "", true
 	case gjson.String:
-		return result.Str, true
+		return value.Str, true
 	case gjson.Number, gjson.True, gjson.False:
-		return result.Raw, true
+		return value.Raw, true
 	case gjson.JSON:
-		if !result.IsObject() {
-			return "", false
-		}
-		if stepRef := result.Get("step_ref"); stepRef.Type == gjson.String {
-			status, found := stepStatuses[stepRef.Str]
-			if !found {
-				return "", true
-			}
-			return string(status), true
-		}
-		if value := result.Get("value"); value.Exists() {
-			switch value.Type {
-			case gjson.Null:
-				return "", true
-			case gjson.String:
-				return value.Str, true
-			case gjson.Number, gjson.True, gjson.False:
-				return value.Raw, true
-			case gjson.JSON:
-				return "", false
-			}
-		}
+		return "", false
 	}
 	return "", false
 }

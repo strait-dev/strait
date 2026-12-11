@@ -245,39 +245,12 @@ func ApplyStepOverrides(steps []domain.WorkflowStep, overrides []domain.StepOver
 }
 
 func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
-	var disabledRefs []string
-	var disabledSet map[string]struct{}
-	if len(overrides) <= 8 {
-		for _, o := range overrides {
-			if !stepRefExists(steps, o.StepRef) {
-				return nil, fmt.Errorf("step override references unknown step_ref %q", o.StepRef)
-			}
-			if !o.Enabled {
-				disabledRefs = append(disabledRefs, o.StepRef)
-			}
-		}
-	} else {
-		knownRefs := make(map[string]struct{}, len(steps))
-		for i := range steps {
-			s := &steps[i]
-			knownRefs[s.StepRef] = struct{}{}
-		}
-		disabledSet = make(map[string]struct{})
-
-		for _, o := range overrides {
-			if _, ok := knownRefs[o.StepRef]; !ok {
-				return nil, fmt.Errorf("step override references unknown step_ref %q", o.StepRef)
-			}
-			if !o.Enabled {
-				disabledSet[o.StepRef] = struct{}{}
-			}
-		}
+	disabledRefs, disabledSet, err := collectDisabledSteps(steps, overrides)
+	if err != nil {
+		return nil, err
 	}
 
-	disabledCount := len(disabledRefs)
-	if disabledSet != nil {
-		disabledCount = len(disabledSet)
-	}
+	disabledCount := max(len(disabledRefs), len(disabledSet))
 	if disabledCount == 0 {
 		return steps, nil
 	}
@@ -292,38 +265,8 @@ func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.
 		return applySingleDisabledStepOverride(steps, disabledRefs[0])
 	}
 
-	// Filter out disabled steps and prune depends_on.
-	filteredCap := max(len(steps)-disabledCount, 0)
-	filtered := make([]domain.WorkflowStep, 0, filteredCap)
-	for i := range steps {
-		s := steps[i]
-		if stepRefDisabled(disabledRefs, disabledSet, s.StepRef) {
-			continue
-		}
-
-		if len(s.DependsOn) > 0 {
-			removeAt := -1
-			for depIdx, dep := range s.DependsOn {
-				if stepRefDisabled(disabledRefs, disabledSet, dep) {
-					removeAt = depIdx
-					break
-				}
-			}
-			if removeAt >= 0 {
-				pruned := make([]string, 0, len(s.DependsOn)-1)
-				pruned = append(pruned, s.DependsOn[:removeAt]...)
-				for _, dep := range s.DependsOn[removeAt+1:] {
-					if !stepRefDisabled(disabledRefs, disabledSet, dep) {
-						pruned = append(pruned, dep)
-					}
-				}
-				s.DependsOn = pruned
-			}
-		}
-
-		filtered = append(filtered, s)
-	}
-
+	disabled := func(ref string) bool { return stepRefDisabled(disabledRefs, disabledSet, ref) }
+	filtered := withoutSteps(steps, disabled, max(len(steps)-disabledCount, 0))
 	if len(filtered) == 0 {
 		return nil, errors.New("all steps disabled by overrides")
 	}
@@ -331,20 +274,82 @@ func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.
 	return filtered, nil
 }
 
+// collectDisabledSteps returns the refs the overrides disable and refuses an
+// override of an unknown step. Few overrides come back as a slice and many as a
+// set; the other result is nil.
+func collectDisabledSteps(steps []domain.WorkflowStep, overrides []domain.StepOverride) (refs []string, set map[string]struct{}, err error) {
+	// Up to this many overrides, scanning the steps is cheaper than indexing them.
+	const scanLimit = 8
+	if len(overrides) <= scanLimit {
+		for _, o := range overrides {
+			if !stepRefExists(steps, o.StepRef) {
+				return nil, nil, unknownOverrideError(o.StepRef)
+			}
+			if !o.Enabled {
+				refs = append(refs, o.StepRef)
+			}
+		}
+		return refs, nil, nil
+	}
+
+	knownRefs := make(map[string]struct{}, len(steps))
+	for i := range steps {
+		knownRefs[steps[i].StepRef] = struct{}{}
+	}
+	set = make(map[string]struct{})
+	for _, o := range overrides {
+		if _, ok := knownRefs[o.StepRef]; !ok {
+			return nil, nil, unknownOverrideError(o.StepRef)
+		}
+		if !o.Enabled {
+			set[o.StepRef] = struct{}{}
+		}
+	}
+	return nil, set, nil
+}
+
+func unknownOverrideError(ref string) error {
+	return fmt.Errorf("step override references unknown step_ref %q", ref)
+}
+
+// withoutSteps drops the disabled steps and every dependency on one of them.
+func withoutSteps(steps []domain.WorkflowStep, disabled func(ref string) bool, size int) []domain.WorkflowStep {
+	filtered := make([]domain.WorkflowStep, 0, size)
+	for i := range steps {
+		if disabled(steps[i].StepRef) {
+			continue
+		}
+		s := steps[i]
+		s.DependsOn = withoutDependencies(s.DependsOn, disabled)
+		filtered = append(filtered, s)
+	}
+	return filtered
+}
+
+// withoutDependencies returns deps less the disabled ones. It copies before it
+// removes anything, so the caller's slice is never written.
+func withoutDependencies(deps []string, disabled func(ref string) bool) []string {
+	removeAt := slices.IndexFunc(deps, disabled)
+	if removeAt < 0 {
+		return deps
+	}
+	pruned := append(make([]string, 0, len(deps)-1), deps[:removeAt]...)
+	for _, dep := range deps[removeAt+1:] {
+		if !disabled(dep) {
+			pruned = append(pruned, dep)
+		}
+	}
+	return pruned
+}
+
 func applySingleDisabledStepOverride(steps []domain.WorkflowStep, disabledRef string) ([]domain.WorkflowStep, error) {
 	if len(steps) == 1 && steps[0].StepRef == disabledRef {
 		return nil, errors.New("all steps disabled by overrides")
 	}
 
-	disabledIdx := -1
-	for i := range steps {
-		if steps[i].StepRef == disabledRef {
-			disabledIdx = i
-			break
-		}
-	}
+	disabledIdx := slices.IndexFunc(steps, func(s domain.WorkflowStep) bool { return s.StepRef == disabledRef })
 	if disabledIdx < 0 {
-		return nil, fmt.Errorf("step override references unknown step_ref %q", disabledRef)
+		return nil, unknownOverrideError(disabledRef)
 	}
 
 	filtered := make([]domain.WorkflowStep, len(steps)-1)
@@ -352,21 +357,12 @@ func applySingleDisabledStepOverride(steps []domain.WorkflowStep, disabledRef st
 	copy(filtered[disabledIdx:], steps[disabledIdx+1:])
 
 	for i := range filtered {
-		s := &filtered[i]
-		if len(s.DependsOn) > 0 {
-			removeAt := -1
-			for depIdx, dep := range s.DependsOn {
-				if dep == disabledRef {
-					removeAt = depIdx
-					break
-				}
-			}
-			if removeAt >= 0 {
-				pruned := make([]string, 0, len(s.DependsOn)-1)
-				pruned = append(pruned, s.DependsOn[:removeAt]...)
-				pruned = append(pruned, s.DependsOn[removeAt+1:]...)
-				s.DependsOn = pruned
-			}
+		deps := filtered[i].DependsOn
+		if at := slices.Index(deps, disabledRef); at >= 0 {
+			pruned := make([]string, 0, len(deps)-1)
+			pruned = append(pruned, deps[:at]...)
+			pruned = append(pruned, deps[at+1:]...)
+			filtered[i].DependsOn = pruned
 		}
 	}
 

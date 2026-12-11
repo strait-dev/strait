@@ -272,23 +272,15 @@ func isTemplateVarName(name string) bool {
 	previousDot := false
 	for i := 1; i < len(name); i++ {
 		c := name[i]
-		if c == '.' {
-			if previousDot || i == len(name)-1 {
-				return false
-			}
+		// A dot separates two parts: it neither ends the name nor follows a dot.
+		if c == '.' && !previousDot && i != len(name)-1 {
 			previousDot = true
-			continue
-		}
-		if previousDot {
-			if !isTemplateVarChar(c) {
-				return false
-			}
-			previousDot = false
 			continue
 		}
 		if !isTemplateVarChar(c) {
 			return false
 		}
+		previousDot = false
 	}
 	return true
 }

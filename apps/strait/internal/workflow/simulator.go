@@ -106,48 +106,19 @@ func SimulateWorkflow(
 
 	for i, stepIdx := range order {
 		step := &steps[stepIdx]
+		simStep := simulateStep(step, i+1, groups[stepIdx], costEstimates)
+		totalCost += simStep.EstimatedCost
 
-		simStep := SimulatedStep{
-			StepRef:           step.StepRef,
-			StepType:          string(step.StepType),
-			Order:             i + 1,
-			ParallelGroup:     groups[stepIdx],
-			DependsOn:         step.DependsOn,
-			EstimatedDuration: step.ExpectedDurationSecs,
-		}
-
-		if simStep.StepType == "" {
-			simStep.StepType = string(domain.WorkflowStepTypeJob)
-		}
-
-		// Cost estimate.
-		if step.JobID != "" && costEstimates != nil {
-			simStep.EstimatedCost = costEstimates[step.JobID]
-			totalCost += simStep.EstimatedCost
-		}
-
-		// Condition evaluation (simplified: mark as present).
-		if len(step.Condition) > 0 {
-			met := true // dry-run assumes conditions pass.
-			simStep.ConditionMet = &met
+		if simStep.ConditionMet != nil {
 			if conditionResults == nil {
 				conditionResults = make(map[string]bool)
 			}
-			conditionResults[step.StepRef] = met
+			conditionResults[step.StepRef] = *simStep.ConditionMet
 		}
 
-		// Compensation info.
-		if step.CompensationJobID != "" {
-			simStep.WouldCompensate = true
-			simStep.CompensationJobID = step.CompensationJobID
-		}
-
-		// Failure injection.
-		if req.FailureInjection != nil {
-			if errMsg, injected := req.FailureInjection[step.StepRef]; injected {
-				simStep.InjectedFailure = errMsg
-				failurePaths = append(failurePaths, simStep)
-			}
+		if errMsg, injected := req.FailureInjection[step.StepRef]; injected {
+			simStep.InjectedFailure = errMsg
+			failurePaths = append(failurePaths, simStep)
 		}
 
 		plan = append(plan, simStep)
@@ -165,6 +136,38 @@ func SimulateWorkflow(
 		FailurePaths:      failurePaths,
 		Mode:              req.Mode,
 	}, nil
+}
+
+// simulateStep plans one step at its place in the order.
+func simulateStep(step *domain.WorkflowStep, order, group int, costEstimates map[string]int64) SimulatedStep {
+	simStep := SimulatedStep{
+		StepRef:           step.StepRef,
+		StepType:          string(step.StepType),
+		Order:             order,
+		ParallelGroup:     group,
+		DependsOn:         step.DependsOn,
+		EstimatedDuration: step.ExpectedDurationSecs,
+	}
+
+	if simStep.StepType == "" {
+		simStep.StepType = string(domain.WorkflowStepTypeJob)
+	}
+
+	if step.JobID != "" {
+		simStep.EstimatedCost = costEstimates[step.JobID]
+	}
+
+	// A dry run assumes every condition passes.
+	if len(step.Condition) > 0 {
+		met := true
+		simStep.ConditionMet = &met
+	}
+
+	if step.CompensationJobID != "" {
+		simStep.WouldCompensate = true
+		simStep.CompensationJobID = step.CompensationJobID
+	}
+	return simStep
 }
 
 func calculateSimulationTimings(
@@ -245,32 +248,36 @@ func ValidateSimulateRequest(req *SimulateRequest, steps []domain.WorkflowStep) 
 		return fmt.Errorf("invalid simulation mode: %s", req.Mode)
 	}
 
-	// Validate failure injection step refs exist.
-	if len(req.FailureInjection) == 0 {
+	return checkInjectedSteps(req.FailureInjection, steps)
+}
+
+// checkInjectedSteps refuses a failure injected into a step that does not exist.
+func checkInjectedSteps(injection map[string]string, steps []domain.WorkflowStep) error {
+	if len(injection) == 0 {
 		return nil
 	}
-	if len(req.FailureInjection) == 1 {
-		for ref := range req.FailureInjection {
-			for i := range steps {
-				s := &steps[i]
-				if s.StepRef == ref {
-					return nil
-				}
+	if len(injection) == 1 {
+		for ref := range injection {
+			if !stepRefExists(steps, ref) {
+				return unknownInjectionError(ref)
 			}
-			return fmt.Errorf("failure injection references unknown step: %s", ref)
 		}
+		return nil
 	}
 
 	stepRefs := make(map[string]struct{}, len(steps))
 	for i := range steps {
-		s := &steps[i]
-		stepRefs[s.StepRef] = struct{}{}
+		stepRefs[steps[i].StepRef] = struct{}{}
 	}
-	for ref := range req.FailureInjection {
+	for ref := range injection {
 		if _, ok := stepRefs[ref]; !ok {
-			return fmt.Errorf("failure injection references unknown step: %s", ref)
+			return unknownInjectionError(ref)
 		}
 	}
 
 	return nil
+}
+
+func unknownInjectionError(ref string) error {
+	return fmt.Errorf("failure injection references unknown step: %s", ref)
 }
