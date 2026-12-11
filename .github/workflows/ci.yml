@@ -36,8 +36,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub runs 20 jobs at once and, in practice, starts them in this order. A full
-# run has 24 after the plan, so the suites come first and the four short fast
-# checks are the ones that wait for a runner.
+# run has 25 after the plan, so the long suites come first, and the four fast
+# checks and one integration shard are the ones that wait for a runner.
 
 jobs:
   plan:
@@ -66,7 +66,7 @@ jobs:
           timings=../../.github/test-timings.json
           packages="$(go run ./cmd/ciplan integration-packages)"
           mapfile -t packages <<<"$packages"
-          go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 1 -parallel 2 \
+          go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 2 -parallel 2 \
             "${packages[@]}" >"$RUNNER_TEMP/integration.json"
           # The race detector at least doubles the times, so it gets more shards.
           go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 3 -parallel 2 \
@@ -115,14 +115,6 @@ jobs:
     if: ${{ fromJSON(needs.plan.outputs.plan).run['e2e'] }}
     uses: $/.github/workflows/e2e.yml
 
-  integration:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['integration'] }}
-    uses: $/.github/workflows/test.yml
-    with:
-      mode: integration
-      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).integration) }}
-
   integration-race:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.plan).run['integration-race'] }}
@@ -138,6 +130,14 @@ jobs:
     uses: $/.github/workflows/test.yml
     with:
       mode: unit
+
+  integration:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['integration'] }}
+    uses: $/.github/workflows/test.yml
+    with:
+      mode: integration
+      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).integration) }}
 
   # Fast checks.
 

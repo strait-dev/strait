@@ -139,7 +139,7 @@ func TestTheCheckedInTimingsPlanShortShards(t *testing.T) {
 		shards string
 		limit  time.Duration
 	}{
-		"the integration suite":             {"1", 8 * time.Minute},
+		"the integration suite":             {"2", 8 * time.Minute},
 		"the integration suite under -race": {"3", 4 * time.Minute},
 	} {
 		t.Run("TOOL-072 "+name+" fits its shards", func(t *testing.T) {

@@ -18,18 +18,19 @@ a cache restore. So a run puts more work into each job instead of starting more 
 | A pull request with no label | 7 | 8 |
 | A push to `master` or `v2` | 11 | 30 |
 | `ci:test` | 7 | 30 |
-| `ci:integration` | 8 | 30 |
+| `ci:integration` | 9 | 30 |
 | `ci:e2e` | 9 | 30 |
 | `ci:crash`, `ci:load` | 12 | 30 |
-| `ci:full`, the release pull request, a manual full run | 26 | 30 |
+| `ci:full`, the release pull request, a manual full run | 27 | 30 |
 
 The counts include `plan`, `ci-gate` and every matrix leg of every called workflow, for a change
 that reaches every fast check. `cmd/ciplan` refuses to print a plan of more than 30 jobs, and a
 test counts the jobs of each kind of run from the workflow files, so a new job or matrix leg means
 changing the numbers there and here. Before adding a job, look for one with room.
 
-A full run has 24 jobs after the plan, four more than run at once. `ci.yml` lists the suites first
-so that the four short fast checks are the ones that wait; keep long jobs above them.
+A full run has 25 jobs after the plan, five more than run at once. `ci.yml` lists the long suites
+first and the integration suite last, so that the four fast checks and one integration shard are
+the ones that wait; keep long jobs above them.
 
 Two workflows run outside `ci.yml` and outside this count: `Secret Scan` on every push of any
 branch, and `React Doctor` on a pull request that touches the dashboard.
@@ -114,7 +115,7 @@ fails otherwise.
 
 The number of jobs of each suite is fixed; what changes with the code is how long they take.
 
-- **Integration**: `cmd/testtimings plan` packs the packages into one shard, and three with the
+- **Integration**: `cmd/testtimings plan` packs the packages into two shards, and three with the
   race detector, by the times in `.github/test-timings.json`. A shard tests two packages at once
   (`go test -p 2`), so a test must not touch state another package sees: flush only its own Redis
   database, filter `pg_stat_activity` by its own database. Measure again with the commands in
