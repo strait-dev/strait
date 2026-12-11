@@ -52,6 +52,7 @@ func namesAnotherProject(msg []byte, projectID string) bool {
 
 var (
 	sseDefaultDataPrefix = []byte("data: ")
+	sseDataLineBreak     = []byte("\ndata: ")
 	sseFrameSuffix       = []byte("\n\n")
 	sseKeepaliveFrame    = []byte(": keepalive\n\n")
 )
@@ -63,9 +64,28 @@ func sseDataFramePrefix(eventName string) []byte {
 	return []byte("event: " + eventName + "\ndata: ")
 }
 
+// writeSSEDataFrame writes msg as one SSE event. CR and LF end a field in SSE,
+// so each line of msg gets its own data field and none of them can start another
+// field or event; the client joins them with LF.
 func writeSSEDataFrame(w io.Writer, framePrefix []byte, msg []byte) error {
 	if _, err := w.Write(framePrefix); err != nil {
 		return err
+	}
+	for {
+		end := bytes.IndexAny(msg, "\r\n")
+		if end < 0 {
+			break
+		}
+		if _, err := w.Write(msg[:end]); err != nil {
+			return err
+		}
+		if _, err := w.Write(sseDataLineBreak); err != nil {
+			return err
+		}
+		if msg[end] == '\r' && end+1 < len(msg) && msg[end+1] == '\n' {
+			end++
+		}
+		msg = msg[end+1:]
 	}
 	if _, err := w.Write(msg); err != nil {
 		return err

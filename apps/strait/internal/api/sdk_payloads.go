@@ -2,8 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"math"
-	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -23,6 +21,14 @@ type sdkOOMRiskData struct {
 	MemoryMB      float64 `json:"memory_mb"`
 	MemoryLimitMB float64 `json:"memory_limit_mb"`
 	UsagePercent  float64 `json:"usage_percent"`
+}
+
+type sdkStreamChunkPayload struct {
+	Type      string    `json:"type"`
+	Chunk     string    `json:"chunk"`
+	StreamID  string    `json:"stream_id"`
+	Done      bool      `json:"done"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 type sdkRunEventPayload struct {
@@ -51,14 +57,6 @@ type sdkProgressEventPayload struct {
 	Timestamp time.Time       `json:"timestamp"`
 }
 
-type sdkStreamChunkPayload struct {
-	Type      string    `json:"type"`
-	Chunk     string    `json:"chunk"`
-	StreamID  string    `json:"stream_id"`
-	Done      bool      `json:"done"`
-	Timestamp time.Time `json:"timestamp"`
-}
-
 func marshalSDKStreamChunkPayload(chunk, streamID string, done bool, timestamp time.Time) ([]byte, error) {
 	return json.Marshal(sdkStreamChunkPayload{
 		Type:      "stream_chunk",
@@ -70,48 +68,19 @@ func marshalSDKStreamChunkPayload(chunk, streamID string, done bool, timestamp t
 }
 
 func marshalSDKResourceSampleData(memoryMB, memoryPercent, cpuPercent float64) ([]byte, error) {
-	payload := sdkResourceSampleData{
+	return json.Marshal(sdkResourceSampleData{
 		MemoryMB:      memoryMB,
 		MemoryPercent: memoryPercent,
 		CPUPercent:    cpuPercent,
-	}
-	if !isFiniteJSONFloat(memoryMB) || !isFiniteJSONFloat(memoryPercent) || !isFiniteJSONFloat(cpuPercent) {
-		return json.Marshal(payload)
-	}
-
-	out := make([]byte, 0, 80)
-	out = append(out, `{"memory_mb":`...)
-	out = strconv.AppendFloat(out, memoryMB, 'f', -1, 64)
-	out = append(out, `,"memory_percent":`...)
-	out = strconv.AppendFloat(out, memoryPercent, 'f', -1, 64)
-	out = append(out, `,"cpu_percent":`...)
-	out = strconv.AppendFloat(out, cpuPercent, 'f', -1, 64)
-	out = append(out, '}')
-	return out, nil
+	})
 }
 
 func marshalSDKOOMRiskData(memoryMB, memoryLimitMB float64) ([]byte, error) {
-	usagePercent := memoryMB / memoryLimitMB * 100
-	payload := sdkOOMRiskData{
+	return json.Marshal(sdkOOMRiskData{
 		MemoryMB:      memoryMB,
 		MemoryLimitMB: memoryLimitMB,
-		UsagePercent:  usagePercent,
-	}
-	if !isFiniteJSONFloat(memoryMB) ||
-		!isFiniteJSONFloat(memoryLimitMB) ||
-		!isFiniteJSONFloat(usagePercent) {
-		return json.Marshal(payload)
-	}
-
-	out := make([]byte, 0, 88)
-	out = append(out, `{"memory_mb":`...)
-	out = strconv.AppendFloat(out, memoryMB, 'f', -1, 64)
-	out = append(out, `,"memory_limit_mb":`...)
-	out = strconv.AppendFloat(out, memoryLimitMB, 'f', -1, 64)
-	out = append(out, `,"usage_percent":`...)
-	out = strconv.AppendFloat(out, usagePercent, 'f', -1, 64)
-	out = append(out, '}')
-	return out, nil
+		UsagePercent:  memoryMB / memoryLimitMB * 100,
+	})
 }
 
 func marshalSDKRunEventPayload(
@@ -137,10 +106,6 @@ func marshalSDKProgressData(percent float64, step string, etaSeconds int) ([]byt
 		Step:       step,
 		ETASeconds: etaSeconds,
 	})
-}
-
-func isFiniteJSONFloat(value float64) bool {
-	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 func marshalSDKProgressEventPayload(
