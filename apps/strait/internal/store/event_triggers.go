@@ -96,7 +96,7 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, eventKey))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get event trigger by event key: %w", err)
 	}
@@ -134,7 +134,7 @@ func (q *Queries) GetEventTriggerByEventKeyForProject(ctx context.Context, event
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, eventKey, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get event trigger by event key for project: %w", err)
 	}
@@ -181,7 +181,7 @@ func (q *Queries) getEventTriggerByStepRunID(ctx context.Context, stepRunID, pro
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get event trigger by step run id: %w", err)
 	}
@@ -206,7 +206,7 @@ func (q *Queries) GetEventTriggerByJobRunID(ctx context.Context, jobRunID string
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, jobRunID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get event trigger by job run id: %w", err)
 	}

@@ -98,7 +98,7 @@ func checkFailureReason(subject, state string, carries bool, reason FailureReaso
 // Value implements driver.Valuer.
 func (r FailureReason) Value() (driver.Value, error) {
 	if r == FailureReasonNone {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil value is SQL NULL.
 	}
 	if !r.Valid() {
 		return nil, &UnknownValueError{Subject: failureReasonSubject}

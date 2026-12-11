@@ -49,7 +49,7 @@ func (q *Queries) sealLogDrainAuthConfig(plain []byte) ([]byte, error) {
 // when it is sealed. A document that is not sealed is read as plaintext.
 func (q *Queries) openLogDrainAuthConfig(stored []byte) (map[string]string, error) {
 	if len(stored) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No stored config is a nil map.
 	}
 	var doc map[string]string
 	if err := json.Unmarshal(stored, &doc); err != nil {

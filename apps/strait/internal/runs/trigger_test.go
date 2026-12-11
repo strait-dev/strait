@@ -61,7 +61,7 @@ type fakeTx struct{}
 func (fakeTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, nil
 }
-func (fakeTx) Query(context.Context, string, ...any) (pgx.Rows, error) { return nil, nil }
+func (fakeTx) Query(context.Context, string, ...any) (pgx.Rows, error) { return nil, nil } //nolint:nilnil // The fake answers with nothing on purpose.
 func (fakeTx) QueryRow(context.Context, string, ...any) pgx.Row        { return nil }
 
 func testJob() *domain.Job {

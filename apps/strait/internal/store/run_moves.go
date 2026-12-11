@@ -93,7 +93,7 @@ func runStatusValue(key string, value any) (any, error) {
 		return typed, nil
 	case *domain.ExecutionTrace:
 		if typed == nil {
-			return nil, nil
+			return nil, nil //nolint:nilnil // A nil value is SQL NULL.
 		}
 		return marshalRunField(key, typed)
 	case domain.ExecutionTrace:

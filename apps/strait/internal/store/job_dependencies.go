@@ -493,7 +493,7 @@ func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, id
 	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, baseQuery, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, err
 	}

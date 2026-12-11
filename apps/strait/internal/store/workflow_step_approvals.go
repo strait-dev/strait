@@ -86,7 +86,7 @@ func (q *Queries) getWorkflowStepApprovalByStepRunID(ctx context.Context, stepRu
 	approval, err := scanWorkflowStepApproval(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, err
 	}

@@ -90,7 +90,7 @@ func (tx *apiKeyTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.C
 }
 
 func (tx *apiKeyTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	return nil, nil
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (tx *apiKeyTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {

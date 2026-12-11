@@ -152,7 +152,7 @@ func (q *Queries) getWorkflowSnapshotByVersionAndHash(ctx context.Context, proje
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get workflow snapshot by version: %w", err)
 	}

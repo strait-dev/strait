@@ -279,7 +279,7 @@ func (q *Queries) recordNow() time.Time {
 // one project, or nil when no signing key is configured.
 func (q *Queries) hiddenValueHasher(projectID string) (func([]byte) string, error) {
 	if q.auditSigningKey == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Without a signing key there is no hasher; the caller tests for nil.
 	}
 	key := make([]byte, sha256.Size)
 	reader := hkdf.New(sha256.New, q.auditSigningKey, []byte("record-hidden-value:project:"+projectID), nil)

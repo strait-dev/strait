@@ -38,7 +38,7 @@ func (q *Queries) GetEndpointHealthScore(ctx context.Context, endpointURL string
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("query endpoint health score: %w", err)
 	}

@@ -119,7 +119,7 @@ func (q *Queries) GetRunsByIDsScoped(ctx context.Context, scope TenantScope, ids
 		return nil, fmt.Errorf("get runs by ids: %w", err)
 	}
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No ids match no runs.
 	}
 	runs, err := q.queryRuns(ctx, "get runs by ids", `
 		SELECT `+runSelectColumns()+` FROM runs r

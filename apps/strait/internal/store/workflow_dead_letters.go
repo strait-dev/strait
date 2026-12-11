@@ -69,7 +69,7 @@ func (q *Queries) DeadLetterTimer(ctx context.Context, kind TimerKind, subjectID
 	}
 	letter, err := pgx.CollectExactlyOneRow(rows, scanDeadLetter)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // The timer was already gone; the caller tests for nil.
 	}
 	if err != nil {
 		return nil, fmt.Errorf("dead letter timer: %w", err)

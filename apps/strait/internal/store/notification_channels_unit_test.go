@@ -225,7 +225,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 			}}, nil
 		default:
 			require.Failf(t, "unexpected query", "%s", sql)
-			return nil, nil
+			return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 		}
 	}
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {

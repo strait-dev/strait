@@ -189,7 +189,7 @@ func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID stri
 	cp, err := scanRunCheckpoint(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get latest checkpoint: %w", err)
 	}

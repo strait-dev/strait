@@ -38,7 +38,7 @@ func (q *Queries) getEndpointCircuitState(ctx context.Context, endpointURL strin
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("query endpoint circuit state: %w", err)
 	}

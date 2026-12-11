@@ -141,7 +141,7 @@ func TestGetDebugBundle_DBG020(t *testing.T) {
 			return &mockRows{scanFns: nil}, nil
 		default:
 			require.Failf(t, "test failure", "unexpected query SQL: %s", sql)
-			return nil, nil
+			return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 		}
 	}
 

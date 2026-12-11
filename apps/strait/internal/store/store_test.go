@@ -139,7 +139,7 @@ func (m *mockDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows
 	if m.queryFn != nil {
 		return m.queryFn(ctx, sql, args...)
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (m *mockDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {

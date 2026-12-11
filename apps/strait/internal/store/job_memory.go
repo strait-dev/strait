@@ -242,7 +242,7 @@ func (q *Queries) GetJobMemory(ctx context.Context, scope ProjectScope, jobID, k
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get job memory: %w", err)
 	}

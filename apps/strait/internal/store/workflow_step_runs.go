@@ -174,7 +174,7 @@ func (q *Queries) GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*d
 	sr, err := scanWorkflowStepRun(q.db.QueryRow(ctx, query, jobRunID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get step run by job run id: %w", err)
 	}

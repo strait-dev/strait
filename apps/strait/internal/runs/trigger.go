@@ -163,7 +163,7 @@ func (t *Triggerer) existingOr(ctx context.Context, run *domain.JobRun, fallback
 // unfinished. The body of a later trigger is not compared.
 func (t *Triggerer) Existing(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error) {
 	if t.store == nil || idempotencyKey == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No key matches no run; the caller tests for nil.
 	}
 	run, err := t.store.GetRunByIdempotencyKey(ctx, jobID, idempotencyKey)
 	if err != nil {

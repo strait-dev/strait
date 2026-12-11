@@ -455,7 +455,7 @@ func marshalIdempotencyHeaders(h http.Header) ([]byte, error) {
 // pre-migration rows that have no header snapshot).
 func unmarshalIdempotencyHeaders(raw []byte) (http.Header, error) {
 	if len(raw) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No stored headers is a nil header map.
 	}
 	var h http.Header
 	if err := json.Unmarshal(raw, &h); err != nil {

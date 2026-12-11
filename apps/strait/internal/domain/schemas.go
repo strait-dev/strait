@@ -136,7 +136,7 @@ func (t *RiskTier) UnmarshalJSON(data []byte) error {
 // Value implements driver.Valuer.
 func (t RiskTier) Value() (driver.Value, error) {
 	if t == RiskTierUnclassified {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil value is SQL NULL.
 	}
 	if !t.Classified() {
 		return nil, &UnknownValueError{Subject: riskTierSubject}

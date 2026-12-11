@@ -95,7 +95,7 @@ func (q *Queries) getJobCostEstimateFromClickHouse(ctx context.Context, jobID, p
 		return nil, fmt.Errorf("clickhouse job cost estimate scan: %w", err)
 	}
 	if sampleCount == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No samples is no estimate; the caller tests for nil.
 	}
 
 	return &domain.JobCostEstimate{

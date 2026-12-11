@@ -42,7 +42,7 @@ func (f *fakeTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, 
 	if f.queryFn != nil {
 		return f.queryFn(ctx, sql, args...)
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (f *fakeTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {

@@ -72,7 +72,7 @@ func (tx *jobMemoryTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.Batc
 func (tx *jobMemoryTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects{} }
 
 func (tx *jobMemoryTx) Prepare(context.Context, string, string) (*pgconn.StatementDescription, error) {
-	return nil, nil
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (tx *jobMemoryTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -86,7 +86,7 @@ func (tx *jobMemoryTx) Query(ctx context.Context, sql string, args ...any) (pgx.
 	if tx.queryFn != nil {
 		return tx.queryFn(ctx, sql, args...)
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (tx *jobMemoryTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {

@@ -82,7 +82,7 @@ func (q *Queries) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope Pr
 		Scan(&p.ID, &p.ProjectID, &p.MaxFanOut, &p.MaxDepth, &p.ForbiddenStepTypes, &p.RequireApprovalForDeploy, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get workflow policy by project: %w", err)
 	}

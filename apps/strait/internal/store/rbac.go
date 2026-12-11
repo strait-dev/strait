@@ -258,7 +258,7 @@ func (q *Queries) GetMemberRoleScoped(ctx context.Context, scope ProjectScope, u
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get member role: %w", err)
 	}

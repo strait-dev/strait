@@ -236,7 +236,7 @@ func nilIfEmptyBytes(b []byte) []byte {
 func runMoveTime(key string, value any) (*time.Time, error) {
 	switch typed := value.(type) {
 	case nil:
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil time clears the column.
 	case time.Time:
 		return &typed, nil
 	case *time.Time:

@@ -1286,7 +1286,7 @@ func marshalTags(tags map[string]string) ([]byte, error) {
 
 func unmarshalTags(raw []byte) (map[string]string, error) {
 	if len(raw) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No tags is a nil map.
 	}
 
 	var tags map[string]string
@@ -1294,7 +1294,7 @@ func unmarshalTags(raw []byte) (map[string]string, error) {
 		return nil, fmt.Errorf("unmarshal job tags: %w", err)
 	}
 	if len(tags) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No tags is a nil map.
 	}
 	return tags, nil
 }

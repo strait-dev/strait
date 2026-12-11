@@ -180,7 +180,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, query, jobID, dbscan.NilIfEmptyRawMessage(payload), since))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("find recent run by payload: %w", err)
 	}
@@ -595,7 +595,7 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*d
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunsByIDs")
 	defer span.End()
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No ids match no runs.
 	}
 	runs, err := q.queryRuns(ctx, "get runs by ids",
 		`SELECT `+runSelectColumns()+` FROM runs r WHERE r.id = ANY($1)`, ids)

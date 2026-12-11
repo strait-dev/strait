@@ -389,7 +389,7 @@ func TestListWaitingRunsByJobIDsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 				called = true
-				return nil, nil
+				return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 			},
 		}
 

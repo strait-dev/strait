@@ -130,7 +130,7 @@ func (q *Queries) GetRunState(ctx context.Context, runID, key string) (*domain.R
 	err := q.db.QueryRow(ctx, query, runID, key).Scan(&s.RunID, &s.StateKey, &s.Value, &s.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get run state: %w", err)
 	}
@@ -169,7 +169,7 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, scope ProjectScop
 			if err := q.requireRunHeld(ctx, scope, runID, "", attempt); err != nil {
 				return nil, err
 			}
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get active run state: %w", err)
 	}
