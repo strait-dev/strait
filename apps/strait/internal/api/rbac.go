@@ -424,8 +424,17 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 	if input.IncludeLineage != "true" {
 		return &GetRoleOutput{Body: role}, nil
 	}
+	lineage, err := s.roleLineage(ctx, scope, role.ParentRoleID)
+	if err != nil {
+		return nil, err
+	}
+	return &GetRoleOutput{Body: map[string]any{"role": role, "lineage": lineage}}, nil
+}
+
+// roleLineage is the parents of a role, nearest first, as far as the caller may
+// see them.
+func (s *Server) roleLineage(ctx context.Context, scope store.ProjectScope, currentParent string) ([]domain.ProjectRole, error) {
 	lineage := make([]domain.ProjectRole, 0, 4)
-	currentParent := role.ParentRoleID
 	for depth := 0; depth < 20 && currentParent != ""; depth++ {
 		parent, parentErr := s.store.GetProjectRole(ctx, scope, currentParent)
 		if parentErr != nil {
@@ -446,7 +455,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 		lineage = append(lineage, *parent)
 		currentParent = parent.ParentRoleID
 	}
-	return &GetRoleOutput{Body: map[string]any{"role": role, "lineage": lineage}}, nil
+	return lineage, nil
 }
 
 type updateRoleRequest struct {
@@ -493,19 +502,29 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		return nil, internalError("failed to load role assignments", err)
 	}
 	role := &domain.ProjectRole{ID: roleID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
+	updated, err := s.updateRole(ctx, scope, role)
+	if err != nil {
+		return nil, err
+	}
+	s.invalidatePermissionCacheForUsers(previousRole.ProjectID, affectedUsers)
+	s.emitAuditEvent(ctx, domain.AuditActionRoleUpdated, "role", roleID, map[string]any{"changes": map[string]any{"before": previousRole, "after": updated}})
+	return &UpdateRoleOutput{Body: updated}, nil
+}
+
+// updateRole stores the role and returns it as it now reads.
+func (s *Server) updateRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) (*domain.ProjectRole, error) {
 	if err := s.roles().Update(ctx, scope, role); err != nil {
-		if errors.Is(err, access.ErrLastAdmin) {
+		switch {
+		case errors.Is(err, access.ErrLastAdmin):
 			return nil, huma.Error409Conflict(access.LastAdminReason)
-		}
-		if errors.Is(err, store.ErrRoleNotFound) {
+		case errors.Is(err, store.ErrRoleNotFound):
 			return nil, huma.Error404NotFound("role not found or is a system role")
-		}
-		if errors.Is(err, store.ErrRoleParentCycle) {
+		case errors.Is(err, store.ErrRoleParentCycle):
 			return nil, huma.Error400BadRequest("parent role would create a cycle")
 		}
 		return nil, internalError("failed to update role", err)
 	}
-	updated, err := s.store.GetProjectRole(ctx, scope, roleID)
+	updated, err := s.store.GetProjectRole(ctx, scope, role.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
@@ -513,11 +532,9 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		return nil, internalError("failed to load updated role", err)
 	}
 	if updated == nil {
-		updated = role
+		return role, nil
 	}
-	s.invalidatePermissionCacheForUsers(previousRole.ProjectID, affectedUsers)
-	s.emitAuditEvent(ctx, domain.AuditActionRoleUpdated, "role", roleID, map[string]any{"changes": map[string]any{"before": previousRole, "after": updated}})
-	return &UpdateRoleOutput{Body: updated}, nil
+	return updated, nil
 }
 
 type DeleteRoleInput struct {
@@ -680,45 +697,54 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 	}
 	results := make([]bulkAssignMemberResult, 0, len(req.Items))
 	for _, item := range req.Items {
-		if item.UserID == "" || item.RoleID == "" {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "user_id and role_id are required"})
-			continue
-		}
-		if actor != "" && actor == item.UserID {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "cannot assign a role to yourself"})
-			continue
-		}
-		targetRole, err := s.store.GetProjectRole(ctx, scope, item.RoleID)
+		reason, err := s.assignBulkMember(ctx, scope, projectID, actor, item)
 		if err != nil {
-			if errors.Is(err, store.ErrRoleNotFound) {
-				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
-				continue
-			}
-			return nil, internalError("failed to verify role", err)
+			return nil, err
 		}
-		if targetRole.ProjectID != "" && targetRole.ProjectID != projectID {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
-			continue
+		result := bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "assigned"}
+		if reason != "" {
+			result.Status, result.Error = "error", reason
 		}
-		failure := s.runItem(ctx, "bulk assign member", func(itemCtx context.Context) error {
-			effectivePermissions, err := s.rolePermissionsIncludingParents(itemCtx, projectID, targetRole.Permissions, targetRole.ParentRoleID)
-			if err != nil {
-				return fmt.Errorf("read role permissions: %w", err)
-			}
-			if err := s.validateCallerCanGrantPermissions(itemCtx, effectivePermissions); err != nil {
-				return err
-			}
-			return s.assignMemberRoleWithLimit(itemCtx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor})
-		}, "role_id", item.RoleID)
-		if failure != nil {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: failure.message})
-			continue
-		}
-		s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
-		s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", item.RoleID, map[string]any{"user_id": item.UserID, "project_id": projectID, "bulk": true})
-		results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "assigned"})
+		results = append(results, result)
 	}
 	return &BulkAssignMembersOutput{Body: map[string]any{"results": results, "total": len(results)}}, nil
+}
+
+// assignBulkMember assigns one item. It returns why the item was refused, or ""
+// when the role was assigned. An error ends the whole request.
+func (s *Server) assignBulkMember(ctx context.Context, scope store.ProjectScope, projectID, actor string, item assignMemberRequest) (string, error) {
+	if item.UserID == "" || item.RoleID == "" {
+		return "user_id and role_id are required", nil
+	}
+	if actor != "" && actor == item.UserID {
+		return "cannot assign a role to yourself", nil
+	}
+	targetRole, err := s.store.GetProjectRole(ctx, scope, item.RoleID)
+	if err != nil {
+		if errors.Is(err, store.ErrRoleNotFound) {
+			return "role not found", nil
+		}
+		return "", internalError("failed to verify role", err)
+	}
+	if targetRole.ProjectID != "" && targetRole.ProjectID != projectID {
+		return "role not found", nil
+	}
+	failure := s.runItem(ctx, "bulk assign member", func(itemCtx context.Context) error {
+		effectivePermissions, err := s.rolePermissionsIncludingParents(itemCtx, projectID, targetRole.Permissions, targetRole.ParentRoleID)
+		if err != nil {
+			return fmt.Errorf("read role permissions: %w", err)
+		}
+		if err := s.validateCallerCanGrantPermissions(itemCtx, effectivePermissions); err != nil {
+			return err
+		}
+		return s.assignMemberRoleWithLimit(itemCtx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor})
+	}, "role_id", item.RoleID)
+	if failure != nil {
+		return failure.message, nil
+	}
+	s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", item.RoleID, map[string]any{"user_id": item.UserID, "project_id": projectID, "bulk": true})
+	return "", nil
 }
 
 // assignRoleError is the answer to a role the store did not assign.
@@ -1072,35 +1098,9 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	var from, to *time.Time
-	if input.From != "" {
-		parsed, parseErr := time.Parse(time.RFC3339Nano, input.From)
-		if parseErr != nil {
-			return nil, huma.Error400BadRequest("from must be a valid RFC3339 timestamp")
-		}
-		from = &parsed
-	}
-	if input.To != "" {
-		parsed, parseErr := time.Parse(time.RFC3339Nano, input.To)
-		if parseErr != nil {
-			return nil, huma.Error400BadRequest("to must be a valid RFC3339 timestamp")
-		}
-		to = &parsed
-	}
-	const maxListWindow = 90 * 24 * time.Hour
-	now := time.Now().UTC()
-	if to == nil {
-		to = &now
-	}
-	if from == nil {
-		defaultFrom := to.Add(-maxListWindow)
-		from = &defaultFrom
-	}
-	if from.After(*to) {
-		return nil, huma.Error400BadRequest("from must be <= to")
-	}
-	if to.Sub(*from) > maxListWindow {
-		return nil, huma.Error400BadRequest("time window must not exceed 90 days")
+	from, to, err := parseAuditListWindow(input.From, input.To)
+	if err != nil {
+		return nil, err
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
@@ -1117,6 +1117,45 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 		"filter_rid":   input.ResourceID,
 	})
 	return &ListAuditEventsOutput{Body: paginatedResult(events, limit, func(ev domain.AuditEvent) string { return rowCursor(ev.CreatedAt, ev.ID) })}, nil
+}
+
+// parseAuditListWindow reads the window of an audit listing: 90 days at most,
+// ending now unless the request says otherwise.
+func parseAuditListWindow(fromParam, toParam string) (from, to *time.Time, err error) {
+	if from, err = parseAuditTime("from", fromParam); err != nil {
+		return nil, nil, err
+	}
+	if to, err = parseAuditTime("to", toParam); err != nil {
+		return nil, nil, err
+	}
+	const maxListWindow = 90 * 24 * time.Hour
+	now := time.Now().UTC()
+	if to == nil {
+		to = &now
+	}
+	if from == nil {
+		defaultFrom := to.Add(-maxListWindow)
+		from = &defaultFrom
+	}
+	if from.After(*to) {
+		return nil, nil, huma.Error400BadRequest("from must be <= to")
+	}
+	if to.Sub(*from) > maxListWindow {
+		return nil, nil, huma.Error400BadRequest("time window must not exceed 90 days")
+	}
+	return from, to, nil
+}
+
+// parseAuditTime is nil for a bound the request leaves out.
+func parseAuditTime(name, value string) (*time.Time, error) {
+	if value == "" {
+		return nil, nil //nolint:nilnil // an absent bound is not an error
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return nil, huma.Error400BadRequest(name + " must be a valid RFC3339 timestamp")
+	}
+	return &parsed, nil
 }
 
 func parseAuditEventOrder(order string) (bool, error) {
@@ -1160,15 +1199,11 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 	}
 	if err != nil {
 		slog.Error("failed to verify audit chain", "project_id", projectID, "error", err)
-		if s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
-			s.metrics.AuditChainVerifyFailed.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "verifier_error")))
-		}
+		s.countAuditChainFailure(ctx, "verifier_error")
 		return nil, internalError("failed to verify audit chain", err)
 	}
-	if !result.Valid && s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
-		s.metrics.AuditChainVerifyFailed.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("reason", "chain_broken")))
+	if !result.Valid {
+		s.countAuditChainFailure(ctx, "chain_broken")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionAuditChainVerified, "audit", projectID, map[string]any{
@@ -1178,4 +1213,10 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 	})
 
 	return &VerifyAuditChainOutput{Body: result}, nil
+}
+
+func (s *Server) countAuditChainFailure(ctx context.Context, reason string) {
+	if s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
+		s.metrics.AuditChainVerifyFailed.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+	}
 }
