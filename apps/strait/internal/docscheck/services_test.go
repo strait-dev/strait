@@ -1,6 +1,9 @@
 package docscheck
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -48,16 +51,20 @@ var otherImages = []string{
 	"alpine:3.23",
 }
 
+// serviceNames matches the repositories of serviceImages in a pattern.
+const serviceNames = `adminer|clickhouse/clickhouse-server|edoburu/pgbouncer|grafana/grafana|postgres|prom/prometheus|redis/redisinsight|redis`
+
 var (
 	// A reference starts a word, or follows the ":-" of a shell default. A URL
 	// host such as redis://redis:6379 follows a slash or an at sign. A tag is a
 	// release, "latest" or a variant alone, as in redis:alpine.
-	serviceRefRE = regexp.MustCompile(`(?:^|:-|[^\w./@:-])(adminer|clickhouse/clickhouse-server|edoburu/pgbouncer|grafana/grafana|postgres|prom/prometheus|redis/redisinsight|redis):(v?\d[\w.-]*|latest\b|alpine[\d.]*\b|bookworm\b|bullseye\b|trixie\b|slim\b)`)
+	serviceRefRE = regexp.MustCompile(`(?:^|:-|[^\w./@:-])(` + serviceNames + `):(v?\d[\w.-]*|latest\b|alpine[\d.]*\b|bookworm\b|bullseye\b|trixie\b|slim\b)`)
 	// An image named by a compose file or a workflow service.
 	yamlImageRE = regexp.MustCompile(`(?m)^\s+(?:- )?image:\s*(?:&[\w-]+\s+)?["']?([^"'\s#]+)`)
 	// An image named by Go code that starts a container: a field or variable that
-	// holds one, or the image argument of a testcontainers Run.
-	goImageRE  = regexp.MustCompile(`\b\w*[Ii]mage\w*\s*[:=]\s*"([a-z0-9./-]+:[\w.-]+)"`)
+	// holds one, tagged or a service by its bare name, or the image argument of
+	// a testcontainers Run.
+	goImageRE  = regexp.MustCompile(`\b\w*[Ii]mage\w*\s*(?::=|[:=])\s*"([a-z0-9./-]+:[\w.-]+|(?:` + serviceNames + `))"`)
 	goRunRE    = regexp.MustCompile(`\b(?:tc\w+|testcontainers)\.Run\(\s*[^,]+,\s*"([^"]*)"`)
 	fromLineRE = regexp.MustCompile(`(?m)^FROM\s+(?:--\S+\s+)*(\S+)`)
 	dockerRE   = regexp.MustCompile(`\bdocker\s+(?:container\s+)?(?:run|pull|create)\s+(.*)`)
@@ -80,21 +87,96 @@ func dockerImages(content string) []string {
 		if m == nil {
 			continue
 		}
-		words := shellWord.FindAllString(m[1], -1)
-		for i := 0; i < len(words); i++ {
-			word := words[i]
-			if strings.HasPrefix(word, "-") {
-				if !slices.Contains(dockerSwitches, word) && !strings.Contains(word, "=") {
-					i++
-				}
+		if image := imageArgument(shellWord.FindAllString(m[1], -1)); image != "" {
+			images = append(images, image)
+		}
+	}
+	return images
+}
+
+// imageArgument is the image among the arguments of docker run, pull or create:
+// the first that is no flag and no flag's value. It is empty when that one is a
+// variable.
+func imageArgument(words []string) string {
+	for i := 0; i < len(words); i++ {
+		word := words[i]
+		if strings.HasPrefix(word, "-") {
+			if !slices.Contains(dockerSwitches, word) && !strings.Contains(word, "=") {
+				i++
+			}
+			continue
+		}
+		if word = strings.Trim(word, `"'`); strings.HasPrefix(word, "$") {
+			return ""
+		}
+		return word
+	}
+	return ""
+}
+
+// stringLiteral is the value of a string literal, or empty for anything else.
+func stringLiteral(e ast.Expr) string {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	value, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return ""
+	}
+	return value
+}
+
+// goDockerImages is the images that Go code passes to docker run, pull or create
+// as arguments: in a call that names docker, or in an argument list that starts
+// with the command and a flag.
+func goDockerImages(content string) []string {
+	file, err := parser.ParseFile(token.NewFileSet(), "", content, parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	commands := []string{"run", "pull", "create"}
+	var images []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		var args []ast.Expr
+		docker := false
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			args = n.Args
+			switch fn := n.Fun.(type) {
+			case *ast.Ident:
+				docker = strings.Contains(strings.ToLower(fn.Name), "docker")
+			case *ast.SelectorExpr:
+				docker = strings.Contains(strings.ToLower(fn.Sel.Name), "docker")
+			}
+		case *ast.CompositeLit:
+			args = n.Elts
+			docker = len(args) > 1 && slices.Contains(commands, stringLiteral(args[0])) &&
+				strings.HasPrefix(stringLiteral(args[1]), "-")
+		default:
+			return true
+		}
+		for i, arg := range args {
+			value := stringLiteral(arg)
+			docker = docker || value == "docker"
+			if !docker || !slices.Contains(commands, value) {
 				continue
 			}
-			if word = strings.Trim(word, `"'`); !strings.HasPrefix(word, "$") {
-				images = append(images, word)
+			words := make([]string, 0, len(args)-i-1)
+			for _, rest := range args[i+1:] {
+				word := stringLiteral(rest)
+				if word == "" {
+					word = "$"
+				}
+				words = append(words, word)
+			}
+			if image := imageArgument(words); image != "" {
+				images = append(images, image)
 			}
 			break
 		}
-	}
+		return true
+	})
 	return images
 }
 
@@ -119,6 +201,7 @@ func startedImages(file, content string) []string {
 	case filepath.Ext(name) == ".go":
 		submatches(goImageRE)
 		submatches(goRunRE)
+		images = append(images, goDockerImages(content)...)
 	case strings.HasSuffix(name, "Dockerfile"):
 		// A base image is no service, unless it is one of the listed ones.
 		for _, m := range fromLineRE.FindAllStringSubmatch(content, -1) {
@@ -314,6 +397,33 @@ func TestImageReferencesThatSlipPastAReleaseList(t *testing.T) {
 		t.Run("TOOL-154 an unlisted image of "+name, func(t *testing.T) {
 			t.Parallel()
 			assert.ElementsMatch(t, tc.want, unlistedImages(tc.file, tc.content))
+		})
+	}
+}
+
+func TestBareImageNamesInGoCode(t *testing.T) {
+	t.Parallel()
+	const header = "package x\n\nfunc f() {\n"
+
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"a container request field":     {`_ = Request{Image: "redis"}`, []string{"redis"}},
+		"a short variable declaration":  {`image := "postgres"`, []string{"postgres"}},
+		"a tagged short declaration":    {`image := "redis:7"`, []string{"redis:7"}},
+		"a docker command":              {`exec.CommandContext(ctx, "docker", "run", "--rm", "postgres", "true")`, []string{"postgres"}},
+		"a docker helper":               {`dockerOutput(ctx, "pull", "redis")`, []string{"redis"}},
+		"an argument list built before": {`args := []string{"run", "-d", "--name", name, "-p", port(), "clickhouse/clickhouse-server"}`, []string{"clickhouse/clickhouse-server"}},
+		"a variable image":              {`docker(ctx, "run", "-d", "--name", name, redisImage, "redis-server")`, []string{}},
+		"another docker command":        {`exec.Command("docker", "kill", "redis")`, []string{}},
+		"another program's run":         {`exec.Command(bin, "run", "--enable-only", "depguard")`, []string{}},
+		"a list that is no command":     {`_ = []string{"run", "runID"}`, []string{}},
+		"a path in an image variable":   {`diskImage := "/chaos-disk/postgres.ext4"`, []string{}},
+	} {
+		t.Run("TOOL-169 "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.ElementsMatch(t, tc.want, unlistedImages("apps/strait/internal/x/x.go", header+tc.body+"\n}\n"))
 		})
 	}
 }
