@@ -665,7 +665,7 @@ func (s *StepCallback) prefetchStepOutputs(
 		}
 	}
 	if len(allDeps) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No step waits on a parent, and a nil map reads as empty.
 	}
 	depRefs := make([]string, 0, len(allDeps))
 	for dep := range allDeps {

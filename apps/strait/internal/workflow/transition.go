@@ -202,7 +202,7 @@ func transact(
 // bind returns the engine writing through the transaction that ctx carries.
 func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, in transition) (*WorkflowEngine, error) {
 	if e == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A callback with no engine stays without one inside a transition.
 	}
 	bound := *e
 	bound.transition, bound.unbound = in, e

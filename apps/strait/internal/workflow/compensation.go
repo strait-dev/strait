@@ -36,7 +36,7 @@ func BuildCompensationPlan(
 	stepRuns []domain.WorkflowStepRun,
 ) (*CompensationPlan, error) {
 	if len(steps) == 0 || len(stepRuns) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil plan means there is nothing to compensate.
 	}
 
 	runByRef := make(map[string]*domain.WorkflowStepRun, len(stepRuns))
@@ -60,7 +60,7 @@ func BuildCompensationPlan(
 		})
 	}
 	if len(plan.Steps) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil plan means there is nothing to compensate.
 	}
 	return plan, nil
 }
