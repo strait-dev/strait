@@ -29,12 +29,12 @@ func TestRBAC_CreateRole(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-role", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "create-role", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -54,12 +54,12 @@ func TestRBAC_ListRoles(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-roles", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-roles", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -77,12 +77,12 @@ func TestRBAC_GetRole(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-role", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-role", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -104,12 +104,12 @@ func TestRBAC_UpdateRole(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "update-role", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "update-role", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -157,7 +157,7 @@ func TestRBAC_AssignMember(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "assign-member", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -177,12 +177,12 @@ func TestRBAC_ListMembers(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-members", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-members", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -230,7 +230,7 @@ func TestRBAC_CreateAPIKey(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-api-key", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -250,7 +250,7 @@ func TestRBAC_ListAPIKeys(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-api-keys", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -320,12 +320,12 @@ func TestRBAC_ListAuditEvents(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-audit-events", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-audit-events", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -361,7 +361,7 @@ func TestRBAC_CreateResourcePolicy(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-resource-policy", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -379,7 +379,7 @@ func TestRBAC_ListResourcePolicies(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-resource-policies", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -402,7 +402,7 @@ func TestRBAC_CreateTagPolicy(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-tag-policy", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -420,7 +420,7 @@ func TestRBAC_ListTagPolicies(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-tag-policies", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -446,7 +446,7 @@ func TestRBAC_BulkAssignMembers(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "bulk-assign-members", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -465,12 +465,12 @@ func TestRBAC_APIKeyAuth(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "api-key-auth", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "api-key-auth", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }

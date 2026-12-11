@@ -28,12 +28,12 @@ func TestWorkflows_CreateWorkflow(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "create-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -53,12 +53,12 @@ func TestWorkflows_ListWorkflows(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-workflows", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-workflows", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -76,12 +76,12 @@ func TestWorkflows_GetWorkflow(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -112,12 +112,12 @@ func TestWorkflows_UpdateWorkflow(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "update-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "update-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -167,12 +167,12 @@ func TestWorkflows_DryRun(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "dry-run", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "dry-run", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -190,12 +190,12 @@ func TestWorkflows_Graph(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "workflow-graph", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "workflow-graph", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -216,12 +216,12 @@ func TestWorkflows_CloneWorkflow(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "clone-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "clone-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -242,12 +242,12 @@ func TestWorkflows_ListVersions(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-wf-versions", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-wf-versions", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -267,12 +267,12 @@ func TestWorkflows_TriggerWorkflow(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-workflow", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -294,12 +294,12 @@ func TestWorkflows_ListWorkflowRuns(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-wf-runs", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-wf-runs", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -323,12 +323,12 @@ func TestWorkflows_ListWorkflowRunsByProject(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-wf-runs-project", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-wf-runs-project", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }

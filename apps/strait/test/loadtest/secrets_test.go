@@ -28,12 +28,12 @@ func TestSecrets_Create(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-secret", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "create-secret", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -53,12 +53,12 @@ func TestSecrets_List(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-secrets", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-secrets", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }

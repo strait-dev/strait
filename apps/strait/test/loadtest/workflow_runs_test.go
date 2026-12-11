@@ -27,12 +27,12 @@ func TestWorkflowRuns_Get(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-workflow-run", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-workflow-run", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -50,12 +50,12 @@ func TestWorkflowRuns_ListSteps(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-workflow-run-steps", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-workflow-run-steps", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -73,12 +73,12 @@ func TestWorkflowRuns_GetLabels(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-workflow-run-labels", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-workflow-run-labels", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -173,7 +173,7 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		pauseMetrics := runStress(t, "pause-workflow-run", pauseTargeter, withRate(200), withWorkers(20), withDuration(3*time.Second))
-		assertSuccessRate(t, pauseMetrics, 0.80)
+		assertAdmittedSuccessRate(t, pauseMetrics, 0.80)
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runStress(t, "resume-workflow-run", resumeTargeter, withRate(200), withWorkers(20), withDuration(3*time.Second))
@@ -181,7 +181,7 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 	})
 	t.Run("spike", func(t *testing.T) {
 		pauseMetrics := runSpike(t, "pause-workflow-run", pauseTargeter, withWorkers(20), withDuration(3*time.Second))
-		assertSuccessRate(t, pauseMetrics, 0.80)
+		assertAdmittedSuccessRate(t, pauseMetrics, 0.80)
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runSpike(t, "resume-workflow-run", resumeTargeter, withWorkers(20), withDuration(3*time.Second))

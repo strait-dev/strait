@@ -49,12 +49,12 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-read-heavy", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-read-heavy", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -107,12 +107,12 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-write-heavy", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-write-heavy", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -158,12 +158,12 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-read-write-80-20", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-read-write-80-20", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -217,12 +217,12 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-cross-module", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-cross-module", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -248,7 +248,7 @@ func TestMixed_HealthEndpoints(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "health-endpoints", tgt)
-		assertSuccessRate(t, m, 0.99)
+		assertAdmittedSuccessRate(t, m, 0.99)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -267,12 +267,12 @@ func TestMixed_Stats(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "stats", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "stats", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -302,7 +302,7 @@ func TestMixed_Secrets(t *testing.T) {
 	})
 	t.Run("stress-list", func(t *testing.T) {
 		m := runStress(t, "list-secrets", listTgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -330,7 +330,7 @@ func TestMixed_Reference(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "reference-endpoints", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }

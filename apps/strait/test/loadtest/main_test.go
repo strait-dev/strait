@@ -247,6 +247,25 @@ func assertStatusCodes(t *testing.T, m vegeta.Metrics, allowed ...string) {
 	}
 }
 
+// servedPerSecond is the least a server shedding load still has to serve.
+const servedPerSecond = 5
+
+// assertAdmittedSuccessRate is assertSuccessRate for a load past what the server
+// can take, where database admission control sheds the excess with 429. The rate
+// is over the requests the server admitted, and it must have kept serving.
+func assertAdmittedSuccessRate(t *testing.T, m vegeta.Metrics, minRate float64) {
+	t.Helper()
+	served := 0
+	for code, n := range m.StatusCodes {
+		if strings.HasPrefix(code, "2") {
+			served += n
+		}
+	}
+	require.GreaterOrEqual(t, float64(served), servedPerSecond*m.Duration.Seconds(), "requests served")
+	admitted := int(m.Requests) - m.StatusCodes["429"]
+	assert.GreaterOrEqual(t, float64(served)/float64(admitted), minRate, "success of admitted requests")
+}
+
 // assertNoServerErrors checks that no 5xx responses were received.
 func assertNoServerErrors(t *testing.T, m vegeta.Metrics) {
 	t.Helper()

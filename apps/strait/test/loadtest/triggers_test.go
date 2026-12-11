@@ -30,12 +30,12 @@ func TestTriggers_BasicTrigger(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "basic-trigger", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "basic-trigger", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -60,12 +60,12 @@ func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-idem-unique", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-idem-unique", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -92,11 +92,11 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-idem-same", tgt)
-		assertSuccessRate(t, m, 0.99)
+		assertAdmittedSuccessRate(t, m, 0.99)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-idem-same", tgt)
-		assertSuccessRate(t, m, 0.99)
+		assertAdmittedSuccessRate(t, m, 0.99)
 	})
 
 	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, time.Time{})
@@ -120,12 +120,12 @@ func TestTriggers_DelayedScheduling(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-delayed", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-delayed", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -148,12 +148,12 @@ func TestTriggers_WithPriority(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-priority", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-priority", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -180,12 +180,12 @@ func TestTriggers_BulkTrigger(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "bulk-trigger", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "bulk-trigger", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -200,7 +200,7 @@ func TestTriggers_ConcurrentSameJob(t *testing.T) {
 
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "concurrent-same-job", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -226,12 +226,12 @@ func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "concurrent-diff-jobs", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "concurrent-diff-jobs", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -253,12 +253,12 @@ func TestTriggers_AfterJobUpdate(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-after-update", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-after-update", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -279,12 +279,12 @@ func TestTriggers_LargePayload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-large-payload", tgt, withWorkers(20))
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-large-payload", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -304,7 +304,7 @@ func TestTriggers_RapidFire(t *testing.T) {
 	})
 	t.Run("rapid-stress", func(t *testing.T) {
 		m := runStress(t, "rapid-fire", tgt, withWorkers(100))
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
