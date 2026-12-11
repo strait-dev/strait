@@ -50,8 +50,8 @@ type CreateDeploymentVersionOutput struct {
 
 func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *CreateDeploymentVersionInput) (*CreateDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	status := domain.DeploymentVersionStatusDraft
 	if req.Runtime == "" {
@@ -139,8 +139,8 @@ type FinalizeDeploymentVersionOutput struct {
 
 func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *FinalizeDeploymentVersionInput) (*FinalizeDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, req.ProjectID)
 	if err != nil {
@@ -171,8 +171,8 @@ type PromoteDeploymentVersionOutput struct {
 //nolint:dupl // Promotion and rollback each keep their own project check, store call and audit action.
 func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *PromoteDeploymentVersionInput) (*PromoteDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, req.ProjectID)
 	if err != nil {
@@ -206,8 +206,8 @@ type RollbackDeploymentVersionOutput struct {
 //nolint:dupl // Promotion and rollback each keep their own project check, store call and audit action.
 func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *RollbackDeploymentVersionInput) (*RollbackDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, req.ProjectID)
 	if err != nil {

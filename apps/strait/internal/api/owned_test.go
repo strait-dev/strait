@@ -324,3 +324,14 @@ func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		assertRefusal(t, err, http.StatusBadRequest, "project context is required -- authenticate with an API key")
 	})
 }
+
+func TestRequireNamedProjectRefusesAnotherProject(t *testing.T) {
+	t.Parallel()
+
+	t.Run("API-OWN-014 a body naming another project is forbidden", func(t *testing.T) {
+		t.Parallel()
+		assertRefusal(t, requireNamedProject(callerOf("proj-a", ""), "proj-b"), http.StatusForbidden, "project_id does not match authenticated project")
+		assert.NoError(t, requireNamedProject(callerOf("proj-a", ""), "proj-a"))
+		assert.NoError(t, requireNamedProject(callerOf("", ""), "proj-b"))
+	})
+}

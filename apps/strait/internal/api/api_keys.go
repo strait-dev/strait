@@ -68,8 +68,8 @@ type (
 //nolint:gocognit,gocyclo,maintidx,cyclop // Key issuance is auth code; scope, environment and role checks stay in one place.
 func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInput) (*CreateAPIKeyOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	if callerEnv := environmentIDFromContext(ctx); callerEnv != "" && req.EnvironmentID != callerEnv {
 		return nil, huma.Error404NotFound("environment not found")

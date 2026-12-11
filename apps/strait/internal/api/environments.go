@@ -61,8 +61,8 @@ type CreateEnvironmentOutput struct {
 func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvironmentInput) (*CreateEnvironmentOutput, error) {
 	req := input.Body
 
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	if environmentIDFromContext(ctx) != "" {
 		return nil, huma.Error403Forbidden("environment-scoped credentials cannot create environments")

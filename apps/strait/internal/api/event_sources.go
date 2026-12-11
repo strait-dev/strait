@@ -66,8 +66,8 @@ func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEvent
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	// A signature header or secret without an algorithm would be silently
 	// unverified at dispatch time; reject the misconfiguration up front.

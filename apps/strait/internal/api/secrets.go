@@ -52,8 +52,8 @@ type CreateSecretOutput struct {
 func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInput) (*CreateSecretOutput, error) {
 	req := input.Body
 
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	if err := s.requireVariableWrite(ctx, req.JobID); err != nil {
 		return nil, err

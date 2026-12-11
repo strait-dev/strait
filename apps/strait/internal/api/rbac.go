@@ -892,8 +892,8 @@ type (
 
 func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateResourcePolicyInput) (*CreateResourcePolicyOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	for _, action := range req.Actions {
 		if !domain.ValidScopes[action] {
@@ -974,8 +974,8 @@ type (
 
 func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPolicyInput) (*CreateTagPolicyOutput, error) {
 	req := input.Body
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	if err := validateTags(map[string]string{req.TagKey: req.TagValue}); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())

@@ -167,8 +167,8 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 	if time.Now().After(row.ExpiresAt) {
 		return nil, huma.Error400BadRequest("device code has expired")
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	if err := s.validateCallerCanGrantPermissions(ctx, domain.CLIDefaultScopes); err != nil {
 		return nil, err

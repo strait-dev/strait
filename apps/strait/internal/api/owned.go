@@ -218,3 +218,12 @@ func (s *Server) ownedEventTrigger(ctx context.Context, eventKey, auditAction, h
 	}
 	return trigger, nil
 }
+
+// requireNamedProject refuses a request body that names another project than the
+// caller's. It is a 403 and not a 404: no object was asked for.
+func requireNamedProject(ctx context.Context, projectID string) error {
+	if requireProjectMatch(ctx, projectID) != nil {
+		return huma.Error403Forbidden("project_id does not match authenticated project")
+	}
+	return nil
+}

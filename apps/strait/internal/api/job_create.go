@@ -254,8 +254,8 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	if err := s.validate.Struct(req); err != nil {
 		return newValidationError(err)
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return err
 	}
 	if err := requireEnvironmentMatch(ctx, req.EnvironmentID); err != nil {
 		return huma.Error403Forbidden("environment_id does not match authenticated environment")
