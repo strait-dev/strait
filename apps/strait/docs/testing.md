@@ -300,7 +300,9 @@ Five places hold load tests, each with its own harness:
   `-configs` pick part of it, and `-capacity-report` renders the report again from the recorded
   cells.
 - `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
-  area against an in-process server on the integration containers.
+  area against an in-process server on the integration containers. The server is wired like
+  the API path of `strait` (`server_test.go`): rate limits are off and database admission
+  control is on, so a stress or spike load asserts the success of the admitted requests.
 - `internal/loadtest` (`-tags loadtest`): ramps, ceilings, chaos, and endurance against a
   running server. Start it with `make loadtest-server`, then a `make loadtest-*` target; the
   chaos suite needs its own container stack (`make loadtest-chaos-stack-up`). See
