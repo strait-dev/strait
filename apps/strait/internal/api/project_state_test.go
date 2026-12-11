@@ -116,6 +116,8 @@ func TestUnwritableProjectGate(t *testing.T) {
 			{http.MethodPost, "/v1/runs/bulk-cancel", `{"run_ids":["run-1"]}`},
 		} {
 			ms := projectStateStore(store.ProjectState{Suspended: true}, nil)
+			// A stub that answers no run and no error makes the cancel handler panic.
+			ms.GetRunFunc = func(context.Context, string) (*domain.JobRun, error) { return nil, store.ErrRunNotFound }
 			// A lookup is a failure of this subtest, so the first one names its caller.
 			var lookup atomic.Pointer[string]
 			answer := ms.GetProjectStateFunc
@@ -127,6 +129,7 @@ func TestUnwritableProjectGate(t *testing.T) {
 			w := serve(t, ms, allowed.method, allowed.path, allowed.body)
 
 			assert.NotContains(t, w.Body.String(), "project is suspended", "%s %s", allowed.method, allowed.path)
+			assert.Less(t, w.Code, http.StatusInternalServerError, "%s %s: %s", allowed.method, allowed.path, w.Body.String())
 			caller := ""
 			if stack := lookup.Load(); stack != nil {
 				caller = *stack
