@@ -216,7 +216,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.store.GetJobBySlug(ctx, targetScope, req.JobSlug)
+	job, err := s.jobStore().GetJobBySlug(ctx, targetScope, req.JobSlug)
 	if err != nil {
 		return nil, lookupError(err, store.ErrJobNotFound, "job not found", "failed to get job")
 	}

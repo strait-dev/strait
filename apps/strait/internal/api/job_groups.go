@@ -40,7 +40,7 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 		return nil, err
 	}
 	group := &domain.JobGroup{ProjectID: req.ProjectID, Name: req.Name, Slug: req.Slug, Description: req.Description}
-	if err := s.store.CreateJobGroup(ctx, scope, group); err != nil {
+	if err := s.jobGroupStore().CreateJobGroup(ctx, scope, group); err != nil {
 		return nil, internalError("failed to create job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupCreated, "job_group", group.ID, map[string]any{
@@ -63,7 +63,7 @@ func (s *Server) handleGetJobGroup(ctx context.Context, input *GetJobGroupInput)
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.ownedJobGroup(ctx, scope, input.GroupID)
+	group, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (s *Server) handleListJobGroups(ctx context.Context, input *ListJobGroupsIn
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	groups, err := s.store.ListJobGroups(ctx, scope, limit+1, cursor)
+	groups, err := s.jobGroupStore().ListJobGroups(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list job groups", err)
 	}
@@ -109,7 +109,7 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.ownedJobGroup(ctx, scope, input.GroupID)
+	group, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 	if req.Description != nil {
 		group.Description = *req.Description
 	}
-	if err := s.store.UpdateJobGroup(ctx, scope, group); err != nil {
+	if err := s.jobGroupStore().UpdateJobGroup(ctx, scope, group); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
@@ -148,11 +148,11 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.ownedJobGroup(ctx, scope, input.GroupID)
+	group, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteJobGroup(ctx, scope, input.GroupID); err != nil {
+	if err := s.jobGroupStore().DeleteJobGroup(ctx, scope, input.GroupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")
 		}
@@ -180,7 +180,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err != nil {
 		return nil, err
 	}
-	group, groupErr := s.store.GetJobGroup(ctx, scope, input.GroupID)
+	group, groupErr := s.jobGroupStore().GetJobGroup(ctx, scope, input.GroupID)
 	if groupErr != nil && !errors.Is(groupErr, store.ErrJobGroupNotFound) {
 		return nil, internalError("failed to get job group", groupErr)
 	}
@@ -195,7 +195,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	jobs, err := s.store.ListJobsByGroup(ctx, scope, input.GroupID, limit+1, cursor)
+	jobs, err := s.jobGroupStore().ListJobsByGroup(ctx, scope, input.GroupID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list jobs by group", err)
 	}
@@ -209,7 +209,7 @@ type PauseAllJobsByGroupOutput struct{ Body map[string]string }
 
 func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJobsByGroupInput) (*PauseAllJobsByGroupOutput, error) {
 	if err := s.switchJobGroup(ctx, input.GroupID, jobGroupSwitch{
-		apply: s.store.PauseJobsByGroup, action: domain.AuditActionJobGroupPausedAll, failure: "failed to pause jobs in group",
+		apply: s.jobGroupStore().PauseJobsByGroup, action: domain.AuditActionJobGroupPausedAll, failure: "failed to pause jobs in group",
 	}); err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ type ResumeAllJobsByGroupOutput struct{ Body map[string]string }
 
 func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAllJobsByGroupInput) (*ResumeAllJobsByGroupOutput, error) {
 	if err := s.switchJobGroup(ctx, input.GroupID, jobGroupSwitch{
-		apply: s.store.ResumeJobsByGroup, action: domain.AuditActionJobGroupResumedAll, failure: "failed to resume jobs in group",
+		apply: s.jobGroupStore().ResumeJobsByGroup, action: domain.AuditActionJobGroupResumedAll, failure: "failed to resume jobs in group",
 	}); err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func (s *Server) switchJobGroup(ctx context.Context, groupID string, to jobGroup
 	if err != nil {
 		return err
 	}
-	group, err := s.ownedJobGroup(ctx, scope, groupID)
+	group, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, groupID)
 	if err != nil {
 		return err
 	}
@@ -275,10 +275,10 @@ func (s *Server) handleGetJobGroupStats(ctx context.Context, input *GetJobGroupS
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.ownedJobGroup(ctx, scope, input.GroupID); err != nil {
+	if _, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID); err != nil {
 		return nil, err
 	}
-	stats, err := s.store.GetJobGroupStats(ctx, scope, input.GroupID)
+	stats, err := s.jobGroupStore().GetJobGroupStats(ctx, scope, input.GroupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
 			return nil, huma.Error404NotFound("job group not found")

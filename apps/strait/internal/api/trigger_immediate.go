@@ -178,7 +178,7 @@ func (s *Server) holdForDependencies(ctx context.Context, run *domain.JobRun) (b
 func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {
 	if s.jobDependencyCache == nil {
 		s.recordTriggerDependencyGate(ctx, "uncached")
-		return s.store.AreJobDependenciesSatisfied(ctx, run)
+		return s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
 	}
 	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
@@ -195,7 +195,7 @@ func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.J
 		return true, nil
 	}
 	s.recordTriggerDependencyGate(ctx, "evaluated")
-	return s.store.AreJobDependenciesSatisfied(ctx, run)
+	return s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
 }
 
 func (s *Server) recordTriggerDependencyGate(ctx context.Context, result string) {

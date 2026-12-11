@@ -17,6 +17,8 @@ import (
 // The owned form of a loader answers with the handler's error. The find form
 // answers with the store's not found error, for a caller that skips what it does
 // not own or answers it in its own words.
+//
+// A loader that only reads the store takes the one read it makes.
 
 // findJob returns the job of the caller's project and environment.
 func (s *Server) findJob(ctx context.Context, id string) (*domain.Job, error) {
@@ -124,9 +126,13 @@ func (s *Server) ownedRun(ctx context.Context, runID string) (*domain.JobRun, er
 	return run, nil
 }
 
+type jobGroupReader interface {
+	GetJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error)
+}
+
 // ownedJobGroup returns the job group of the caller's project, read in scope.
-func (s *Server) ownedJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error) {
-	group, err := s.store.GetJobGroup(ctx, scope, id)
+func ownedJobGroup(ctx context.Context, groups jobGroupReader, scope store.ProjectScope, id string) (*domain.JobGroup, error) {
+	group, err := groups.GetJobGroup(ctx, scope, id)
 	if err != nil {
 		return nil, lookupError(err, store.ErrJobGroupNotFound, "job group not found", "failed to get job group")
 	}
@@ -136,10 +142,14 @@ func (s *Server) ownedJobGroup(ctx context.Context, scope store.ProjectScope, id
 	return group, nil
 }
 
+type environmentReader interface {
+	GetEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
+}
+
 // ownedEnvironment returns the environment of the caller's project, which for an
 // environment-bound key is its own.
-func (s *Server) ownedEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
-	env, err := s.store.GetEnvironment(ctx, scope, id)
+func ownedEnvironment(ctx context.Context, environments environmentReader, scope store.TenantScope, id string) (*domain.Environment, error) {
+	env, err := environments.GetEnvironment(ctx, scope, id)
 	if err != nil {
 		return nil, lookupError(err, store.ErrEnvironmentNotFound, "environment not found", "failed to get environment")
 	}

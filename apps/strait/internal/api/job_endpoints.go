@@ -145,7 +145,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateJobEndpoint(ctx, scope, input.JobID, input.Body.EndpointURL, input.Body.FallbackEndpointURL, signingSecret); err != nil {
+	if err := s.jobStore().UpdateJobEndpoint(ctx, scope, input.JobID, input.Body.EndpointURL, input.Body.FallbackEndpointURL, signingSecret); err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
@@ -190,7 +190,7 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	if err != nil {
 		return err
 	}
-	secrets, err := s.store.ListJobSecrets(ctx, scope, job.ID, job.EnvironmentID, 1, nil)
+	secrets, err := s.jobSecretStore().ListJobSecrets(ctx, scope, job.ID, job.EnvironmentID, 1, nil)
 	if err != nil {
 		return internalError("failed to check job secrets", fmt.Errorf("job %s: %w", job.ID, err))
 	}

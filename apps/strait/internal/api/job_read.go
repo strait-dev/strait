@@ -71,9 +71,9 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		listErr error
 	)
 	if input.TagKey != "" {
-		jobs, listErr = s.store.ListJobsByTag(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
+		jobs, listErr = s.jobStore().ListJobsByTag(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		jobs, listErr = s.store.ListJobs(ctx, scope, limit+1, cursor)
+		jobs, listErr = s.jobStore().ListJobs(ctx, scope, limit+1, cursor)
 	}
 	if listErr != nil {
 		return nil, internalError("failed to list jobs", listErr)
@@ -87,7 +87,7 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 // listJobsBySlug answers ?slug= with a page of one job, or none.
 func (s *Server) listJobsBySlug(ctx context.Context, scope store.TenantScope, slug string, limit int) (*ListJobsOutput, error) {
 	found := []domain.Job{}
-	job, err := s.store.GetJobBySlug(ctx, scope, slug)
+	job, err := s.jobStore().GetJobBySlug(ctx, scope, slug)
 	switch {
 	case errors.Is(err, store.ErrJobNotFound):
 	case err != nil:

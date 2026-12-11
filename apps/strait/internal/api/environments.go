@@ -124,7 +124,7 @@ func (s *Server) handleGetEnvironment(ctx context.Context, input *GetEnvironment
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.ownedEnvironment(ctx, scope, input.EnvID)
+	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironm
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	envs, err := s.store.ListEnvironments(ctx, scope, limit+1, cursor)
+	envs, err := s.environmentStore().ListEnvironments(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list environments", err)
 	}
@@ -200,7 +200,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.ownedEnvironment(ctx, scope, input.EnvID)
+	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +334,7 @@ func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvir
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.ownedEnvironment(ctx, scope, input.EnvID)
+	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +366,7 @@ func (s *Server) handleGetResolvedVariables(ctx context.Context, input *GetResol
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.ownedEnvironment(ctx, scope, input.EnvID); err != nil {
+	if _, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID); err != nil {
 		return nil, err
 	}
 
@@ -400,7 +400,7 @@ func (s *Server) validateEnvironmentParent(ctx context.Context, projectID, envID
 	if err != nil {
 		return err
 	}
-	parent, err := s.store.GetEnvironment(ctx, scope, parentID)
+	parent, err := s.environmentStore().GetEnvironment(ctx, scope, parentID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return huma.Error404NotFound("parent environment not found")

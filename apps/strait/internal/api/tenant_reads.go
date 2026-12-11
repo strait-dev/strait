@@ -26,13 +26,13 @@ func (s *Server) tenantRun(ctx context.Context, id string) (*domain.JobRun, erro
 func (s *Server) tenantJob(ctx context.Context, id string) (*domain.Job, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.store.GetJob(ctx, id)
+		return s.jobStore().GetJob(ctx, id)
 	}
 	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetJobScoped(ctx, scope, id)
+	return s.jobStore().GetJobScoped(ctx, scope, id)
 }
 
 // projectJob is a job of the caller's project in any environment, for a caller
@@ -41,13 +41,13 @@ func (s *Server) tenantJob(ctx context.Context, id string) (*domain.Job, error) 
 func (s *Server) projectJob(ctx context.Context, id string) (*domain.Job, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.store.GetJob(ctx, id)
+		return s.jobStore().GetJob(ctx, id)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetJobScoped(ctx, scope, id)
+	return s.jobStore().GetJobScoped(ctx, scope, id)
 }
 
 // Workflows and their runs belong to the whole project. The environment of an

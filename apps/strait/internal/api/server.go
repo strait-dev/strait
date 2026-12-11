@@ -42,8 +42,6 @@ import (
 	"strait/schemas"
 )
 
-// APIStore is the subset of store operations needed by the API handlers.
-// Composed of smaller, focused interfaces for each domain.
 // ProjectContextSetter changes which rows row level security shows the current
 // transaction: one project's, or, for a caller allowed over several, every
 // project's.
@@ -52,10 +50,13 @@ type ProjectContextSetter interface {
 	EnterPlatformScope(ctx context.Context) error
 }
 
+// APIStore is every store operation the API handlers use, as one value: what
+// ServerDeps takes and what a transaction hands out. It declares no method of its
+// own. A handler reaches the store through the accessor of the one area it uses.
+//
 //go:generate moq -stub -out mock_apistore_test.go -pkg api . APIStore
 type APIStore interface {
 	activeRunMutationStore
-	JobStore
 	RunStore
 	WorkflowStore
 	DeploymentStore
@@ -67,6 +68,11 @@ type APIStore interface {
 	ProjectStore
 	NotificationChannelStore
 	WorkerStore
+	JobStore
+	JobGroupStore
+	EnvironmentStore
+	JobSecretStore
+	JobDependencyStore
 }
 
 // WorkerStore handles worker read operations needed by the API.
@@ -91,58 +97,8 @@ type ProjectStore interface {
 	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
 	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
 	DeleteProject(ctx context.Context, scope store.ProjectScope) error
-}
-
-// JobStore handles job CRUD, groups, environments, secrets, and dependencies.
-type JobStore interface {
-	CreateJob(ctx context.Context, job *domain.Job) error
-	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
-	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
-	ListJobs(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
-	UpdateJob(ctx context.Context, scope store.TenantScope, job *domain.Job) error
-	DeleteJob(ctx context.Context, scope store.TenantScope, id string) error
-	BatchUpdateJobsEnabled(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error)
-	ListJobsByTag(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
-	ListJobVersionsByJob(ctx context.Context, scope store.TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
-	GetJobVersionByVersionID(ctx context.Context, scope store.TenantScope, jobID, versionID string) (*domain.JobVersion, error)
-	GetJobHealthStatsScoped(ctx context.Context, scope store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error)
-	CreateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
-	GetJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error)
-	ListJobGroups(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error)
-	UpdateJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup) error
-	DeleteJobGroup(ctx context.Context, scope store.ProjectScope, id string) error
-	ListJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
-	PauseJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string) error
-	ResumeJobsByGroup(ctx context.Context, scope store.ProjectScope, groupID string) error
-	GetJobGroupStats(ctx context.Context, scope store.ProjectScope, groupID string) (*store.JobGroupStats, error)
-	CreateEnvironment(ctx context.Context, scope store.ProjectScope, env *domain.Environment) error
-	GetEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error)
-	UpdateEnvironment(ctx context.Context, scope store.TenantScope, env *domain.Environment) error
-	DeleteEnvironment(ctx context.Context, scope store.TenantScope, id string) error
-	GetResolvedEnvironmentVariables(ctx context.Context, scope store.TenantScope, id string) (map[string]string, error)
-	ListResolvedEnvironmentVariableNames(ctx context.Context, scope store.TenantScope, id string) ([]string, error)
-	ArchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
-	UnarchiveEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error)
-	CreateJobSecret(ctx context.Context, scope store.TenantScope, secret *domain.JobSecret) error
-	ListJobSecrets(ctx context.Context, scope store.TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error)
-	GetJobSecret(ctx context.Context, scope store.TenantScope, id string) (*domain.JobSecret, error)
-	UpdateJobSecretValue(ctx context.Context, scope store.TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
-	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
-	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
-	CreateJobDependency(ctx context.Context, dep *domain.JobDependency) error
-	GetJobDependency(ctx context.Context, scope store.TenantScope, id string) (*domain.JobDependency, error)
-	ListJobDependenciesScoped(ctx context.Context, scope store.ProjectScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error)
-	GetJobDependencyListVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string) (int64, error)
-	DeleteJobDependency(ctx context.Context, scope store.TenantScope, id string) error
-	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
-	ListAPIKeysExpiringSoon(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
-	PauseJob(ctx context.Context, scope store.TenantScope, id, reason string) error
-	ResumeJob(ctx context.Context, scope store.TenantScope, id string) error
-	UpdateJobEndpoint(ctx context.Context, scope store.TenantScope, jobID, endpointURL, fallbackURL, signingSecret string) error
 }
 
 // RunStore keeps the existing API store contract while grouping run-related
@@ -223,7 +179,6 @@ type RunWebhookStore interface {
 type RunAnalyticsStore interface {
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
-	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	QueueStats(ctx context.Context) (*store.QueueStats, error)
@@ -340,12 +295,8 @@ type WorkflowStore interface {
 	CountActiveWorkflowRunsByVersion(ctx context.Context, workflowID, versionID string) (int, error)
 	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
 	ListActiveWorkflowVersionsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) ([]store.ActiveVersion, error)
-
-	// Workflow events that used up their retries.
 	ListWorkflowDeadLetters(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.WorkflowDeadLetter, error)
 	ReplayWorkflowDeadLetter(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowDeadLetter, error)
-
-	// Canary deployments.
 	CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error
 	GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
@@ -432,6 +383,7 @@ type AuthStore interface {
 	ApproveDeviceCodeByUserCode(ctx context.Context, userCode, apiKeyID, rawAPIKey, projectID string, scopes []string) error
 	ExchangeDeviceCode(ctx context.Context, deviceCode string) (string, error)
 	CleanupExpiredDeviceCodes(ctx context.Context) (int64, error)
+	ListAPIKeysExpiringSoon(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
 }
 
 // RBACStore handles role-based access control.
@@ -480,8 +432,6 @@ type RBACStore interface {
 	GetAuditExportRowCap(ctx context.Context, projectID string) (int64, error)
 	SetAuditExportRowCap(ctx context.Context, projectID string, rowCap int64) error
 	RotateAuditSigningKey(ctx context.Context, projectID, actorID string) (int, error)
-
-	// Data export streaming.
 	StreamJobsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Job) error) error
 	StreamRunsScoped(ctx context.Context, scope store.TenantScope, from, to time.Time, fn func(*domain.JobRun) error) error
 	StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error

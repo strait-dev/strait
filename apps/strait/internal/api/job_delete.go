@@ -27,7 +27,7 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteJob(ctx, scope, input.JobID); err != nil {
+	if err := s.jobStore().DeleteJob(ctx, scope, input.JobID); err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}

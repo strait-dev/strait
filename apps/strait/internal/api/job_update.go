@@ -437,7 +437,7 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 	if err != nil {
 		return err
 	}
-	if err := s.store.UpdateJob(ctx, scope, job); err != nil {
+	if err := s.jobStore().UpdateJob(ctx, scope, job); err != nil {
 		if errors.Is(err, store.ErrJobVersionConflict) {
 			return huma.Error409Conflict("job was modified concurrently -- retry with latest version")
 		}

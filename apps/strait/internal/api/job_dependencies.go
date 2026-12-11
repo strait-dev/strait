@@ -42,7 +42,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 		return nil, huma.Error400BadRequest("condition must be one of: completed, failed, any")
 	}
 	dep := &domain.JobDependency{JobID: jobID, DependsOnJobID: req.DependsOnJobID, Condition: condition}
-	if err := s.store.CreateJobDependency(ctx, dep); err != nil {
+	if err := s.jobDependencyStore().CreateJobDependency(ctx, dep); err != nil {
 		return nil, internalError("failed to create job dependency", err)
 	}
 	scope, err := requestProjectScope(job.ProjectID)
@@ -101,7 +101,7 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	if cursor == nil {
 		deps, err = s.listCachedJobDependencies(ctx, scope, input.JobID, limit+1)
 	} else {
-		deps, err = s.store.ListJobDependenciesScoped(ctx, scope, input.JobID, limit+1, cursor)
+		deps, err = s.jobDependencyStore().ListJobDependenciesScoped(ctx, scope, input.JobID, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, internalError("failed to list job dependencies", err)
@@ -112,7 +112,7 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 // jobDependencyLoader loads the dependencies of a job of the scope's project for the cache.
 func (s *Server) jobDependencyLoader(scope store.ProjectScope) func(context.Context, jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
 	return func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
-		deps, err := s.store.ListJobDependenciesScoped(loadCtx, scope, loadKey.JobID, loadKey.Limit, nil)
+		deps, err := s.jobDependencyStore().ListJobDependenciesScoped(loadCtx, scope, loadKey.JobID, loadKey.Limit, nil)
 		if err != nil {
 			return straitcache.Versioned[[]domain.JobDependency]{}, err
 		}
@@ -146,7 +146,7 @@ func (s *Server) jobDependencyListVersion(ctx context.Context, scope store.Proje
 	if version > 0 {
 		return version, nil
 	}
-	return s.store.GetJobDependencyListVersionScoped(ctx, scope, jobID)
+	return s.jobDependencyStore().GetJobDependencyListVersionScoped(ctx, scope, jobID)
 }
 
 type DeleteJobDependencyInput struct {
@@ -163,7 +163,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 	if err != nil {
 		return nil, err
 	}
-	dep, err := s.store.GetJobDependency(ctx, scope, input.DepID)
+	dep, err := s.jobDependencyStore().GetJobDependency(ctx, scope, input.DepID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobDependencyNotFound) {
 			return nil, huma.Error404NotFound("job dependency not found")
@@ -173,7 +173,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 	if dep.JobID != input.JobID {
 		return nil, huma.Error404NotFound("job dependency not found")
 	}
-	if err := s.store.DeleteJobDependency(ctx, scope, input.DepID); err != nil {
+	if err := s.jobDependencyStore().DeleteJobDependency(ctx, scope, input.DepID); err != nil {
 		if errors.Is(err, store.ErrJobDependencyNotFound) {
 			return nil, huma.Error404NotFound("job dependency not found")
 		}

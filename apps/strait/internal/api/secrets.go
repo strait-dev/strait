@@ -252,7 +252,7 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 	if err != nil {
 		return "", err
 	}
-	envs, err := s.store.ListEnvironments(ctx, scope, 1000, nil)
+	envs, err := s.environmentStore().ListEnvironments(ctx, scope, 1000, nil)
 	if err != nil {
 		return "", internalError("failed to verify environment", err)
 	}

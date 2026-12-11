@@ -55,7 +55,7 @@ func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInpu
 	if err != nil {
 		return nil, err
 	}
-	stats, err := s.store.GetJobHealthStatsScoped(ctx, scope, input.JobID, since)
+	stats, err := s.jobStore().GetJobHealthStatsScoped(ctx, scope, input.JobID, since)
 	if err != nil {
 		return nil, internalError("failed to compute health stats", err)
 	}

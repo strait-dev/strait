@@ -265,7 +265,7 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 		return nil, internalError("failed to list job dependencies", err)
 	}
 
-	satisfied, err := s.store.AreJobDependenciesSatisfied(ctx, run)
+	satisfied, err := s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
 	if err != nil {
 		return nil, internalError("failed to evaluate dependencies", err)
 	}

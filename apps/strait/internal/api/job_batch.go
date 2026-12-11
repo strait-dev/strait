@@ -246,7 +246,7 @@ func (s *Server) setJobsEnabled(ctx context.Context, ids []string, enabled bool)
 		if err != nil {
 			return 0, err
 		}
-		changed, err := s.store.BatchUpdateJobsEnabled(ctx, scope, projectJobs, enabled)
+		changed, err := s.jobStore().BatchUpdateJobsEnabled(ctx, scope, projectJobs, enabled)
 		if err != nil {
 			return 0, fmt.Errorf("set jobs enabled: %w", err)
 		}

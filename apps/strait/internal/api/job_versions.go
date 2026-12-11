@@ -30,7 +30,7 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.store.ListJobVersionsByJob(ctx, scope, input.JobID, limit+1, cursor)
+	versions, err := s.jobStore().ListJobVersionsByJob(ctx, scope, input.JobID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list job versions", err)
 	}
@@ -52,7 +52,7 @@ func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionIn
 	if err != nil {
 		return nil, err
 	}
-	version, err := s.store.GetJobVersionByVersionID(ctx, scope, input.JobID, input.VersionID)
+	version, err := s.jobStore().GetJobVersionByVersionID(ctx, scope, input.JobID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("version not found")
