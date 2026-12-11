@@ -229,7 +229,7 @@ func (q *Queries) MoveSchedules(ctx context.Context, moves []ScheduleMove) error
 	for i, move := range moves {
 		kinds[i], ids[i] = string(move.Key.Kind), move.Key.TargetID
 		seen[i], next[i], pending[i] = move.Seen, move.Next, move.PendingSince
-		attempts[i] = int32(min(move.Attempts, 1<<20)) //nolint:gosec // bounded by the min
+		attempts[i] = int32(min(move.Attempts, 1<<20)) //nolint:gosec,mnd // Capped far above any real attempt count.
 	}
 	if _, err := q.cronFireQueries(ctx).db.Exec(ctx, `
 		UPDATE schedules s

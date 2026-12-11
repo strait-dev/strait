@@ -390,6 +390,9 @@ func (q *Queries) SumJobMemorySizeBytes(ctx context.Context, scope ProjectScope,
 	return total, nil
 }
 
+// jobMemoryDeleteBatch is the LIMIT of one delete of expired entries.
+const jobMemoryDeleteBatch = 10000
+
 func (q *Queries) DeleteExpiredJobMemory(ctx context.Context) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteExpiredJobMemory")
 	defer span.End()
@@ -410,7 +413,7 @@ func (q *Queries) DeleteExpiredJobMemory(ctx context.Context) (int64, error) {
 		}
 		n := tag.RowsAffected()
 		totalDeleted += n
-		if n < 10000 {
+		if n < jobMemoryDeleteBatch {
 			break
 		}
 	}

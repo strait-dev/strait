@@ -47,15 +47,22 @@ const (
 // Valid reports whether a is a budget action.
 func (a CostBudgetAction) Valid() bool { return a.Rank() > 0 }
 
+// The ranks of the budget actions. Zero is no action.
+const (
+	costRankWarn = iota + 1
+	costRankHold
+	costRankBlock
+)
+
 // Rank orders the actions: the higher rank wins when several budgets are breached.
 func (a CostBudgetAction) Rank() int {
 	switch a {
 	case CostBudgetWarn:
-		return 1
+		return costRankWarn
 	case CostBudgetHold:
-		return 2
+		return costRankHold
 	case CostBudgetBlock:
-		return 3
+		return costRankBlock
 	default:
 		return 0
 	}

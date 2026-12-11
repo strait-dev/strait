@@ -60,6 +60,9 @@ func (v Violation) String() string {
 	return fmt.Sprintf("%s:%d [%s] %s\n    %s", v.File, v.Line, v.Rule, v.Message, v.Snippet)
 }
 
+// snippetLength is how much of an offending statement a violation quotes.
+const snippetLength = 140
+
 // LintFile runs all rules against a single .up.sql file and returns any
 // violations. `file` is the path (absolute or repo-relative); `content`
 // is the raw file bytes.
@@ -111,7 +114,7 @@ func LintFile(file string, content []byte) []Violation {
 				Line:    line,
 				Rule:    rule.id,
 				Message: rule.message,
-				Snippet: truncate(ruleInput, 140),
+				Snippet: truncate(ruleInput, snippetLength),
 			})
 		}
 	}

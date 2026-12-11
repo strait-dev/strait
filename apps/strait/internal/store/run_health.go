@@ -166,8 +166,8 @@ func scanJobHealth(rows pgx.Rows, windows int) ([]*JobHealthStats, error) {
 		if h.runs > 0 {
 			slices.SortFunc(h.bins, func(a, b durationBin) int { return int(a.bin) - int(b.bin) })
 			s.AvgDurationSecs = h.sum / float64(h.runs)
-			s.P95DurationSecs = h.percentile(0.95)
-			s.P99DurationSecs = h.percentile(0.99)
+			s.P95DurationSecs = h.percentile(0.95) //nolint:mnd // The p95.
+			s.P99DurationSecs = h.percentile(0.99) //nolint:mnd // The p99.
 		}
 		completeJobHealthStats(s)
 	}
@@ -264,6 +264,14 @@ func (h *durationHistogram) at(k int64) float64 {
 	return h.bins[len(h.bins)-1].max
 }
 
+// The health score is the success rate weighted to 70 points, and 30 points for
+// stable durations, which a p95 past twice the average takes back.
+const (
+	successWeight   = 0.7
+	stabilityPoints = 30.0
+	penaltyPerRatio = 15
+)
+
 func completeJobHealthStats(stats *JobHealthStats) {
 	if stats.TotalRuns == 0 {
 		stats.HealthScore = -1 // unknown
@@ -273,15 +281,15 @@ func completeJobHealthStats(stats *JobHealthStats) {
 	stats.SuccessRate = float64(stats.CompletedRuns) / float64(stats.TotalRuns) * 100
 
 	// Health score: 70% success rate + 30% duration stability (0-100).
-	successComponent := stats.SuccessRate * 0.7
+	successComponent := stats.SuccessRate * successWeight
 	stabilityComponent := 0.0 // default: no duration data = no stability credit
 	if stats.AvgDurationSecs > 0 {
-		stabilityComponent = 30.0 // full credit for stable durations
+		stabilityComponent = stabilityPoints // full credit for stable durations
 		if stats.P95DurationSecs > 2*stats.AvgDurationSecs {
 			// Penalize high variance: ratio > 2 means unstable.
 			ratio := stats.P95DurationSecs / stats.AvgDurationSecs
-			penalty := min((ratio-2)*15, 30) // max 30 point penalty
-			stabilityComponent = max(0, 30-penalty)
+			penalty := min((ratio-2)*penaltyPerRatio, stabilityPoints)
+			stabilityComponent = max(0, stabilityPoints-penalty)
 		}
 	}
 	stats.HealthScore = min(100, successComponent+stabilityComponent)

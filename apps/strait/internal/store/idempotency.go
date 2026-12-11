@@ -507,6 +507,9 @@ func (q *Queries) DeleteIdempotencyKey(ctx context.Context, scope ProjectScope, 
 	return tag.RowsAffected(), nil
 }
 
+// idempotencyDeleteBatch is the LIMIT of one delete of expired keys.
+const idempotencyDeleteBatch = 10000
+
 // CleanExpiredIdempotencyKeys removes idempotency keys that have passed their TTL.
 // Deletes in batches of 10000 to avoid holding table-level locks for extended periods.
 // The sweep crosses projects, so only a background job can run it.
@@ -529,7 +532,7 @@ func (q *Queries) CleanExpiredIdempotencyKeys(ctx context.Context, system System
 		}
 		n := tag.RowsAffected()
 		total += n
-		if n < 10000 {
+		if n < idempotencyDeleteBatch {
 			break
 		}
 	}

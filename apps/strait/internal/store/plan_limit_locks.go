@@ -8,8 +8,11 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// lockPollInterval is how often a waiter asks again for a plan limit lock.
+const lockPollInterval = 5 * time.Millisecond
+
 func (q *Queries) acquirePlanLimitLock(ctx context.Context, key string) error {
-	ticker := time.NewTicker(5 * time.Millisecond)
+	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 
 	for {

@@ -18,13 +18,16 @@ import (
 // a letter or underscore, followed by letters, digits, or underscores.
 var identRE = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+// maxIdentLength bounds an identifier before it is quoted into a statement.
+const maxIdentLength = 128
+
 // ValidateIdent returns nil if s is a safe unqualified Postgres
 // identifier, or an error describing the violation.
 func ValidateIdent(s string) error {
 	if s == "" {
 		return errors.New("empty identifier")
 	}
-	if len(s) > 128 {
+	if len(s) > maxIdentLength {
 		return fmt.Errorf("identifier too long (%d chars)", len(s))
 	}
 	if !identRE.MatchString(s) {

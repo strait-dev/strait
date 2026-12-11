@@ -58,12 +58,18 @@ func CheckScheduleInterval(expr string, minimum time.Duration) error {
 	return nil
 }
 
+const (
+	minutesPerHour = 60
+	minutesPerDay  = 24 * minutesPerHour
+	oneDay         = 24 * time.Hour
+)
+
 // shortestScheduleGap returns the shortest wall-clock distance between two fire
 // times, or zero when the expression never fires twice.
 func shortestScheduleGap(spec *cron.SpecSchedule) time.Duration {
 	first, last, shortest := -1, -1, 0
-	for minute := range 24 * 60 {
-		if spec.Hour&(1<<(minute/60)) == 0 || spec.Minute&(1<<(minute%60)) == 0 {
+	for minute := range minutesPerDay {
+		if spec.Hour&(1<<(minute/minutesPerHour)) == 0 || spec.Minute&(1<<(minute%minutesPerHour)) == 0 {
 			continue
 		}
 		if first < 0 {
@@ -78,7 +84,7 @@ func shortestScheduleGap(spec *cron.SpecSchedule) time.Duration {
 	}
 
 	if days := closestScheduleDays(spec); days > 0 {
-		if gap := days*24*60 - last + first; shortest == 0 || gap < shortest {
+		if gap := days*minutesPerDay - last + first; shortest == 0 || gap < shortest {
 			shortest = gap
 		}
 	}
@@ -99,9 +105,9 @@ func closestScheduleDays(spec *cron.SpecSchedule) int {
 		if next.IsZero() || !next.Before(end) {
 			return closest
 		}
-		day := next.Truncate(24 * time.Hour)
+		day := next.Truncate(oneDay)
 		if !previous.IsZero() {
-			if days := int(day.Sub(previous) / (24 * time.Hour)); closest == 0 || days < closest {
+			if days := int(day.Sub(previous) / oneDay); closest == 0 || days < closest {
 				closest = days
 			}
 		}

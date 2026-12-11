@@ -38,11 +38,12 @@ func SubscribedTo(types []string, eventType string) bool {
 // may name: one per run state, and the workflow and SLO events.
 func SubscribableWebhookEventTypes() []string {
 	states := RunStates()
-	types := make([]string, 0, len(states)+3)
+	others := []string{WebhookEventWorkflowCompleted, WebhookEventWorkflowFailed, WebhookEventSLOBudgetWarning}
+	types := make([]string, 0, len(states)+len(others))
 	for _, state := range states {
 		types = append(types, RunEventType(state))
 	}
-	return append(types, WebhookEventWorkflowCompleted, WebhookEventWorkflowFailed, WebhookEventSLOBudgetWarning)
+	return append(types, others...)
 }
 
 // Usage topics. Each is written to the outbox in the transaction that used up the limit or

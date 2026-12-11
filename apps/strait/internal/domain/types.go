@@ -798,11 +798,14 @@ const (
 	EndpointProbeCooldown = time.Minute
 )
 
+// endpointDegradedScore is the highest health score still called degraded.
+const endpointDegradedScore = 60
+
 // HealthLevel returns the health classification for the endpoint.
 func (h *EndpointHealthScore) HealthLevel() string {
 	if h.HealthScore < EndpointUnhealthyScore {
 		return "unhealthy"
-	} else if h.HealthScore <= 60 {
+	} else if h.HealthScore <= endpointDegradedScore {
 		return "degraded"
 	}
 	return "healthy"

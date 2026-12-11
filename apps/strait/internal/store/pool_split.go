@@ -84,7 +84,7 @@ func PlanPools(cfg *config.Config) PoolPlan {
 	// and executes only the worker-mode runs of its connected workers, so its
 	// other pools serve those, the worker plane and background samplers. A node
 	// that runs every path keeps half for requests.
-	apiPercent, dispatchPercent, backgroundPercent, analyticsPercent := int32(50), int32(25), int32(15), int32(10)
+	apiPercent, dispatchPercent, backgroundPercent, analyticsPercent := int32(50), int32(25), int32(15), int32(10) //nolint:mnd // The shares explained above.
 	if cfg.Mode == "api" {
 		apiPercent, dispatchPercent, backgroundPercent, analyticsPercent = 70, 10, 10, 10
 	}

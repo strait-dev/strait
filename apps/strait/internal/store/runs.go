@@ -484,6 +484,9 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 	return results, rows.Err()
 }
 
+// runDetailRows bounds the events and outputs read with one run.
+const runDetailRows = 10000
+
 // GetDebugBundle returns a run with its timeline, checkpoints, outputs and resource samples.
 func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDebugBundle")
@@ -511,7 +514,7 @@ func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.Deb
 		return nil, err
 	}
 
-	events, err := q.ListEvents(ctx, runID, 10000, nil)
+	events, err := q.ListEvents(ctx, runID, runDetailRows, nil)
 	if err != nil {
 		return nil, fmt.Errorf("get debug bundle events: %w", err)
 	}
@@ -521,7 +524,7 @@ func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.Deb
 		return nil, fmt.Errorf("get debug bundle checkpoints: %w", err)
 	}
 
-	outputs, err := q.ListRunOutputs(ctx, runID, 10000, nil)
+	outputs, err := q.ListRunOutputs(ctx, runID, runDetailRows, nil)
 	if err != nil {
 		return nil, fmt.Errorf("get debug bundle outputs: %w", err)
 	}

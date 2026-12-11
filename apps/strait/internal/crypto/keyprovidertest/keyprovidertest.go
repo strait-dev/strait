@@ -251,10 +251,11 @@ func runBatch(t *testing.T, h Harness, scope crypto.KeyScope) {
 		fresh, err := after.NewDataKey(t.Context(), scope)
 		require.NoError(t, err)
 
-		got, err := after.UnwrapDataKeys(t.Context(), scope, []crypto.WrappedKey{old.Wrapped, fresh.Wrapped, old.Wrapped})
+		asked := []crypto.WrappedKey{old.Wrapped, fresh.Wrapped, old.Wrapped}
+		got, err := after.UnwrapDataKeys(t.Context(), scope, asked)
 
 		require.NoError(t, err)
-		require.Len(t, got, 3)
+		require.Len(t, got, len(asked))
 		assert.Equal(t, old.Plaintext.Reveal(), got[0].Reveal())
 		assert.Equal(t, fresh.Plaintext.Reveal(), got[1].Reveal())
 		assert.Equal(t, old.Plaintext.Reveal(), got[2].Reveal())

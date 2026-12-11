@@ -389,17 +389,20 @@ func contextBinding(arn, materialID string, encryptionContext map[string]string)
 	return binding
 }
 
+// fieldLengthBytes is the width of the length written before each field.
+const fieldLengthBytes = 4
+
 func appendField(dst []byte, field string) []byte {
 	dst = binary.BigEndian.AppendUint32(dst, uint32(len(field))) //nolint:gosec // test fake; fields are short.
 	return append(dst, field...)
 }
 
 func cutField(src []byte) (field string, rest []byte, ok bool) {
-	if len(src) < 4 {
+	if len(src) < fieldLengthBytes {
 		return "", nil, false
 	}
 	n := int(binary.BigEndian.Uint32(src))
-	src = src[4:]
+	src = src[fieldLengthBytes:]
 	if n < 0 || n > len(src) {
 		return "", nil, false
 	}

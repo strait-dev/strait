@@ -219,7 +219,7 @@ func lintV2File(file string, content []byte, tenants map[string]bool) []Violatio
 		}
 		line := findStatementLine(nil, start, content)
 		for _, f := range found {
-			out = append(out, Violation{File: file, Line: line, Rule: f.rule, Message: f.message, Snippet: truncate(text, 140)})
+			out = append(out, Violation{File: file, Line: line, Rule: f.rule, Message: f.message, Snippet: truncate(text, snippetLength)})
 		}
 	}
 	return out

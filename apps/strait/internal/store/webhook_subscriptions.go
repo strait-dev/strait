@@ -135,7 +135,7 @@ func (q *Queries) createWebhookSubscriptionWithLimitsLocked(ctx context.Context,
 
 func (q *Queries) acquireWebhookProjectLimitLock(ctx context.Context, projectID string) error {
 	lockKey := "webhook_project_limit:" + projectID
-	ticker := time.NewTicker(5 * time.Millisecond)
+	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -156,7 +156,7 @@ func (q *Queries) acquireWebhookProjectLimitLock(ctx context.Context, projectID 
 
 func (q *Queries) acquireWebhookEndpointLimitLock(ctx context.Context, orgID string) error {
 	lockKey := "webhook_endpoint_limit:" + orgID
-	ticker := time.NewTicker(5 * time.Millisecond)
+	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 
 	for {

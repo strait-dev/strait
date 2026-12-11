@@ -106,6 +106,10 @@ func costWindows(budgets []domain.CostBudgetWindow) costWindowColumns {
 	return c
 }
 
+// admissionStatementsBeforeRead is the number of statements the admission batch
+// queues before the one whose rows it reads.
+const admissionStatementsBeforeRead = 3
+
 // ReserveCostBudgets writes the claim's reservation if no budget of the admission is breached,
 // in one round trip: it takes the admission lock of each budget, organization first, and decides
 // and writes in one statement. A budget is breached once it has used its limit, or when the
@@ -188,7 +192,7 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 	var check domain.CostAdmissionCheck
 	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
 		check = domain.CostAdmissionCheck{}
-		if err := drain(results, 3); err != nil {
+		if err := drain(results, admissionStatementsBeforeRead); err != nil {
 			return err
 		}
 		rows, err := results.Query()

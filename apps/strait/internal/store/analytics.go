@@ -97,6 +97,9 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 	return nil
 }
 
+// materializedAfterHours is the longest period read from the runs themselves.
+const materializedAfterHours = 24
+
 // GetPerformanceAnalyticsScoped reports how the project's runs performed over the period. A
 // soft-deleted project reports none.
 func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope ProjectScope, periodHours int) (*PerformanceAnalytics, error) {
@@ -119,7 +122,7 @@ func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope Proje
 	}
 
 	// Use materialized path for ranges > 24 hours.
-	if periodHours > 24 {
+	if periodHours > materializedAfterHours {
 		return q.getPerformanceAnalyticsMaterialized(ctx, projectID, periodHours)
 	}
 

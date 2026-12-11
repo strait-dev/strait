@@ -26,7 +26,7 @@ var (
 func hashString(s string) int64 {
 	var h int64
 	for _, c := range s {
-		h = h*31 + int64(c)
+		h = h*31 + int64(c) //nolint:mnd // The multiplier of the string hash.
 	}
 	return h
 }

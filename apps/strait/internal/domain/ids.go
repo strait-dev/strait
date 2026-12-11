@@ -148,6 +148,8 @@ const (
 	// idAlphabet is the TypeID base32 alphabet: Crockford's, in lower case.
 	idAlphabet     = "0123456789abcdefghjkmnpqrstvwxyz"
 	idSuffixLength = 26
+	// Each suffix character carries five bits.
+	idCharBits     = 5
 	idPrefixMaxLen = 63
 	idSeparator    = '_'
 )
@@ -260,7 +262,7 @@ func EncodeID(prefix IDPrefix, id uuid.UUID) (string, error) {
 	hi := binary.BigEndian.Uint64(id[:8])
 	lo := binary.BigEndian.Uint64(id[8:])
 	// 26 characters hold 130 bits, so the first carries only the top 3 of 128.
-	for shift := 5 * (idSuffixLength - 1); shift >= 0; shift -= 5 {
+	for shift := idCharBits * (idSuffixLength - 1); shift >= 0; shift -= idCharBits {
 		out.WriteByte(idAlphabet[bits128(hi, lo, shift)&0x1f])
 	}
 	return out.String(), nil
@@ -341,8 +343,8 @@ func decodeIDSuffix(prefix IDPrefix, suffix string) (uuid.UUID, error) {
 		if value < 0 {
 			return fail(IDBadCharacter)
 		}
-		hi = hi<<5 | lo>>59
-		lo = lo<<5 | uint64(value)
+		hi = hi<<idCharBits | lo>>(64-idCharBits)
+		lo = lo<<idCharBits | uint64(value)
 	}
 	// A first character above 7 would need more than 128 bits.
 	if suffix[0] > '7' {
@@ -433,7 +435,7 @@ func (g *IDGenerator) seed(entropy [16]byte) {
 // composeUUIDv7 lays out 48 bits of milliseconds, the version, and 74 bits split
 // around the variant.
 func composeUUIDv7(ms, hi, lo uint64) uuid.UUID {
-	randA := (hi<<2 | lo>>62) & 0x0fff
+	randA := (hi<<2 | lo>>62) & 0x0fff //nolint:mnd // The 12 rand_a bits of RFC 9562.
 	randB := lo & (1<<62 - 1)
 
 	var id uuid.UUID

@@ -101,7 +101,7 @@ func ClaimOutboxInTx(ctx context.Context, tx pgx.Tx, limit int, leaseOwner strin
 		limit = 500
 	}
 	if leaseDuration <= 0 {
-		leaseDuration = 30 * time.Second
+		leaseDuration = 30 * time.Second //nolint:mnd // The default lease.
 	}
 	if leaseOwner == "" {
 		leaseOwner = "outbox-flusher"

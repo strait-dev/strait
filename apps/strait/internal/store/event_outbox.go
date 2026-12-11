@@ -538,7 +538,7 @@ const outboxPartitionPrefix = "event_outbox_p"
 
 // outboxDay returns the start of the UTC day that t is in.
 func outboxDay(t time.Time) time.Time {
-	return t.UTC().Truncate(24 * time.Hour)
+	return t.UTC().Truncate(24 * time.Hour) //nolint:mnd // A day.
 }
 
 // EnsureOutboxPartitions creates the day partitions from the day of from through
