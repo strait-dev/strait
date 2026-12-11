@@ -20,7 +20,7 @@ func scopedEnvironment() Scope {
 	return scope
 }
 
-func scopedProject(projectID string) ProjectScope {
+func scopedProject(projectID string) ProjectScope { //nolint:unparam // The integration tests pass other projects.
 	scope, err := NewProjectScope(projectID)
 	if err != nil {
 		panic(err)

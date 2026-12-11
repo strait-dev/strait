@@ -143,12 +143,12 @@ func purgeOrdered(table string, key ...string) purgeStep {
 }
 
 func purgeOrderedQuery(table string, key ...string) string {
-	column := func(prefix string, sep string) string {
+	column := func(prefix string) string {
 		cols := make([]string, len(key))
 		for i, k := range key {
 			cols[i] = prefix + k
 		}
-		return strings.Join(cols, sep)
+		return strings.Join(cols, ", ")
 	}
 	join := func(left, right string) string {
 		conds := make([]string, len(key))
@@ -159,12 +159,12 @@ func purgeOrderedQuery(table string, key ...string) string {
 	}
 	return `
 		WITH picked AS MATERIALIZED (
-			SELECT ` + column("t.", ", ") + ` FROM ` + table + ` t WHERE t.project_id = $1 LIMIT $2
+			SELECT ` + column("t.") + ` FROM ` + table + ` t WHERE t.project_id = $1 LIMIT $2
 		), locked AS MATERIALIZED (
-			SELECT ` + column("l.", ", ") + `
-			FROM (SELECT ` + column("", ", ") + ` FROM picked ORDER BY ` + column("", ", ") + `) p
+			SELECT ` + column("l.") + `
+			FROM (SELECT ` + column("") + ` FROM picked ORDER BY ` + column("") + `) p
 			CROSS JOIN LATERAL (
-				SELECT ` + column("t.", ", ") + ` FROM ` + table + ` t
+				SELECT ` + column("t.") + ` FROM ` + table + ` t
 				WHERE ` + join("t.", "p.") + ` AND t.project_id = $1
 				FOR UPDATE OF t
 			) l

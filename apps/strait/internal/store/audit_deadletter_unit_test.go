@@ -40,9 +40,9 @@ func fillAuditDeadletterDest(dest []any, id string, createdAt time.Time) {
 	}
 }
 
-func auditDeadletterScanFn(id string, createdAt time.Time) func(dest ...any) error {
+func auditDeadletterScanFn(createdAt time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		fillAuditDeadletterDest(dest, id, createdAt)
+		fillAuditDeadletterDest(dest, "dlq-1", createdAt)
 		return nil
 	}
 }
@@ -156,7 +156,7 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag,
 			switch {
 			case strings.Contains(sql, "FROM audit_events_deadletter") && strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
-				return &mockRow{scanFn: auditDeadletterScanFn("dlq-1", time.Now().UTC())}
+				return &mockRow{scanFn: auditDeadletterScanFn(time.Now().UTC())}
 			case strings.Contains(sql, "FROM record_entries WHERE id"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
@@ -255,7 +255,7 @@ func TestAuditDeadletterCreateCountAndListUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "ORDER BY queued_at ASC")
 				require.Equal(t, []any{25}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn("dlq-1", now)}}, nil
+				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn(now)}}, nil
 			},
 		}
 
@@ -347,7 +347,7 @@ func TestAuditDeadletterByProjectAndGetUnit(t *testing.T) {
 					require.Equal(t, "dlq-0", args[2])
 					require.Equal(t, 10, args[3])
 				}
-				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn("dlq-1", now)}}, nil
+				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn(now)}}, nil
 			},
 		}
 
@@ -410,7 +410,7 @@ func TestAuditDeadletterByProjectAndGetUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "reclaimed_event_id IS NULL")
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
-				return &mockRow{scanFn: auditDeadletterScanFn("dlq-1", now)}
+				return &mockRow{scanFn: auditDeadletterScanFn(now)}
 			},
 		}
 		got, err := New(db).GetAuditEventDeadletter(context.Background(), "dlq-1", "project-1")
@@ -607,7 +607,7 @@ func TestAuditDeadletterAttemptsAndRetentionUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "attempt_count")
 				require.Equal(t, []any{10}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn("dlq-1", now)}}, nil
+				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn(now)}}, nil
 			},
 		}
 

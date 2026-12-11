@@ -52,14 +52,14 @@ func fillQuarantinedOutboxDest(dest []any, id string, createdAt time.Time) {
 	*dest[11].(**string) = &retryOf
 }
 
-func fillOutboxRowStateDest(dest []any, id string, createdAt time.Time, quarantined bool) {
+func fillOutboxRowStateDest(dest []any, createdAt time.Time, quarantined bool) {
 	idempotencyKey := "idem-1"
 	scheduledAt := createdAt.Add(time.Hour)
 	consumedAt := createdAt.Add(2 * time.Hour)
 	errText := "terminal failure"
 	retryOf := "source-outbox"
 
-	*dest[0].(*string) = id
+	*dest[0].(*string) = "outbox-1"
 	*dest[1].(*string) = "project-1"
 	*dest[2].(*string) = "job-1"
 	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
@@ -485,7 +485,7 @@ func TestQuarantinedOutboxReadAndPurge(t *testing.T) {
 				if strings.Contains(sql, "DELETE FROM enqueue_outbox") {
 					return pgx.ErrNoRows
 				}
-				fillOutboxRowStateDest(dest, "outbox-1", createdAt, true)
+				fillOutboxRowStateDest(dest, createdAt, true)
 				return nil
 			}}
 		}
@@ -555,7 +555,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 				name: "source is not quarantined",
 				queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 					return &mockRow{scanFn: func(dest ...any) error {
-						fillOutboxRowStateDest(dest, "outbox-1", time.Now().UTC(), false)
+						fillOutboxRowStateDest(dest, time.Now().UTC(), false)
 						return nil
 					}}
 				},
@@ -566,7 +566,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 					return &mockRow{scanFn: func(dest ...any) error {
 						if strings.Contains(sql, "FOR UPDATE") {
-							fillOutboxRowStateDest(dest, "outbox-1", time.Now().UTC(), true)
+							fillOutboxRowStateDest(dest, time.Now().UTC(), true)
 							return nil
 						}
 						*dest[0].(*string) = "active-clone"
@@ -580,7 +580,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 					return &mockRow{scanFn: func(dest ...any) error {
 						if strings.Contains(sql, "FOR UPDATE") {
-							fillOutboxRowStateDest(dest, "outbox-1", time.Now().UTC(), true)
+							fillOutboxRowStateDest(dest, time.Now().UTC(), true)
 							return nil
 						}
 						return errors.New("lookup failed")
@@ -594,7 +594,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 					return &mockRow{scanFn: func(dest ...any) error {
 						switch {
 						case strings.Contains(sql, "FOR UPDATE"):
-							fillOutboxRowStateDest(dest, "outbox-1", time.Now().UTC(), true)
+							fillOutboxRowStateDest(dest, time.Now().UTC(), true)
 							return nil
 						case strings.Contains(sql, "SELECT id"):
 							return pgx.ErrNoRows
@@ -611,7 +611,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 					return &mockRow{scanFn: func(dest ...any) error {
 						switch {
 						case strings.Contains(sql, "FOR UPDATE"):
-							fillOutboxRowStateDest(dest, "outbox-1", time.Now().UTC(), true)
+							fillOutboxRowStateDest(dest, time.Now().UTC(), true)
 							return nil
 						case strings.Contains(sql, "SELECT id"):
 							return pgx.ErrNoRows
@@ -654,7 +654,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 				switch {
 				case strings.Contains(sql, "FOR UPDATE"):
 					require.Equal(t, []any{"project-1", "outbox-1"}, args)
-					fillOutboxRowStateDest(dest, "outbox-1", createdAt, true)
+					fillOutboxRowStateDest(dest, createdAt, true)
 					return nil
 				case strings.Contains(sql, "SELECT id"):
 					require.Equal(t, []any{"outbox-1"}, args)
@@ -693,7 +693,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 					require.Contains(t, sql, "FOR UPDATE")
 				}
 				return &mockRow{scanFn: func(dest ...any) error {
-					fillOutboxRowStateDest(dest, "outbox-1", createdAt, true)
+					fillOutboxRowStateDest(dest, createdAt, true)
 					return nil
 				}}
 			},

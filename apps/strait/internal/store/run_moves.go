@@ -416,7 +416,7 @@ const pgLockNotAvailable = "55P03"
 // moveRunsSQL builds a statement that moves every run candidates selects. candidates locks the
 // runs in id order and attempt_locks then their open attempts in run id order, before anything
 // writes, so writers that hold several runs cannot deadlock (specs/lockorder). result selects from
-// moved. before holds the CTEs that candidates reads. candidates ends in FOR UPDATE.
+// moved. candidates ends in FOR UPDATE.
 //
 // A run it ends is locked with the parent that awaits it, counters first, before the statement
 // reads the runs it would lock (runChildEndLocks).
@@ -424,14 +424,16 @@ const pgLockNotAvailable = "55P03"
 // candidates may select runs that are still queued, so a claim can commit while the statement waits
 // for a run's lock. The statement then moves the run the claim made running, and the slot and the
 // attempt the claim wrote are not in the snapshot it reads them from: runLateClaimEffect frees them.
-func moveRunsSQL(candidates, set, result string, before ...string) string {
-	return buildMoveRunsSQL(true, candidates, "TRUE", set, result, runLateClaimEffect, before...)
+//
+//nolint:unparam // Every set move is a cancel today; the SET clause stays at the call site, which says what moves.
+func moveRunsSQL(candidates, set, result string) string {
+	return buildMoveRunsSQL(true, candidates, "TRUE", set, result, runLateClaimEffect)
 }
 
 // quietMoveRunsSQL is moveRunsSQL for a move between unfinished states, which ends no child and
 // has no parent to lock.
-func quietMoveRunsSQL(candidates, set, result string, before ...string) string {
-	return buildMoveRunsSQL(false, candidates, "TRUE", set, result, runLateClaimEffect, before...)
+func quietMoveRunsSQL(candidates, set, result string) string {
+	return buildMoveRunsSQL(false, candidates, "TRUE", set, result, runLateClaimEffect)
 }
 
 // buildMoveRunsSQL builds the statement. A statement that endsChildren moves its runs into a
