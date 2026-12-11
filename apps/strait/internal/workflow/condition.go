@@ -383,7 +383,7 @@ func evaluateFastStringBinaryCondition(
 	condType string,
 	cond gjson.Result,
 	stepStatuses map[string]domain.StepRunStatus,
-) (bool, bool, error) {
+) (matched, handled bool, evalErr error) {
 	switch condType {
 	case "eq", "ne", conditionContains, conditionRegex:
 	default:

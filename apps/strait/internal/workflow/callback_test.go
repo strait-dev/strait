@@ -25,8 +25,9 @@ func newTestCallback(ms *mockCallbackStore) *StepCallback {
 func testWfCtx(run *domain.WorkflowRun, steps []domain.WorkflowStep) *wfCtx {
 	stepByRef := make(map[string]domain.WorkflowStep, len(steps))
 	stepIndex := make(map[string]int, len(steps))
-	for i, st := range steps {
-		stepByRef[st.StepRef] = st
+	for i := range steps {
+		st := &steps[i]
+		stepByRef[st.StepRef] = *st
 		stepIndex[st.StepRef] = i
 	}
 	return &wfCtx{run: run, steps: steps, stepByRef: stepByRef, stepIndex: stepIndex}

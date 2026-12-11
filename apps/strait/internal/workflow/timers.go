@@ -311,7 +311,8 @@ func (d *TimerDriver) timeOutWaits(ctx context.Context, q *store.Queries, ids []
 		return err
 	}
 	fired.timedOutWait = triggers
-	for _, trigger := range triggers {
+	for i := range triggers {
+		trigger := &triggers[i]
 		if trigger.SourceType != domain.EventSourceJobRun || trigger.JobRunID == "" {
 			continue
 		}

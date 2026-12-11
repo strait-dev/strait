@@ -440,7 +440,8 @@ func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domai
 		if err != nil {
 			return nil, err
 		}
-		for _, candidate := range ready.candidates {
+		for i := range ready.candidates {
+			candidate := &ready.candidates[i]
 			for _, ref := range wc.stepByRef[candidate.StepRef].DependsOn {
 				if _, ok := ready.outputs[ref]; !ok {
 					ready.outputs[ref] = fetched[ref]

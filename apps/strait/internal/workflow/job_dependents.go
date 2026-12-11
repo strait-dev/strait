@@ -29,7 +29,7 @@ type jobDependents struct {
 
 // lookup reports whether jobID is known to have no dependents, and the
 // generation a fresh answer has to be remembered under.
-func (c *jobDependents) lookup(jobID string) (bool, uint64) {
+func (c *jobDependents) lookup(jobID string) (none bool, generation uint64) {
 	if c == nil {
 		return false, 0
 	}

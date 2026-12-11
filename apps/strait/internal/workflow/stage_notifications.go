@@ -108,7 +108,8 @@ func (n *StageNotifier) NotifyStepTransition(
 
 	payload, _ := marshalStageNotificationPayload(wfRun.WorkflowID, wfRun.ID, step.StepRef, stepRun.ID, string(newStatus), time.Now().UTC())
 
-	for _, ch := range channels {
+	for i := range channels {
+		ch := &channels[i]
 		delivery := &domain.NotificationDelivery{
 			ChannelID:   ch.ID,
 			ProjectID:   wfRun.ProjectID,

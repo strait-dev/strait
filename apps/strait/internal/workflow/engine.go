@@ -82,19 +82,19 @@ type EngineQueue interface {
 var ErrProjectNotRunnable = errors.New("project is not active for workflow execution")
 
 // NewWorkflowEngine creates a new workflow engine for triggering and managing workflow runs.
-func NewWorkflowEngine(store EngineStore, queue EngineQueue, logger *slog.Logger) *WorkflowEngine {
+func NewWorkflowEngine(engineStore EngineStore, queue EngineQueue, logger *slog.Logger) *WorkflowEngine {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	e := &WorkflowEngine{
-		store:           store,
+		store:           engineStore,
 		queue:           queue,
 		logger:          logger,
 		maxNestingDepth: DefaultMaxNestingDepth,
 	}
 	// Until a step callback is built on the engine, it has one of its own.
-	NewStepCallback(store, e, logger)
+	NewStepCallback(engineStore, e, logger)
 	return e
 }
 
@@ -354,7 +354,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	return wfRun, stepRuns, nil
 }
 
-func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, projectID string) (*domain.Workflow, string, bool, error) {
+func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, projectID string) (loaded *domain.Workflow, runProjectID string, overlapSkips bool, loadErr error) {
 	var wf *domain.Workflow
 	var err error
 	if projectID == "" {
@@ -574,7 +574,8 @@ func (e *WorkflowEngine) startFirstSteps(
 			holdAsWaiting: true,
 		}
 		sortStepRuns(ready.candidates)
-		for _, sr := range stepRuns {
+		for i := range stepRuns {
+			sr := &stepRuns[i]
 			ready.statuses[sr.StepRef] = sr.Status
 			if sr.Status == domain.StepCompleted {
 				ready.outputs[sr.StepRef] = sr.Output

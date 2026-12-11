@@ -758,7 +758,8 @@ func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, wfRun 
 		return
 	}
 
-	for _, ch := range channels {
+	for i := range channels {
+		ch := &channels[i]
 		d := &domain.NotificationDelivery{
 			ChannelID:   ch.ID,
 			ProjectID:   projectID,

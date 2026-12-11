@@ -242,7 +242,7 @@ func stringifyJSONResult(v gjson.Result) string {
 	}
 }
 
-func nextTemplateVar(s string, start int) (open int, end int, name string, ok bool) {
+func nextTemplateVar(s string, start int) (open, end int, name string, ok bool) {
 	for start < len(s) {
 		relOpen := strings.Index(s[start:], "{{")
 		if relOpen < 0 {

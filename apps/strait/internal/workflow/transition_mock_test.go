@@ -115,7 +115,8 @@ func (m *mockCallbackStore) LockWorkflowStepByJobRunID(ctx context.Context, jobR
 
 func (m *mockCallbackStore) ResolveStepRuns(ctx context.Context, steps []store.StepResolution) (map[string]*store.StepAdvance, error) {
 	advances := make(map[string]*store.StepAdvance, 1)
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		if step.From != step.Status {
 			fields := map[string]any{}
 			if step.FinishedAt != nil {
@@ -131,7 +132,7 @@ func (m *mockCallbackStore) ResolveStepRuns(ctx context.Context, steps []store.S
 				return nil, err
 			}
 		}
-		if err := m.countStep(ctx, step); err != nil {
+		if err := m.countStep(ctx, *step); err != nil {
 			return nil, err
 		}
 		advance := advances[step.WorkflowRunID]
@@ -147,7 +148,8 @@ func (m *mockCallbackStore) ResolveStepRuns(ctx context.Context, steps []store.S
 		if err != nil {
 			return nil, err
 		}
-		for _, sr := range running {
+		for i := range running {
+			sr := &running[i]
 			if sr.Status == domain.StepRunning {
 				advance.Running = append(advance.Running, sr.StepRef)
 			}
@@ -180,9 +182,10 @@ func (m *mockCallbackStore) ListUncountedStepRuns(ctx context.Context, workflowR
 		return nil, err
 	}
 	var ended []domain.WorkflowStepRun
-	for _, sr := range steps {
+	for i := range steps {
+		sr := &steps[i]
 		if sr.Status.IsTerminal() {
-			ended = append(ended, sr)
+			ended = append(ended, *sr)
 		}
 	}
 	return ended, nil
@@ -201,7 +204,8 @@ func (s *StepCallback) scheduleRunnableSteps(
 	d := newDefinition(steps)
 	wc := &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}
 	ready := readySteps{candidates: runnable, statuses: statuses}
-	for _, sr := range running {
+	for i := range running {
+		sr := &running[i]
 		if sr.Status == domain.StepRunning {
 			ready.running = append(ready.running, sr.StepRef)
 		}

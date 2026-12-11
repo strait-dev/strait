@@ -106,7 +106,8 @@ func BuildDebugView(
 		view.TotalDuration = wfRun.FinishedAt.Sub(*wfRun.StartedAt).Milliseconds()
 	}
 
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		step := stepMap[sr.StepRef]
 
 		ds := DebugStep{
@@ -143,7 +144,8 @@ func BuildDebugView(
 
 	var outputSizeByRef map[string]int
 	if dataFlowCap > 0 {
-		for _, sr := range stepRuns {
+		for i := range stepRuns {
+			sr := &stepRuns[i]
 			if len(sr.Output) > 0 {
 				if outputSizeByRef == nil {
 					outputSizeByRef = make(map[string]int, len(stepRuns))
@@ -154,7 +156,8 @@ func BuildDebugView(
 	}
 
 	// Build data flow edges from step dependencies.
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		step := stepMap[sr.StepRef]
 		if step == nil {
 			continue

@@ -71,13 +71,13 @@ func workflowStepsVersionTierConfig(
 	}
 }
 
-func newWorkflowStepsVersionL2(redis redis.Cmdable) straitcache.L2[workflowStepsVersionKey, []domain.WorkflowStep] {
-	if redis == nil {
+func newWorkflowStepsVersionL2(client redis.Cmdable) straitcache.L2[workflowStepsVersionKey, []domain.WorkflowStep] {
+	if client == nil {
 		return nil
 	}
 	return straitcache.NewRedisL2[workflowStepsVersionKey, []domain.WorkflowStep](
 		straitcache.RedisL2Config[workflowStepsVersionKey, []domain.WorkflowStep]{
-			Client:    redis,
+			Client:    client,
 			Namespace: workflowStepsVersionCacheNamespace,
 			Key:       workflowStepsVersionKeyString,
 		},

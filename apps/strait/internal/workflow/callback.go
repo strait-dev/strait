@@ -218,7 +218,7 @@ func (s *StepCallback) OnEventReceived(ctx context.Context, trigger *domain.Even
 
 // OnStepCompleted handles workflow progression after a step is externally completed
 // (e.g., by a sleep's timer). The step must already be in a terminal state.
-func (s *StepCallback) OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string) {
+func (s *StepCallback) OnStepCompleted(ctx context.Context, workflowRunID, stepRunID string) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnStepCompleted")
 	defer span.End()
 
@@ -230,7 +230,7 @@ func (s *StepCallback) OnStepCompleted(ctx context.Context, workflowRunID string
 
 // OnStepFailed handles workflow progression after a step fails, respecting the
 // step's on_failure policy.
-func (s *StepCallback) OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string) {
+func (s *StepCallback) OnStepFailed(ctx context.Context, workflowRunID, stepRunID string) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnStepFailed")
 	defer span.End()
 
@@ -314,7 +314,7 @@ func (s *StepCallback) acceptsEmit(trigger *domain.EventTrigger, output json.Raw
 	return s.waitFilter(trigger.FilterExpr, output)
 }
 
-func approvalAuditActor(actor string) (string, string) {
+func approvalAuditActor(actor string) (actorID, actorType string) {
 	if actor == "" {
 		return actorSystem, actorSystem
 	}
@@ -606,7 +606,7 @@ func (s *StepCallback) advanceWrittenSteps(ctx context.Context, stepRunIDs []str
 	return s.finishSteps(ctx, finished)
 }
 
-func mapRunStatusToStepStatus(run *domain.JobRun) (domain.StepRunStatus, map[string]any) {
+func mapRunStatusToStepStatus(run *domain.JobRun) (status domain.StepRunStatus, updates map[string]any) {
 	fields := make(map[string]any)
 
 	switch run.Status {

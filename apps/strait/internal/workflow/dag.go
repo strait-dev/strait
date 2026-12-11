@@ -69,7 +69,8 @@ func (g *stepGraph) walk(waits []int, smallestFirst bool) []int {
 	for head := 0; head < len(order); head++ {
 		added := len(order)
 		for _, child := range g.children[order[head]] {
-			if waits[child]--; waits[child] == 0 {
+			waits[child]--
+			if waits[child] == 0 {
 				order = append(order, child)
 			}
 		}
@@ -216,7 +217,8 @@ func ValidateDAG(steps []domain.WorkflowStep) error {
 
 	listed := make(map[string]struct{}, len(steps))
 	ordered := true
-	for _, s := range steps {
+	for i := range steps {
+		s := &steps[i]
 		if _, exists := listed[s.StepRef]; exists {
 			return fmt.Errorf("duplicate step_ref: %q", s.StepRef)
 		}
@@ -235,7 +237,8 @@ func ValidateDAG(steps []domain.WorkflowStep) error {
 		return nil
 	}
 
-	for _, s := range steps {
+	for i := range steps {
+		s := &steps[i]
 		for _, dep := range s.DependsOn {
 			if _, exists := listed[dep]; !exists {
 				return fmt.Errorf("step %q depends on unknown step %q", s.StepRef, dep)

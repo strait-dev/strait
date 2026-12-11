@@ -119,7 +119,8 @@ func hasBlockingFailedStep(steps []domain.WorkflowStep, failedStepRefs []string)
 	for _, stepRef := range failedStepRefs {
 		failedRefs[stepRef] = struct{}{}
 	}
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		if _, failed := failedRefs[step.StepRef]; failed {
 			if step.OnFailure != domain.Continue {
 				return true
@@ -131,7 +132,8 @@ func hasBlockingFailedStep(steps []domain.WorkflowStep, failedStepRefs []string)
 }
 
 func failurePolicyForStepRef(steps []domain.WorkflowStep, stepRef string) domain.FailurePolicy {
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		if step.StepRef == stepRef {
 			return step.OnFailure
 		}
@@ -185,7 +187,8 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.W
 		}
 
 		var matchingStepRef string
-		for _, step := range parentDefinition.steps {
+		for i := range parentDefinition.steps {
+			step := &parentDefinition.steps[i]
 			if step.StepType == domain.WorkflowStepTypeSubWorkflow && step.SubWorkflowID == childRun.WorkflowID {
 				matchingStepRef = step.StepRef
 				break
@@ -654,7 +657,8 @@ func (s *StepCallback) prefetchStepOutputs(
 	stepByRef map[string]domain.WorkflowStep,
 ) (map[string]json.RawMessage, error) {
 	allDeps := make(map[string]struct{})
-	for _, sr := range runnableStepRuns {
+	for i := range runnableStepRuns {
+		sr := &runnableStepRuns[i]
 		if sr.Status.IsTerminal() || sr.Status == domain.StepRunning {
 			continue
 		}

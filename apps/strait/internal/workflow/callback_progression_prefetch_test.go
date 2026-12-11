@@ -62,7 +62,7 @@ func TestPrefetchStepOutputs_BatchesAllDeps(t *testing.T) {
 			capturedRefs = refs
 			out := make(map[string]json.RawMessage, len(refs))
 			for _, r := range refs {
-				out[r] = json.RawMessage(fmt.Sprintf(`{"ref":"%s"}`, r))
+				out[r] = json.RawMessage(fmt.Sprintf(`{"ref":%q}`, r))
 			}
 			return out, nil
 		},

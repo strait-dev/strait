@@ -170,9 +170,10 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("list original step runs: %w", err)
 	}
 	completed := make(map[string]domain.WorkflowStepRun, len(origStepRuns))
-	for _, sr := range origStepRuns {
+	for i := range origStepRuns {
+		sr := &origStepRuns[i]
 		if sr.Status == domain.StepCompleted {
-			completed[sr.StepRef] = sr
+			completed[sr.StepRef] = *sr
 		}
 	}
 
@@ -193,7 +194,8 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
 
 		// The state the completed steps left behind goes with their output.
-		for _, sr := range origStepRuns {
+		for i := range origStepRuns {
+			sr := &origStepRuns[i]
 			if sr.Status != domain.StepCompleted || sr.JobRunID == "" {
 				continue
 			}
@@ -254,7 +256,8 @@ func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.
 		}
 	} else {
 		knownRefs := make(map[string]struct{}, len(steps))
-		for _, s := range steps {
+		for i := range steps {
+			s := &steps[i]
 			knownRefs[s.StepRef] = struct{}{}
 		}
 		disabledSet = make(map[string]struct{})

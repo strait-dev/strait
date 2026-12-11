@@ -84,7 +84,8 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 	var closed []closedRun
 	ending := make(map[string]bool, len(runs))
 	// A child is locked before its parent, so parents come first from the end.
-	for _, run := range slices.Backward(runs) {
+	for i := range slices.Backward(runs) {
+		run := &runs[i]
 		var apply domain.WorkflowRunEnd
 		switch {
 		case requested[run.ID] && end.Applies(run.Status):
@@ -99,7 +100,7 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 		if !apply.Applies(run.Status) {
 			continue
 		}
-		one, err := closeRun(ctx, w, run, apply)
+		one, err := closeRun(ctx, w, *run, apply)
 		if err != nil {
 			return nil, err
 		}

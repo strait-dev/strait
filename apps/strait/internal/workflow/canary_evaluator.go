@@ -53,8 +53,9 @@ func (e *CanaryEvaluator) Evaluate(ctx context.Context) error {
 		return fmt.Errorf("list due canaries: %w", err)
 	}
 	var failed []error
-	for _, canary := range canaries {
-		if err := e.evaluate(ctx, canary); err != nil {
+	for i := range canaries {
+		canary := &canaries[i]
+		if err := e.evaluate(ctx, *canary); err != nil {
 			failed = append(failed, fmt.Errorf("canary %s: %w", canary.ID, err))
 		}
 	}

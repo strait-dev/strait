@@ -283,7 +283,7 @@ func TestStartFirstStepsRespectsMaxParallelSteps(t *testing.T) {
 	t.Parallel()
 
 	statuses := make(map[string]domain.StepRunStatus)
-	store := &mockEngineStore{
+	mockStore := &mockEngineStore{
 		updateStepRunStatusFn: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
 			statuses[id] = status
 			return nil
@@ -295,7 +295,7 @@ func TestStartFirstStepsRespectsMaxParallelSteps(t *testing.T) {
 			return nil
 		},
 	}
-	engine := NewWorkflowEngine(store, queue, slog.Default())
+	engine := NewWorkflowEngine(mockStore, queue, slog.Default())
 	steps := []domain.WorkflowStep{
 		{ID: "s-a", StepRef: "a", JobID: "job-a"},
 		{ID: "s-b", StepRef: "b", JobID: "job-b"},
@@ -342,7 +342,7 @@ func TestStartStepCostGateRequestsApproval_PIPE080(t *testing.T) {
 
 			var approval *domain.WorkflowStepApproval
 			var startedAt time.Time
-			store := &mockEngineStore{
+			mockStore := &mockEngineStore{
 				getJobCostEstimateFn: func(_ context.Context, jobID string) (*domain.JobCostEstimate, error) {
 					assert.Equal(t, "job-costly", jobID)
 					return &domain.JobCostEstimate{AvgCostMicrousd: 200}, nil
@@ -360,7 +360,7 @@ func TestStartStepCostGateRequestsApproval_PIPE080(t *testing.T) {
 					return nil
 				},
 			}
-			engine := NewWorkflowEngine(store, &mockEngineQueue{}, slog.Default())
+			engine := NewWorkflowEngine(mockStore, &mockEngineQueue{}, slog.Default())
 			stepRun := &domain.WorkflowStepRun{ID: "sr-cost-gate", Status: domain.StepPending}
 			step := &domain.WorkflowStep{
 				ID:                        "s-cost-gate",
@@ -392,7 +392,7 @@ func TestStartStepCostGateReturnsApprovalError(t *testing.T) {
 	t.Parallel()
 
 	createErr := errors.New("approval insert failed")
-	store := &mockEngineStore{
+	mockStore := &mockEngineStore{
 		getJobCostEstimateFn: func(_ context.Context, _ string) (*domain.JobCostEstimate, error) {
 			return &domain.JobCostEstimate{AvgCostMicrousd: 200}, nil
 		},
@@ -400,7 +400,7 @@ func TestStartStepCostGateReturnsApprovalError(t *testing.T) {
 			return createErr
 		},
 	}
-	engine := NewWorkflowEngine(store, &mockEngineQueue{}, slog.Default())
+	engine := NewWorkflowEngine(mockStore, &mockEngineQueue{}, slog.Default())
 	stepRun := &domain.WorkflowStepRun{ID: "sr-cost-gate", Status: domain.StepPending}
 	step := &domain.WorkflowStep{
 		ID:                        "s-cost-gate",
@@ -422,8 +422,9 @@ func (m *mockEngineQueue) DequeueNByProject(context.Context, int, string) ([]dom
 func buildWfCtx(run *domain.WorkflowRun, steps []domain.WorkflowStep) *wfCtx {
 	byRef := make(map[string]domain.WorkflowStep, len(steps))
 	stepIndex := make(map[string]int, len(steps))
-	for i, s := range steps {
-		byRef[s.StepRef] = s
+	for i := range steps {
+		s := &steps[i]
+		byRef[s.StepRef] = *s
 		stepIndex[s.StepRef] = i
 	}
 	return &wfCtx{run: run, steps: steps, stepByRef: byRef, stepIndex: stepIndex}
@@ -1197,7 +1198,7 @@ type mockCallbackStore struct {
 	getStepRunByRunAndRefFn             func(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	createWorkflowStepApprovalFn        func(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	getWorkflowStepApprovalFn           func(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
-	updateWorkflowStepApprovalFn        func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
+	updateWorkflowStepApprovalFn        func(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error
 	createAuditEventFn                  func(ctx context.Context, ev *domain.AuditEvent) error
 	updateRunStatusFn                   func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	listDependentsByDependencyJobFn     func(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
@@ -1207,9 +1208,9 @@ type mockCallbackStore struct {
 	getEventTriggerByStepRunIDFn        func(ctx context.Context, stepRunID string) (*domain.EventTrigger, error)
 	getEventTriggerByEventKeyFn         func(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
 	getEventTriggerByEventKeyProjectFn  func(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
-	updateEventTriggerStatusFn          func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
+	updateEventTriggerStatusFn          func(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	createWorkflowStepDecisionFn        func(ctx context.Context, d *domain.WorkflowStepDecision) error
-	markCompensationRunTerminalFn       func(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
+	markCompensationRunTerminalFn       func(ctx context.Context, jobRunID, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
 	countIncompleteCompensationRunsFn   func(ctx context.Context, workflowRunID string) (int, error)
 	scheduleRetryFn                     func(ctx context.Context, runID string, at time.Time, attempt int) error
 	listWorkflowEnvironmentIDsFn        func(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
@@ -1254,7 +1255,7 @@ func (m *mockCallbackStore) GetEventTriggerByEventKeyForProject(ctx context.Cont
 	return nil, nil
 }
 
-func (m *mockCallbackStore) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
+func (m *mockCallbackStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 	if m.updateEventTriggerStatusFn != nil {
 		return m.updateEventTriggerStatusFn(ctx, id, status, responsePayload, receivedAt, errMsg)
 	}
@@ -1268,7 +1269,7 @@ func (m *mockCallbackStore) CreateWorkflowStepDecision(ctx context.Context, d *d
 	return nil
 }
 
-func (m *mockCallbackStore) MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
+func (m *mockCallbackStore) MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
 	if m.markCompensationRunTerminalFn != nil {
 		return m.markCompensationRunTerminalFn(ctx, jobRunID, status, output, errMsg, finishedAt)
 	}
@@ -1331,7 +1332,7 @@ func (m *mockCallbackStore) UpdateStepRunStatus(ctx context.Context, id string, 
 	return nil
 }
 
-func (m *mockCallbackStore) UpdateStepRunStatusFrom(ctx context.Context, id string, _ domain.StepRunStatus, to domain.StepRunStatus, fields map[string]any) error {
+func (m *mockCallbackStore) UpdateStepRunStatusFrom(ctx context.Context, id string, _, to domain.StepRunStatus, fields map[string]any) error {
 	if m.updateStepRunStatusFn != nil {
 		return m.updateStepRunStatusFn(ctx, id, to, fields)
 	}
@@ -1371,12 +1372,13 @@ func (m *mockCallbackStore) ListRunnableStepRunsByWorkflowRun(ctx context.Contex
 		return nil, err
 	}
 	runnable := make([]domain.WorkflowStepRun, 0, len(runs))
-	for _, sr := range runs {
+	for i := range runs {
+		sr := &runs[i]
 		if sr.Status == domain.StepRunning || sr.Status.IsTerminal() {
 			continue
 		}
 		if sr.DepsCompleted == sr.DepsRequired {
-			runnable = append(runnable, sr)
+			runnable = append(runnable, *sr)
 		}
 	}
 	return runnable, nil
@@ -1394,9 +1396,10 @@ func (m *mockCallbackStore) ListRunningStepRunsByWorkflowRun(ctx context.Context
 		return nil, err
 	}
 	running := make([]domain.WorkflowStepRun, 0, len(runs))
-	for _, sr := range runs {
+	for i := range runs {
+		sr := &runs[i]
 		if sr.Status == domain.StepRunning {
-			running = append(running, sr)
+			running = append(running, *sr)
 		}
 	}
 	return running, nil
@@ -1414,7 +1417,8 @@ func (m *mockCallbackStore) ListStepRunStatusesByWorkflowRun(ctx context.Context
 		return nil, err
 	}
 	statuses := make(map[string]domain.StepRunStatus, len(runs))
-	for _, sr := range runs {
+	for i := range runs {
+		sr := &runs[i]
 		statuses[sr.StepRef] = sr.Status
 	}
 	return statuses, nil
@@ -1430,7 +1434,8 @@ func (m *mockCallbackStore) CountNonTerminalStepRuns(ctx context.Context, workfl
 			return 0, err
 		}
 		count := 0
-		for _, sr := range runs {
+		for i := range runs {
+			sr := &runs[i]
 			if !sr.Status.IsTerminal() {
 				count++
 			}
@@ -1450,7 +1455,8 @@ func (m *mockCallbackStore) ListFailedStepRunRefs(ctx context.Context, workflowR
 			return nil, err
 		}
 		refs := make([]string, 0, len(runs))
-		for _, sr := range runs {
+		for i := range runs {
+			sr := &runs[i]
 			if sr.Status == domain.StepFailed {
 				refs = append(refs, sr.StepRef)
 			}
@@ -1490,7 +1496,8 @@ func (m *mockCallbackStore) CancelNonTerminalStepRuns(ctx context.Context, workf
 		return 0, nil
 	}
 	var count int64
-	for _, sr := range runs {
+	for i := range runs {
+		sr := &runs[i]
 		if sr.Status.IsTerminal() {
 			continue
 		}
@@ -1525,7 +1532,8 @@ func (m *mockCallbackStore) SkipStepRunsByRefs(ctx context.Context, workflowRunI
 		return 0, nil
 	}
 	var count int64
-	for _, sr := range runs {
+	for i := range runs {
+		sr := &runs[i]
 		if _, ok := want[sr.StepRef]; !ok || sr.Status.IsTerminal() {
 			continue
 		}
@@ -1579,7 +1587,7 @@ func (m *mockCallbackStore) GetWorkflowStepApprovalByStepRunID(ctx context.Conte
 	return nil, nil
 }
 
-func (m *mockCallbackStore) UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
+func (m *mockCallbackStore) UpdateWorkflowStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
 	if m.updateWorkflowStepApprovalFn != nil {
 		return m.updateWorkflowStepApprovalFn(ctx, id, status, approvedBy, approvedAt, errMsg)
 	}
@@ -3218,7 +3226,7 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 			getWorkflowStepApprovalFn: func(_ context.Context, _ string) (*domain.WorkflowStepApproval, error) {
 				return &domain.WorkflowStepApproval{ID: "apr-1", Status: domain.ApprovalStatusPending}, nil
 			},
-			updateWorkflowStepApprovalFn: func(_ context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
+			updateWorkflowStepApprovalFn: func(_ context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
 				approvalUpdateArgs.id = id
 				approvalUpdateArgs.status = status
 				approvalUpdateArgs.approvedBy = approvedBy

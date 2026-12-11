@@ -171,7 +171,7 @@ func calculateSimulationTimings(
 	steps []domain.WorkflowStep,
 	order []int,
 	stepIndex map[string]int,
-) ([]int, int) {
+) (depthGroups []int, longestSecs int) {
 	groups := make([]int, len(steps))
 	durationByStep := make([]int, len(steps))
 	maxDuration := 0
@@ -204,7 +204,8 @@ func calculateSimulationTimings(
 
 func buildSimulationDAG(steps []domain.WorkflowStep, groups []int) SimulationDAG {
 	edgeCount := 0
-	for _, s := range steps {
+	for i := range steps {
+		s := &steps[i]
 		edgeCount += len(s.DependsOn)
 	}
 	dag := SimulationDAG{
@@ -212,7 +213,8 @@ func buildSimulationDAG(steps []domain.WorkflowStep, groups []int) SimulationDAG
 		Edges: make([]DAGEdge, 0, edgeCount),
 	}
 
-	for i, s := range steps {
+	for i := range steps {
+		s := &steps[i]
 		stepType := string(s.StepType)
 		if stepType == "" {
 			stepType = string(domain.WorkflowStepTypeJob)
@@ -249,7 +251,8 @@ func ValidateSimulateRequest(req *SimulateRequest, steps []domain.WorkflowStep) 
 	}
 	if len(req.FailureInjection) == 1 {
 		for ref := range req.FailureInjection {
-			for _, s := range steps {
+			for i := range steps {
+				s := &steps[i]
 				if s.StepRef == ref {
 					return nil
 				}
@@ -259,7 +262,8 @@ func ValidateSimulateRequest(req *SimulateRequest, steps []domain.WorkflowStep) 
 	}
 
 	stepRefs := make(map[string]struct{}, len(steps))
-	for _, s := range steps {
+	for i := range steps {
+		s := &steps[i]
 		stepRefs[s.StepRef] = struct{}{}
 	}
 	for ref := range req.FailureInjection {
