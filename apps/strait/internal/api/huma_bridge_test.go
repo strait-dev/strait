@@ -14,7 +14,7 @@ import (
 func TestREST380_QueryParamsAreReadForEveryField(t *testing.T) {
 	t.Parallel()
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/runs?status=completed&statuses[]=failed&statuses[]=queued&limit=5&cursor=c-1", http.NoBody)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runs?status=completed&statuses[]=failed&statuses[]=queued&limit=5&cursor=c-1", http.NoBody)
 	var input ListRunsInput
 
 	require.NoError(t, extractParams(r, &input))

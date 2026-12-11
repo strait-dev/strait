@@ -38,7 +38,7 @@ func TestAnalyticsRoutesWithoutABackend_REST372(t *testing.T) {
 	pathParam := regexp.MustCompile(`\{[^}]+\}`)
 
 	doc := httptest.NewRecorder()
-	srv.ServeHTTP(doc, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", http.NoBody))
+	srv.ServeHTTP(doc, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", http.NoBody))
 	var spec struct {
 		Paths map[string]map[string]any `json:"paths"`
 	}

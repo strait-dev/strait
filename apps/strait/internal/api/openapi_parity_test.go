@@ -20,7 +20,7 @@ func TestOpenAPIParityWithRegisteredRoutes_REST371(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", http.NoBody))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", http.NoBody))
 	require.Equal(t, http.StatusOK, w.Code)
 	var spec struct {
 		Paths map[string]map[string]any `json:"paths"`

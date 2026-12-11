@@ -344,7 +344,7 @@ func TestREST383_AKnownActorIsWrittenOnceAMinuteUnlessItChanges(t *testing.T) {
 		QueueStatsFunc: func(context.Context) (*store.QueueStats, error) { return &store.QueueStats{}, nil },
 	}, nil, nil, syncer)
 	request := func(email string) {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", http.NoBody)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", http.NoBody)
 		r.Header.Set("X-Internal-Secret", "test-secret-value")
 		r.Header.Set("X-Project-Id", "proj-1")
 		r.Header.Set("X-Actor-Id", "user_leo")
