@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"testing"
 	"time"
 
@@ -141,7 +140,9 @@ func chainRefs(n int) ([]string, map[string][]string) {
 	refs := make([]string, n)
 	deps := map[string][]string{}
 	for i := range refs {
-		refs[i] = "s" + strconv.Itoa(i)
+		// Padded, so that the order the steps are defined in is the order of
+		// their refs, which is the order first steps start in.
+		refs[i] = fmt.Sprintf("s%03d", i)
 		if i > 0 {
 			deps[refs[i]] = []string{refs[i-1]}
 		}
