@@ -360,12 +360,14 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 
 				"hmac_signature = %q, want %q", got, want)
 		}
-		resultChannels.Send(runID, projectID, workerID, &workerv1.TaskResult{
+		delivered, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, &workerv1.TaskResult{
 			RunId:        runID,
 			Status:       "success",
 			AssignmentId: assignment.AssignmentId,
 			Attempt:      assignment.Attempt,
-		})
+		}, deliverWithoutHandoff)
+		require.NoError(t, err)
+		require.True(t, delivered, "the result reaches the waiting dispatch")
 	case <-dispatchCtx.Done():
 		require.Fail(t, "timed out waiting for task assignment")
 	}
@@ -415,3 +417,7 @@ func newSTR526Encryptor(t *testing.T) *straitcrypto.KeyRotator {
 
 	return enc
 }
+
+// deliverWithoutHandoff stands in for the durable store a production stream writes
+// before it publishes a result; these tests only need the in-memory delivery.
+func deliverWithoutHandoff() (bool, error) { return true, nil }

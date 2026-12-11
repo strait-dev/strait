@@ -285,7 +285,9 @@ func TestEndToEndWorkerMode(t *testing.T) {
 				AssignmentId: assignment.AssignmentId,
 				Attempt:      assignment.Attempt,
 			}
-			resultChannels.Send(assignment.RunId, projectID, workerID, result)
+			if _, err := resultChannels.SendAfterHandoff(assignment.RunId, projectID, workerID, result, deliverWithoutHandoff); err != nil {
+				t.Logf("deliver result for run %s: %v", assignment.RunId, err)
+			}
 
 			// Update run to completed.
 			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
