@@ -21,30 +21,47 @@ type CostAnalyticsOutput struct {
 }
 
 func (s *Server) handleGetCostAnalytics(ctx context.Context, input *CostTimeRangeInput) (*CostAnalyticsOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.GetCostAnalytics")
-	defer span.End()
-
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	analytics, err := scopedCostRead(ctx, s, "GetCostAnalytics", "cost analytics", input.From, input.To,
+		AnalyticsStore.GetCostAnalyticsScoped)
 	if err != nil {
 		return nil, err
 	}
+	return &CostAnalyticsOutput{Body: analytics}, nil
+}
 
+// scopedCostRead answers a cost endpoint over a time range for the caller's
+// project scope, in a span named after it. what names the result in the error of
+// a failed read.
+func scopedCostRead[T any](
+	ctx context.Context,
+	s *Server,
+	name, what, fromParam, toParam string,
+	read func(a AnalyticsStore, ctx context.Context, scope store.ProjectScope, from, to time.Time) (T, error),
+) (T, error) {
+	var zero T
+	ctx, span := otel.Tracer("strait").Start(ctx, "api."+name)
+	defer span.End()
+
+	projectID := projectIDFromContext(ctx)
+	from, to, err := parseCostTimeRangeTyped(fromParam, toParam)
+	if err != nil {
+		return zero, err
+	}
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	backend, err := s.requireAnalytics()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	analytics, aErr := backend.GetCostAnalyticsScoped(ctx, scope, from, to)
-	if aErr != nil {
-		return nil, internalError("failed to get cost analytics", aErr)
+	result, err := read(backend, ctx, scope, from, to)
+	if err != nil {
+		return zero, internalError("failed to get "+what, err)
 	}
-	return &CostAnalyticsOutput{Body: analytics}, nil
+	return result, nil
 }
 
 type CostTrendsInput struct {
@@ -54,27 +71,10 @@ type CostTrendsInput struct {
 type CostTrendsOutput struct{ Body []store.CostTrendPoint }
 
 func (s *Server) handleGetCostTrends(ctx context.Context, input *CostTrendsInput) (*CostTrendsOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.GetCostTrends")
-	defer span.End()
-
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	trends, err := scopedCostRead(ctx, s, "GetCostTrends", "cost trends", input.From, input.To,
+		AnalyticsStore.GetCostTrendsScoped)
 	if err != nil {
 		return nil, err
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-
-	scope, err := requestProjectScope(projectID)
-	if err != nil {
-		return nil, err
-	}
-	backend, err := s.requireAnalytics()
-	if err != nil {
-		return nil, err
-	}
-	trends, tErr := backend.GetCostTrendsScoped(ctx, scope, from, to)
-	if tErr != nil {
-		return nil, internalError("failed to get cost trends", tErr)
 	}
 	return &CostTrendsOutput{Body: trends}, nil
 }

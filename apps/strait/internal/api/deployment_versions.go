@@ -168,6 +168,7 @@ type PromoteDeploymentVersionOutput struct {
 	Body *domain.DeploymentVersion
 }
 
+//nolint:dupl // Promotion and rollback each keep their own project check, store call and audit action.
 func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *PromoteDeploymentVersionInput) (*PromoteDeploymentVersionOutput, error) {
 	req := input.Body
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
@@ -202,6 +203,7 @@ type RollbackDeploymentVersionOutput struct {
 	Body *domain.DeploymentVersion
 }
 
+//nolint:dupl // Promotion and rollback each keep their own project check, store call and audit action.
 func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *RollbackDeploymentVersionInput) (*RollbackDeploymentVersionOutput, error) {
 	req := input.Body
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
