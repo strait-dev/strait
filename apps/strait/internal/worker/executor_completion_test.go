@@ -1,4 +1,4 @@
-//nolint:nilnil,forcetypeassert // test doubles answer "nothing there" with nil, nil; a wrong type in a test double fails the test either way
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (

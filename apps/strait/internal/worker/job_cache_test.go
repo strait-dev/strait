@@ -442,7 +442,7 @@ func TestJobCache_MultipleKeys(t *testing.T) {
 	}
 
 	for _, i := range []int{0, 50, 99} {
-		key := "job-multi" + string(rune('a'+i)) //nolint:gosec // the test value is small
+		key := "job-multi" + string(rune('a'+i))
 		cached, err := jobCache.Get(ctx, key)
 		require.NoError(
 			t, err)

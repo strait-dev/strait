@@ -616,8 +616,6 @@ func noopLogger() *slog.Logger {
 }
 
 // waitForCondition polls until cond returns true or the timeout expires.
-//
-//nolint:unparam // each wait states its own bound
 func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool, desc string) {
 	t.Helper()
 	ticker := time.NewTicker(time.Millisecond)

@@ -8,13 +8,13 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 // statusError is the status label of a reaper operation that failed.

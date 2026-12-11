@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // Automatic rotation of API keys: the replacement is delivered to the key's

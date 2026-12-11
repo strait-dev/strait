@@ -1,4 +1,3 @@
-//nolint:forcetypeassert // a wrong type in a test double fails the test either way
 package worker
 
 import (
@@ -11,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	workergrpc "strait/internal/api/grpc"
-	"strait/internal/dispatch/workertask"
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch/workertask"
+	"strait/internal/domain"
 )
 
 // fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It answers every

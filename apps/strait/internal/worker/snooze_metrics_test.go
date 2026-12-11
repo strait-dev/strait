@@ -41,7 +41,6 @@ func setupSnoozeSkippedMetrics(t *testing.T) *sdkmetric.ManualReader {
 	return reader
 }
 
-//nolint:unparam // the assertions name the state they count
 func snoozeSkippedSum(t *testing.T, reader *sdkmetric.ManualReader, from, reason string) int64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics

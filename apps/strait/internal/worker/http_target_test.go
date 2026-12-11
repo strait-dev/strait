@@ -1,4 +1,3 @@
-//nolint:forcetypeassert // a wrong type in a test double fails the test either way
 package worker
 
 import (
@@ -55,7 +54,6 @@ func newTargetExecutor(t *testing.T, store *mockExecutorStore, client *http.Clie
 	return exec
 }
 
-//nolint:unparam // the check names the secret it verifies with
 func verifyDispatchSignature(secret, timestamp, runID string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp + "." + runID + "." + string(body)))
@@ -168,7 +166,6 @@ type redirectFixture struct {
 	followed *atomic.Int32
 }
 
-//nolint:unparam // the call sites say which scheme they redirect to
 func newRedirectFixture(t *testing.T, code int, tlsTarget bool, locationScheme string) redirectFixture {
 	t.Helper()
 	var followed atomic.Int32

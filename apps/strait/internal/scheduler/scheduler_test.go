@@ -214,45 +214,59 @@ func (m *mockSchedulerStore) CancelJobRunsByWorkflowRun(ctx context.Context, wor
 func (m *mockSchedulerStore) ListDueDebouncePending(_ context.Context) ([]domain.DebouncePending, error) {
 	return nil, nil
 }
+
 func (m *mockSchedulerStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
 	return fn(ctx, nil)
 }
+
 func (m *mockSchedulerStore) ClaimDueDebouncePendingInTx(context.Context, store.DBTX, string) (*domain.DebouncePending, bool, error) {
 	return nil, false, nil
 }
+
 func (m *mockSchedulerStore) CompleteDebouncePendingInTx(context.Context, store.DBTX, string, time.Time) (bool, error) {
 	return false, nil
 }
+
 func (m *mockSchedulerStore) DrainBatchBufferInTx(context.Context, store.DBTX, string, string, int) ([]domain.BatchBufferItem, error) {
 	return nil, nil
 }
+
 func (m *mockSchedulerStore) RescheduleDebouncePending(_ context.Context, _ string, _, _ time.Time) (bool, error) {
 	return false, nil
 }
+
 func (m *mockSchedulerStore) GetJob(_ context.Context, _ string) (*domain.Job, error) {
 	return nil, nil
 }
+
 func (m *mockSchedulerStore) GetJobScoped(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
 	return nil, nil
 }
+
 func (m *mockSchedulerStore) GetRunScoped(ctx context.Context, _ store.TenantScope, id string) (*domain.JobRun, error) {
 	return m.reaper.GetRun(ctx, id)
 }
+
 func (m *mockSchedulerStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 	return nil, nil
 }
+
 func (m *mockSchedulerStore) CountProjectQueuedRuns(context.Context, string) (int, error) {
 	return 0, nil
 }
+
 func (m *mockSchedulerStore) CountProjectActiveRuns(context.Context, string) (int, error) {
 	return 0, nil
 }
+
 func (m *mockSchedulerStore) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
 	return 0, nil
 }
+
 func (m *mockSchedulerStore) SumProjectDailyCostMicrousd(context.Context, string, string) (int64, error) {
 	return 0, nil
 }
+
 func (m *mockSchedulerStore) TryAdvisoryLock(_ context.Context, _ int64) (bool, error) {
 	return false, nil
 }
@@ -280,27 +294,35 @@ func (m *mockSchedulerStore) UpsertJobCostEstimate(_ context.Context, _ string) 
 func (m *mockSchedulerStore) ListStalledWorkflowRuns(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
 	return nil, nil
 }
+
 func (m *mockSchedulerStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }
+
 func (m *mockSchedulerStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	return nil
 }
+
 func (m *mockSchedulerStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {
 	return nil
 }
+
 func (m *mockSchedulerStore) ListAuditEventsDeadletterWithAttempts(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
 	return nil, nil, nil, nil
 }
+
 func (m *mockSchedulerStore) IncrementAuditDeadletterAttempt(_ context.Context, _ string) error {
 	return nil
 }
+
 func (m *mockSchedulerStore) MarkAuditDeadletterReclaimed(_ context.Context, _, _ string) error {
 	return nil
 }
+
 func (m *mockSchedulerStore) ReplayAuditEventDeadletter(_ context.Context, _, _, _ string) (*domain.AuditEvent, bool, error) {
 	return nil, false, nil
 }
+
 func (m *mockSchedulerStore) DeleteAuditDeadletterOlderThan(_ context.Context, _ time.Time) (map[string]int64, error) {
 	return nil, nil
 }

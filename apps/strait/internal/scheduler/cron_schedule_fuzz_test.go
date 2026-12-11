@@ -4,10 +4,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // FuzzTOOL103CronSchedule holds the scheduler to what the API accepts: every

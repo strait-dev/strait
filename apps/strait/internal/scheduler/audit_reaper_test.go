@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // fakeAuditReclaimerStore is a minimal ReaperStore implementation that
@@ -40,7 +40,7 @@ func (f *fakeAuditReclaimerStore) ListAuditEventsDeadletter(_ context.Context, _
 }
 
 func (f *fakeAuditReclaimerStore) ListAuditEventsDeadletterWithAttempts(ctx context.Context, limit int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
-	f.listLimit.Store(int32(limit)) //nolint:gosec // the test value is small
+	f.listLimit.Store(int32(limit))
 	if f.listFn != nil {
 		return f.listFn(ctx, limit)
 	}

@@ -8,16 +8,16 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/internal/usage"
-
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 // CronStore is the subset of store operations needed by CronScheduler.

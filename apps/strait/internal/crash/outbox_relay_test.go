@@ -596,7 +596,7 @@ func TestOutboxRelayRunOrderUnderKills(t *testing.T) {
 	load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 10, KeyPrefix: "outbox-order"})
 	leader, follower := s.a, s.b
 	for range kills {
-		gap := 200*time.Millisecond + rand.N(1300*time.Millisecond) //nolint:gosec // kill timing needs no cryptographic randomness
+		gap := 200*time.Millisecond + rand.N(1300*time.Millisecond)
 		require.NoError(t, sleepCtx(ctx, gap))
 		_, err := s.KillRelayLeader(ctx, leader)
 		require.NoError(t, err)

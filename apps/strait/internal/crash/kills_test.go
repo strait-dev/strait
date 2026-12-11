@@ -41,7 +41,7 @@ crash)
 esac
 `, workerReadyLog, crashpoint.HitMarker, crashpoint.WorkerAfterClaim)
 	path := filepath.Join(t.TempDir(), "strait-stub")
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o700)) //nolint:gosec // a test script the test runs
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o700))
 	p := newProcess(path, ProcessSpec{Name: "stub-" + mode, Mode: ModeWorker}, 1, map[string]string{"STUB_MODE": mode}, 10*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

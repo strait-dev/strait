@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestReaper_ReapStale_RetriesWhenAttemptsRemain(t *testing.T) {
@@ -96,8 +96,8 @@ func TestReaper_ReapStale_CrashesWhenAttemptsExhausted(t *testing.T) {
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapStale(context.Background())
-	require.Equal(t, int32(len(runs)), transitioned. //nolint:gosec // the test value is small
-								Load())
+	require.Equal(t, int32(len(runs)), transitioned.
+		Load())
 }
 
 func TestReaper_ReapExpired(t *testing.T) {
@@ -1016,8 +1016,8 @@ func TestReaper_ReapApprovalReminders_CachesWorkflowAndChannelsPerPoll(t *testin
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapApprovalReminders(context.Background())
-	require.Equal(t, int32(len(approvals)), deliveries. //nolint:gosec // the test value is small
-								Load())
+	require.Equal(t, int32(len(approvals)), deliveries.
+		Load())
 	require.EqualValues(t, 1,
 		workflowLookups.
 			Load())
@@ -1066,8 +1066,8 @@ func TestReaper_ReapApprovalReminders_BulkListsChannelsForMultipleProjects(t *te
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 	r.reapApprovalReminders(context.Background())
-	require.Equal(t, int32(len(approvals)), deliveries. //nolint:gosec // the test value is small
-								Load())
+	require.Equal(t, int32(len(approvals)), deliveries.
+		Load())
 	require.EqualValues(t, 1,
 		bulkLookups.Load())
 	require.EqualValues(t, 0,

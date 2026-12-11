@@ -4,9 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 const accessKeyPurgeBatch = 500

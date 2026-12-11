@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // scriptedWorkers is a worker plane that answers every call with task, unless

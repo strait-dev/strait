@@ -1,4 +1,3 @@
-//nolint:forcetypeassert // a wrong type in a test double fails the test either way
 package dispatch
 
 import (
@@ -39,7 +38,7 @@ func BenchmarkHTTPClientBurst(b *testing.B) {
 
 			client := NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true, MaxIdleConnsPerHost: perHost})
 			transport := client.Transport.(*http.Transport)
-			transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // test server certificate
+			transport.TLSClientConfig.InsecureSkipVerify = true
 			b.Cleanup(transport.CloseIdleConnections)
 
 			b.ReportAllocs()

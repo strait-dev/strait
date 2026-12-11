@@ -225,7 +225,7 @@ func TestTracingMiddleware(t *testing.T) {
 		exporter.Reset()
 		ec := &ExecutionContext{
 			Run:   &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Attempt: 1},
-			Job:   &domain.Job{EndpointURL: "https://user:pass@api.example.com/hook?token=secret#frag", Version: 3}, //nolint:gosec // a made-up credential the test redacts or signs with
+			Job:   &domain.Job{EndpointURL: "https://user:pass@api.example.com/hook?token=secret#frag", Version: 3},
 			Start: time.Now(),
 		}
 		TracingMiddleware()(nopHandler)(context.Background(), ec)

@@ -72,5 +72,5 @@ func newTLSServerWithCert(t *testing.T, handler http.Handler, spec certSpec) *ht
 // tlsConfigMaxVersion returns a server config that offers nothing newer than
 // version.
 func tlsConfigMaxVersion(version uint16) *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: version} //nolint:gosec // the fixture serves an old TLS version on purpose
+	return &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: version}
 }

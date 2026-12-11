@@ -115,8 +115,8 @@ func TestResolveJobForRun_DifferentJobIDs_NotDeduped(t *testing.T) {
 		wg.Go(func() {
 			run := &domain.JobRun{
 				ProjectID:  testProjectID,
-				ID:         "run-" + string(rune('a'+i)), //nolint:gosec // the test value is small
-				JobID:      "job-" + string(rune('a'+i)), //nolint:gosec // the test value is small
+				ID:         "run-" + string(rune('a'+i)),
+				JobID:      "job-" + string(rune('a'+i)),
 				JobVersion: 1,
 			}
 			if _, err := e.resolveJobForRun(ctx, run); err != nil {

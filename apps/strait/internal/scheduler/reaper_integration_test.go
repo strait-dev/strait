@@ -35,84 +35,111 @@ func (baseReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDepth, 
 func (baseReaperStore) ListStaleRuns(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) ListExpiredRuns(_ context.Context) ([]domain.JobRun, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) ListStepRunsByWorkflowRun(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) UpdateWorkflowRunStatusScoped(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 	return nil
 }
+
 func (baseReaperStore) UpdateStepRunStatus(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 	return nil
 }
+
 func (baseReaperStore) GetRun(_ context.Context, _ string) (*domain.JobRun, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) GetStepRunByWorkflowRunAndRef(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) UpdateWorkflowStepApproval(_ context.Context, _ string, _ string, _ string, _ *time.Time, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 	return nil
 }
+
 func (baseReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([]error, error) {
 	return make([]error, len(moves)), nil
 }
+
 func (baseReaperStore) DeleteWorkflowRunsFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) UpdateEventTriggerStatus(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) UpdateEventTriggerStatusFrom(_ context.Context, _, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) CancelNonTerminalStepRuns(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) CancelJobRunsByWorkflowRun(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) ListReceivedEventTriggersWithStaleSteps(_ context.Context) ([]domain.EventTrigger, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) DeleteEventTriggersFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }
+
 func (baseReaperStore) ListAuditEventsDeadletterWithAttempts(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
 	return nil, nil, nil, nil
 }
+
 func (baseReaperStore) IncrementAuditDeadletterAttempt(_ context.Context, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) MarkAuditDeadletterReclaimed(_ context.Context, _, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) ReplayAuditEventDeadletter(_ context.Context, _, _, _ string) (*domain.AuditEvent, bool, error) {
 	return nil, false, nil
 }
+
 func (baseReaperStore) DeleteAuditDeadletterOlderThan(_ context.Context, _ time.Time) (map[string]int64, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	return nil
 }
+
 func (baseReaperStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) ArchiveConsumedOutboxBatch(_ context.Context, _ time.Duration, _ int) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) DeleteOutboxHistoryPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }

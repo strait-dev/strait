@@ -1,4 +1,3 @@
-//nolint:gosec // random test inputs need no cryptographic source and stay in range
 package worker
 
 import (
