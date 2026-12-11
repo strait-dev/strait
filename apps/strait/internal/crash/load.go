@@ -83,7 +83,7 @@ func (p loadParams) withDefaults(rate, concurrency int, prefix string) loadParam
 		p.concurrency = concurrency
 	}
 	if p.timeout <= 0 {
-		p.timeout = 60 * time.Second
+		p.timeout = defaultLoadTimeout
 	}
 	if p.prefix == "" {
 		p.prefix = prefix

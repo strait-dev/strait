@@ -126,7 +126,7 @@ func (l *scheduledLoop) waitAnyExit(point crashpoint.Point) (*Process, error) {
 				return p, nil
 			}
 		}
-		if err := sleepCtx(l.ctx, 20*time.Millisecond); err != nil {
+		if err := sleepCtx(l.ctx, killPoll); err != nil {
 			return nil, fmt.Errorf("kill loop stopped after %d kills: %w", l.stats.Total, err)
 		}
 		if time.Now().After(deadline) {

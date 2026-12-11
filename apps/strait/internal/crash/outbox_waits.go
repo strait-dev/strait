@@ -107,7 +107,7 @@ type NotifyReceiver struct {
 func (s *Stack) StartNotifyReceiver() *NotifyReceiver {
 	r := &NotifyReceiver{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		body, err := io.ReadAll(io.LimitReader(req.Body, 1<<20))
+		body, err := io.ReadAll(io.LimitReader(req.Body, maxBodyBytes))
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			return

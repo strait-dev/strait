@@ -144,10 +144,10 @@ func newScheduledLoop(ctx context.Context, plan ScheduledKillPlan) *scheduledLoo
 		plan.MinGap = 100 * time.Millisecond
 	}
 	if plan.MaxGap <= plan.MinGap {
-		plan.MaxGap = max(plan.MinGap*2, 800*time.Millisecond)
+		plan.MaxGap = max(plan.MinGap*2, scheduledKillMaxGap)
 	}
 	if plan.RestartTimeout <= 0 {
-		plan.RestartTimeout = 60 * time.Second
+		plan.RestartTimeout = processReadyWait
 	}
 	if plan.PointTimeout <= 0 {
 		plan.PointTimeout = 3 * time.Minute
@@ -326,7 +326,7 @@ func (l *scheduledLoop) countSelfKill() {
 func (l *scheduledLoop) waitFire(p *Process, step pointKill) error {
 	deadline := time.Now().Add(l.plan.PointTimeout)
 	for p.Running() {
-		if err := sleepCtx(l.ctx, 20*time.Millisecond); err != nil {
+		if err := sleepCtx(l.ctx, killPoll); err != nil {
 			return fmt.Errorf("kill loop stopped after %d kills: %w", l.stats.Total, err)
 		}
 		if time.Now().After(deadline) {

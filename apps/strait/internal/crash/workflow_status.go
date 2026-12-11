@@ -43,7 +43,7 @@ type WorkflowListener struct {
 func (s *Stack) ListenToWorkflows(ctx context.Context) (*WorkflowListener, error) {
 	l := &WorkflowListener{s: s}
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			return

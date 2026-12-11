@@ -193,7 +193,7 @@ type Approver struct {
 //nolint:gocognit // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) StartApprover(ctx context.Context, interval time.Duration) *Approver {
 	if interval <= 0 {
-		interval = 200 * time.Millisecond
+		interval = defaultApproveInterval
 	}
 	actx, cancel := context.WithCancel(ctx)
 	a := &Approver{cancel: cancel, approved: make(map[string]bool)}
@@ -641,7 +641,7 @@ func (s *Stack) WaitStep(ctx context.Context, pipelineRunID, ref string, done fu
 				return st, nil
 			}
 		}
-		if err := sleepCtx(ctx, 50*time.Millisecond); err != nil {
+		if err := sleepCtx(ctx, stepPoll); err != nil {
 			return StepRunState{}, fmt.Errorf("wait for step %s of pipeline run %s: %w", ref, pipelineRunID, err)
 		}
 	}

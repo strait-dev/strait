@@ -72,7 +72,7 @@ func (s *Stack) relayExec(ctx context.Context, query string, args ...any) error 
 
 // relayRead retries read until it succeeds.
 func relayRead[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
-	v, _, err := pollUntil(ctx, 15*time.Second, read, func(T) bool { return true })
+	v, _, err := pollUntil(ctx, relayReadWait, read, func(T) bool { return true })
 	return v, err
 }
 
@@ -199,7 +199,7 @@ func (s *Stack) TerminateBackend(ctx context.Context, pid int32) error {
 // WaitBackendGone waits until a server session ended, with its transaction and
 // locks.
 func (s *Stack) WaitBackendGone(ctx context.Context, pid int32) error {
-	_, _, err := relayWait(ctx, 30*time.Second, fmt.Sprintf("backend %d to end", pid),
+	_, _, err := relayWait(ctx, relayStateWait, fmt.Sprintf("backend %d to end", pid),
 		func(ctx context.Context) (int, error) {
 			var n int
 			err := s.DB.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1`, pid).Scan(&n)
@@ -294,7 +294,7 @@ func (s *Stack) HoldRelayAt(ctx context.Context, point RelayPoint) (*RelayGate, 
 
 // WaitHeld waits until a relay is held at the gate and returns its backend.
 func (g *RelayGate) WaitHeld(ctx context.Context) (int32, error) {
-	pid, _, err := relayWait(ctx, 30*time.Second, "a relay at the gate",
+	pid, _, err := relayWait(ctx, relayStateWait, "a relay at the gate",
 		func(ctx context.Context) (int32, error) {
 			var pid int32
 			err := g.s.DB.QueryRow(ctx, `
@@ -372,7 +372,7 @@ func (s *Stack) LockRelayFence(ctx context.Context) (*RelayStandIn, error) {
 
 // WaitRelayAtFence waits until a relay pass is waiting for the fence row.
 func (s *Stack) WaitRelayAtFence(ctx context.Context) error {
-	_, _, err := relayWait(ctx, 15*time.Second, "a relay pass at the fence",
+	_, _, err := relayWait(ctx, relayReadWait, "a relay pass at the fence",
 		func(ctx context.Context) (int, error) {
 			var n int
 			err := s.DB.QueryRow(ctx, `

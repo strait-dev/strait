@@ -114,7 +114,7 @@ func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 		recheck  = 1500 * time.Millisecond
 	)
 	for range attempts {
-		if err := s.waitTakeoverLocksFree(ctx, 5*time.Second); err != nil {
+		if err := s.waitTakeoverLocksFree(ctx, takeoverLockWait); err != nil {
 			return err
 		}
 		if err := p.Pause(); err != nil {
@@ -140,7 +140,7 @@ func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 		if err := p.Resume(); err != nil {
 			return err
 		}
-		if err := sleepCtx(ctx, 500*time.Millisecond); err != nil {
+		if err := sleepCtx(ctx, resumeSettle); err != nil {
 			return err
 		}
 	}
@@ -160,7 +160,7 @@ func (s *Stack) waitTakeoverLocksFree(ctx context.Context, timeout time.Duration
 		if time.Now().After(deadline) {
 			return fmt.Errorf("a takeover lock stayed held for %s", timeout)
 		}
-		if err := sleepCtx(ctx, 5*time.Millisecond); err != nil {
+		if err := sleepCtx(ctx, lockPoll); err != nil {
 			return err
 		}
 	}

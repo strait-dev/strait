@@ -455,7 +455,7 @@ func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) er
 		}
 	}
 	client := &http.Client{Timeout: time.Second}
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(readyPoll)
 	defer tick.Stop()
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/health", http.NoBody)

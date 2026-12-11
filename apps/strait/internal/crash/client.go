@@ -132,7 +132,7 @@ func (s *Stack) triggerJob(ctx context.Context, jobID, key string, body map[stri
 // transport error or no API process (status 0), 409 (the first try with this
 // key can still be in flight), 429, and 5xx, with the same key, until ctx ends.
 func retryTrigger(ctx context.Context, what string, send func(context.Context) (id string, status int, err error)) (string, error) {
-	backoff := 50 * time.Millisecond
+	backoff := firstTriggerBackoff
 	var first error
 	for {
 		id, status, err := send(ctx)
@@ -205,7 +205,7 @@ func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, 
 		return 0, fmt.Errorf("post %s: %w", path, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
 		return resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}

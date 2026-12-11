@@ -248,7 +248,7 @@ func (w *WorkerClient) run(ctx context.Context) {
 		if w.cfg.NoReconnect {
 			return
 		}
-		_ = sleepCtx(ctx, 200*time.Millisecond)
+		_ = sleepCtx(ctx, reconnectPause)
 	}
 }
 

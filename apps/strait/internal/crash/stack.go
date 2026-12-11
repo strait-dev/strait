@@ -228,7 +228,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	}
 	readyWait := cfg.ReadyTimeout
 	if readyWait <= 0 {
-		readyWait = 60 * time.Second
+		readyWait = processReadyWait
 	}
 	base := s.baseEnv()
 	if err := s.prepareDatabase(ctx, binary, base); err != nil {

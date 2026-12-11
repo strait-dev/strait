@@ -97,7 +97,7 @@ func (g *Gate) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// Reading the whole body first lets the server watch the connection, so
 	// the request context ends when the caller dies while the call is held.
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 	if err != nil {
 		answered(func(c *Call) { c.Status = http.StatusBadGateway })
 		w.WriteHeader(http.StatusBadGateway)
@@ -131,7 +131,7 @@ func (g *Gate) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	reply, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	answered(func(c *Call) { c.Forwarded, c.Status = true, resp.StatusCode })
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)

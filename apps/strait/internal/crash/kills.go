@@ -89,11 +89,11 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 		minGap = 100 * time.Millisecond
 	}
 	if maxGap <= minGap {
-		maxGap = max(minGap*2, 1500*time.Millisecond)
+		maxGap = max(minGap*2, randomKillMaxGap)
 	}
 	restartWait := plan.RestartTimeout
 	if restartWait <= 0 {
-		restartWait = 60 * time.Second
+		restartWait = processReadyWait
 	}
 	before := make([]map[crashpoint.Point]int, len(plan.Targets))
 	for i, p := range plan.Targets {
@@ -153,7 +153,7 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 			}
 			nextKill = time.Now().Add(nextGap())
 		}
-		_ = sleepCtx(ctx, 20*time.Millisecond)
+		_ = sleepCtx(ctx, killPoll)
 	}
 	// Disarm kill points and restart every target, so recovery is measured on
 	// a whole stack. These last kills and any kill point that fired after the
