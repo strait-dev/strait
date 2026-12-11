@@ -26,6 +26,7 @@ func ClearAPIKeyTouchCacheForTest(t *testing.T) {
 	apiKeyTouches.size.Store(0)
 }
 
+//nolint:paralleltest // reads the package throttle window that SetAPIKeyTouchCooldownForTest overrides
 func TestAPIKeyTouchThrottle_DefaultCooldownIs60s(t *testing.T) {
 	require.Equal(t, 60*time.Second, time.Duration(apiKeyTouches.window.Load()))
 }

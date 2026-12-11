@@ -51,6 +51,8 @@ func (d declaredInstrument) exportedName() string {
 
 // Not parallel: it replaces the default Prometheus registry and the global
 // meter provider.
+//
+//nolint:paralleltest // see above; the subtests read the one scrape and stay in order
 func TestExportedMetricNames(t *testing.T) {
 	declared := declaredInstruments(t)
 	require.Greater(t, len(declared), 200)

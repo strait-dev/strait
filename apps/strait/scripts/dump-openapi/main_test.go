@@ -21,6 +21,8 @@ func (failingReader) Read([]byte) (int, error) {
 }
 
 func TestExitCodeWritesDefaultOpenAPIPath_REST140(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	var gotPath string
@@ -55,6 +57,8 @@ func TestExitCodeWritesDefaultOpenAPIPath_REST140(t *testing.T) {
 }
 
 func TestExitCodeUsesExplicitOutputPath(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	var gotPath string
@@ -80,6 +84,8 @@ func TestExitCodeUsesExplicitOutputPath(t *testing.T) {
 }
 
 func TestExitCodeReportsRandomFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -104,6 +110,8 @@ func TestExitCodeReportsRandomFailure(t *testing.T) {
 }
 
 func TestExitCodeReportsOpenAPIFetchFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -128,6 +136,8 @@ func TestExitCodeReportsOpenAPIFetchFailure(t *testing.T) {
 }
 
 func TestExitCodeReportsWriteFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -150,6 +160,8 @@ func TestExitCodeReportsWriteFailure(t *testing.T) {
 }
 
 func TestExitCodeReportsFormatFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -179,6 +191,8 @@ const committedSpecPath = "../../../docs/api-reference/openapi.json"
 // TestCommittedOpenAPISpecMatchesServer keeps the committed spec from drifting
 // away from the routes and types the server registers.
 func TestCommittedOpenAPISpecMatchesServer(t *testing.T) {
+	t.Parallel()
+
 	jwtKey := make([]byte, 32)
 	_, err := rand.Read(jwtKey)
 	require.NoError(t, err)
