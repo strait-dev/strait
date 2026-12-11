@@ -96,6 +96,8 @@ func TestHTTPTargetResultSchema(t *testing.T) {
 
 // A client without a transport would send through net/http's default transport,
 // which has no SSRF guard, so the target refuses it before a request is built.
+//
+//nolint:paralleltest,tparallel // the parent asserts after the subtests, so each must have finished
 func TestHTTPTargetRefusesAClientWithoutATransport(t *testing.T) {
 	t.Parallel()
 
@@ -111,7 +113,6 @@ func TestHTTPTargetRefusesAClientWithoutATransport(t *testing.T) {
 		"SEC-016 the default client":         http.DefaultClient,
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			_, err := Call(context.Background(), testHTTPTarget(client, srv.URL), []byte(`{}`), testOptions())
 
 			var setup *SetupError

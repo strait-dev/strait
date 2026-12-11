@@ -117,6 +117,7 @@ func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
 		calls)
 }
 
+//nolint:paralleltest,tparallel // the parent asserts after the subtests, so each must have finished
 func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 	t.Parallel()
 	trigger := &mockWorkflowTriggerer{}
@@ -134,7 +135,6 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 		domain.RunStateDeadLetter,
 	} {
 		t.Run(string(status), func(t *testing.T) {
-			t.Parallel()
 			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: status}
 			job := &domain.Job{
 				ID:                        "job-1",
