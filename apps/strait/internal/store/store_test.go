@@ -294,7 +294,7 @@ func TestUpdateRunStatus_IdempotentSameTarget(t *testing.T) {
 
 	callCount := 0
 	db := &mockDBTX{
-		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			callCount++
 			return &mockRow{
 				scanFn: func(dest ...any) error {

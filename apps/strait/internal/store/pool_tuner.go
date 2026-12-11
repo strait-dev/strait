@@ -16,7 +16,7 @@ import (
 const (
 	defaultPoolTunerInterval       = 5 * time.Minute
 	poolAdviceSampleConsistencyMin = 3
-	poolAdviceWaitDurationMin      = 50 * time.Millisecond
+	poolAdviceMinWait              = 50 * time.Millisecond
 )
 
 type poolProvider interface {
@@ -168,7 +168,7 @@ func evaluatePoolRecommendations(snapshot poolSnapshot, maxConns, minConns int32
 	waitCountIncreased := state.lastWaitCount >= 0 && snapshot.WaitCount > state.lastWaitCount
 	waitDurationDelta := snapshot.WaitDuration - state.lastWaitDuration
 	poolAtMax := maxConns > 0 && snapshot.Acquired >= maxConns
-	poolPressure := waitCountIncreased && (poolAtMax || waitDurationDelta >= poolAdviceWaitDurationMin)
+	poolPressure := waitCountIncreased && (poolAtMax || waitDurationDelta >= poolAdviceMinWait)
 
 	if poolAtMax {
 		state.acquiredAtMaxStreak++

@@ -315,7 +315,7 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 
 // GetTopCosts returns top-cost entities. The cost events do not carry
 // per-job cost attribution, so this returns an empty list until that is wired.
-func (q *Queries) GetTopCostsScoped(ctx context.Context, scope ProjectScope, from, to time.Time, limit int) ([]TopCostItem, error) {
+func (q *Queries) GetTopCostsScoped(ctx context.Context, scope ProjectScope, _, _ time.Time, _ int) ([]TopCostItem, error) {
 	_, span := otel.Tracer("strait").Start(ctx, "store.GetTopCostsScoped")
 	defer span.End()
 
@@ -373,7 +373,7 @@ type CostOutlier struct {
 
 // GetCostOutliers finds runs whose total cost exceeds the per-job average by
 // more than threshold standard deviations within the given time range.
-func (q *Queries) GetCostOutliersScoped(ctx context.Context, scope ProjectScope, from, to time.Time, threshold float64) ([]CostOutlier, error) {
+func (q *Queries) GetCostOutliersScoped(ctx context.Context, scope ProjectScope, _, _ time.Time, _ float64) ([]CostOutlier, error) {
 	_, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliersScoped")
 	defer span.End()
 

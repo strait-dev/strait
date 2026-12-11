@@ -76,7 +76,7 @@ func FuzzWorkflowFSMTransition(f *testing.F) {
 	f.Add("", "")
 	f.Add("bogus", "running")
 
-	f.Fuzz(func(t *testing.T, from, to string) {
+	f.Fuzz(func(_ *testing.T, from, to string) {
 		// Must not panic.
 		_ = ValidateWorkflowTransition(WorkflowRunStatus(from), WorkflowRunStatus(to))
 	})
@@ -114,7 +114,7 @@ func FuzzValidateScopesAdversarial(f *testing.F) {
 	f.Add("../../../etc/passwd")
 	f.Add("a]b[c")
 
-	f.Fuzz(func(t *testing.T, scope string) {
+	f.Fuzz(func(_ *testing.T, scope string) {
 		// Must not panic.
 		_ = ValidateScopes([]string{scope})
 		_ = HasScope([]string{scope}, ScopeJobsRead)

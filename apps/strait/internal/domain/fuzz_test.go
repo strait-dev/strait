@@ -12,7 +12,7 @@ func FuzzValidateScopes(f *testing.F) {
 	f.Add("jobs:read,runs:write")
 	f.Add("api-keys:manage")
 
-	f.Fuzz(func(t *testing.T, s string) {
+	f.Fuzz(func(_ *testing.T, s string) {
 		// ValidateScopes should never panic regardless of input.
 		_ = ValidateScopes([]string{s})
 	})

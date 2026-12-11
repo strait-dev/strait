@@ -80,7 +80,7 @@ func FuzzDeploymentVersion(f *testing.F) {
 	f.Add(math.MinInt32, `{invalid}`)
 	f.Add(100, `null`)
 
-	f.Fuzz(func(t *testing.T, canaryPct int, manifest string) {
+	f.Fuzz(func(_ *testing.T, canaryPct int, manifest string) {
 		d := &domain.DeploymentVersion{
 			CanaryPercent: &canaryPct,
 			Manifest:      json.RawMessage(manifest),

@@ -23,7 +23,7 @@ type RecordChain struct {
 }
 
 // ProjectRecordChain is the chain of the scope's project.
-func ProjectRecordChain(ctx context.Context, scope ProjectScope) (RecordChain, error) {
+func ProjectRecordChain(_ context.Context, scope ProjectScope) (RecordChain, error) {
 	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return RecordChain{}, fmt.Errorf("record chain: %w", err)

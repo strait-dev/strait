@@ -89,7 +89,7 @@ func (tx *apiKeyTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.C
 	return pgconn.NewCommandTag("UPDATE 1"), nil
 }
 
-func (tx *apiKeyTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (tx *apiKeyTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 	return nil, nil
 }
 

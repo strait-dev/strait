@@ -13,7 +13,7 @@ func TestNewVersionID_PanicsOnGenerateError(t *testing.T) {
 	orig := nanoidGenerate
 	t.Cleanup(func() { nanoidGenerate = orig })
 
-	nanoidGenerate = func(alphabet string, size int) (string, error) {
+	nanoidGenerate = func(_ string, _ int) (string, error) {
 		return "", errors.New("injected failure")
 	}
 

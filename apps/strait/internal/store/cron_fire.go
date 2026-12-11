@@ -15,7 +15,7 @@ import (
 // functions here join the transaction bound to ctx, however the Queries value
 // was built, so a claim commits only together with the work it stands for.
 
-func bindCronFireScope(ctx context.Context, projectID string) (string, error) {
+func bindCronFireScope(_ context.Context, projectID string) (string, error) {
 	scope, err := NewProjectScope(projectID)
 	if err != nil {
 		return "", err

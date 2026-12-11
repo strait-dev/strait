@@ -317,7 +317,7 @@ func TestForRecord(t *testing.T) {
 }
 
 // planSQL returns the statements a bind adds around one statement.
-func planSQL(binding projectBinding, ctx context.Context) (before, after []string) {
+func planSQL(ctx context.Context, binding projectBinding) (before, after []string) {
 	pre, post := binding.plan(ctx)
 	for _, query := range pre {
 		before = append(before, query.SQL)
@@ -407,7 +407,7 @@ func TestBindPlan(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			before, after := planSQL(tc.binding, tc.ctx)
+			before, after := planSQL(tc.ctx, tc.binding)
 			assert.Equal(t, tc.before, before)
 			assert.Equal(t, tc.after, after)
 		})

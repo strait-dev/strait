@@ -25,7 +25,7 @@ type runTenant struct {
 	environmentID string
 }
 
-func bindRunTenant(ctx context.Context, scope TenantScope) (*runTenant, error) {
+func bindRunTenant(_ context.Context, scope TenantScope) (*runTenant, error) {
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, err

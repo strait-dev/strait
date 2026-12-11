@@ -41,7 +41,7 @@ type UsageRunWrite struct {
 var _ RunWrite = (*UsageRunWrite)(nil)
 
 // NewDailyUsageRunWrite adds amount to the project's total for meter on the UTC day of at.
-func NewDailyUsageRunWrite(ctx context.Context, scope ProjectScope, meter domain.UsageMeter, at time.Time, amount int64) (*UsageRunWrite, error) {
+func NewDailyUsageRunWrite(_ context.Context, scope ProjectScope, meter domain.UsageMeter, at time.Time, amount int64) (*UsageRunWrite, error) {
 	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("add usage: %w", err)
@@ -51,7 +51,7 @@ func NewDailyUsageRunWrite(ctx context.Context, scope ProjectScope, meter domain
 
 // NewLeaseUsageRunWrite counts amount on the project's lease. It is not made when the lease
 // is gone.
-func NewLeaseUsageRunWrite(ctx context.Context, scope ProjectScope, leaseID string, amount int64) (*UsageRunWrite, error) {
+func NewLeaseUsageRunWrite(_ context.Context, scope ProjectScope, leaseID string, amount int64) (*UsageRunWrite, error) {
 	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("spend usage lease: %w", err)
