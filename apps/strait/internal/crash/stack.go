@@ -79,7 +79,7 @@ func Binary(tb testing.TB) string {
 			binaryPath = p
 			return
 		}
-		dir, err := os.MkdirTemp("", "strait-crash-bin-")
+		dir, err := os.MkdirTemp("", "strait-crash-bin-") //nolint:usetesting // the binary outlives this test; TestMain removes it
 		if err != nil {
 			errBinary = fmt.Errorf("create binary dir: %w", err)
 			return
