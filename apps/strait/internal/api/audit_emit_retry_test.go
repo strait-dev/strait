@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,9 +19,8 @@ import (
 	"strait/internal/telemetry"
 )
 
-// backpressureMetricsHarness wires the AuditEventsDropped and
-// AuditEventsSyncFallback counters against a manual SDK reader so the
-// backpressure metric split can be validated deterministically.
+// backpressureMetricsHarness wires the audit write counters against a manual SDK
+// reader.
 type backpressureMetricsHarness struct {
 	metrics *telemetry.Metrics
 	reader  *sdkmetric.ManualReader
@@ -37,13 +35,17 @@ func newBackpressureMetricsHarness(t *testing.T) *backpressureMetricsHarness {
 	dropped, err := meter.Int64Counter("strait_audit_events_dropped_total")
 	require.NoError(t, err)
 
-	syncFallback, err := meter.Int64Counter("strait_audit_events_sync_fallback_total")
+	backpressure, err := meter.Int64Counter("strait_audit_events_backpressure_total")
+	require.NoError(t, err)
+
+	deadlettered, err := meter.Int64Counter("strait_audit_events_deadlettered_total")
 	require.NoError(t, err)
 
 	return &backpressureMetricsHarness{
 		metrics: &telemetry.Metrics{
 			AuditEventsDropped:      dropped,
-			AuditEventsSyncFallback: syncFallback,
+			AuditEventsBackpressure: backpressure,
+			AuditEventsDeadlettered: deadlettered,
 		},
 		reader: reader,
 	}
@@ -197,6 +199,26 @@ func TestDrainer_DeadlettersAfterExhaustingRetries(t *testing.T) {
 	)
 }
 
+// total sums every data point of an instrument, whatever its attributes.
+func (h *backpressureMetricsHarness) total(t *testing.T, name string) int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, h.reader.Collect(context.Background(), &rm))
+	var total int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, inst := range sm.Metrics {
+			sum, ok := inst.Data.(metricdata.Sum[int64])
+			if !ok || inst.Name != name {
+				continue
+			}
+			for _, dp := range sum.DataPoints {
+				total += dp.Value
+			}
+		}
+	}
+	return total
+}
+
 // TestDrainer_LogsIfDeadletterAlsoFails: both primary and DLQ fail.
 // Expectation: no crash, event is lost with deadletter_failed counter.
 //
@@ -274,157 +296,6 @@ func TestDrainer_RetriesDoNotReorderEvents(t *testing.T) {
 		assert.Equal(
 			t, id, writeOrder[i])
 	}
-}
-
-// TestBackpressure_MetricSplit_SuccessOutcome forces the sync-fallback
-// path by holding the drainer in a slow store call so the buffer fills
-// past the 75% gate, then asserts:
-//   - AuditEventsDropped{reason="backpressure_degraded"} fires
-//   - legacy "backpressure_sync_fallback" reason is gone
-//   - AuditEventsSyncFallback{outcome="success"} fires
-//   - AuditEventsSyncFallback{outcome="failure"} stays at 0
-//
-// The reason rename pairs with the new outcome counter so success and
-// failure paths are independently observable. Without the split, the
-// legacy reason fired even when the sync write succeeded — a false
-// positive on every backpressure trigger.
-//
-//nolint:paralleltest // overrides the package variable auditRetryDelays.
-func TestBackpressure_MetricSplit_SuccessOutcome(t *testing.T) {
-	withShortRetries(t)
-
-	// blockDrainer holds the drainer in the append until released
-	// so the buffered channel fills above the 75% threshold and emits
-	// take the sync-fallback branch. The sync fallback path uses a
-	// SEPARATE store call (ev arg flows through), and that path runs
-	// outside the gating select{}, so it can complete even while the
-	// drainer is blocked. To keep the success outcome deterministic, we
-	// only block the drainer's first call: subsequent calls (sync
-	// fallback writes from the request goroutines) succeed immediately.
-	var firstCall atomic.Bool
-	release := make(chan struct{})
-	ms := &APIStoreMock{
-		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
-			if firstCall.CompareAndSwap(false, true) {
-				<-release
-			}
-			return nil
-		}),
-	}
-	h := newBackpressureMetricsHarness(t)
-	srv := NewServer(ServerDeps{
-		Config:               &config.Config{InternalSecret: "test", JWTSigningKey: testJWTSigningKey},
-		Store:                ms,
-		Metrics:              h.metrics,
-		AuditAsyncBufferSize: 256, // minimum allowed
-	})
-	t.Cleanup(func() {
-		// Release the drainer so Close can finish promptly.
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-		srv.Close()
-	})
-
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-
-	// Send one event and wait for the drainer to pick it up (block on
-	// <-release). This ensures the firstCall gate fires inside the drainer,
-	// NOT in a sync-fallback call from the loop below. Without this yield
-	// the drainer goroutine may not be scheduled before the buffer exceeds
-	// 75%, causing the firstCall CAS to fire on the sync path and
-	// deadlocking the test body.
-	srv.emitAuditEventAsync(ctx, domain.AuditActionJobTriggered, "job", "j1", nil)
-	for !firstCall.Load() {
-		runtime.Gosched()
-	}
-
-	// Fill past 256*0.75 = 192 to trigger the backpressure gate.
-	// Drainer is blocked on the first event, so the buffer accumulates.
-	for range 249 {
-		srv.emitAuditEventAsync(ctx, domain.AuditActionJobTriggered, "job", "j1", nil)
-	}
-	assert.NotEqual(t, 0, h.
-		sumCounterByAttr(t,
-			"strait_audit_events_dropped_total",
-
-			"reason", "backpressure_degraded",
-		))
-	assert.EqualValues(t, 0, h.sumCounterByAttr(t, "strait_audit_events_dropped_total",
-
-		"reason", "backpressure_sync_fallback",
-	))
-	assert.NotEqual(t, 0, h.
-		sumCounterByAttr(t,
-			"strait_audit_events_sync_fallback_total",
-
-			"outcome", "success",
-		))
-	assert.EqualValues(t, 0, h.sumCounterByAttr(t, "strait_audit_events_sync_fallback_total",
-
-		"outcome", "failure",
-	))
-}
-
-// TestBackpressure_MetricSplit_FailureOutcome forces the sync-fallback
-// path with a failing store and asserts the failure outcome is recorded
-// distinctly from the success outcome.
-//
-//nolint:paralleltest // overrides the package variable auditRetryDelays.
-func TestBackpressure_MetricSplit_FailureOutcome(t *testing.T) {
-	withShortRetries(t)
-
-	var firstCall atomic.Bool
-	release := make(chan struct{})
-	ms := &APIStoreMock{
-		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
-			if firstCall.CompareAndSwap(false, true) {
-				<-release
-				return nil
-			}
-			return errors.New("store down")
-		}),
-	}
-	h := newBackpressureMetricsHarness(t)
-	srv := NewServer(ServerDeps{
-		Config:               &config.Config{InternalSecret: "test", JWTSigningKey: testJWTSigningKey},
-		Store:                ms,
-		Metrics:              h.metrics,
-		AuditAsyncBufferSize: 256,
-	})
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-		srv.Close()
-	})
-
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-
-	// Ensure the drainer consumes the first event before filling the
-	// buffer, same reason as TestBackpressure_MetricSplit_SuccessOutcome.
-	srv.emitAuditEventAsync(ctx, domain.AuditActionJobTriggered, "job", "j1", nil)
-	for !firstCall.Load() {
-		runtime.Gosched()
-	}
-
-	for range 249 {
-		srv.emitAuditEventAsync(ctx, domain.AuditActionJobTriggered, "job", "j1", nil)
-	}
-	assert.NotEqual(t, 0, h.
-		sumCounterByAttr(t,
-			"strait_audit_events_sync_fallback_total",
-
-			"outcome", "failure",
-		))
 }
 
 // TestDrainer_RetryMetricIncremented: store fails twice then succeeds on 3rd

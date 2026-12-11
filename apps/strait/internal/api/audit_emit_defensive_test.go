@@ -134,7 +134,7 @@ func TestEmitAuditEvent_AllowsInternalActor(t *testing.T) {
 }
 
 // TestEmitAuditEventAsync_DrainerPanicIsContained verifies a panic in one
-// event's store write does not take down the drainer.
+// event's store write does not take down the drainer, and does not lose it.
 func TestEmitAuditEventAsync_DrainerPanicIsContained(t *testing.T) {
 	t.Parallel()
 
@@ -149,6 +149,11 @@ func TestEmitAuditEventAsync_DrainerPanicIsContained(t *testing.T) {
 			return nil
 		},
 	}
+	var dead []string
+	ms.CreateAuditEventDeadletterFunc = func(_ context.Context, ev *domain.AuditEvent, _ string, _ int) error {
+		dead = append(dead, ev.ResourceID)
+		return nil
+	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
@@ -162,6 +167,7 @@ func TestEmitAuditEventAsync_DrainerPanicIsContained(t *testing.T) {
 	srv.Close()
 	assert.EqualValues(t, 2, goodWrites.
 		Load())
+	assert.Equal(t, []string{"boom"}, dead, "the event whose append panics is kept, not dropped")
 }
 
 // TestEmitAuditEventAsync_DetailsImmutableAfterSend verifies the marshaled

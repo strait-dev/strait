@@ -141,7 +141,7 @@ func TestRefusedRequestKeepsItsAuditEntry_REST215(t *testing.T) {
 	t.Run("REST-215 the entry survives when the drainer is not running", func(t *testing.T) {
 		h := newRefusalHarness(t)
 		srv := h.serverWithoutDrainer()
-		require.False(t, srv.auditAsyncStarted())
+		require.Nil(t, srv.auditAsyncCh)
 
 		resource := "job-refused-" + uuid.Must(uuid.NewV7()).String()
 		h.write(srv, http.StatusUnprocessableEntity, "refused-without-drainer", resource)

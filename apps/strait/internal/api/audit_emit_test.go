@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/config"
 	"strait/internal/domain"
 )
 
@@ -248,6 +247,11 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 			return ctx.Err()
 		}),
 	}
+	var spilled atomic.Int32
+	ms.CreateAuditEventDeadletterFunc = func(context.Context, *domain.AuditEvent, string, int) error {
+		spilled.Add(1)
+		return nil
+	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
@@ -270,6 +274,7 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	require.LessOrEqual(t, elapsed,
 		6*time.
 			Second)
+	assert.EqualValues(t, 1, spilled.Load(), "the abandoned append is kept in the deadletter table")
 }
 
 // TestStartAuditAsyncDrain_PopulatesDrainCtx verifies the new drain
@@ -311,41 +316,4 @@ func TestAuditDrainer_FieldAssignmentNoDataRace(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	wg.Wait()
-}
-
-func TestEmitAuditEventAsync_BackpressureFallsBackToSync(t *testing.T) {
-	t.Parallel()
-
-	release := make(chan struct{})
-	var syncWrites atomic.Int32
-	ms := &APIStoreMock{
-		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
-			select {
-			case <-release:
-			default:
-			}
-			syncWrites.Add(1)
-			return nil
-		}),
-	}
-
-	srv := NewServer(ServerDeps{
-		Config:               &config.Config{InternalSecret: "test", JWTSigningKey: "test-jwt-key-that-is-long-enough-32chars!!"},
-		Store:                ms,
-		AuditAsyncBufferSize: 8,
-	})
-
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-
-	for range 20 {
-		srv.emitAuditEventAsync(ctx, domain.AuditActionJobTriggered, "job", "j1", nil)
-	}
-
-	// Unblock the mock store so in-flight async writes can complete.
-	close(release)
-	srv.Close()
-	assert.NotEqual(t, 0, syncWrites.
-		Load())
 }

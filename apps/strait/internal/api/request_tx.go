@@ -15,6 +15,8 @@ type txCompletionHooks struct {
 	mu            sync.Mutex
 	afterCommit   []func(context.Context)
 	afterRollback []func(context.Context)
+	afterEnd      []func()
+	ended         bool
 	commitOnError bool
 }
 
@@ -60,6 +62,37 @@ func registerTxCompletionHooks(ctx context.Context, afterCommit, afterRollback f
 	return true
 }
 
+// afterRequestTx runs fn once the request transaction has ended, however it
+// ended, after the other completion hooks. By then the request has given its
+// connection back, so fn may wait for work that needs one. It reports false when
+// ctx holds no request transaction that is still open, and the caller runs fn
+// itself.
+func afterRequestTx(ctx context.Context, fn func()) bool {
+	hooks, ok := ctx.Value(ctxTxCompletionHooksKey).(*txCompletionHooks)
+	if !ok || hooks == nil {
+		return false
+	}
+	hooks.mu.Lock()
+	defer hooks.mu.Unlock()
+	if hooks.ended {
+		return false
+	}
+	hooks.afterEnd = append(hooks.afterEnd, fn)
+	return true
+}
+
+// runEnd runs what waits for the transaction to have ended.
+func (h *txCompletionHooks) runEnd() {
+	h.mu.Lock()
+	waiting := h.afterEnd
+	h.afterEnd = nil
+	h.ended = true
+	h.mu.Unlock()
+	for _, fn := range waiting {
+		fn()
+	}
+}
+
 func (h *txCompletionHooks) add(afterCommit, afterRollback func(context.Context)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -81,6 +114,7 @@ func (h *txCompletionHooks) runCommit(ctx context.Context) {
 	for _, hook := range hooks {
 		hook(ctx)
 	}
+	h.runEnd()
 }
 
 func (h *txCompletionHooks) runRollback(ctx context.Context) {
@@ -93,4 +127,5 @@ func (h *txCompletionHooks) runRollback(ctx context.Context) {
 	for _, hook := range hooks {
 		hook(ctx)
 	}
+	h.runEnd()
 }

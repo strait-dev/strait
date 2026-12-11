@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"time"
@@ -21,7 +22,15 @@ import (
 // §audit-emit-health. The in-code health probe that feeds those alerts
 // is in internal/health/audit_probe.go.
 
-// auditAsyncBufferSize is the capacity of the buffered audit-event channel.
+// Audit events that do not join their request's transaction go through one group
+// committer: a single goroutine that appends whatever waits in its queue to the
+// Record, one insert per flush. A request hands its events over once it holds no
+// transaction, so none writes on a second connection. While the queue is
+// saturated a request also waits for its event to be committed, and while it is
+// full for room, so no event is dropped. The one time a request writes its own
+// events is when the committer has stopped.
+
+// auditAsyncBufferSize is the capacity of the committer's queue.
 // Large enough to absorb bursts on the job trigger hot path; small enough to
 // avoid unbounded memory growth if the DB stalls.
 const auditAsyncBufferSize = 16384
@@ -47,10 +56,30 @@ const auditAsyncLinger = 20 * time.Millisecond
 // to wait.
 const auditAsyncLingerBelow = 64
 
-// auditAsyncShutdownTimeout bounds how long Close() waits for the drainer
-// to flush pending events before abandoning them. A variable so tests that
+// auditAsyncShutdownTimeout bounds how long Close() waits for the committer to
+// flush pending events before it cancels their appends. A variable so tests that
 // run the budget out need not wait for it.
 var auditAsyncShutdownTimeout = 5 * time.Second
+
+// auditShutdownSpillTimeout is the time the events left after a canceled drain
+// share to reach the deadletter table, so a database that hangs cannot hold the
+// shutdown.
+const auditShutdownSpillTimeout = 2 * time.Second
+
+// auditBackpressureWait bounds how long a request waits for the committer to
+// write its event while the queue is saturated. The event stays queued when the
+// wait ends. A variable so tests that run it out need not wait for it.
+var auditBackpressureWait = 5 * time.Second
+
+// auditWriteTimeout bounds one statement of an audit write.
+const auditWriteTimeout = 10 * time.Second
+
+// The mode label of an emitted entry: committed by the group committer, or by
+// the request itself after the committer stopped.
+const (
+	auditModeAsync  = "async"
+	auditModeDirect = "direct"
+)
 
 // auditDrainCancelGrace is how long Close waits for a canceled drainer before it
 // logs that the drainer is still running.
@@ -108,8 +137,8 @@ func (s *Server) startAuditAsyncDrain() {
 // auditAsyncCh in batches and exits once the channel is closed and fully drained.
 //
 // Every write runs inside a deferred recover so a panic over one event cannot
-// kill the drainer and silently stop the audit log. Panics are logged with a
-// stack trace and metered as dropped events.
+// kill the drainer and silently stop the audit log. An event whose append panics
+// is kept in the deadletter table like any other the Record refuses.
 func (s *Server) drainAuditAsync() {
 	s.auditAsyncMu.RLock()
 	ch := s.auditAsyncCh
@@ -122,7 +151,22 @@ func (s *Server) drainAuditAsync() {
 		batch = takeQueuedAuditEvents(append(batch[:0], ev), ch)
 		batch = lingerForAuditEvents(batch, ch, linger)
 		s.processAuditAsyncBatch(batch)
+		s.releaseAuditWaiters(batch)
 		clear(batch)
+	}
+}
+
+// releaseAuditWaiters wakes the requests waiting for an event of the batch, each
+// of which is now in the Record, in the deadletter table or logged as lost.
+func (s *Server) releaseAuditWaiters(batch []*domain.AuditEvent) {
+	for _, ev := range batch {
+		waiter, ok := s.auditAsyncWaiters.LoadAndDelete(ev)
+		if !ok {
+			continue
+		}
+		if written, ok := waiter.(chan struct{}); ok {
+			close(written)
+		}
 	}
 }
 
@@ -193,7 +237,7 @@ func (s *Server) appendAuditBatch(events []*domain.AuditEvent) (appended bool) {
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(s.drainContext(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.drainContext(), auditWriteTimeout)
 	defer cancel()
 	if err := record.Append(ctx, s.store, events...); err != nil {
 		slog.Warn("audit batch write failed, writing one event at a time",
@@ -201,36 +245,46 @@ func (s *Server) appendAuditBatch(events []*domain.AuditEvent) (appended bool) {
 			fieldError, err)
 		return false
 	}
-	if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
-		s.metrics.AuditEventsEmitted.Add(context.Background(), int64(len(events)),
-			metric.WithAttributes(attribute.String("mode", "async")))
-	}
+	s.countAuditEmitted(len(events), auditModeAsync)
 	return true
 }
 
 func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
+	// Appends derive from the long-lived drain context so a shutdown
+	// cancellation reaches a write in flight, which could otherwise outlast the
+	// shutdown budget.
+	s.commitAuditEvent(s.drainContext(), ev, auditModeAsync, s.committerSpillContext)
+}
+
+// commitAuditEvent writes one event on its own: to the Record with retries, and
+// to the deadletter table when the Record does not take it.
+//
+//nolint:contextcheck,nolintlint // the deadletter write outlives parent, which may be what failed the appends.
+func (s *Server) commitAuditEvent(
+	parent context.Context,
+	ev *domain.AuditEvent,
+	mode string,
+	spillContext func() (context.Context, context.CancelFunc),
+) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("audit drainer panic recovered",
+			slog.Error("audit write panic recovered, event lost",
 				"action", ev.Action,
 				fieldResourceType, ev.ResourceType,
 				"resource_id", ev.ResourceID,
+				fieldProjectID, ev.ProjectID,
+				"actor_id", ev.ActorID,
+				"details", string(ev.Details),
 				"panic", r,
 				"stack", string(debug.Stack()))
-			if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-				s.metrics.AuditEventsDropped.Add(context.Background(), 1,
-					metric.WithAttributes(attribute.String(fieldReason, "panic")))
-			}
+			s.countAuditDropped("panic")
 		}
 	}()
 
-	// Per-event contexts derive from the long-lived drain context so a shutdown
-	// cancellation propagates into any in-flight DB call. Without this the 10s
-	// per-event timeout could outlast the 5s shutdown budget and force
-	// stopAuditAsyncDrain to abandon work that is still pending in the DB.
-	parent := s.drainContext()
-	if err := s.appendAuditWithRetry(parent, ev); err != nil && !errors.Is(err, errAuditDrainStopped) {
-		s.spillAuditEvent(parent, ev, err)
+	if err := s.appendAuditWithRetry(parent, ev, mode); err != nil {
+		ctx, cancel := spillContext()
+		defer cancel()
+		s.spillAuditEvent(ctx, ev, err)
 	}
 }
 
@@ -238,9 +292,9 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 var errAuditDrainStopped = errors.New("audit drain stopped")
 
 // appendAuditWithRetry writes the event to the Record: one try and one more
-// after each of auditRetryDelays. It returns the last failure, or
+// after each of auditRetryDelays. It returns the last failure, marked with
 // errAuditDrainStopped when parent ended while it waited.
-func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEvent) error {
+func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEvent, mode string) error {
 	var lastErr error
 	for attempt := range len(auditRetryDelays) + 1 {
 		if attempt > 0 {
@@ -248,18 +302,16 @@ func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEv
 			select {
 			case <-parent.Done():
 				t.Stop()
-				return errAuditDrainStopped
+				return fmt.Errorf("%w: %w", errAuditDrainStopped, lastErr)
 			case <-t.C:
 			}
 		}
-		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-		err := record.Append(ctx, s.store, ev)
-		cancel()
+		err := s.tryAuditAppend(parent, ev)
 		// The id was given at enqueue, so finding it in the Record means an
 		// earlier try committed although it reported an error.
 		if err == nil || errors.Is(err, record.ErrEntryExists) {
 			s.countAuditRetry(attempt, fieldSuccess)
-			s.countAuditEmitted()
+			s.countAuditEmitted(1, mode)
 			return nil
 		}
 		lastErr = err
@@ -272,6 +324,25 @@ func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEv
 			fieldError, err)
 	}
 	return lastErr
+}
+
+// tryAuditAppend appends ev once. A panic is the try's error, so the event goes
+// on to the deadletter table instead of being lost with the stack.
+func (s *Server) tryAuditAppend(parent context.Context, ev *domain.AuditEvent) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("audit drainer panic recovered",
+				"action", ev.Action,
+				fieldResourceType, ev.ResourceType,
+				"resource_id", ev.ResourceID,
+				"panic", r,
+				"stack", string(debug.Stack()))
+			err = fmt.Errorf("audit append panic: %v", r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(parent, auditWriteTimeout)
+	defer cancel()
+	return record.Append(ctx, s.store, ev)
 }
 
 // countAuditRetry counts the outcome of a retry; the first try is not one.
@@ -288,23 +359,31 @@ func (s *Server) countAuditRetry(attempt int, outcome string) {
 }
 
 //nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
-func (s *Server) countAuditEmitted() {
+func (s *Server) countAuditEmitted(entries int, mode string) {
 	if s.metrics == nil || s.metrics.AuditEventsEmitted == nil {
 		return
 	}
-	s.metrics.AuditEventsEmitted.Add(context.Background(), 1,
-		metric.WithAttributes(attribute.String("mode", "async")))
+	s.metrics.AuditEventsEmitted.Add(context.Background(), int64(entries),
+		metric.WithAttributes(attribute.String("mode", mode)))
+}
+
+// countAuditDropped counts one event that is stored nowhere. Nothing that was
+// written, or is still waiting to be, counts.
+//
+//nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
+func (s *Server) countAuditDropped(reason string) {
+	if s.metrics == nil || s.metrics.AuditEventsDropped == nil {
+		return
+	}
+	s.metrics.AuditEventsDropped.Add(context.Background(), 1,
+		metric.WithAttributes(attribute.String(fieldReason, reason)))
 }
 
 // spillAuditEvent keeps an event the Record would not take in the deadletter
 // table. When that fails too, the log holds the whole event.
 //
 //nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
-func (s *Server) spillAuditEvent(parent context.Context, ev *domain.AuditEvent, cause error) {
-	// The insert also derives from the drain's parent context so a shutdown
-	// cancellation reaches it after the primary chain insert is abandoned.
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-	defer cancel()
+func (s *Server) spillAuditEvent(ctx context.Context, ev *domain.AuditEvent, cause error) {
 	if dlqErr := s.store.CreateAuditEventDeadletter(ctx, ev, cause.Error(), len(auditRetryDelays)); dlqErr != nil {
 		slog.Error("audit event deadletter write ALSO failed — event lost",
 			"action", ev.Action,
@@ -315,10 +394,7 @@ func (s *Server) spillAuditEvent(parent context.Context, ev *domain.AuditEvent, 
 			"details", string(ev.Details),
 			"primary_error", cause.Error(),
 			"deadletter_error", dlqErr)
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(context.Background(), 1,
-				metric.WithAttributes(attribute.String(fieldReason, "deadletter_failed")))
-		}
+		s.countAuditDropped("deadletter_failed")
 		return
 	}
 	slog.Warn("audit event spilled to deadletter table",
@@ -333,11 +409,20 @@ func (s *Server) spillAuditEvent(parent context.Context, ev *domain.AuditEvent, 
 	}
 }
 
-// auditAsyncStarted reports whether startAuditAsyncDrain has run.
-func (s *Server) auditAsyncStarted() bool {
+// committerSpillContext bounds a deadletter write of the committer. After a
+// shutdown canceled the drain, the events left share one deadline.
+func (s *Server) committerSpillContext() (context.Context, context.CancelFunc) {
 	s.auditAsyncMu.RLock()
-	defer s.auditAsyncMu.RUnlock()
-	return s.auditAsyncCh != nil
+	deadline := s.auditSpillDeadline
+	s.auditAsyncMu.RUnlock()
+	if deadline.IsZero() {
+		return directSpillContext()
+	}
+	return context.WithDeadline(auditWriterContext(), deadline)
+}
+
+func directSpillContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(auditWriterContext(), auditWriteTimeout)
 }
 
 // drainContext returns the long-lived parent context for per-event drainer
@@ -385,29 +470,32 @@ func (s *Server) AuditDrainerQueueCapacity() int64 {
 	return int64(cap(ch))
 }
 
-// stopAuditAsyncDrain shuts the async drainer down in three phases:
-//  1. Close the input channel so no new events can be enqueued and the
-//     drainer goroutine sees the close after consuming what is already
-//     buffered.
-//  2. Wait up to auditAsyncShutdownTimeout for the drainer to finish
-//     processing the queued backlog.
-//  3. Cancel drainCtx — this aborts any in-flight DB call (including the
-//     10s per-event timeout). The drainer goroutine sees the cancelled
-//     parent context, returns, and closes auditAsyncDone.
+// stopAuditAsyncDrain shuts the committer down in three phases:
+//  1. Stop admitting events. The queue closes once every request already
+//     waiting for room has handed its event over; a later emit writes its own.
+//  2. Wait up to auditAsyncShutdownTimeout for the committer to flush the
+//     backlog.
+//  3. Cancel drainCtx, which aborts an append in flight. What is left goes to
+//     the deadletter table within auditShutdownSpillTimeout.
 //
 // The cancel happens regardless of whether the wait timed out; without it a
-// stalled DB call could otherwise outlast Server.Close by up to 10s.
+// stalled DB call could otherwise outlast Server.Close.
 func (s *Server) stopAuditAsyncDrain() {
 	s.auditAsyncStopOnce.Do(func() {
-		// Senders hold the read lock from reading the flag to the end of their
-		// send, so the close below never races a send, and an emit that comes
-		// after it sees the flag.
+		// An emitter reads the flag and registers as a sender under the read
+		// lock, so once the flag is set under the write lock no sender is added
+		// and the close below never races a send.
 		s.auditAsyncMu.Lock()
 		s.auditAsyncStopped = true
-		if s.auditAsyncCh != nil {
-			close(s.auditAsyncCh)
-		}
+		ch := s.auditAsyncCh
 		s.auditAsyncMu.Unlock()
+		if ch == nil {
+			return
+		}
+		s.auditAsyncCloser.Go(func() {
+			s.auditAsyncSenders.Wait()
+			close(ch)
+		})
 	})
 	s.auditAsyncMu.RLock()
 	done := s.auditAsyncDone
@@ -425,9 +513,12 @@ func (s *Server) stopAuditAsyncDrain() {
 		slog.Warn("audit async drain did not finish within shutdown timeout",
 			"timeout", auditAsyncShutdownTimeout)
 	}
-	s.auditAsyncMu.RLock()
+	s.auditAsyncMu.Lock()
 	cancel := s.drainCancel
-	s.auditAsyncMu.RUnlock()
+	if timedOut {
+		s.auditSpillDeadline = time.Now().Add(auditShutdownSpillTimeout)
+	}
+	s.auditAsyncMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
@@ -441,6 +532,7 @@ func (s *Server) stopAuditAsyncDrain() {
 			<-done
 		}
 	}
+	s.auditAsyncCloser.Wait()
 }
 
 // marshalAndCapDetails redacts secret-shaped values and marshals details.
@@ -539,82 +631,61 @@ func (s *Server) auditEventFromContext(
 	}
 }
 
-// enqueueAuditEventAsync hands ev to the drainer. The read lock is held from
-// reading the stop flag to the end of the non-blocking send, which is what keeps
-// stopAuditAsyncDrain from closing the channel under a send. Once the drainer
-// has stopped, or while it is saturated, the event is written on the caller's
-// goroutine.
-func (s *Server) enqueueAuditEventAsync(ctx context.Context, ev *domain.AuditEvent) {
-	// Every later try writes this id, so a try that committed without saying so
-	// cannot be written a second time.
-	if ev.ID == "" {
-		ev.ID = uuid.Must(uuid.NewV7()).String()
-	}
-
+// submitAuditEvent hands ev to the committer. Once the queue is more than three
+// quarters full the caller also waits for the event to be written, which slows
+// emitters down and means an answer given under load has its entry stored. A full
+// queue makes it wait for room. The caller must hold no transaction: the
+// committer needs a connection, and the project's chain head, to go on. The waits
+// ignore the request's cancellation, because the entry is about something that
+// already happened.
+//
+//nolint:contextcheck,nolintlint // the entry outlives the request.
+func (s *Server) submitAuditEvent(ev *domain.AuditEvent) {
 	s.auditAsyncMu.RLock()
 	ch := s.auditAsyncCh
 	if s.auditAsyncStopped || ch == nil {
 		s.auditAsyncMu.RUnlock()
-		// The drainer is gone, so the event is written here: an audit entry for a
-		// change that already committed must not be lost to the shutdown.
-		s.appendAuditSync(ctx, ev, "stopped")
+		// The committer is gone, so the event is written here: an audit entry for
+		// a change that already committed must not be lost to the shutdown.
+		ctx, cancel := context.WithTimeout(auditWriterContext(), auditSyncWriteTimeout)
+		defer cancel()
+		s.commitAuditEvent(ctx, ev, auditModeDirect, directSpillContext)
 		return
 	}
-	if len(ch) > cap(ch)*3/4 {
-		s.auditAsyncMu.RUnlock()
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String(fieldReason, "backpressure_degraded")))
+	s.auditAsyncSenders.Add(1)
+	s.auditAsyncMu.RUnlock()
+
+	if len(ch) < cap(ch)*3/4 {
+		select {
+		case ch <- ev:
+			s.auditAsyncSenders.Done()
+			return
+		default:
 		}
-		s.appendAuditSync(ctx, ev, "backpressure_degraded")
-		return
 	}
+	if s.metrics != nil && s.metrics.AuditEventsBackpressure != nil {
+		s.metrics.AuditEventsBackpressure.Add(context.Background(), 1)
+	}
+	// Read before the handoff: a successful append rewrites ev.
+	id := ev.ID
+	written := make(chan struct{})
+	s.auditAsyncWaiters.Store(ev, written)
+	ch <- ev
+	s.auditAsyncSenders.Done()
+
+	timer := time.NewTimer(auditBackpressureWait)
+	defer timer.Stop()
 	select {
-	case ch <- ev:
-		s.auditAsyncMu.RUnlock()
-	default:
-		s.auditAsyncMu.RUnlock()
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String(fieldReason, "buffer_full")))
-		}
-		slog.Warn("audit async buffer full, dropping event",
-			"action", ev.Action,
-			fieldResourceType, ev.ResourceType,
-			"resource_id", ev.ResourceID)
+	case <-written:
+	case <-timer.C:
+		slog.Warn("audit event still queued after the backpressure wait",
+			"event_id", id, "wait", auditBackpressureWait)
 	}
 }
 
-// auditSyncWriteTimeout bounds a write made on the caller's goroutine.
+// auditSyncWriteTimeout bounds the Record appends a caller makes itself once the
+// committer has stopped.
 const auditSyncWriteTimeout = 5 * time.Second
-
-// appendAuditSync appends ev on the caller's goroutine. The write starts from
-// a fresh context, not the request's: the request's carries its transaction,
-// which may be over, and its cancellation, which must not lose the entry.
-// reason names why the drainer was not used.
-//
-//nolint:contextcheck // the entry outlives the request, its cancellation and its transaction.
-func (s *Server) appendAuditSync(ctx context.Context, ev *domain.AuditEvent, reason string) {
-	syncCtx, syncCancel := context.WithTimeout(auditWriterContext(), auditSyncWriteTimeout)
-	syncErr := record.Append(syncCtx, s.store, ev)
-	syncCancel()
-	outcome := fieldSuccess
-	if syncErr != nil {
-		outcome = fieldFailure
-		slog.Warn("sync audit write failed", fieldReason, reason, "action", ev.Action, fieldError, syncErr)
-		if reason != "backpressure_degraded" && s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String(fieldReason, reason)))
-		}
-	} else if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
-		s.metrics.AuditEventsEmitted.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("mode", "sync_fallback")))
-	}
-	if s.metrics != nil && s.metrics.AuditEventsSyncFallback != nil {
-		s.metrics.AuditEventsSyncFallback.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("outcome", outcome)))
-	}
-}
 
 // knownAuditAction reports whether action is registered. An unregistered one is
 // a bug in the caller: it is logged, counted as a drop and written nowhere.
@@ -632,25 +703,25 @@ func (s *Server) knownAuditAction(ctx context.Context, action, resourceType, res
 }
 
 // emitAuditEventAsync builds an audit event from the request context and
-// hands it off to the background drainer. The write never joins the request
+// hands it to the group committer. The write never joins the request
 // transaction, so it is the call for an entry about a refused request, which
-// rolls that transaction back. Safe to call on hot paths: the
-// caller never blocks on the DB. If the buffer is full the event is dropped
-// and a metric is incremented. Actor and project are snapshotted from ctx
-// synchronously before returning so the detached worker does not observe a
-// cancelled request context.
+// rolls that transaction back. Inside a request transaction the handoff waits for
+// the transaction to end, committed or not. The response waits for the handoff,
+// and for the write only under backpressure. Actor and project are snapshotted
+// from ctx before returning so the committer does not observe a cancelled
+// request context.
 func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
 	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
 	if ev == nil {
 		return
 	}
-	if !s.auditAsyncStarted() {
-		// Async drain not started (e.g. in tests that bypass NewServer). The
-		// event is written on the caller's goroutine, but on a context of its
-		// own: an entry for a refused request must outlive the request
-		// transaction that the refusal rolls back.
-		s.appendAuditSync(ctx, ev, "drain_not_started")
+	// Every later try writes this id, so a try that committed without saying so
+	// cannot be written a second time.
+	if ev.ID == "" {
+		ev.ID = uuid.Must(uuid.NewV7()).String()
+	}
+	if afterRequestTx(ctx, func() { s.submitAuditEvent(ev) }) {
 		return
 	}
-	s.enqueueAuditEventAsync(ctx, ev)
+	s.submitAuditEvent(ev)
 }

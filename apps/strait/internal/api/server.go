@@ -21,6 +21,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -713,20 +714,28 @@ type Server struct {
 	sseGlobalConns  atomic.Int64
 	sseProjectConns sync.Map // map[string]*atomic.Int64
 
-	// Async audit event drain for hot-path handlers (job trigger, bulk trigger).
-	// A single goroutine reads from auditAsyncCh and writes events sequentially
-	// through the Record, preserving HMAC chain ordering.
+	// The audit group committer for hot-path handlers (job trigger, bulk
+	// trigger). A single goroutine reads from auditAsyncCh and appends what waits
+	// there to the Record in batches, preserving HMAC chain ordering.
 	//
-	// drainCtx is a long-lived context that scopes every per-event DB call the
-	// drainer issues. stopAuditAsyncDrain closes the channel, waits for the
-	// drainer to finish what is queued, then calls drainCancel to terminate any
-	// straggling DB call still in flight — bounding total shutdown time even
-	// when the per-event 10s timeout would otherwise dominate.
-	auditAsyncCh         chan *domain.AuditEvent
-	auditAsyncDone       chan struct{}
-	auditAsyncMu         sync.RWMutex
-	auditAsyncStopOnce   sync.Once
-	auditAsyncStopped    bool
+	// drainCtx is a long-lived context that scopes every append the committer
+	// issues. stopAuditAsyncDrain closes the channel, waits for the committer to
+	// finish what is queued, then calls drainCancel to terminate any straggling
+	// DB call still in flight, which bounds total shutdown time.
+	auditAsyncCh       chan *domain.AuditEvent
+	auditAsyncDone     chan struct{}
+	auditAsyncMu       sync.RWMutex
+	auditAsyncStopOnce sync.Once
+	auditAsyncStopped  bool
+	// auditAsyncSenders counts the emitters handing an event to the committer.
+	// auditAsyncCloser closes the queue once they are done.
+	auditAsyncSenders sync.WaitGroup
+	auditAsyncCloser  conc.WaitGroup
+	// auditAsyncWaiters maps a queued event to the channel closed once it is
+	// written, for the emitters that wait under backpressure.
+	auditAsyncWaiters sync.Map
+	// auditSpillDeadline is set when a shutdown cancels the drain.
+	auditSpillDeadline   time.Time
 	auditAsyncBufferSize int // 0 means use the package-level constant default
 	// auditAsyncLinger is how long the audit drainer waits for more events when its
 	// batch is small; zero waits for nothing.

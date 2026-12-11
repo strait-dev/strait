@@ -142,11 +142,10 @@ type Metrics struct {
 	// AuditSIEMBreakerStateProvider so operators can alert on a stuck
 	// "open" state rather than the cumulative AuditSIEMCircuitOpen count.
 	AuditSIEMBreakerState metric.Int64ObservableGauge
-	// AuditEventsSyncFallback counts emit-time backpressure fallbacks to a
-	// synchronous DB write, labeled by outcome ("success"|"failure"). Pairs
-	// with AuditEventsDropped{reason="backpressure_degraded"} which counts
-	// the trigger event regardless of outcome.
-	AuditEventsSyncFallback metric.Int64Counter
+	// AuditEventsBackpressure counts audit events whose emitter found the group
+	// committer's queue saturated and waited for it. None of them are lost, so
+	// they are not in AuditEventsDropped.
+	AuditEventsBackpressure metric.Int64Counter
 
 	// Audit async drainer queue saturation gauges (reported via
 	// ObserveAuditDrainer callback against an AuditDrainerStatsProvider).
@@ -749,7 +748,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditEventsDropped, _ := meter.Int64Counter(
 		"strait_audit_events_dropped_total",
-		metric.WithDescription("Total audit events dropped (async buffer full or write failure)"),
+		metric.WithDescription("Total audit events stored nowhere (rejected or unwritable), labeled by reason"),
 		metric.WithUnit("1"),
 	)
 	auditEventsTruncated, _ := meter.Int64Counter(
@@ -821,9 +820,9 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		"strait_audit_siem_breaker_state",
 		metric.WithDescription("Current audit SIEM circuit-breaker state (0=closed, 1=half_open, 2=open)"),
 	)
-	auditEventsSyncFallback, _ := meter.Int64Counter(
-		"strait_audit_events_sync_fallback_total",
-		metric.WithDescription("Total async-drainer backpressure events that fell back to a synchronous DB write, labeled by outcome (success|failure)"),
+	auditEventsBackpressure, _ := meter.Int64Counter(
+		"strait_audit_events_backpressure_total",
+		metric.WithDescription("Total audit events whose request waited on the saturated group committer"),
 		metric.WithUnit("1"),
 	)
 	auditDrainerQueueDepth, _ := meter.Int64ObservableGauge(
@@ -940,7 +939,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		AuditSIEMCircuitOpen:         auditSIEMCircuitOpen,
 		AuditSIEMBatchSize:           auditSIEMBatchSize,
 		AuditSIEMBreakerState:        auditSIEMBreakerState,
-		AuditEventsSyncFallback:      auditEventsSyncFallback,
+		AuditEventsBackpressure:      auditEventsBackpressure,
 		AuditDrainerQueueDepth:       auditDrainerQueueDepth,
 		AuditDrainerQueueCapacity:    auditDrainerQueueCapacity,
 		AuditEventsExportCapped:      auditEventsExportCapped,
