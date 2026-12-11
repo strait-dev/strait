@@ -23,7 +23,6 @@ type leakyStore struct {
 	workflow *domain.Workflow
 	run      *domain.WorkflowRun
 	jobRun   *domain.JobRun
-	sub      *domain.WebhookSubscription
 	err      error
 }
 
@@ -43,8 +42,15 @@ func (s *leakyStore) GetRunScoped(context.Context, store.TenantScope, string) (*
 	return s.jobRun, s.err
 }
 
-func (s *leakyStore) GetWebhookSubscriptionScoped(context.Context, store.ProjectScope, string) (*domain.WebhookSubscription, error) {
-	return s.sub, s.err
+// oneSubscription answers every read with the row it holds.
+type oneSubscription struct{ sub *domain.WebhookSubscription }
+
+func (f oneSubscription) GetWebhookSubscription(context.Context, string) (*domain.WebhookSubscription, error) {
+	return f.sub, nil
+}
+
+func (f oneSubscription) GetWebhookSubscriptionScoped(context.Context, store.ProjectScope, string) (*domain.WebhookSubscription, error) {
+	return f.sub, nil
 }
 
 // callerOf is the context of a request of projectID, bound to environmentID when
@@ -260,17 +266,15 @@ func TestOwnedJobGroupAndEnvironmentRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 
 func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, &leakyStore{
-		APIStoreMock: &APIStoreMock{
-			GetProjectRoleFunc: func(context.Context, store.ProjectScope, string) (*domain.ProjectRole, error) {
-				return &domain.ProjectRole{ID: "role-1", ProjectID: "proj-b"}, nil
-			},
-			GetAPIKeyByIDFunc: func(context.Context, store.ProjectScope, string) (*domain.APIKey, error) {
-				return &domain.APIKey{ID: "key-1", ProjectID: "proj-a", EnvironmentID: "env-staging"}, nil
-			},
+	srv := newTestServer(t, &APIStoreMock{
+		GetProjectRoleFunc: func(context.Context, store.ProjectScope, string) (*domain.ProjectRole, error) {
+			return &domain.ProjectRole{ID: "role-1", ProjectID: "proj-b"}, nil
 		},
-		sub: &domain.WebhookSubscription{ID: "sub-1", ProjectID: "proj-b"},
+		GetAPIKeyByIDFunc: func(context.Context, store.ProjectScope, string) (*domain.APIKey, error) {
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-a", EnvironmentID: "env-staging"}, nil
+		},
 	}, &mockQueue{}, nil)
+	subscriptions := oneSubscription{&domain.WebhookSubscription{ID: "sub-1", ProjectID: "proj-b"}}
 	project := testProjectScope(t, "proj-a")
 
 	t.Run("ACC-193 a role of another project", func(t *testing.T) {
@@ -296,7 +300,7 @@ func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 	})
 	t.Run("ACC-195 a webhook subscription of another project", func(t *testing.T) {
 		t.Parallel()
-		sub, err := srv.ownedWebhookSubscription(callerOf("proj-a", ""), "sub-1")
+		sub, err := ownedWebhookSubscription(callerOf("proj-a", ""), subscriptions, "sub-1")
 
 		assert.Nil(t, sub)
 		assertRefusal(t, err, http.StatusNotFound, "webhook subscription not found")

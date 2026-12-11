@@ -160,7 +160,7 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 	if err != nil {
 		return nil, err
 	}
-	original, err := s.store.GetWebhookDeliveryScoped(ctx, scope, input.ID)
+	original, err := s.webhookDeliveryStore().GetWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "webhook delivery not found", "failed to get webhook delivery")
 	}
@@ -173,7 +173,7 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 		}
 		return nil, internalError("failed to get webhook delivery job", err)
 	}
-	replay, err := s.store.ReplayWebhookDeliveryScoped(ctx, scope, input.ID)
+	replay, err := s.webhookDeliveryStore().ReplayWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {
 		return nil, internalError("failed to create replay delivery", err)
 	}

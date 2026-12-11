@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Handlers read runs, jobs, workflows, workflow runs and webhook subscriptions
@@ -77,14 +78,19 @@ func (s *Server) tenantWorkflowRun(ctx context.Context, id string) (*domain.Work
 	return s.workflowRunStore().GetWorkflowRunScoped(ctx, scope, id)
 }
 
-func (s *Server) tenantWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
+type webhookSubscriptionReader interface {
+	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
+	GetWebhookSubscriptionScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookSubscription, error)
+}
+
+func tenantWebhookSubscription(ctx context.Context, subscriptions webhookSubscriptionReader, id string) (*domain.WebhookSubscription, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.store.GetWebhookSubscription(ctx, id)
+		return subscriptions.GetWebhookSubscription(ctx, id)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetWebhookSubscriptionScoped(ctx, scope, id)
+	return subscriptions.GetWebhookSubscriptionScoped(ctx, scope, id)
 }

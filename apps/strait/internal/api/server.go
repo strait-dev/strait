@@ -57,14 +57,11 @@ type ProjectContextSetter interface {
 //go:generate moq -stub -out mock_apistore_test.go -pkg api . APIStore
 type APIStore interface {
 	activeRunMutationStore
-	RunWebhookStore
 	RunAnalyticsStore
 	DeploymentStore
 	AuthStore
 	RBACStore
-	LogDrainStore
 	ProjectStore
-	NotificationChannelStore
 	WorkerStore
 	JobStore
 	JobGroupStore
@@ -82,6 +79,10 @@ type APIStore interface {
 	WorkflowCanaryStore
 	EventTriggerStore
 	EventSourceStore
+	WebhookDeliveryStore
+	WebhookSubscriptionStore
+	NotificationChannelStore
+	LogDrainStore
 }
 
 // WorkerStore handles worker read operations needed by the API.
@@ -110,23 +111,6 @@ type ProjectStore interface {
 	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
 }
 
-// RunWebhookStore handles webhook subscriptions and delivery retries.
-type RunWebhookStore interface {
-	ListWebhookDeliveriesScoped(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
-	GetWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error)
-	RetryWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error)
-	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	ReplayWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error)
-	CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error
-	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
-	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
-	GetWebhookSubscriptionScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookSubscription, error)
-	DeleteWebhookSubscription(ctx context.Context, scope store.ProjectScope, id string) error
-	RotateWebhookSecret(ctx context.Context, scope store.ProjectScope, id, newSecret string, graceExpiresAt time.Time) error
-	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
-}
-
 // RunAnalyticsStore handles run, queue, cost, and approval analytics.
 type RunAnalyticsStore interface {
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
@@ -140,14 +124,6 @@ type RunAnalyticsStore interface {
 	GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error)
 	GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error)
 	AggregateCostStatsHourly(ctx context.Context, hour time.Time) error
-}
-
-type LogDrainStore interface {
-	CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error
-	GetLogDrainScoped(ctx context.Context, scope store.ProjectScope, drainID string) (*domain.LogDrain, error)
-	ListLogDrainsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.LogDrain, error)
-	UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error
-	DeleteLogDrain(ctx context.Context, drainID, projectID string) error
 }
 
 // DeploymentStore handles deployment version lifecycle operations.
@@ -246,17 +222,6 @@ type RBACStore interface {
 	StreamJobsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Job) error) error
 	StreamRunsScoped(ctx context.Context, scope store.TenantScope, from, to time.Time, fn func(*domain.JobRun) error) error
 	StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error
-}
-
-// NotificationChannelStore handles notification channel and delivery operations.
-type NotificationChannelStore interface {
-	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
-	GetNotificationChannelScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.NotificationChannel, error)
-	ListNotificationChannelsScoped(ctx context.Context, scope store.TenantScope) ([]domain.NotificationChannel, error)
-	UpdateNotificationChannelScoped(ctx context.Context, scope store.TenantScope, ch *domain.NotificationChannel) error
-	DeleteNotificationChannelScoped(ctx context.Context, scope store.TenantScope, id string) error
-	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	ListNotificationDeliveriesScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.

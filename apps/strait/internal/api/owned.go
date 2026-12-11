@@ -194,8 +194,8 @@ func (s *Server) ownedAPIKey(ctx context.Context, scope store.ProjectScope, id s
 
 // ownedWebhookSubscription returns the webhook subscription of the caller's
 // project. A handler asks for a project-wide key itself, before the read.
-func (s *Server) ownedWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
-	sub, err := s.tenantWebhookSubscription(ctx, id)
+func ownedWebhookSubscription(ctx context.Context, subscriptions webhookSubscriptionReader, id string) (*domain.WebhookSubscription, error) {
+	sub, err := tenantWebhookSubscription(ctx, subscriptions, id)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWebhookSubscriptionNotFound, "webhook subscription not found", "failed to get webhook subscription")
 	}

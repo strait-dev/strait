@@ -203,7 +203,7 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitLogDrains); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateLogDrain(ctx, drain); err != nil {
+	if err := s.logDrainStore().CreateLogDrain(ctx, drain); err != nil {
 		return nil, internalError("failed to create log drain", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionLogDrainCreated, "log_drain", drain.ID, map[string]any{
@@ -229,7 +229,7 @@ func (s *Server) handleListLogDrains(ctx context.Context, _ *ListLogDrainsInput)
 	if err != nil {
 		return nil, err
 	}
-	drains, err := s.store.ListLogDrainsScoped(ctx, scope)
+	drains, err := s.logDrainStore().ListLogDrainsScoped(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to list log drains", err)
 	}
@@ -249,7 +249,7 @@ func (s *Server) handleGetLogDrain(ctx context.Context, input *GetLogDrainInput)
 	if err != nil {
 		return nil, err
 	}
-	drain, err := s.store.GetLogDrainScoped(ctx, scope, input.DrainID)
+	drain, err := s.logDrainStore().GetLogDrainScoped(ctx, scope, input.DrainID)
 	if err != nil {
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
@@ -280,13 +280,13 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateLogDrain(ctx, drainID, projectID, patch); err != nil {
+	if err := s.logDrainStore().UpdateLogDrain(ctx, drainID, projectID, patch); err != nil {
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
 		}
 		return nil, internalError("failed to update log drain", err)
 	}
-	drain, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
+	drain, err := s.logDrainStore().GetLogDrainScoped(ctx, scope, drainID)
 	if err != nil {
 		return nil, internalError("failed to get updated log drain", err)
 	}
@@ -346,7 +346,7 @@ func (s *Server) logDrainAuthPatch(ctx context.Context, scope store.ProjectScope
 	if req.AuthType != nil {
 		authType = *req.AuthType
 	} else {
-		existing, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
+		existing, err := s.logDrainStore().GetLogDrainScoped(ctx, scope, drainID)
 		if err != nil {
 			if errors.Is(err, store.ErrLogDrainNotFound) {
 				return nil, huma.Error404NotFound("log drain not found")
@@ -371,7 +371,7 @@ func (s *Server) handleDeleteLogDrain(ctx context.Context, input *DeleteLogDrain
 		return nil, err
 	}
 	projectID := projectIDFromContext(ctx)
-	if err := s.store.DeleteLogDrain(ctx, input.DrainID, projectID); err != nil {
+	if err := s.logDrainStore().DeleteLogDrain(ctx, input.DrainID, projectID); err != nil {
 		if errors.Is(err, store.ErrLogDrainNotFound) {
 			return nil, huma.Error404NotFound("log drain not found")
 		}

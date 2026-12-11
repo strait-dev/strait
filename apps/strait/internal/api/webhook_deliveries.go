@@ -43,7 +43,7 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	if environmentIDFromContext(ctx) != "" {
 		deliveries, err = s.listWebhookDeliveriesForEnvironment(ctx, scope, status, limit+1, cursor)
 	} else {
-		deliveries, err = s.store.ListWebhookDeliveriesScoped(ctx, scope, status, limit+1, cursor)
+		deliveries, err = s.webhookDeliveryStore().ListWebhookDeliveriesScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, internalError("failed to list webhook deliveries", err)
@@ -66,7 +66,7 @@ func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope 
 	fetchLimit := max(limit, minDeliveryFetch)
 	nextCursor := cursor
 	for len(deliveries) < limit {
-		batch, err := s.store.ListWebhookDeliveriesScoped(ctx, scope, status, fetchLimit, nextCursor)
+		batch, err := s.webhookDeliveryStore().ListWebhookDeliveriesScoped(ctx, scope, status, fetchLimit, nextCursor)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +122,7 @@ func (s *Server) handleGetWebhookDelivery(ctx context.Context, input *GetWebhook
 	if err != nil {
 		return nil, err
 	}
-	delivery, err := s.store.GetWebhookDeliveryScoped(ctx, scope, deliveryID)
+	delivery, err := s.webhookDeliveryStore().GetWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to get delivery")
 	}
@@ -156,7 +156,7 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if err != nil {
 		return nil, err
 	}
-	d, err := s.store.GetWebhookDeliveryScoped(ctx, scope, deliveryID)
+	d, err := s.webhookDeliveryStore().GetWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to get delivery")
 	}
@@ -169,7 +169,7 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if !isRetriableWebhookDeliveryStatus(d.Status) {
 		return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 	}
-	retried, err := s.store.RetryWebhookDeliveryScoped(ctx, scope, deliveryID)
+	retried, err := s.webhookDeliveryStore().RetryWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookDeliveryNotRetriable) {
 			return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")

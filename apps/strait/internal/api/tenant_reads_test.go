@@ -53,7 +53,7 @@ func readEachByID(ctx context.Context, srv *Server) {
 	_, _ = srv.projectJob(ctx, "job-1")
 	_, _ = srv.tenantWorkflow(ctx, "workflow-1")
 	_, _ = srv.tenantWorkflowRun(ctx, "workflow-run-1")
-	_, _ = srv.tenantWebhookSubscription(ctx, "subscription-1")
+	_, _ = tenantWebhookSubscription(ctx, srv.webhookSubscriptionStore(), "subscription-1")
 }
 
 func TestReadsByIDCarryTheCallersScope(t *testing.T) {

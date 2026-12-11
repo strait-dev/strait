@@ -96,7 +96,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 }
 
 func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
-	if err := s.store.CreateWebhookSubscription(ctx, sub); err != nil {
+	if err := s.webhookSubscriptionStore().CreateWebhookSubscription(ctx, sub); err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
 			return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
 		}
@@ -116,7 +116,7 @@ func (s *Server) handleListWebhookSubscriptions(ctx context.Context, _ *ListWebh
 		return nil, err
 	}
 	projectID := projectIDFromContext(ctx)
-	subs, err := s.store.ListWebhookSubscriptions(ctx, projectID)
+	subs, err := s.webhookSubscriptionStore().ListWebhookSubscriptions(ctx, projectID)
 	if err != nil {
 		return nil, internalError("failed to list webhook subscriptions", err)
 	}
@@ -135,7 +135,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		return nil, err
 	}
 
-	sub, err := s.ownedWebhookSubscription(ctx, input.ID)
+	sub, err := ownedWebhookSubscription(ctx, s.webhookSubscriptionStore(), input.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 	if err != nil {
 		return nil, err
 	}
-	err = s.store.DeleteWebhookSubscription(ctx, scope, input.ID)
+	err = s.webhookSubscriptionStore().DeleteWebhookSubscription(ctx, scope, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
@@ -212,7 +212,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.RotateWebhookSecret(ctx, scope, input.ID, secretToStore, graceExpiresAt); err != nil {
+	if err := s.webhookSubscriptionStore().RotateWebhookSecret(ctx, scope, input.ID, secretToStore, graceExpiresAt); err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")
 		}
@@ -234,7 +234,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 
 // rotatableWebhookSubscription loads the caller's subscription.
 func (s *Server) rotatableWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
-	sub, err := s.ownedWebhookSubscription(ctx, id)
+	sub, err := ownedWebhookSubscription(ctx, s.webhookSubscriptionStore(), id)
 	if err != nil {
 		return nil, err
 	}

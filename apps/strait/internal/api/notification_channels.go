@@ -149,7 +149,7 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 	if err := s.admitCreate(ctx, projectID, usage.LimitChannels); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateNotificationChannel(ctx, ch); err != nil {
+	if err := s.notificationChannelStore().CreateNotificationChannel(ctx, ch); err != nil {
 		return nil, internalError("failed to create notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelCreated, "notification_channel", ch.ID, map[string]any{
@@ -174,7 +174,7 @@ func (s *Server) handleListNotificationChannels(ctx context.Context, _ *ListNoti
 	if err != nil {
 		return nil, err
 	}
-	channels, err := s.store.ListNotificationChannelsScoped(ctx, scope)
+	channels, err := s.notificationChannelStore().ListNotificationChannelsScoped(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to list notification channels", err)
 	}
@@ -198,7 +198,7 @@ func (s *Server) handleGetNotificationChannel(ctx context.Context, input *GetNot
 	if err != nil {
 		return nil, err
 	}
-	ch, err := s.store.GetNotificationChannelScoped(ctx, scope, input.ChannelID)
+	ch, err := s.notificationChannelStore().GetNotificationChannelScoped(ctx, scope, input.ChannelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
@@ -226,7 +226,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 	if err != nil {
 		return nil, err
 	}
-	ch, err := s.store.GetNotificationChannelScoped(ctx, scope, input.ChannelID)
+	ch, err := s.notificationChannelStore().GetNotificationChannelScoped(ctx, scope, input.ChannelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
@@ -243,7 +243,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 	}
-	if err := s.store.UpdateNotificationChannelScoped(ctx, scope, ch); err != nil {
+	if err := s.notificationChannelStore().UpdateNotificationChannelScoped(ctx, scope, ch); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
@@ -290,7 +290,7 @@ func (s *Server) handleDeleteNotificationChannel(ctx context.Context, input *Del
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteNotificationChannelScoped(ctx, scope, input.ChannelID); err != nil {
+	if err := s.notificationChannelStore().DeleteNotificationChannelScoped(ctx, scope, input.ChannelID); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
@@ -327,7 +327,7 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 	if err != nil {
 		return nil, err
 	}
-	deliveries, err := s.store.ListNotificationDeliveriesScoped(ctx, scope, limit, cursor)
+	deliveries, err := s.notificationChannelStore().ListNotificationDeliveriesScoped(ctx, scope, limit, cursor)
 	if err != nil {
 		return nil, internalError("failed to list notification deliveries", err)
 	}
