@@ -132,6 +132,8 @@ const (
 	ciplanPkg = "strait/cmd/ciplan"
 	configPkg = "strait/internal/config"
 	straitPkg = "strait/cmd/strait"
+
+	docscheckPkg = "strait/internal/docscheck"
 )
 
 // importsDoc holds the table of allowed imports, which a test compares with the
@@ -140,15 +142,15 @@ const importsDoc = moduleRoot + "/docs/architecture/overview.md"
 
 // repositoryScans are the packages whose tests walk the whole repository: the
 // service image pins and the references to removed services.
-var repositoryScans = []string{"strait/internal/docscheck", "strait/internal/events"}
+var repositoryScans = []string{docscheckPkg, "strait/internal/events"}
 
 var readers = []struct {
 	match    func(string) bool
 	packages []string
 }{
 	{func(p string) bool { return oneOf(p, importsDoc) }, []string{"strait/internal/depguardcheck"}},
-	{under(moduleRoot + "/monitoring/"), []string{"strait/internal/docscheck", "strait/internal/telemetry"}},
-	{under(moduleRoot + "/specs/"), []string{"strait/internal/docscheck", "strait/internal/domain"}},
+	{under(moduleRoot + "/monitoring/"), []string{docscheckPkg, "strait/internal/telemetry"}},
+	{under(moduleRoot + "/specs/"), []string{docscheckPkg, "strait/internal/domain"}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/testdata/signing-vectors.json") },
 		[]string{"strait/internal/crypto"},
@@ -175,11 +177,12 @@ var readers = []struct {
 	},
 	{func(p string) bool { return oneOf(p, "lefthook.yml") }, []string{apiPkg}},
 	{under(".github/"), []string{
-		ciplanPkg, "strait/cmd/testtimings", apiPkg, "strait/internal/docscheck",
+		ciplanPkg, "strait/cmd/testtimings", apiPkg, docscheckPkg,
 	}},
 	{under(moduleRoot+"/test/loadtest/", moduleRoot+"/scripts/"), []string{ciplanPkg}},
-	// The length of the capacity job's ramp is read from this file.
-	{func(p string) bool { return oneOf(p, moduleRoot+"/internal/loadtest/scenarios.go") }, []string{ciplanPkg}},
+	// The length of the capacity job's ramp, and which load tests need a server,
+	// are read from these files.
+	{under(moduleRoot + "/internal/loadtest/"), []string{ciplanPkg}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/.golangci.yml") },
 		[]string{"strait/internal/depguardcheck", "strait/internal/httputil"},
