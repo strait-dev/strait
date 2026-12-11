@@ -437,11 +437,13 @@ jobs:
 
           # Extract the SPDX SBOM that BuildKit attached to the image as an
           # OCI referrer (sbom: true on build-push-action). buildx knows how
-          # to walk the attestation manifests and return the SBOM payload.
+          # to walk the attestation manifests and return the SBOM payload. Both
+          # images are multi-platform, so buildx keys the SBOMs by platform:
+          # .SBOM.SPDX would be null. The amd64 one stands for the release.
           fetch_sbom() {
             local image="$1" tag="$2" out="$3"
             docker buildx imagetools inspect \
-              --format '{{ json .SBOM.SPDX }}' \
+              --format '{{ json (index .SBOM "linux/amd64").SPDX }}' \
               "${REGISTRY}/strait-dev/${image}:${tag}" > "$out" 2>/dev/null || true
             # Empty or "null" means no SBOM was attached (older image).
             if [ ! -s "$out" ] || [ "$(cat "$out")" = "null" ] || [ "$(cat "$out")" = "{}" ]; then

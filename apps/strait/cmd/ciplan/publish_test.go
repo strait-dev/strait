@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,4 +94,50 @@ func TestReleaseImagesAreTaggedAfterTheyAreChecked(t *testing.T) {
 			assert.Contains(t, text, `if [[ "$got" != "$DIGEST" ]]; then`)
 		})
 	}
+}
+
+func TestTheSBOMDiffReadsTheSBOMOfOnePlatform(t *testing.T) {
+	t.Parallel()
+	script := stepScript(t, "publish-images.yml", "sbom-diff", "Fetch SBOMs and diff")
+	format := regexp.MustCompile(`--format '([^']+)'`).FindStringSubmatch(script)
+	require.NotNil(t, format, "the SBOM is read with a --format template")
+
+	// buildx answers a multi-platform image with one SBOM per platform.
+	spdx := map[string]any{"spdxVersion": "SPDX-2.3", "name": "strait"}
+	inspected := map[string]any{"SBOM": map[string]any{
+		"linux/amd64": map[string]any{"SPDX": spdx},
+		"linux/arm64": map[string]any{"SPDX": map[string]any{"spdxVersion": "SPDX-2.3", "name": "other"}},
+	}}
+	render := func(text string) string {
+		t.Helper()
+		tmpl, err := template.New("format").Funcs(template.FuncMap{"json": func(v any) (string, error) {
+			data, err := json.Marshal(v)
+			return string(data), err
+		}}).Parse(text)
+		require.NoError(t, err)
+		var out strings.Builder
+		require.NoError(t, tmpl.Execute(&out, inspected))
+		return out.String()
+	}
+
+	t.Run("TOOL-186 the template returns the amd64 SBOM of a multi-platform image", func(t *testing.T) {
+		t.Parallel()
+		want, err := json.Marshal(spdx)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(want), render(format[1]))
+	})
+	t.Run("TOOL-186 the template without a platform returns null, which skips the diff", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "null", render(`{{ json .SBOM.SPDX }}`))
+	})
+	t.Run("TOOL-186 every image the diff reads is built for that platform", func(t *testing.T) {
+		t.Parallel()
+		workflow := repoFile(t, ".github/workflows/publish-images.yml")
+		platforms := regexp.MustCompile(`(?m)^ +platforms: (.+)$`).FindAllStringSubmatch(workflow, -1)
+		require.Len(t, platforms, 2, "the API and dashboard images")
+		for _, p := range platforms {
+			assert.Contains(t, strings.Split(p[1], ","), "linux/amd64")
+		}
+		assert.Contains(t, script, "for image in strait strait-app; do")
+	})
 }
