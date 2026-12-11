@@ -32,6 +32,7 @@ type QueueBloatGateResult struct {
 	Failures []string `json:"failures,omitempty"`
 }
 
+//nolint:gocritic // a report is built once per benchmark; by value, the reader cannot change it
 func EvaluateQueueBloatGate(comparison QueueBenchmarkComparison, gate QueueBloatGate) QueueBloatGateResult {
 	var failures []string
 

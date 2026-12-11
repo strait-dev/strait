@@ -8,6 +8,8 @@ import (
 )
 
 // SessionsEnabled reports whether the dashboard's session tokens are accepted.
+//
+//nolint:gocritic // a value receiver, as every Config method: a Config printed by value must still be redacted
 func (c Config) SessionsEnabled() bool {
 	return c.SessionJWKSURL != ""
 }

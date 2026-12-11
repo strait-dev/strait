@@ -18,6 +18,8 @@ const redactedValue = "[REDACTED]"
 
 // Redacted returns every config field by name. Fields tagged secret:"true" are
 // replaced by "[REDACTED]". Durations are rendered as text; slices are copied.
+//
+//nolint:gocritic // a value receiver, so a Config printed or logged by value is still redacted
 func (c Config) Redacted() map[string]any {
 	v := reflect.ValueOf(c)
 	fields := configFields()
@@ -66,9 +68,13 @@ func (c Config) String() string {
 }
 
 // GoString keeps %#v from printing the raw struct.
+//
+//nolint:gocritic // a value receiver, so a Config printed or logged by value is still redacted
 func (c Config) GoString() string { return "config.Config{" + c.String() + "}" }
 
 // MarshalJSON serializes the redacted view.
+//
+//nolint:gocritic // a value receiver, so a Config printed or logged by value is still redacted
 func (c Config) MarshalJSON() ([]byte, error) {
 	b, err := json.Marshal(c.Redacted())
 	if err != nil {
@@ -78,6 +84,8 @@ func (c Config) MarshalJSON() ([]byte, error) {
 }
 
 // LogValue makes a Config logged through slog show the redacted view.
+//
+//nolint:gocritic // a value receiver, so a Config printed or logged by value is still redacted
 func (c Config) LogValue() slog.Value {
 	r := c.Redacted()
 	keys := make([]string, 0, len(r))
@@ -95,6 +103,8 @@ func (c Config) LogValue() slog.Value {
 // Clone returns a copy of the config whose slices are independent of the
 // receiver, so a caller that edits its copy cannot change another module's
 // config.
+//
+//nolint:gocritic // a value receiver: the copy is the point, and the other Config methods take a value
 func (c Config) Clone() *Config {
 	cp := c
 	v := reflect.ValueOf(&cp).Elem()

@@ -41,15 +41,17 @@ const maxWorkerCompletionWindow = 5 * time.Millisecond
 // Validate returns nil if the config is internally consistent and
 // compatible with the queue reliability contract. On failure it returns
 // an errors.Join wrapping every individual invariant violation.
+//
+//nolint:gocritic // a value receiver, as every Config method: a Config printed by value must still be redacted
 func (c Config) Validate() error {
 	return errors.Join(slices.Concat(
-		c.connectionErrors(),
-		c.durationErrors(),
-		c.timingErrors(),
-		c.capacityErrors(),
-		c.databaseBackpressureErrors(),
-		c.enqueueBackpressureErrors(),
-		c.policyErrors(),
+		connectionErrors(&c),
+		durationErrors(&c),
+		timingErrors(&c),
+		capacityErrors(&c),
+		databaseBackpressureErrors(&c),
+		enqueueBackpressureErrors(&c),
+		policyErrors(&c),
 	)...)
 }
 
@@ -61,7 +63,7 @@ const MaxCronFireWorkers = 32
 // pool per path. Below it one pool serves every path.
 const DBMinConnsForPoolSplit = 16
 
-func (c Config) validatePoolSizes() []error {
+func validatePoolSizes(c *Config) []error {
 	var errs []error
 	for _, size := range []struct {
 		name  string
@@ -85,7 +87,7 @@ func (c Config) validatePoolSizes() []error {
 }
 
 // connectionErrors checks the addresses of the services the process connects to.
-func (c Config) connectionErrors() []error {
+func connectionErrors(c *Config) []error {
 	var errs []error
 
 	if c.DatabaseURL == "" {
@@ -108,7 +110,7 @@ func (c Config) connectionErrors() []error {
 }
 
 // durationErrors checks each duration on its own.
-func (c Config) durationErrors() []error {
+func durationErrors(c *Config) []error {
 	var errs []error
 
 	// Positive-required durations.
@@ -164,7 +166,7 @@ func (c Config) durationErrors() []error {
 }
 
 // timingErrors checks the durations and counts that bound one another.
-func (c Config) timingErrors() []error {
+func timingErrors(c *Config) []error {
 	var errs []error
 
 	// Cross-field invariants.
@@ -191,7 +193,7 @@ func (c Config) timingErrors() []error {
 }
 
 // capacityErrors checks the worker, cron and pool counts.
-func (c Config) capacityErrors() []error {
+func capacityErrors(c *Config) []error {
 	var errs []error
 
 	if c.WorkerConcurrency <= 0 {
@@ -203,13 +205,13 @@ func (c Config) capacityErrors() []error {
 	if c.DBMaxConns < 1 {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
-	errs = append(errs, c.validatePoolSizes()...)
+	errs = append(errs, validatePoolSizes(c)...)
 
 	return errs
 }
 
 // databaseBackpressureErrors checks the settings that shed load on a busy pool.
-func (c Config) databaseBackpressureErrors() []error {
+func databaseBackpressureErrors(c *Config) []error {
 	var errs []error
 
 	if c.DBBackpressureAcquireWaitThreshold < 0 {
@@ -229,7 +231,7 @@ func (c Config) databaseBackpressureErrors() []error {
 }
 
 // enqueueBackpressureErrors checks the per-project enqueue token settings.
-func (c Config) enqueueBackpressureErrors() []error {
+func enqueueBackpressureErrors(c *Config) []error {
 	var errs []error
 
 	if c.BackpressureDefaultMaxTokens < 0 {
@@ -249,7 +251,7 @@ func (c Config) enqueueBackpressureErrors() []error {
 }
 
 // policyErrors checks the trace mode and the dead letter policy.
-func (c Config) policyErrors() []error {
+func policyErrors(c *Config) []error {
 	var errs []error
 
 	switch strings.ToLower(strings.TrimSpace(c.ExecutionTraceMode)) {

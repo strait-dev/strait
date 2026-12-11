@@ -27,6 +27,8 @@ func usageConfigError(field string, err error) error {
 
 // UsageLimitsConfig parses UsageLimits. Config load already validated it, so an error
 // here means a Config built by hand.
+//
+//nolint:gocritic // a value receiver, as every Config method: a Config printed by value must still be redacted
 func (c Config) UsageLimitsConfig() (*domain.UsageLimits, error) {
 	return domain.ParseUsageLimits(c.UsageLimits)
 }

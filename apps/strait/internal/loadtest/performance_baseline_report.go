@@ -433,6 +433,7 @@ func (r PerformanceBaselineReport) Markdown() string {
 	return b.String()
 }
 
+//nolint:gocritic // a report is built once per benchmark; by value, the reader cannot change it
 func (c PerformanceBaselineComparison) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", c.Name)

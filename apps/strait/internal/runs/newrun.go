@@ -34,6 +34,8 @@ type Spec struct {
 // NewRun builds a run of job. The run is scheduled when its time is ahead of
 // Spec.Now and queued otherwise. A source that has not read the job passes its id
 // and project alone, and the insert pins the version, queue and execution mode.
+//
+//nolint:gocritic // by value: the run is built from a copy, so no source sees its spec change
 func NewRun(job *domain.Job, spec Spec) *domain.JobRun {
 	run := spec.Run
 	if run.ID == "" {
