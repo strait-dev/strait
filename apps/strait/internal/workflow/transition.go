@@ -147,6 +147,7 @@ func (e *effects) leaseTokens(ctx context.Context) context.Context {
 }
 
 func (e *effects) flush(ctx context.Context) {
+	//nolint:nilaway // Only a committed transition is flushed, and its function set the effects.
 	for _, fn := range e.run {
 		fn(ctx)
 	}

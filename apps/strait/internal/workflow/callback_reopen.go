@@ -56,6 +56,7 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 		if !ok {
 			return nil, reopenRefused("step %s is not in the workflow version of this run", ref)
 		}
+		//nolint:nilaway // Every ref in resetting was found in byRef above.
 		if stepRun.Status == domain.StepRunning {
 			return nil, reopenRefused("step %s is still running", ref)
 		}
@@ -63,6 +64,7 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 		if ended && step.StepType != domain.WorkflowStepTypeJob {
 			return nil, reopenRefused("step %s is %s and only job steps that ended can be retried or replayed", ref, step.StepType)
 		}
+		//nolint:nilaway // Every ref in resetting was found in byRef above.
 		if !ended && stepRun.StartedAt != nil {
 			return nil, reopenRefused("step %s is waiting and has not ended", ref)
 		}
@@ -84,8 +86,9 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 		if ended && counted < outside {
 			return nil, reopenRefused("step %s has a dependency that did not finish, so it would never start", ref)
 		}
-		plan.reopen = append(plan.reopen, storepkg.StepReopen{StepRunID: stepRun.ID, DepsCompleted: counted})
+		plan.reopen = append(plan.reopen, storepkg.StepReopen{StepRunID: stepRun.ID, DepsCompleted: counted}) //nolint:nilaway // Every ref in resetting was found in byRef above.
 
+		//nolint:nilaway // Every ref in resetting was found in byRef above.
 		if !stepRun.Counted {
 			continue
 		}

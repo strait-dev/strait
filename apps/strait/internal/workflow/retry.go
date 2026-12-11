@@ -91,5 +91,5 @@ func retryStepAdvance(ctx context.Context, q *store.Queries, callback *StepCallb
 		}
 		return callback.OnJobRunTerminal(ctx, run)
 	}
-	return callback.ReconcileWorkflowRun(ctx, wfRun.ID)
+	return callback.ReconcileWorkflowRun(ctx, wfRun.ID) //nolint:nilaway // lockStep returns the run with its step, and step is not nil here.
 }

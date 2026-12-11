@@ -274,7 +274,7 @@ func (s *StepCallback) loadDefinition(ctx context.Context, wfRun *domain.Workflo
 	}
 
 	// Fallback: read from live workflow_version_steps table.
-	steps, err := s.listStepsByWorkflowVersion(ctx, wfRun.ProjectID, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	steps, err := s.listStepsByWorkflowVersion(ctx, wfRun.ProjectID, wfRun.WorkflowID, wfRun.WorkflowVersion) //nolint:nilaway // A locked step comes with its run: lockStep returns both or neither.
 	if err != nil {
 		return nil, fmt.Errorf("list steps by workflow version: %w", err)
 	}
