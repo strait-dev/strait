@@ -104,7 +104,7 @@ func TestSealValueUnit(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				*dest[0].(*string) = arn
+				*mustBe[*string](dest[0]) = arn
 				return nil
 			}}
 		}}

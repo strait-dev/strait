@@ -110,7 +110,7 @@ func TestScopedWritesBind(t *testing.T) {
 			// method reads.
 			structs := projectStructs(fn)
 			if receiver, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || scope == "" && len(structs) == 0 ||
-				receiver.X.(*ast.Ident).Name != "Queries" {
+				mustBe[*ast.Ident](receiver.X).Name != "Queries" {
 				continue
 			}
 			var carries func(expr ast.Expr) bool
@@ -289,7 +289,7 @@ func TestForRecord(t *testing.T) {
 		_, err := q.db.Exec(context.Background(), "UPDATE workers SET status = 'x'")
 		require.ErrorIs(t, err, ErrScopeMismatch)
 		assert.Empty(t, inner.sent)
-		_, err = q.db.(TxBeginner).Begin(context.Background())
+		_, err = mustBe[TxBeginner](q.db).Begin(context.Background())
 		require.ErrorIs(t, err, ErrScopeMismatch)
 		require.ErrorIs(t, q.db.QueryRow(context.Background(), "SELECT 1").Scan(), ErrScopeMismatch)
 	})

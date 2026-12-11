@@ -16,31 +16,31 @@ import (
 
 func workerScanFn(now time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		*dest[0].(*string) = "worker-1"
-		*dest[1].(*string) = "project-1"
-		*dest[2].(*string) = "critical"
-		*dest[3].(*string) = "host-1"
-		*dest[4].(*string) = "v1"
-		*dest[5].(*string) = string(domain.WorkerStatusActive)
-		*dest[6].(*time.Time) = now
-		*dest[7].(*time.Time) = now.Add(-time.Minute)
+		*mustBe[*string](dest[0]) = "worker-1"
+		*mustBe[*string](dest[1]) = "project-1"
+		*mustBe[*string](dest[2]) = "critical"
+		*mustBe[*string](dest[3]) = "host-1"
+		*mustBe[*string](dest[4]) = "v1"
+		*mustBe[*string](dest[5]) = string(domain.WorkerStatusActive)
+		*mustBe[*time.Time](dest[6]) = now
+		*mustBe[*time.Time](dest[7]) = now.Add(-time.Minute)
 		return nil
 	}
 }
 
 func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 	return func(dest ...any) error {
-		*dest[0].(*string) = "task-1"
-		*dest[1].(*string) = "worker-1"
-		*dest[2].(*string) = "run-1"
-		*dest[3].(*string) = "project-1"
-		*dest[4].(*int) = 2
-		*dest[5].(*string) = string(domain.WorkerTaskStatusResultReceived)
-		*dest[6].(*time.Time) = now.Add(-time.Minute)
+		*mustBe[*string](dest[0]) = "task-1"
+		*mustBe[*string](dest[1]) = "worker-1"
+		*mustBe[*string](dest[2]) = "run-1"
+		*mustBe[*string](dest[3]) = "project-1"
+		*mustBe[*int](dest[4]) = 2
+		*mustBe[*string](dest[5]) = string(domain.WorkerTaskStatusResultReceived)
+		*mustBe[*time.Time](dest[6]) = now.Add(-time.Minute)
 		acceptedAt := now.Add(-30 * time.Second)
 		finishedAt := now
-		*dest[7].(**time.Time) = &acceptedAt
-		*dest[8].(**time.Time) = &finishedAt
+		*mustBe[**time.Time](dest[7]) = &acceptedAt
+		*mustBe[**time.Time](dest[8]) = &finishedAt
 		if !withResult {
 			return nil
 		}
@@ -48,11 +48,11 @@ func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 		errText := "none"
 		duration := int64(42)
 		receivedAt := now.Add(-10 * time.Second)
-		*dest[9].(**string) = &status
-		*dest[10].(*[]byte) = []byte(`{"ok":true}`)
-		*dest[11].(**string) = &errText
-		*dest[12].(**int64) = &duration
-		*dest[13].(**time.Time) = &receivedAt
+		*mustBe[**string](dest[9]) = &status
+		*mustBe[*[]byte](dest[10]) = []byte(`{"ok":true}`)
+		*mustBe[**string](dest[11]) = &errText
+		*mustBe[**int64](dest[12]) = &duration
+		*mustBe[**time.Time](dest[13]) = &receivedAt
 		return nil
 	}
 }
@@ -117,7 +117,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 				case strings.Contains(sql, "SELECT project_id FROM workers"):
 					require.Equal(t, []any{"worker-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*dest[0].(*string) = "project-1"
+						*mustBe[*string](dest[0]) = "project-1"
 						return nil
 					}}
 				case strings.Contains(sql, "FROM workers WHERE id = $1 AND project_id = $2"):
@@ -199,8 +199,8 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				statements = append(statements, sql)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*int64) = 2
-					*dest[1].(*[]string) = []string{"run-1"}
+					*mustBe[*int64](dest[0]) = 2
+					*mustBe[*[]string](dest[1]) = []string{"run-1"}
 					return nil
 				}}
 			},
@@ -308,7 +308,7 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 		require.Equal(t, "result_received", captured[0])
 		require.Equal(t, "success", captured[1])
 		require.Empty(t, captured[2])
-		require.JSONEq(t, `{"ok":true}`, string(captured[3].(json.RawMessage)))
+		require.JSONEq(t, `{"ok":true}`, string(mustBe[json.RawMessage](captured[3])))
 		require.Equal(t, int64(7), captured[4])
 		require.Equal(t, 2, captured[9])
 	})

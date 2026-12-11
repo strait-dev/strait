@@ -16,12 +16,12 @@ import (
 )
 
 func fillWorkflowSnapshotDest(dest []any, id string, createdAt time.Time) {
-	*dest[0].(*string) = id
-	*dest[1].(*string) = "wf-1"
-	*dest[2].(*string) = "version-1"
-	*dest[3].(*int) = 3
-	*dest[4].(*[]byte) = []byte(`{"workflow":{"id":"wf-1"},"steps":[]}`)
-	*dest[5].(*time.Time) = createdAt
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "wf-1"
+	*mustBe[*string](dest[2]) = "version-1"
+	*mustBe[*int](dest[3]) = 3
+	*mustBe[*[]byte](dest[4]) = []byte(`{"workflow":{"id":"wf-1"},"steps":[]}`)
+	*mustBe[*time.Time](dest[5]) = createdAt
 }
 
 func testWorkflowForSnapshot() *domain.Workflow {
@@ -80,8 +80,8 @@ func TestGetOrCreateWorkflowSnapshot(t *testing.T) {
 				if strings.Contains(sql, "INSERT INTO workflow_snapshots") {
 					insertArgs = append([]any(nil), args...)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*dest[0].(*string) = "snapshot-inserted"
-						*dest[1].(*time.Time) = createdAt
+						*mustBe[*string](dest[0]) = "snapshot-inserted"
+						*mustBe[*time.Time](dest[1]) = createdAt
 						return nil
 					}}
 				}
@@ -101,7 +101,7 @@ func TestGetOrCreateWorkflowSnapshot(t *testing.T) {
 		require.Len(t, insertArgs, 7)
 		require.Equal(t, "wf-1", insertArgs[1])
 		require.Equal(t, "project-1", insertArgs[2])
-		require.Len(t, insertArgs[6].(string), 64)
+		require.Len(t, mustBe[string](insertArgs[6]), 64)
 
 		parsed, err := ParseSnapshotDefinition(got.Definition)
 		require.NoError(t, err)

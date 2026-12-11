@@ -14,47 +14,47 @@ import (
 )
 
 func fillJobVersionScanDest(dest []any, v domain.JobVersion) {
-	*dest[0].(*string) = v.ID
-	*dest[1].(*string) = v.JobID
-	*dest[2].(*int) = v.Version
+	*mustBe[*string](dest[0]) = v.ID
+	*mustBe[*string](dest[1]) = v.JobID
+	*mustBe[*int](dest[2]) = v.Version
 	if v.VersionID != "" {
-		*dest[3].(**string) = &v.VersionID
+		*mustBe[**string](dest[3]) = &v.VersionID
 	}
-	*dest[4].(*bool) = v.BackwardsCompatible
-	*dest[5].(*string) = v.Name
-	*dest[6].(*string) = v.Slug
+	*mustBe[*bool](dest[4]) = v.BackwardsCompatible
+	*mustBe[*string](dest[5]) = v.Name
+	*mustBe[*string](dest[6]) = v.Slug
 	if v.Description != "" {
-		*dest[7].(**string) = &v.Description
+		*mustBe[**string](dest[7]) = &v.Description
 	}
 	if v.Cron != "" {
-		*dest[8].(**string) = &v.Cron
+		*mustBe[**string](dest[8]) = &v.Cron
 	}
 	if v.PayloadSchema != nil {
-		*dest[9].(*[]byte) = []byte(v.PayloadSchema)
+		*mustBe[*[]byte](dest[9]) = []byte(v.PayloadSchema)
 	}
 	if v.Tags != nil {
 		tagsJSON, err := json.Marshal(v.Tags)
 		if err != nil {
 			panic(err)
 		}
-		*dest[10].(*[]byte) = tagsJSON
+		*mustBe[*[]byte](dest[10]) = tagsJSON
 	}
-	*dest[11].(*string) = v.EndpointURL
+	*mustBe[*string](dest[11]) = v.EndpointURL
 	if v.FallbackEndpointURL != "" {
-		*dest[12].(**string) = &v.FallbackEndpointURL
+		*mustBe[**string](dest[12]) = &v.FallbackEndpointURL
 	}
-	*dest[13].(*int) = v.MaxAttempts
-	*dest[14].(*int) = v.TimeoutSecs
+	*mustBe[*int](dest[13]) = v.MaxAttempts
+	*mustBe[*int](dest[14]) = v.TimeoutSecs
 	if v.WebhookURL != "" {
-		*dest[15].(**string) = &v.WebhookURL
+		*mustBe[**string](dest[15]) = &v.WebhookURL
 	}
 	if v.WebhookSecret != "" {
-		*dest[16].(**string) = &v.WebhookSecret
+		*mustBe[**string](dest[16]) = &v.WebhookSecret
 	}
 	if v.RunTTLSecs > 0 {
-		*dest[17].(**int) = &v.RunTTLSecs
+		*mustBe[**int](dest[17]) = &v.RunTTLSecs
 	}
-	*dest[18].(*time.Time) = v.CreatedAt
+	*mustBe[*time.Time](dest[18]) = v.CreatedAt
 }
 
 func jobVersionScanFn(v domain.JobVersion) func(dest ...any) error {
@@ -196,7 +196,7 @@ func TestScanJobVersionUnit(t *testing.T) {
 				TimeoutSecs: 30,
 				CreatedAt:   time.Now().UTC(),
 			})
-			*dest[10].(*[]byte) = []byte(`{`)
+			*mustBe[*[]byte](dest[10]) = []byte(`{`)
 			return nil
 		}})
 

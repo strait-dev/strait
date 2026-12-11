@@ -27,7 +27,7 @@ func TestCreateWorkflowStepDecision(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO workflow_step_decisions")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = createdAt
+					*mustBe[*time.Time](dest[0]) = createdAt
 					return nil
 				}}
 			},
@@ -64,7 +64,7 @@ func TestCreateWorkflowStepDecision(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = time.Now().UTC()
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -81,7 +81,7 @@ func TestCreateWorkflowStepDecision(t *testing.T) {
 		}
 
 		require.NoError(t, New(db).CreateWorkflowStepDecision(context.Background(), decision))
-		require.JSONEq(t, `{"reason":"risk"}`, string(insertArgs[7].(json.RawMessage)))
+		require.JSONEq(t, `{"reason":"risk"}`, string(mustBe[json.RawMessage](insertArgs[7])))
 	})
 
 	t.Run("wraps insert errors", func(t *testing.T) {
@@ -117,14 +117,14 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 				capturedArgs = append([]any(nil), args...)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*dest[0].(*string) = "decision-1"
-						*dest[1].(*string) = "workflow-run-1"
-						*dest[2].(*string) = "step-run-1"
-						*dest[3].(*string) = "review"
-						*dest[4].(*string) = "approval"
-						*dest[5].(*string) = "approved"
-						*dest[6].(*string) = "ok"
-						*dest[8].(*time.Time) = createdAt
+						*mustBe[*string](dest[0]) = "decision-1"
+						*mustBe[*string](dest[1]) = "workflow-run-1"
+						*mustBe[*string](dest[2]) = "step-run-1"
+						*mustBe[*string](dest[3]) = "review"
+						*mustBe[*string](dest[4]) = "approval"
+						*mustBe[*string](dest[5]) = "approved"
+						*mustBe[*string](dest[6]) = "ok"
+						*mustBe[*time.Time](dest[8]) = createdAt
 						return nil
 					},
 				}}, nil
@@ -155,15 +155,15 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1", "review", "approval", cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*dest[0].(*string) = "decision-1"
-						*dest[1].(*string) = "workflow-run-1"
-						*dest[2].(*string) = "step-run-1"
-						*dest[3].(*string) = "review"
-						*dest[4].(*string) = "approval"
-						*dest[5].(*string) = "rejected"
-						*dest[6].(*string) = "risk"
-						*dest[7].(*[]byte) = []byte(`{"reason":"risk"}`)
-						*dest[8].(*time.Time) = cursor.Add(-time.Minute)
+						*mustBe[*string](dest[0]) = "decision-1"
+						*mustBe[*string](dest[1]) = "workflow-run-1"
+						*mustBe[*string](dest[2]) = "step-run-1"
+						*mustBe[*string](dest[3]) = "review"
+						*mustBe[*string](dest[4]) = "approval"
+						*mustBe[*string](dest[5]) = "rejected"
+						*mustBe[*string](dest[6]) = "risk"
+						*mustBe[*[]byte](dest[7]) = []byte(`{"reason":"risk"}`)
+						*mustBe[*time.Time](dest[8]) = cursor.Add(-time.Minute)
 						return nil
 					},
 				}}, nil

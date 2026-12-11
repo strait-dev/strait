@@ -81,7 +81,7 @@ func TestCreateRun_NonIdempotentUsesFastInsert(t *testing.T) {
 		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			capturedSQL = sql
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = time.Now()
+				*mustBe[*time.Time](dest[0]) = time.Now()
 				return nil
 			}}
 		},
@@ -105,7 +105,7 @@ func TestCreateRun_IdempotentUsesConflictCheck(t *testing.T) {
 		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			capturedSQL = sql
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = time.Now()
+				*mustBe[*time.Time](dest[0]) = time.Now()
 				return nil
 			}}
 		},
@@ -361,7 +361,7 @@ func TestUpdateRunStatus_NormalTransition(t *testing.T) {
 	db := &mockDBTX{
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		},
@@ -379,9 +379,9 @@ func TestQueueStats_Success(t *testing.T) {
 			assert.Contains(t, query, "FROM runs")
 			return &mockRow{
 				scanFn: func(dest ...any) error {
-					*dest[0].(*int) = 5
-					*dest[1].(*int) = 3
-					*dest[2].(*int) = 2
+					*mustBe[*int](dest[0]) = 5
+					*mustBe[*int](dest[1]) = 3
+					*mustBe[*int](dest[2]) = 2
 					return nil
 				},
 			}
@@ -407,9 +407,9 @@ func TestQueueStats_ZeroValues(t *testing.T) {
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
-					*dest[0].(*int) = 0
-					*dest[1].(*int) = 0
-					*dest[2].(*int) = 0
+					*mustBe[*int](dest[0]) = 0
+					*mustBe[*int](dest[1]) = 0
+					*mustBe[*int](dest[2]) = 0
 					return nil
 				},
 			}
@@ -747,17 +747,17 @@ func scanEndpointCircuitState(endpointURL string, state domain.CircuitState, hal
 			return fmt.Errorf("dest len = %d, want 7", len(dest))
 		}
 		now := time.Now()
-		*dest[0].(*string) = endpointURL
-		*dest[1].(*domain.CircuitState) = state
-		*dest[2].(*int) = 0
-		*dest[3].(**time.Time) = nil
+		*mustBe[*string](dest[0]) = endpointURL
+		*mustBe[*domain.CircuitState](dest[1]) = state
+		*mustBe[*int](dest[2]) = 0
+		*mustBe[**time.Time](dest[3]) = nil
 		if halfOpenUntil.IsZero() {
-			*dest[4].(**time.Time) = nil
+			*mustBe[**time.Time](dest[4]) = nil
 		} else {
-			*dest[4].(**time.Time) = &halfOpenUntil
+			*mustBe[**time.Time](dest[4]) = &halfOpenUntil
 		}
-		*dest[5].(*time.Time) = now
-		*dest[6].(*time.Time) = now
+		*mustBe[*time.Time](dest[5]) = now
+		*mustBe[*time.Time](dest[6]) = now
 		return nil
 	}
 }

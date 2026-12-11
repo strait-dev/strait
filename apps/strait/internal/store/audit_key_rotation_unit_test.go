@@ -63,11 +63,11 @@ func (db *auditKeyRotationFakeDB) Exec(_ context.Context, sql string, args ...an
 			return pgconn.CommandTag{}, errors.New("fake audit key db: entry insert wrong arity")
 		}
 		db.entries = append(db.entries, recordEntry{
-			Action:    args[5].(string),
-			SubjectID: args[9].(string),
-			Data:      args[13].(string),
-			Signature: args[17].(string),
-			KeyEpoch:  args[18].(int),
+			Action:    mustBe[string](args[5]),
+			SubjectID: mustBe[string](args[9]),
+			Data:      mustBe[string](args[13]),
+			Signature: mustBe[string](args[17]),
+			KeyEpoch:  mustBe[int](args[18]),
 		})
 	case strings.Contains(sql, "INSERT INTO event_outbox"):
 		db.published++
@@ -95,7 +95,7 @@ func (db *auditKeyRotationFakeDB) QueryRow(_ context.Context, sql string, args .
 			if !ok {
 				return pgx.ErrNoRows
 			}
-			*dest[0].(*[]byte) = append([]byte(nil), ciphertext...)
+			*mustBe[*[]byte](dest[0]) = append([]byte(nil), ciphertext...)
 			return nil
 		}}
 	default:

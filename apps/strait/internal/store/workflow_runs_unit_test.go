@@ -34,31 +34,31 @@ func fillWorkflowRunDest(dest []any, id string, createdAt time.Time) {
 	snapshotID := "snapshot-1"
 	expectedCompletionAt := createdAt.Add(10 * time.Minute)
 
-	*dest[0].(*string) = id
-	*dest[1].(*string) = "workflow-1"
-	*dest[2].(*string) = "project-1"
-	*dest[3].(*domain.WorkflowRunStatus) = domain.WfStatusRunning
-	*dest[4].(*string) = domain.TriggerManual
-	*dest[5].(*[]byte) = []byte(`{"deploy":true}`)
-	*dest[6].(*int) = 3
-	*dest[7].(*int) = 4
-	*dest[8].(**string) = &runError
-	*dest[9].(**time.Time) = &startedAt
-	*dest[10].(**time.Time) = &finishedAt
-	*dest[11].(**time.Time) = &expiresAt
-	*dest[12].(**string) = &retryOfRunID
-	*dest[13].(**string) = &parentWorkflowRunID
-	*dest[14].(**string) = &parentStepRunID
-	*dest[15].(*time.Time) = createdAt
-	*dest[16].(*[]byte) = []byte(`{"release":"v2"}`)
-	*dest[17].(**string) = &versionID
-	*dest[18].(**string) = &createdBy
-	*dest[19].(*[]byte) = []byte(`{"trace_id":"abc"}`)
-	*dest[20].(**string) = &snapshotID
-	*dest[21].(**time.Time) = &expectedCompletionAt
-	*dest[22].(*string) = "environment-1"
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "workflow-1"
+	*mustBe[*string](dest[2]) = "project-1"
+	*mustBe[*domain.WorkflowRunStatus](dest[3]) = domain.WfStatusRunning
+	*mustBe[*string](dest[4]) = domain.TriggerManual
+	*mustBe[*[]byte](dest[5]) = []byte(`{"deploy":true}`)
+	*mustBe[*int](dest[6]) = 3
+	*mustBe[*int](dest[7]) = 4
+	*mustBe[**string](dest[8]) = &runError
+	*mustBe[**time.Time](dest[9]) = &startedAt
+	*mustBe[**time.Time](dest[10]) = &finishedAt
+	*mustBe[**time.Time](dest[11]) = &expiresAt
+	*mustBe[**string](dest[12]) = &retryOfRunID
+	*mustBe[**string](dest[13]) = &parentWorkflowRunID
+	*mustBe[**string](dest[14]) = &parentStepRunID
+	*mustBe[*time.Time](dest[15]) = createdAt
+	*mustBe[*[]byte](dest[16]) = []byte(`{"release":"v2"}`)
+	*mustBe[**string](dest[17]) = &versionID
+	*mustBe[**string](dest[18]) = &createdBy
+	*mustBe[*[]byte](dest[19]) = []byte(`{"trace_id":"abc"}`)
+	*mustBe[**string](dest[20]) = &snapshotID
+	*mustBe[**time.Time](dest[21]) = &expectedCompletionAt
+	*mustBe[*string](dest[22]) = "environment-1"
 	if len(dest) > 23 {
-		*dest[23].(*int64) = 42
+		*mustBe[*int64](dest[23]) = 42
 	}
 }
 
@@ -77,14 +77,14 @@ func TestCreateWorkflowRun(t *testing.T) {
 				if strings.Contains(sql, "workflow_snapshots") {
 					require.Equal(t, []any{"snapshot-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*dest[0].(*bool) = true
+						*mustBe[*bool](dest[0]) = true
 						return nil
 					}}
 				}
 				require.Contains(t, sql, "INSERT INTO workflow_runs")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = createdAt
+					*mustBe[*time.Time](dest[0]) = createdAt
 					return nil
 				}}
 			},
@@ -108,8 +108,8 @@ func TestCreateWorkflowRun(t *testing.T) {
 		require.Len(t, insertArgs, 22)
 		require.Equal(t, run.ID, insertArgs[0])
 		require.Equal(t, domain.WfStatusPending, insertArgs[3])
-		require.JSONEq(t, `{"release":"v2"}`, string(insertArgs[15].([]byte)))
-		require.JSONEq(t, `{"trace_id":"abc"}`, string(insertArgs[18].([]byte)))
+		require.JSONEq(t, `{"release":"v2"}`, string(mustBe[[]byte](insertArgs[15])))
+		require.JSONEq(t, `{"trace_id":"abc"}`, string(mustBe[[]byte](insertArgs[18])))
 		require.Equal(t, "snapshot-1", insertArgs[19])
 	})
 
@@ -120,7 +120,7 @@ func TestCreateWorkflowRun(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				require.Contains(t, sql, "workflow_snapshots")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*bool) = false
+					*mustBe[*bool](dest[0]) = false
 					return nil
 				}}
 			},
@@ -227,16 +227,16 @@ func TestWorkflowRunLookupsAndScan(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflowRun(workflowRunScanFunc(func(dest ...any) error {
-			*dest[0].(*string) = "run-1"
-			*dest[1].(*string) = "workflow-1"
-			*dest[2].(*string) = "project-1"
-			*dest[3].(*domain.WorkflowRunStatus) = domain.WfStatusPending
-			*dest[4].(*string) = domain.TriggerManual
-			*dest[6].(*int) = 1
-			*dest[7].(*int) = 2
-			*dest[15].(*time.Time) = createdAt
-			*dest[16].(*[]byte) = []byte(`{}`)
-			*dest[19].(*[]byte) = []byte(`{}`)
+			*mustBe[*string](dest[0]) = "run-1"
+			*mustBe[*string](dest[1]) = "workflow-1"
+			*mustBe[*string](dest[2]) = "project-1"
+			*mustBe[*domain.WorkflowRunStatus](dest[3]) = domain.WfStatusPending
+			*mustBe[*string](dest[4]) = domain.TriggerManual
+			*mustBe[*int](dest[6]) = 1
+			*mustBe[*int](dest[7]) = 2
+			*mustBe[*time.Time](dest[15]) = createdAt
+			*mustBe[*[]byte](dest[16]) = []byte(`{}`)
+			*mustBe[*[]byte](dest[19]) = []byte(`{}`)
 			return nil
 		}))
 
@@ -264,15 +264,15 @@ func TestWorkflowRunLookupsAndScan(t *testing.T) {
 				t.Parallel()
 
 				_, err := scanWorkflowRun(workflowRunScanFunc(func(dest ...any) error {
-					*dest[0].(*string) = "run-1"
-					*dest[1].(*string) = "workflow-1"
-					*dest[2].(*string) = "project-1"
-					*dest[3].(*domain.WorkflowRunStatus) = domain.WfStatusPending
-					*dest[4].(*string) = domain.TriggerManual
-					*dest[6].(*int) = 1
-					*dest[7].(*int) = 2
-					*dest[15].(*time.Time) = time.Now().UTC()
-					*dest[tt.destIndex].(*[]byte) = []byte(`{"broken"`)
+					*mustBe[*string](dest[0]) = "run-1"
+					*mustBe[*string](dest[1]) = "workflow-1"
+					*mustBe[*string](dest[2]) = "project-1"
+					*mustBe[*domain.WorkflowRunStatus](dest[3]) = domain.WfStatusPending
+					*mustBe[*string](dest[4]) = domain.TriggerManual
+					*mustBe[*int](dest[6]) = 1
+					*mustBe[*int](dest[7]) = 2
+					*mustBe[*time.Time](dest[15]) = time.Now().UTC()
+					*mustBe[*[]byte](dest[tt.destIndex]) = []byte(`{"broken"`)
 					return nil
 				}))
 				require.Error(t, err)
@@ -435,7 +435,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 				queryRows++
 				require.True(t, strings.Contains(sql, "INSERT INTO workflow_runs") || strings.Contains(sql, "INSERT INTO workflow_step_runs"))
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = time.Now().UTC()
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -482,7 +482,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 							if queryRows == tt.failQuery {
 								return errors.New(tt.want)
 							}
-							*dest[0].(*time.Time) = time.Now().UTC()
+							*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 							return nil
 						}}
 					},
@@ -538,7 +538,7 @@ func newWorkflowRunBootstrapTx(failQuery int, failExec bool, failText string) *w
 				if queryRows == failQuery {
 					return errors.New(failText)
 				}
-				*dest[0].(*time.Time) = time.Now().UTC()
+				*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 				return nil
 			}}
 		},
@@ -662,7 +662,7 @@ func TestUpdateWorkflowRunStatusUnit(t *testing.T) {
 					},
 					queryRowFn: func(context.Context, string, ...any) pgx.Row {
 						return &mockRow{scanFn: func(dest ...any) error {
-							*dest[0].(*domain.WorkflowRunStatus) = tt.currentStatus
+							*mustBe[*domain.WorkflowRunStatus](dest[0]) = tt.currentStatus
 							return nil
 						}}
 					},
@@ -706,7 +706,7 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 				require.Contains(t, sql, "workflow_version_id = $2")
 				require.Equal(t, []any{"workflow-1", "version-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*int) = 3
+					*mustBe[*int](dest[0]) = 3
 					return nil
 				}}
 			},
@@ -726,12 +726,12 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 				require.Equal(t, []any{"workflow-1"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*dest[0].(*string) = "version-2"
-						*dest[1].(*int) = 2
-						*dest[2].(*int) = 1
-						*dest[3].(*int) = 2
-						*dest[4].(*int) = 3
-						*dest[5].(*int) = 6
+						*mustBe[*string](dest[0]) = "version-2"
+						*mustBe[*int](dest[1]) = 2
+						*mustBe[*int](dest[2]) = 1
+						*mustBe[*int](dest[3]) = 2
+						*mustBe[*int](dest[4]) = 3
+						*mustBe[*int](dest[5]) = 6
 						return nil
 					},
 				}}, nil

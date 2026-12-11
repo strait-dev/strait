@@ -65,7 +65,7 @@ func TestLogDrainAuthConfigSealing(t *testing.T) {
 		for name, v := range map[string]any{"bytes": plain, "raw message": json.RawMessage(plain), "map": map[string]string{"Authorization": headerSecret}} {
 			sealed, err := q.sealLogDrainAuthValue(v)
 			require.NoError(t, err, name)
-			assert.NotContains(t, string(sealed.([]byte)), headerSecret, name)
+			assert.NotContains(t, string(mustBe[[]byte](sealed)), headerSecret, name)
 		}
 	})
 }

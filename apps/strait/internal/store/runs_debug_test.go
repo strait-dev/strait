@@ -70,7 +70,7 @@ func TestGetDebugBundle_DBG020(t *testing.T) {
 				require.Len(t,
 					dest, 1)
 
-				*dest[0].(**time.Time) = nil
+				*mustBe[**time.Time](dest[0]) = nil
 				return nil
 			}}
 		}
@@ -78,20 +78,20 @@ func TestGetDebugBundle_DBG020(t *testing.T) {
 			require.Len(t,
 				dest, 38)
 
-			*dest[0].(*string) = "run-1"
-			*dest[1].(*string) = "job-1"
-			*dest[2].(*string) = "proj-1"
-			*dest[3].(*domain.RunStateName) = domain.RunStateCompleted
-			*dest[4].(*int) = 1
-			*dest[5].(*[]byte) = json.RawMessage(`{"input":true}`)
-			*dest[6].(*[]byte) = json.RawMessage(`{"ok":true}`)
-			*dest[7].(*[]byte) = json.RawMessage(`{"m":"v"}`)
-			*dest[10].(*string) = domain.TriggerManual
-			*dest[18].(*int) = 5
-			*dest[20].(*int) = 2
-			*dest[21].(*time.Time) = now
-			*dest[24].(*bool) = true
-			*dest[26].(*int) = 0
+			*mustBe[*string](dest[0]) = "run-1"
+			*mustBe[*string](dest[1]) = "job-1"
+			*mustBe[*string](dest[2]) = "proj-1"
+			*mustBe[*domain.RunStateName](dest[3]) = domain.RunStateCompleted
+			*mustBe[*int](dest[4]) = 1
+			*mustBe[*[]byte](dest[5]) = json.RawMessage(`{"input":true}`)
+			*mustBe[*[]byte](dest[6]) = json.RawMessage(`{"ok":true}`)
+			*mustBe[*[]byte](dest[7]) = json.RawMessage(`{"m":"v"}`)
+			*mustBe[*string](dest[10]) = domain.TriggerManual
+			*mustBe[*int](dest[18]) = 5
+			*mustBe[*int](dest[20]) = 2
+			*mustBe[*time.Time](dest[21]) = now
+			*mustBe[*bool](dest[24]) = true
+			*mustBe[*int](dest[26]) = 0
 			// dest[26] = tags, dest[27] = job_version_id, dest[28] = created_by, dest[29] = batch_id, dest[30] = concurrency_key, dest[31] = execution_mode
 			return nil
 		}}
@@ -102,38 +102,38 @@ func TestGetDebugBundle_DBG020(t *testing.T) {
 		case strings.Contains(sql, "FROM run_events"):
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*dest[0].(*string) = "evt-1"
-					*dest[1].(*string) = "run-1"
-					*dest[2].(*domain.EventType) = domain.EventLog
+					*mustBe[*string](dest[0]) = "evt-1"
+					*mustBe[*string](dest[1]) = "run-1"
+					*mustBe[*domain.EventType](dest[2]) = domain.EventLog
 					level := "info"
-					*dest[3].(**string) = &level
-					*dest[4].(*string) = "hello"
-					*dest[5].(*[]byte) = json.RawMessage(`{"k":"v"}`)
-					*dest[6].(*time.Time) = now
+					*mustBe[**string](dest[3]) = &level
+					*mustBe[*string](dest[4]) = "hello"
+					*mustBe[*[]byte](dest[5]) = json.RawMessage(`{"k":"v"}`)
+					*mustBe[*time.Time](dest[6]) = now
 					return nil
 				},
 			}}, nil
 		case strings.Contains(sql, "FROM run_checkpoints"):
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*dest[0].(*string) = "cp-1"
-					*dest[1].(*string) = "run-1"
-					*dest[2].(*int) = 1
-					*dest[3].(*string) = "sdk"
-					*dest[4].(*[]byte) = json.RawMessage(`{"step":1}`)
-					*dest[5].(*time.Time) = now
+					*mustBe[*string](dest[0]) = "cp-1"
+					*mustBe[*string](dest[1]) = "run-1"
+					*mustBe[*int](dest[2]) = 1
+					*mustBe[*string](dest[3]) = "sdk"
+					*mustBe[*[]byte](dest[4]) = json.RawMessage(`{"step":1}`)
+					*mustBe[*time.Time](dest[5]) = now
 					return nil
 				},
 			}}, nil
 		case strings.Contains(sql, "FROM run_outputs"):
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*dest[0].(*string) = "out-1"
-					*dest[1].(*string) = "run-1"
-					*dest[2].(*string) = "result"
-					*dest[3].(*[]byte) = json.RawMessage(`{"type":"object"}`)
-					*dest[4].(*[]byte) = json.RawMessage(`{"done":true}`)
-					*dest[5].(*time.Time) = now
+					*mustBe[*string](dest[0]) = "out-1"
+					*mustBe[*string](dest[1]) = "run-1"
+					*mustBe[*string](dest[2]) = "result"
+					*mustBe[*[]byte](dest[3]) = json.RawMessage(`{"type":"object"}`)
+					*mustBe[*[]byte](dest[4]) = json.RawMessage(`{"done":true}`)
+					*mustBe[*time.Time](dest[5]) = now
 					return nil
 				},
 			}}, nil
@@ -201,7 +201,7 @@ func TestGetDebugBundle_MaskedRun_ReturnsNotFound(t *testing.T) {
 			sql, "visible_until")
 
 		return &mockRow{scanFn: func(dest ...any) error {
-			*dest[0].(**time.Time) = &masked
+			*mustBe[**time.Time](dest[0]) = &masked
 			return nil
 		}}
 	}}

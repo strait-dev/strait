@@ -53,7 +53,7 @@ func TestPartitionExists(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*bool) = true
+					*mustBe[*bool](dest[0]) = true
 					return nil
 				}}
 			},
@@ -80,7 +80,7 @@ func TestPartitionListsAndCounts(t *testing.T) {
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*dest[0].(*string) = "enqueue_outbox_history_p2026_01"
+						*mustBe[*string](dest[0]) = "enqueue_outbox_history_p2026_01"
 						return nil
 					},
 				}}, nil
@@ -144,11 +144,11 @@ func TestPartitionListsAndCounts(t *testing.T) {
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "COUNT(*)") {
 						require.Empty(t, args)
-						*dest[0].(*int64) = 11
+						*mustBe[*int64](dest[0]) = 11
 						return nil
 					}
 					require.Equal(t, []any{"enqueue_outbox_history_p2026_01"}, args)
-					*dest[0].(*int64) = 12
+					*mustBe[*int64](dest[0]) = 12
 					return nil
 				}}
 			},
@@ -218,7 +218,7 @@ func TestPartitionDropWithTimeout(t *testing.T) {
 		}
 		tx.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 				return nil
 			}}
 		}
@@ -264,7 +264,7 @@ func TestPartitionDropWithTimeout(t *testing.T) {
 						if tc.queryErr != nil {
 							return tc.queryErr
 						}
-						*dest[0].(*bool) = tc.known
+						*mustBe[*bool](dest[0]) = tc.known
 						return nil
 					}}
 				}
@@ -293,10 +293,10 @@ func TestPartitionDropIfEmptyWithTimeout(t *testing.T) {
 			queryCalls++
 			return &mockRow{scanFn: func(dest ...any) error {
 				if queryCalls == 1 {
-					*dest[0].(*bool) = true
+					*mustBe[*bool](dest[0]) = true
 					return nil
 				}
-				*dest[0].(*int64) = 0
+				*mustBe[*int64](dest[0]) = 0
 				return nil
 			}}
 		}
@@ -321,10 +321,10 @@ func TestPartitionDropIfEmptyWithTimeout(t *testing.T) {
 			queryCalls++
 			return &mockRow{scanFn: func(dest ...any) error {
 				if queryCalls == 1 {
-					*dest[0].(*bool) = true
+					*mustBe[*bool](dest[0]) = true
 					return nil
 				}
-				*dest[0].(*int64) = 4
+				*mustBe[*int64](dest[0]) = 4
 				return nil
 			}}
 		}
@@ -402,10 +402,10 @@ func TestPartitionDropIfEmptyWithTimeout(t *testing.T) {
 							return tc.queryErr
 						}
 						if queryCalls == 1 {
-							*dest[0].(*bool) = tc.known
+							*mustBe[*bool](dest[0]) = tc.known
 							return nil
 						}
-						*dest[0].(*int64) = tc.count
+						*mustBe[*int64](dest[0]) = tc.count
 						return nil
 					}}
 				}

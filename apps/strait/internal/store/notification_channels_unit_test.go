@@ -29,14 +29,14 @@ func notificationChannelScanFn(t *testing.T, q *Queries, now time.Time, id, proj
 			require.NoError(t, err)
 		}
 
-		*dest[0].(*string) = id
-		*dest[1].(*string) = projectID
-		*dest[2].(*string) = "slack"
-		*dest[3].(*string) = "Ops"
-		*dest[4].(*json.RawMessage) = json.RawMessage(config)
-		*dest[5].(*bool) = enabled
-		*dest[6].(*time.Time) = now
-		*dest[7].(*time.Time) = now.Add(time.Minute)
+		*mustBe[*string](dest[0]) = id
+		*mustBe[*string](dest[1]) = projectID
+		*mustBe[*string](dest[2]) = "slack"
+		*mustBe[*string](dest[3]) = "Ops"
+		*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(config)
+		*mustBe[*bool](dest[5]) = enabled
+		*mustBe[*time.Time](dest[6]) = now
+		*mustBe[*time.Time](dest[7]) = now.Add(time.Minute)
 		return nil
 	}
 }
@@ -47,29 +47,29 @@ func notificationDeliveryScanFn(now time.Time, includeClaimFields bool) func(des
 		nextRetry := now.Add(time.Minute)
 		deliveredAt := now.Add(2 * time.Minute)
 
-		*dest[0].(*string) = "delivery-1"
-		*dest[1].(*string) = "channel-1"
-		*dest[2].(*string) = "project-1"
-		*dest[3].(*string) = domain.NotificationEventCostAnomaly
-		*dest[4].(*json.RawMessage) = json.RawMessage(`{"run_id":"run-1"}`)
-		*dest[5].(*string) = "processing"
-		*dest[6].(*int) = 2
-		*dest[7].(*int) = 5
-		*dest[8].(**string) = &lastError
-		*dest[9].(**time.Time) = &nextRetry
-		*dest[10].(**time.Time) = &deliveredAt
+		*mustBe[*string](dest[0]) = "delivery-1"
+		*mustBe[*string](dest[1]) = "channel-1"
+		*mustBe[*string](dest[2]) = "project-1"
+		*mustBe[*string](dest[3]) = domain.NotificationEventCostAnomaly
+		*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"run_id":"run-1"}`)
+		*mustBe[*string](dest[5]) = "processing"
+		*mustBe[*int](dest[6]) = 2
+		*mustBe[*int](dest[7]) = 5
+		*mustBe[**string](dest[8]) = &lastError
+		*mustBe[**time.Time](dest[9]) = &nextRetry
+		*mustBe[**time.Time](dest[10]) = &deliveredAt
 
 		if includeClaimFields {
 			leaseExpiry := now.Add(3 * time.Minute)
-			*dest[11].(*string) = "claim-token"
-			*dest[12].(**time.Time) = &leaseExpiry
-			*dest[13].(*time.Time) = now
-			*dest[14].(*time.Time) = now.Add(time.Second)
+			*mustBe[*string](dest[11]) = "claim-token"
+			*mustBe[**time.Time](dest[12]) = &leaseExpiry
+			*mustBe[*time.Time](dest[13]) = now
+			*mustBe[*time.Time](dest[14]) = now.Add(time.Second)
 			return nil
 		}
 
-		*dest[11].(*time.Time) = now
-		*dest[12].(*time.Time) = now.Add(time.Second)
+		*mustBe[*time.Time](dest[11]) = now
+		*mustBe[*time.Time](dest[12]) = now.Add(time.Second)
 		return nil
 	}
 }
@@ -116,13 +116,13 @@ func TestNotificationChannelCreateAndProjectLimitUnit(t *testing.T) {
 		case strings.Contains(sql, "pg_try_advisory_xact_lock"):
 			require.Equal(t, "notification_channel_limit:project-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "notification_channels"):
 			require.Equal(t, "project-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		case strings.Contains(sql, "INSERT INTO notification_channels"):
@@ -131,10 +131,10 @@ func TestNotificationChannelCreateAndProjectLimitUnit(t *testing.T) {
 			require.Equal(t, "slack", args[2])
 			require.Equal(t, "Ops", args[3])
 			require.NotEqual(t, json.RawMessage(`{"url":"https://example.com/hook"}`), args[4])
-			require.True(t, args[5].(bool))
+			require.True(t, mustBe[bool](args[5]))
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = now
-				*dest[1].(*time.Time) = now.Add(time.Minute)
+				*mustBe[*time.Time](dest[0]) = now
+				*mustBe[*time.Time](dest[1]) = now.Add(time.Minute)
 				return nil
 			}}
 		default:
@@ -161,9 +161,9 @@ func TestNotificationChannelCreateAndProjectLimitUnit(t *testing.T) {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 			case strings.Contains(sql, "COUNT(*)"):
-				*dest[0].(*int) = 3
+				*mustBe[*int](dest[0]) = 3
 			default:
 				require.Failf(t, "unexpected query", "%s", sql)
 			}
@@ -193,10 +193,10 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 		case strings.Contains(sql, "UPDATE notification_channels"):
 			require.Equal(t, []any{"channel-1", "Renamed", "email"}, args[:3])
 			require.NotEmpty(t, args[3])
-			require.False(t, args[4].(bool))
+			require.False(t, mustBe[bool](args[4]))
 			require.Equal(t, unitScopeProjectID, args[5])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = now.Add(2 * time.Minute)
+				*mustBe[*time.Time](dest[0]) = now.Add(2 * time.Minute)
 				return nil
 			}}
 		default:
@@ -390,14 +390,14 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 		require.Equal(t, "channel-1", args[1])
 		require.Equal(t, "project-1", args[2])
 		require.Equal(t, domain.NotificationEventCostAnomaly, args[3])
-		require.JSONEq(t, `{"run_id":"run-1"}`, string(args[4].(json.RawMessage)))
+		require.JSONEq(t, `{"run_id":"run-1"}`, string(mustBe[json.RawMessage](args[4])))
 		require.Equal(t, "pending", args[5])
 		require.Equal(t, 3, args[6])
 		require.Nil(t, args[7])
 		require.Equal(t, "dedupe-1", args[8])
 		return &mockRow{scanFn: func(dest ...any) error {
-			*dest[0].(*time.Time) = now
-			*dest[1].(*time.Time) = now.Add(time.Second)
+			*mustBe[*time.Time](dest[0]) = now
+			*mustBe[*time.Time](dest[1]) = now.Add(time.Second)
 			return nil
 		}}
 	}

@@ -44,10 +44,10 @@ func TestAuditEventsDMLRestricted_ChecksTableAndColumnPrivileges(t *testing.T) {
 					}
 					return &mockRow{
 						scanFn: func(dest ...any) error {
-							*dest[0].(*bool) = tc.hasUpdate
-							*dest[1].(*bool) = tc.hasDelete
-							*dest[2].(*bool) = tc.hasTruncate
-							*dest[3].(*bool) = tc.hasColumnUpdate
+							*mustBe[*bool](dest[0]) = tc.hasUpdate
+							*mustBe[*bool](dest[1]) = tc.hasDelete
+							*mustBe[*bool](dest[2]) = tc.hasTruncate
+							*mustBe[*bool](dest[3]) = tc.hasColumnUpdate
 							return nil
 						},
 					}

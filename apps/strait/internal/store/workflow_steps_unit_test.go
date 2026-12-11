@@ -34,41 +34,41 @@ func fillWorkflowStepDest(dest []any, id string, createdAt time.Time) {
 	costGateDefaultAction := "skip"
 	compensationJobID := "compensate-job-1"
 
-	*dest[0].(*string) = id
-	*dest[1].(*string) = "workflow-1"
-	*dest[2].(**string) = &jobID
-	*dest[3].(*string) = "step-a"
-	*dest[4].(*[]string) = []string{"root"}
-	*dest[5].(*[]byte) = []byte(`{"if":true}`)
-	*dest[6].(*string) = string(domain.SkipDependents)
-	*dest[7].(*[]byte) = []byte(`{"payload":true}`)
-	*dest[8].(*string) = string(domain.WorkflowStepTypeWaitForEvent)
-	*dest[9].(*int) = 60
-	*dest[10].(*[]string) = []string{"user-1"}
-	*dest[11].(*int) = 3
-	*dest[12].(*string) = string(domain.RetryBackoffFixed)
-	*dest[13].(*int) = 5
-	*dest[14].(*int) = 120
-	*dest[15].(*int) = 300
-	*dest[16].(*string) = ".result"
-	*dest[17].(**string) = &subWorkflowID
-	*dest[18].(*int) = 2
-	*dest[19].(**string) = &eventKey
-	*dest[20].(*int) = 3600
-	*dest[21].(**string) = &eventNotifyURL
-	*dest[22].(*[]byte) = []byte(`{"has":["state"]}`)
-	*dest[23].(*int) = 90
-	*dest[24].(**string) = &eventEmitKey
-	*dest[25].(**string) = &concurrencyKey
-	*dest[26].(**string) = &resourceClass
-	*dest[27].(**int64) = &costGateThreshold
-	*dest[28].(**int) = &costGateTimeout
-	*dest[29].(**string) = &costGateDefaultAction
-	*dest[30].(*int) = 180
-	*dest[31].(*[]byte) = []byte(`{"on_complete":true}`)
-	*dest[32].(**string) = &compensationJobID
-	*dest[33].(*int) = 15
-	*dest[34].(*time.Time) = createdAt
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "workflow-1"
+	*mustBe[**string](dest[2]) = &jobID
+	*mustBe[*string](dest[3]) = "step-a"
+	*mustBe[*[]string](dest[4]) = []string{"root"}
+	*mustBe[*[]byte](dest[5]) = []byte(`{"if":true}`)
+	*mustBe[*string](dest[6]) = string(domain.SkipDependents)
+	*mustBe[*[]byte](dest[7]) = []byte(`{"payload":true}`)
+	*mustBe[*string](dest[8]) = string(domain.WorkflowStepTypeWaitForEvent)
+	*mustBe[*int](dest[9]) = 60
+	*mustBe[*[]string](dest[10]) = []string{"user-1"}
+	*mustBe[*int](dest[11]) = 3
+	*mustBe[*string](dest[12]) = string(domain.RetryBackoffFixed)
+	*mustBe[*int](dest[13]) = 5
+	*mustBe[*int](dest[14]) = 120
+	*mustBe[*int](dest[15]) = 300
+	*mustBe[*string](dest[16]) = ".result"
+	*mustBe[**string](dest[17]) = &subWorkflowID
+	*mustBe[*int](dest[18]) = 2
+	*mustBe[**string](dest[19]) = &eventKey
+	*mustBe[*int](dest[20]) = 3600
+	*mustBe[**string](dest[21]) = &eventNotifyURL
+	*mustBe[*[]byte](dest[22]) = []byte(`{"has":["state"]}`)
+	*mustBe[*int](dest[23]) = 90
+	*mustBe[**string](dest[24]) = &eventEmitKey
+	*mustBe[**string](dest[25]) = &concurrencyKey
+	*mustBe[**string](dest[26]) = &resourceClass
+	*mustBe[**int64](dest[27]) = &costGateThreshold
+	*mustBe[**int](dest[28]) = &costGateTimeout
+	*mustBe[**string](dest[29]) = &costGateDefaultAction
+	*mustBe[*int](dest[30]) = 180
+	*mustBe[*[]byte](dest[31]) = []byte(`{"on_complete":true}`)
+	*mustBe[**string](dest[32]) = &compensationJobID
+	*mustBe[*int](dest[33]) = 15
+	*mustBe[*time.Time](dest[34]) = createdAt
 }
 
 func TestCreateWorkflowStep(t *testing.T) {
@@ -84,7 +84,7 @@ func TestCreateWorkflowStep(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO workflow_steps")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = createdAt
+					*mustBe[*time.Time](dest[0]) = createdAt
 					return nil
 				}}
 			},
@@ -136,7 +136,7 @@ func TestCreateWorkflowStep(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = time.Now().UTC()
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -167,8 +167,8 @@ func TestCreateWorkflowStep(t *testing.T) {
 
 		require.NoError(t, New(db).CreateWorkflowStep(context.Background(), step))
 		require.Equal(t, "job-1", insertArgs[2])
-		require.JSONEq(t, `{"if":true}`, string(insertArgs[5].(json.RawMessage)))
-		require.JSONEq(t, `{"input":1}`, string(insertArgs[7].(json.RawMessage)))
+		require.JSONEq(t, `{"if":true}`, string(mustBe[json.RawMessage](insertArgs[5])))
+		require.JSONEq(t, `{"input":1}`, string(mustBe[json.RawMessage](insertArgs[7])))
 		require.Equal(t, string(domain.WorkflowStepTypeSleep), insertArgs[8])
 		require.Equal(t, []string{"user-1"}, insertArgs[10])
 		require.Equal(t, "sub-workflow-1", insertArgs[17])
@@ -179,7 +179,7 @@ func TestCreateWorkflowStep(t *testing.T) {
 		require.Equal(t, int64(12_000), insertArgs[26])
 		require.Equal(t, 45, insertArgs[27])
 		require.Equal(t, "skip", insertArgs[28])
-		require.JSONEq(t, `{"on_complete":true}`, string(insertArgs[30].(json.RawMessage)))
+		require.JSONEq(t, `{"on_complete":true}`, string(mustBe[json.RawMessage](insertArgs[30])))
 		require.Equal(t, "compensate-job-1", insertArgs[31])
 	})
 
@@ -374,15 +374,15 @@ func TestScanWorkflowStep(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflowStep(workflowStepScanFunc(func(dest ...any) error {
-			*dest[0].(*string) = "step-1"
-			*dest[1].(*string) = "workflow-1"
-			*dest[3].(*string) = "step-a"
-			*dest[4].(*[]string) = []string{}
-			*dest[6].(*string) = string(domain.FailWorkflow)
-			*dest[8].(*string) = string(domain.WorkflowStepTypeJob)
-			*dest[10].(*[]string) = []string{}
-			*dest[12].(*string) = string(domain.RetryBackoffExponential)
-			*dest[34].(*time.Time) = createdAt
+			*mustBe[*string](dest[0]) = "step-1"
+			*mustBe[*string](dest[1]) = "workflow-1"
+			*mustBe[*string](dest[3]) = "step-a"
+			*mustBe[*[]string](dest[4]) = []string{}
+			*mustBe[*string](dest[6]) = string(domain.FailWorkflow)
+			*mustBe[*string](dest[8]) = string(domain.WorkflowStepTypeJob)
+			*mustBe[*[]string](dest[10]) = []string{}
+			*mustBe[*string](dest[12]) = string(domain.RetryBackoffExponential)
+			*mustBe[*time.Time](dest[34]) = createdAt
 			return nil
 		}))
 		require.NoError(t, err)

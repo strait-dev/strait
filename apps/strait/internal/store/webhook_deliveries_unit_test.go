@@ -17,19 +17,19 @@ import (
 
 func webhookDeliveryScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
 	return func(dest ...any) error {
-		*dest[0].(*string) = "delivery-1"
-		*dest[3].(*string) = "https://example.com/webhook"
-		*dest[5].(*string) = domain.WebhookStatusPending
-		*dest[6].(*int) = 1
-		*dest[7].(*int) = 3
-		*dest[12].(*time.Time) = now
-		*dest[13].(*time.Time) = now.Add(time.Second)
-		*dest[18].(*string) = "project-1"
+		*mustBe[*string](dest[0]) = "delivery-1"
+		*mustBe[*string](dest[3]) = "https://example.com/webhook"
+		*mustBe[*string](dest[5]) = domain.WebhookStatusPending
+		*mustBe[*int](dest[6]) = 1
+		*mustBe[*int](dest[7]) = 3
+		*mustBe[*time.Time](dest[12]) = now
+		*mustBe[*time.Time](dest[13]) = now.Add(time.Second)
+		*mustBe[*string](dest[18]) = "project-1"
 		if len(dest) > 19 {
-			*dest[19].(*string) = "project-1"
+			*mustBe[*string](dest[19]) = "project-1"
 		}
 		if len(dest) > 20 {
-			*dest[20].(*string) = "org-1"
+			*mustBe[*string](dest[20]) = "org-1"
 		}
 
 		if !withOptionalFields {
@@ -49,22 +49,22 @@ func webhookDeliveryScanFn(now time.Time, withOptionalFields bool) func(dest ...
 		claimToken := "claim-token"
 		leaseExpiresAt := now.Add(3 * time.Minute)
 
-		*dest[1].(**string) = &runID
-		*dest[2].(**string) = &jobID
-		*dest[4].(**string) = &retryPolicy
-		*dest[8].(**int) = &statusCode
-		*dest[9].(**string) = &lastError
-		*dest[10].(**time.Time) = &nextRetry
-		*dest[11].(**time.Time) = &deliveredAt
-		*dest[14].(**string) = &eventTriggerID
-		*dest[15].(**string) = &subscriptionID
-		*dest[16].(*[]byte) = []byte(`{"payload":true}`)
-		*dest[17].(**string) = &webhookSecret
+		*mustBe[**string](dest[1]) = &runID
+		*mustBe[**string](dest[2]) = &jobID
+		*mustBe[**string](dest[4]) = &retryPolicy
+		*mustBe[**int](dest[8]) = &statusCode
+		*mustBe[**string](dest[9]) = &lastError
+		*mustBe[**time.Time](dest[10]) = &nextRetry
+		*mustBe[**time.Time](dest[11]) = &deliveredAt
+		*mustBe[**string](dest[14]) = &eventTriggerID
+		*mustBe[**string](dest[15]) = &subscriptionID
+		*mustBe[*[]byte](dest[16]) = []byte(`{"payload":true}`)
+		*mustBe[**string](dest[17]) = &webhookSecret
 		if len(dest) > 21 {
-			*dest[21].(**string) = &claimToken
+			*mustBe[**string](dest[21]) = &claimToken
 		}
 		if len(dest) > 22 {
-			*dest[22].(**time.Time) = &leaseExpiresAt
+			*mustBe[**time.Time](dest[22]) = &leaseExpiresAt
 		}
 		return nil
 	}
@@ -83,8 +83,8 @@ func TestWebhookDeliveryCreateAndPayloadUnit(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO webhook_deliveries")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = now
-					*dest[1].(*time.Time) = now
+					*mustBe[*time.Time](dest[0]) = now
+					*mustBe[*time.Time](dest[1]) = now
 					return nil
 				}}
 			},
@@ -178,9 +178,9 @@ func TestWebhookDeliveryRunWebhookUnit(t *testing.T) {
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					nextRetry := now.Add(time.Minute)
-					*dest[0].(**time.Time) = &nextRetry
-					*dest[1].(*time.Time) = now
-					*dest[2].(*time.Time) = now
+					*mustBe[**time.Time](dest[0]) = &nextRetry
+					*mustBe[*time.Time](dest[1]) = now
+					*mustBe[*time.Time](dest[2]) = now
 					return nil
 				}}
 			},
@@ -196,7 +196,7 @@ func TestWebhookDeliveryRunWebhookUnit(t *testing.T) {
 		require.Equal(t, 3, d.MaxAttempts)
 		require.Equal(t, domain.WebhookRetryPolicyExponential, d.RetryPolicy)
 		require.Equal(t, "secret", args[8])
-		require.Contains(t, string(args[9].([]byte)), `"run_id":"run-1"`)
+		require.Contains(t, string(mustBe[[]byte](args[9])), `"run_id":"run-1"`)
 		require.Equal(t, "run.completed", args[10])
 		require.Equal(t, "project-1", args[11])
 
@@ -222,7 +222,7 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 				require.Contains(t, sql, "UPDATE webhook_deliveries")
 				require.NotEmpty(t, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*time.Time) = now
+					*mustBe[*time.Time](dest[0]) = now
 					return nil
 				}}
 			},
@@ -460,7 +460,7 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 			},
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*int64) = 6
+					*mustBe[*int64](dest[0]) = 6
 					return nil
 				}}
 			},

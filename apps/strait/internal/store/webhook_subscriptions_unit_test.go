@@ -16,13 +16,13 @@ import (
 
 func webhookSubscriptionScanFn(now time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		*dest[0].(*string) = "sub-1"
-		*dest[1].(*string) = "project-1"
-		*dest[2].(*string) = "https://example.com/webhook"
-		*dest[3].(*[]string) = []string{domain.WebhookEventRunCompleted, domain.WebhookEventRunFailed}
-		*dest[4].(*string) = "secret-current"
-		*dest[5].(*bool) = true
-		*dest[6].(*time.Time) = now
+		*mustBe[*string](dest[0]) = "sub-1"
+		*mustBe[*string](dest[1]) = "project-1"
+		*mustBe[*string](dest[2]) = "https://example.com/webhook"
+		*mustBe[*[]string](dest[3]) = []string{domain.WebhookEventRunCompleted, domain.WebhookEventRunFailed}
+		*mustBe[*string](dest[4]) = "secret-current"
+		*mustBe[*bool](dest[5]) = true
+		*mustBe[*time.Time](dest[6]) = now
 		return nil
 	}
 }
@@ -36,26 +36,26 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	db.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 		switch {
 		case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-			require.Contains(t, args[0].(string), "webhook_")
+			require.Contains(t, mustBe[string](args[0]), "webhook_")
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 				return nil
 			}}
 		case strings.Contains(sql, "current_setting"):
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*string), *dest[1].(*string) = "project-ctx", ""
+				*mustBe[*string](dest[0]), *mustBe[*string](dest[1]) = "project-ctx", ""
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "projects WHERE org_id"):
 			require.Equal(t, "org-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "WHERE project_id = $1 AND active = true"):
 			require.Equal(t, "project-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		case strings.Contains(sql, "INSERT INTO webhook_subscriptions"):
@@ -65,9 +65,9 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 			require.Equal(t, "https://example.com/webhook", args[2])
 			require.Equal(t, []string{domain.WebhookEventRunCompleted}, args[3])
 			require.Equal(t, "secret-current", args[4])
-			require.True(t, args[5].(bool))
+			require.True(t, mustBe[bool](args[5]))
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = now
+				*mustBe[*time.Time](dest[0]) = now
 				return nil
 			}}
 		default:
@@ -111,11 +111,11 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 			case strings.Contains(sql, "current_setting"):
-				*dest[0].(*string), *dest[1].(*string) = "", ""
+				*mustBe[*string](dest[0]), *mustBe[*string](dest[1]) = "", ""
 			case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "projects WHERE org_id"):
-				*dest[0].(*int) = 3
+				*mustBe[*int](dest[0]) = 3
 			default:
 				require.Failf(t, "unexpected query", "%s", sql)
 			}
@@ -143,9 +143,9 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 			case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "WHERE project_id = $1 AND active = true"):
-				*dest[0].(*int) = 2
+				*mustBe[*int](dest[0]) = 2
 			default:
 				require.Failf(t, "unexpected query", "%s", sql)
 			}
@@ -229,9 +229,9 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 			require.Equal(t, []any{"sub-1"}, args)
 			return &mockRow{scanFn: func(dest ...any) error {
 				prev := "secret-previous"
-				*dest[0].(*string) = "secret-current"
-				*dest[1].(**string) = &prev
-				*dest[2].(**time.Time) = &grace
+				*mustBe[*string](dest[0]) = "secret-current"
+				*mustBe[**string](dest[1]) = &prev
+				*mustBe[**time.Time](dest[2]) = &grace
 				return nil
 			}}
 		default:
@@ -413,7 +413,7 @@ func TestInPlatformScopeJoinsTheRestoreErrorUnit(t *testing.T) {
 	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
 		require.Contains(t, sql, "current_setting")
 		return &mockRow{scanFn: func(dest ...any) error {
-			*dest[0].(*string), *dest[1].(*string) = "project-ctx", ""
+			*mustBe[*string](dest[0]), *mustBe[*string](dest[1]) = "project-ctx", ""
 			return nil
 		}}
 	}

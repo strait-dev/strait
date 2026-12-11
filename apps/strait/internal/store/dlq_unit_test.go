@@ -17,7 +17,7 @@ import (
 func dlqRunScanFn(now time.Time, includeOptional bool) func(dest ...any) error {
 	return func(dest ...any) error {
 		fillRunScanDest(dest, now, includeOptional)
-		*dest[3].(*domain.RunStateName) = domain.RunStateDeadLetter
+		*mustBe[*domain.RunStateName](dest[3]) = domain.RunStateDeadLetter
 		return nil
 	}
 }
@@ -137,10 +137,10 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 				require.Empty(t, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*dest[0].(*string) = "job-1"
-						*dest[1].(*string) = "https://example.com/webhook"
-						*dest[2].(*int) = 5
-						*dest[3].(*int) = 3
+						*mustBe[*string](dest[0]) = "job-1"
+						*mustBe[*string](dest[1]) = "https://example.com/webhook"
+						*mustBe[*int](dest[2]) = 5
+						*mustBe[*int](dest[3]) = 3
 						return nil
 					},
 				}}, nil
@@ -177,7 +177,7 @@ func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 				require.Contains(t, sql, "state = 'dead_letter'")
 				require.Equal(t, []any{"run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*int64) = 1
+					*mustBe[*int64](dest[0]) = 1
 					return nil
 				}}
 			},
@@ -221,8 +221,8 @@ func TestDLQUnmaskAndPurgeUnit(t *testing.T) {
 							if tt.loadErr != nil {
 								return tt.loadErr
 							}
-							*dest[0].(*domain.RunStateName) = tt.loadStatus
-							*dest[1].(*int) = 2
+							*mustBe[*domain.RunStateName](dest[0]) = tt.loadStatus
+							*mustBe[*int](dest[1]) = 2
 							return nil
 						}}
 					},

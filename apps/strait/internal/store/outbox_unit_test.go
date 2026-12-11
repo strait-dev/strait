@@ -18,18 +18,18 @@ func fillOutboxRowDest(dest []any, id string, createdAt time.Time) {
 	scheduledAt := createdAt.Add(time.Hour)
 	retryOf := "source-outbox"
 
-	*dest[0].(*string) = id
-	*dest[1].(*string) = "project-1"
-	*dest[2].(*string) = "job-1"
-	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
-	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
-	*dest[5].(**string) = &idempotencyKey
-	*dest[6].(**time.Time) = &scheduledAt
-	*dest[7].(*int) = 7
-	*dest[8].(*time.Time) = createdAt
-	*dest[9].(**string) = &retryOf
-	*dest[10].(*string) = "worker"
-	*dest[11].(*string) = "critical"
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[2]) = "job-1"
+	*mustBe[*json.RawMessage](dest[3]) = json.RawMessage(`{"payload":true}`)
+	*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"meta":true}`)
+	*mustBe[**string](dest[5]) = &idempotencyKey
+	*mustBe[**time.Time](dest[6]) = &scheduledAt
+	*mustBe[*int](dest[7]) = 7
+	*mustBe[*time.Time](dest[8]) = createdAt
+	*mustBe[**string](dest[9]) = &retryOf
+	*mustBe[*string](dest[10]) = "worker"
+	*mustBe[*string](dest[11]) = "critical"
 }
 
 func fillQuarantinedOutboxDest(dest []any, id string, createdAt time.Time) {
@@ -38,18 +38,18 @@ func fillQuarantinedOutboxDest(dest []any, id string, createdAt time.Time) {
 	consumedAt := createdAt.Add(2 * time.Hour)
 	retryOf := "source-outbox"
 
-	*dest[0].(*string) = id
-	*dest[1].(*string) = "project-1"
-	*dest[2].(*string) = "job-1"
-	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
-	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
-	*dest[5].(**string) = &idempotencyKey
-	*dest[6].(**time.Time) = &scheduledAt
-	*dest[7].(*int) = 7
-	*dest[8].(*time.Time) = createdAt
-	*dest[9].(*time.Time) = consumedAt
-	*dest[10].(*string) = "terminal failure"
-	*dest[11].(**string) = &retryOf
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[2]) = "job-1"
+	*mustBe[*json.RawMessage](dest[3]) = json.RawMessage(`{"payload":true}`)
+	*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"meta":true}`)
+	*mustBe[**string](dest[5]) = &idempotencyKey
+	*mustBe[**time.Time](dest[6]) = &scheduledAt
+	*mustBe[*int](dest[7]) = 7
+	*mustBe[*time.Time](dest[8]) = createdAt
+	*mustBe[*time.Time](dest[9]) = consumedAt
+	*mustBe[*string](dest[10]) = "terminal failure"
+	*mustBe[**string](dest[11]) = &retryOf
 }
 
 func fillOutboxRowStateDest(dest []any, createdAt time.Time, quarantined bool) {
@@ -59,20 +59,20 @@ func fillOutboxRowStateDest(dest []any, createdAt time.Time, quarantined bool) {
 	errText := "terminal failure"
 	retryOf := "source-outbox"
 
-	*dest[0].(*string) = "outbox-1"
-	*dest[1].(*string) = "project-1"
-	*dest[2].(*string) = "job-1"
-	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
-	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
-	*dest[5].(**string) = &idempotencyKey
-	*dest[6].(**time.Time) = &scheduledAt
-	*dest[7].(*int) = 7
-	*dest[8].(*time.Time) = createdAt
+	*mustBe[*string](dest[0]) = "outbox-1"
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[2]) = "job-1"
+	*mustBe[*json.RawMessage](dest[3]) = json.RawMessage(`{"payload":true}`)
+	*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"meta":true}`)
+	*mustBe[**string](dest[5]) = &idempotencyKey
+	*mustBe[**time.Time](dest[6]) = &scheduledAt
+	*mustBe[*int](dest[7]) = 7
+	*mustBe[*time.Time](dest[8]) = createdAt
 	if quarantined {
-		*dest[9].(**time.Time) = &consumedAt
-		*dest[10].(**string) = &errText
+		*mustBe[**time.Time](dest[9]) = &consumedAt
+		*mustBe[**string](dest[10]) = &errText
 	}
-	*dest[11].(**string) = &retryOf
+	*mustBe[**string](dest[11]) = &retryOf
 }
 
 func fillRetryCloneDest(dest []any, id string, createdAt time.Time) {
@@ -80,16 +80,16 @@ func fillRetryCloneDest(dest []any, id string, createdAt time.Time) {
 	scheduledAt := createdAt.Add(time.Hour)
 	retryOf := "source-outbox"
 
-	*dest[0].(*string) = id
-	*dest[1].(*string) = "project-1"
-	*dest[2].(*string) = "job-1"
-	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
-	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
-	*dest[5].(**string) = &idempotencyKey
-	*dest[6].(**time.Time) = &scheduledAt
-	*dest[7].(*int) = 7
-	*dest[8].(*time.Time) = createdAt
-	*dest[9].(**string) = &retryOf
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[2]) = "job-1"
+	*mustBe[*json.RawMessage](dest[3]) = json.RawMessage(`{"payload":true}`)
+	*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"meta":true}`)
+	*mustBe[**string](dest[5]) = &idempotencyKey
+	*mustBe[**time.Time](dest[6]) = &scheduledAt
+	*mustBe[*int](dest[7]) = 7
+	*mustBe[*time.Time](dest[8]) = createdAt
+	*mustBe[**string](dest[9]) = &retryOf
 }
 
 type outboxRetryTx struct {
@@ -204,7 +204,7 @@ func TestOutboxClaimHelpers(t *testing.T) {
 func outboxLeaderRow(leader bool) func(context.Context, string, ...any) pgx.Row {
 	return func(context.Context, string, ...any) pgx.Row {
 		return &mockRow{scanFn: func(dest ...any) error {
-			*dest[0].(*bool) = leader
+			*mustBe[*bool](dest[0]) = leader
 			return nil
 		}}
 	}
@@ -311,10 +311,10 @@ func TestOutboxErrorAndMetrics(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "COUNT(*)") {
-						*dest[0].(*int) = 12
+						*mustBe[*int](dest[0]) = 12
 						return nil
 					}
-					*dest[0].(*float64) = 2.5
+					*mustBe[*float64](dest[0]) = 2.5
 					return nil
 				}}
 			},
@@ -569,7 +569,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 							fillOutboxRowStateDest(dest, time.Now().UTC(), true)
 							return nil
 						}
-						*dest[0].(*string) = "active-clone"
+						*mustBe[*string](dest[0]) = "active-clone"
 						return nil
 					}}
 				},
@@ -664,7 +664,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 					require.Equal(t, "project-1", args[1])
 					require.Equal(t, "job-1", args[2])
 					require.Equal(t, "outbox-1", args[8])
-					fillRetryCloneDest(dest, args[0].(string), createdAt.Add(time.Minute))
+					fillRetryCloneDest(dest, mustBe[string](args[0]), createdAt.Add(time.Minute))
 					return nil
 				}
 			}}
@@ -750,11 +750,11 @@ func TestOutboxHistoryMaintenance(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO enqueue_outbox_history")
 				require.Contains(t, sql, "DELETE FROM outbox_claims")
 				require.Len(t, args, 2)
-				require.WithinDuration(t, time.Now().Add(-time.Hour), args[0].(time.Time), time.Second)
+				require.WithinDuration(t, time.Now().Add(-time.Hour), mustBe[time.Time](args[0]), time.Second)
 				require.Equal(t, 25, args[1])
 				return &mockRow{scanFn: func(dest ...any) error {
-					*dest[0].(*int64) = 3
-					*dest[1].(*int64) = 3
+					*mustBe[*int64](dest[0]) = 3
+					*mustBe[*int64](dest[1]) = 3
 					return nil
 				}}
 			},
