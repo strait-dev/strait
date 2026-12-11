@@ -17,10 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// PIPE-216: the fail_workflow recovery policy ends a stalled run like any other
-// end: its open steps and waits are canceled and the pipeline run waiting for it
-// hears of the failure.
-func TestReaperFailsAStalledPipelineRunWhole(t *testing.T) {
+// The fail_workflow recovery policy ends a stalled run like any other end: its
+// open steps and waits are canceled and the pipeline run waiting for it hears of
+// the failure.
+func TestReaperFailsAStalledPipelineRunWhole_PIPE216(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)

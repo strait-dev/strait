@@ -69,22 +69,28 @@ func TestRetryWorkflowRunIsAtomic(t *testing.T) {
 
 	for _, failure := range []struct {
 		name   string
-		inject func(*timerStack, *testing.T) func()
+		inject func(*testing.T, *timerStack) func()
 	}{
 		{
-			name:   "the retried step's job run cannot be created",
-			inject: func(s *timerStack, t *testing.T) func() { return s.refuseRunsOf(t, s.jobID) },
+			name: "the retried step's job run cannot be created",
+			inject: func(t *testing.T, s *timerStack) func() {
+				t.Helper()
+				return s.refuseRunsOf(t, s.jobID)
+			},
 		},
 		{
-			name:   "the run state cannot be copied",
-			inject: (*timerStack).refuseRunState,
+			name: "the run state cannot be copied",
+			inject: func(t *testing.T, s *timerStack) func() {
+				t.Helper()
+				return s.refuseRunState(t)
+			},
 		},
 	} {
 		t.Run("PIPE-213 a retry that fails partway leaves nothing behind: "+failure.name, func(t *testing.T) {
 			s := newTimerStack(t)
 			run := s.failedRun(t)
 			before := s.footprint(t)
-			allow := failure.inject(s, t)
+			allow := failure.inject(t, s)
 
 			_, err := s.engine.RetryWorkflowRun(ctx, run.ID)
 

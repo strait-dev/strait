@@ -274,7 +274,7 @@ func TestBootstrapWorkflowRunWritesRunAndStepsTogether_PIPE061(t *testing.T) {
 	err := engine.bootstrapWorkflowRun(context.Background(), wfRun, stepRuns, startedAt, 0)
 
 	require.ErrorIs(t, err, insertErr)
-	assert.ErrorContains(t, err, "create workflow bootstrap")
+	require.ErrorContains(t, err, "create workflow bootstrap")
 	assert.Equal(t, stepRuns, written)
 }
 
@@ -1125,6 +1125,7 @@ func TestMergedPayloadBytes_PIPE227(t *testing.T) {
 		json.RawMessage(`{"p": [ 1e2 ]}`),
 	)
 
+	//nolint:testifylint // the bytes are the contract, not the JSON value.
 	assert.Equal(t,
 		`{"big":9007199254740993,"nested":{"n":1.50},"parent_outputs":{"p":[1e2]},"shared":"<a&b>","z":1}`,
 		string(got))
