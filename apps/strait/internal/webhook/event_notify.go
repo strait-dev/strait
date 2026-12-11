@@ -435,7 +435,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	// Skipped on the payload-too-large fallback path because attemptDelivery
 	// handles its own CH events there (avoids double-counting).
 	var skipDeferredCHEvents bool
-	defer func() {
+	defer func() { //nolint:contextcheck // the analytics record is kept even when ctx is cancelled
 		if !skipDeferredCHEvents {
 			n.enqueueBatchDeliveryEvents(deliveries, start)
 		}
@@ -942,7 +942,7 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	}()
 
 	// Enqueue ClickHouse record after every delivery attempt (success or failure).
-	defer func() {
+	defer func() { //nolint:contextcheck // the analytics record is kept even when ctx is cancelled
 		durationMs := uint64(max(time.Since(start).Milliseconds(), 0))
 		eventType := "run_webhook"
 		if d.EventTriggerID != "" {

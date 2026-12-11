@@ -71,7 +71,7 @@ func matchesAny(patterns []string, channel string) bool {
 }
 
 func (m *mux) subscribe(ctx context.Context, channel string) (*Subscription, error) {
-	conn, r, err := m.attach(channel)
+	conn, r, err := m.attach(channel) //nolint:contextcheck // the shared connection outlives any one subscriber
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (c *patternConn) supervise(ctx context.Context) {
 	lost := false
 	for ctx.Err() == nil {
 		confirmed, err := c.receive(ctx)
-		c.markDown()
+		c.markDown() //nolint:contextcheck // the down mark is recorded after the receive context failed
 		if ctx.Err() != nil {
 			return
 		}

@@ -298,7 +298,7 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 		rdb.AddHook(telemetry.RedisBreadcrumbHook{})
 		rdb.AddHook(telemetry.NewRedisMetricsHook("default", rdb))
 		// Added last, so the metrics hook also counts the calls it refuses.
-		rdb.AddHook(redisadapter.New(redisadapter.Config{
+		rdb.AddHook(redisadapter.New(redisadapter.Config{ //nolint:contextcheck // breaker state changes have no caller context
 			CallTimeout:        cfg.RedisCallTimeout,
 			GuardedCallTimeout: cfg.RedisGuardedCallTimeout,
 			PatientCallTimeout: cfg.RedisReadTimeout,
@@ -687,7 +687,7 @@ func startAPIServer(deps apiServerDeps) {
 	g.Go(func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("shutting down api server")
-		return shutdownAPIServer(srv, httpServer, apiShutdownTimeout)
+		return shutdownAPIServer(srv, httpServer, apiShutdownTimeout) //nolint:contextcheck // shutdown runs after ctx is cancelled
 	})
 }
 
@@ -807,7 +807,7 @@ func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Cl
 		slog.Info("shutting down profiling management server")
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
-		return httpServer.Shutdown(shutdownCtx)
+		return httpServer.Shutdown(shutdownCtx) //nolint:contextcheck // shutdown runs after ctx is cancelled
 	})
 }
 
@@ -1041,7 +1041,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 				}
 				current := adaptive.CurrentLimit()
 				current = max(current, 1)
-				utilization := float64(p.ActiveCount()) / float64(current)
+				utilization := float64(p.ActiveCount()) / float64(current) //nolint:contextcheck // a gauge read has no request context
 				return stats.Queued, utilization, workerDBPressure(deps.dispatch.pool, cfg), nil
 			}, slog.Default())
 		}
@@ -1068,7 +1068,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 			runsDrainedU64 = runCompletedAfter - runCompletedBefore
 		}
 		runsDrained := int64(min(runsDrainedU64, uint64(math.MaxInt64)))
-		logWorkerShutdownComplete(slog.Default(), metrics, time.Now(), runsDrained, shutdownReason(poolErr), poolErr)
+		logWorkerShutdownComplete(slog.Default(), metrics, time.Now(), runsDrained, shutdownReason(poolErr), poolErr) //nolint:contextcheck // logged after ctx is cancelled
 		// Runs still in flight at the deadline are left to lease recovery, which is not a
 		// service failure.
 		if poolErr != nil {
@@ -1130,7 +1130,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	<-ctx.Done()
 	slog.Info("shutting down scheduler")
-	sched.Stop()
+	sched.Stop() //nolint:contextcheck // shutdown runs after ctx is cancelled
 	return nil
 }
 

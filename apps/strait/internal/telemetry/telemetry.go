@@ -75,7 +75,7 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(NewTraceSampler(opts.SampleRate)),
-		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(exporter, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
+		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(exporter, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())), //nolint:contextcheck // the processor loop outlives Init
 		sdktrace.WithResource(res),
 	)
 

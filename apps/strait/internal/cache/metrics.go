@@ -33,7 +33,7 @@ func initCacheMetrics() {
 	})
 }
 
-func recordCacheOperation(ctx context.Context, namespace, result string) {
+func recordCacheOperation(ctx context.Context, namespace, result string) { //nolint:contextcheck // a nil ctx still records the metric
 	initCacheMetrics()
 	if ctx == nil {
 		ctx = context.Background()
@@ -45,7 +45,7 @@ func recordCacheOperation(ctx context.Context, namespace, result string) {
 	))
 }
 
-func recordCacheFailOpen(ctx context.Context, namespace, operation string) {
+func recordCacheFailOpen(ctx context.Context, namespace, operation string) { //nolint:contextcheck // a nil ctx still records the metric
 	initCacheMetrics()
 	if ctx == nil {
 		ctx = context.Background()
@@ -56,7 +56,7 @@ func recordCacheFailOpen(ctx context.Context, namespace, operation string) {
 	))
 }
 
-func recordCacheCASReject(ctx context.Context, namespace string) {
+func recordCacheCASReject(ctx context.Context, namespace string) { //nolint:contextcheck // a nil ctx still records the metric
 	initCacheMetrics()
 	if ctx == nil {
 		ctx = context.Background()
@@ -69,7 +69,7 @@ func recordCacheBusFlush(ctx context.Context, reason string) {
 	cacheBusFlushes.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
 
-func recordCacheBusEvent(ctx context.Context, action, namespace, direction string, sentAt time.Time) {
+func recordCacheBusEvent(ctx context.Context, action, namespace, direction string, sentAt time.Time) { //nolint:contextcheck // a nil ctx still records the metric
 	initCacheMetrics()
 	if ctx == nil {
 		ctx = context.Background()

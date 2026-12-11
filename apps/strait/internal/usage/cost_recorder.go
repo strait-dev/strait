@@ -245,7 +245,7 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 		// the release itself fails (the runID will simply be unrecorded
 		// until the TTL expires, which is the prior failure mode).
 		if idempotencyClaimed {
-			if delErr := r.rdb.Del(context.Background(), idempotencyKey).Err(); delErr != nil {
+			if delErr := r.rdb.Del(context.Background(), idempotencyKey).Err(); delErr != nil { //nolint:contextcheck // the claim is released even when ctx is cancelled
 				r.logger.Warn("usage cost recorder: failed to release idempotency key after DB error",
 					"run_id", runID, "redis_key", idempotencyKey, "error", delErr)
 			}

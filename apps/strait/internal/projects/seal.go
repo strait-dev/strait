@@ -367,7 +367,7 @@ func callKeyStore[T any](ctx context.Context, s *Sealer, op func(context.Context
 
 	return failsafe.With[T](policy).
 		WithContext(ctx).
-		GetWithExecution(func(exec failsafe.Execution[T]) (T, error) {
+		GetWithExecution(func(exec failsafe.Execution[T]) (T, error) { //nolint:contextcheck // failsafe passes its own execution context
 			attemptCtx, cancel := context.WithTimeout(exec.Context(), s.callTimeout)
 			defer cancel()
 			return op(attemptCtx)

@@ -34,7 +34,7 @@ func (hook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQuerySt
 
 // TraceQueryEnd implements pgx.QueryTracer.
 func (h hook) TraceQueryEnd(_ context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData) {
-	h.settle(conn, data.Err, data.CommandTag)
+	h.settle(conn, data.Err, data.CommandTag) //nolint:contextcheck // pgx tracer hooks settle a commit that already happened
 }
 
 // TraceBatchStart implements pgx.BatchTracer.
@@ -47,7 +47,7 @@ func (hook) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData)
 
 // TraceBatchEnd implements pgx.BatchTracer.
 func (h hook) TraceBatchEnd(_ context.Context, conn *pgx.Conn, data pgx.TraceBatchEndData) {
-	h.settle(conn, data.Err, pgconn.CommandTag{})
+	h.settle(conn, data.Err, pgconn.CommandTag{}) //nolint:contextcheck // pgx tracer hooks settle a commit that already happened
 }
 
 // TraceCopyFromStart implements pgx.CopyFromTracer.
@@ -57,7 +57,7 @@ func (hook) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceCopy
 
 // TraceCopyFromEnd implements pgx.CopyFromTracer.
 func (h hook) TraceCopyFromEnd(_ context.Context, conn *pgx.Conn, data pgx.TraceCopyFromEndData) {
-	h.settle(conn, data.Err, data.CommandTag)
+	h.settle(conn, data.Err, data.CommandTag) //nolint:contextcheck // pgx tracer hooks settle a commit that already happened
 }
 
 // settle runs when a statement has ended. While a transaction is open it keeps

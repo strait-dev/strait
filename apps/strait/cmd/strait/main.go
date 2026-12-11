@@ -48,7 +48,7 @@ func main() {
 }
 
 func run(ctx context.Context) int {
-	if err := newRootCommand().ExecuteContext(ctx); err != nil {
+	if err := newRootCommand().ExecuteContext(ctx); err != nil { //nolint:contextcheck // cobra hands each command the context through ExecuteContext
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
@@ -129,7 +129,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return fmt.Errorf("init telemetry: %w", err)
 	}
-	defer func() {
+	defer func() { //nolint:contextcheck // flushes after the serve context is already cancelled
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := shutdownTracer(shutdownCtx); err != nil {
@@ -141,7 +141,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return fmt.Errorf("init metrics: %w", err)
 	}
-	defer func() {
+	defer func() { //nolint:contextcheck // flushes after the serve context is already cancelled
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := shutdownMetrics(shutdownCtx); err != nil {
@@ -170,7 +170,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return fmt.Errorf("init log bridge: %w", err)
 	}
-	defer func() {
+	defer func() { //nolint:contextcheck // flushes after the serve context is already cancelled
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := shutdownLogBridge(shutdownCtx); err != nil {
@@ -252,7 +252,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	// Run migrations
-	if err := runMigrations(cfg.DatabaseURL, cfg.MigrationMode, cfg.MigrationLockTimeout); err != nil {
+	if err := runMigrations(cfg.DatabaseURL, cfg.MigrationMode, cfg.MigrationLockTimeout); err != nil { //nolint:contextcheck // migrations are bounded by their own lock timeout
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
@@ -424,12 +424,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if chClient != nil {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
-	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor,
+	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
 		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
 	if err != nil {
 		return fmt.Errorf("starting grpc server: %w", err)
 	}
-	startAPIServer(apiServerDeps{
+	startAPIServer(apiServerDeps{ //nolint:contextcheck // cache callbacks outlive the caller by design
 		group:              g,
 		config:             cfg,
 		queries:            paths.api.queries,
@@ -478,7 +478,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		usage:              usageRT,
 	}
 	startWorkerPlaneExecutor(workerDeps)
-	startWorker(workerDeps)
+	startWorker(workerDeps) //nolint:contextcheck // breaker callbacks have no caller context
 	startProfilingServer(g, cfg, rdb, metrics, version)
 
 	if err := g.Wait(); err != nil {

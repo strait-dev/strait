@@ -29,5 +29,5 @@ func newSealer(ctx context.Context, cfg *config.Config) (projects.StoreSealer, e
 	if err != nil {
 		return projects.StoreSealer{}, fmt.Errorf("init key provider: %w", err)
 	}
-	return projects.NewStoreSealer(projects.NewSealer(provider)), nil
+	return projects.NewStoreSealer(projects.NewSealer(provider)), nil //nolint:contextcheck // construction does no I/O on a caller context
 }

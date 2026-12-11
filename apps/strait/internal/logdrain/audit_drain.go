@@ -467,7 +467,7 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	case <-d.done:
 	case <-grace.C:
 	}
-	d.drainRemainingToSubDLQ()
+	d.drainRemainingToSubDLQ() //nolint:contextcheck // runs on shutdown, after ctx is cancelled
 }
 
 func (d *AuditSIEMDrain) drainRemainingToSubDLQ() {
@@ -557,7 +557,7 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 
 	// flushLocked forwards the current batch to the SIEM endpoint. Must be
 	// called with d.flushMu already held. Resets batch to empty on return.
-	flushLocked := func() {
+	flushLocked := func() { //nolint:contextcheck // the last flush must outlive a cancelled ctx
 		if len(batch) == 0 {
 			return
 		}

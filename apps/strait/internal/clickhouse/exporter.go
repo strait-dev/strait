@@ -379,7 +379,7 @@ func (e *Exporter) flushWithin(ctx context.Context, timeout time.Duration) {
 		if e.metrics != nil && e.metrics.FlushFailures != nil {
 			e.metrics.FlushFailures.Add(ctx, 1)
 		}
-		e.retryOrDrop(taken)
+		e.retryOrDrop(taken) //nolint:contextcheck // a drop is counted even when the flush context ended
 		return
 	}
 	e.mu.Lock()
