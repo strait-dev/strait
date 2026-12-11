@@ -70,21 +70,21 @@ func (l *JobDependencyListener) Next(ctx context.Context) (string, error) {
 	}
 }
 
-func (l *JobDependencyListener) ping(ctx context.Context) error {
-	pingCtx, cancel := context.WithTimeout(ctx, jobDependencyDialTimeout)
-	defer cancel()
-	if err := l.conn.Ping(pingCtx); err != nil {
-		return fmt.Errorf("ping job dependency listener: %w", err)
-	}
-	return nil
-}
-
 // Close ends the session.
 func (l *JobDependencyListener) Close(ctx context.Context) error {
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobDependencyDialTimeout)
 	defer cancel()
 	if err := l.conn.Close(closeCtx); err != nil {
 		return fmt.Errorf("close job dependency listener: %w", err)
+	}
+	return nil
+}
+
+func (l *JobDependencyListener) ping(ctx context.Context) error {
+	pingCtx, cancel := context.WithTimeout(ctx, jobDependencyDialTimeout)
+	defer cancel()
+	if err := l.conn.Ping(pingCtx); err != nil {
+		return fmt.Errorf("ping job dependency listener: %w", err)
 	}
 	return nil
 }

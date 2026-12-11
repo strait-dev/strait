@@ -127,6 +127,24 @@ func (l *OutboxListener) Wait(ctx context.Context, timeout time.Duration) error 
 	}
 }
 
+// Keepalive makes a round trip when the session has been quiet for a while, so
+// the server does not end it as idle. An error means the session is gone, and
+// the leader lock with it.
+func (l *OutboxListener) Keepalive(ctx context.Context) error {
+	if time.Since(l.lastSent) < l.live.PingInterval {
+		return nil
+	}
+	return l.ping(ctx)
+}
+
+// Close ends the session, which releases the leader lock.
+func (l *OutboxListener) Close(ctx context.Context) error {
+	if err := l.conn.Close(ctx); err != nil {
+		return fmt.Errorf("close outbox listener: %w", err)
+	}
+	return nil
+}
+
 // waitForNotification waits up to timeout and reports whether a notification
 // arrived.
 func (l *OutboxListener) waitForNotification(ctx context.Context, timeout time.Duration) (bool, error) {
@@ -156,16 +174,6 @@ func (l *OutboxListener) waitForNotification(ctx context.Context, timeout time.D
 	}
 }
 
-// Keepalive makes a round trip when the session has been quiet for a while, so
-// the server does not end it as idle. An error means the session is gone, and
-// the leader lock with it.
-func (l *OutboxListener) Keepalive(ctx context.Context) error {
-	if time.Since(l.lastSent) < l.live.PingInterval {
-		return nil
-	}
-	return l.ping(ctx)
-}
-
 func (l *OutboxListener) ping(ctx context.Context) error {
 	pingCtx, cancel := context.WithTimeout(ctx, l.live.PingTimeout)
 	defer cancel()
@@ -173,13 +181,5 @@ func (l *OutboxListener) ping(ctx context.Context) error {
 		return fmt.Errorf("ping outbox listener: %w", err)
 	}
 	l.lastSent = time.Now()
-	return nil
-}
-
-// Close ends the session, which releases the leader lock.
-func (l *OutboxListener) Close(ctx context.Context) error {
-	if err := l.conn.Close(ctx); err != nil {
-		return fmt.Errorf("close outbox listener: %w", err)
-	}
 	return nil
 }

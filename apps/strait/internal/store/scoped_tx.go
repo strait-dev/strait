@@ -58,29 +58,10 @@ func TxProject(tx pgx.Tx) (project string, known bool) {
 	return "", false
 }
 
-func (t *projectTx) sessionScope() (string, bool) { return t.state.project, t.state.known }
-
 // namesScope reports whether sql changes the project or the platform scope of the
 // session.
 func namesScope(sql string) bool {
 	return sql == setProjectContextSQL || sql == restoreScopeSQL || sql == enterPlatformSQL
-}
-
-// followExec updates what the transaction knows after a statement that ran
-// through Exec, where the arguments say what it named.
-func (t *projectTx) followExec(sql string, args []any) {
-	switch sql {
-	case setProjectContextSQL, restoreScopeSQL:
-		if len(args) > 0 {
-			if project, ok := args[0].(string); ok {
-				t.state.project, t.state.known = project, true
-				return
-			}
-		}
-		t.state.known = false
-	case enterPlatformSQL:
-		t.state.known = false
-	}
 }
 
 // Exec implements pgx.Tx.
@@ -138,6 +119,25 @@ func (t *projectTx) Rollback(ctx context.Context) error {
 		t.state.known = false
 	}
 	return t.Tx.Rollback(ctx)
+}
+
+func (t *projectTx) sessionScope() (string, bool) { return t.state.project, t.state.known }
+
+// followExec updates what the transaction knows after a statement that ran
+// through Exec, where the arguments say what it named.
+func (t *projectTx) followExec(sql string, args []any) {
+	switch sql {
+	case setProjectContextSQL, restoreScopeSQL:
+		if len(args) > 0 {
+			if project, ok := args[0].(string); ok {
+				t.state.project, t.state.known = project, true
+				return
+			}
+		}
+		t.state.known = false
+	case enterPlatformSQL:
+		t.state.known = false
+	}
 }
 
 // appliesContextScope reports whether db names the scope of each statement's

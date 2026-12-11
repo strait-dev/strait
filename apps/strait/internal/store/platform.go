@@ -145,31 +145,6 @@ const (
 		set_config('app.current_project_id', '', true)`
 )
 
-// route returns the pool for ctx, and the statement that names its scope on a
-// session of that pool, if one is needed.
-func (p *ScopedPool) route(ctx context.Context) (*pgxpool.Pool, *pgx.QueuedQuery) {
-	scope := scopeFrom(ctx)
-	switch {
-	case scope.platform == PlatformCredential:
-		// Authentication of every request must not wait on background work, so
-		// it stays on the path's own pool.
-		return p.own, &pgx.QueuedQuery{SQL: enterPlatformSQL}
-	case scope.platform.name != "":
-		if p.platformSessions {
-			return p.platform, nil
-		}
-		return p.platform, &pgx.QueuedQuery{SQL: enterPlatformSQL}
-	case scope.project != "":
-		return p.own, &pgx.QueuedQuery{SQL: setProjectSQL, Arguments: []any{scope.project}}
-	default:
-		return p.own, nil
-	}
-}
-
-// appliesContextScope reports that each statement runs under the scope its
-// context names.
-func (p *ScopedPool) appliesContextScope() bool { return true }
-
 // Exec implements DBTX.
 func (p *ScopedPool) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
 	pool, scope := p.route(ctx)
@@ -284,6 +259,31 @@ func (p *ScopedPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) {
 	pool, _ := p.route(ctx)
 	return pool.Acquire(ctx)
 }
+
+// route returns the pool for ctx, and the statement that names its scope on a
+// session of that pool, if one is needed.
+func (p *ScopedPool) route(ctx context.Context) (*pgxpool.Pool, *pgx.QueuedQuery) {
+	scope := scopeFrom(ctx)
+	switch {
+	case scope.platform == PlatformCredential:
+		// Authentication of every request must not wait on background work, so
+		// it stays on the path's own pool.
+		return p.own, &pgx.QueuedQuery{SQL: enterPlatformSQL}
+	case scope.platform.name != "":
+		if p.platformSessions {
+			return p.platform, nil
+		}
+		return p.platform, &pgx.QueuedQuery{SQL: enterPlatformSQL}
+	case scope.project != "":
+		return p.own, &pgx.QueuedQuery{SQL: setProjectSQL, Arguments: []any{scope.project}}
+	default:
+		return p.own, nil
+	}
+}
+
+// appliesContextScope reports that each statement runs under the scope its
+// context names.
+func (p *ScopedPool) appliesContextScope() bool { return true }
 
 // sendScoped sends queries behind the statement that names their scope, all in
 // the one transaction a batch runs in, and returns the results of queries. A

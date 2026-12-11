@@ -231,6 +231,33 @@ func (s *TimerSession) Wait(ctx context.Context, timeout time.Duration) error {
 	}
 }
 
+// Keepalive makes a round trip when the session has been quiet for a while, so
+// the server does not end it as idle and a session that died without the socket
+// noticing is found. An error means the session is gone, and the leader lock
+// with it.
+func (s *TimerSession) Keepalive(ctx context.Context) error {
+	if time.Since(s.lastSent) < s.live.PingInterval {
+		return nil
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, s.live.PingTimeout)
+	defer cancel()
+	if err := s.conn.Ping(pingCtx); err != nil {
+		return fmt.Errorf("ping timer session: %w", err)
+	}
+	s.lastSent = time.Now()
+	return nil
+}
+
+// Close ends the session, which releases the leader lock.
+func (s *TimerSession) Close(ctx context.Context) error {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timerDialTimeout)
+	defer cancel()
+	if err := s.conn.Close(closeCtx); err != nil {
+		return fmt.Errorf("close timer session: %w", err)
+	}
+	return nil
+}
+
 // waitForNotification waits up to timeout and reports whether a wake arrived.
 func (s *TimerSession) waitForNotification(ctx context.Context, timeout time.Duration) (bool, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -250,23 +277,6 @@ func (s *TimerSession) waitForNotification(ctx context.Context, timeout time.Dur
 	}
 }
 
-// Keepalive makes a round trip when the session has been quiet for a while, so
-// the server does not end it as idle and a session that died without the socket
-// noticing is found. An error means the session is gone, and the leader lock
-// with it.
-func (s *TimerSession) Keepalive(ctx context.Context) error {
-	if time.Since(s.lastSent) < s.live.PingInterval {
-		return nil
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, s.live.PingTimeout)
-	defer cancel()
-	if err := s.conn.Ping(pingCtx); err != nil {
-		return fmt.Errorf("ping timer session: %w", err)
-	}
-	s.lastSent = time.Now()
-	return nil
-}
-
 // drain takes the wakes already received, so a burst of inserts costs one look
 // at the table. One deadline covers it: inserts that keep arriving cannot hold
 // off the firing they ask for.
@@ -279,16 +289,6 @@ func (s *TimerSession) drain(ctx context.Context) {
 			return
 		}
 	}
-}
-
-// Close ends the session, which releases the leader lock.
-func (s *TimerSession) Close(ctx context.Context) error {
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timerDialTimeout)
-	defer cancel()
-	if err := s.conn.Close(closeCtx); err != nil {
-		return fmt.Errorf("close timer session: %w", err)
-	}
-	return nil
 }
 
 // LockRunsOfEventWaits locks the job runs held by the given event waits, in id

@@ -146,18 +146,6 @@ func (t *Triggerer) Trigger(ctx context.Context, req TriggerRequest) (TriggerRes
 	}
 }
 
-// existingOr returns the run holding the key of run, or fallback when none does.
-func (t *Triggerer) existingOr(ctx context.Context, run *domain.JobRun, fallback error) (TriggerResult, error) {
-	existing, err := t.Existing(ctx, run.JobID, run.IdempotencyKey)
-	if err != nil {
-		return TriggerResult{}, err
-	}
-	if existing == nil {
-		return TriggerResult{}, fallback
-	}
-	return TriggerResult{Run: existing, Existing: true}, nil
-}
-
 // Existing returns the run that holds a job's idempotency key, or nil. The key
 // holds for 24 hours from the first trigger, and for as long as its run is
 // unfinished. The body of a later trigger is not compared.
@@ -187,6 +175,18 @@ func (t *Triggerer) CheckDeadLetterLimit(ctx context.Context, projectID, jobID s
 		return ErrDeadLetterFull
 	}
 	return nil
+}
+
+// existingOr returns the run holding the key of run, or fallback when none does.
+func (t *Triggerer) existingOr(ctx context.Context, run *domain.JobRun, fallback error) (TriggerResult, error) {
+	existing, err := t.Existing(ctx, run.JobID, run.IdempotencyKey)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	if existing == nil {
+		return TriggerResult{}, fallback
+	}
+	return TriggerResult{Run: existing, Existing: true}, nil
 }
 
 // createWaiting stores a run that is not enqueued yet. The key is claimed in the

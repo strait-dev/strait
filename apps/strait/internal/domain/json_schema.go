@@ -36,14 +36,6 @@ func newPayloadSchemaPath() payloadSchemaPath {
 	return make(payloadSchemaPath, 0, JSONSchemaMaxDepth+1)
 }
 
-func (p payloadSchemaPath) withKey(key string) payloadSchemaPath {
-	return append(p, payloadSchemaPathSegment{key: key})
-}
-
-func (p payloadSchemaPath) withIndex(index int) payloadSchemaPath {
-	return append(p, payloadSchemaPathSegment{index: index, isIndex: true})
-}
-
 func (p payloadSchemaPath) String() string {
 	if len(p) == 0 {
 		return "$"
@@ -63,6 +55,14 @@ func (p payloadSchemaPath) String() string {
 		b.WriteString(segment.key)
 	}
 	return b.String()
+}
+
+func (p payloadSchemaPath) withKey(key string) payloadSchemaPath {
+	return append(p, payloadSchemaPathSegment{key: key})
+}
+
+func (p payloadSchemaPath) withIndex(index int) payloadSchemaPath {
+	return append(p, payloadSchemaPathSegment{index: index, isIndex: true})
 }
 
 func (p payloadSchemaPath) encodedLen() int {

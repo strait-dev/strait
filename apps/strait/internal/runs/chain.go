@@ -116,40 +116,6 @@ func (c *Chain) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	return nil
 }
 
-func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {
-	if run.ID == "" {
-		run.ID = uuid.Must(uuid.NewV7()).String()
-	}
-	run.Attempt = 1
-	run.Status = domain.RunStateQueued
-	run.IdempotencyKey = chainKeyPrefix + run.ParentRunID
-	run.JobVersion = job.Version
-	run.JobVersionID = job.VersionID
-	run.ExecutionMode = job.ExecutionMode
-	run.QueueName = job.Queue
-
-	if len(job.Tags) > 0 {
-		tags := maps.Clone(job.Tags)
-		maps.Copy(tags, run.Tags)
-		run.Tags = tags
-	}
-	if len(job.DefaultRunMetadata) > 0 {
-		metadata := maps.Clone(job.DefaultRunMetadata)
-		maps.Copy(metadata, run.Metadata)
-		run.Metadata = metadata
-	}
-
-	ttl := time.Duration(job.TimeoutSecs)*time.Second + time.Minute
-	switch {
-	case job.RunTTLSecs > 0:
-		ttl = time.Duration(job.RunTTLSecs) * time.Second
-	case c.defaultTTL > 0:
-		ttl = c.defaultTTL
-	}
-	expiresAt := now.Add(ttl)
-	run.ExpiresAt = &expiresAt
-}
-
 // TriggerWorkflow starts a chained workflow once per run that finished, which
 // extraTags names under domain.ChainTagSourceRun. A repeat starts nothing and returns a
 // workflow run with only its ids set. The key claim commits before the engine creates the run, and
@@ -213,6 +179,40 @@ func (c *Chain) TriggerWorkflow(
 			"workflow_run_id", run.ID, "source_run_id", source, "error", err)
 	}
 	return run, nil
+}
+
+func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {
+	if run.ID == "" {
+		run.ID = uuid.Must(uuid.NewV7()).String()
+	}
+	run.Attempt = 1
+	run.Status = domain.RunStateQueued
+	run.IdempotencyKey = chainKeyPrefix + run.ParentRunID
+	run.JobVersion = job.Version
+	run.JobVersionID = job.VersionID
+	run.ExecutionMode = job.ExecutionMode
+	run.QueueName = job.Queue
+
+	if len(job.Tags) > 0 {
+		tags := maps.Clone(job.Tags)
+		maps.Copy(tags, run.Tags)
+		run.Tags = tags
+	}
+	if len(job.DefaultRunMetadata) > 0 {
+		metadata := maps.Clone(job.DefaultRunMetadata)
+		maps.Copy(metadata, run.Metadata)
+		run.Metadata = metadata
+	}
+
+	ttl := time.Duration(job.TimeoutSecs)*time.Second + time.Minute
+	switch {
+	case job.RunTTLSecs > 0:
+		ttl = time.Duration(job.RunTTLSecs) * time.Second
+	case c.defaultTTL > 0:
+		ttl = c.defaultTTL
+	}
+	expiresAt := now.Add(ttl)
+	run.ExpiresAt = &expiresAt
 }
 
 // checkWorkflowPolicy applies the project's workflow policy to the steps of the

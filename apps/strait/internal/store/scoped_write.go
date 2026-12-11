@@ -149,6 +149,48 @@ type projectBinding struct {
 	soft bool
 }
 
+// SendBatch sends the caller's batch inside the bind.
+func (b projectBinding) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	results, err := b.sendAll(ctx, batch.QueuedQueries)
+	if err != nil {
+		return failedBatch{err: err}
+	}
+	return results
+}
+
+// Exec implements DBTX.
+func (b projectBinding) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	results, err := b.send(ctx, sql, arguments)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	tag, err := results.Exec()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return tag, err
+}
+
+// Query implements DBTX.
+func (b projectBinding) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	results, err := b.send(ctx, sql, args)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := results.Query()
+	if err != nil {
+		rows.Close()
+		return nil, errors.Join(err, results.Close())
+	}
+	return &projectRows{Rows: rows, results: results}, nil
+}
+
+// QueryRow implements DBTX.
+func (b projectBinding) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	results, err := b.send(ctx, sql, args)
+	return projectRow{results: results, err: err}
+}
+
 // send returns the results of the statement. Closing them reads what follows it.
 func (b projectBinding) send(ctx context.Context, sql string, args []any) (pgx.BatchResults, error) {
 	return b.sendAll(ctx, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
@@ -216,48 +258,6 @@ func (b projectBinding) sendAll(ctx context.Context, queries []*pgx.QueuedQuery)
 	return results, nil
 }
 
-// SendBatch sends the caller's batch inside the bind.
-func (b projectBinding) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
-	results, err := b.sendAll(ctx, batch.QueuedQueries)
-	if err != nil {
-		return failedBatch{err: err}
-	}
-	return results
-}
-
-// Exec implements DBTX.
-func (b projectBinding) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
-	results, err := b.send(ctx, sql, arguments)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	tag, err := results.Exec()
-	if closeErr := results.Close(); err == nil {
-		err = closeErr
-	}
-	return tag, err
-}
-
-// Query implements DBTX.
-func (b projectBinding) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	results, err := b.send(ctx, sql, args)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := results.Query()
-	if err != nil {
-		rows.Close()
-		return nil, errors.Join(err, results.Close())
-	}
-	return &projectRows{Rows: rows, results: results}, nil
-}
-
-// QueryRow implements DBTX.
-func (b projectBinding) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	results, err := b.send(ctx, sql, args)
-	return projectRow{results: results, err: err}
-}
-
 // boundBeginner is a binding over a database that begins transactions.
 type boundBeginner struct{ projectBinding }
 
@@ -283,10 +283,6 @@ type boundTx struct {
 
 	binding projectBinding
 }
-
-// sessionScope implements scopeTx: a bind puts back what it found, so the
-// session names what it did before.
-func (t boundTx) sessionScope() (string, bool) { return TxProject(t.Tx) }
 
 // Exec implements pgx.Tx.
 func (t boundTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
@@ -318,3 +314,7 @@ func (t boundTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResul
 func (t boundTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
 	return 0, errCannotBind
 }
+
+// sessionScope implements scopeTx: a bind puts back what it found, so the
+// session names what it did before.
+func (t boundTx) sessionScope() (string, bool) { return TxProject(t.Tx) }

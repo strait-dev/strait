@@ -43,14 +43,6 @@ type ReadScope struct {
 	from DBTX
 }
 
-// on returns the pool the scope's reads run on.
-func (s *ReadScope) on(pool DBTX) DBTX {
-	if s.from != nil {
-		return s.from
-	}
-	return pool
-}
-
 // Saturated reports whether a statement of the request got no connection within
 // the acquire budget.
 func (s *ReadScope) Saturated() bool { return s.outcome.saturated.Load() }
@@ -64,6 +56,14 @@ func (s *ReadScope) Failure() error {
 		return *err
 	}
 	return nil
+}
+
+// on returns the pool the scope's reads run on.
+func (s *ReadScope) on(pool DBTX) DBTX {
+	if s.from != nil {
+		return s.from
+	}
+	return pool
 }
 
 // record keeps err for Failure and returns it.

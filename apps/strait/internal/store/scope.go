@@ -63,8 +63,6 @@ func NewProjectScope(projectID string) (ProjectScope, error) {
 // ProjectID implements TenantScope.
 func (s ProjectScope) ProjectID() string { return s.projectID }
 
-func (s ProjectScope) tenant() (projectID, environmentID string) { return s.projectID, "" }
-
 // Stamp fills the project id of a row about to be written, and refuses a row
 // that already names another project.
 func (s ProjectScope) Stamp(projectID *string) error {
@@ -74,6 +72,8 @@ func (s ProjectScope) Stamp(projectID *string) error {
 	*projectID = s.projectID
 	return nil
 }
+
+func (s ProjectScope) tenant() (projectID, environmentID string) { return s.projectID, "" }
 
 // Scope is one environment of one project.
 type Scope struct {
@@ -96,8 +96,6 @@ func (s Scope) ProjectID() string { return s.projectID }
 // EnvironmentID is the environment every statement filters on.
 func (s Scope) EnvironmentID() string { return s.environmentID }
 
-func (s Scope) tenant() (projectID, environmentID string) { return s.projectID, s.environmentID }
-
 // Stamp fills the tenant columns of a row about to be written, and refuses a
 // row that already names another project or environment. Neither id changes
 // when either is refused.
@@ -111,6 +109,8 @@ func (s Scope) Stamp(projectID, environmentID *string) error {
 	*projectID, *environmentID = s.projectID, s.environmentID
 	return nil
 }
+
+func (s Scope) tenant() (projectID, environmentID string) { return s.projectID, s.environmentID }
 
 func checkStamp(column, have, want string) error {
 	if want == "" {

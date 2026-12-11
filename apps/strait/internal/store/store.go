@@ -476,20 +476,6 @@ func New(db DBTX) *Queries {
 	return &Queries{db: db, auditSigningKeyCache: newAuditSigningKeyCache()}
 }
 
-func (q *Queries) withDB(db DBTX) *Queries {
-	return &Queries{
-		db:                       db,
-		secretEncryptionKey:      q.secretEncryptionKey,
-		oldSecretEncryptionKeys:  append([]string(nil), q.oldSecretEncryptionKeys...),
-		sealer:                   q.sealer,
-		auditSigningKey:          q.auditSigningKey,
-		auditSigningKeyCache:     q.auditSigningKeyCache,
-		chDB:                     q.chDB,
-		auditEventPostInsertHook: q.auditEventPostInsertHook,
-		recordClock:              q.recordClock,
-	}
-}
-
 func (q *Queries) SetSecretEncryptionKey(secretEncryptionKey string) {
 	q.secretEncryptionKey = secretEncryptionKey
 	q.auditSigningKeyCache.Clear()
@@ -528,20 +514,6 @@ type connAcquirer interface {
 
 func WithTx(ctx context.Context, db TxBeginner, fn func(q *Queries) error) error {
 	return withTx(ctx, db, nil, fn)
-}
-
-func (q *Queries) withTx(ctx context.Context, fn func(q *Queries) error) error {
-	if q == nil {
-		return errors.New("with transaction: queries is nil")
-	}
-	if fn == nil {
-		return errors.New("with transaction: fn is nil")
-	}
-	beginner, ok := q.db.(TxBeginner)
-	if !ok {
-		return noTxSupportError("with transaction")
-	}
-	return withTx(ctx, beginner, q, fn)
 }
 
 // WithTxQueries runs fn inside a transaction whose Queries inherits this
@@ -635,20 +607,6 @@ func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) err
 // project-id SELECT and per-project DELETEs observe a consistent snapshot).
 func WithTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions, fn func(q *Queries) error) error {
 	return withTxOptions(ctx, db, opts, nil, fn)
-}
-
-func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func(q *Queries) error) error {
-	if q == nil {
-		return errors.New("with transaction options: queries is nil")
-	}
-	if fn == nil {
-		return errors.New("with transaction options: fn is nil")
-	}
-	beginner, ok := q.db.(TxBeginnerOptions)
-	if !ok {
-		return noTxSupportError("with transaction options")
-	}
-	return withTxOptions(ctx, beginner, opts, q, fn)
 }
 
 func withTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions, parent *Queries, fn func(q *Queries) error) error {
@@ -835,4 +793,46 @@ func (q *Queries) AdvisoryXactLock(ctx context.Context, lockID int64) error {
 		return fmt.Errorf("pg_advisory_xact_lock: %w", err)
 	}
 	return nil
+}
+
+func (q *Queries) withDB(db DBTX) *Queries {
+	return &Queries{
+		db:                       db,
+		secretEncryptionKey:      q.secretEncryptionKey,
+		oldSecretEncryptionKeys:  append([]string(nil), q.oldSecretEncryptionKeys...),
+		sealer:                   q.sealer,
+		auditSigningKey:          q.auditSigningKey,
+		auditSigningKeyCache:     q.auditSigningKeyCache,
+		chDB:                     q.chDB,
+		auditEventPostInsertHook: q.auditEventPostInsertHook,
+		recordClock:              q.recordClock,
+	}
+}
+
+func (q *Queries) withTx(ctx context.Context, fn func(q *Queries) error) error {
+	if q == nil {
+		return errors.New("with transaction: queries is nil")
+	}
+	if fn == nil {
+		return errors.New("with transaction: fn is nil")
+	}
+	beginner, ok := q.db.(TxBeginner)
+	if !ok {
+		return noTxSupportError("with transaction")
+	}
+	return withTx(ctx, beginner, q, fn)
+}
+
+func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func(q *Queries) error) error {
+	if q == nil {
+		return errors.New("with transaction options: queries is nil")
+	}
+	if fn == nil {
+		return errors.New("with transaction options: fn is nil")
+	}
+	beginner, ok := q.db.(TxBeginnerOptions)
+	if !ok {
+		return noTxSupportError("with transaction options")
+	}
+	return withTxOptions(ctx, beginner, opts, q, fn)
 }

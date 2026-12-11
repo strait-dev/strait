@@ -120,12 +120,6 @@ func NeedsTransaction(job *domain.Job, quota *store.ProjectQuota) bool {
 	return hasRateLimit(job) || hasRunQuota(quota)
 }
 
-func (a Admission) observe(ctx context.Context, path string) {
-	if a.Observe != nil {
-		a.Observe(ctx, path)
-	}
-}
-
 func hasRateLimit(job *domain.Job) bool {
 	return job != nil && job.RateLimitMax > 0 && job.RateLimitWindowSecs > 0
 }
@@ -151,6 +145,39 @@ func lockAdmissionRows(ctx context.Context, tx store.DBTX, job *domain.Job, quot
 		locks.ProjectID = job.ProjectID
 	}
 	return store.LockAdmission(ctx, tx, locks)
+}
+
+// CountQueued returns the project's queued and scheduled runs, counted in tx
+// when there is one.
+func (a Admission) CountQueued(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
+	if tx == nil {
+		return a.Store.CountProjectQueuedRuns(ctx, projectID)
+	}
+	return store.New(tx).CountProjectQueuedRuns(ctx, projectID)
+}
+
+// CountExecuting returns the project's running runs, counted in tx when there
+// is one.
+func (a Admission) CountExecuting(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
+	if tx == nil {
+		return a.Store.CountProjectActiveRuns(ctx, projectID)
+	}
+	return store.New(tx).CountProjectActiveRuns(ctx, projectID)
+}
+
+// CountRunsSince returns the runs the job got since a time, counted in tx when
+// there is one.
+func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, since time.Time) (int, error) {
+	if tx == nil {
+		return a.Store.CountRunsForJobSince(ctx, jobID, since)
+	}
+	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
+}
+
+func (a Admission) observe(ctx context.Context, path string) {
+	if a.Observe != nil {
+		a.Observe(ctx, path)
+	}
 }
 
 // checkCounts compares the run counts with the limits. With a transaction it
@@ -202,31 +229,4 @@ func (a Admission) checkCounts(ctx context.Context, tx store.DBTX, job *domain.J
 		return ErrJobRateLimit
 	}
 	return nil
-}
-
-// CountQueued returns the project's queued and scheduled runs, counted in tx
-// when there is one.
-func (a Admission) CountQueued(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
-	if tx == nil {
-		return a.Store.CountProjectQueuedRuns(ctx, projectID)
-	}
-	return store.New(tx).CountProjectQueuedRuns(ctx, projectID)
-}
-
-// CountExecuting returns the project's running runs, counted in tx when there
-// is one.
-func (a Admission) CountExecuting(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
-	if tx == nil {
-		return a.Store.CountProjectActiveRuns(ctx, projectID)
-	}
-	return store.New(tx).CountProjectActiveRuns(ctx, projectID)
-}
-
-// CountRunsSince returns the runs the job got since a time, counted in tx when
-// there is one.
-func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, since time.Time) (int, error) {
-	if tx == nil {
-		return a.Store.CountRunsForJobSince(ctx, jobID, since)
-	}
-	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
 }
