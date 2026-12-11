@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
 
 	straitcrypto "strait/internal/crypto"
@@ -244,8 +246,7 @@ func isBadRequest(err error) bool {
 	if err == nil {
 		return false
 	}
-	type statuser interface{ GetStatus() int }
-	if s, ok := err.(statuser); ok {
+	if s, ok := errors.AsType[huma.StatusError](err); ok {
 		return s.GetStatus() == 400
 	}
 	return false

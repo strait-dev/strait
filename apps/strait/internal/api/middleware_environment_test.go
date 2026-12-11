@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -114,8 +115,7 @@ func isNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	type statuser interface{ GetStatus() int }
-	if s, ok := err.(statuser); ok && s.GetStatus() == 404 {
+	if isHumaStatusError(err, http.StatusNotFound) {
 		return true
 	}
 	// huma.ErrorModel is wrapped; fall back to substring match on message.

@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -684,10 +686,7 @@ func TestHandleCreateRole_UserDBPermissions_SubsetAllowed(t *testing.T) {
 
 // isHumaStatusError checks if the error has a GetStatus() method returning the expected code.
 func isHumaStatusError(err error, status int) bool {
-	type hasStatus interface {
-		GetStatus() int
-	}
-	if se, ok := err.(hasStatus); ok {
+	if se, ok := errors.AsType[huma.StatusError](err); ok {
 		return se.GetStatus() == status
 	}
 	return false
