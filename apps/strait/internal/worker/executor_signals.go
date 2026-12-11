@@ -4,9 +4,6 @@ import (
 	"context"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
