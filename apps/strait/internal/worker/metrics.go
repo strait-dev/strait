@@ -71,6 +71,12 @@ func recordWorkerRetry(ctx context.Context, reason workerRetryReason) {
 	))
 }
 
+// recordLateWorkerResult counts a worker result that arrived after its run had
+// ended, by the state it ended in.
+func recordLateWorkerResult(ctx context.Context, state domain.RunStateName) {
+	workerMetrics.Load().lateResults.Add(ctx, 1, metric.WithAttributes(attribute.String("run_state", string(state))))
+}
+
 func recordCanceledBeforeSend(ctx context.Context, mode string, call sendCall) {
 	workerMetrics.Load().canceledBeforeSend.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("mode", mode),

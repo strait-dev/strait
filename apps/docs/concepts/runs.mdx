@@ -46,7 +46,7 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 | Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
 | Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
 
-When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored.
+When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored. A worker result for a run that ended any other way is ignored. The `strait_worker_late_results_total` metric counts both, by the state the run ended in.
 
 Canceling a run takes effect at once, and a cancel can [say why](/api-reference/runs#cancel). A run canceled after it was claimed but before Strait sends it is not sent to your endpoint or worker. A connected worker running it receives a cancel message within the server's heartbeat interval (10 seconds by default). A request to your HTTP endpoint that is already in flight is not interrupted.
 

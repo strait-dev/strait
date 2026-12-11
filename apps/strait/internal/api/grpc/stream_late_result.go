@@ -9,11 +9,11 @@ import (
 	"strait/internal/store"
 )
 
-// keepAnswerToAbortedTask records what a worker answered after the server ended
-// its call because the run was canceled or had timed out. The run does not
-// change, and no slot is credited: ending the call already did that.
+// keepAnswerToAbortedTask hands the finalizer what a worker answered after the
+// server ended its call and the run had ended. The run does not change, and no
+// slot is credited: ending the call already did that.
 func (s *workerService) keepAnswerToAbortedTask(ctx context.Context, run *domain.JobRun, workerID string, tr *workerv1.TaskResult) bool {
-	if run.Status != domain.RunStateCanceled && run.Status != domain.RunStateTimedOut {
+	if !run.Status.IsTerminal() {
 		return false
 	}
 	finalizer := s.finalizer()

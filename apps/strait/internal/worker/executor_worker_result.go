@@ -22,6 +22,8 @@ func (e *Executor) handleWorkerDispatchResult(
 	checked := checkedAgainst(result, job.ResultSchema)
 	if taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, checked); transitioned {
 		e.completeWorkerTask(ctx, result, taskStatus)
+	} else if ended, ok := e.endedRun(ctx, run.ID); ok {
+		e.completeWorkerTask(ctx, result, e.settleLateWorkerResult(ctx, ended, checked))
 	}
 	if !checked.Succeeded() {
 		recordWorkerRetry(ctx, workerRetryReasonWorkerFailure)
@@ -49,8 +51,8 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 
 	policy := defaultExecutionPolicy(job).forRun(run)
 	runResult := checkedAgainst(workertask.Result{Status: status, Error: errorMessage, Output: output}, job.ResultSchema)
-	if run.Status == domain.RunStateCanceled || run.Status == domain.RunStateTimedOut {
-		return e.keepLateWorkerResult(ctx, run, runResult), nil
+	if run.Status.IsTerminal() {
+		return e.settleLateWorkerResult(ctx, run, runResult), nil
 	}
 	taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, runResult)
 	if !transitioned {
@@ -63,15 +65,35 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 	return taskStatus, nil
 }
 
-// keepLateWorkerResult records a worker's answer for a run that was canceled or
-// timed out, and returns the status that closes the worker task.
-func (e *Executor) keepLateWorkerResult(ctx context.Context, run *domain.JobRun, result workertask.Result) domain.WorkerTaskStatus {
-	if result.Succeeded() {
-		e.storeLateResult(ctx, run, lateResult{Status: string(domain.RunStateCompleted), Result: result.Output})
-		return domain.WorkerTaskStatusCompleted
+// endedRun reads the run again and reports whether it has ended. A read that
+// fails reports false, which leaves the worker task for the sweep.
+func (e *Executor) endedRun(ctx context.Context, runID string) (*domain.JobRun, bool) {
+	run, err := e.store.GetRun(ctx, runID)
+	if err != nil {
+		e.logger.Warn("executeWorkerMode: read the run after a refused result failed", "run_id", runID, "error", err)
+		return nil, false
 	}
-	e.storeLateResult(ctx, run, lateResult{Status: string(domain.RunStateFailed), Error: result.FailureMessage()})
-	return domain.WorkerTaskStatusFailed
+	return run, run != nil && run.Status.IsTerminal()
+}
+
+// settleLateWorkerResult takes a worker's answer for a run that had already
+// ended. The run does not change: a canceled or timed out run keeps the answer
+// beside its attempt, and any other drops it. It returns the status that closes
+// the worker task.
+func (e *Executor) settleLateWorkerResult(ctx context.Context, run *domain.JobRun, result workertask.Result) domain.WorkerTaskStatus {
+	late := lateResult{Status: string(domain.RunStateCompleted), Result: result.Output}
+	taskStatus := domain.WorkerTaskStatusCompleted
+	if !result.Succeeded() {
+		late = lateResult{Status: string(domain.RunStateFailed), Error: result.FailureMessage()}
+		taskStatus = domain.WorkerTaskStatusFailed
+	}
+	recordLateWorkerResult(ctx, run.Status)
+	e.logger.Info("worker result arrived after its run ended and was ignored",
+		"run_id", run.ID, "run_state", run.Status, "attempt", run.Attempt)
+	if run.Status == domain.RunStateCanceled || run.Status == domain.RunStateTimedOut {
+		e.storeLateResult(ctx, run, late)
+	}
+	return taskStatus
 }
 
 // applyWorkerRunResult moves the run by what the worker answered. Only a success

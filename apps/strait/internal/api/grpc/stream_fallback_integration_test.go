@@ -492,6 +492,29 @@ func TestIntegration_AResultBeforeTheFinalizerIsWired(t *testing.T) {
 	}
 }
 
+func TestIntegration_AnAnswerToAnAbortedTaskOfAnEndedRun(t *testing.T) {
+	for _, state := range []domain.RunStateName{domain.RunStateCanceled, domain.RunStateCompleted} {
+		t.Run("WRK-193 the finalizer takes the answer once the run is "+string(state), func(t *testing.T) {
+			ctx := context.Background()
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			require.NoError(t, q.UpdateWorkerTaskStatus(ctx, taskID, domain.WorkerTaskStatusFailed))
+			require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, state, map[string]any{"finished_at": time.Now()}))
+			finalizer := &recordingRunFinalizer{}
+			svc := fallbackServiceWithFinalizer(q, finalizer)
+
+			require.NoError(t, svc.handleTaskResult(ctx, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
+
+			require.Len(t, finalizer.calls, 1)
+			assert.Equal(t, runID, finalizer.calls[0].runID)
+			task, err := q.GetWorkerTask(ctx, taskID)
+			require.NoError(t, err)
+			assert.Equal(t, domain.WorkerTaskStatusFailed, task.Status, "the closed task stays closed")
+		})
+	}
+}
+
 // An acknowledgement and the end of its task can cross on their way to the row.
 func TestIntegration_HandleAck_LeavesATaskThatMovedOn(t *testing.T) {
 	t.Run("WRK-187 an acknowledgement racing the end of its task does not reopen it", func(t *testing.T) {

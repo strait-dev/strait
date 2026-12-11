@@ -32,6 +32,7 @@ type workerRuntimeMetrics struct {
 	snoozeSkipped    metric.Int64Counter
 
 	canceledBeforeSend metric.Int64Counter
+	lateResults        metric.Int64Counter
 }
 
 //nolint:maintidx // one registration per instrument in a flat list
@@ -88,7 +89,13 @@ func newWorkerMetrics() workerRuntimeMetrics {
 		metric.WithDescription("Calls not made because the run was canceled after its claim, by mode and call"),
 		metric.WithUnit("1"),
 	)
+	lateResults, _ := meter.Int64Counter(
+		"strait_worker_late_results_total",
+		metric.WithDescription("Worker results that arrived after their run had ended, by run state"),
+		metric.WithUnit("1"),
+	)
 	return workerRuntimeMetrics{
+		lateResults:        lateResults,
 		canceledBeforeSend: canceledBeforeSend,
 		dispatchDuration:   dispatchDuration,
 		retries:            retries,
