@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
 )
 
@@ -39,23 +37,40 @@ func (q *Queries) QueuedRunsUpTo(ctx context.Context, limit int64) (int64, error
 	return queued, nil
 }
 
+// QueueStats counts the runs that are queued, running and scheduled.
 func (q *Queries) QueueStats(ctx context.Context) (*QueueStats, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.QueueStats")
 	defer span.End()
 
-	query := fmt.Sprintf(`
+	return q.queueStats(ctx, "")
+}
+
+// GetQueueStatsScoped is QueueStats for the scope's runs only.
+func (q *Queries) GetQueueStatsScoped(ctx context.Context, scope TenantScope) (*QueueStats, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetQueueStatsScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("queue stats: %w", err)
+	}
+	args := sqlArgs{projectID}
+	return q.queueStats(ctx, " AND project_id = $1"+inEnvironment(&args, "environment_id", environmentID), args...)
+}
+
+// queueStats counts the unfinished runs that match the extra conditions. The
+// states are literals so the partial index on unfinished runs applies.
+func (q *Queries) queueStats(ctx context.Context, conditions string, args ...any) (*QueueStats, error) {
+	const query = `
 		SELECT
-			COALESCE(SUM(CASE WHEN state = '%s' THEN 1 ELSE 0 END), 0) AS queued,
-			COALESCE(SUM(CASE WHEN state = '%s' THEN 1 ELSE 0 END), 0) AS running,
-			COALESCE(SUM(CASE WHEN state = '%s' THEN 1 ELSE 0 END), 0) AS scheduled
+			COALESCE(SUM(CASE WHEN state = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
+			COALESCE(SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END), 0) AS running,
+			COALESCE(SUM(CASE WHEN state = 'scheduled' THEN 1 ELSE 0 END), 0) AS scheduled
 		FROM runs
-		WHERE state IN ('%s', '%s', '%s')`,
-		domain.RunStateQueued, domain.RunStateRunning, domain.RunStateScheduled,
-		domain.RunStateQueued, domain.RunStateRunning, domain.RunStateScheduled)
+		WHERE state IN ('queued', 'running', 'scheduled')`
 
 	var stats QueueStats
-	err := q.db.QueryRow(ctx, query).Scan(&stats.Queued, &stats.Running, &stats.Scheduled)
-	if err != nil {
+	if err := q.db.QueryRow(ctx, query+conditions, args...).Scan(&stats.Queued, &stats.Running, &stats.Scheduled); err != nil {
 		return nil, fmt.Errorf("queue stats: %w", err)
 	}
 

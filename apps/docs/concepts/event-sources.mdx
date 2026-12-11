@@ -114,6 +114,8 @@ A delivery that arrives while another with the same key is still being dispatche
 
 ### Environment-scoped API keys
 
+An event source belongs to the whole project. A key scoped to one environment can read it, but updating or deleting it needs a project-wide key and is refused with `403`.
+
 An API key scoped to one environment starts only the targets in that environment:
 
 - A job subscription starts when the job is in the key's environment.

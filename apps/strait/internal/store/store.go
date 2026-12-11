@@ -440,6 +440,7 @@ type Store interface {
 	JobMemoryStore
 	NotificationStore
 	QueueStats(ctx context.Context) (*QueueStats, error)
+	GetQueueStatsScoped(ctx context.Context, scope TenantScope) (*QueueStats, error)
 }
 
 type Queries struct {

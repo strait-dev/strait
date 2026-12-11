@@ -26,7 +26,6 @@ var secSQLAllowlists = []string{"allowedColumns"}
 // an identifier quoted by pgx.
 var secSQLConstantOnly = map[string]string{
 	"ListAuditEventsScoped": "ORDER BY direction is the literal ASC or DESC chosen from a bool",
-	"QueueStats":            "every status is a domain status constant",
 }
 
 // TestSecuritySQLInterpolation scans every statement the store builds with a

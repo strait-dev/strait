@@ -190,7 +190,7 @@ Strait never writes drain credentials or the query string of the endpoint URL to
 
 ## Who Can Change a Drain
 
-A log drain forwards the events of every environment in the project. Creating, updating, or deleting a drain therefore needs a project-wide API key; a key bound to one environment is refused with `403`.
+A log drain forwards the events of every environment in the project. Every drain request, including list and get, therefore needs a project-wide API key; a key bound to one environment is refused with `403`.
 
 ## Related Concepts
 

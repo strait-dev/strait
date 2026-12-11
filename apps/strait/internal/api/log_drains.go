@@ -163,10 +163,10 @@ func redactLogDrainList(in []domain.LogDrain) []domain.LogDrain {
 	return out
 }
 
-// requireProjectWideLogDrainAccess keeps an environment-bound key from changing
-// drains. A drain is a project-level sink that forwards the events of every
-// environment's runs, so a key limited to one environment must not be able to
-// point it somewhere else.
+// requireProjectWideLogDrainAccess refuses an environment-bound key every log
+// drain route. A drain is a project-level sink that forwards the events of every
+// environment's runs, so a key limited to one environment must neither read
+// where they go nor point it somewhere else.
 func requireProjectWideLogDrainAccess(ctx context.Context) error {
 	if environmentIDFromContext(ctx) != "" {
 		return huma.Error403Forbidden("log drains require a project-wide key")
@@ -220,6 +220,9 @@ type ListLogDrainsInput struct{}
 type ListLogDrainsOutput struct{ Body []domain.LogDrain }
 
 func (s *Server) handleListLogDrains(ctx context.Context, _ *ListLogDrainsInput) (*ListLogDrainsOutput, error) {
+	if err := requireProjectWideLogDrainAccess(ctx); err != nil {
+		return nil, err
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err
@@ -237,6 +240,9 @@ type GetLogDrainInput struct {
 type GetLogDrainOutput struct{ Body *domain.LogDrain }
 
 func (s *Server) handleGetLogDrain(ctx context.Context, input *GetLogDrainInput) (*GetLogDrainOutput, error) {
+	if err := requireProjectWideLogDrainAccess(ctx); err != nil {
+		return nil, err
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err

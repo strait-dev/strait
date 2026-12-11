@@ -110,8 +110,12 @@ nothing, so its statements read as before.
   alert about the whole project, such as a budget or an anomaly, goes only to project-wide
   channels.
 - Webhook subscriptions, log drains, analytics, the Record, the outbox and cost budgets refuse a
-  bound key altogether. Whoever lets a bound key create a subscription or a drain has to filter its
-  fan-out by environment in the same change.
+  bound key altogether, reads included. Whoever lets a bound key create a subscription or a drain
+  has to filter its fan-out by environment in the same change.
+- An event source and a job group belong to the project. A bound key cannot change or delete an
+  event source, and is refused job groups.
+- `GET /v1/stats` counts only the runs of the environment for a bound key
+  (`GetQueueStatsScoped`).
 
 `environment_isolation_integration_test.go` (DB-050) reads the catalog, drives each of these tables
 from a second environment, and names why every other table with `environment_id` is not read by a

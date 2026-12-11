@@ -151,6 +151,11 @@ type UpdateEventSourceInput struct {
 }
 
 func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEventSourceInput) (*struct{}, error) {
+	// An event source belongs to the whole project: every environment's
+	// subscriptions fan out from it.
+	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
@@ -217,6 +222,11 @@ type DeleteEventSourceInput struct {
 }
 
 func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEventSourceInput) (*struct{}, error) {
+	// An event source belongs to the whole project: every environment's
+	// subscriptions fan out from it.
+	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")

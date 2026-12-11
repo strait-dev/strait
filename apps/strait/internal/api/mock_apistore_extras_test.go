@@ -681,3 +681,7 @@ func (mock *APIStoreMock) GetCostOutliersScoped(ctx context.Context, scope store
 func (mock *APIStoreMock) GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error) {
 	return mock.GetApprovalStats(ctx, scope.ProjectID(), from, to)
 }
+
+func (mock *APIStoreMock) GetQueueStatsScoped(ctx context.Context, _ store.TenantScope) (*store.QueueStats, error) {
+	return mock.QueueStats(ctx)
+}

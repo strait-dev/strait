@@ -13,9 +13,22 @@ type StatsInput struct{}
 type StatsOutput struct{ Body store.QueueStats }
 
 func (s *Server) handleStats(ctx context.Context, _ *StatsInput) (*StatsOutput, error) {
-	stats, err := s.store.QueueStats(ctx)
+	stats, err := s.queueStats(ctx)
 	if err != nil {
 		return nil, internalError("failed to get stats", err)
 	}
 	return &StatsOutput{Body: *stats}, nil
+}
+
+// queueStats counts the project's runs, or only those of the environment the
+// key is bound to.
+func (s *Server) queueStats(ctx context.Context) (*store.QueueStats, error) {
+	if environmentIDFromContext(ctx) == "" {
+		return s.store.QueueStats(ctx)
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetQueueStatsScoped(ctx, scope)
 }
