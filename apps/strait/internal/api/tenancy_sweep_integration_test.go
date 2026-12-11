@@ -405,7 +405,7 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 	}
 	got = strings.ReplaceAll(strings.ReplaceAll(got, s.theirs, "<their project>"), s.mine, "<own project>")
 
-	t.Run("API-OWN-001 another project's id is refused as it was", func(t *testing.T) {
+	t.Run("ACC-184 another project's id is refused as it was", func(t *testing.T) {
 		if *updateTenancySweep {
 			require.NoError(t, os.WriteFile(tenancyGolden, []byte(got), 0o600))
 		}
@@ -413,10 +413,10 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, strings.Split(string(want), "\n"), strings.Split(got, "\n"))
 	})
-	t.Run("API-OWN-002 no row of the other project changes", func(t *testing.T) {
+	t.Run("ACC-185 no row of the other project changes", func(t *testing.T) {
 		assert.Equal(t, before, s.snapshot(t))
 	})
-	t.Run("API-OWN-003 the ids swept name rows their own project reads", func(t *testing.T) {
+	t.Run("ACC-186 the ids swept name rows their own project reads", func(t *testing.T) {
 		for _, c := range s.cases(t) {
 			if c.method != http.MethodGet || !strings.HasPrefix(c.pattern, "/v1/") || strings.HasSuffix(c.label, ")") ||
 				strings.Contains(c.pattern, "stream") || strings.HasPrefix(c.pattern, "/v1/organizations/") || platformRoute(c.pattern) {

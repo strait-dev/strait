@@ -78,10 +78,10 @@ func TestOwnedJobRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		row    *domain.Job
 		caller context.Context //nolint:containedctx // Each case carries the caller it runs as.
 	}{
-		"API-OWN-004 a job of another project":                  {theirs, callerOf("proj-a", "")},
-		"API-OWN-004 a job of another environment":              {staging, callerOf("proj-a", "env-production")},
-		"API-OWN-004 a job of no environment, for a bound key":  {theirs, callerOf("proj-b", "env-staging")},
-		"API-OWN-004 a read that answered nothing and no error": {nil, callerOf("proj-a", "")},
+		"ACC-187 a job of another project":                  {theirs, callerOf("proj-a", "")},
+		"ACC-187 a job of another environment":              {staging, callerOf("proj-a", "env-production")},
+		"ACC-187 a job of no environment, for a bound key":  {theirs, callerOf("proj-b", "env-staging")},
+		"ACC-187 a read that answered nothing and no error": {nil, callerOf("proj-a", "")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -96,7 +96,7 @@ func TestOwnedJobRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		})
 	}
 
-	t.Run("API-OWN-004 the caller's own job", func(t *testing.T) {
+	t.Run("ACC-187 the caller's own job", func(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, job: staging}, &mockQueue{}, nil)
 
@@ -106,7 +106,7 @@ func TestOwnedJobRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		assert.Equal(t, staging, job)
 	})
 
-	t.Run("API-OWN-004 a failed read says nothing about the job", func(t *testing.T) {
+	t.Run("ACC-187 a failed read says nothing about the job", func(t *testing.T) {
 		t.Parallel()
 		broken := errors.New("connection reset")
 		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, err: broken}, &mockQueue{}, nil)
@@ -123,8 +123,8 @@ func TestOwnedWorkflowRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	theirs := &domain.Workflow{ID: "workflow-1", ProjectID: "proj-b"}
 
 	for name, row := range map[string]*domain.Workflow{
-		"API-OWN-005 a workflow of another project":             theirs,
-		"API-OWN-005 a read that answered nothing and no error": nil,
+		"ACC-188 a workflow of another project":             theirs,
+		"ACC-188 a read that answered nothing and no error": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -137,7 +137,7 @@ func TestOwnedWorkflowRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		})
 	}
 
-	t.Run("API-OWN-005 the caller's own workflow, whatever its environment", func(t *testing.T) {
+	t.Run("ACC-188 the caller's own workflow, whatever its environment", func(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, workflow: theirs}, &mockQueue{}, nil)
 
@@ -153,8 +153,8 @@ func TestOwnedWorkflowRunRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	theirs := &domain.WorkflowRun{ID: "run-1", ProjectID: "proj-b"}
 
 	for name, row := range map[string]*domain.WorkflowRun{
-		"API-OWN-006 a workflow run of another project":         theirs,
-		"API-OWN-006 a read that answered nothing and no error": nil,
+		"ACC-189 a workflow run of another project":         theirs,
+		"ACC-189 a read that answered nothing and no error": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -172,7 +172,7 @@ func TestOwnedWorkflowRunRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		})
 	}
 
-	t.Run("API-OWN-006 the caller's own workflow run", func(t *testing.T) {
+	t.Run("ACC-189 the caller's own workflow run", func(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, run: theirs}, &mockQueue{}, nil)
 
@@ -197,8 +197,8 @@ func TestOwnedRunRefusesAnotherProjectsRun(t *testing.T) {
 	// A project key reads through the status read model, an environment key
 	// through the scoped statement. Both answers are checked.
 	for name, caller := range map[string]context.Context{
-		"API-OWN-007 for a project key":      callerOf("proj-a", ""),
-		"API-OWN-007 for an environment key": callerOf("proj-a", "env-staging"),
+		"ACC-190 for a project key":      callerOf("proj-a", ""),
+		"ACC-190 for an environment key": callerOf("proj-a", "env-staging"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -209,7 +209,7 @@ func TestOwnedRunRefusesAnotherProjectsRun(t *testing.T) {
 		})
 	}
 
-	t.Run("API-OWN-007 an internal caller that named no project reads by id", func(t *testing.T) {
+	t.Run("ACC-190 an internal caller that named no project reads by id", func(t *testing.T) {
 		t.Parallel()
 		run, err := leaking(t).ownedRun(callerOf("", ""), "run-1")
 
@@ -230,14 +230,14 @@ func TestOwnedJobGroupAndEnvironmentRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 	}, &mockQueue{}, nil)
 	project := testProjectScope(t, "proj-a")
 
-	t.Run("API-OWN-008 a job group of another project", func(t *testing.T) {
+	t.Run("ACC-191 a job group of another project", func(t *testing.T) {
 		t.Parallel()
 		group, err := srv.ownedJobGroup(callerOf("proj-a", ""), project, "group-1")
 
 		assert.Nil(t, group)
 		assertRefusal(t, err, http.StatusNotFound, "job group not found")
 	})
-	t.Run("API-OWN-009 an environment of another project or another environment", func(t *testing.T) {
+	t.Run("ACC-192 an environment of another project or another environment", func(t *testing.T) {
 		t.Parallel()
 		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
 			env, err := srv.ownedEnvironment(caller, project, "env-staging")
@@ -266,7 +266,7 @@ func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 	}, &mockQueue{}, nil)
 	project := testProjectScope(t, "proj-a")
 
-	t.Run("API-OWN-010 a role of another project", func(t *testing.T) {
+	t.Run("ACC-193 a role of another project", func(t *testing.T) {
 		t.Parallel()
 		role, err := srv.ownedRole(callerOf("proj-a", ""), project, "role-1")
 
@@ -275,7 +275,7 @@ func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 		_, err = srv.findRole(callerOf("proj-a", ""), project, "role-1")
 		assert.ErrorIs(t, err, store.ErrRoleNotFound)
 	})
-	t.Run("API-OWN-011 an API key of another project or environment", func(t *testing.T) {
+	t.Run("ACC-194 an API key of another project or environment", func(t *testing.T) {
 		t.Parallel()
 		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
 			key, err := srv.ownedAPIKey(caller, project, "key-1")
@@ -287,7 +287,7 @@ func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 		require.NoError(t, err)
 		assert.Equal(t, "key-1", key.ID)
 	})
-	t.Run("API-OWN-012 a webhook subscription of another project", func(t *testing.T) {
+	t.Run("ACC-195 a webhook subscription of another project", func(t *testing.T) {
 		t.Parallel()
 		sub, err := srv.ownedWebhookSubscription(callerOf("proj-a", ""), "sub-1")
 
@@ -305,7 +305,7 @@ func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		},
 	}, &mockQueue{}, nil)
 
-	t.Run("API-OWN-013 an event trigger of another project or environment", func(t *testing.T) {
+	t.Run("ACC-196 an event trigger of another project or environment", func(t *testing.T) {
 		t.Parallel()
 		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
 			got, err := srv.ownedEventTrigger(caller, "order", "test.project_match", "test")
@@ -317,7 +317,7 @@ func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, trigger, got)
 	})
-	t.Run("API-OWN-013 a caller with no project that is not internal", func(t *testing.T) {
+	t.Run("ACC-196 a caller with no project that is not internal", func(t *testing.T) {
 		t.Parallel()
 		_, err := srv.ownedEventTrigger(callerOf("", ""), "order", "test.project_match", "test")
 
@@ -328,7 +328,7 @@ func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 func TestRequireNamedProjectRefusesAnotherProject(t *testing.T) {
 	t.Parallel()
 
-	t.Run("API-OWN-014 a body naming another project is forbidden", func(t *testing.T) {
+	t.Run("ACC-197 a body naming another project is forbidden", func(t *testing.T) {
 		t.Parallel()
 		assertRefusal(t, requireNamedProject(callerOf("proj-a", ""), "proj-b"), http.StatusForbidden, "project_id does not match authenticated project")
 		assert.NoError(t, requireNamedProject(callerOf("proj-a", ""), "proj-a"))
