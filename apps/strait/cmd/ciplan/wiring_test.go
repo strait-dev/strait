@@ -236,6 +236,18 @@ func TestTheReleaseFlow(t *testing.T) {
 			assert.Contains(t, jobs[image], "needs: check-ci", image)
 		}
 	})
+
+	t.Run("TOOL-155 a manual run is checked too, and only a version tag publishes", func(t *testing.T) {
+		t.Parallel()
+		jobs := jobBlocks(t, repoFile(t, ".github/workflows/publish-images.yml"))
+		assert.NotContains(t, jobs["check-ci"], "if:", "no event may skip the check")
+		for _, image := range []string{"api", "strait-app"} {
+			assert.Contains(t, jobs[image], "\n    if: ${{ startsWith(github.ref, 'refs/tags/v') }}\n", image)
+		}
+		// The SBOM diff only reads, so it can neither sign nor request a token.
+		assert.NotContains(t, jobs["sbom-diff"], "id-token")
+		assert.NotContains(t, jobs["sbom-diff"], "cosign")
+	})
 }
 
 func TestNothingRunsOnItsOwn(t *testing.T) {

@@ -29,7 +29,8 @@ not run. `Publish Docker Images` refuses such a tag. Cut a new release; do not m
 `draft-pull-request` in `release-please-config.json` drafts the pull request. Its `draft` option
 is another thing, which drafts the GitHub Release and creates no tag; it stays `false`.
 
-Running `Publish Docker Images` by hand skips the CI check.
+Running `Publish Docker Images` by hand runs the same CI check, and it builds images only when
+started from a `v*` tag.
 
 The version source of truth is `.release-please-manifest.json`. release-please writes it;
 leave it to release-please.
