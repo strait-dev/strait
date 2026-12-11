@@ -148,15 +148,7 @@ func tenantTables(contents map[string][]byte) map[string]bool {
 	for _, content := range contents {
 		for _, stmt := range splitStatements(content) {
 			text := v2Normalize(stmt.text)
-			var table string
-			if m := v2CreateTableRE.FindStringSubmatch(text); m != nil {
-				table = bareName(m[1])
-				if parent := v2PartitionRE.FindStringSubmatch(text); parent != nil {
-					partitions[table] = bareName(parent[1])
-				}
-			} else if m := v2AlterTableRE.FindStringSubmatch(text); m != nil {
-				table = bareName(m[1])
-			}
+			table := statementTable(text, partitions)
 			if table != "" && projectColumnRE.MatchString(text) {
 				out[table] = true
 			}
@@ -168,6 +160,22 @@ func tenantTables(contents map[string][]byte) map[string]bool {
 		}
 	}
 	return out
+}
+
+// statementTable returns the table a statement creates or alters, and records
+// the parent of a partition it creates.
+func statementTable(text string, partitions map[string]string) string {
+	if m := v2CreateTableRE.FindStringSubmatch(text); m != nil {
+		table := bareName(m[1])
+		if parent := v2PartitionRE.FindStringSubmatch(text); parent != nil {
+			partitions[table] = bareName(parent[1])
+		}
+		return table
+	}
+	if m := v2AlterTableRE.FindStringSubmatch(text); m != nil {
+		return bareName(m[1])
+	}
+	return ""
 }
 
 func v2Normalize(stmt string) string {
@@ -184,18 +192,7 @@ type v2Finding struct {
 // as for the other rules.
 func lintV2File(file string, content []byte, tenants map[string]bool) []Violation {
 	statements := splitStatements(content)
-
-	created := map[string]bool{}
-	meaningful := 0
-	for _, stmt := range statements {
-		text := v2Normalize(stmt.text)
-		if text != "" {
-			meaningful++
-		}
-		for _, m := range v2CreateTableRE.FindAllStringSubmatch(text, -1) {
-			created[bareName(m[1])] = true
-		}
-	}
+	created, meaningful := fileShape(statements)
 
 	var out []Violation
 	for _, stmt := range statements {
@@ -213,11 +210,7 @@ func lintV2File(file string, content []byte, tenants map[string]bool) []Violatio
 		if len(found) == 0 {
 			continue
 		}
-		start := stmt.offset
-		for start < len(content) && strings.IndexByte(" \t\r\n", content[start]) >= 0 {
-			start++
-		}
-		line := findStatementLine(nil, start, content)
+		line := findStatementLine(nil, skipSpace(content, stmt.offset), content)
 		for _, f := range found {
 			out = append(out, Violation{File: file, Line: line, Rule: f.rule, Message: f.message, Snippet: truncate(text, snippetLength)})
 		}
@@ -225,32 +218,58 @@ func lintV2File(file string, content []byte, tenants map[string]bool) []Violatio
 	return out
 }
 
-func statementFindings(text string, created, tenants map[string]bool, indexMarked bool) []v2Finding {
-	var out []v2Finding
-	add := func(rule Rule, format string, args ...any) {
-		out = append(out, v2Finding{rule, fmt.Sprintf(format, args...)})
+// fileShape returns the tables a migration creates and how many of its
+// statements hold SQL.
+func fileShape(statements []statement) (created map[string]bool, meaningful int) {
+	created = map[string]bool{}
+	for _, stmt := range statements {
+		text := v2Normalize(stmt.text)
+		if text != "" {
+			meaningful++
+		}
+		for _, m := range v2CreateTableRE.FindAllStringSubmatch(text, -1) {
+			created[bareName(m[1])] = true
+		}
 	}
+	return created, meaningful
+}
+
+type v2Findings []v2Finding
+
+func (f *v2Findings) addf(rule Rule, format string, args ...any) {
+	*f = append(*f, v2Finding{rule, fmt.Sprintf(format, args...)})
+}
+
+func statementFindings(text string, created, tenants map[string]bool, indexMarked bool) []v2Finding {
+	alters := alterFindings(text, created)
+	out := make(v2Findings, 0, len(alters))
 
 	if pgqueRE.MatchString(text) {
-		add(RulePgQueSchema, "PgQue is a vendored snapshot; change the pgque schema through its update step, not in a migration")
+		out.addf(RulePgQueSchema, "PgQue is a vendored snapshot; change the pgque schema through its update step, not in a migration")
 	}
 	for _, m := range dropTableRE.FindAllStringSubmatch(text, -1) {
 		if table := bareName(m[1]); !created[table] {
-			add(RuleDropTable, "DROP TABLE breaks processes that still read %s; stop using it in one release, then drop it in a later migration marked `-- safety-ok: reason`", table)
+			out.addf(RuleDropTable, "DROP TABLE breaks processes that still read %s; stop using it in one release, then drop it in a later migration marked `-- safety-ok: reason`", table)
 		}
 	}
 	if m := createIndexRE.FindStringSubmatch(text); m != nil {
 		table := bareName(m[1])
 		if tenants[table] && bareName(m[2]) != "project_id" && !indexMarked {
-			add(RuleTenantIndex, "an index on the tenant table %s starts with project_id; mark a lookup by secret hash or a queue scan with `-- tenant-index: secret-hash` or `-- tenant-index: queue-scan`", table)
+			out.addf(RuleTenantIndex, "an index on the tenant table %s starts with project_id; mark a lookup by secret hash or a queue scan with `-- tenant-index: secret-hash` or `-- tenant-index: queue-scan`", table)
 		}
 	}
 	if m := v2CreateTableRE.FindStringSubmatch(text); m != nil {
 		if table := bareName(m[1]); bigTables[table] && referencesRE.MatchString(text) {
-			add(RuleBigTableForeignKey, "%s is a big table and carries no foreign keys; check the reference in the application", table)
+			out.addf(RuleBigTableForeignKey, "%s is a big table and carries no foreign keys; check the reference in the application", table)
 		}
 	}
-	// A DO block holds several statements, each of which may alter a table.
+	return append(out, alters...)
+}
+
+// alterFindings checks every ALTER TABLE action of a statement. A DO block holds
+// several statements, each of which may alter a table.
+func alterFindings(text string, created map[string]bool) []v2Finding {
+	var out []v2Finding
 	for part := range strings.SplitSeq(text, ";") {
 		m := v2AlterTableRE.FindStringSubmatch(strings.TrimSpace(part))
 		if m == nil {
@@ -267,33 +286,37 @@ func statementFindings(text string, created, tenants map[string]bool, indexMarke
 // actionFindings checks one action of an ALTER TABLE. A table created in the
 // same file is empty and unread, so the locking rules do not apply to it.
 func actionFindings(table, action string, isNew bool) []v2Finding {
-	var out []v2Finding
-	add := func(rule Rule, format string, args ...any) {
-		out = append(out, v2Finding{rule, fmt.Sprintf(format, args...)})
-	}
+	var out v2Findings
 	addColumn := addColumnRE.MatchString(action) && !addOtherRE.MatchString(action)
 	foreignKey := addForeignKeyRE.MatchString(action) || (addColumn && referencesRE.MatchString(action))
 
 	if foreignKey && bigTables[table] {
-		add(RuleBigTableForeignKey, "%s is a big table and carries no foreign keys; check the reference in the application", table)
+		out.addf(RuleBigTableForeignKey, "%s is a big table and carries no foreign keys; check the reference in the application", table)
 	}
 	if (resetSettingsRE.MatchString(action) || disableVacuumRE.MatchString(action)) && hotTables[table] {
-		add(RuleHotTableSettings, "%s is a hot table with tuned autovacuum and fill factor; keep them, or SET new values", table)
+		out.addf(RuleHotTableSettings, "%s is a hot table with tuned autovacuum and fill factor; keep them, or SET new values", table)
 	}
-	if isNew {
-		return out
+	// A table the file creates has no readers to block and no rows to rewrite.
+	if !isNew {
+		out = append(out, existingTableFindings(action, addColumn, foreignKey)...)
 	}
+	return out
+}
+
+// existingTableFindings checks an action against a table that already holds rows.
+func existingTableFindings(action string, addColumn, foreignKey bool) []v2Finding {
+	var out v2Findings
 	if foreignKey && !notValidRE.MatchString(action) {
-		add(RuleForeignKeyValidated, "a validated foreign key scans the table under a lock; ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID, then VALIDATE CONSTRAINT in a later migration")
+		out.addf(RuleForeignKeyValidated, "a validated foreign key scans the table under a lock; ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID, then VALIDATE CONSTRAINT in a later migration")
 	}
 	if addCheckRE.MatchString(action) && !notValidRE.MatchString(action) {
-		add(RuleCheckValidated, "a validated CHECK scans the table under ACCESS EXCLUSIVE; ADD CONSTRAINT ... CHECK (...) NOT VALID, then VALIDATE CONSTRAINT in a later migration")
+		out.addf(RuleCheckValidated, "a validated CHECK scans the table under ACCESS EXCLUSIVE; ADD CONSTRAINT ... CHECK (...) NOT VALID, then VALIDATE CONSTRAINT in a later migration")
 	}
 	if columnTypeRE.MatchString(action) {
-		add(RuleAlterColumnType, "changing a column type rewrites the table; add a new column, backfill it in batches, and switch the code")
+		out.addf(RuleAlterColumnType, "changing a column type rewrites the table; add a new column, backfill it in batches, and switch the code")
 	}
 	if addColumn && (volatileRE.MatchString(action) || rewritingTypeRE.MatchString(action)) {
-		add(RuleAddColumnVolatileDefault, "a volatile default, serial, identity, or generated column rewrites every row; add the column without it, SET DEFAULT afterwards, and backfill in batches")
+		out.addf(RuleAddColumnVolatileDefault, "a volatile default, serial, identity, or generated column rewrites every row; add the column without it, SET DEFAULT afterwards, and backfill in batches")
 	}
 	return out
 }

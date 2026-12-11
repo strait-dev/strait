@@ -12,6 +12,7 @@
 package migrationlint
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,25 +91,10 @@ func LintFile(file string, content []byte) []Violation {
 		stripped := stripCommentsMultiLine(stmt.text)
 		ruleInput := normalize(stripped)
 		for _, rule := range allRules {
-			if !rule.match(ruleInput) {
+			if !rule.match(ruleInput) || indexesNewTable(rule.id, ruleInput, newTables) {
 				continue
 			}
-			// If this is an index rule and the target table was created
-			// in the same file, skip.
-			if isIndexRule(rule.id) {
-				if target := extractIndexTarget(ruleInput); target != "" {
-					if _, ok := newTables[target]; ok {
-						continue
-					}
-				}
-			}
-			// Start of statement may be leading whitespace after the
-			// previous semicolon; advance to the first non-space char.
-			startOffset := stmt.offset
-			for startOffset < len(content) && (content[startOffset] == ' ' || content[startOffset] == '\t' || content[startOffset] == '\n' || content[startOffset] == '\r') {
-				startOffset++
-			}
-			line := findStatementLine(lines, startOffset, content)
+			line := findStatementLine(lines, skipSpace(content, stmt.offset), content)
 			out = append(out, Violation{
 				File:    file,
 				Line:    line,
@@ -119,6 +105,29 @@ func LintFile(file string, content []byte) []Violation {
 		}
 	}
 	return out
+}
+
+// indexesNewTable reports whether an index rule matched an index on a table the
+// same file creates.
+func indexesNewTable(id Rule, ruleInput string, newTables map[string]struct{}) bool {
+	if !isIndexRule(id) {
+		return false
+	}
+	target := extractIndexTarget(ruleInput)
+	if target == "" {
+		return false
+	}
+	_, ok := newTables[target]
+	return ok
+}
+
+// skipSpace returns the offset of the first non-space character at or after
+// offset: a statement begins with the white space that follows the previous one.
+func skipSpace(content []byte, offset int) int {
+	for offset < len(content) && strings.IndexByte(" \t\r\n", content[offset]) >= 0 {
+		offset++
+	}
+	return offset
 }
 
 // collectNewTables scans for CREATE TABLE statements and returns the set
@@ -347,36 +356,20 @@ func splitStatements(content []byte) []statement {
 	var offset int
 	start := 0
 
+	flush := func() {
+		if s := strings.TrimSpace(buf.String()); s != "" {
+			out = append(out, statement{text: s, offset: start})
+		}
+	}
 	for offset < len(content) {
-		if offset+2 <= len(content) && content[offset] == '$' && content[offset+1] == '$' {
-			// Find matching $$
-			end := offset + 2
-			for end+2 <= len(content) {
-				if content[end] == '$' && content[end+1] == '$' {
-					end += 2
-					break
-				}
-				end++
-			}
+		if end, ok := verbatimEnd(content, offset); ok {
 			buf.Write(content[offset:end])
 			offset = end
 			continue
 		}
 		b := content[offset]
-		if b == '-' && offset+1 < len(content) && content[offset+1] == '-' {
-			// Line comment: skip to end of line but preserve it in buf so
-			// safety-ok detection works.
-			for offset < len(content) && content[offset] != '\n' {
-				buf.WriteByte(content[offset])
-				offset++
-			}
-			continue
-		}
 		if b == ';' {
-			s := strings.TrimSpace(buf.String())
-			if s != "" {
-				out = append(out, statement{text: s, offset: start})
-			}
+			flush()
 			buf.Reset()
 			offset++
 			start = offset
@@ -385,10 +378,31 @@ func splitStatements(content []byte) []statement {
 		buf.WriteByte(b)
 		offset++
 	}
-	if s := strings.TrimSpace(buf.String()); s != "" {
-		out = append(out, statement{text: s, offset: start})
-	}
+	flush()
 	return out
+}
+
+// verbatimEnd reports where the dollar-quoted block or line comment that starts
+// at offset ends. A semicolon inside either does not end a statement, and the
+// text is kept so the safety-ok comment is still found.
+func verbatimEnd(content []byte, offset int) (int, bool) {
+	rest := content[offset:]
+	switch {
+	case bytes.HasPrefix(rest, []byte("$$")):
+		// An unclosed block runs to the last byte but one, as the scan for its
+		// closing pair does.
+		if i := bytes.Index(rest[2:], []byte("$$")); i >= 0 {
+			return offset + 2 + i + 2, true
+		}
+		return max(offset+2, len(content)-1), true
+	case bytes.HasPrefix(rest, []byte("--")):
+		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+			return offset + i, true
+		}
+		return len(content), true
+	default:
+		return 0, false
+	}
 }
 
 // normalize collapses whitespace in a statement so multi-line SQL matches
