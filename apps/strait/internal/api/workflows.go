@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -1081,53 +1082,16 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		return nil, err
 	}
 
-	// Enforce plan gates on the cloned workflow's step count and types.
-	for _, step := range sourceSteps {
-		switch step.StepType {
-		case domain.WorkflowStepTypeApproval:
-		case domain.WorkflowStepTypeSubWorkflow:
-		default:
-		}
-	}
-
 	newSteps := make([]domain.WorkflowStep, 0, len(sourceSteps))
 	if err := s.runInTx(ctx, func(txStore APIStore) error {
 		if err := txStore.CreateWorkflow(ctx, newWf); err != nil {
 			return fmt.Errorf("create cloned workflow: %w", err)
 		}
-		for _, src := range sourceSteps {
-			step := domain.WorkflowStep{
-				WorkflowID:              newWf.ID,
-				JobID:                   src.JobID,
-				StepRef:                 src.StepRef,
-				DependsOn:               src.DependsOn,
-				Condition:               src.Condition,
-				OnFailure:               src.OnFailure,
-				Payload:                 src.Payload,
-				StepType:                src.StepType,
-				ApprovalTimeoutSecs:     src.ApprovalTimeoutSecs,
-				ApprovalApprovers:       src.ApprovalApprovers,
-				RetryMaxAttempts:        src.RetryMaxAttempts,
-				RetryBackoff:            src.RetryBackoff,
-				RetryInitialDelaySecs:   src.RetryInitialDelaySecs,
-				RetryMaxDelaySecs:       src.RetryMaxDelaySecs,
-				TimeoutSecsOverride:     src.TimeoutSecsOverride,
-				OutputTransform:         src.OutputTransform,
-				SubWorkflowID:           src.SubWorkflowID,
-				MaxNestingDepth:         src.MaxNestingDepth,
-				EventKey:                src.EventKey,
-				EventTimeoutSecs:        src.EventTimeoutSecs,
-				EventNotifyURL:          src.EventNotifyURL,
-				EventFilterExpr:         src.EventFilterExpr,
-				EventEmitKey:            src.EventEmitKey,
-				SleepDurationSecs:       src.SleepDurationSecs,
-				ConcurrencyKey:          src.ConcurrencyKey,
-				ResourceClass:           src.ResourceClass,
-				ExpectedDurationSecs:    src.ExpectedDurationSecs,
-				StageNotifications:      src.StageNotifications,
-				CompensationJobID:       src.CompensationJobID,
-				CompensationTimeoutSecs: src.CompensationTimeoutSecs,
-			}
+		for _, step := range sourceSteps {
+			// The source step under a new identity, so that no field is left out.
+			step.ID = ""
+			step.WorkflowID = newWf.ID
+			step.CreatedAt = time.Time{}
 			if err := txStore.CreateWorkflowStep(ctx, &step); err != nil {
 				return fmt.Errorf("create cloned workflow step %q: %w", step.StepRef, err)
 			}
