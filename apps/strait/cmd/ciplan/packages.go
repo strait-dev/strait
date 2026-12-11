@@ -125,7 +125,7 @@ func integrationPackages(plain, integration []goPackage) []string {
 // readers are the packages whose tests read files that are no source of theirs:
 // outside the module, or in a directory of it that holds no package. Markdown
 // starts no Go job, as the docs checks of the static job cover it, unless it is
-// importsDoc.
+// one of loadedDocs.
 // Packages more than one reader names.
 const (
 	apiPkg    = "strait/internal/api"
@@ -140,6 +140,16 @@ const (
 // rules.
 const importsDoc = moduleRoot + "/docs/architecture/overview.md"
 
+// The CI and testing pages hold lists that the tests of this command compare
+// with the workflows.
+const (
+	ciDoc      = moduleRoot + "/docs/contributing/ci.md"
+	testingDoc = moduleRoot + "/docs/testing.md"
+)
+
+// loadedDocs are the Markdown pages a unit test loads. Each has a reader.
+var loadedDocs = []string{importsDoc, ciDoc, testingDoc}
+
 // repositoryScans are the packages whose tests walk the whole repository: the
 // service image pins and the references to removed services.
 var repositoryScans = []string{docscheckPkg, "strait/internal/events"}
@@ -149,6 +159,7 @@ var readers = []struct {
 	packages []string
 }{
 	{func(p string) bool { return oneOf(p, importsDoc) }, []string{"strait/internal/depguardcheck"}},
+	{func(p string) bool { return oneOf(p, ciDoc, testingDoc) }, []string{ciplanPkg}},
 	{under(moduleRoot + "/monitoring/"), []string{docscheckPkg, "strait/internal/telemetry"}},
 	{under(moduleRoot + "/specs/"), []string{docscheckPkg, "strait/internal/domain"}},
 	{
@@ -207,7 +218,7 @@ func (g graph) affected(changed []string) []string {
 	extra := make(map[string]bool)
 	for _, file := range changed {
 		// Documentation, as opposed to a markdown file a test loads.
-		if strings.HasSuffix(file, ".md") && !strings.Contains(file, "/testdata/") && file != importsDoc {
+		if strings.HasSuffix(file, ".md") && !strings.Contains(file, "/testdata/") && !slices.Contains(loadedDocs, file) {
 			continue
 		}
 		read := false

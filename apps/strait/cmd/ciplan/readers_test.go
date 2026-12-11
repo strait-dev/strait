@@ -26,7 +26,7 @@ func TestMarkdownStartsNoGoJob(t *testing.T) {
 		for _, file := range []string{
 			"README.md", "AGENTS.md", "SELFHOST.md", "CONTRIBUTING.md", "apps/app/README.md",
 			"packages/configs/README.md", "apps/strait/internal/queue/README.md",
-			"apps/strait/docs/testing.md",
+			"apps/strait/docs/contributing/local-setup.md", "apps/strait/docs/contributing/releases.md",
 		} {
 			affected := g.affected([]string{file})
 			assert.Empty(t, affected, file)
@@ -44,6 +44,24 @@ func TestMarkdownStartsNoGoJob(t *testing.T) {
 		s := choose(pr, []string{"apps/docs/concepts/jobs.mdx"}, true, false)
 		assert.Equal(t, []string{"static"}, planned(s))
 		assert.True(t, s.Checks["docs"])
+	})
+
+	t.Run("TOOL-145 the CI and testing pages run the tests that hold them to the workflows", func(t *testing.T) {
+		t.Parallel()
+		for _, file := range []string{ciDoc, testingDoc} {
+			require.FileExists(t, "../../../../"+file)
+			affected := g.affected([]string{file})
+			assert.Equal(t, []string{ciplanPkg}, affected, file)
+			s := choose(pr, []string{file}, true, len(affected) > 0)
+			assert.Equal(t, []string{"go-changed", "static"}, planned(s), file)
+			assert.True(t, s.Checks["docs"], file)
+		}
+	})
+	t.Run("TOOL-145 every page a unit test loads has a reader", func(t *testing.T) {
+		t.Parallel()
+		for _, file := range loadedDocs {
+			assert.NotEmpty(t, g.affected([]string{file}), file)
+		}
 	})
 
 	t.Run("TOOL-145 markdown test data runs its package", func(t *testing.T) {

@@ -62,10 +62,12 @@ below.
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
 A change under `.github/` runs all of them. Markdown (`.md` and `.mdx`) alone starts no Go job,
-and the docs checks read it. The exceptions are the pages a Go test loads, which run that package
-in `changed packages`: `apps/docs/concepts/webhooks.mdx`,
-`apps/docs/configuration/environment-variables.mdx` and
-[`architecture/overview.md`](../architecture/overview.md). Other files a test reads that are no
+and the docs checks read it. The exceptions are the pages a unit test loads, which run that package
+in `changed packages`: `apps/docs/concepts/webhooks.mdx` (`internal/webhook`),
+`apps/docs/configuration/environment-variables.mdx` (`internal/config`),
+[`architecture/overview.md`](../architecture/overview.md) (`internal/depguardcheck`), and this
+page and [`testing.md`](../testing.md) (`cmd/ciplan`); and Markdown under a `testdata` folder,
+which runs the package it belongs to. Other files a test reads that are no
 source of its package, such as `apps/app`, `packages`, `lefthook.yml`, `specs` or `monitoring`,
 are listed with their packages in [`packages.go`](../../cmd/ciplan/packages.go). A file of the
 module that belongs to no package and is not listed there runs every unit test. The checks of
