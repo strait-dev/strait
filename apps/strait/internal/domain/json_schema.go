@@ -9,6 +9,9 @@ import (
 	"sync"
 )
 
+// jsonNull is the JSON null literal.
+const jsonNull = "null"
+
 const (
 	// JSONSchemaMaxDepth bounds how deep a schema is followed.
 	JSONSchemaMaxDepth    = 32
@@ -161,7 +164,7 @@ func validateSchemaNode(value any, schema map[string]any, path payloadSchemaPath
 		return validateIntegerSchemaNode(value, path)
 	case "boolean":
 		return requireSchemaValueType[bool](value, path, "boolean")
-	case "null":
+	case jsonNull:
 		if value != nil {
 			return fmt.Errorf("%s must be null", path.String())
 		}

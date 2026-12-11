@@ -32,26 +32,26 @@ func (a *sqlArgs) add(value any) string {
 // time of next_retry_at at or before the run's expiry while that is ahead, for a move of one run.
 // The heartbeat belongs to the attempt, not to the run, so a status change ignores it.
 var runStatusColumns = map[string]string{
-	"attempt":                  "attempt",
-	"payload":                  "payload",
-	"result":                   "result",
-	"error":                    "error",
-	"failure_reason":           "failure_reason",
-	"triggered_by":             "triggered_by",
-	"scheduled_at":             "scheduled_at",
-	"started_at":               "started_at",
-	"finished_at":              "finished_at",
+	fieldAttempt:               fieldAttempt,
+	fieldPayload:               fieldPayload,
+	fieldResult:                fieldResult,
+	fieldError:                 fieldError,
+	fieldFailureReason:         fieldFailureReason,
+	fieldTriggeredBy:           fieldTriggeredBy,
+	fieldScheduledAt:           fieldScheduledAt,
+	fieldStartedAt:             fieldStartedAt,
+	fieldFinishedAt:            fieldFinishedAt,
 	"heartbeat_at":             "",
-	"next_retry_at":            "next_retry_at",
+	fieldNextRetryAt:           fieldNextRetryAt,
 	"next_retry_before_expiry": "",
-	"expires_at":               "expires_at",
-	"dispatch_trace":           "dispatch_trace",
-	"workflow_step_run_id":     "workflow_step_run_id",
-	"debug_mode":               "debug_mode",
+	fieldExpiresAt:             fieldExpiresAt,
+	fieldDispatchTrace:         fieldDispatchTrace,
+	fieldWorkflowStepRunID:     fieldWorkflowStepRunID,
+	fieldDebugMode:             fieldDebugMode,
 	"continuation_of":          "continued_from_run_id",
-	"lineage_depth":            "lineage_depth",
-	"priority":                 "priority",
-	"metadata":                 "metadata",
+	fieldLineageDepth:          fieldLineageDepth,
+	fieldPriority:              fieldPriority,
+	fieldMetadata:              fieldMetadata,
 }
 
 func validateRunStatusFields(fields map[string]any) error {
@@ -69,7 +69,7 @@ func validateRunStatusFields(fields map[string]any) error {
 // failure reason the caller records on it.
 func checkRunStatusMove(from, to domain.RunStateName, fields map[string]any) error {
 	reason := domain.FailureReasonNone
-	if value, present := fields["failure_reason"]; present {
+	if value, present := fields[fieldFailureReason]; present {
 		typed, ok := value.(domain.FailureReason)
 		if !ok {
 			return fmt.Errorf("invalid status transition: failure_reason must be a domain.FailureReason, got %T", value)
@@ -87,7 +87,7 @@ func runStatusValue(key string, value any) (any, error) {
 	case json.RawMessage:
 		return dbscan.NilIfEmptyRawMessage(typed), nil
 	case string:
-		if key == "error" || key == "continuation_of" || key == "workflow_step_run_id" {
+		if key == fieldError || key == "continuation_of" || key == fieldWorkflowStepRunID {
 			return dbscan.NilIfEmptyString(typed), nil
 		}
 		return typed, nil
@@ -123,18 +123,18 @@ func releasesRunClaim(to domain.RunStateName) bool {
 // runStatusSets returns the SET list of a move of runs r into state to.
 func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) ([]string, error) {
 	sets := []string{"state = " + args.add(to)}
-	reason, _ := fields["failure_reason"].(domain.FailureReason)
+	reason, _ := fields[fieldFailureReason].(domain.FailureReason)
 	sets = append(sets, "failure_reason = "+args.add(dbscan.NilIfEmptyString(string(reason))))
 
 	keys := lo.Keys(fields)
 	sort.Strings(keys)
 	for _, key := range keys {
 		column := runStatusColumns[key]
-		if column == "" || key == "failure_reason" || (key == "finished_at" && to.IsFinal()) ||
-			(key == "started_at" && to == domain.RunStateRunning) {
+		if column == "" || key == fieldFailureReason || (key == fieldFinishedAt && to.IsFinal()) ||
+			(key == fieldStartedAt && to == domain.RunStateRunning) {
 			continue
 		}
-		if key == "next_retry_at" {
+		if key == fieldNextRetryAt {
 			delay, err := dueDelayOf(fields[key])
 			if err != nil {
 				return nil, fmt.Errorf("move field %s: %w", key, err)
@@ -152,7 +152,7 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 		if err != nil {
 			return nil, err
 		}
-		if key == "metadata" {
+		if key == fieldMetadata {
 			if annotations, ok := value.(map[string]string); ok {
 				encoded, err := marshalRunField(key, annotations)
 				if err != nil {
@@ -171,10 +171,10 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 	case to == domain.RunStateWaiting || to == domain.RunStatePaused:
 		sets = append(sets, runReleaseClaimSet)
 	case to == domain.RunStateRunning:
-		sets = append(sets, "started_at = COALESCE("+args.add(fields["started_at"])+"::timestamptz, r.started_at, now())")
+		sets = append(sets, "started_at = COALESCE("+args.add(fields[fieldStartedAt])+"::timestamptz, r.started_at, now())")
 	case to.IsFinal():
-		sets = append(sets, "finished_at = COALESCE("+args.add(fields["finished_at"])+"::timestamptz, r.finished_at, now())")
-		if _, set := fields["next_retry_at"]; !set {
+		sets = append(sets, "finished_at = COALESCE("+args.add(fields[fieldFinishedAt])+"::timestamptz, r.finished_at, now())")
+		if _, set := fields[fieldNextRetryAt]; !set {
 			sets = append(sets, "next_retry_at = NULL")
 		}
 	}
@@ -261,7 +261,7 @@ func runAlreadyMoved(held int64, current, to domain.RunStateName, fields map[str
 	if !releasesRunClaim(to) || generation != held+1 {
 		return false
 	}
-	written, wrote := fields["attempt"].(int)
+	written, wrote := fields[fieldAttempt].(int)
 	return !wrote || written == attempt
 }
 

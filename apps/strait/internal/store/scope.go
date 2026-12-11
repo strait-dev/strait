@@ -66,7 +66,7 @@ func (s ProjectScope) ProjectID() string { return s.projectID }
 // Stamp fills the project id of a row about to be written, and refuses a row
 // that already names another project.
 func (s ProjectScope) Stamp(projectID *string) error {
-	if err := checkStamp("project_id", *projectID, s.projectID); err != nil {
+	if err := checkStamp(keyProjectID, *projectID, s.projectID); err != nil {
 		return err
 	}
 	*projectID = s.projectID
@@ -100,7 +100,7 @@ func (s Scope) EnvironmentID() string { return s.environmentID }
 // row that already names another project or environment. Neither id changes
 // when either is refused.
 func (s Scope) Stamp(projectID, environmentID *string) error {
-	if err := checkStamp("project_id", *projectID, s.projectID); err != nil {
+	if err := checkStamp(keyProjectID, *projectID, s.projectID); err != nil {
 		return err
 	}
 	if err := checkStamp("environment_id", *environmentID, s.environmentID); err != nil {

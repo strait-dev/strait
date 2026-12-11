@@ -7,6 +7,8 @@ import (
 )
 
 // jobVersionColumns are the columns a job_versions row copies from its job, in jobs' names.
+//
+//nolint:goconst // A column list reads as one.
 var jobVersionColumns = []string{
 	"version_id", "name", "slug", "description", "cron", "payload_schema", "tags", "endpoint_url",
 	"fallback_endpoint_url", "max_attempts", "timeout_secs", "max_concurrency", "run_window_cron",

@@ -172,7 +172,7 @@ func LockAdmission(ctx context.Context, tx DBTX, locks AdmissionLocks) error {
 
 func classifyAdmissionLockError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "55P03") {
+	if errors.As(err, &pgErr) && (pgErr.Code == pgDeadlockDetected || pgErr.Code == pgLockNotAvailable) {
 		return ErrAdmissionLockBusy
 	}
 	return fmt.Errorf("acquire trigger admission lock: %w", err)

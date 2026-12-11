@@ -70,15 +70,15 @@ func RunClaim(ctx context.Context, runID string) int64 {
 // field that needs none: the failure reason is written by every move, and the heartbeat belongs
 // to the attempt.
 var runMoveFields = map[string]int32{
-	"attempt":        1,
-	"result":         2,
-	"error":          4,
-	"started_at":     8,
-	"finished_at":    16,
-	"next_retry_at":  32,
-	"dispatch_trace": 64,
-	"failure_reason": 0,
-	"heartbeat_at":   0,
+	fieldAttempt:       1,
+	fieldResult:        2,
+	fieldError:         4,
+	fieldStartedAt:     8,
+	fieldFinishedAt:    16,
+	fieldNextRetryAt:   32,
+	fieldDispatchTrace: 64,
+	fieldFailureReason: 0,
+	"heartbeat_at":     0,
 }
 
 // MoveRuns applies a batch of moves and returns one result per move, in order: nil for a move
@@ -151,7 +151,7 @@ func encodeRunMove(move *RunMove) (runMoveRow, error) {
 	if err := checkRunStatusMove(move.From, move.To, move.Fields); err != nil {
 		return row, err
 	}
-	reason, _ := move.Fields["failure_reason"].(domain.FailureReason)
+	reason, _ := move.Fields[fieldFailureReason].(domain.FailureReason)
 	row.failureReason = lo.EmptyableToPtr(string(reason))
 
 	keys := lo.Keys(move.Fields)
@@ -172,13 +172,13 @@ func encodeRunMove(move *RunMove) (runMoveRow, error) {
 func (row *runMoveRow) set(key string, value any) error {
 	var err error
 	switch key {
-	case "attempt":
+	case fieldAttempt:
 		attempt, ok := value.(int)
 		if !ok {
 			return fmt.Errorf("move field %s: want int, got %T", key, value)
 		}
 		row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
-	case "result":
+	case fieldResult:
 		switch typed := value.(type) {
 		case nil:
 		case json.RawMessage:
@@ -192,22 +192,22 @@ func (row *runMoveRow) set(key string, value any) error {
 		if row.result != nil && !json.Valid(row.result) {
 			return fmt.Errorf("move field %s: not valid JSON", key)
 		}
-	case "error":
+	case fieldError:
 		text, ok := value.(string)
 		if !ok {
 			return fmt.Errorf("move field %s: want string, got %T", key, value)
 		}
 		row.errorText = lo.EmptyableToPtr(text)
-	case "started_at":
+	case fieldStartedAt:
 		row.startedAt, err = runMoveTime(key, value)
-	case "finished_at":
+	case fieldFinishedAt:
 		row.finishedAt, err = runMoveTime(key, value)
-	case "next_retry_at":
+	case fieldNextRetryAt:
 		var due *time.Time
 		if due, err = runMoveTime(key, value); due != nil {
 			row.nextRetryIn = new(dueIn(*due).Seconds())
 		}
-	case "dispatch_trace":
+	case fieldDispatchTrace:
 		switch typed := value.(type) {
 		case nil:
 		case *domain.ExecutionTrace:

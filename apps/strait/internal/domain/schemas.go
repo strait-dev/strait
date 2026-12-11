@@ -111,7 +111,7 @@ func (t RiskTier) String() string {
 // MarshalJSON implements json.Marshaler.
 func (t RiskTier) MarshalJSON() ([]byte, error) {
 	if t == RiskTierUnclassified {
-		return []byte("null"), nil
+		return []byte(jsonNull), nil
 	}
 	if !t.Classified() {
 		return nil, &UnknownValueError{Subject: riskTierSubject}
@@ -304,7 +304,7 @@ func MicroUSDFromFloat(value float64) (MicroUSD, error) {
 // UnmarshalJSON accepts integer literals only. A fraction, an exponent, or a
 // quoted number is refused rather than rounded.
 func (m *MicroUSD) UnmarshalJSON(data []byte) error {
-	if string(data) == "null" {
+	if string(data) == jsonNull {
 		return nil
 	}
 	value, err := strconv.ParseInt(string(data), 10, 64)

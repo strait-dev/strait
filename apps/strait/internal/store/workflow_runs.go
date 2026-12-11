@@ -350,6 +350,7 @@ func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, 
 		return fmt.Errorf("invalid workflow status transition: %w", err)
 	}
 
+	//nolint:goconst // SEC-066 reads the allowlist keys as literals.
 	allowedColumns := map[string]struct{}{
 		"triggered_by":           {},
 		"payload":                {},
@@ -360,7 +361,7 @@ func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, 
 		"expected_completion_at": {},
 	}
 
-	setClauses := []string{"status = $1"}
+	setClauses := []string{setStatusClause}
 	args := []any{to, id, from}
 	param := 4
 
@@ -379,7 +380,7 @@ func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, 
 		if raw, ok := value.(json.RawMessage); ok {
 			value = dbscan.NilIfEmptyRawMessage(raw)
 		}
-		if key == "error" {
+		if key == fieldError {
 			if text, ok := value.(string); ok {
 				value = dbscan.NilIfEmptyString(text)
 			}
@@ -663,7 +664,7 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 		if err := q.CreateWorkflowRun(ctx, run); err != nil {
 			return err
 		}
-		if err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": startedAt}); err != nil {
+		if err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
 			return err
 		}
 		for i := range stepRuns {
@@ -684,7 +685,7 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 		if err := txQ.CreateWorkflowRun(ctx, run); err != nil {
 			return fmt.Errorf("create workflow run bootstrap: %w", err)
 		}
-		if err := txQ.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": startedAt}); err != nil {
+		if err := txQ.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
 			return fmt.Errorf("mark workflow running bootstrap: %w", err)
 		}
 		for i := range stepRuns {

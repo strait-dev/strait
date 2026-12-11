@@ -48,6 +48,8 @@ func AllRegions() []RegionInfo {
 }
 
 // regionMetadata contains human-readable labels and groupings for all regions.
+//
+//nolint:goconst // A table of region codes.
 var regionMetadata = map[string]RegionInfo{
 	"ams": {Code: "ams", Label: "Amsterdam, Netherlands", City: "Amsterdam", Country: "NL", Continent: "Europe"},
 	"arn": {Code: "arn", Label: "Stockholm, Sweden", City: "Stockholm", Country: "SE", Continent: "Europe"},

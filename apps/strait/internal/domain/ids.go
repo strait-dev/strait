@@ -84,6 +84,8 @@ type idTablePrefix struct {
 
 // idPrefixTable is built at package load, so a duplicate or malformed entry
 // stops the process before any id is read.
+//
+//nolint:goconst // A table of table names.
 var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "organizations", prefix: IDPrefixOrganization},
 	{table: "projects", prefix: IDPrefixProject},

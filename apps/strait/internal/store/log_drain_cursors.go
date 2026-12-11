@@ -306,8 +306,8 @@ func (q *Queries) RecordLogDrainDead(
 	}
 	if err := q.AppendAuditEvents(ctx, &domain.AuditEvent{
 		ProjectID:    claim.Drain.ProjectID,
-		ActorID:      "system",
-		ActorType:    "system",
+		ActorID:      auditSystemActor,
+		ActorType:    auditSystemActor,
 		Action:       domain.AuditActionLogDrainRunsDropped,
 		ResourceType: "log_drain",
 		ResourceID:   claim.Drain.ID,

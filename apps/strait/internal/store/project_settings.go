@@ -51,13 +51,13 @@ func decodeProjectPreferences(raw []byte) (domain.ProjectPreferences, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&p); err != nil {
-		return domain.ProjectPreferences{}, &SettingsDecodeError{Column: "preferences", Cause: err}
+		return domain.ProjectPreferences{}, &SettingsDecodeError{Column: keyPreferences, Cause: err}
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return domain.ProjectPreferences{}, &SettingsDecodeError{Column: "preferences", Cause: errors.New("trailing data")}
+		return domain.ProjectPreferences{}, &SettingsDecodeError{Column: keyPreferences, Cause: errors.New("trailing data")}
 	}
 	if err := p.Validate(); err != nil {
-		return domain.ProjectPreferences{}, &SettingsDecodeError{Column: "preferences", Cause: err}
+		return domain.ProjectPreferences{}, &SettingsDecodeError{Column: keyPreferences, Cause: err}
 	}
 	return p, nil
 }

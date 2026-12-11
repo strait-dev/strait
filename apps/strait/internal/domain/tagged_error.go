@@ -115,7 +115,7 @@ func unmarshalTaggedError(data []byte, tag string, fields any, required ...strin
 		return &UndecodableError{Problem: UndecodableUnknownTag}
 	}
 	for _, name := range required {
-		if value, ok := object[name]; !ok || string(value) == "null" {
+		if value, ok := object[name]; !ok || string(value) == jsonNull {
 			return &UndecodableError{Problem: UndecodableMissingField}
 		}
 	}

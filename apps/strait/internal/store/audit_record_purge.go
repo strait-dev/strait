@@ -85,7 +85,7 @@ func (q *Queries) PurgeRecordBatch(ctx context.Context, scope ProjectScope, limi
 		}
 
 		details, err := json.Marshal(map[string]any{
-			"project_id": projectID,
+			keyProjectID: projectID,
 			"last_seq":   lastSeq,
 			"last_hash":  lastHash,
 		})
@@ -97,8 +97,8 @@ func (q *Queries) PurgeRecordBatch(ctx context.Context, scope ProjectScope, limi
 			return err
 		}
 		if err := tx.appendRecordEntries(ctx, []*domain.AuditEvent{{
-			ActorID:      "system",
-			ActorType:    "system",
+			ActorID:      auditSystemActor,
+			ActorType:    auditSystemActor,
 			Action:       domain.AuditActionRecordPurged,
 			ResourceType: "record",
 			ResourceID:   projectID,

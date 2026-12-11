@@ -22,6 +22,8 @@ type AuditActionSchema struct {
 
 // commonForbiddenKeys is the baseline set of keys no audit event should
 // ever carry. Any action schema's Forbidden list is unioned with this set.
+//
+//nolint:goconst // A table of audit field names.
 var commonForbiddenKeys = []string{
 	"secret",
 	"value",
@@ -41,6 +43,8 @@ var commonForbiddenKeys = []string{
 // Every action in allAuditActions must have an entry here (enforced by
 // TestAuditActionSchemas_ComplereCoverage). Adding a new action requires
 // adding both the const (audit_actions.go) and the schema (here).
+//
+//nolint:goconst // A table of audit field names.
 var AuditActionSchemas = map[string]AuditActionSchema{
 	// API keys.
 	AuditActionAPIKeyCreated: {

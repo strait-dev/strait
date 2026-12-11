@@ -225,7 +225,7 @@ func (q *Queries) CreateEnvironmentWithOrgLimit(ctx context.Context, scope Proje
 	if _, _, err := bindScope(scope); err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
-	if err := checkStamp("project_id", env.ProjectID, scope.ProjectID()); err != nil {
+	if err := checkStamp(keyProjectID, env.ProjectID, scope.ProjectID()); err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
 
@@ -349,7 +349,7 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 	if err != nil {
 		return fmt.Errorf("update environment: %w", err)
 	}
-	if err := checkStamp("project_id", env.ProjectID, projectID); err != nil {
+	if err := checkStamp(keyProjectID, env.ProjectID, projectID); err != nil {
 		return fmt.Errorf("update environment: %w", err)
 	}
 	// Sealed before the transaction, as in CreateEnvironment. The update below

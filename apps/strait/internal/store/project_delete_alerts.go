@@ -72,7 +72,7 @@ func (q *Queries) AnnounceProjectDelete(ctx context.Context, system SystemScope,
 		return false, fmt.Errorf("announce project delete: %w", err)
 	}
 	details := map[string]any{
-		"project_id":  deleted.ProjectID,
+		keyProjectID:  deleted.ProjectID,
 		"deleted_at":  deleted.DeletedAt.UTC().Format(projectDeleteTimeLayout),
 		"erase_after": deleted.EraseAfter().UTC().Format(time.RFC3339),
 	}
@@ -102,8 +102,8 @@ func (q *Queries) AnnounceProjectDelete(ctx context.Context, system SystemScope,
 			return nil
 		}
 		if err := tx.appendRecordEntries(ctx, []*domain.AuditEvent{{
-			ActorID:      "system",
-			ActorType:    "system",
+			ActorID:      auditSystemActor,
+			ActorType:    auditSystemActor,
 			Action:       domain.AuditActionProjectDeleteRequested,
 			ResourceType: "project",
 			ResourceID:   deleted.ProjectID,

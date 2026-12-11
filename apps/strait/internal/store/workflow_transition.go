@@ -129,7 +129,7 @@ func (q *Queries) LockWorkflowStep(ctx context.Context, stepRunID string) (*doma
 func (q *Queries) LockWorkflowStepByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowRun, *domain.WorkflowStepRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowStepByJobRunID")
 	defer span.End()
-	return q.lockStep(ctx, "job_run_id", jobRunID)
+	return q.lockStep(ctx, fieldJobRunID, jobRunID)
 }
 
 // lockStep takes the column that identifies the step, which is one of the two

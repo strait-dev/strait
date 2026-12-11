@@ -227,7 +227,7 @@ func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant
 		return err
 	})
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+	if errors.As(err, &pgErr) && pgErr.Code == pgLockNotAvailable {
 		return domain.UsageLeaseSlice{}, ErrUsageLeaseBusy
 	}
 	if err != nil {

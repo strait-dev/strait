@@ -23,7 +23,7 @@ func (q *Queries) MarkApprovalStepWaiting(
 	defer span.End()
 
 	apply := func(txQ *Queries) error {
-		if err := txQ.UpdateStepRunStatus(ctx, stepRunID, domain.StepWaiting, map[string]any{"started_at": startedAt}); err != nil {
+		if err := txQ.UpdateStepRunStatus(ctx, stepRunID, domain.StepWaiting, map[string]any{fieldStartedAt: startedAt}); err != nil {
 			return fmt.Errorf("set approval step waiting: %w", err)
 		}
 		if err := txQ.CreateWorkflowStepApproval(ctx, approval); err != nil {

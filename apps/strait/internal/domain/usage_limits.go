@@ -147,6 +147,9 @@ func (l *UsageLimits) Projects() []string {
 	return ids
 }
 
+// usageLimitsProjectsKey is the top-level key holding the per-project limits.
+const usageLimitsProjectsKey = "projects"
+
 // ParseUsageLimits reads the usage limits config:
 //
 //	{"default": {"runs_per_month": 100000}, "projects": {"<project id>": {"jobs": 20}}}
@@ -173,14 +176,14 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 				return nil, err
 			}
 			out.defaults = set
-		case "projects":
+		case usageLimitsProjectsKey:
 			var projects map[string]json.RawMessage
 			if err := decodeUsageJSON(body, &projects); err != nil {
-				return nil, &ConfigError{Field: "projects", Message: "must be an object keyed by project id"}
+				return nil, &ConfigError{Field: usageLimitsProjectsKey, Message: "must be an object keyed by project id"}
 			}
 			for projectID, projectBody := range projects {
 				if projectID == "" {
-					return nil, &ConfigError{Field: "projects", Message: "project id must not be empty"}
+					return nil, &ConfigError{Field: usageLimitsProjectsKey, Message: "project id must not be empty"}
 				}
 				set, err := parseUsageLimitSet("projects."+projectID, projectBody)
 				if err != nil {

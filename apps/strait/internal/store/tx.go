@@ -115,7 +115,7 @@ func IsTxConflict(err error) bool {
 	if !errors.As(err, &pgErr) {
 		return false
 	}
-	return pgErr.Code == "40001" || pgErr.Code == "40P01"
+	return pgErr.Code == "40001" || pgErr.Code == pgDeadlockDetected
 }
 
 // txConflictDelay is a random wait between half and all of the backoff for the

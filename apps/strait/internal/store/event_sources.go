@@ -147,6 +147,7 @@ func (q *Queries) UpdateEventSource(ctx context.Context, sourceID, projectID str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventSource")
 	defer span.End()
 
+	//nolint:goconst // SEC-066 reads the allowlist keys as literals.
 	allowedColumns := map[string]struct{}{
 		"name":                 {},
 		"description":          {},

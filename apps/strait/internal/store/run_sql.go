@@ -352,6 +352,7 @@ func RunColumns(r, heartbeat string) string { return runColumns(r, heartbeat, fa
 // runColumns is RunColumns; a summary selects NULL for the payload, result and execution
 // trace, so a list never reads them.
 func runColumns(r, heartbeat string, summary bool) string {
+	//nolint:goconst // A column list reads as one.
 	columns := []string{
 		"id", "definition_id", "project_id", "state", "attempt", "payload", "result", "metadata",
 		"error", "failure_reason", "triggered_by", "scheduled_at", "started_at", "finished_at",
@@ -365,7 +366,7 @@ func runColumns(r, heartbeat string, summary bool) string {
 		switch {
 		case column == "":
 			columns[i] = heartbeat
-		case summary && (column == "payload" || column == "result" || column == "dispatch_trace"):
+		case summary && (column == fieldPayload || column == fieldResult || column == fieldDispatchTrace):
 			columns[i] = "NULL::jsonb"
 		default:
 			columns[i] = r + "." + column
@@ -663,7 +664,7 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if err != nil {
 		return RunInsert{}, err
 	}
-	metadata, err := marshalRunObject("metadata", run.Metadata)
+	metadata, err := marshalRunObject(fieldMetadata, run.Metadata)
 	if err != nil {
 		return RunInsert{}, err
 	}

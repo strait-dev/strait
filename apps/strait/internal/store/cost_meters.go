@@ -102,7 +102,7 @@ func (q *Queries) AnnounceUsageLimitReached(ctx context.Context, scope ProjectSc
 		return fmt.Errorf("announce usage limit: %w", err)
 	}
 	payload, err := json.Marshal(map[string]any{
-		"project_id": projectID,
+		keyProjectID: projectID,
 		"limit_key":  key,
 		"limit":      limit,
 		"window":     window,

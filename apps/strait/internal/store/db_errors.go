@@ -72,7 +72,7 @@ func dbErrorKind(err error) error {
 		switch {
 		case pgErr.Code == "57014" && strings.Contains(pgErr.Message, "statement timeout"):
 			return ErrStatementTimeout
-		case pgErr.Code == "55P03":
+		case pgErr.Code == pgLockNotAvailable:
 			return ErrLockTimeout
 		case pgErr.Code == "25P03":
 			return ErrIdleInTransactionTimeout

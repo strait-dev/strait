@@ -14,6 +14,12 @@ import (
 	"strait/internal/domain"
 )
 
+// selectRunEvents lists the events of the run bound to $1.
+const selectRunEvents = `
+		SELECT id, run_id, type, level, message, data, created_at
+		FROM run_events
+		WHERE run_id = $1`
+
 // timelineEventsSQL appends events to the timeline of the run `held` selects, counting them
 // against the cap of 10,000. It locks that run without writing it: the check `held` makes still
 // holds when the events commit, and a state move cannot count between the check and the count.
@@ -160,10 +166,7 @@ func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, curso
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEvents")
 	defer span.End()
 
-	query := `
-		SELECT id, run_id, type, level, message, data, created_at
-		FROM run_events
-		WHERE run_id = $1`
+	query := selectRunEvents
 
 	args := sqlArgs{runID}
 
@@ -216,10 +219,7 @@ func (q *Queries) ListEventsAsc(ctx context.Context, runID string, limit int, af
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventsAsc")
 	defer span.End()
 
-	query := `
-		SELECT id, run_id, type, level, message, data, created_at
-		FROM run_events
-		WHERE run_id = $1`
+	query := selectRunEvents
 
 	args := []any{runID}
 	param := 2
@@ -279,10 +279,7 @@ func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID, level, eve
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventsByRunFiltered")
 	defer span.End()
 
-	baseQuery := `
-		SELECT id, run_id, type, level, message, data, created_at
-		FROM run_events
-		WHERE run_id = $1`
+	baseQuery := selectRunEvents
 
 	args := sqlArgs{runID}
 

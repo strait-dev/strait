@@ -93,7 +93,7 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 	if err != nil {
 		return fmt.Errorf("create secret: %w", err)
 	}
-	if err := checkStamp("project_id", secret.ProjectID, projectID); err != nil {
+	if err := checkStamp(keyProjectID, secret.ProjectID, projectID); err != nil {
 		return fmt.Errorf("create secret: %w", err)
 	}
 	secret.ProjectID = projectID

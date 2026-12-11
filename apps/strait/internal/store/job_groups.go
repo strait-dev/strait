@@ -125,7 +125,7 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group 
 	if err != nil {
 		return fmt.Errorf("update job group: %w", err)
 	}
-	if err := checkStamp("project_id", group.ProjectID, projectID); err != nil {
+	if err := checkStamp(keyProjectID, group.ProjectID, projectID); err != nil {
 		return fmt.Errorf("update job group: %w", err)
 	}
 

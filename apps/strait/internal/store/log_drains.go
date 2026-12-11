@@ -232,6 +232,7 @@ func (q *Queries) UpdateLogDrain(ctx context.Context, drainID, projectID string,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateLogDrain")
 	defer span.End()
 
+	//nolint:goconst // SEC-066 reads the allowlist keys as literals.
 	allowedColumns := map[string]struct{}{
 		"name":         {},
 		"drain_type":   {},

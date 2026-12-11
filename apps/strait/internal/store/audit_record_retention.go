@@ -152,8 +152,8 @@ func (q *Queries) TrimRecordChain(ctx context.Context, chain RecordChain, cutoff
 		}
 		if err := tx.AppendAuditEvents(ctx, &domain.AuditEvent{
 			ProjectID:    chain.ProjectID(),
-			ActorID:      "system",
-			ActorType:    "system",
+			ActorID:      auditSystemActor,
+			ActorType:    auditSystemActor,
 			Action:       domain.AuditActionRetentionTrimmed,
 			ResourceType: "record",
 			ResourceID:   fmt.Sprintf("seq-%d", through),

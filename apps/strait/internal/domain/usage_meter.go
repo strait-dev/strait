@@ -58,12 +58,8 @@ func (m UsageMeter) Valid() bool {
 // Unit is the unit name that goes with a meter amount (USE-Q13).
 func (m UsageMeter) Unit() string {
 	switch m {
-	case UsageMeterRuns:
-		return "runs"
-	case UsageMeterTurns:
-		return "turns"
-	case UsageMeterActions:
-		return "actions"
+	case UsageMeterRuns, UsageMeterTurns, UsageMeterActions:
+		return string(m)
 	case UsageMeterComputeCost, UsageMeterTokenCost, UsageMeterReportedCost:
 		return "microusd"
 	default:

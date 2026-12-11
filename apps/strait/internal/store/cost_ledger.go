@@ -334,7 +334,7 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 			return err
 		})
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		if errors.As(err, &pgErr) && pgErr.Code == pgLockNotAvailable {
 			return deleted, nil
 		}
 		if err != nil {
@@ -362,7 +362,7 @@ func (q *Queries) AnnounceCostBreach(ctx context.Context, scope ProjectScope, br
 		"scope":      breach.Budget.Scope,
 		"period":     breach.Budget.Period,
 		"on_breach":  breach.Budget.OnBreach,
-		"project_id": projectID,
+		keyProjectID: projectID,
 		"run_id":     breach.RunID,
 	}
 	// An organization's amounts cover other projects, which this project may not read.

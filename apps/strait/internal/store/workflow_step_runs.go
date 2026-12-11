@@ -427,6 +427,7 @@ func (q *Queries) UpdateStepRunStatusScoped(ctx context.Context, scope ProjectSc
 // updateStepRunStatus moves a step run. A projectID holds it to a workflow run of that live
 // project, in the statement itself; "" is the engine's own call by id.
 func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any, projectID string) error {
+	//nolint:goconst // SEC-066 reads the allowlist keys as literals.
 	allowedColumns := map[string]struct{}{
 		"job_run_id":  {},
 		"output":      {},
@@ -436,7 +437,7 @@ func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status dom
 		"attempt":     {},
 	}
 
-	setClauses := []string{"status = $1"}
+	setClauses := []string{setStatusClause}
 	distinctClauses := []string{"wsr.status IS DISTINCT FROM $1"}
 	args := []any{status, id}
 	param := 3
@@ -456,7 +457,7 @@ func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status dom
 		if raw, ok := value.(json.RawMessage); ok {
 			value = dbscan.NilIfEmptyRawMessage(raw)
 		}
-		if key == "job_run_id" || key == "error" {
+		if key == fieldJobRunID || key == fieldError {
 			if text, ok := value.(string); ok {
 				value = dbscan.NilIfEmptyString(text)
 			}
@@ -521,7 +522,7 @@ func (q *Queries) UpdateStepRunStatusFrom(ctx context.Context, id string, from, 
 		"attempt":     {},
 	}
 
-	setClauses := []string{"status = $1"}
+	setClauses := []string{setStatusClause}
 	distinctClauses := []string{"wsr.status IS DISTINCT FROM $1"}
 	args := []any{to, id, from}
 	param := 4
@@ -536,7 +537,7 @@ func (q *Queries) UpdateStepRunStatusFrom(ctx context.Context, id string, from, 
 		if raw, ok := value.(json.RawMessage); ok {
 			value = dbscan.NilIfEmptyRawMessage(raw)
 		}
-		if key == "job_run_id" || key == "error" {
+		if key == fieldJobRunID || key == fieldError {
 			if text, ok := value.(string); ok {
 				value = dbscan.NilIfEmptyString(text)
 			}

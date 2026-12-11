@@ -167,7 +167,7 @@ func isIdempotencyTransientError(err error) bool {
 		return false
 	}
 	switch pgErr.Code {
-	case "40001", "40P01", "55P03":
+	case "40001", pgDeadlockDetected, pgLockNotAvailable:
 		return true
 	}
 	return false
