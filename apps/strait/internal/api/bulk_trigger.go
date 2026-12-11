@@ -85,15 +85,9 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 	if err := s.validateBulkTriggerRequest(req); err != nil {
 		return nil, err
 	}
-	// The trace headers belong to the request, so every run of it carries them.
-	trace := TriggerJobInput{
-		Traceparent: input.Traceparent,
-		Tracestate:  input.Tracestate,
-		SentryTrace: input.SentryTrace,
-		Baggage:     input.Baggage,
-	}
-	if err := validateTriggerTraceHeaders(&trace); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+	trace, err := bulkTriggerTrace(input)
+	if err != nil {
+		return nil, err
 	}
 
 	batchID := uuid.Must(uuid.NewV7()).String()
@@ -113,28 +107,7 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 	}
 	state := newBulkTriggerState(s, job, projectQuota, batchID, req.Items, now)
 	state.trace = trace
-	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		// Every item is written in one transaction: a refused item leaves none of
-		// the earlier ones behind.
-		return s.inSavepoint(guardCtx, tx, func(txCtx context.Context, writeTx store.DBTX) error {
-			state.ctx = txCtx
-			state.tx = tx
-			state.writeTx = writeTx
-			if err := s.store.CreateBatchOperation(txCtx, batchOperation); err != nil {
-				return fmt.Errorf("create batch operation: %w", err)
-			}
-			if err := state.loadAdmissionCounters(); err != nil {
-				return err
-			}
-
-			for _, item := range req.Items {
-				if err := state.processItem(item); err != nil {
-					return err
-				}
-			}
-			return state.enqueuePendingRuns()
-		})
-	}); err != nil {
+	if err := s.writeBulkTrigger(ctx, state, batchOperation, req.Items); err != nil {
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue bulk trigger")
 	}
 
@@ -160,4 +133,43 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 			Created: state.created,
 		},
 	}, nil
+}
+
+// bulkTriggerTrace reads the trace headers, which belong to the request, so
+// every run of it carries them.
+func bulkTriggerTrace(input *BulkTriggerJobInput) (TriggerJobInput, error) {
+	trace := TriggerJobInput{
+		Traceparent: input.Traceparent,
+		Tracestate:  input.Tracestate,
+		SentryTrace: input.SentryTrace,
+		Baggage:     input.Baggage,
+	}
+	if err := validateTriggerTraceHeaders(&trace); err != nil {
+		return TriggerJobInput{}, huma.Error400BadRequest(err.Error())
+	}
+	return trace, nil
+}
+
+// writeBulkTrigger writes every item in one transaction: a refused item leaves
+// none of the earlier ones behind.
+func (s *Server) writeBulkTrigger(ctx context.Context, state *bulkTriggerState, batch *domain.BatchOperation, items []BulkTriggerItem) error {
+	return s.withTriggerLimitGuard(ctx, state.job, state.projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
+		return s.inSavepoint(guardCtx, tx, func(txCtx context.Context, writeTx store.DBTX) error {
+			state.ctx = txCtx
+			state.tx = tx
+			state.writeTx = writeTx
+			if err := s.store.CreateBatchOperation(txCtx, batch); err != nil {
+				return fmt.Errorf("create batch operation: %w", err)
+			}
+			if err := state.loadAdmissionCounters(); err != nil {
+				return err
+			}
+			for _, item := range items {
+				if err := state.processItem(item); err != nil {
+					return err
+				}
+			}
+			return state.enqueuePendingRuns()
+		})
+	})
 }

@@ -78,9 +78,15 @@ func (s *Server) holdApprover(ctx context.Context, scope store.ProjectScope) (us
 		approver.Organization = project != nil && project.OrgID == actor.OrgID
 		return approver, nil
 	}
+	return s.personHoldApprover(ctx, actor, approver, project)
+}
+
+// personHoldApprover is what a person may approve for: their project, their
+// organization when they manage it, and nothing else.
+func (s *Server) personHoldApprover(ctx context.Context, actor access.Actor, approver usage.BudgetApprover, project *domain.Project) (usage.BudgetApprover, error) {
 	approver.Project, _ = ctx.Value(projectApproverKey{}).(bool)
 	if project != nil && project.OrgID != "" {
-		err = s.organizations().CanManage(ctx, actor, project.OrgID, domain.ScopeProjectsManage)
+		err := s.organizations().CanManage(ctx, actor, project.OrgID, domain.ScopeProjectsManage)
 		if err != nil && !errors.Is(err, access.ErrForbidden) {
 			return usage.BudgetApprover{}, accessError(err)
 		}
@@ -130,20 +136,8 @@ func (s *Server) budgetOrgScope(ctx context.Context, orgID, permission string) (
 	}
 	actor := accessActor(ctx)
 	person := actor.Kind == access.KindUser
-	switch {
-	case isInternalCaller(ctx):
-	case person:
-		if err := s.requireOrgManager(ctx, actor, orgID, permission); err != nil {
-			return store.OrgScope{}, err
-		}
-	default:
-		callerOrg := orgIDFromContext(ctx)
-		if callerOrg == "" || environmentIDFromContext(ctx) != "" {
-			return store.OrgScope{}, huma.Error403Forbidden("organization budgets need an organization key")
-		}
-		if callerOrg != orgID {
-			return store.OrgScope{}, huma.Error404NotFound("organization not found")
-		}
+	if err := s.admitOrgBudgetCaller(ctx, actor, orgID, permission); err != nil {
+		return store.OrgScope{}, err
 	}
 	org, err := s.requestOrgScope(ctx, orgID)
 	if err != nil {
@@ -157,6 +151,26 @@ func (s *Server) budgetOrgScope(ctx context.Context, orgID, permission string) (
 		}
 	}
 	return org, nil
+}
+
+// admitOrgBudgetCaller admits the internal secret, a manager of the
+// organization and a key of that organization that is not bound to an
+// environment.
+func (s *Server) admitOrgBudgetCaller(ctx context.Context, actor access.Actor, orgID, permission string) error {
+	switch {
+	case isInternalCaller(ctx):
+		return nil
+	case actor.Kind == access.KindUser:
+		return s.requireOrgManager(ctx, actor, orgID, permission)
+	}
+	callerOrg := orgIDFromContext(ctx)
+	if callerOrg == "" || environmentIDFromContext(ctx) != "" {
+		return huma.Error403Forbidden("organization budgets need an organization key")
+	}
+	if callerOrg != orgID {
+		return huma.Error404NotFound("organization not found")
+	}
+	return nil
 }
 
 // requireOrgManager admits an owner or admin of the organization. A member who

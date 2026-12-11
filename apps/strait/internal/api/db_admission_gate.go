@@ -232,6 +232,12 @@ func (g *dbAdmissionGate) acquire(ctx context.Context, class dbAdmissionClass) (
 	lane.mu.Unlock()
 	g.armRecheck(class)
 
+	return g.await(ctx, class, waiter, limit, depth)
+}
+
+// await waits for a queued request's slot, and leaves the queue when the wait or
+// the request ends first.
+func (g *dbAdmissionGate) await(ctx context.Context, class dbAdmissionClass, waiter *dbAdmissionWaiter, limit, depth int) (*dbAdmissionTicket, dbAdmissionVerdict) {
 	start := time.Now()
 	timer := time.NewTimer(g.maxWait)
 	defer timer.Stop()
@@ -242,6 +248,7 @@ func (g *dbAdmissionGate) acquire(ctx context.Context, class dbAdmissionClass) (
 	case <-ctx.Done():
 	}
 
+	lane := &g.lanes[class]
 	lane.mu.Lock()
 	if waiter.admitted {
 		// A slot arrived as the wait ended. It is ours.

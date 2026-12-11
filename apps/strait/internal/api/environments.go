@@ -209,22 +209,50 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
+	env, err := s.callerEnvironment(ctx, scope, input.EnvID)
+	if err != nil {
+		return nil, err
+	}
+
+	req := input.Body
+	if err := s.applyEnvironmentUpdate(ctx, env, &req); err != nil {
+		return nil, err
+	}
+
+	if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
+		return nil, environmentAPIError(err, "update")
+	}
+
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, "environment", env.ID, map[string]any{
+		"name":           env.Name,
+		"changed_fields": changedEnvironmentFields(&req),
+		"variable_keys":  env.VariableKeys,
+	})
+
+	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+// callerEnvironment reads an environment the caller can reach.
+func (s *Server) callerEnvironment(ctx context.Context, scope store.TenantScope, envID string) (*domain.Environment, error) {
+	env, err := s.store.GetEnvironment(ctx, scope, envID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return nil, huma.Error404NotFound("environment not found")
 		}
 		return nil, internalError("failed to get environment", err)
 	}
-
 	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("environment not found")
 	}
 	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
 		return nil, huma.Error404NotFound("environment not found")
 	}
+	return env, nil
+}
 
-	req := input.Body
+// applyEnvironmentUpdate puts the given fields on env, refusing the ones the
+// caller may not write.
+func (s *Server) applyEnvironmentUpdate(ctx context.Context, env *domain.Environment, req *UpdateEnvironmentRequest) error {
 	if req.Name != nil {
 		env.Name = *req.Name
 	}
@@ -233,53 +261,53 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	}
 	if req.ParentID != nil {
 		if err := s.validateEnvironmentParent(ctx, env.ProjectID, env.ID, *req.ParentID); err != nil {
-			return nil, err
+			return err
 		}
 		env.ParentID = *req.ParentID
 	}
 	if req.Variables != nil {
-		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
-			return nil, err
-		}
-		if err := s.validateEnvironmentEndpointOverride(ctx, *req.Variables); err != nil {
-			return nil, err
-		}
-		env.Variables = *req.Variables
-		if env.Variables == nil {
-			env.Variables = map[string]string{}
+		if err := s.applyEnvironmentVariables(ctx, env, *req.Variables); err != nil {
+			return err
 		}
 	}
 	if req.KMSKeyARN != nil {
 		if !isInternalCaller(ctx) {
-			return nil, huma.Error403Forbidden("kms_key_arn requires the internal secret")
+			return huma.Error403Forbidden("kms_key_arn requires the internal secret")
 		}
 		env.KMSKeyARN = *req.KMSKeyARN
 	}
+	return nil
+}
 
-	if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
-		return nil, environmentAPIError(err, "update")
+func (s *Server) applyEnvironmentVariables(ctx context.Context, env *domain.Environment, variables map[string]string) error {
+	if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
+		return err
 	}
+	if err := s.validateEnvironmentEndpointOverride(ctx, variables); err != nil {
+		return err
+	}
+	env.Variables = variables
+	if env.Variables == nil {
+		env.Variables = map[string]string{}
+	}
+	return nil
+}
 
-	changedFields := []string{}
+func changedEnvironmentFields(req *UpdateEnvironmentRequest) []string {
+	changed := []string{}
 	if req.Name != nil {
-		changedFields = append(changedFields, "name")
+		changed = append(changed, "name")
 	}
 	if req.Slug != nil {
-		changedFields = append(changedFields, "slug")
+		changed = append(changed, "slug")
 	}
 	if req.ParentID != nil {
-		changedFields = append(changedFields, "parent_id")
+		changed = append(changed, "parent_id")
 	}
 	if req.Variables != nil {
-		changedFields = append(changedFields, "variables")
+		changed = append(changed, "variables")
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, "environment", env.ID, map[string]any{
-		"name":           env.Name,
-		"changed_fields": changedFields,
-		"variable_keys":  env.VariableKeys,
-	})
-
-	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+	return changed
 }
 
 // validateEnvironmentEndpointOverride applies the job endpoint SSRF rules to the
