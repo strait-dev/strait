@@ -166,10 +166,6 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 			selection.appendFailure(runID, "failed", "run not found")
 			continue
 		}
-		if err := s.requireRunEnvironmentMatch(ctx, run); err != nil {
-			selection.appendFailure(runID, "failed", "run not found")
-			continue
-		}
 		if run.Status.IsFinal() {
 			selection.appendSkipped(runID, run.Status)
 			continue
@@ -177,20 +173,6 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 		selection.cancelableIDs = append(selection.cancelableIDs, runID)
 	}
 	return selection
-}
-
-func (s *Server) requireRunEnvironmentMatch(ctx context.Context, run *domain.JobRun) error {
-	if environmentIDFromContext(ctx) == "" || run == nil {
-		return nil
-	}
-	job, err := s.tenantJob(ctx, run.JobID)
-	if err != nil {
-		return err
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return err
-	}
-	return requireEnvironmentMatch(ctx, job.EnvironmentID)
 }
 
 func (s *bulkCancelSelection) appendFailure(id, status, errMsg string) {

@@ -202,8 +202,11 @@ func isRetriableWebhookDeliveryStatus(status string) bool {
 // verifyDeliveryProjectAccess checks that the webhook delivery belongs to the
 // caller's project by looking up the associated job. Returns nil if there is no
 // project in context (internal caller) or the delivery has no job (e.g. event
-// trigger delivery). Returns errProjectMismatch when the job belongs to a
-// different project.
+// trigger delivery), which a bound key is refused. Returns errProjectMismatch
+// when the job belongs to a different project.
+//
+// The environment is the delivery's own, which the scoped read has applied: a
+// delivery about a run keeps the run's environment when the job moves.
 func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.WebhookDelivery) error {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
@@ -218,7 +221,7 @@ func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.Webh
 		}
 		return nil // no job association to verify
 	}
-	job, err := s.tenantJob(ctx, d.JobID)
+	job, err := s.projectJob(ctx, d.JobID)
 	if errors.Is(err, store.ErrJobNotFound) {
 		return errProjectMismatch
 	}
@@ -228,10 +231,7 @@ func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.Webh
 	if job == nil {
 		return errProjectMismatch
 	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return err
-	}
-	return requireEnvironmentMatch(ctx, job.EnvironmentID)
+	return requireProjectMatch(ctx, job.ProjectID)
 }
 
 // deliveryAccessError answers a refusal of verifyDeliveryProjectAccess. A

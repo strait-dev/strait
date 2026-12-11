@@ -149,7 +149,7 @@ func TestNextChildCancellationParents_StopsParentOnListError(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	nextParents := srv.nextChildCancellationParents(context.Background(), []string{"parent-a", "parent-b"})
+	nextParents := srv.nextChildCancellationParents(context.Background(), testProjectScope(t, "proj-1"), []string{"parent-a", "parent-b"})
 	require.True(
 		t, slices.
 			Equal(nextParents,

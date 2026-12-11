@@ -162,7 +162,8 @@ func (q *Queries) GetRunWithCacheVersion(ctx context.Context, id string) (*domai
 }
 
 // FindRecentRunByPayload returns the newest run of the job with the same payload created since
-// the given time, or nil.
+// the given time, or nil. Only a run of the environment the job is in counts: a trigger is
+// deduplicated within its environment, so a job that moved does not answer with a run it left.
 func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FindRecentRunByPayload")
 	defer span.End()
@@ -172,6 +173,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 		WHERE r.definition_id = $1
 		  AND r.payload = $2::jsonb
 		  AND r.created_at >= $3
+		  AND r.environment_id IS NOT DISTINCT FROM (SELECT j.environment_id FROM jobs j WHERE j.id = $1)
 		ORDER BY r.created_at DESC
 		LIMIT 1`
 
@@ -286,11 +288,11 @@ type RunListFilter struct {
 	Limit           int
 	Cursor          *domain.PageCursor
 
-	environmentID *string
+	environmentID string
 }
 
-// conditions returns the join and the WHERE terms of the filter over runs r.
-func (f RunListFilter) conditions(args *sqlArgs) (join string, where []string) {
+// conditions returns the WHERE terms of the filter over runs r.
+func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
 	if f.Status != nil {
 		where = append(where, "r.state = "+args.add(string(*f.Status)))
 	} else if len(f.Statuses) > 0 {
@@ -308,9 +310,10 @@ func (f RunListFilter) conditions(args *sqlArgs) (join string, where []string) {
 			where = append(where, "r.tags ->> "+key+" = "+args.add(f.TagValue))
 		}
 	}
-	if f.environmentID != nil && *f.environmentID != "" {
-		join = " JOIN jobs j ON j.id = r.definition_id"
-		where = append(where, "j.environment_id = "+args.add(*f.environmentID))
+	if f.environmentID != "" {
+		// The run's own environment, not the job's: a run stays where it was created when its
+		// job moves.
+		where = append(where, "r.environment_id = "+args.add(f.environmentID))
 	}
 	if f.MetadataKey != nil {
 		if f.MetadataValue == nil {
@@ -340,17 +343,16 @@ func (f RunListFilter) conditions(args *sqlArgs) (join string, where []string) {
 	if f.FailureReason != nil {
 		where = append(where, "r.failure_reason = "+args.add(*f.FailureReason))
 	}
-	return join, where
+	return where
 }
 
 // listRuns pages a project's runs as summaries, newest first.
 func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter RunListFilter) ([]domain.JobRun, error) {
 	var args sqlArgs
 	projectTerm := "r.project_id = " + args.add(projectID)
-	join, terms := filter.conditions(&args)
-	where := append([]string{projectTerm, liveProject("$1")}, terms...)
+	where := append([]string{projectTerm, liveProject("$1")}, filter.conditions(&args)...)
 
-	query := `SELECT ` + runSummaryColumns() + ` FROM runs r` + join +
+	query := `SELECT ` + runSummaryColumns() + ` FROM runs r` +
 		` WHERE ` + strings.Join(where, " AND ") +
 		keysetAfter(&args, filter.Cursor, "r.created_at", "r.id", newestFirst) +
 		keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.Limit)
@@ -358,8 +360,8 @@ func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter Run
 }
 
 // ListRunsByProjectScoped lists the runs of the project, newest first, narrowed by the filter. A
-// scope that names an environment lists only the runs of that environment's jobs, and a
-// soft-deleted project lists none.
+// scope that names an environment lists only the runs of that environment, and a soft-deleted
+// project lists none.
 func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope TenantScope, filter RunListFilter) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByProjectScoped")
 	defer span.End()
@@ -368,9 +370,7 @@ func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope TenantScope
 	if err != nil {
 		return nil, fmt.Errorf("list runs by project: %w", err)
 	}
-	if environmentID != "" {
-		filter.environmentID = &environmentID
-	}
+	filter.environmentID = environmentID
 	return q.listRuns(ctx, "list runs by project", projectID, filter)
 }
 
@@ -428,13 +428,19 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	return q.queryRuns(ctx, "list expired runs", query)
 }
 
-// ListChildRuns lists the children of a run as summaries, oldest first.
-func (q *Queries) ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListChildRuns")
+// ListChildRunsScoped lists the children of a run as summaries, oldest first.
+func (q *Queries) ListChildRunsScoped(ctx context.Context, scope TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListChildRunsScoped")
 	defer span.End()
 
-	args := sqlArgs{parentRunID}
-	query := `SELECT ` + runSummaryColumns() + ` FROM runs r WHERE r.parent_run_id = $1`
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list child runs: %w", err)
+	}
+	args := sqlArgs{parentRunID, projectID}
+	query := `SELECT ` + runSummaryColumns() + ` FROM runs r
+		WHERE r.parent_run_id = $1 AND r.project_id = $2 AND ` + liveProject("$2") +
+		inEnvironment(&args, "r.environment_id", environmentID)
 	query += keysetAfter(&args, cursor, "r.created_at", "r.id", oldestFirst)
 	query += keysetOrder("r.created_at", "r.id", oldestFirst) + " LIMIT " + args.add(limit)
 	return q.queryRuns(ctx, "list child runs", query, args...)
@@ -534,10 +540,16 @@ func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.Deb
 	}, nil
 }
 
-// ListRunLineage lists the continuation chain the run belongs to as summaries, root first.
-func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunLineage")
+// ListRunLineageScoped lists the continuation chain the run belongs to as summaries, root first.
+// It lists only the runs of the chain that are in the scope.
+func (q *Queries) ListRunLineageScoped(ctx context.Context, scope TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunLineageScoped")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list run lineage: %w", err)
+	}
 
 	// Walk backward to find the root of the lineage chain.
 	rootID := runID
@@ -558,7 +570,8 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, c
 
 	// Walk forward from root via recursive CTE. The chain is ordered by depth, and the id
 	// orders the runs that continued from the same one.
-	args := sqlArgs{rootID}
+	args := sqlArgs{rootID, projectID}
+	inScope := " AND " + liveProject("$2") + inEnvironment(&args, "r.environment_id", environmentID)
 	pageStart := keysetAfterRank(&args, cursor, "(r.lineage_depth, r.id)", "r.created_at", oldestFirst, func(id string) string {
 		return "SELECT c.lineage_depth, c.id FROM runs c WHERE c.id = " + id
 	})
@@ -571,7 +584,7 @@ func (q *Queries) ListRunLineage(ctx context.Context, runID string, limit int, c
 		SELECT ` + runSummaryColumns() + `
 		FROM lineage l
 		JOIN runs r ON r.id = l.id
-		WHERE true` + pageStart + `
+		WHERE r.project_id = $2` + inScope + pageStart + `
 		ORDER BY r.lineage_depth, r.id
 		LIMIT ` + args.add(limit)
 	return q.queryRuns(ctx, "list run lineage", query, args...)

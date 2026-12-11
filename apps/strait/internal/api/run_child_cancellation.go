@@ -42,18 +42,18 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, scope store.Proje
 		}
 		total += canceled
 
-		parentIDs = s.nextChildCancellationParents(ctx, parentIDs)
+		parentIDs = s.nextChildCancellationParents(ctx, scope, parentIDs)
 	}
 
 	return total
 }
 
-func (s *Server) nextChildCancellationParents(ctx context.Context, parentIDs []string) []string {
+func (s *Server) nextChildCancellationParents(ctx context.Context, scope store.ProjectScope, parentIDs []string) []string {
 	nextParentIDs := make([]string, 0)
 	for _, parentID := range parentIDs {
 		var cursor *domain.PageCursor
 		for {
-			children, err := s.store.ListChildRuns(ctx, parentID, childCancelPageLimit, cursor)
+			children, err := s.store.ListChildRunsScoped(ctx, scope, parentID, childCancelPageLimit, cursor)
 			if err != nil || len(children) == 0 {
 				break
 			}

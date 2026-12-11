@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -141,8 +142,8 @@ func (mock *APIStoreMock) LockWorkflowRunLimits(context.Context, store.ProjectSc
 }
 
 // ListDeadLetterRunIDs reads the ids of what ListDeadLetterRuns returns.
-func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.ProjectScope, limit int) ([]string, error) {
-	runs, err := mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, nil)
+func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.TenantScope, limit int) ([]string, error) {
+	runs, err := mock.ListDeadLetterRunsScoped(ctx, scope, limit, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +250,7 @@ func (mock *APIStoreMock) GetRunEnvironmentID(context.Context, store.ProjectScop
 
 func (mock *APIStoreMock) GetRunScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.JobRun, error) {
 	run, err := mock.GetRun(ctx, id)
-	if err == nil && run != nil && run.ProjectID != scope.ProjectID() {
+	if err == nil && run != nil && (run.ProjectID != scope.ProjectID() || !mock.jobInEnvironment(ctx, scope, run.JobID)) {
 		return nil, store.ErrRunNotFound
 	}
 	return run, err
@@ -403,11 +404,18 @@ func (mock *APIStoreMock) UpdateRunStatusForActiveRunScoped(ctx context.Context,
 }
 
 func (mock *APIStoreMock) ListWebhookDeliveriesScoped(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
-	return mock.ListWebhookDeliveries(ctx, scope.ProjectID(), status, limit, cursor)
+	deliveries, err := mock.ListWebhookDeliveries(ctx, scope.ProjectID(), status, limit, cursor)
+	return slices.DeleteFunc(slices.Clone(deliveries), func(delivery domain.WebhookDelivery) bool {
+		return delivery.JobID != "" && !mock.jobInEnvironment(ctx, scope, delivery.JobID)
+	}), err
 }
 
 func (mock *APIStoreMock) GetWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error) {
-	return mock.GetWebhookDelivery(ctx, scope.ProjectID(), id)
+	delivery, err := mock.GetWebhookDelivery(ctx, scope.ProjectID(), id)
+	if err == nil && delivery != nil && delivery.JobID != "" && !mock.jobInEnvironment(ctx, scope, delivery.JobID) {
+		return nil, store.ErrWebhookDeliveryNotFound
+	}
+	return delivery, err
 }
 
 func (mock *APIStoreMock) GetAuditEventScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.AuditEvent, error) {
@@ -444,12 +452,42 @@ func (mock *APIStoreMock) ListWorkflowRunsByTagScoped(ctx context.Context, scope
 	return mock.ListWorkflowRunsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
 }
 
-func (mock *APIStoreMock) ListDeadLetterRunsScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	return mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, cursor)
+func (mock *APIStoreMock) ListDeadLetterRunsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
 }
 
-func (mock *APIStoreMock) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	return mock.ListDeadLetterRunsFiltered(ctx, scope.ProjectID(), jobID, masked, limit, cursor)
+func (mock *APIStoreMock) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.TenantScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListDeadLetterRunsFiltered(ctx, scope.ProjectID(), jobID, masked, limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+func (mock *APIStoreMock) ListChildRunsScoped(ctx context.Context, scope store.TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListChildRuns(ctx, parentRunID, limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+func (mock *APIStoreMock) ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListRunLineage(ctx, runID, limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+// jobInEnvironment reports whether a row of jobID is in the scope's environment.
+// A fake row has no environment of its own, so it is in its job's: the store
+// keeps the two apart when a job moves, which is proven against Postgres.
+func (mock *APIStoreMock) jobInEnvironment(ctx context.Context, scope store.TenantScope, jobID string) bool {
+	environmentID := tenantEnvironmentID(scope)
+	if environmentID == "" || mock.GetJobFunc == nil {
+		return true
+	}
+	job, err := mock.GetJob(ctx, jobID)
+	return err == nil && job != nil && job.EnvironmentID == environmentID
+}
+
+func (mock *APIStoreMock) runsInEnvironment(ctx context.Context, scope store.TenantScope, runs []domain.JobRun) []domain.JobRun {
+	return slices.DeleteFunc(slices.Clone(runs), func(run domain.JobRun) bool {
+		return !mock.jobInEnvironment(ctx, scope, run.JobID)
+	})
 }
 
 func (mock *APIStoreMock) GetLogDrainScoped(ctx context.Context, scope store.ProjectScope, drainID string) (*domain.LogDrain, error) {

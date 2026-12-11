@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -149,27 +150,14 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 	if err != nil {
 		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "webhook delivery not found", "failed to get webhook delivery")
 	}
-	if original.JobID != "" {
-		job, jobErr := s.tenantJob(ctx, original.JobID)
-		if jobErr != nil {
-			return nil, lookupError(jobErr, store.ErrJobNotFound, "webhook delivery not found", "failed to get webhook delivery job")
-		}
-		if job == nil {
+	if original.JobID == "" && original.ProjectID == "" {
+		return nil, huma.Error404NotFound("webhook delivery not found")
+	}
+	if err := s.verifyDeliveryProjectAccess(ctx, original); err != nil {
+		if errors.Is(err, errProjectMismatch) || errors.Is(err, errEnvironmentMismatch) {
 			return nil, huma.Error404NotFound("webhook delivery not found")
 		}
-		if job.ProjectID != projectIDFromContext(ctx) {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-	} else {
-		if original.ProjectID == "" || original.ProjectID != projectIDFromContext(ctx) {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-		if environmentIDFromContext(ctx) != "" {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
+		return nil, internalError("failed to get webhook delivery job", err)
 	}
 	replay, err := s.store.ReplayWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {

@@ -742,6 +742,9 @@ func TestHandleListChildRuns_StoreError(t *testing.T) {
 func TestHandleListChildRuns_SuccessBody(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
+		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{{ID: "run-child-1"}, {ID: "run-child-2"}}, nil
 		},

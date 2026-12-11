@@ -25,11 +25,11 @@ var ErrRunAlreadyReplayed = fmt.Errorf("%w: run was already replayed", ErrRunCon
 
 // ListDeadLetterRunsScoped lists the project's dead letter queue, newest first. A soft-deleted
 // project lists none.
-func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list dead letter runs: %w", err)
 	}
@@ -43,6 +43,7 @@ func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope ProjectSco
 		  AND ` + liveProject("$1") + `
 		  AND r.state = 'dead_letter'
 		  AND ` + dlqNotReplayed +
+		inEnvironment(&args, "r.environment_id", environmentID) +
 		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
 		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
 	return q.queryRuns(ctx, "list dead letter runs", query, args...)
@@ -54,11 +55,11 @@ func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope ProjectSco
 // visible_until IS NOT NULL). Pushing the filter into SQL keeps pagination
 // honest: client-side filtering of a single page would under-report results
 // that live on earlier pages.
-func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope ProjectScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope TenantScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFilteredScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list dead letter runs filtered: %w", err)
 	}
@@ -81,25 +82,33 @@ func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope Pr
 		  AND ` + dlqNotReplayed + `
 		  AND ($2::uuid IS NULL OR r.definition_id = $2::uuid)
 		  AND ($3::bool IS NULL OR (r.visible_until IS NOT NULL) = $3::bool)` +
+		inEnvironment(&args, "r.environment_id", environmentID) +
 		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
 		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
 	return q.queryRuns(ctx, "list dead letter runs filtered", query, args...)
 }
 
-// ListDeadLetterRunIDs returns up to limit runs of the project's dead letter
+// ListDeadLetterRunIDs returns up to limit runs of the scope's dead letter
 // queue, oldest first.
-func (q *Queries) ListDeadLetterRunIDs(ctx context.Context, scope ProjectScope, limit int) ([]string, error) {
+func (q *Queries) ListDeadLetterRunIDs(ctx context.Context, scope TenantScope, limit int) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunIDs")
 	defer span.End()
 
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := q.db.Query(ctx, `
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list dead letter run ids: %w", err)
+	}
+	args := sqlArgs{projectID}
+	query := `
 		SELECT r.id FROM runs r
-		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND `+dlqNotReplayed+`
+		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND ` + dlqNotReplayed +
+		inEnvironment(&args, "r.environment_id", environmentID) + `
 		ORDER BY r.created_at
-		LIMIT $2`, scope.ProjectID(), limit)
+		LIMIT ` + args.add(limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list dead letter run ids: %w", err)
 	}

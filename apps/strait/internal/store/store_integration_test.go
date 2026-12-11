@@ -1412,7 +1412,7 @@ func TestListChildRuns(t *testing.T) {
 		child2,
 	))
 
-	children, err := q.ListChildRuns(ctx, parent.ID, 10000, nil)
+	children, err := q.ListChildRunsScoped(ctx, scopedProject(job.ProjectID), parent.ID, 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, children,
 
@@ -5547,7 +5547,7 @@ func TestListRunLineage(t *testing.T) {
 				Now().UTC().Truncate(time.Microsecond), "result": json.RawMessage(`{"lineage":true}`)}))
 
 	// Query lineage from run3 (should walk back to run1 and return all 3)
-	lineage, err := q.ListRunLineage(ctx, run3.ID, 100, nil)
+	lineage, err := q.ListRunLineageScoped(ctx, scopedProject(projectID), run3.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, lineage,
 

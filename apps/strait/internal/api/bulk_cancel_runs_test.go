@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -42,36 +43,30 @@ func TestSelectBulkCancelableRuns_PartitionsRequestedRuns(t *testing.T) {
 				results, wantResults))
 }
 
-func TestSelectBulkCancelableRuns_HidesEnvironmentMismatch(t *testing.T) {
+// A bound key's runs are read inside its environment, so a run of another one is
+// reported like a run that does not exist, and nothing is canceled.
+func TestHandleBulkCancelRuns_ReadsRunsInTheKeysEnvironment(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "project-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-a")
-	srv := &Server{store: &APIStoreMock{
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			require.Equal(t, "job-env-b",
-				id)
-
-			return &domain.Job{ID: id, ProjectID: "project-1", EnvironmentID: "env-b"}, nil
+	ms := &APIStoreMock{
+		GetRunsByIDsScopedFunc: func(_ context.Context, scope store.TenantScope, _ []string) (map[string]*domain.JobRun, error) {
+			require.Equal(t, "env-a", tenantEnvironmentID(scope))
+			return map[string]*domain.JobRun{}, nil
 		},
-	}}
-	runsMap := map[string]*domain.JobRun{
-		"run-env-b": {ID: "run-env-b", JobID: "job-env-b", ProjectID: "project-1", Status: domain.RunStateQueued},
+		BulkCancelRunsScopedFunc: func(context.Context, store.TenantScope, []string, time.Time, string) ([]store.BulkCancelResult, error) {
+			require.Fail(t, "a run outside the environment must not be canceled")
+			return nil, nil
+		},
 	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	selection := srv.selectBulkCancelableRuns(ctx, []string{"run-env-b"}, runsMap)
-	require.Empty(t,
-		selection.
-			cancelableIDs)
-	require.Equal(t, 1, selection.
-		failed,
-	)
-
-	wantResults := []BulkCancelResult{{ID: "run-env-b", Status: "failed", Error: "run not found"}}
-	require.True(
-		t, reflect.
-			DeepEqual(selection.
-				results, wantResults))
+	out, err := srv.handleBulkCancelRuns(ctx, &BulkCancelRunsInput{Body: BulkCancelRequest{RunIDs: []string{"run-env-b"}}})
+	require.NoError(t, err)
+	raw, err := json.Marshal(out.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"error":"run not found"`)
 }
 
 func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) {

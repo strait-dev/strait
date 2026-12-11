@@ -1160,6 +1160,9 @@ func TestHandleListRuns_InvalidStatus(t *testing.T) {
 func TestHandleListChildRuns_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
+		},
 		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "run-parent",
 				parentRunID,

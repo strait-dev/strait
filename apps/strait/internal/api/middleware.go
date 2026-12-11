@@ -441,47 +441,30 @@ func requireProjectWideScope(ctx context.Context, resource string) error {
 	return huma.Error403Forbidden(resource + " requires a project-wide key")
 }
 
-// requireRunAccess fetches the run by ID and enforces tenant isolation.
+// getRunForAccess fetches the run by ID and enforces tenant isolation.
 // Returns an appropriate huma error if the caller does not own the run.
 // Internal callers (scheduler, worker) that operate without a project
 // context skip the check.
+//
+// An environment-bound key is held to the run's own environment, which it keeps
+// when its job moves. The debug bundle embeds raw events, payloads and outputs,
+// so this gate keeps a staging key from reading production telemetry.
 func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.JobRun, error) {
-	if projectIDFromContext(ctx) == "" {
-		run, err := s.getRunWithStatusReadModel(ctx, runID)
-		if err != nil {
-			if errors.Is(err, store.ErrRunNotFound) {
-				return nil, huma.Error404NotFound("run not found")
-			}
-			return nil, internalError("failed to get run", err)
-		}
-		return run, nil
+	var (
+		run *domain.JobRun
+		err error
+	)
+	if environmentIDFromContext(ctx) != "" {
+		run, err = s.tenantRun(ctx, runID)
+	} else {
+		run, err = s.getRunWithStatusReadModel(ctx, runID)
 	}
-	run, err := s.getRunWithStatusReadModel(ctx, runID)
 	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
-			return nil, huma.Error404NotFound("run not found")
-		}
-		return nil, internalError("failed to get run", err)
+		return nil, lookupError(err, store.ErrRunNotFound, "run not found", "failed to get run")
 	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
+	// An internal caller that named no project reads by id.
+	if projectIDFromContext(ctx) != "" && requireProjectMatch(ctx, run.ProjectID) != nil {
 		return nil, huma.Error404NotFound("run not found")
-	}
-	if env := environmentIDFromContext(ctx); env != "" {
-		// Environment scoping: an env-bound key must not reach a run
-		// whose owning job lives in a different environment, even when
-		// the project matches. The debug bundle in particular embeds
-		// raw events/payloads/outputs, so this gate prevents staging
-		// keys from pulling production telemetry.
-		job, jobErr := s.tenantJob(ctx, run.JobID)
-		if jobErr != nil {
-			return nil, lookupError(jobErr, store.ErrJobNotFound, "run not found", "failed to get run job")
-		}
-		if job == nil {
-			return nil, huma.Error404NotFound("run not found")
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			return nil, huma.Error404NotFound("run not found")
-		}
 	}
 	return run, nil
 }

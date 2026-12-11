@@ -368,17 +368,12 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
 
-	var runs []domain.JobRun
-	if environmentIDFromContext(ctx) != "" {
-		runs, err = s.listDeadLetterRunsForEnvironment(ctx, scope, limit+1, cursor)
-	} else {
-		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
-	}
+	runs, err := s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list dead letter runs", err)
 	}
@@ -580,14 +575,7 @@ func orderOfIDs(ids []string) []int {
 // deadLetterRunIDs picks up to limit runs of the project's dead letter queue,
 // among those an environment-bound key may touch.
 func (s *Server) deadLetterRunIDs(ctx context.Context, projectID string, limit int) ([]string, error) {
-	if environmentIDFromContext(ctx) != "" {
-		scope, err := requestProjectScope(projectIDFromContext(ctx))
-		if err != nil {
-			return nil, err
-		}
-		return s.deadLetterRunIDsForEnvironment(ctx, scope, limit)
-	}
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +616,8 @@ type ListChildRunsOutput struct {
 }
 
 func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsInput) (*ListChildRunsOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.getRunForAccess(ctx, input.RunID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -636,8 +625,12 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 
-	children, err := s.store.ListChildRuns(ctx, input.RunID, limit+1, cursor)
+	children, err := s.store.ListChildRunsScoped(ctx, scope, input.RunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list children", err)
 	}
@@ -724,7 +717,8 @@ type ListRunLineageOutput struct {
 }
 
 func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineageInput) (*ListRunLineageOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.getRunForAccess(ctx, input.RunID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -732,8 +726,12 @@ func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineage
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 
-	runs, err := s.store.ListRunLineage(ctx, input.RunID, limit+1, cursor)
+	runs, err := s.store.ListRunLineageScoped(ctx, scope, input.RunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list run lineage", err)
 	}

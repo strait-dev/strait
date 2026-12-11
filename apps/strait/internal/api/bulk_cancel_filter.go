@@ -33,28 +33,19 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 	if !hasBulkCancelFilter(req) {
 		return nil, huma.Error400BadRequest("at least one filter is required")
 	}
-	if environmentIDFromContext(ctx) != "" {
-		if req.JobID == "" {
-			return nil, huma.Error403Forbidden("environment-scoped bulk cancellation requires a job_id filter")
-		}
-		job, err := s.tenantJob(ctx, req.JobID)
-		if err != nil {
-			if errors.Is(err, store.ErrJobNotFound) {
-				return nil, huma.Error404NotFound("job not found")
-			}
-			return nil, internalError("failed to get job", err)
-		}
-		if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			return nil, huma.Error404NotFound("job not found")
-		}
+	bound := environmentIDFromContext(ctx) != ""
+	if bound && req.JobID == "" {
+		return nil, huma.Error403Forbidden("environment-scoped bulk cancellation requires a job_id filter")
 	}
 
 	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if bound {
+		if err := s.requireJobOrItsRuns(ctx, scope, req.JobID); err != nil {
+			return nil, err
+		}
 	}
 	now := time.Now()
 	ids, err := s.store.BulkCancelByFilterScoped(ctx, scope, store.BulkCancelFilter{
@@ -74,6 +65,29 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 	})
 
 	return &BulkCancelAllOutput{Body: map[string]any{"canceled": len(ids), "run_ids": ids}}, nil
+}
+
+// requireJobOrItsRuns admits a bound key that names a job of its environment, or
+// one that has since moved away and left runs there. The cancel itself takes only
+// the runs of the key's environment.
+func (s *Server) requireJobOrItsRuns(ctx context.Context, scope store.TenantScope, jobID string) error {
+	job, err := s.tenantJob(ctx, jobID)
+	switch {
+	case err == nil:
+		if requireProjectMatch(ctx, job.ProjectID) == nil && requireEnvironmentMatch(ctx, job.EnvironmentID) == nil {
+			return nil
+		}
+	case !errors.Is(err, store.ErrJobNotFound):
+		return internalError("failed to get job", err)
+	}
+	runs, err := s.store.ListRunsByProjectScoped(ctx, scope, store.RunListFilter{JobID: &jobID, Limit: 1})
+	if err != nil {
+		return internalError("failed to list runs", err)
+	}
+	if len(runs) == 0 {
+		return huma.Error404NotFound("job not found")
+	}
+	return nil
 }
 
 func hasBulkCancelFilter(req BulkCancelAllRequest) bool {

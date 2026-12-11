@@ -125,15 +125,13 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 		jobFilter = &job
 	}
 
-	scope, err := requestProjectScope(projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
 
 	var runs []domain.JobRun
-	if environmentIDFromContext(ctx) != "" {
-		runs, err = s.listAdminDeadLetterRunsForEnvironment(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
-	} else if jobFilter != nil || maskedFilter != nil {
+	if jobFilter != nil || maskedFilter != nil {
 		runs, err = s.store.ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
 	} else {
 		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
@@ -143,51 +141,6 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 	}
 
 	return &ListAdminDLQOutput{Body: runListPage(runs, limit)}, nil
-}
-
-func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, scope store.ProjectScope, jobFilter *string, maskedFilter *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	jobEnvCache := make(map[string]bool)
-	filtered := make([]domain.JobRun, 0, limit)
-	pageCursor := cursor
-	fetchLimit := max(limit, 25)
-
-	for {
-		var (
-			page []domain.JobRun
-			err  error
-		)
-		if jobFilter != nil || maskedFilter != nil {
-			page, err = s.store.ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, fetchLimit, pageCursor)
-		} else {
-			page, err = s.store.ListDeadLetterRunsScoped(ctx, scope, fetchLimit, pageCursor)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			return filtered, nil
-		}
-
-		for _, run := range page {
-			allowed, err := s.runMatchesEnvironment(ctx, run, jobEnvCache)
-			if err != nil {
-				return nil, err
-			}
-			if !allowed {
-				continue
-			}
-			filtered = append(filtered, run)
-			if len(filtered) >= limit {
-				return filtered, nil
-			}
-		}
-
-		if len(page) < fetchLimit {
-			return filtered, nil
-		}
-		last := page[len(page)-1]
-		pageCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
-	}
 }
 
 // POST /v1/admin/dlq/{run_id}/replay.

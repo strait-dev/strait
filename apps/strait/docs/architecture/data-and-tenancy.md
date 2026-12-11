@@ -93,6 +93,10 @@ jobs, runs, workflows, workflow runs, batch operations, deployment versions, not
 and deliveries, webhook deliveries, workers, worker tasks and the exports. A project scope adds
 nothing, so its statements read as before.
 
+- A run is judged by `runs.environment_id`, never by its job's: a job that moves leaves its runs
+  where they were. A route that makes a new run of an old one (a replay) also reads the job in the
+  caller's scope, so a bound key needs both. Child, lineage and dead letter lists filter on the
+  run's column in SQL.
 - A pipeline or pipeline run pinned to another environment is not found. One that is the project's
   is reached only when every step's job is in the key's environment (`internal/access`), and a
   list shows a bound key only pinned rows.

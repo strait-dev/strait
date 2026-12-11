@@ -855,10 +855,10 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Empty(t, runs)
-		require.Contains(t, query, "JOIN jobs j ON j.id = r.definition_id")
+		require.NotContains(t, query, "JOIN jobs")
 		require.Contains(t, query, "r.state = $2")
 		require.Contains(t, query, "r.tags ->> $3 = $4")
-		require.Contains(t, query, "j.environment_id = $5")
+		require.Contains(t, query, "r.environment_id = $5")
 		require.Contains(t, query, "r.metadata ->> $6 = $7")
 		require.Contains(t, query, "r.triggered_by = $8")
 		require.Contains(t, query, "r.batch_id = $9")
