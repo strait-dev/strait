@@ -190,24 +190,30 @@ func TestBackpressure_ConcurrentConsumers(t *testing.T) {
 	// Allowed should be at least 1 and at most ~max_tokens + small slack.
 }
 
-// BP-021: the gauge sample still names the most recently updated buckets first
-// when no index orders them.
-func TestBackpressure_SampleNamesMostRecentlyUpdatedFirst(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	mustClean(t, ctx)
+// The gauge reports the emptiest bucket, so an idle project that has refilled
+// since it ran dry must not hold the minimum down.
+func TestBackpressure_SampleReadsLowestRefilledBalanceFirst(t *testing.T) {
+	t.Run("OBS-059 lowest balance across projects with refill earned", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		mustClean(t, ctx)
 
-	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
-		DefaultMaxTokens:    10,
-		DefaultRefillPerSec: 1,
-		LocalLeaseSize:      1,
-	}, true)
-	older, newer := testutil.ID("proj-bp-sample-older"), testutil.ID("proj-bp-sample-newer")
-	require.NoError(t, bp.TryConsume(ctx, older))
-	require.NoError(t, bp.TryConsume(ctx, newer))
+		bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{DefaultMaxTokens: 10}, true)
+		insert := func(name string, tokens, refillPerSec int) string {
+			id := testutil.ID(name)
+			_, err := testDB.Pool.Exec(ctx, `
+				INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
+				VALUES ($1, $2, 10, $3, NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')`,
+				id, tokens, refillPerSec)
+			require.NoError(t, err)
+			return id
+		}
+		insert("proj-bp-sample-refilled", 0, 1)
+		low := insert("proj-bp-sample-low", 3, 0)
+		insert("proj-bp-sample-high", 9, 0)
 
-	samples, err := bp.SampleAvailableTokens(ctx, 1)
-	require.NoError(t, err)
-	require.Len(t, samples, 1)
-	assert.Equal(t, newer, samples[0].ProjectID)
+		samples, err := bp.SampleAvailableTokens(ctx, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []queue.TokenSample{{ProjectID: low, Tokens: 3}}, samples)
+	})
 }

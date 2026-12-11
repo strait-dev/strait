@@ -62,7 +62,7 @@ export STRAIT_ENV="production"
 | `POLLER_INTERVAL` | `1s` | Ticker poll of the worker's claim loop and of the scheduler's delayed-run poller. Must be shorter than `HEARTBEAT_INTERVAL`. |
 | `SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT` | `15s` | Per-component shutdown timeout for scheduler background loops. |
 | `BACKPRESSURE_SAMPLER_INTERVAL` | `15s` | Interval for sampling per-project backpressure buckets. Set `0` to disable. |
-| `BACKPRESSURE_SAMPLER_N` | `100` | Max project rate-limit rows sampled per tick. |
+| `BACKPRESSURE_SAMPLER_N` | `100` | Max project rate-limit rows read per tick, emptiest first. The gauge reports the minimum. |
 | `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a log drain worker looks for finished runs when nothing else prompts it. It looks at once when new runs are ready and when a send of its own ends. |
 | `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` | - | Private destinations a log drain may reach, as comma-separated host names, IP addresses, or CIDR ranges. Empty refuses every private and loopback drain endpoint. It applies to log drains only; webhooks, job dispatch, and notifications keep refusing them. Link-local, cloud metadata, and unspecified addresses stay refused even when a listed range spans them, and a listed name never reaches loopback unless a loopback address or range (`127.0.0.0/8`, `::1`) is listed too. A bad entry refuses startup, naming the setting. See [Log drains](/concepts/log-drains#reach-a-private-collector). |
 | `DEBOUNCE_POLLER_INTERVAL` | `1s` | Poll interval for debounced delayed work. |

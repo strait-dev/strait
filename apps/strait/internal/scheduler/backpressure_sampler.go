@@ -1,21 +1,17 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
-	"sort"
+	"slices"
 	"time"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/queue"
 )
 
-// maxBackpressureSampleN is a hard cap on the number of token-balance samples
-// recorded per tick. Samples are recorded without project_id labels; the cap
-// bounds work per cycle while keeping metrics cardinality independent of
-// tenant/project creation.
+// maxBackpressureSampleN is a hard cap on the number of token balances read per
+// tick.
 const maxBackpressureSampleN = 1000
 
 // BackpressureTokenSampler is the minimal surface of *queue.Backpressure
@@ -26,7 +22,8 @@ type BackpressureTokenSampler interface {
 }
 
 // BackpressureSampler periodically reads per-project backpressure token
-// balances and records them on strait.queue.backpressure_tokens_available.
+// balances and records the lowest on strait.queue.backpressure_tokens_available.
+// The gauge has no project label, so it holds one value for all projects.
 // Without this loop the gauge has no producer and dashboards render
 // empty, even though the token-bucket state is being maintained
 // correctly in project_rate_limits.
@@ -85,28 +82,13 @@ func (s *BackpressureSampler) sampleOnce(ctx context.Context) {
 		s.logger.Warn("backpressure sampler: failed to sample tokens", "error", err)
 		return
 	}
-	if s.metrics.BackpressureTokensAvailable == nil {
+	if s.metrics.BackpressureTokensAvailable == nil || len(samples) == 0 {
 		return
 	}
-	// Defensive second cap: if the sampler returned more rows than
-	// sampleN (shouldn't happen, but the interface doesn't enforce it),
-	// keep only the N projects with the lowest available tokens. Those
-	// are the ones operators actually want to see on a backpressure
-	// dashboard, and bounding the slice here keeps label cardinality on
-	// strait.queue.backpressure_tokens_available predictable.
-	if len(samples) > s.sampleN {
-		sort.Slice(samples, func(i, j int) bool {
-			return samples[i].Tokens < samples[j].Tokens
-		})
-		samples = samples[:s.sampleN]
-	}
-	for _, sample := range samples {
-		s.metrics.BackpressureTokensAvailable.Record(ctx, sample.Tokens, metric.WithAttributes(backpressureMetricAttributes()...))
-	}
-}
-
-func backpressureMetricAttributes() []attribute.KeyValue {
-	return nil
+	lowest := slices.MinFunc(samples, func(a, b queue.TokenSample) int {
+		return cmp.Compare(a.Tokens, b.Tokens)
+	})
+	s.metrics.BackpressureTokensAvailable.Record(ctx, lowest.Tokens)
 }
 
 // Tick runs a single sampling pass. Exposed for deterministic unit

@@ -524,11 +524,13 @@ type TokenSample struct {
 	Tokens    int64
 }
 
-// SampleAvailableTokens reads up to sampleN project buckets ordered by
-// most-recently-updated. Used by a scheduler sampler to populate the
-// backpressure_tokens_available gauge. Read-only. The table holds one row per
-// project and has no index on updated_at, because one would make every take a
-// non-HOT update; the sampler sorts the rows once per sample instead.
+// SampleAvailableTokens reads the sampleN emptiest project buckets, lowest
+// first, each with the refill it has earned since its last take: the stored
+// balance of an idle bucket stays low until the next take. Used by a scheduler
+// sampler to populate the backpressure_tokens_available gauge. Read-only. The
+// table holds one row per project and has no index on a column a take sets,
+// because one would make every take a non-HOT update; the sampler sorts the
+// rows once per sample instead.
 func (b *Backpressure) SampleAvailableTokens(ctx context.Context, sampleN int) ([]TokenSample, error) {
 	if b == nil {
 		return nil, nil
@@ -540,9 +542,11 @@ func (b *Backpressure) SampleAvailableTokens(ctx context.Context, sampleN int) (
 		return nil, nil
 	}
 	rows, err := b.db.Query(ctx, `
-		SELECT project_id, tokens
+		SELECT project_id,
+			LEAST(max_tokens, tokens + GREATEST(0,
+				FLOOR(EXTRACT(EPOCH FROM (NOW() - last_refill_at)) * refill_per_sec)))::bigint AS available
 		FROM project_rate_limits
-		ORDER BY updated_at DESC NULLS LAST
+		ORDER BY available
 		LIMIT $1
 	`, sampleN)
 	if err != nil {

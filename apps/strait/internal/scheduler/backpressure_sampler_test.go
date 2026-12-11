@@ -10,7 +10,10 @@ import (
 	"strait/internal/queue"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 type fakeBPSampler struct {
@@ -57,13 +60,6 @@ func TestBackpressureSampler_TickCallsSampler(t *testing.T) {
 	require.EqualValues(t, 2, fake.calls.Load())
 }
 
-func TestBackpressureSamplerMetricAttributes_DoNotIncludeProjectID(t *testing.T) {
-	t.Parallel()
-	for _, attr := range backpressureMetricAttributes() {
-		require.NotEqual(t, "project_id", string(attr.Key))
-	}
-}
-
 func TestBackpressureSampler_TickSwallowsError(t *testing.T) {
 	t.Parallel()
 	m, err := queue.Metrics()
@@ -77,25 +73,32 @@ func TestBackpressureSampler_TickSwallowsError(t *testing.T) {
 	// must not panic
 }
 
-func TestBackpressureSampler_TickCapsToLowestTokenSamples(t *testing.T) {
+func TestBackpressureSampler_TickRecordsTheLowestBalance(t *testing.T) {
 	t.Parallel()
-	m, err := queue.Metrics()
-	require.NoError(t, err)
 
-	fake := &fakeBPSampler{samples: []queue.TokenSample{
-		{ProjectID: "full", Tokens: 90},
-		{ProjectID: "empty", Tokens: 1},
-		{ProjectID: "low", Tokens: 3},
-	}}
-	s := NewBackpressureSampler(fake, m, time.Second, 2)
-	require.NotNil(t, s)
+	t.Run("OBS-059 one unlabeled value, the minimum across projects", func(t *testing.T) {
+		t.Parallel()
+		reader := sdkmetric.NewManualReader()
+		gauge, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test").
+			Int64Gauge("strait_test_tokens")
+		require.NoError(t, err)
+		fake := &fakeBPSampler{samples: []queue.TokenSample{
+			{ProjectID: "full", Tokens: 90},
+			{ProjectID: "empty", Tokens: 1},
+			{ProjectID: "low", Tokens: 3},
+		}}
+		s := NewBackpressureSampler(fake, &queue.QueueMetrics{BackpressureTokensAvailable: gauge}, time.Second, 100)
 
-	s.Tick(context.Background())
-	require.EqualValues(t, 2, fake.lastSampleN.Load())
-	require.Equal(t, []int64{1, 3, 90}, []int64{
-		fake.samples[0].Tokens,
-		fake.samples[1].Tokens,
-		fake.samples[2].Tokens,
+		s.Tick(context.Background())
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &collected))
+		require.Len(t, collected.ScopeMetrics, 1)
+		data, ok := collected.ScopeMetrics[0].Metrics[0].Data.(metricdata.Gauge[int64])
+		require.True(t, ok)
+		require.Len(t, data.DataPoints, 1)
+		assert.EqualValues(t, 1, data.DataPoints[0].Value)
+		assert.Zero(t, data.DataPoints[0].Attributes.Len())
 	})
 }
 
