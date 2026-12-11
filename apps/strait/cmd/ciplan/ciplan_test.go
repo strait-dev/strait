@@ -292,7 +292,7 @@ func TestAPullRequestTestsTheChangedPackagesAndTheirImporters(t *testing.T) {
 			[]string{"apps/strait/internal/api/README.md"},
 			[]string{},
 		},
-		"a dashboard file": {[]string{"apps/app/a.ts"}, []string{}},
+		"a dashboard file": {[]string{"apps/app/a.ts"}, []string{"strait/internal/docscheck"}},
 		"go.mod":           {[]string{"apps/strait/go.mod"}, g.tested()},
 		"a Go file of a package that is gone": {
 			[]string{"apps/strait/internal/gone/a.go"},

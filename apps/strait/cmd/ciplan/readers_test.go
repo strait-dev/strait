@@ -54,7 +54,28 @@ func TestMarkdownStartsNoGoJob(t *testing.T) {
 
 func TestEveryReaderNamesATestedPackage(t *testing.T) {
 	t.Parallel()
-	tested := moduleGraph(t).tested()
+	g := moduleGraph(t)
+	tested := g.tested()
+	scans := []string{"strait/internal/docscheck", "strait/internal/events"}
+	pr := pullRequest(t, "feature", false)
+
+	for file, want := range map[string][]string{
+		"release-please-config.json":                        {"strait/cmd/ciplan"},
+		"lefthook.yml":                                      {"strait/internal/api"},
+		"apps/app/src/lib/a.ts":                             append([]string{"strait/cmd/strait"}, scans...),
+		"apps/app/Dockerfile":                               append([]string{"strait/cmd/strait"}, scans...),
+		"apps/docs/configuration/environment-variables.mdx": {"strait/internal/config"},
+		"apps/docs/api-reference/openapi.json":              {"strait/scripts/dump-openapi"},
+		"packages/billing/src/a.ts":                         scans,
+		"scripts/sbom-diff.sh":                              scans,
+	} {
+		t.Run("TOOL-146 a change to "+file+" runs the tests that read it", func(t *testing.T) {
+			t.Parallel()
+			affected := g.affected([]string{file})
+			assert.Equal(t, want, affected)
+			assert.True(t, choose(pr, []string{file}, true, len(affected) > 0).Run["go-changed"])
+		})
+	}
 
 	t.Run("TOOL-146 every package a reader names has unit tests", func(t *testing.T) {
 		t.Parallel()

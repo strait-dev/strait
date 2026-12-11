@@ -122,6 +122,10 @@ func integrationPackages(plain, integration []goPackage) []string {
 // readers are the packages whose tests read files outside the module, by what
 // they read. Markdown starts no Go job, so no entry here is for a .md file: the
 // docs checks of the static job cover it.
+// repositoryScans are the packages whose tests walk the whole repository: the
+// service image pins and the references to removed services.
+var repositoryScans = []string{"strait/internal/docscheck", "strait/internal/events"}
+
 var readers = []struct {
 	match    func(string) bool
 	packages []string
@@ -130,6 +134,20 @@ var readers = []struct {
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{"strait/internal/config", "strait/cmd/strait"}},
 	{under("apps/docs/examples/"), []string{"strait/internal/api"}},
 	{func(p string) bool { return oneOf(p, "apps/docs/concepts/webhooks.mdx") }, []string{"strait/internal/webhook"}},
+	{
+		func(p string) bool { return oneOf(p, "apps/docs/configuration/environment-variables.mdx") },
+		[]string{"strait/internal/config"},
+	},
+	{
+		func(p string) bool { return oneOf(p, "apps/docs/api-reference/openapi.json") },
+		[]string{"strait/scripts/dump-openapi"},
+	},
+	// The dashboard server's environment is checked against the compose files.
+	{under("apps/app/"), []string{"strait/cmd/strait"}},
+	{under("apps/app/", "packages/"), repositoryScans},
+	{func(p string) bool { return strings.HasPrefix(p, "scripts/") && strings.HasSuffix(p, ".sh") }, repositoryScans},
+	{func(p string) bool { return oneOf(p, "release-please-config.json") }, []string{"strait/cmd/ciplan"}},
+	{func(p string) bool { return oneOf(p, "lefthook.yml") }, []string{"strait/internal/api"}},
 	{under(".github/"), []string{
 		"strait/cmd/ciplan", "strait/cmd/testtimings", "strait/internal/api", "strait/internal/docscheck",
 	}},

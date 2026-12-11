@@ -55,7 +55,10 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 
 A change under `.github/` runs all of them. Markdown (`.md` and `.mdx`) alone starts no Go job,
 and the docs checks read it. The exceptions are the files of `apps/docs` a Go test loads, which run
-that package in `changed packages`: `concepts/webhooks.mdx`. The checks of
+that package in `changed packages`: `concepts/webhooks.mdx` and
+`configuration/environment-variables.mdx`. Other files outside the module that a test reads, such as
+`apps/app`, `packages`, `lefthook.yml` or `release-please-config.json`, are listed with their
+packages in [`packages.go`](../../cmd/ciplan/packages.go). The checks of
 `static checks` and `security` run at once
 ([`parallel.sh`](../../../../.github/scripts/parallel.sh)), each in its own log group, and the job
 fails after all of them have reported.
