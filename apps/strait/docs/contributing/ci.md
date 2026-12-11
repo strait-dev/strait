@@ -61,7 +61,8 @@ below.
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
 A change under `.github/` runs all of them. Markdown (`.md` and `.mdx`) alone starts no Go job,
-and the docs checks read it. The exceptions are the pages a unit test loads, which run that package
+and the docs checks read it, as does the repository scan, which runs on every pull request and push
+whatever changed. The exceptions are the pages a unit test loads, which run that package
 in `changed packages`: `apps/docs/concepts/webhooks.mdx` (`internal/webhook`),
 `apps/docs/configuration/environment-variables.mdx` (`internal/config`),
 [`architecture/overview.md`](../architecture/overview.md) (`internal/depguardcheck`), and this
@@ -69,10 +70,13 @@ page and [`testing.md`](../testing.md) (`cmd/ciplan`); and Markdown under a `tes
 which runs the package it belongs to. Other files a test reads that are no
 source of its package, such as `apps/app`, `packages`, `lefthook.yml`, `specs` or `monitoring`,
 are listed with their packages in [`packages.go`](../../cmd/ciplan/packages.go). A file of the
-module that belongs to no package and is not listed there runs every unit test. The checks of
-`static checks` and `security` run at once
+module that belongs to no package and is not listed there runs every unit test.
+
+The checks of `security`, and all those of `static checks` but three, run at once
 ([`parallel.sh`](../../../../.github/scripts/parallel.sh)), each in its own log group, and the job
-fails after all of them have reported.
+fails after all of them have reported. commitlint, zizmor and the `.trivyignore` report are steps
+of their own in `static checks`: they run one after another once the others have finished, and
+still run when one of those failed.
 
 The guards are the unit tests that read the source or files of other packages, such as the store
 test that lists every function opening a platform scope anywhere in the module. No import leads

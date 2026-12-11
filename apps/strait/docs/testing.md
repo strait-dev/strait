@@ -314,7 +314,7 @@ In CI:
 
 | Workflow | Runs | Trigger |
 |---|---|---|
-| `loadtest.yml` | the Vegeta tests in four jobs of two lanes and, beside them in a job of their own, the capacity checks: the quick validation, the quick `TestP0*` tier, and the `internal/e2e` load tests when the integration suite does not run | `ci:load`, manual |
+| `loadtest.yml` | the Vegeta tests in four jobs of two lanes and, beside them in a job of their own, the capacity checks: the quick validation, the quick `TestP0*` tier, and the `internal/e2e` load tests when the integration suite does not run | `ci:load`, `ci:full`, the release pull request, a manual run of `CI` with the `load` or `full` suite, or of `Load Tests` |
 | `p0-baseline.yml` | `TestP0*` alone | manual |
 | `chaos.yml` | `make loadtest-chaos` against the chaos stack | manual |
 
