@@ -166,6 +166,8 @@ var readers = []struct {
 		ciplanPkg, "strait/cmd/testtimings", apiPkg, "strait/internal/docscheck",
 	}},
 	{under(moduleRoot+"/test/loadtest/", moduleRoot+"/scripts/"), []string{ciplanPkg}},
+	// The length of the capacity job's ramp is read from this file.
+	{func(p string) bool { return oneOf(p, moduleRoot+"/internal/loadtest/scenarios.go") }, []string{ciplanPkg}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/.golangci.yml") },
 		[]string{"strait/internal/depguardcheck", "strait/internal/httputil"},

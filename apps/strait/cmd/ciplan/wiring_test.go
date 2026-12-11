@@ -385,3 +385,20 @@ func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
 		assert.Contains(t, out, "::warning::coveragecheck did not run")
 	})
 }
+
+// The capacity job runs this ramp, which an idle runner never breaks, so its
+// maximum is its length and counts against the release run.
+func TestTheQuickRampFitsTheCapacityJob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-161 the quick validation ramp stops after three minutes", func(t *testing.T) {
+		t.Parallel()
+		_, rest, found := strings.Cut(repoFile(t, "apps/strait/internal/loadtest/scenarios.go"), "func QuickValidation() Scenario {")
+		require.True(t, found)
+		ramp, _, found := strings.Cut(rest, "\n}\n")
+		require.True(t, found)
+		assert.Regexp(t, `StepInterval:\s+5 \* time\.Second,`, ramp)
+		assert.Regexp(t, `MaxDuration:\s+3 \* time\.Minute,`, ramp)
+		assert.Contains(t, moduleGraph(t).affected([]string{"apps/strait/internal/loadtest/scenarios.go"}), ciplanPkg)
+	})
+}

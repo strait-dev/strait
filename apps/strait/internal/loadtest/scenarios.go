@@ -27,12 +27,12 @@ func QuickValidation() Scenario {
 			Mode:         RampThroughput,
 			StartRate:    10,
 			StepSize:     10,
-			StepInterval: 30 * time.Second,
+			StepInterval: 5 * time.Second,
 			StopCondition: StopCondition{
 				MaxQueueDepth: 5000,
 				MaxLatencyP99: 3 * time.Second,
 				MaxErrorRate:  0.05,
-				MaxDuration:   15 * time.Minute,
+				MaxDuration:   3 * time.Minute,
 			},
 		},
 	}
