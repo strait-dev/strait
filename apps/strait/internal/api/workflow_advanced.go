@@ -3,12 +3,12 @@ package api
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/workflow"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type upsertWorkflowPolicyRequest struct {

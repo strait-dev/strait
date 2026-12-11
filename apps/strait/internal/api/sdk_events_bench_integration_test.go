@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/require"
 )
 
 // BenchmarkSDKEvents is what a run's log lines cost per event: one call per event on the log

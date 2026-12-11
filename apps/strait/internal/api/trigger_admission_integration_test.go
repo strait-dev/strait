@@ -9,14 +9,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The trigger admission guard runs in a savepoint of the request transaction.

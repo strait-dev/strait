@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 func mustOIDCKeyPair(t *testing.T) (*rsa.PrivateKey, []byte) {

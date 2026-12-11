@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
 )
 
 type unitWorkerStream struct {

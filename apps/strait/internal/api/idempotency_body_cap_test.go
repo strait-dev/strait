@@ -9,9 +9,9 @@ import (
 	"testing/quick"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestCaptureWriterAllowsUnderCap_REST050 regression-tests the happy path:

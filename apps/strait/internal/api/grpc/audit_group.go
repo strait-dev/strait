@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/domain"
 )
 
 const (

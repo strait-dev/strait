@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/insights"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // validateCallerOrgAccess checks that orgID is the organization of the caller's

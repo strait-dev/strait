@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/pubsub"
-
-	"github.com/stretchr/testify/require"
 )
 
 // streamTestStore returns an APIStoreMock that yields a non-terminal run.

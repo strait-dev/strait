@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/access"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // sessionStore is the state a session is admitted against.

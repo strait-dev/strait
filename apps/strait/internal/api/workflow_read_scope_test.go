@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // readScopeStore records the project of each scoped read of a workflow's steps, versions and step

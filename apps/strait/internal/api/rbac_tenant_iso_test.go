@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // TestTenantIso_RBAC_UpdateRole_RejectsCrossProject_PROJ045 verifies that callers

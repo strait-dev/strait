@@ -8,10 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/debug"
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	sentryhttp "github.com/getsentry/sentry-go/http"
@@ -20,6 +16,10 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/go-chi/httprate"
 	"github.com/riandyrn/otelchi"
+
+	"strait/internal/config"
+	"strait/internal/debug"
+	"strait/internal/domain"
 )
 
 // cachedOpenAPIOnce ensures Huma operation registration and OpenAPI spec

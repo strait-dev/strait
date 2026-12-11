@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/access"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/access"
 )
 
 const (

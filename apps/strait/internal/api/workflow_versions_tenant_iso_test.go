@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestTenantIso_WorkflowVersions_List_RejectsCrossProject ensures listing

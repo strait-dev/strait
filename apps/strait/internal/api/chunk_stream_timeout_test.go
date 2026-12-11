@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/pubsub"
 )
 
 func newChunkStreamServerWithDuration(t *testing.T, ms *APIStoreMock, pub *mockPublisher, maxDuration time.Duration) *Server {

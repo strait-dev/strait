@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestDifferentActorsHaveSeparateCacheEntries_REST053 pins the new

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestHandleCreateProject_Success(t *testing.T) {

@@ -15,15 +15,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/testutil"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/testutil"
 )
 
 func redisConnectedClients(t *testing.T, ctx context.Context, client *redis.Client) int {

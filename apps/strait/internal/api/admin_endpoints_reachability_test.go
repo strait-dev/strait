@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestAdminEndpointsReachability guards against the failure mode where an

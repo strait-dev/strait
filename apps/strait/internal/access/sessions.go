@@ -6,12 +6,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
-
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 )
 
 const (

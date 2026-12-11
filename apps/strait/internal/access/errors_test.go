@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/access"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/access"
+	"strait/internal/domain"
 )
 
 // shutLockout has locked every address out.

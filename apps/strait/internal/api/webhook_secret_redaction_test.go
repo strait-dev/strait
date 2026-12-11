@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestJob_WebhookSecret_NotSerialized_REST152(t *testing.T) {

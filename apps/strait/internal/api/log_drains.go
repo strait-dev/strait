@@ -9,13 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/logdrain"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 )
 
 func validateAuthConfig(authType string, config map[string]string) error {

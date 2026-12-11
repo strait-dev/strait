@@ -5,11 +5,11 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/deadletter"
 	"strait/internal/runs"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 var _ deadletter.Store = (*store.Queries)(nil)

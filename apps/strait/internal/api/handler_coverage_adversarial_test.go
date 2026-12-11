@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // 1. handleProjectActivityStream (SSE streaming)

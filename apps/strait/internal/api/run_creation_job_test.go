@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestLoadRunCreationJobRejectsBlankID(t *testing.T) {

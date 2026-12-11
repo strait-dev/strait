@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestHasScope_WildcardBypass_ACC099 verifies that the wildcard scope grants access to every scope.

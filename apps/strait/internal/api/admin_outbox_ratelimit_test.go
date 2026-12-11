@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 // TestAdminOutbox_MutationsRateLimited is the regression guard for the missing

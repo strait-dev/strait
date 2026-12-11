@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
 )
 
 // outboundRegistrations is a valid request for every kind of URL a project hands

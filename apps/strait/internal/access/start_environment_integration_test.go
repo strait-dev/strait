@@ -5,12 +5,12 @@ package access_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The check reads the stored steps the engine runs from, so it sees the

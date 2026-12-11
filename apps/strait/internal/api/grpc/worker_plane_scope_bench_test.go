@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // BenchmarkWorkerPlaneScope is the cost of the scope a worker session runs in,

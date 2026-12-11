@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 func enqueueAPIError(err error) error {

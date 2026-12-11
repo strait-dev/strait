@@ -10,15 +10,15 @@ import (
 	"slices"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/events"
 	"strait/internal/runs"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 )
 
 const (

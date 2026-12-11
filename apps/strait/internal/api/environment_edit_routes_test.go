@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // envEditRoute is one route that changes a job, a workflow, or a run. status is the run state it can act in.

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestCompleteIdempotencyKeyUsesDetachedContext_REST048 is the regression guard

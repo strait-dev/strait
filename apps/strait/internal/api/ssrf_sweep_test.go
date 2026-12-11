@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"strait/internal/config"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
 )
 
 // ssrfSweepUnsafeURLs is the set every customer-URL field must refuse. Hosts

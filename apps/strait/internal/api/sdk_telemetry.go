@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
 )
 
 type SDKOutputRequest struct {

@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"strait/internal/store"
 )
 
 // fakeBatch lets a fake database take the batch a bound write sends: the

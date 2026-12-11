@@ -6,11 +6,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestSetJobEndpoint_RejectsHostnameResolvingToPrivateIP(t *testing.T) {

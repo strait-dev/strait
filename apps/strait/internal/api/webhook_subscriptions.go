@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // validWebhookEventTypes is the allowed set of event types for webhook subscriptions.

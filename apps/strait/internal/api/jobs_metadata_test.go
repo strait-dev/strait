@@ -4,10 +4,10 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
 )
 
 func TestEnqueueJobMetadata_WithExporter(t *testing.T) {

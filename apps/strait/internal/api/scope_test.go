@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // API Key tests.

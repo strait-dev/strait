@@ -8,13 +8,11 @@ import (
 	"os"
 	"testing"
 
-	"strait/internal/testutil/leakcheck"
-
+	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil/leakcheck"
 )
 
 var grpcTestEnv *testutil.TestEnv

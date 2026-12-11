@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 func TestWithTriggerLimitGuard_SetsStatementTimeout(t *testing.T) {

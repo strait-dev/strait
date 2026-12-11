@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestGenerateDeviceCode_Format verifies that generateDeviceCode returns a

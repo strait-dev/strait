@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // sdkEventBatchStore writes several events of one run's attempt at once. It is

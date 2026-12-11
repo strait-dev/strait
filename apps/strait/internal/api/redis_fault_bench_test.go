@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
 )
 
 // redisRoundTrips counts the commands and pipelines a client sends.

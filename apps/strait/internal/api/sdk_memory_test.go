@@ -6,11 +6,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleSDKSetMemory_SuccessUsesAtomicQuotaUpsert(t *testing.T) {

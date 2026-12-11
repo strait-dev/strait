@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 )
 
 const (

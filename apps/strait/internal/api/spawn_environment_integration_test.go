@@ -7,15 +7,15 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // A run token acts for one run, so it reaches no further than the environment

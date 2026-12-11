@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 type fakeDispatchSecretDecryptor struct{}

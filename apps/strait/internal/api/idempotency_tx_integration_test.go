@@ -11,14 +11,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // idemTxCommitProbe wraps the request transaction so a test can look at the

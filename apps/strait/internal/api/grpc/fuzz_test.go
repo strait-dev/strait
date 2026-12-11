@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/stretchr/testify/assert"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // FuzzWorkerRegistration_PROTO007_WRK033 feeds random WorkerRegistration-like inputs through the

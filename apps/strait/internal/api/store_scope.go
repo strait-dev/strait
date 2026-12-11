@@ -4,11 +4,11 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/access"
 	"strait/internal/projects"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // Store scopes are built here, from what authentication put on the request or

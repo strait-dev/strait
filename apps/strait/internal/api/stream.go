@@ -12,9 +12,9 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
+
+	"strait/internal/domain"
 )
 
 // sseStreamOptions configures the shared SSE pump used by every

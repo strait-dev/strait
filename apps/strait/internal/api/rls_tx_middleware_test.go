@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 func TestRLSTxMiddleware_CommitFailureDoesNotLeakSuccessResponse_REST100(t *testing.T) {

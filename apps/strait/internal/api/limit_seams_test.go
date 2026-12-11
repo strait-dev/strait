@@ -10,12 +10,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
 )
 
 // priorityRecordingLimit is a DispatchPriorityLimit with a configurable cap.

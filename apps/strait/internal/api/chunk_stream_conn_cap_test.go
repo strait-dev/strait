@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
-
-	"github.com/stretchr/testify/require"
 )
 
 func newChunkStreamServer(t *testing.T, ms *APIStoreMock, pub *mockPublisher, maxPerProject int64) *Server {

@@ -15,12 +15,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // secSecretsFieldName matches the names of stored fields that hold a secret.

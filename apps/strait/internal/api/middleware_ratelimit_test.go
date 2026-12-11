@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/ratelimit"
 	"strait/internal/redisadapter"
 	"strait/internal/testutil/netfault"
-
-	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
-	"github.com/stretchr/testify/require"
 )
 
 // mockRateLimiter wraps a real RedisRateLimiter or provides deterministic behavior.

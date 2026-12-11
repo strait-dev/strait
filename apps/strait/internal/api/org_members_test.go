@@ -7,11 +7,11 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const orgSyncPath = "/v1/organizations/org-1/members"

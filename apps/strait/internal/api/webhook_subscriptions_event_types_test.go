@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 func TestWebhookSubscriptionEventTypes(t *testing.T) {

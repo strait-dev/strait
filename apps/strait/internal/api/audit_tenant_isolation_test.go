@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
 )
 
 // TestAuditList_CrossTenantIsolation_ACC138 verifies that a caller querying

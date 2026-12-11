@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestRunsInvalidRetryPolicyIsRejected(t *testing.T) {

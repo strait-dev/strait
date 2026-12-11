@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // testSigningKey is the 32-byte HMAC key used by newTestServer and generateRunToken.

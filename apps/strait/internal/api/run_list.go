@@ -4,9 +4,9 @@ import (
 	"maps"
 	"reflect"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 // RunListResponse is one page of a run list.

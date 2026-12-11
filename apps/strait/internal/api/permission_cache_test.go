@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/domain"
 )
 
 func TestPermissionCache_CacheEnabled(t *testing.T) {

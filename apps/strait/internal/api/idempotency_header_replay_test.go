@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestCompleteCapturesHandlerHeaders_REST040 pins the contract that the handler

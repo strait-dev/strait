@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type CreateJobDependencyRequest struct {

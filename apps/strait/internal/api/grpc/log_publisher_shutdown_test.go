@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/pubsub"
 )
 
 // stalledPublisher answers no publish until its context ends, as a Redis that

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/health"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/health"
 )
 
 func TestHandleHealth_PublicFields_REST135(t *testing.T) {

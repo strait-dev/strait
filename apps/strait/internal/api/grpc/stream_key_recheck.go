@@ -7,11 +7,11 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const (

@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/pubsub"
 )
 
 // closedPubSubSubscription is what a caller holds when its subscription ended

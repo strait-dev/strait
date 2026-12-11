@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestNewTriggerRun_BuildsDelayedRun(t *testing.T) {

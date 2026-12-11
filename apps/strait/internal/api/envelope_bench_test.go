@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
 )
 
 // BenchmarkHandleTriggerJobEnvelope drives the whole router against PostgreSQL:

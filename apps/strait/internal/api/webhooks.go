@@ -16,11 +16,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type testWebhookRequest struct {

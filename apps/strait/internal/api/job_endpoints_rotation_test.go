@@ -6,11 +6,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func newJobEndpointTestServer(t *testing.T, job *domain.Job, capture *atomic.Pointer[capturedEndpointUpdate]) *Server {

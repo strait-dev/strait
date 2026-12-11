@@ -7,10 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestWorkflowGraphRoutes_PIPE212 pins what the plan, simulate and graph routes say about a

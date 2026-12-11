@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestRequirePermission_AdminAllowsAll(t *testing.T) {

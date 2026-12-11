@@ -3,9 +3,9 @@ package api
 import (
 	"context"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 // Admin-only endpoint for managing the per-project audit export row cap

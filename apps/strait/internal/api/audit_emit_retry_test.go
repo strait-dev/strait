@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/telemetry"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 // backpressureMetricsHarness wires the AuditEventsDropped and

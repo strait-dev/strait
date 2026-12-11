@@ -9,8 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -18,6 +16,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 const protocolSecretCanary = "canary-secret-value-7f3a"

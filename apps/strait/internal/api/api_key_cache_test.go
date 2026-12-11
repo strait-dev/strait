@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func newTestRedisCacheDeps(t *testing.T, registry *straitcache.Registry) (apiCacheDeps, func()) {

@@ -17,14 +17,14 @@ import (
 	"time"
 	"unicode"
 
-	"strait/internal/domain"
-	"strait/internal/record"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/crypto/hkdf"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
 const maxExportWindow = 90 * 24 * time.Hour

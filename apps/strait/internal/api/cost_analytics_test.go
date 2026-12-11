@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func TestHandleGetCostAnalytics_Success(t *testing.T) {

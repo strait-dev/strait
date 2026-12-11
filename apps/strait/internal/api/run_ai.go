@@ -3,9 +3,9 @@ package api
 import (
 	"context"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 type ListRunCheckpointsInput struct {

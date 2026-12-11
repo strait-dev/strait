@@ -13,6 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/apikeycache"
 	"strait/internal/config"
 	"strait/internal/crypto"
@@ -20,11 +25,6 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
-
-	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // trip is one round trip to Redis: the names and keys of its commands in order.

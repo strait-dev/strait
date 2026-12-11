@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestNewListRunsQuery_BuildsFilters_REST127(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // unmarshalable is a sentinel value json.Marshal cannot encode (channels

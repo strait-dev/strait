@@ -5,13 +5,13 @@ package access_test
 import (
 	"testing"
 
-	"strait/internal/access"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestProjectRoles(t *testing.T) {

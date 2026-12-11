@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestHandleReplayRun_EnqueueThrottledReturns429_RUNS182(t *testing.T) {

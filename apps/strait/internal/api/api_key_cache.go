@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"strait/internal/apikeycache"
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/redis/go-redis/v9"
 )
 
 const apiKeyAuthCacheNamespace = apikeycache.Namespace

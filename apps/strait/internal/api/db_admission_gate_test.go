@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 // newTestGate builds a gate over a pool of max connections. Thresholds are the

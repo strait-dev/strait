@@ -8,11 +8,11 @@ import (
 	"sort"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/workflow"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type approveWorkflowStepRequest struct {

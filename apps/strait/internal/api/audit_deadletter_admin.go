@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Admin-only endpoints for the audit deadletter queue. Access is restricted

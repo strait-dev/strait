@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {

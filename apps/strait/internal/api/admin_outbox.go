@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type outboxAdminStore interface {

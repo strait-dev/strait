@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // stateSource is the committed state the cache reads, with the clock it ages by.

@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/queue"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/queue"
 )
 
 func TestDB039_UnpreparedRouteIsARetryableRefusal(t *testing.T) {

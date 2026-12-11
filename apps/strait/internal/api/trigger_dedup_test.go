@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestFindRecentDeduplicatedRunSkipsDisabledWindow_RUNS038(t *testing.T) {

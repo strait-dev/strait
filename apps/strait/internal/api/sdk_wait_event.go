@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/eventfilter"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/eventfilter"
+	"strait/internal/store"
 )
 
 type SDKWaitForEventRequest struct {

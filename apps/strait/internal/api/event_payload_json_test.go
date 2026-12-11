@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // goOnlyEscapes holds runes that Go quoting writes with escapes JSON does not

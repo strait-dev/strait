@@ -12,17 +12,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/config"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // Resource bounds for incoming worker messages. Without these, a malicious or

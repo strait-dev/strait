@@ -3,10 +3,10 @@ package api
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/record"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // Admin-only endpoints for a project's Record retention, the same setting as

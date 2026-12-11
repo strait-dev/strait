@@ -11,11 +11,11 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // envStartFixture is one project with a job and a workflow in each of two

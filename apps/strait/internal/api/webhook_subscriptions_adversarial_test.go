@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription_EVT080(t *testing.T) {

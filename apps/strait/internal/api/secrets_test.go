@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func newTestServerWithEncryption(t *testing.T, s APIStore, q *mockQueue) *Server {

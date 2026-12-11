@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/robfig/cron/v3"
+
+	"strait/internal/domain"
 )
 
 const defaultJobQueueName = "default"

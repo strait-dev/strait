@@ -5,11 +5,11 @@ import (
 	"errors"
 	"net/http"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // requireWorkflowReach answers an environment-bound key 404 on every route under

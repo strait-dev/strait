@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestRequireAdmin_InternalSecretCaller_Allowed verifies that a context

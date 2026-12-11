@@ -7,10 +7,6 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
@@ -19,6 +15,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // stallingWorkerStream models a worker that stopped reading: Send blocks until

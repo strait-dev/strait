@@ -7,12 +7,12 @@ import (
 	"sync"
 	"time"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/redisadapter"
 )
 
 const (

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146 is a drift guard asserting

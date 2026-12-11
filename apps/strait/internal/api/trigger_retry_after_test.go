@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"testing"
 
-	"strait/internal/config"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 // TestTriggerLimitAPIError_QuotaErrorsCarryRetryAfter is the regression

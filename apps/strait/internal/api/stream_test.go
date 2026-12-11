@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"github.com/stretchr/testify/require"
 )
 
 func runStreamRequestWithEnvironment(path, runID, projectID, environmentID string) *http.Request {

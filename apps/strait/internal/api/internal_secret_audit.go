@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
 )
 
 const ctxRequestAuditedKey contextKey = "request_audited"

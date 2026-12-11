@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 const secRunTokenRun = "run-token-1"

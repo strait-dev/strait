@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/store"
-	"strait/internal/testutil"
-	"strait/internal/usage"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/usage"
 )
 
 // newSubscriptionLimitAPI is the application role API with the usage limits of

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/access"
 	"strait/internal/config"
 	"strait/internal/httputil"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 const selfGrantPath = "/v1/members/self-grant"

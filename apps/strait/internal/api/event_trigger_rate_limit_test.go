@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
 )
 
 // makeEventStreamAPIKeyServer wires a server whose rate limiter is backed by

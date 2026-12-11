@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-	"strait/internal/store"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
+	"strait/internal/store"
 )
 
 // TestExportRateLimit_FailsClosed_OnRedisError verifies that handleExportAuditEvents

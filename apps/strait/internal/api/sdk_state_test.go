@@ -7,10 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestHandleSDKSetState_Success(t *testing.T) {

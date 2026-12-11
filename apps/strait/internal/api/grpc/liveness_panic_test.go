@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // panickingLivenessStore panics in its first flush and answers the rest.

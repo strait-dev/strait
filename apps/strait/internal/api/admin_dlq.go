@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/danielgtaylor/huma/v2"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 )
 
 // Admin DLQ endpoints expose audited, RBAC-gated replacements for the

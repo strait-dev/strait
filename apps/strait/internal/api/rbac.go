@@ -7,16 +7,16 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/projects"
 	"strait/internal/record"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 // validateCallerCanGrantPermissions checks that the caller holds every

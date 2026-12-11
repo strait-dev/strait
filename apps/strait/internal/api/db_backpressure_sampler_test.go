@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/telemetry"
-
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/config"
+	"strait/internal/telemetry"
 )
 
 // fakePoolStatter lets tests drive the sampler with deterministic counters.

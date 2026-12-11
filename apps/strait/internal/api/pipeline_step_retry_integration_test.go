@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestPIPE097_NegativeStepRetryMaxAttemptsIsRefused(t *testing.T) {

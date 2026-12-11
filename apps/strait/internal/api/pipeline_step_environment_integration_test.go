@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // A pipeline run pinned to aa whose step job has since moved to bb starts that

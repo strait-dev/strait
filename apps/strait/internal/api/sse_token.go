@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/golang-jwt/jwt/v5"
+
+	"strait/internal/domain"
 )
 
 const (

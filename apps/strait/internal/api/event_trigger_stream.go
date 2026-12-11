@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
+
+	"strait/internal/domain"
 )
 
 var eventTriggerStatusFramePrefix = sseDataFramePrefix("status")

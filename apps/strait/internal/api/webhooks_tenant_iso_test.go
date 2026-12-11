@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestTenantIso_Webhooks_ReplayDelivery_RejectsEmptyProjectID verifies that

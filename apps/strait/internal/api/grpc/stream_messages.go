@@ -6,10 +6,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // Stream abuse limits. The malformed-message and stall rules are the decided

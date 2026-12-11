@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func costInsightsURL(from, to string, extras ...string) string {

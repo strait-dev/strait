@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestValidateWorkflowSteps_MaxStepLimit(t *testing.T) {

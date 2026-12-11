@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"strait/internal/domain"
 )
 
 // cappedConnectionLimit is a ConnectionLimit with a per-project cap. cap < 0

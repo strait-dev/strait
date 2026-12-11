@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type SDKCostRequest struct {

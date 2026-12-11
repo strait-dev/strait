@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 func (s *Server) loadTriggerJob(ctx context.Context, jobID string) (*domain.Job, error) {

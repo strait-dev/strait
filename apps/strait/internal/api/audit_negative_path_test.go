@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestAuditNegativePath_NoEmitOnStoreFailure verifies that when a store

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // requireEnvironmentMatch unit tests.

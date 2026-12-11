@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"strait/internal/access"
 	"strait/internal/config"
 	"strait/internal/domain"
-
-	"github.com/golang-jwt/jwt/v5"
 )
 
 type oidcClaims struct {

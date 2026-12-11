@@ -8,14 +8,14 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func TestIntegration_RunsRateLimitWindowSlides(t *testing.T) {

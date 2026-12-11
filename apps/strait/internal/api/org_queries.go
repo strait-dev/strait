@@ -4,11 +4,11 @@ import (
 	"context"
 	"log/slog"
 
-	"strait/internal/access"
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/access"
+	"strait/internal/domain"
 )
 
 // validateOrgIDForInternalCaller is the gate used by org-query handlers when

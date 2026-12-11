@@ -5,11 +5,11 @@ import (
 	"errors"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/store"
 )
 
 type WorkflowStepDurationsInput struct {

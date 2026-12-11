@@ -15,6 +15,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
+	"github.com/alitto/pond/v2"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-playground/validator/v10"
+	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"strait/internal/access"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
@@ -29,17 +39,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/schemas"
-
-	"github.com/alitto/pond/v2"
-	"github.com/danielgtaylor/huma/v2"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-playground/validator/v10"
-	"github.com/redis/go-redis/v9"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-
-	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
 )
 
 // APIStore is the subset of store operations needed by the API handlers.

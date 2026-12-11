@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // TestAdversarial_WorkerIDHijackSameProject verifies that a second worker

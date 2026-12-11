@@ -5,12 +5,12 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // BudgetService keeps cost budgets and the runs they hold. It is implemented by

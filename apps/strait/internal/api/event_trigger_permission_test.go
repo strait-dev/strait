@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 // TestEventRoutes_PermissionEnforcement verifies that /v1/events/ routes

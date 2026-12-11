@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+	xhkdf "golang.org/x/crypto/hkdf"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
-	xhkdf "golang.org/x/crypto/hkdf"
 )
 
 func TestAuditExport_JSON_IncludesSignature(t *testing.T) {

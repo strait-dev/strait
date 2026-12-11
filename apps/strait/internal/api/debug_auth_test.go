@@ -6,9 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/telemetry"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -16,6 +13,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/config"
+	"strait/internal/telemetry"
 )
 
 func TestDebugStatsviz_RequiresAuth(t *testing.T) {

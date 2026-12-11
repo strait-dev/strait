@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestReplayDeadletter_DeleteScopedByProject(t *testing.T) {

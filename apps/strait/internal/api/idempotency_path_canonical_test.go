@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestCanonicalizeIdempotencyPath_REST056 is the unit-level table for the

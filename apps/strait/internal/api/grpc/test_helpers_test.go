@@ -3,9 +3,9 @@ package grpc
 import (
 	"context"
 
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/pubsub"
 )
 
 // noopPub is a non-nil pubsub.Publisher used by unit tests that need to

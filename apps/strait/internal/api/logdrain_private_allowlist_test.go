@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
 )
 
 func newDrainAllowlistServer(t *testing.T, allowed ...string) (*Server, *APIStoreMock) {

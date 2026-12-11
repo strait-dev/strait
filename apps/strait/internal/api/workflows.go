@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/usage"
 	"strait/internal/workflow"
-
-	"github.com/danielgtaylor/huma/v2"
-	"github.com/samber/lo"
 )
 
 type workflowStepRequest struct {

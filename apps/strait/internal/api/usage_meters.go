@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/access"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // UsageReader reads a project's meters and where it stands against its limits. It is

@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen_ACC038 proves a freshly

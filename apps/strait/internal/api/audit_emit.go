@@ -8,13 +8,13 @@ import (
 	"runtime/debug"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/record"
-	"strait/internal/store"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
 // Alerting rules for this subsystem live in strait-dev/infra RUNBOOK.md

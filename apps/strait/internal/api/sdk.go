@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	straitcrypto "strait/internal/crypto"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+
+	straitcrypto "strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type contextKey string

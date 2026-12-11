@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
 )
 
 const secScopeKey = "strait_" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

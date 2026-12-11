@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
+
+	"strait/internal/domain"
 )
 
 // secRepoRoot returns the repository root, found from this package directory.

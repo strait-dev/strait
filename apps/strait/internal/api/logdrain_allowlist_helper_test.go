@@ -3,9 +3,9 @@ package api
 import (
 	"testing"
 
-	"strait/internal/httputil"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/httputil"
 )
 
 // parseTestAllowlist builds the list a server is handed at startup from the entries of

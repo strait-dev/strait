@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestHandleCreateJob_WorkerModeDefaultsQueueName(t *testing.T) {

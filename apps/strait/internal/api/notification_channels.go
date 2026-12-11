@@ -8,12 +8,12 @@ import (
 	"net/mail"
 	"strconv"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/notification"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // emailChannelTransportConfigured reports whether the server can send email.

@@ -8,14 +8,14 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/runs"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/tidwall/gjson"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/runs"
+	"strait/internal/store"
 )
 
 func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, error) {

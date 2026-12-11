@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/access"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/access"
 )
 
 // The identity of a signed-in person comes from the signed token and nothing

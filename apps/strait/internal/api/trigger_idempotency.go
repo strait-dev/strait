@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 func triggerIdempotencyKey(input *TriggerJobInput) (string, error) {

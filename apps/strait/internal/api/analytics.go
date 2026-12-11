@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/store"
 )
 
 // requireProjectWideAnalytics rejects an environment-scoped key on every

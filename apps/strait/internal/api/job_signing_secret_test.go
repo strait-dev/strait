@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	straitcrypto "strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	straitcrypto "strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 func requireGeneratedSigningSecret(t *testing.T, enc Encryptor, sealed string) {

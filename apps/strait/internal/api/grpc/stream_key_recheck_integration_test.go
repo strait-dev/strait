@@ -5,11 +5,11 @@ package grpc
 import (
 	"testing"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestIntegration_WRK164_TheKeyIsReadInItsOwnProject runs the database read a

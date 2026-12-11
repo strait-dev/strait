@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestJobDependencyCache_CacheEnabled(t *testing.T) {

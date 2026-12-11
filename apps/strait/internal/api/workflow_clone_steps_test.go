@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // A cloned step is the source step under a new identity. The source here has

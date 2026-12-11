@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func TestHandleGetPerformanceAnalytics_Success(t *testing.T) {

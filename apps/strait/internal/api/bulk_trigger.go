@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const bulkTriggerJobRoute = "POST /v1/jobs/{jobID}/trigger/bulk"

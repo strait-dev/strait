@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestCreateWebhookSubscription_ServerGeneratesSecret_EVT070(t *testing.T) {

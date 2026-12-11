@@ -1,9 +1,9 @@
 package api
 
 import (
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 // asInProduction gives a test client what cmd/strait adds to the real one.

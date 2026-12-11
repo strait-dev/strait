@@ -7,17 +7,17 @@ import (
 	"strconv"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/crypto"
-	"strait/internal/debug"
-	"strait/internal/ratelimit"
-	"strait/internal/telemetry"
-
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/config"
+	"strait/internal/crypto"
+	"strait/internal/debug"
+	"strait/internal/ratelimit"
+	"strait/internal/telemetry"
 )
 
 const pprofAuthKind = "profiling"

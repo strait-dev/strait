@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestTriggerIdempotencyKeyPrefersPrimaryHeader_RUNS030(t *testing.T) {

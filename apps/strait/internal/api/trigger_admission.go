@@ -7,13 +7,13 @@ import (
 	"net/http"
 	"strconv"
 
-	"strait/internal/domain"
-	"strait/internal/runs"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/runs"
+	"strait/internal/store"
 )
 
 // The refusals of trigger admission, as this package names them.

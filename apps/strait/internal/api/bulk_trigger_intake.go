@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 func (s *Server) loadBulkTriggerJob(ctx context.Context, jobID string) (*domain.Job, error) {

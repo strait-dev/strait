@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 // TestOIDCVerify_ValidToken_ACC074 verifies that a correctly signed JWT with valid

@@ -7,12 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/usage"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/usage"
 )
 
 func memberRoleFixture() *domain.ProjectMemberRole {

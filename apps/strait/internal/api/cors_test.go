@@ -5,9 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/config"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/config"
 )
 
 func TestCORS_AllowedOrigin_REST133(t *testing.T) {

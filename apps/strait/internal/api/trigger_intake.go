@@ -14,11 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"strait/internal/domain"
-	"strait/internal/runs"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
+	"strait/internal/runs"
 )
 
 // dependencyKeyMetadata is the run metadata that pairs a run with the upstream

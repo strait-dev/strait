@@ -7,10 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +15,10 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type fakePeerAddr string

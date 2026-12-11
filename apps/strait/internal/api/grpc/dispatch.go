@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // WorkerDispatcher picks a connected worker, sends a TaskAssignment over the

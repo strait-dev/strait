@@ -5,10 +5,10 @@ import (
 	"os"
 	"testing"
 
+	"go.uber.org/goleak"
+
 	"strait/internal/httputil"
 	"strait/internal/testutil/leakcheck"
-
-	"go.uber.org/goleak"
 )
 
 // unresolvedTestHost is the one name the suite's resolver does not know.
