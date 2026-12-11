@@ -305,19 +305,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	slog.Info("grpc server listening", "addr", addr)
 
-	// Streams stay open while the server stops gracefully, so the stream work
-	// (liveness flush, log publishing and the group commit of audit events) runs on a context detached from ctx and
-	// stops only after everything below has ended (it is deferred first, so it
-	// runs last); until then leases are renewed and log lines published.
-	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
-	var streamWG conc.WaitGroup
-	streamWG.Go(func() { s.liveness.run(streamCtx) })
-	streamWG.Go(func() { s.logs.run(streamCtx) })
-	streamWG.Go(func() { s.audit.run(streamCtx) })
-	defer func() {
-		stopStreamWork()
-		streamWG.Wait()
-	}()
+	defer s.startStreamWork(ctx)()
 
 	// Serve returns only after everything it started has ended, so the caller can
 	// close the database and Redis behind it. The context is ended on every
@@ -329,38 +317,11 @@ func (s *Server) Serve(ctx context.Context) error {
 	defer shutdownWG.Wait()
 	defer cancel()
 
-	loops := s.background
-	if loops == nil {
-		loops = []func(context.Context){
-			func(ctx context.Context) {
-				runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
-			},
-		}
-	}
-	for _, loop := range loops {
+	for _, loop := range s.backgroundLoops() {
 		bgWG.Go(func() { loop(ctx) })
 	}
 
-	shutdownWG.Go(func() {
-		<-ctx.Done()
-		slog.Info("grpc server shutting down")
-		var stopWG conc.WaitGroup
-		stopped := make(chan struct{})
-		stopWG.Go(func() {
-			s.gs.GracefulStop()
-			close(stopped)
-		})
-		timer := time.NewTimer(grpcGracefulStopTimeout)
-		defer timer.Stop()
-		select {
-		case <-stopped:
-			slog.Info("grpc server stopped gracefully")
-		case <-timer.C:
-			slog.Warn("grpc graceful stop timed out; forcing stop")
-			s.gs.Stop()
-		}
-		stopWG.Wait()
-	})
+	shutdownWG.Go(func() { s.stopWhenDone(ctx) })
 
 	// A context cancelled right after start can reach GracefulStop before
 	// Serve runs; Serve then returns ErrServerStopped, which is a clean stop.
@@ -423,4 +384,55 @@ func isLoopbackBindAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// startStreamWork runs what open streams depend on and returns what stops it.
+func (s *Server) startStreamWork(ctx context.Context) (stop func()) {
+	// Streams stay open while the server stops gracefully, so the stream work
+	// (liveness flush, log publishing and the group commit of audit events) runs on a context detached from ctx and
+	// stops only after everything below has ended (the caller defers this first, so it
+	// runs last); until then leases are renewed and log lines published.
+	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
+	streamWG := &conc.WaitGroup{}
+	streamWG.Go(func() { s.liveness.run(streamCtx) })
+	streamWG.Go(func() { s.logs.run(streamCtx) })
+	streamWG.Go(func() { s.audit.run(streamCtx) })
+	return func() {
+		stopStreamWork()
+		streamWG.Wait()
+	}
+}
+
+func (s *Server) backgroundLoops() []func(context.Context) {
+	if s.background != nil {
+		return s.background
+	}
+	return []func(context.Context){
+		func(ctx context.Context) {
+			runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
+		},
+	}
+}
+
+// stopWhenDone stops the server once ctx ends, by force when open streams do not
+// end in time.
+func (s *Server) stopWhenDone(ctx context.Context) {
+	<-ctx.Done()
+	slog.Info("grpc server shutting down")
+	var stopWG conc.WaitGroup
+	stopped := make(chan struct{})
+	stopWG.Go(func() {
+		s.gs.GracefulStop()
+		close(stopped)
+	})
+	timer := time.NewTimer(grpcGracefulStopTimeout)
+	defer timer.Stop()
+	select {
+	case <-stopped:
+		slog.Info("grpc server stopped gracefully")
+	case <-timer.C:
+		slog.Warn("grpc graceful stop timed out; forcing stop")
+		s.gs.Stop()
+	}
+	stopWG.Wait()
 }

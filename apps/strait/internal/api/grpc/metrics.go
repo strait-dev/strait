@@ -69,30 +69,7 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
 		metric.WithUnit("1"),
 	)
-	auditGroupCommits, _ := meter.Int64Counter(
-		"strait_grpc_worker_audit_group_commits_total",
-		metric.WithDescription("Group commits of worker lifecycle audit events by result"),
-		metric.WithUnit("1"),
-	)
-	auditGroupItems, _ := meter.Int64Histogram(
-		"strait_grpc_worker_audit_group_batch_items",
-		metric.WithDescription("Worker lifecycle audit events in one group commit"),
-		metric.WithUnit("1"),
-		metric.WithExplicitBucketBoundaries(1, 2, 4, 8, 16, 32, 64, 128, 256),
-	)
-	auditGroupCommit, _ := meter.Float64Histogram(
-		"strait_grpc_worker_audit_group_commit_seconds",
-		metric.WithDescription("Duration of one group commit of worker lifecycle audit events"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
-	)
-	auditGroupWait, _ := meter.Float64Histogram(
-		"strait_grpc_worker_audit_group_wait_seconds",
-		metric.WithDescription("How long a worker lifecycle audit event waits from submit to commit"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
-	)
-	return workerPlaneMetrics{
+	m := workerPlaneMetrics{
 		streamsOpen:       streamsOpen,
 		streamDisconnects: streamDisconnects,
 		dispatchE2E:       dispatchE2E,
@@ -101,11 +78,36 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		livenessFlushes:   livenessFlushes,
 		livenessRows:      livenessRows,
 		logLines:          logLines,
-		auditGroupCommits: auditGroupCommits,
-		auditGroupItems:   auditGroupItems,
-		auditGroupCommit:  auditGroupCommit,
-		auditGroupWait:    auditGroupWait,
 	}
+	m.registerAuditInstruments(meter)
+	return m
+}
+
+// registerAuditInstruments adds the instruments of the audit group commit.
+func (m *workerPlaneMetrics) registerAuditInstruments(meter metric.Meter) {
+	m.auditGroupCommits, _ = meter.Int64Counter(
+		"strait_grpc_worker_audit_group_commits_total",
+		metric.WithDescription("Group commits of worker lifecycle audit events by result"),
+		metric.WithUnit("1"),
+	)
+	m.auditGroupItems, _ = meter.Int64Histogram(
+		"strait_grpc_worker_audit_group_batch_items",
+		metric.WithDescription("Worker lifecycle audit events in one group commit"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(1, 2, 4, 8, 16, 32, 64, 128, 256),
+	)
+	m.auditGroupCommit, _ = meter.Float64Histogram(
+		"strait_grpc_worker_audit_group_commit_seconds",
+		metric.WithDescription("Duration of one group commit of worker lifecycle audit events"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
+	)
+	m.auditGroupWait, _ = meter.Float64Histogram(
+		"strait_grpc_worker_audit_group_wait_seconds",
+		metric.WithDescription("How long a worker lifecycle audit event waits from submit to commit"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
+	)
 }
 
 type logLineResult string

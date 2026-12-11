@@ -397,25 +397,41 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 	}
 	now := g.now()
 	if kind == workerMessageLogLine && !g.logs.allow(now) {
-		g.logDrops++
-		if g.logDrops == 1 || g.logDrops%1000 == 0 {
-			slog.Warn("grpc worker log line rate limit exceeded; dropping lines",
-				"worker_id", workerID,
-				"dropped", g.logDrops,
-			)
-		}
+		g.dropLogLine(workerID)
 		return false, nil
 	}
-	if wait := g.control.reserve(now); wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return false, nil
-		}
+	if !g.paceControlMessage(ctx, now) {
+		return false, nil
 	}
 	return true, nil
+}
+
+// dropLogLine counts a line over the rate limit, and says so now and then.
+func (g *workerStreamGuard) dropLogLine(workerID string) {
+	g.logDrops++
+	if g.logDrops == 1 || g.logDrops%1000 == 0 {
+		slog.Warn("grpc worker log line rate limit exceeded; dropping lines",
+			"worker_id", workerID,
+			"dropped", g.logDrops,
+		)
+	}
+}
+
+// paceControlMessage waits for the message's turn; false means the stream ended
+// first.
+func (g *workerStreamGuard) paceControlMessage(ctx context.Context, now time.Time) bool {
+	wait := g.control.reserve(now)
+	if wait <= 0 {
+		return true
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (g *workerStreamGuard) refuse(workerID string, kind workerMessageKind, err error) error {

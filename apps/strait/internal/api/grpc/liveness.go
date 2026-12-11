@@ -168,15 +168,7 @@ type livenessWrite struct {
 }
 
 func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorker, now time.Time) {
-	var due []livenessWrite
-	for _, w := range workers {
-		heartbeat := w.live.heartbeatAt.Load()
-		seen := now.Sub(w.live.storedSeenAt) >= l.seenEvery
-		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus {
-			continue
-		}
-		due = append(due, livenessWrite{worker: w, heartbeat: heartbeat, seen: seen})
-	}
+	due := l.dueRows(workers, now)
 	if len(due) == 0 {
 		return
 	}
@@ -205,6 +197,26 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 	}
 	recordWorkerLivenessFlush(ctx, len(rows), nil)
 
+	l.markStored(ctx, due, written, now)
+}
+
+// dueRows picks the workers whose stored row is out of date.
+func (l *workerLiveness) dueRows(workers []ConnectedWorker, now time.Time) []livenessWrite {
+	var due []livenessWrite
+	for _, w := range workers {
+		heartbeat := w.live.heartbeatAt.Load()
+		seen := now.Sub(w.live.storedSeenAt) >= l.seenEvery
+		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus {
+			continue
+		}
+		due = append(due, livenessWrite{worker: w, heartbeat: heartbeat, seen: seen})
+	}
+	return due
+}
+
+// markStored remembers what the store wrote and restores the rows it did not
+// have.
+func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, written []store.ActiveWorkerRef, now time.Time) {
 	stored := make(map[store.ActiveWorkerRef]struct{}, len(written))
 	for _, ref := range written {
 		stored[ref] = struct{}{}
@@ -241,10 +253,22 @@ func (l *workerLiveness) restoreRow(ctx context.Context, w ConnectedWorker, now 
 // store that is briefly away costs no worker its stream (specs/connlease). It
 // returns when the first reservation still waiting for a renewal runs out.
 func (l *workerLiveness) renewConnections(ctx context.Context, workers []ConnectedWorker, now time.Time) time.Time {
-	var lapse time.Time
 	if l.limit == nil {
-		return lapse
+		return time.Time{}
 	}
+	due, refs := l.dueRenewals(workers, now)
+	if len(refs) == 0 {
+		return time.Time{}
+	}
+	renewCtx, cancel := context.WithTimeout(ctx, min(l.lease/renewalsPerLease, livenessRenewTimeout))
+	defer cancel()
+	errs := l.limit.RenewConnections(renewCtx, refs, l.lease)
+
+	return l.settleRenewals(ctx, due, errs, now)
+}
+
+// dueRenewals picks the live streams whose reservation needs a renewal.
+func (l *workerLiveness) dueRenewals(workers []ConnectedWorker, now time.Time) ([]ConnectedWorker, []domain.WorkerConnectionRef) {
 	var due []ConnectedWorker
 	var refs []domain.WorkerConnectionRef
 	for _, w := range workers {
@@ -259,13 +283,13 @@ func (l *workerLiveness) renewConnections(ctx context.Context, workers []Connect
 		due = append(due, w)
 		refs = append(refs, domain.WorkerConnectionRef{ProjectID: w.ProjectID, ReservationID: w.live.reservationID})
 	}
-	if len(refs) == 0 {
-		return lapse
-	}
-	renewCtx, cancel := context.WithTimeout(ctx, min(l.lease/renewalsPerLease, livenessRenewTimeout))
-	defer cancel()
-	errs := l.limit.RenewConnections(renewCtx, refs, l.lease)
+	return due, refs
+}
 
+// settleRenewals records each renewal's outcome and closes the streams whose
+// lease ran out. It returns when the first failed reservation runs out.
+func (l *workerLiveness) settleRenewals(ctx context.Context, due []ConnectedWorker, errs []error, now time.Time) time.Time {
+	var lapse time.Time
 	tolerated, toleratedErr := 0, error(nil)
 	for i, w := range due {
 		switch {

@@ -149,32 +149,38 @@ func recoverDurableResultHandoffs(
 		return
 	}
 	for _, task := range tasks {
-		if task.Result == nil {
-			if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
-				slog.Warn("grpc sweep: reset malformed worker result claim failed", "task_id", task.ID, "error", resetErr)
-			}
-			continue
+		recoverResultHandoff(ctx, q, runFinalizer, task)
+	}
+}
+
+// recoverResultHandoff finalizes one claimed result, and gives the claim back
+// when it cannot.
+func recoverResultHandoff(ctx context.Context, q workerResultRecoveryQueries, runFinalizer WorkerRunResultFinalizer, task domain.WorkerTask) {
+	if task.Result == nil {
+		if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
+			slog.Warn("grpc sweep: reset malformed worker result claim failed", "task_id", task.ID, "error", resetErr)
 		}
-		taskStatus, err := runFinalizer.FinalizeWorkerRunResult(ctx, task.RunID, task.Result.Status, task.Result.Error, task.Result.Output)
-		if err != nil {
-			slog.Warn("grpc sweep: finalize recoverable worker result failed",
-				"task_id", task.ID,
-				"run_id", task.RunID,
-				"error", err,
-			)
-			if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
-				slog.Warn("grpc sweep: reset worker result recovery claim failed", "task_id", task.ID, "error", resetErr)
-			}
-			continue
+		return
+	}
+	taskStatus, err := runFinalizer.FinalizeWorkerRunResult(ctx, task.RunID, task.Result.Status, task.Result.Error, task.Result.Output)
+	if err != nil {
+		slog.Warn("grpc sweep: finalize recoverable worker result failed",
+			"task_id", task.ID,
+			"run_id", task.RunID,
+			"error", err,
+		)
+		if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
+			slog.Warn("grpc sweep: reset worker result recovery claim failed", "task_id", task.ID, "error", resetErr)
 		}
-		if err := q.UpdateWorkerTaskStatus(ctx, task.ID, taskStatus); err != nil {
-			slog.Warn("grpc sweep: update recovered worker task status failed",
-				"task_id", task.ID,
-				"run_id", task.RunID,
-				"status", taskStatus,
-				"error", err,
-			)
-		}
+		return
+	}
+	if err := q.UpdateWorkerTaskStatus(ctx, task.ID, taskStatus); err != nil {
+		slog.Warn("grpc sweep: update recovered worker task status failed",
+			"task_id", task.ID,
+			"run_id", task.RunID,
+			"status", taskStatus,
+			"error", err,
+		)
 	}
 }
 
