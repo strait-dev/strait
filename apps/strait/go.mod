@@ -41,7 +41,7 @@ require (
 	github.com/samber/lo v1.53.0
 	github.com/samber/oops v1.23.2
 	github.com/samber/slog-multi v1.9.0
-	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,9 +61,11 @@ func compileOpenAPIRequestSchema(t *testing.T, spec map[string]any, method, path
 	raw, err := json.Marshal(schemaDoc)
 	require.NoError(t, err)
 
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	require.NoError(t, err)
 	compiler := jsonschema.NewCompiler()
-	compiler.Draft = jsonschema.Draft2020
-	require.NoError(t, compiler.AddResource("schema.json", bytes.NewReader(raw)))
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	require.NoError(t, compiler.AddResource("schema.json", doc))
 
 	schema, err := compiler.Compile("schema.json")
 	require.NoError(t, err)

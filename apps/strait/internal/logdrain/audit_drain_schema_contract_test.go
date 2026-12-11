@@ -13,7 +13,7 @@ import (
 
 	"strait/internal/domain"
 
-	"github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,12 +37,10 @@ func TestAuditSIEMDrain_PayloadMatchesSchema(t *testing.T) {
 	require.NoError(
 		t, err)
 
+	schemaDoc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaBytes))
+	require.NoError(t, err)
 	compiler := jsonschema.NewCompiler()
-	require.NoError(
-		t, compiler.AddResource(
-			"audit_schema.json",
-			bytes.
-				NewReader(schemaBytes)))
+	require.NoError(t, compiler.AddResource("audit_schema.json", schemaDoc))
 
 	actions := domain.KnownAuditActions()
 	sort.Strings(actions)
