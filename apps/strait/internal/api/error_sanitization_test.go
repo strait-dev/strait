@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,6 +153,30 @@ func TestWriteTypedError_Huma4xxKeepsPublicMessage(t *testing.T) {
 		String(), "job not found")
 }
 
+// plainErrorAnswer is the body writeTypedError writes for an error that carries
+// no answer of its own: the same for every such error, so that none of its text
+// reaches the client.
+func plainErrorAnswer(tb testing.TB, ctx context.Context, err error) (status int, body string) {
+	tb.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/fuzz", bytes.NewReader(nil))
+	writeTypedError(w, r, err)
+	return w.Code, w.Body.String()
+}
+
+// A short message is found in any body by chance, as "a" is in "an": the body
+// is compared whole with the one for a fixed error instead.
+func TestWriteTypedError_EveryPlainErrorGetsOneAnswer_TOOL183(t *testing.T) {
+	t.Parallel()
+	_, want := plainErrorAnswer(t, t.Context(), errors.New("a fixed failure"))
+	require.NotEmpty(t, want)
+	for _, msg := range []string{"a", "e", "internal", "", "pq: relation \"users\" does not exist"} {
+		code, body := plainErrorAnswer(t, t.Context(), errors.New(msg))
+		assert.Equal(t, http.StatusInternalServerError, code, msg)
+		assert.Equal(t, want, body, msg)
+	}
+}
+
 func FuzzWriteTypedError_REST085(f *testing.F) {
 	f.Add("simple error")
 	f.Add("pq: relation \"users\" does not exist")
@@ -160,22 +185,13 @@ func FuzzWriteTypedError_REST085(f *testing.F) {
 	f.Add("goroutine 1 [running]:\nmain.main()")
 	f.Add("password=hunter2&token=abc123")
 	f.Add("")
+	f.Add("a")
 	f.Add(strings.Repeat("x", 10000))
+	_, want := plainErrorAnswer(f, f.Context(), errors.New("a fixed failure"))
 
 	f.Fuzz(func(t *testing.T, errMsg string) {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/fuzz", bytes.NewReader(nil))
-
-		writeTypedError(w, r, errors.New(errMsg))
-		assert.Equal(t, http.StatusInternalServerError,
-
-			w.Code)
-
-		body := w.Body.String()
-		assert.False(t, errMsg != "" &&
-			errMsg !=
-				"internal server error" &&
-			strings.Contains(body,
-				errMsg))
+		code, body := plainErrorAnswer(t, t.Context(), errors.New(errMsg))
+		assert.Equal(t, http.StatusInternalServerError, code)
+		assert.Equal(t, want, body, "the answer to a plain error depends on its text")
 	})
 }
