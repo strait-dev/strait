@@ -226,7 +226,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	message := "request refused"
 	if s.echo {
-		raw, _ := json.Marshal(in)
+		raw, err := json.Marshal(in)
+		if err != nil {
+			raw = []byte(err.Error())
+		}
 		message = string(raw) + " " + base64.StdEncoding.EncodeToString(in.CiphertextBlob)
 	}
 
@@ -256,8 +259,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, *failure, message)
 		return
 	}
-	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-	_ = json.NewEncoder(w).Encode(out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) usableKey(arn string) (*fakeKey, *apiError) {
@@ -343,9 +345,20 @@ func refuse(code string) *apiError {
 }
 
 func writeError(w http.ResponseWriter, failure apiError, message string) {
+	writeJSON(w, failure.status, map[string]string{"__type": failure.code, "message": message})
+}
+
+// writeJSON answers in the KMS wire format. A client that went away is the only
+// way the write can fail, and the fake has nobody to tell.
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-	w.WriteHeader(failure.status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"__type": failure.code, "message": message})
+	w.WriteHeader(status)
+	_, _ = w.Write(append(raw, '\n'))
 }
 
 func rotate(key *fakeKey) {

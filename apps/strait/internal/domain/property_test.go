@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
 
@@ -156,6 +157,5 @@ func intToStr(n int) string {
 }
 
 func intToJSON(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
+	return strconv.Itoa(n)
 }

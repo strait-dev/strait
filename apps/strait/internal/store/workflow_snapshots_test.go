@@ -463,7 +463,8 @@ func TestParseSnapshotDefinition_ComplexConditions(t *testing.T) {
 		},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"any_of":[{"all_of":["a","b"]},{"none_of":["c"]}]}`,
@@ -482,7 +483,8 @@ func TestParseSnapshotDefinition_EmptyOptionalFields(t *testing.T) {
 		},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 
@@ -512,7 +514,8 @@ func TestParseSnapshotDefinition_AllRetryFields(t *testing.T) {
 		},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 
@@ -568,7 +571,8 @@ func TestParseSnapshotDefinition_ExhaustiveFieldCheck(t *testing.T) {
 		Steps:    []domain.WorkflowStep{step},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 
@@ -635,8 +639,9 @@ func TestParseSnapshotDefinition_DuplicateStepRefs(t *testing.T) {
 			{StepRef: "build", StepType: domain.WorkflowStepTypeJob}, // duplicate
 		},
 	}
-	data, _ := json.Marshal(def)
-	_, err := ParseSnapshotDefinition(data)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
+	_, err = ParseSnapshotDefinition(data)
 	assert.Error(t, err)
 }
 
@@ -646,7 +651,8 @@ func TestParseSnapshotDefinition_ZeroSteps(t *testing.T) {
 		Workflow: domain.WorkflowSnapshotMeta{ID: "wf-1"},
 		Steps:    []domain.WorkflowStep{},
 	}
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	// Zero steps is valid — a workflow can have no steps at trigger time
 	// (e.g., all steps disabled via overrides).
 	parsed, err := ParseSnapshotDefinition(data)
@@ -664,7 +670,8 @@ func TestParseSnapshotDefinition_UniqueStepRefs_Pass(t *testing.T) {
 			{StepRef: "c"},
 		},
 	}
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 	assert.Len(t, parsed.
