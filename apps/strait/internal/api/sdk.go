@@ -23,11 +23,13 @@ import (
 
 type contextKey string
 
-const ctxRunIDKey contextKey = "run_id"
-const ctxRunAttemptKey contextKey = "run_attempt"
-const ctxRunClaimKey contextKey = "run_claim"
-const ctxSDKVersionKey contextKey = "sdk_version"
-const ctxSDKCapabilitiesKey contextKey = "sdk_capabilities"
+const (
+	ctxRunIDKey           contextKey = "run_id"
+	ctxRunAttemptKey      contextKey = "run_attempt"
+	ctxRunClaimKey        contextKey = "run_claim"
+	ctxSDKVersionKey      contextKey = "sdk_version"
+	ctxSDKCapabilitiesKey contextKey = "sdk_capabilities"
+)
 
 type SDKCapabilities struct {
 	Progress   bool

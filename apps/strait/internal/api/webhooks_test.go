@@ -3,12 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fmt"
 
 	"strait/internal/domain"
 	"strait/internal/store"

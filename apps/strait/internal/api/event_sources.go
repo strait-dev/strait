@@ -104,10 +104,12 @@ func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEvent
 	return &CreateEventSourceOutput{Body: src}, nil
 }
 
-type ListEventSourcesInput struct{}
-type ListEventSourcesOutput struct {
-	Body []domain.EventSource
-}
+type (
+	ListEventSourcesInput  struct{}
+	ListEventSourcesOutput struct {
+		Body []domain.EventSource
+	}
+)
 
 func (s *Server) handleListEventSources(ctx context.Context, _ *ListEventSourcesInput) (*ListEventSourcesOutput, error) {
 	projectID := projectIDFromContext(ctx)

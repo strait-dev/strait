@@ -52,7 +52,8 @@ func TestConnectedWorkerRefs_IncludesAllConnectedWorkers_WRK073(t *testing.T) {
 	}
 	require.False(
 		t,
-		!got[store.ActiveWorkerRef{WorkerID: "worker-active",
+		!got[store.ActiveWorkerRef{
+			WorkerID:  "worker-active",
 			ProjectID: "project-1",
 		}] ||
 			!got[store.ActiveWorkerRef{WorkerID: "worker-draining", ProjectID: "project-1"}])

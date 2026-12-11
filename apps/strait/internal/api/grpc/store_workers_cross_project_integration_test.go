@@ -25,8 +25,8 @@ func TestIntegration_RegisterWorker_SameIDAcrossProjectsCreatesSeparateRows(t *t
 	q := store.New(env.DB.Pool)
 
 	const workerID = "shared-id"
-	var projectA = testutil.ID("proj-A")
-	var projectB = testutil.ID("proj-B")
+	projectA := testutil.ID("proj-A")
+	projectB := testutil.ID("proj-B")
 
 	// Project A registers first.
 	wA := &domain.Worker{
@@ -94,15 +94,19 @@ func TestIntegration_RegisterWorker_SameIDAcrossProjectsCreatesSeparateRows(t *t
 
 		2)
 	require.Equal(t,
-		(workerRow{projectID: projectA,
-			queue: "queue-a", hostname: "host-a", version: "1.0.0",
+		(workerRow{
+			projectID: projectA,
+			queue:     "queue-a", hostname: "host-a", version: "1.0.0",
 
-			status: string(domain.WorkerStatusActive)}), got[0])
+			status: string(domain.WorkerStatusActive),
+		}), got[0])
 	require.Equal(t,
-		(workerRow{projectID: projectB,
-			queue: "queue-b", hostname: "host-b", version: "9.9.9",
+		(workerRow{
+			projectID: projectB,
+			queue:     "queue-b", hostname: "host-b", version: "9.9.9",
 
-			status: string(domain.WorkerStatusDraining)}), got[1])
+			status: string(domain.WorkerStatusDraining),
+		}), got[1])
 }
 
 // TestIntegration_RegisterWorker_SameProjectStillUpserts confirms the
@@ -113,25 +117,25 @@ func TestIntegration_RegisterWorker_SameProjectStillUpserts(t *testing.T) {
 
 	q := store.New(env.DB.Pool)
 	const workerID = "stable-id"
-	var projectID = testutil.ID("proj-stable")
+	projectID := testutil.ID("proj-stable")
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
 			&domain.
-				Worker{ID: workerID, ProjectID: projectID, QueueName: "old-queue",
+				Worker{
+				ID: workerID, ProjectID: projectID, QueueName: "old-queue",
 				Hostname: "old-host", Version: "0.1.0", Status: domain.WorkerStatusActive,
 			}))
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
 			&domain.
-				Worker{ID: workerID, ProjectID: projectID, QueueName: "new-queue",
+				Worker{
+				ID: workerID, ProjectID: projectID, QueueName: "new-queue",
 				Hostname: "new-host", Version: "0.2.0", Status: domain.WorkerStatusDraining,
 			}))
 
-	var (
-		gotQueue, gotHostname, gotVersion, gotStatus string
-	)
+	var gotQueue, gotHostname, gotVersion, gotStatus string
 	err := env.DB.Pool.QueryRow(ctx,
 		`SELECT queue_name, hostname, version, status FROM workers WHERE id = $1 AND project_id = $2`,
 		workerID, projectID,
@@ -159,9 +163,11 @@ func TestIntegration_WorkerTasksReferenceProjectScopedWorker(t *testing.T) {
 
 		q.RegisterWorker(ctx,
 			&domain.
-				Worker{ID: workerID, ProjectID: testutil.ID("proj-a"), QueueName: "q",
+				Worker{
+				ID: workerID, ProjectID: testutil.ID("proj-a"), QueueName: "q",
 
-				Status: domain.WorkerStatusActive}))
+				Status: domain.WorkerStatusActive,
+			}))
 
 	err := q.CreateWorkerTask(ctx, &domain.WorkerTask{
 		ID:        testutil.ID("task-cross-project"),

@@ -3,14 +3,14 @@
 package grpc
 
 import (
-	"strait/internal/testutil/leakcheck"
-
-	"go.uber.org/goleak"
-
 	"context"
 	"log"
 	"os"
 	"testing"
+
+	"strait/internal/testutil/leakcheck"
+
+	"go.uber.org/goleak"
 
 	"strait/internal/testutil"
 

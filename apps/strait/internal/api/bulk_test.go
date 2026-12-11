@@ -388,7 +388,8 @@ func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 	call := 0
 	ms := &APIStoreMock{
 		AreJobDependenciesSatisfiedFunc: dependenciesMet,
-		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil },
+	}
 	mq := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
 			call++
@@ -413,7 +414,8 @@ func TestHandleBulkTrigger_SingleItem_RUNS240(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		AreJobDependenciesSatisfiedFunc: dependenciesMet,
-		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil },
+	}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
 	srv := newTestServer(t, ms, mq, nil)
 

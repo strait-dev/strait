@@ -96,7 +96,7 @@ func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	var projectID = testutil.ID("proj-registration-bounds")
+	projectID := testutil.ID("proj-registration-bounds")
 
 	cases := []struct {
 		name   string

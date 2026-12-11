@@ -15,8 +15,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-const permissionCacheNamespace = "permission"
-const permissionProjectCacheNamespace = "permission_project"
+const (
+	permissionCacheNamespace        = "permission"
+	permissionProjectCacheNamespace = "permission_project"
+)
 
 type permissionCache struct {
 	inner     *straitcache.Tier[string, []string]

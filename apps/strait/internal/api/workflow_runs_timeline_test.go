@@ -276,7 +276,8 @@ func TestBuildWorkflowTimelineRelationships_NestedOverlapOrdering(t *testing.T) 
 	parallelMap, criticalRefs := buildWorkflowTimelineRelationships(windows)
 	require.True(
 		t, slices.Equal(parallelMap["outer"],
-			[]string{"inner-a",
+			[]string{
+				"inner-a",
 				"inner-b",
 			}))
 	require.True(
@@ -304,8 +305,10 @@ func TestEstimateWorkflowCriticalPath_DeterministicWideReadyQueue(t *testing.T) 
 	path, estimateMS, remainingMS := estimateWorkflowCriticalPath(steps, nil, now)
 	require.True(
 		t, slices.Equal(path,
-			[]string{"root-b",
-				"join"}))
+			[]string{
+				"root-b",
+				"join",
+			}))
 	require.EqualValues(t, 6_000, estimateMS)
 	require.EqualValues(t, 6_000, remainingMS)
 }
@@ -321,8 +324,10 @@ func TestEstimateWorkflowCriticalPath_IgnoresUnknownDependencies(t *testing.T) {
 	path, estimateMS, remainingMS := estimateWorkflowCriticalPath(steps, nil, now)
 	require.True(
 		t, slices.Equal(path,
-			[]string{"a",
-				"b"}))
+			[]string{
+				"a",
+				"b",
+			}))
 	require.EqualValues(t, 5_000, estimateMS)
 	require.EqualValues(t, 5_000, remainingMS)
 }
@@ -354,10 +359,12 @@ func timelineStepByRef(t *testing.T, steps []domain.TimelineStep, ref string) do
 	return domain.TimelineStep{}
 }
 
-var timelineResponseSink domain.TimelineResponse
-var criticalPathSink []string
-var criticalPathEstimateSink int64
-var criticalPathRemainingSink int64
+var (
+	timelineResponseSink      domain.TimelineResponse
+	criticalPathSink          []string
+	criticalPathEstimateSink  int64
+	criticalPathRemainingSink int64
+)
 
 func BenchmarkEstimateWorkflowCriticalPath_WideReadyQueue(b *testing.B) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

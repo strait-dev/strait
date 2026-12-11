@@ -139,6 +139,7 @@ func (failingSubscribePublisher) Publish(context.Context, string, []byte) error 
 func (failingSubscribePublisher) PublishBatch(context.Context, []pubsub.PubSubMessage) error {
 	return nil
 }
+
 func (failingSubscribePublisher) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
 	return nil, errors.New("redis subscription unavailable")
 }
@@ -155,9 +156,11 @@ func seedGRPCAPIKeyWithExpiry(t *testing.T, ctx context.Context, q *store.Querie
 
 		q.CreateProject(ctx,
 			&domain.
-				Project{ID: projectID,
+				Project{
+				ID: projectID,
 				OrgID: "org-" +
-					projectID, Name: projectID},
+					projectID, Name: projectID,
+			},
 		))
 	require.NoError(t,
 
@@ -168,7 +171,8 @@ func seedGRPCAPIKeyWithExpiry(t *testing.T, ctx context.Context, q *store.Querie
 
 				Name: "worker-key", KeyHash: hashGRPCAPIKey(rawKey), KeyPrefix: "strait", Scopes: []string{"*"},
 
-				ExpiresAt: expiresAt}))
+				ExpiresAt: expiresAt,
+			}))
 }
 
 // lifecycleConnectionLimit is an in-memory ConnectionLimit that tracks active

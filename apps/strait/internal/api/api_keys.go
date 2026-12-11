@@ -60,8 +60,10 @@ func generateAPIKey() (string, error) {
 
 func hashAPIKey(key string) string { return crypto.HashAPIKey(key) }
 
-type CreateAPIKeyInput struct{ Body CreateAPIKeyRequest }
-type CreateAPIKeyOutput struct{ Body CreateAPIKeyResponse }
+type (
+	CreateAPIKeyInput  struct{ Body CreateAPIKeyRequest }
+	CreateAPIKeyOutput struct{ Body CreateAPIKeyResponse }
+)
 
 func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInput) (*CreateAPIKeyOutput, error) {
 	req := input.Body

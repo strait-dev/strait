@@ -565,10 +565,12 @@ func isJSONWhitespace(c byte) bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t'
 }
 
-type GetEventTriggerStatsInput struct{}
-type GetEventTriggerStatsOutput struct {
-	Body any
-}
+type (
+	GetEventTriggerStatsInput  struct{}
+	GetEventTriggerStatsOutput struct {
+		Body any
+	}
+)
 
 func (s *Server) handleGetEventTriggerStats(ctx context.Context, _ *GetEventTriggerStatsInput) (*GetEventTriggerStatsOutput, error) {
 	projectID := projectIDFromContext(ctx)

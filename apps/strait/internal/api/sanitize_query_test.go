@@ -218,5 +218,6 @@ func TestSanitizeQueryPropertyRedactsKeywordKeys(t *testing.T) {
 	require.NoError(t, quick.
 		Check(
 			prop, &quick.Config{
-				MaxCount: 200}))
+				MaxCount: 200,
+			}))
 }

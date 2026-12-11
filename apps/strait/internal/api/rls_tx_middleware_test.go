@@ -517,6 +517,7 @@ type fakeRLSTx struct {
 }
 
 func (f *fakeRLSTx) Begin(context.Context) (pgx.Tx, error) { return nil, errors.New("not implemented") }
+
 func (f *fakeRLSTx) Commit(ctx context.Context) error {
 	if f.commitDeadline != nil {
 		f.commitDeadline.capture(ctx)
@@ -524,18 +525,22 @@ func (f *fakeRLSTx) Commit(ctx context.Context) error {
 	f.commitCalled = true
 	return f.commitErr
 }
+
 func (f *fakeRLSTx) Rollback(context.Context) error {
 	f.rollbackCalled = true
 	return nil
 }
+
 func (f *fakeRLSTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
 	return 0, errors.New("not implemented")
 }
 func (f *fakeRLSTx) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults { return nil }
 func (f *fakeRLSTx) LargeObjects() pgx.LargeObjects                         { return pgx.LargeObjects{} }
+
 func (f *fakeRLSTx) Prepare(context.Context, string, string) (*pgconn.StatementDescription, error) {
 	return nil, errors.New("not implemented")
 }
+
 func (f *fakeRLSTx) Exec(ctx context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	if f.execDeadline != nil {
 		f.execDeadline.capture(ctx)
@@ -548,6 +553,7 @@ func (f *fakeRLSTx) Exec(ctx context.Context, sql string, _ ...any) (pgconn.Comm
 	}
 	return pgconn.CommandTag{}, nil
 }
+
 func (f *fakeRLSTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return nil, errors.New("not implemented")
 }

@@ -90,7 +90,6 @@ func TestNewOIDCVerifier_SmallRSAKey(t *testing.T) {
 		OIDCAudience:     "aud-test",
 		OIDCPublicKeyPEM: string(smallPEM),
 	})
-
 	// Whether this succeeds or fails depends on the jwt library.
 	// The key point: it must not panic.
 	if err != nil {

@@ -19,8 +19,10 @@ type createOIDCMappingRequest struct {
 	Scopes     []string `json:"scopes,omitempty" validate:"max=64" doc:"Narrows the role. Empty means the whole role."`
 }
 
-type CreateOIDCMappingInput struct{ Body createOIDCMappingRequest }
-type CreateOIDCMappingOutput struct{ Body *domain.OIDCClaimMapping }
+type (
+	CreateOIDCMappingInput  struct{ Body createOIDCMappingRequest }
+	CreateOIDCMappingOutput struct{ Body *domain.OIDCClaimMapping }
+)
 
 func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCMappingInput) (*CreateOIDCMappingOutput, error) {
 	req := input.Body
@@ -80,12 +82,14 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 	return &CreateOIDCMappingOutput{Body: mapping}, nil
 }
 
-type ListOIDCMappingsInput struct{}
-type ListOIDCMappingsOutput struct {
-	Body struct {
-		Data []domain.OIDCClaimMapping `json:"data"`
+type (
+	ListOIDCMappingsInput  struct{}
+	ListOIDCMappingsOutput struct {
+		Body struct {
+			Data []domain.OIDCClaimMapping `json:"data"`
+		}
 	}
-}
+)
 
 func (s *Server) handleListOIDCMappings(ctx context.Context, _ *ListOIDCMappingsInput) (*ListOIDCMappingsOutput, error) {
 	scope, err := requestProjectScope(projectIDFromContext(ctx))

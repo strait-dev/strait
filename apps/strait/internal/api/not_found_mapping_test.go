@@ -41,60 +41,80 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 		failing  func(m *APIStoreMock, err error)
 	}
 	workflowRunRead := func(name, method, suffix string) lookup {
-		return lookup{name: name, method: method, path: "/v1/workflow-runs/wfr-1" + suffix, notFound: store.ErrWorkflowRunNotFound,
+		return lookup{
+			name: name, method: method, path: "/v1/workflow-runs/wfr-1" + suffix, notFound: store.ErrWorkflowRunNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWorkflowRunFunc = func(context.Context, string) (*domain.WorkflowRun, error) { return nil, err }
-			}}
+			},
+		}
 	}
 	workflowRead := func(name, method, suffix string) lookup {
-		return lookup{name: name, method: method, path: "/v1/workflows/wf-1" + suffix, notFound: store.ErrWorkflowNotFound,
+		return lookup{
+			name: name, method: method, path: "/v1/workflows/wf-1" + suffix, notFound: store.ErrWorkflowNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWorkflowFunc = func(context.Context, string) (*domain.Workflow, error) { return nil, err }
-			}}
+			},
+		}
 	}
 	versionRead := func(name, suffix string) lookup {
-		return lookup{name: name, method: http.MethodGet, path: "/v1/workflows/wf-1" + suffix, notFound: store.ErrWorkflowVersionNotFound,
+		return lookup{
+			name: name, method: http.MethodGet, path: "/v1/workflows/wf-1" + suffix, notFound: store.ErrWorkflowVersionNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWorkflowFunc = ownWorkflow
 				m.GetWorkflowVersionByVersionIDFunc = func(context.Context, string, string) (*domain.WorkflowVersion, error) { return nil, err }
-			}}
+			},
+		}
 	}
 	deliveryRead := func(name, method, suffix string) lookup {
-		return lookup{name: name, method: method, path: "/v1/webhooks/deliveries/d-1" + suffix, notFound: store.ErrWebhookDeliveryNotFound,
+		return lookup{
+			name: name, method: method, path: "/v1/webhooks/deliveries/d-1" + suffix, notFound: store.ErrWebhookDeliveryNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWebhookDeliveryFunc = func(context.Context, string, string) (*domain.WebhookDelivery, error) { return nil, err }
-			}}
+			},
+		}
 	}
 	deliveryJobRead := func(name, method, suffix string) lookup {
-		return lookup{name: name, method: method, path: "/v1/webhooks/deliveries/d-1" + suffix, notFound: store.ErrJobNotFound,
+		return lookup{
+			name: name, method: method, path: "/v1/webhooks/deliveries/d-1" + suffix, notFound: store.ErrJobNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWebhookDeliveryFunc = delivery
 				m.GetJobFunc = func(context.Context, string) (*domain.Job, error) { return nil, err }
-			}}
+			},
+		}
 	}
 
 	lookups := []lookup{
-		{name: "revoke api key", method: http.MethodDelete, path: "/v1/api-keys/key-1", notFound: store.ErrAPIKeyNotFound,
+		{
+			name: "revoke api key", method: http.MethodDelete, path: "/v1/api-keys/key-1", notFound: store.ErrAPIKeyNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetAPIKeyByIDFunc = func(context.Context, store.ProjectScope, string) (*domain.APIKey, error) { return nil, err }
-			}},
-		{name: "revoke api key write", method: http.MethodDelete, path: "/v1/api-keys/key-1", notFound: store.ErrAPIKeyNotFound,
+			},
+		},
+		{
+			name: "revoke api key write", method: http.MethodDelete, path: "/v1/api-keys/key-1", notFound: store.ErrAPIKeyNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetAPIKeyByIDFunc = apiKey
 				m.RevokeAPIKeyFunc = func(context.Context, store.ProjectScope, string) error { return err }
-			}},
-		{name: "rotate api key", method: http.MethodPost, path: "/v1/api-keys/key-1/rotate", body: `{}`, notFound: store.ErrAPIKeyNotFound,
+			},
+		},
+		{
+			name: "rotate api key", method: http.MethodPost, path: "/v1/api-keys/key-1/rotate", body: `{}`, notFound: store.ErrAPIKeyNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetAPIKeyByIDFunc = func(context.Context, store.ProjectScope, string) (*domain.APIKey, error) { return nil, err }
-			}},
-		{name: "batch operation", method: http.MethodGet, path: "/v1/batch-operations/b-1", notFound: store.ErrBatchOperationNotFound,
+			},
+		},
+		{
+			name: "batch operation", method: http.MethodGet, path: "/v1/batch-operations/b-1", notFound: store.ErrBatchOperationNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetBatchOperationFunc = func(context.Context, store.TenantScope, string) (*domain.BatchOperation, error) { return nil, err }
-			}},
-		{name: "worker", method: http.MethodGet, path: "/v1/workers/w-1", notFound: store.ErrWorkerNotFound,
+			},
+		},
+		{
+			name: "worker", method: http.MethodGet, path: "/v1/workers/w-1", notFound: store.ErrWorkerNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWorkerFunc = func(context.Context, string, string) (*domain.Worker, error) { return nil, err }
-			}},
+			},
+		},
 		workflowRead("simulate workflow", http.MethodPost, "/simulate"),
 		workflowRead("canary status", http.MethodGet, "/canary"),
 		workflowRead("list workflow runs", http.MethodGet, "/runs"),
@@ -107,11 +127,13 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 		workflowRunRead("workflow run graph", http.MethodGet, "/graph"),
 		workflowRunRead("retry step", http.MethodPost, "/steps/a/retry"),
 		workflowRunRead("replay subtree", http.MethodPost, "/steps/a/replay-subtree"),
-		{name: "retry step lookup", method: http.MethodPost, path: "/v1/workflow-runs/wfr-1/steps/a/retry", notFound: store.ErrWorkflowStepRunNotFound,
+		{
+			name: "retry step lookup", method: http.MethodPost, path: "/v1/workflow-runs/wfr-1/steps/a/retry", notFound: store.ErrWorkflowStepRunNotFound,
 			failing: func(m *APIStoreMock, err error) {
 				m.GetWorkflowRunFunc = workflowRun
 				m.GetStepRunByWorkflowRunAndRefFunc = func(context.Context, string, string) (*domain.WorkflowStepRun, error) { return nil, err }
-			}},
+			},
+		},
 		deliveryRead("get delivery", http.MethodGet, ""),
 		deliveryRead("retry delivery", http.MethodPost, "/retry"),
 		deliveryRead("replay delivery", http.MethodPost, "/replay"),

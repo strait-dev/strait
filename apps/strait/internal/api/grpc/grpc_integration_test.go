@@ -394,6 +394,7 @@ func (n *noopPublisher) Publish(_ context.Context, _ string, _ []byte) error { r
 func (n *noopPublisher) PublishBatch(_ context.Context, _ []pubsub.PubSubMessage) error {
 	return nil
 }
+
 func (n *noopPublisher) Subscribe(ctx context.Context, _ string) (*pubsub.Subscription, error) {
 	var concWG conc.WaitGroup
 	ch := make(chan []byte)

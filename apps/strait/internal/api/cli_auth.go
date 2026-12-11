@@ -55,6 +55,7 @@ func generateDeviceCode() (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
 func generateUserCode() (string, error) {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
@@ -67,8 +68,10 @@ func generateUserCode() (string, error) {
 	return string(code), nil
 }
 
-type DeviceCodeInput struct{}
-type DeviceCodeOutput struct{ Body deviceCodeResponse }
+type (
+	DeviceCodeInput  struct{}
+	DeviceCodeOutput struct{ Body deviceCodeResponse }
+)
 
 func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*DeviceCodeOutput, error) {
 	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
@@ -89,8 +92,10 @@ func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*Dev
 	return &DeviceCodeOutput{Body: deviceCodeResponse{DeviceCode: dc, UserCode: uc, VerificationURL: "/cli/authorize", ExpiresIn: deviceCodeExpiresIn, Interval: deviceCodePollInterval}}, nil
 }
 
-type DeviceTokenInput struct{ Body deviceTokenRequest }
-type DeviceTokenOutput struct{ Body any }
+type (
+	DeviceTokenInput  struct{ Body deviceTokenRequest }
+	DeviceTokenOutput struct{ Body any }
+)
 
 func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput) (*DeviceTokenOutput, error) {
 	req := input.Body
@@ -140,8 +145,10 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 	}
 }
 
-type ApproveDeviceCodeInput struct{ Body approveDeviceCodeRequest }
-type ApproveDeviceCodeOutput struct{ Body map[string]string }
+type (
+	ApproveDeviceCodeInput  struct{ Body approveDeviceCodeRequest }
+	ApproveDeviceCodeOutput struct{ Body map[string]string }
+)
 
 func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDeviceCodeInput) (*ApproveDeviceCodeOutput, error) {
 	req := input.Body

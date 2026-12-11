@@ -56,9 +56,11 @@ func TestNewTriggerRun_BuildsDelayedRun(t *testing.T) {
 				ProjectID)
 	require.True(
 		t, maps.Equal(run.
-			Tags, map[string]string{"team": "platform", "tier": "override",
+			Tags, map[string]string{
+			"team": "platform", "tier": "override",
 
-			"region": "eu"}))
+			"region": "eu",
+		}))
 	require.Equal(t, domain.RunStateScheduled,
 
 		run.Status,

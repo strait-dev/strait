@@ -348,8 +348,10 @@ func (s *Server) createRequiredAuditEvent(ctx context.Context, action, resourceT
 	return record.Append(auditCtx, s.store, ev)
 }
 
-type CreateRoleInput struct{ Body createRoleRequest }
-type CreateRoleOutput struct{ Body *domain.ProjectRole }
+type (
+	CreateRoleInput  struct{ Body createRoleRequest }
+	CreateRoleOutput struct{ Body *domain.ProjectRole }
+)
 
 func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (*CreateRoleOutput, error) {
 	req := input.Body
@@ -575,8 +577,10 @@ type bulkAssignMemberResult struct {
 	Error  string `json:"error,omitempty"`
 }
 
-type AssignMemberInput struct{ Body assignMemberRequest }
-type AssignMemberOutput struct{ Body *domain.ProjectMemberRole }
+type (
+	AssignMemberInput  struct{ Body assignMemberRequest }
+	AssignMemberOutput struct{ Body *domain.ProjectMemberRole }
+)
 
 func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInput) (*AssignMemberOutput, error) {
 	req := input.Body
@@ -658,8 +662,10 @@ func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleIn
 	return &AssignMemberOutput{Body: member}, nil
 }
 
-type BulkAssignMembersInput struct{ Body bulkAssignMembersRequest }
-type BulkAssignMembersOutput struct{ Body any }
+type (
+	BulkAssignMembersInput  struct{ Body bulkAssignMembersRequest }
+	BulkAssignMembersOutput struct{ Body any }
+)
 
 func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignMembersInput) (*BulkAssignMembersOutput, error) {
 	req := input.Body
@@ -830,8 +836,10 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 }
 
 // System Roles.
-type SeedSystemRolesInput struct{}
-type SeedSystemRolesOutput struct{ Body []domain.ProjectRole }
+type (
+	SeedSystemRolesInput  struct{}
+	SeedSystemRolesOutput struct{ Body []domain.ProjectRole }
+)
 
 func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesInput) (*SeedSystemRolesOutput, error) {
 	projectID := projectIDFromContext(ctx)
@@ -871,8 +879,10 @@ type createResourcePolicyRequest struct {
 	UserID       string   `json:"user_id" validate:"required"`
 	Actions      []string `json:"actions" validate:"required,min=1"`
 }
-type CreateResourcePolicyInput struct{ Body createResourcePolicyRequest }
-type CreateResourcePolicyOutput struct{ Body *domain.ResourcePolicy }
+type (
+	CreateResourcePolicyInput  struct{ Body createResourcePolicyRequest }
+	CreateResourcePolicyOutput struct{ Body *domain.ResourcePolicy }
+)
 
 func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateResourcePolicyInput) (*CreateResourcePolicyOutput, error) {
 	req := input.Body
@@ -951,8 +961,10 @@ type createTagPolicyRequest struct {
 	TagValue     string   `json:"tag_value,omitempty"`
 	Actions      []string `json:"actions" validate:"required,min=1"`
 }
-type CreateTagPolicyInput struct{ Body createTagPolicyRequest }
-type CreateTagPolicyOutput struct{ Body *domain.TagPolicy }
+type (
+	CreateTagPolicyInput  struct{ Body createTagPolicyRequest }
+	CreateTagPolicyOutput struct{ Body *domain.TagPolicy }
+)
 
 func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPolicyInput) (*CreateTagPolicyOutput, error) {
 	req := input.Body

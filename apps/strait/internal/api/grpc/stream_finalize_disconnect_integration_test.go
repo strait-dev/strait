@@ -42,13 +42,15 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	const workerID = "disco-worker"
-	var projectID = testutil.ID("proj-disco")
+	projectID := testutil.ID("proj-disco")
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
-			&domain.Worker{ID: workerID,
+			&domain.Worker{
+				ID:        workerID,
 				ProjectID: projectID, QueueName: "q", Hostname: "host", Version: "1.0", Status: domain.
-						WorkerStatusActive}))
+						WorkerStatusActive,
+			}))
 
 	svc := &workerService{
 		queries:        q,
@@ -235,8 +237,10 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 		svc.handleTaskResult(ctx, workerID,
 			projectID,
 			&workerv1.
-				TaskResult{RunId: runID, Status: "success", OutputJson: []byte(`{"ok":true}`),
-				AssignmentId: taskID, Attempt: 1}))
+				TaskResult{
+				RunId: runID, Status: "success", OutputJson: []byte(`{"ok":true}`),
+				AssignmentId: taskID, Attempt: 1,
+			}))
 
 	task, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t,

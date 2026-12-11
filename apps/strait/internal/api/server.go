@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"strait/internal/access"
@@ -27,9 +29,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/schemas"
-
-	"sync"
-	"sync/atomic"
 
 	"github.com/alitto/pond/v2"
 	"github.com/danielgtaylor/huma/v2"

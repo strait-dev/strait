@@ -78,28 +78,48 @@ func TestConstraintRefusalsAreClientErrors(t *testing.T) {
 		want    int
 		message string
 	}{
-		{name: "REST-221 a job group under a taken slug", method: http.MethodPost, path: "/v1/job-groups",
-			body: `{"project_id":"` + projectID + `","name":"again","slug":"group-a"}`, want: http.StatusConflict},
-		{name: "REST-221 a role under a taken name", method: http.MethodPost, path: "/v1/roles",
-			body: `{"name":"auditor","permissions":["jobs:read"]}`, want: http.StatusConflict},
-		{name: "REST-221 an event source under a taken name", method: http.MethodPost, path: "/v1/event-sources",
-			body: `{"project_id":"` + projectID + `","name":"orders"}`, want: http.StatusConflict},
-		{name: "REST-221 a job clone under a taken slug", method: http.MethodPost, path: "/v1/jobs/" + jobA + "/clone",
-			body: `{"name":"copy","slug":"job-b"}`, want: http.StatusConflict},
-		{name: "REST-221 a second dependency of the same pair", method: http.MethodPost, path: "/v1/jobs/" + jobA + "/dependencies",
-			body: `{"depends_on_job_id":"` + jobB + `"}`, want: http.StatusConflict},
-		{name: "REST-221 a second subscription of the same target", method: http.MethodPost, path: "/v1/event-sources/" + sourceID + "/subscribe",
-			body: `{"target_type":"job","target_id":"` + jobA + `"}`, want: http.StatusConflict},
-		{name: "REST-221 a job in an environment that does not exist", method: http.MethodPost, path: "/v1/jobs",
+		{
+			name: "REST-221 a job group under a taken slug", method: http.MethodPost, path: "/v1/job-groups",
+			body: `{"project_id":"` + projectID + `","name":"again","slug":"group-a"}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 a role under a taken name", method: http.MethodPost, path: "/v1/roles",
+			body: `{"name":"auditor","permissions":["jobs:read"]}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 an event source under a taken name", method: http.MethodPost, path: "/v1/event-sources",
+			body: `{"project_id":"` + projectID + `","name":"orders"}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 a job clone under a taken slug", method: http.MethodPost, path: "/v1/jobs/" + jobA + "/clone",
+			body: `{"name":"copy","slug":"job-b"}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 a second dependency of the same pair", method: http.MethodPost, path: "/v1/jobs/" + jobA + "/dependencies",
+			body: `{"depends_on_job_id":"` + jobB + `"}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 a second subscription of the same target", method: http.MethodPost, path: "/v1/event-sources/" + sourceID + "/subscribe",
+			body: `{"target_type":"job","target_id":"` + jobA + `"}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 a job in an environment that does not exist", method: http.MethodPost, path: "/v1/jobs",
 			body: `{"project_id":"` + projectID + `","name":"ghost env","slug":"ghost-env","endpoint_url":"https://example.com/hook","environment_id":"` + absent + `"}`,
-			want: http.StatusBadRequest},
-		{name: "REST-221 a job in a group that does not exist", method: http.MethodPost, path: "/v1/jobs",
+			want: http.StatusBadRequest,
+		},
+		{
+			name: "REST-221 a job in a group that does not exist", method: http.MethodPost, path: "/v1/jobs",
 			body: `{"project_id":"` + projectID + `","name":"ghost group","slug":"ghost-group","endpoint_url":"https://example.com/hook","group_id":"` + absent + `"}`,
-			want: http.StatusBadRequest},
-		{name: "REST-221 a job renamed onto a taken slug", method: http.MethodPatch, path: "/v1/jobs/" + jobA,
-			body: `{"slug":"job-b"}`, want: http.StatusConflict},
-		{name: "REST-221 a job group renamed onto a taken slug", method: http.MethodPatch, path: "/v1/job-groups/" + groupA,
-			body: `{"slug":"group-b"}`, want: http.StatusConflict},
+			want: http.StatusBadRequest,
+		},
+		{
+			name: "REST-221 a job renamed onto a taken slug", method: http.MethodPatch, path: "/v1/jobs/" + jobA,
+			body: `{"slug":"job-b"}`, want: http.StatusConflict,
+		},
+		{
+			name: "REST-221 a job group renamed onto a taken slug", method: http.MethodPatch, path: "/v1/job-groups/" + groupA,
+			body: `{"slug":"group-b"}`, want: http.StatusConflict,
+		},
 	}
 	_ = groupB
 

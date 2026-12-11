@@ -63,7 +63,8 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Errors:      []int{401, 404, 500},
 	}, func(_ context.Context, _ *struct {
 		EventKey string `path:"eventKey" doc:"Event key" example:"order.completed.12345"`
-	}) (*struct{}, error) {
+	},
+	) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
@@ -78,7 +79,8 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Errors:      []int{401, 404, 500},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
-	}) (*struct{}, error) {
+	},
+	) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
@@ -93,7 +95,8 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Errors:      []int{401, 404, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
-	}) (*struct{}, error) {
+	},
+	) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
@@ -109,7 +112,8 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Errors:      []int{401, 404, 410, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
-	}) (*struct{}, error) {
+	},
+	) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
@@ -124,7 +128,8 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Errors:      []int{400, 401, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		ProjectID string `path:"projectID" doc:"Project ID" example:"proj_01HX8BQNP4"`
-	}) (*struct{}, error) {
+	},
+	) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 }

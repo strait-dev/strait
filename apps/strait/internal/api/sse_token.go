@@ -23,13 +23,15 @@ type SSETokenClaims struct {
 	Scopes        []string `json:"scp,omitempty"`
 }
 
-type CreateSSETokenInput struct{}
-type CreateSSETokenOutput struct {
-	Body struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
+type (
+	CreateSSETokenInput  struct{}
+	CreateSSETokenOutput struct {
+		Body struct {
+			Token     string    `json:"token"`
+			ExpiresAt time.Time `json:"expires_at"`
+		}
 	}
-}
+)
 
 // handleCreateSSEToken issues a short-lived JWT (5 minutes) for use as a
 // query-param token in SSE endpoints. This avoids exposing the long-lived

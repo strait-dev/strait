@@ -131,8 +131,10 @@ type UpdateLogDrainRequest struct {
 	Enabled     *bool             `json:"enabled,omitempty"`
 }
 
-type CreateLogDrainInput struct{ Body CreateLogDrainRequest }
-type CreateLogDrainOutput struct{ Body *domain.LogDrain }
+type (
+	CreateLogDrainInput  struct{ Body CreateLogDrainRequest }
+	CreateLogDrainOutput struct{ Body *domain.LogDrain }
+)
 
 // redactLogDrainAuth returns a shallow copy of d with auth_config values
 // replaced by a fixed redaction token. Keys are preserved so callers can see
@@ -213,8 +215,10 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	return &CreateLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
 }
 
-type ListLogDrainsInput struct{}
-type ListLogDrainsOutput struct{ Body []domain.LogDrain }
+type (
+	ListLogDrainsInput  struct{}
+	ListLogDrainsOutput struct{ Body []domain.LogDrain }
+)
 
 func (s *Server) handleListLogDrains(ctx context.Context, _ *ListLogDrainsInput) (*ListLogDrainsOutput, error) {
 	if err := requireProjectWideLogDrainAccess(ctx); err != nil {

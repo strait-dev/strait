@@ -30,16 +30,18 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
-const ctxProjectIDKey contextKey = "project_id"
-const ctxOrgIDKey contextKey = "org_id"
-const ctxEnvironmentIDKey contextKey = "environment_id"
-const ctxScopesKey contextKey = "scopes"
-const ctxAPIKeyIDKey contextKey = "api_key_id"
-const ctxActorIDKey contextKey = "actor_id"
-const ctxActorTypeKey contextKey = "actor_type" // "user" or "api_key"
-const ctxAuthKeyObjKey contextKey = "api_key_obj"
-const ctxOIDCScopeClaimPresentKey contextKey = "oidc_scope_claim_present"
-const ctxTxCompletionHooksKey contextKey = "tx_completion_hooks"
+const (
+	ctxProjectIDKey             contextKey = "project_id"
+	ctxOrgIDKey                 contextKey = "org_id"
+	ctxEnvironmentIDKey         contextKey = "environment_id"
+	ctxScopesKey                contextKey = "scopes"
+	ctxAPIKeyIDKey              contextKey = "api_key_id"
+	ctxActorIDKey               contextKey = "actor_id"
+	ctxActorTypeKey             contextKey = "actor_type" // "user" or "api_key"
+	ctxAuthKeyObjKey            contextKey = "api_key_obj"
+	ctxOIDCScopeClaimPresentKey contextKey = "oidc_scope_claim_present"
+	ctxTxCompletionHooksKey     contextKey = "tx_completion_hooks"
+)
 
 // ctxInternalCallerKey is set to true by internalSecretAuth after the
 // X-Internal-Secret header passes constant-time comparison. It is the
@@ -49,10 +51,12 @@ const ctxTxCompletionHooksKey contextKey = "tx_completion_hooks"
 const ctxInternalCallerKey contextKey = "internal_caller"
 
 // Forensic metadata propagated through request context into audit events.
-const ctxRemoteIPKey contextKey = "remote_ip"
-const ctxUserAgentKey contextKey = "user_agent"
-const ctxRequestIDKey contextKey = "request_id"
-const ctxTraceIDKey contextKey = "trace_id"
+const (
+	ctxRemoteIPKey  contextKey = "remote_ip"
+	ctxUserAgentKey contextKey = "user_agent"
+	ctxRequestIDKey contextKey = "request_id"
+	ctxTraceIDKey   contextKey = "trace_id"
+)
 
 // attrRequestID is the OTel span attribute key for the per-request ID. We
 // use a vendor-namespaced key rather than `http.request_id` to avoid
@@ -64,8 +68,10 @@ const attrRequestID = "strait.request_id"
 // auditUserAgentMaxBytes caps the user agent string stored on each audit
 // event. Real-world UAs are typically <200 chars; anything longer is
 // almost certainly probing or pathological.
-const auditUserAgentMaxBytes = 2048
-const successRequestLogSampleModulo = 100
+const (
+	auditUserAgentMaxBytes        = 2048
+	successRequestLogSampleModulo = 100
+)
 
 // apiVersion is the current API version returned in response headers.
 const apiVersion = "v1"
@@ -1284,8 +1290,10 @@ func (s *Server) refuseFailedRead(w http.ResponseWriter, r *http.Request, projec
 	respondError(w, r, http.StatusInternalServerError, "failed to read")
 }
 
-const maxRLSBufferedResponseBytes = 16 << 20
-const databaseAdmissionOperationTimeout = 250 * time.Millisecond
+const (
+	maxRLSBufferedResponseBytes       = 16 << 20
+	databaseAdmissionOperationTimeout = 250 * time.Millisecond
+)
 
 // txRollbackTimeout bounds a rollback that runs after the request context may
 // be gone. A rollback on a canceled context fails inside pgx and closes the

@@ -2391,6 +2391,7 @@ func (m *mockPoolStatter) MaxConns() int32      { return m.max.Load() }
 func (m *mockPoolStatter) EmptyAcquireCount() int64 {
 	return m.emptyAcquire.Load()
 }
+
 func (m *mockPoolStatter) EmptyAcquireWaitTime() time.Duration {
 	return time.Duration(m.emptyAcquireWait.Load())
 }

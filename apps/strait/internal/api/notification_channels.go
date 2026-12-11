@@ -160,8 +160,10 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 	return &CreateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
 }
 
-type ListNotificationChannelsInput struct{}
-type ListNotificationChannelsOutput struct{ Body []domain.NotificationChannel }
+type (
+	ListNotificationChannelsInput  struct{}
+	ListNotificationChannelsOutput struct{ Body []domain.NotificationChannel }
+)
 
 func (s *Server) handleListNotificationChannels(ctx context.Context, _ *ListNotificationChannelsInput) (*ListNotificationChannelsOutput, error) {
 	projectID := projectIDFromContext(ctx)

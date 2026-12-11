@@ -689,7 +689,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		DeliveryID string `path:"deliveryID" doc:"Webhook delivery ID" example:"whd_01HX8BQNP4"`
 	}) (*struct {
 		Body *domain.WebhookDelivery
-	}, error) {
+	}, error,
+	) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
@@ -725,7 +726,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		ID string `path:"id" doc:"Webhook delivery ID" example:"whd_01HX8BQNP4"`
 	}) (*struct {
 		Body *domain.WebhookDelivery
-	}, error) {
+	}, error,
+	) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
@@ -1493,7 +1495,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, func(_ context.Context, _ *struct {
 		SourceID string `path:"sourceID" doc:"Event source ID" example:"src_01HX8BQNP4"`
 		SubID    string `path:"subID" doc:"Event subscription ID" example:"sub_01HX8BQNP4"`
-	}) (*struct{}, error) {
+	},
+	) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 

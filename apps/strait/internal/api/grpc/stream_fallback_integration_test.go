@@ -34,7 +34,8 @@ func seedRunWithTask(t *testing.T, ctx context.Context, q *store.Queries, env *t
 	require.NoError(t,
 
 		q.CreateProject(ctx,
-			&domain.Project{ID: projectID,
+			&domain.Project{
+				ID:    projectID,
 				OrgID: "org-1",
 				Name:  "fallback-test",
 			}))
@@ -65,19 +66,23 @@ func seedRunWithTask(t *testing.T, ctx context.Context, q *store.Queries, env *t
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
-			&domain.Worker{ID: workerID,
+			&domain.Worker{
+				ID:        workerID,
 				ProjectID: projectID,
 				QueueName: "default", Hostname: "h",
 
-				Version: "1.0", Status: domain.WorkerStatusActive},
+				Version: "1.0", Status: domain.WorkerStatusActive,
+			},
 		))
 	require.NoError(t,
 
 		q.CreateWorkerTask(
-			ctx, &domain.WorkerTask{ID: taskID, WorkerID: workerID,
+			ctx, &domain.WorkerTask{
+				ID: taskID, WorkerID: workerID,
 				RunID: runID, ProjectID: projectID,
 
-				Status: domain.WorkerTaskStatusAssigned}))
+				Status: domain.WorkerTaskStatusAssigned,
+			}))
 
 	// Insert worker row so worker_tasks FK (if any) is satisfied.
 
@@ -603,7 +608,8 @@ func TestIntegration_HandleTaskResult_Fallback_OwnershipMismatchRejects(t *testi
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
-			&domain.Worker{ID: otherWorker,
+			&domain.Worker{
+				ID:        otherWorker,
 				ProjectID: projectID,
 				QueueName: "default", Hostname: "h", Version: "1.0", Status: domain.WorkerStatusActive,
 			}))

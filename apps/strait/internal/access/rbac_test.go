@@ -22,6 +22,7 @@ func (r refusingRoles) RemoveMemberRole(context.Context, string, string) error {
 func (r refusingRoles) UpdateProjectRole(context.Context, store.ProjectScope, *domain.ProjectRole) error {
 	return r.err
 }
+
 func (r refusingRoles) DeleteProjectRole(context.Context, store.ProjectScope, string) error {
 	return r.err
 }

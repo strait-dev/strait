@@ -284,8 +284,10 @@ type updateProjectBudgetRequest struct {
 	BudgetMicro int64  `json:"budget_microusd"`
 	Action      string `json:"action"`
 }
-type UpdateProjectBudgetInput struct{ Body updateProjectBudgetRequest }
-type UpdateProjectBudgetOutput struct{ Body map[string]string }
+type (
+	UpdateProjectBudgetInput  struct{ Body updateProjectBudgetRequest }
+	UpdateProjectBudgetOutput struct{ Body map[string]string }
+)
 
 func (s *Server) handleUpdateProjectBudget(ctx context.Context, input *UpdateProjectBudgetInput) (*UpdateProjectBudgetOutput, error) {
 	req := input.Body
@@ -356,8 +358,10 @@ type putCostBudgetRequest struct {
 	LimitMicroUSD int64  `json:"limit_microusd"`
 	OnBreach      string `json:"on_breach" doc:"block, hold, or warn"`
 }
-type PutCostBudgetInput struct{ Body putCostBudgetRequest }
-type CostBudgetOutput struct{ Body domain.CostBudget }
+type (
+	PutCostBudgetInput struct{ Body putCostBudgetRequest }
+	CostBudgetOutput   struct{ Body domain.CostBudget }
+)
 
 func (s *Server) handlePutCostBudget(ctx context.Context, input *PutCostBudgetInput) (*CostBudgetOutput, error) {
 	req := input.Body

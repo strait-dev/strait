@@ -22,8 +22,10 @@ type UpdateJobGroupRequest struct {
 	Description *string `json:"description,omitempty"`
 }
 
-type CreateJobGroupInput struct{ Body CreateJobGroupRequest }
-type CreateJobGroupOutput struct{ Body *domain.JobGroup }
+type (
+	CreateJobGroupInput  struct{ Body CreateJobGroupRequest }
+	CreateJobGroupOutput struct{ Body *domain.JobGroup }
+)
 
 func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroupInput) (*CreateJobGroupOutput, error) {
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {

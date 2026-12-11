@@ -85,7 +85,8 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 		t,
 		st.CreateProject(ctx,
 			&domain.
-				Project{ID: projectID,
+				Project{
+				ID:    projectID,
 				OrgID: "org-trigger-limit",
 				Name:  "trigger limit project",
 			}))
@@ -275,7 +276,8 @@ func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs_RUNS207(
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
-		Store:  st, Queue: q})
+		Store:  st, Queue: q,
+	})
 	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
@@ -344,7 +346,8 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 	q := newTriggerLimitPgQueQueue(t, db)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", MaxBulkTriggerItems: 500, JWTSigningKey: testJWTSigningKey},
-		Store:  st, Queue: q})
+		Store:  st, Queue: q,
+	})
 	closeOnCleanup(t, srv)
 
 	projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
@@ -352,7 +355,8 @@ func TestIntegration_BulkTriggerLimitGuard_RejectsBatchBeyondQueuedQuota(t *test
 		t,
 		st.CreateProject(ctx,
 			&domain.
-				Project{ID: projectID,
+				Project{
+				ID:    projectID,
 				OrgID: "org-bulk-trigger-limit",
 
 				Name: "bulk trigger quota project",
