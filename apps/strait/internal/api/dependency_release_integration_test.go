@@ -22,9 +22,11 @@ type startsBeforeQueue struct {
 	startAndWait func(runID string)
 }
 
-func (s startsBeforeQueue) AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {
-	satisfied, err := s.Queries.AreJobDependenciesSatisfied(ctx, run)
-	s.startAndWait(run.ID)
+func (s startsBeforeQueue) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error) {
+	satisfied, err := s.Queries.ListRunsWithSatisfiedDependencies(ctx, runs)
+	for _, runID := range satisfied {
+		s.startAndWait(runID)
+	}
 	return satisfied, err
 }
 
@@ -40,7 +42,9 @@ func TestIntegration_DependencyRelease(t *testing.T) {
 		held, completed := domain.RunStateWaiting, domain.RunStateCompleted
 		run := testutil.MustCreateRun(t, ctx, f.q, f.job, &testutil.RunOpts{Status: &held})
 		done := testutil.MustCreateRun(t, ctx, f.q, upstream, &testutil.RunOpts{Status: &completed})
+		var started []string
 		releases := startsBeforeQueue{Queries: f.q, startAndWait: func(runID string) {
+			started = append(started, runID)
 			require.NoError(t, f.q.UpdateRunStatus(ctx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil))
 			f.restart(t, runID)
 			require.NoError(t, f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateWaiting, nil))
@@ -48,6 +52,7 @@ func TestIntegration_DependencyRelease(t *testing.T) {
 
 		require.NoError(t, workflow.NewStepCallback(releases, nil, nil).OnJobRunTerminal(ctx, done))
 
+		require.Equal(t, []string{run.ID}, started)
 		assert.Equal(t, domain.RunStateWaiting, f.read(t, run.ID).Parent)
 	})
 }

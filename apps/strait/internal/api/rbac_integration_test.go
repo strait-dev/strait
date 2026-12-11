@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/workflow"
 )
 
 // appRoleAPI is the API as a deployment runs it: the application role, so row
@@ -47,11 +49,15 @@ func newAppRoleAPI(t *testing.T) appRoleAPI {
 	t.Cleanup(pool.Close)
 
 	scoped := store.NewScopedPool(pool, pool, false)
+	queries, runs := store.NewWithContextRouting(scoped), newTriggerLimitPgQueQueue(t, db)
+	engine := workflow.NewWorkflowEngine(queries, runs, slog.Default())
 	srv := NewServer(ServerDeps{
-		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
-		Store:  store.NewWithContextRouting(scoped),
-		Queue:  newTriggerLimitPgQueQueue(t, db),
-		TxPool: scoped,
+		Config:           &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+		Store:            queries,
+		Queue:            runs,
+		TxPool:           scoped,
+		WorkflowEngine:   engine,
+		WorkflowCallback: workflow.NewStepCallback(queries, engine, slog.Default()),
 	})
 	closeOnCleanup(t, srv)
 
