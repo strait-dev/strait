@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -363,4 +364,84 @@ func TestReapDeadletter_DisabledByZero(t *testing.T) {
 	require.EqualValues(t, 0,
 		fake.deleteAgedHits.
 			Load())
+}
+
+// TestReclaimAuditDeadletter_PerEventTimeout asserts that a single wedged
+// append that ignores its parent context does not stall the
+// remaining rows in the batch. Each per-row insert ctx is derived from
+// auditDLQPerEventReclaimTimeout so a misbehaving store wakes up after
+// ~10s (shortened to 100ms for the test) and the tick converges.
+func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
+	// Shorten the per-event bound for the test.
+	prev := auditDLQPerEventReclaimTimeout
+	auditDLQPerEventReclaimTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { auditDLQPerEventReclaimTimeout = prev })
+
+	events, _ := newFakeDLQEvents(2)
+	fake := &fakeAuditReclaimerStore{}
+	fake.listFn = func(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
+		ids := make([]string, len(events))
+		for i, ev := range events {
+			ids[i] = ev.ID
+		}
+		return events, ids, emptyAttempts(len(events)), nil
+	}
+	// The append blocks on its context deadline — the test asserts
+	// the per-event child ctx fires well before any sane tick timeout.
+	fake.createFn = func(ctx context.Context, _ *domain.AuditEvent) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil)
+
+	start := time.Now()
+	r.reclaimAuditDeadletter(context.Background())
+	elapsed := time.Since(start)
+	require.LessOrEqual(t, elapsed,
+		2*time.Second,
+	)
+	assert.EqualValues(t, 2,
+		fake.createCalls.
+			Load())
+	assert.EqualValues(t, 2,
+		fake.incCalls.
+			Load())
+
+	// Both rows hit the per-event deadline; total elapsed ~2 * timeout.
+	// Generous upper bound catches regressions where the timeout is not
+	// applied per-event (would wedge indefinitely under any parent ctx
+	// longer than the bound).
+}
+
+// TestDUR328_TheDeadletterRetentionDeleteHasADeadline pins that the retention delete locks the rows
+// it drops and waits for the ones another writer holds, so a held row must not stall the reaper
+// pass for as long as the holder lives.
+func TestDUR328_TheDeadletterRetentionDeleteHasADeadline(t *testing.T) {
+	prev := auditDLQRetentionTimeout
+	auditDLQRetentionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { auditDLQRetentionTimeout = prev })
+
+	fake := &fakeAuditReclaimerStore{}
+	fake.deleteAgedWithAuditFn = func(ctx context.Context, _ time.Time, _ int) (map[string]int64, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, nil
+		}
+	}
+	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).WithAuditDLQMaxAgeDays(30)
+
+	done := make(chan struct{})
+	go func() {
+		r.reapDeadletter(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("DUR-328 the retention delete waited on a held row with no deadline of its own")
+	}
+	require.EqualValues(t, 1, fake.deleteAgedHits.Load())
 }
