@@ -39,8 +39,12 @@ type TestDB struct {
 	cleanup   func(context.Context) error
 }
 
-// defaultPostgresImage is the PostgreSQL release Strait targets.
-const defaultPostgresImage = "postgres:19-alpine"
+// The images of the shared test containers. defaultPostgresImage is the
+// PostgreSQL release Strait targets.
+const (
+	defaultPostgresImage = "postgres:19-alpine"
+	redisImage           = "redis:8-alpine"
+)
 
 // PostgresImage is the container image test databases run on. Set
 // STRAIT_TEST_POSTGRES_IMAGE to run the suites on another supported release.
@@ -102,6 +106,8 @@ func SetupTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
 	return SetupSharedTestDB(ctx, migrationsPath, "default")
 }
 
+// SetupSharedTestDB returns a database of its own on the shared server, cloned
+// from the template of migrationsPath.
 func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*TestDB, error) {
 	defer testTiming("SetupSharedTestDB " + namespace)()
 
@@ -116,31 +122,40 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 	}
 	templateDB := "template_strait_" + hash[:16]
 
-	adminPool, err := newTestDBPool(ctx, shared.ConnStr)
+	// A single connection, not a pool: the template lock belongs to the session
+	// that took it, and no connection stays open between setup and cleanup, so
+	// any number of test databases cost the server nothing here.
+	admin, err := pgx.Connect(ctx, shared.ConnStr)
 	if err != nil {
-		return nil, fmt.Errorf("create shared postgres admin pool: %w", err)
+		return nil, fmt.Errorf("connect to shared postgres: %w", err)
 	}
+	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
 
-	if err := ensureTemplateDB(ctx, adminPool, shared.ConnStr, templateDB, migrationsPath); err != nil {
-		adminPool.Close()
+	if err := ensureTemplateDB(ctx, admin, shared.ConnStr, templateDB, migrationsPath); err != nil {
 		return nil, err
 	}
 
 	dbName := isolatedDBName(namespace)
-	if _, err := adminPool.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", quoteIdent(dbName), quoteIdent(templateDB))); err != nil {
-		adminPool.Close()
+	if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", quoteIdent(dbName), quoteIdent(templateDB))); err != nil {
 		return nil, fmt.Errorf("create isolated test database %s: %w", dbName, err)
+	}
+	drop := func(ctx context.Context) error {
+		conn, err := pgx.Connect(ctx, shared.ConnStr)
+		if err != nil {
+			return fmt.Errorf("connect to drop test database %s: %w", dbName, err)
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		return dropDatabase(ctx, conn, dbName)
 	}
 
 	connStr, err := connStringForDB(shared.ConnStr, dbName)
 	if err != nil {
-		adminPool.Close()
+		_ = drop(ctx)
 		return nil, err
 	}
 	pool, err := newTestDBPool(ctx, connStr)
 	if err != nil {
-		_ = dropDatabase(ctx, adminPool, dbName)
-		adminPool.Close()
+		_ = drop(ctx)
 		return nil, fmt.Errorf("create isolated test pool: %w", err)
 	}
 
@@ -148,9 +163,8 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 		Pool:    pool,
 		ConnStr: connStr,
 		cleanup: func(ctx context.Context) error {
-			defer adminPool.Close()
 			recordIndexUsage(ctx, connStr)
-			return dropDatabase(ctx, adminPool, dbName)
+			return drop(ctx)
 		},
 	}, nil
 }
@@ -317,81 +331,70 @@ func waitForPostgresReady(ctx context.Context, connStr string) error {
 	}
 }
 
-func ensureTemplateDB(ctx context.Context, adminPool *pgxpool.Pool, adminConnStr, templateDB, migrationsPath string) error {
+// ensureTemplateDB builds, once per server, the migrated database that test
+// databases are cloned from. A finished template is sealed: marked as a
+// template and closed to connections, so no process can hold it open while
+// another clones it. A template that is not sealed was left by a process that
+// died while building it, and is built again.
+func ensureTemplateDB(ctx context.Context, admin *pgx.Conn, adminConnStr, templateDB, migrationsPath string) error {
 	defer testTiming("ensureTemplateDB " + templateDB)()
 
-	if _, err := adminPool.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, templateDB); err != nil {
+	if _, err := admin.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, templateDB); err != nil {
 		return fmt.Errorf("lock template database %s: %w", templateDB, err)
 	}
 	defer func() {
-		_, _ = adminPool.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, templateDB)
+		_, _ = admin.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext($1))`, templateDB)
 	}()
 
-	var exists bool
-	if err := adminPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, templateDB).Scan(&exists); err != nil {
+	var sealed bool
+	err := admin.QueryRow(ctx, `SELECT datistemplate AND NOT datallowconn FROM pg_database WHERE datname = $1`, templateDB).Scan(&sealed)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
 		return fmt.Errorf("check template database %s: %w", templateDB, err)
-	}
-	if exists {
-		ready, err := templateDBReady(ctx, adminConnStr, templateDB)
-		if err != nil {
-			return fmt.Errorf("check template database readiness %s: %w", templateDB, err)
-		}
-		if ready {
-			return nil
-		}
-		if err := dropDatabase(ctx, adminPool, templateDB); err != nil {
+	case sealed:
+		return nil
+	default:
+		if err := dropDatabase(ctx, admin, templateDB); err != nil {
 			return err
 		}
 	}
 
-	if _, err := adminPool.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s", quoteIdent(templateDB))); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdent(templateDB)); err != nil {
 		return fmt.Errorf("create template database %s: %w", templateDB, err)
 	}
+	if err := buildTemplateDB(ctx, adminConnStr, templateDB, migrationsPath); err != nil {
+		_ = dropDatabase(ctx, admin, templateDB)
+		return err
+	}
+	if _, err := admin.Exec(ctx, "ALTER DATABASE "+quoteIdent(templateDB)+" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"); err != nil {
+		return fmt.Errorf("seal template database %s: %w", templateDB, err)
+	}
+	return nil
+}
 
+// buildTemplateDB migrates the empty template and adds the application role,
+// and closes every connection it opened.
+func buildTemplateDB(ctx context.Context, adminConnStr, templateDB, migrationsPath string) error {
 	templateConnStr, err := connStringForDB(adminConnStr, templateDB)
 	if err != nil {
 		return err
 	}
 	m, err := runMigrationsWhenReady(templateConnStr, migrationsPath)
 	if err != nil {
-		_ = dropDatabase(ctx, adminPool, templateDB)
 		return err
 	}
 	_, _ = m.Close()
 
-	templatePool, err := newTestDBPool(ctx, templateConnStr)
+	pool, err := newTestDBPool(ctx, templateConnStr)
 	if err != nil {
-		_ = dropDatabase(ctx, adminPool, templateDB)
 		return fmt.Errorf("create template pool: %w", err)
 	}
-	defer templatePool.Close()
-	if err := setupRLSTestRole(ctx, templatePool); err != nil {
-		_ = dropDatabase(ctx, adminPool, templateDB)
+	defer pool.Close()
+	if err := setupRLSTestRole(ctx, pool); err != nil {
 		return fmt.Errorf("setup template rls role: %w", err)
 	}
 	return nil
-}
-
-func templateDBReady(ctx context.Context, adminConnStr, templateDB string) (bool, error) {
-	templateConnStr, err := connStringForDB(adminConnStr, templateDB)
-	if err != nil {
-		return false, err
-	}
-	pool, err := newTestDBPool(ctx, templateConnStr)
-	if err != nil {
-		return false, fmt.Errorf("create template readiness pool: %w", err)
-	}
-	defer pool.Close()
-
-	var dirty bool
-	err = pool.QueryRow(ctx, `SELECT dirty FROM schema_migrations LIMIT 1`).Scan(&dirty)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return !dirty, nil
 }
 
 func newTestDBPool(ctx context.Context, connStr string) (*pgxpool.Pool, error) {
@@ -429,8 +432,8 @@ func testDBMaxConns() int32 {
 	return int32(n)
 }
 
-func dropDatabase(ctx context.Context, pool *pgxpool.Pool, dbName string) error {
-	if _, err := pool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", quoteIdent(dbName))); err != nil {
+func dropDatabase(ctx context.Context, conn *pgx.Conn, dbName string) error {
+	if _, err := conn.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", quoteIdent(dbName))); err != nil {
 		return fmt.Errorf("drop test database %s: %w", dbName, err)
 	}
 	return nil
@@ -518,9 +521,9 @@ func sharedContainerConfigVersion(kind string) string {
 	case "postgres":
 		// The image is part of the name, so a reused container never serves
 		// another release.
-		return PostgresImage() + "-" + strings.Join(PostgresCommand(), " ") + "-template-v2"
+		return PostgresImage() + "-" + strings.Join(PostgresCommand(), " ") + "-template-v3"
 	case "redis":
-		return "redis8-db4096-v2"
+		return redisImage + "-db4096-v2"
 	default:
 		return "default-v2"
 	}
@@ -647,7 +650,7 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 		if err = tdb.waitForQuietSessions(ctx); err != nil {
 			return err
 		}
-		if err = tdb.truncateAll(ctx); !isDeadlock(err) {
+		if err = tdb.truncateWritten(ctx); !isDeadlock(err) {
 			break
 		}
 	}
@@ -792,9 +795,28 @@ var cleanedTables = []string{
 	"workflow_policies",
 }
 
-func (tdb *TestDB) truncateAll(ctx context.Context) error {
-	_, err := tdb.Pool.Exec(ctx, "TRUNCATE TABLE "+strings.Join(cleanedTables, ", ")+" CASCADE")
+// truncateWritten empties the cleaned tables that hold something. A TRUNCATE
+// costs a new file per table and index whether or not the table has rows, and a
+// test writes a handful of the tables. A table with no pages, in itself and in
+// its partitions, was not written since migrations or the last truncate.
+func (tdb *TestDB) truncateWritten(ctx context.Context) error {
+	rows, err := tdb.Pool.Query(ctx, `
+		SELECT t.name
+		FROM unnest($1::text[]) WITH ORDINALITY AS t(name, position)
+		WHERE pg_relation_size(t.name::regclass) > 0
+		   OR EXISTS (SELECT 1 FROM pg_partition_tree(t.name::regclass) p WHERE pg_relation_size(p.relid) > 0)
+		ORDER BY t.position`, cleanedTables)
 	if err != nil {
+		return fmt.Errorf("list written tables: %w", err)
+	}
+	written, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list written tables: %w", err)
+	}
+	if len(written) == 0 {
+		return nil
+	}
+	if _, err := tdb.Pool.Exec(ctx, "TRUNCATE TABLE "+strings.Join(written, ", ")+" CASCADE"); err != nil {
 		return fmt.Errorf("clean tables: %w", err)
 	}
 	return nil

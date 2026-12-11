@@ -85,3 +85,40 @@ func TestCleanTablesResetsConsumers(t *testing.T) {
 		assert.Equal(t, []string{"after"}, payloads)
 	})
 }
+
+// CleanTables truncates only what a test wrote. A table it skips must be empty, and the rows of a
+// partitioned table live in its partitions.
+func TestCleanTablesEmptiesWhatWasWritten(t *testing.T) {
+	ctx := context.Background()
+	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "clean-written")
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Cleanup(context.Background()) })
+
+	count := func(table string) int {
+		t.Helper()
+		var n int
+		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&n))
+		return n
+	}
+	file := func(table string) (node uint32) {
+		t.Helper()
+		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT pg_relation_filenode($1::regclass)", table).Scan(&node))
+		return node
+	}
+	_, err = db.Pool.Exec(ctx, `INSERT INTO organizations (external_ref) VALUES ('written')`)
+	require.NoError(t, err)
+	_, err = db.Pool.Exec(ctx, `INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload)
+		VALUES (uuidv7(), 't', 'run', 'r', '{}')`)
+	require.NoError(t, err)
+	untouched := file("job_groups")
+
+	require.NoError(t, db.CleanTables(ctx))
+
+	t.Run("TOOL-074 a written table and a written partition are emptied", func(t *testing.T) {
+		assert.Zero(t, count("organizations"))
+		assert.Zero(t, count("event_outbox"))
+	})
+	t.Run("TOOL-074 a table nobody wrote is not truncated", func(t *testing.T) {
+		assert.Equal(t, untouched, file("job_groups"))
+	})
+}

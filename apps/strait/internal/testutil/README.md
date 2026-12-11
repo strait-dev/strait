@@ -10,8 +10,12 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
 
 - `SetupTestDB`, `SetupSharedTestDB`, `SetupFreshTestDB`, `SetupTestRedis`, `SetupSharedTestRedis`,
   `SetupTestEnv`, `SetupTestClickHouse`: an isolated migrated database. By default they reuse one
-  container per test binary and clone a migrated template; `STRAIT_TEST_FRESH_CONTAINER=1` starts one
-  container per call.
+  Postgres and one Redis container per test binary and clone a migrated template;
+  `STRAIT_TEST_PERSIST_CONTAINERS=1` shares those two containers between the packages of a run and
+  keeps them afterwards (CI's integration job), and `STRAIT_TEST_FRESH_CONTAINER=1` starts one
+  container per call. Postgres isolation is a database per setup; Redis isolation is a database index
+  per setup.
+- `(*TestDB).CleanTables`: empties the tables a test wrote to.
 - `PostgresImage()`, `PostgresCommand()`: the server release and settings test databases run on
   (production settings, except `fsync` is off). `STRAIT_TEST_POSTGRES_IMAGE` and
   `STRAIT_TEST_POSTGRES_ARGS` change them. `STRAIT_TEST_CONTAINER_SCOPE` isolates containers between
@@ -47,16 +51,25 @@ Creates and drops databases of its own; it applies `apps/strait/migrations` to e
 
 ## How it works
 
-1. The first call in a test binary starts the container and builds a migrated template database.
+1. The first setup on a container migrates a template database under an advisory lock, then seals it
+   (no connections, marked as a template). Later setups, in this process or another, only clone it. A
+   template that was left unsealed by a killed build is dropped and migrated again.
 2. Each test clones the template, so tests run in parallel with isolated data.
-3. `TestMain` of each package calls `leakcheck.Options()` so a leaked goroutine fails the run.
+3. `CleanTables` truncates only the listed tables that have pages on disk. Truncating all of them cost
+   about 100 ms a call, which was most of the run time of the `store` suite.
+4. `TestMain` of each package calls `leakcheck.Options()` so a leaked goroutine fails the run.
 
 ## Invariants and gotchas
 
 - A test that depends on row level security must run as the application role, not the owner; the
   owner bypasses RLS. Use the tripwire to turn an unscoped statement into an error.
-- Containers are per test binary because the shared container is removed by the process that made it;
-  a shared scope across binaries makes a later test fail with "connection refused".
+- Without persistence, containers are per test binary because the reaper removes a container soon
+  after the process that made it exits; a binary that had picked it up by name would fail with
+  "connection refused".
+- Redis pub/sub channels are not scoped by database index. Two tests on one container that use the
+  same channel name see each other's messages, so build channel names from unique ids.
+- A test that crashes the server, needs another release or counts server connections starts its own
+  container with `SetupFresh*`.
 - Never point a test at a database you did not create. `SetupFresh*` drops what it made.
 - Test credentials are fixed strings of valid shape; none is a real secret.
 

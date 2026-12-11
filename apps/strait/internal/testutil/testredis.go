@@ -79,7 +79,7 @@ func SetupSharedTestRedis(ctx context.Context, namespace string) (*TestRedis, er
 func SetupFreshTestRedis(ctx context.Context) (*TestRedis, error) {
 	defer testTiming("SetupFreshTestRedis")()
 
-	container, err := tcredis.Run(ctx, "redis:8-alpine",
+	container, err := tcredis.Run(ctx, redisImage,
 		testcontainers.WithWaitStrategy(
 			wait.ForListeningPort("6379/tcp").
 				SkipInternalCheck().
@@ -135,7 +135,7 @@ func getSharedRedis(ctx context.Context) (*sharedRedis, error) {
 		return nil, err
 	}
 
-	container, err := tcredis.Run(ctx, "redis:8-alpine",
+	container, err := tcredis.Run(ctx, redisImage,
 		testcontainers.WithCmdArgs("--databases", "4096"),
 		testcontainers.WithWaitStrategy(
 			wait.ForListeningPort("6379/tcp").
