@@ -504,11 +504,13 @@ func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
+		// stepTimeoutSecs is the run's own timeout, from a step or a trigger.
 		stepTimeoutSecs int
 		runTimeoutIn    time.Duration
 		wantSecs        int32
 	}{
 		"PROTO-014 the job's timeout":                                 {wantSecs: 30},
+		"PROTO-052 a trigger's timeout_secs bounds the task":          {stepTimeoutSecs: 5, wantSecs: 5},
 		"PROTO-014 a longer step timeout replaces the job's":          {stepTimeoutSecs: 120, wantSecs: 120},
 		"PROTO-014 a shorter step timeout replaces the job's":         {stepTimeoutSecs: 10, wantSecs: 10},
 		"PROTO-014 a run timeout that ends sooner cuts the job's":     {runTimeoutIn: 12 * time.Second, wantSecs: 12},
