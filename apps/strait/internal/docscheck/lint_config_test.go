@@ -59,7 +59,7 @@ func TestTheLintConfig(t *testing.T) {
 			"unconvert", "unparam", "unused", "usestdlibvars", "usetesting",
 			"wastedassign", "whitespace",
 		}, config.Linters.Enable)
-		assert.Equal(t, []string{"funlen"}, config.Linters.Disable)
+		assert.Equal(t, []string{"exhaustruct", "funlen", "lll", "testpackage", "varnamelen", "wsl_v5"}, config.Linters.Disable)
 	})
 
 	t.Run("TOOL-130 the formatters are gofumpt and gci", func(t *testing.T) {

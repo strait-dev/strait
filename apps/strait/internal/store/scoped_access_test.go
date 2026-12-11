@@ -475,7 +475,7 @@ var platformAccess = map[string]int{
 	"internal/api/grpc/auth.go queryAPIKeyResolver":  1,
 	"internal/api/middleware.go apiKeyAuth":          1,
 	"internal/api/middleware.go lookupAPIKeyForAuth": 1,
-	"internal/api/sdk.go runTokenAuth":               1,
+	"internal/api/sdk.go admitRunToken":              1,
 
 	// The audit drainer writes the entries of every project.
 	"internal/api/audit_emit.go auditWriterContext": 1,
