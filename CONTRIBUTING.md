@@ -6,7 +6,7 @@ If you only want to run Strait, not develop on it, follow [SELFHOST.md](SELFHOST
 
 ## Prerequisites
 
-- [Go](https://go.dev/dl/) 1.26+
+- [Go](https://go.dev/dl/) 1.27+
 - [Bun](https://bun.sh/) 1.3+
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2
 - [golangci-lint](https://golangci-lint.run/welcome/install/)

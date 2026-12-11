@@ -71,8 +71,8 @@ body:
       description: Any relevant environment details (OS, Go version, database version, deployment method).
       placeholder: |
         - OS: macOS 15.4
-        - Go: 1.26
-        - PostgreSQL: 16.2
+        - Go: 1.27
+        - PostgreSQL: 19.0
         - Deployment: Docker Compose / Kubernetes / standalone binary
     validations:
       required: false

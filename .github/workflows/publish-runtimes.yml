@@ -82,7 +82,7 @@ jobs:
             version_arg: RUST_VERSION
           - runtime: go
             dockerfile: golang.Dockerfile
-            base_version: "1.26"
+            base_version: "1.27"
             version_arg: GO_VERSION
 
     steps:

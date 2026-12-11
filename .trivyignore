@@ -93,7 +93,7 @@ CVE-2026-29181 exp:2026-08-10
 #
 # Not exploitable in our context: the strait container never executes
 # soci (ENTRYPOINT is `strait`, the strait binary itself is built with
-# Go 1.26.x and is clean). When soci runs on a node it talks only to
+# a current Go release and is clean). When soci runs on a node it talks only to
 # the container registry the node is configured to pull from (e.g. ECR),
 # not to attacker-supplied hosts or untrusted mail/DNS input, so every
 # DoS/panic path requires an attacker who already controls that trusted
