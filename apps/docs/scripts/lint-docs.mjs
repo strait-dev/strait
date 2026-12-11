@@ -928,17 +928,24 @@ function checkRunStateDocs() {
 }
 
 const RUN_STATE_NAME_RE = /RunStateName = "([a-z_]+)"/g;
-const APPENDED_EVENTS_RE = /return append\(types,([^)]*)\)/;
+const OTHER_EVENTS_RE = /others := \[\]string\{([^}]*)\}/;
 
 // Mirrors domain.SubscribableWebhookEventTypes: one event per run state, then
-// the constants it appends.
+// the constants in its others list.
 function validWebhookEvents() {
   const events = new Set();
   for (const match of RUN_STATE_GO.matchAll(RUN_STATE_NAME_RE)) {
     events.add(`run.${match[1]}`);
   }
-  const appended = APPENDED_EVENTS_RE.exec(DOMAIN_EVENT_NAMES_GO);
-  for (const name of appended?.[1].split(",") ?? []) {
+  const others = OTHER_EVENTS_RE.exec(DOMAIN_EVENT_NAMES_GO);
+  if (!others) {
+    err(
+      "scripts/lint-docs.mjs",
+      1,
+      "cannot read the others list of SubscribableWebhookEventTypes"
+    );
+  }
+  for (const name of others?.[1].split(",") ?? []) {
     const value = domainConstants.get(name.trim());
     if (value) {
       events.add(value);
