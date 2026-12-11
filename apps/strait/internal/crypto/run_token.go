@@ -14,12 +14,13 @@ import (
 // and the claim of that attempt the holder was handed. A worker task's token also
 // names its assignment.
 type RunTokenClaims struct {
+	jwt.RegisteredClaims
+
 	Attempt int `json:"attempt,omitempty"`
 	// Claim is the claim generation of the run when it was handed out. A run
 	// that moved on carries a higher one, which is how a late holder is refused.
 	Claim        int64  `json:"claim,omitempty"`
 	AssignmentID string `json:"assignment_id,omitempty"`
-	jwt.RegisteredClaims
 }
 
 // SignRunToken signs claims as a run token that stops working at expiresAt. The

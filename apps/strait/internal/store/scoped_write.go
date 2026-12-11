@@ -280,6 +280,7 @@ func (b boundBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 // code that asks whether a transaction is open gets the same answer.
 type boundTx struct {
 	pgx.Tx
+
 	binding projectBinding
 }
 

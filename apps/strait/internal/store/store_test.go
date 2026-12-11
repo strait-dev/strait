@@ -163,6 +163,7 @@ func (m *mockRow) Scan(dest ...any) error {
 
 type configTx struct {
 	pgx.Tx
+
 	committed  bool
 	rolledBack bool
 }
@@ -179,6 +180,7 @@ func (t *configTx) Rollback(context.Context) error {
 
 type configTxBeginner struct {
 	mockDBTX
+
 	tx *configTx
 }
 
@@ -188,6 +190,7 @@ func (b *configTxBeginner) Begin(context.Context) (pgx.Tx, error) {
 
 type configTxOptionsBeginner struct {
 	mockDBTX
+
 	tx   *configTx
 	opts pgx.TxOptions
 }

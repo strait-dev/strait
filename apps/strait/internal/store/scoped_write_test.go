@@ -267,6 +267,7 @@ func TestBoundTransaction(t *testing.T) {
 // batchCaptureTx records the batch it is asked to send.
 type batchCaptureTx struct {
 	fakeTx
+
 	sent []*pgx.QueuedQuery
 }
 

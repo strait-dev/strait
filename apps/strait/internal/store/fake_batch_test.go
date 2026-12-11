@@ -16,6 +16,7 @@ func fakeBatch(ctx context.Context, db DBTX, batch *pgx.Batch) pgx.BatchResults 
 
 type fakeBatchResults struct {
 	pgx.BatchResults
+
 	ctx    context.Context //nolint:containedctx // a batch's results are read under the context it was sent with
 	db     DBTX
 	queued []*pgx.QueuedQuery
@@ -49,6 +50,7 @@ func (r *fakeBatchResults) Query() (pgx.Rows, error) {
 // noRows stands for the rows of a statement that sent none.
 type noRows struct {
 	pgx.Rows
+
 	err error
 }
 

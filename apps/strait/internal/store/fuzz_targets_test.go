@@ -106,6 +106,7 @@ func (b *fuzzCaptureTxBeginner) Begin(context.Context) (pgx.Tx, error) {
 
 type fuzzCaptureTx struct {
 	pgx.Tx
+
 	capture *fuzzCaptureDB
 }
 

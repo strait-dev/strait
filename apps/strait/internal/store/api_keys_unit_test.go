@@ -75,6 +75,7 @@ func apiKeyRows(keys ...domain.APIKey) *mockRows {
 
 type apiKeyTx struct {
 	pgx.Tx
+
 	execFn     func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
 	committed  bool
@@ -111,6 +112,7 @@ func (tx *apiKeyTx) Rollback(context.Context) error {
 
 type apiKeyBeginner struct {
 	mockDBTX
+
 	tx *apiKeyTx
 }
 

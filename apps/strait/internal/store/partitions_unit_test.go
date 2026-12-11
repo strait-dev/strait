@@ -14,6 +14,7 @@ import (
 
 type partitionTx struct {
 	fakeTx
+
 	commitErr  error
 	rollbacked bool
 	committed  bool
@@ -31,6 +32,7 @@ func (tx *partitionTx) Rollback(context.Context) error {
 
 type partitionBeginner struct {
 	mockDBTX
+
 	tx       pgx.Tx
 	beginErr error
 }

@@ -320,6 +320,7 @@ func (r projectRow) Scan(dest ...any) error {
 // projectRows is the rows of a scoped statement. Closing them ends the batch.
 type projectRows struct {
 	pgx.Rows
+
 	results pgx.BatchResults
 	closed  bool
 	err     error

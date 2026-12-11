@@ -29,6 +29,7 @@ type scopeTx interface {
 // the way they do on a transaction that knows nothing.
 type projectTx struct {
 	pgx.Tx
+
 	state *sessionState
 	// savepoint marks a nested transaction: rolling it back undoes whatever
 	// it set, which the state cannot follow.

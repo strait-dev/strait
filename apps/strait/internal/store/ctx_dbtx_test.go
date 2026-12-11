@@ -18,6 +18,7 @@ import (
 // call is a test bug).
 type fakeTx struct {
 	pgx.Tx
+
 	execCalls     int
 	queryCalls    int
 	queryRowCalls int

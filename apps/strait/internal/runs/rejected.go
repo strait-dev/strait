@@ -13,8 +13,9 @@ import (
 
 // Rejection is one dropped trigger of a schedule or a debounce.
 type Rejection struct {
-	ProjectID string
 	domain.TriggerRejection
+
+	ProjectID string
 }
 
 // RejectionReason names the refusal err stands for, as a trigger.rejected event

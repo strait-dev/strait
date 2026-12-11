@@ -76,6 +76,7 @@ func notificationDeliveryScanFn(now time.Time, includeClaimFields bool) func(des
 
 type notificationDeliveryTx struct {
 	*fakeTx
+
 	commitErr error
 	commits   int
 	rollbacks int
@@ -93,6 +94,7 @@ func (tx *notificationDeliveryTx) Rollback(context.Context) error {
 
 type notificationDeliveryBeginner struct {
 	mockDBTX
+
 	tx       *notificationDeliveryTx
 	beginErr error
 }

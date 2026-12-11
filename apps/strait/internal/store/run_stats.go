@@ -98,6 +98,7 @@ type jobStatsKey struct {
 
 type jobStatsDelta struct {
 	jobStatsKey
+
 	runs          int64
 	sum, min, max float64
 }

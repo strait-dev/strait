@@ -60,6 +60,7 @@ func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any
 
 type eventTriggerTx struct {
 	*fakeTx
+
 	commits   int
 	rollbacks int
 }
@@ -76,6 +77,7 @@ func (tx *eventTriggerTx) Rollback(context.Context) error {
 
 type eventTriggerBeginner struct {
 	mockDBTX
+
 	tx *eventTriggerTx
 }
 

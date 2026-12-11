@@ -43,6 +43,7 @@ func (b *idempotencyDeleteErrBeginner) Begin(context.Context) (pgx.Tx, error) {
 // advisory lock -> insert no row -> select no row -> delete failure.
 type idempotencyDeleteErrTx struct {
 	pgx.Tx
+
 	deleteErr  error
 	calls      []string
 	rolledBack bool

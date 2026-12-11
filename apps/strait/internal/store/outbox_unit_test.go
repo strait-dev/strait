@@ -94,6 +94,7 @@ func fillRetryCloneDest(dest []any, id string, createdAt time.Time) {
 
 type outboxRetryTx struct {
 	fakeTx
+
 	committed  bool
 	rolledBack bool
 }
@@ -110,6 +111,7 @@ func (tx *outboxRetryTx) Rollback(context.Context) error {
 
 type outboxRetryBeginner struct {
 	mockDBTX
+
 	tx *outboxRetryTx
 }
 

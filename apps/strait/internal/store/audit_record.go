@@ -292,6 +292,7 @@ func (q *Queries) hiddenValueHasher(projectID string) (func([]byte) string, erro
 // lockedHead is the head row held by the current transaction.
 type lockedHead struct {
 	RecordHead
+
 	keyEpoch int
 	// keyStored reports whether audit_signing_keys holds the epoch's key.
 	keyStored bool

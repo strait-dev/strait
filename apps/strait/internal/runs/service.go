@@ -28,6 +28,7 @@ var _ ServiceStore = (*store.Queries)(nil)
 // and Cancel act on the runs of a scope.
 type Service struct {
 	*Triggerer
+
 	runs RunStore
 }
 

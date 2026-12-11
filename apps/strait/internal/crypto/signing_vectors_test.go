@@ -29,6 +29,7 @@ type signingVector struct {
 
 type rejectedVector struct {
 	signingVector
+
 	Now   int64  `json:"now"`
 	Error string `json:"error"`
 }

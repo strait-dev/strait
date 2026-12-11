@@ -241,6 +241,7 @@ func (s *ReadScope) begin(ctx context.Context, pool DBTX, begin func(context.Con
 // transaction makes its commit fail, so nothing else of it needs watching.
 type scopedTx struct {
 	pgx.Tx
+
 	scope *ReadScope
 }
 
@@ -261,6 +262,7 @@ func settingFor(ctx context.Context) pgx.QueuedQuery {
 // scopedRows returns the connection once the rows are read or closed.
 type scopedRows struct {
 	pgx.Rows
+
 	statement *scopedStatement
 	scope     *ReadScope
 	finishErr error

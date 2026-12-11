@@ -49,6 +49,7 @@ func auditDeadletterScanFn(id string, createdAt time.Time) func(dest ...any) err
 
 type auditDeadletterTx struct {
 	*fakeTx
+
 	commitErr error
 	commits   int
 	rollbacks int
@@ -66,6 +67,7 @@ func (tx *auditDeadletterTx) Rollback(context.Context) error {
 
 type auditDeadletterBeginner struct {
 	mockDBTX
+
 	tx       *auditDeadletterTx
 	beginErr error
 }

@@ -29,6 +29,7 @@ func fillJobMemoryDest(dest []any, id, key string, size int, now time.Time) {
 
 type jobMemoryTxBeginner struct {
 	mockDBTX
+
 	tx       *jobMemoryTx
 	beginErr error
 }

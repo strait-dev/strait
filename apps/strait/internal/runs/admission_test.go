@@ -189,6 +189,7 @@ func (r admissionRow) Scan(dest ...any) error {
 // busyAdmissionStore reports more runs of the job than any limit allows.
 type busyAdmissionStore struct {
 	AdmissionStore
+
 	rateCounts int
 }
 

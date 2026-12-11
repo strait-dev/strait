@@ -503,6 +503,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 
 type workflowRunBootstrapTx struct {
 	*fakeTx
+
 	commits   int
 	rollbacks int
 }
@@ -519,6 +520,7 @@ func (tx *workflowRunBootstrapTx) Rollback(context.Context) error {
 
 type workflowRunBootstrapBeginner struct {
 	mockDBTX
+
 	tx *workflowRunBootstrapTx
 }
 

@@ -12,6 +12,7 @@ import (
 // sqlRecorder is a DBTX that records the statements sent to Exec.
 type sqlRecorder struct {
 	DBTX
+
 	statements []string
 }
 

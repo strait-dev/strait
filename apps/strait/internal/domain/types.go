@@ -1171,6 +1171,7 @@ type JobSLOEvaluation struct {
 // JobSLOStatus combines an SLO with its latest evaluation.
 type JobSLOStatus struct {
 	JobSLO
+
 	CurrentValue    *float64   `json:"current_value,omitempty"`
 	BudgetRemaining *float64   `json:"budget_remaining,omitempty"`
 	EvaluatedAt     *time.Time `json:"evaluated_at,omitempty"`

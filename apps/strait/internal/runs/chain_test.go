@@ -19,6 +19,7 @@ import (
 
 type fakeChainStore struct {
 	fakeStore
+
 	job    *domain.Job
 	quota  *store.ProjectQuota
 	spent  int64
