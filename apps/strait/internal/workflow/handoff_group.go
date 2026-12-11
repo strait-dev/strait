@@ -6,12 +6,12 @@ import (
 	"slices"
 	"sync"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // handoffGroupLimit bounds how many step ends one transaction records, so that

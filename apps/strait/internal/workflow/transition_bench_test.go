@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/workflow"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // stepBench drives workflow runs the way the engine does: a job run ends in the

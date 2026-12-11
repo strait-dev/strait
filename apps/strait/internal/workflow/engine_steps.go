@@ -11,13 +11,13 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/samber/lo"
-	"go.opentelemetry.io/otel"
 )
 
 func workflowApprovalID(stepRunID string) string {

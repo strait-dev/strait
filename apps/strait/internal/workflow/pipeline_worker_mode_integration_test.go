@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // A job that runs on workers keeps its execution mode and its queue when a pipeline starts it,

@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	otelTrace "go.opentelemetry.io/otel/trace"
 	noopTrace "go.opentelemetry.io/otel/trace/noop"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 type mockEngineStore struct {
@@ -2663,7 +2663,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("get_step_run_error", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return nil, errors.New("db down")
 			},
@@ -2679,7 +2680,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("step_not_found", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return nil, nil
 			},
@@ -2695,7 +2697,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("step_already_terminal", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepCompleted}, nil
 			},
@@ -2711,7 +2714,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("approval_not_found", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepWaiting}, nil
 			},
@@ -2730,7 +2734,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("approval_already_approved", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepWaiting}, nil
 			},
@@ -2749,7 +2754,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("unauthorized_approver", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepWaiting}, nil
 			},
@@ -2768,7 +2774,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 
 	t.Run("update_approval_error", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepWaiting}, nil
 			},
@@ -3155,7 +3162,8 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 
 	t.Run("step in running status returns error", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepRunning}, nil
 			},
@@ -3171,7 +3179,8 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 
 	t.Run("step in completed status returns error", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepCompleted}, nil
 			},
@@ -3851,7 +3860,8 @@ func TestStepCallback_ForceCompleteStep_PIPE134(t *testing.T) {
 
 	t.Run("step in running status returns error", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepRunning}, nil
 			},
@@ -3867,7 +3877,8 @@ func TestStepCallback_ForceCompleteStep_PIPE134(t *testing.T) {
 
 	t.Run("step in completed status returns error", func(t *testing.T) {
 		t.Parallel()
-		ms := &mockCallbackStore{getWorkflowRunFn: defaultTestRun,
+		ms := &mockCallbackStore{
+			getWorkflowRunFn: defaultTestRun,
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", Status: domain.StepCompleted}, nil
 			},

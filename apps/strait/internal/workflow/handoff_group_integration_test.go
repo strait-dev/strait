@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // fanIn defines a root, width children of it and a join that needs every child.

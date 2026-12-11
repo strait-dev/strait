@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/telemetry"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+
+	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 // 1. asFloat edge cases (condition.go, 37.5% coverage)

@@ -9,11 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"go.opentelemetry.io/otel"
 	otelmetric "go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 var stepQueueDuration otelmetric.Float64Histogram

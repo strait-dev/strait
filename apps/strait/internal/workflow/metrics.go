@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
 )
 
 var workflowMetrics = newWorkflowMetrics()

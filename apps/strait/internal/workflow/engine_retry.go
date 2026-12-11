@@ -8,13 +8,13 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 // retryStepRuns builds the step runs of a retry: the steps that completed in the

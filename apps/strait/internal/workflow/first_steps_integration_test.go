@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // neverAfter makes a step depend on a condition that is false when it is first

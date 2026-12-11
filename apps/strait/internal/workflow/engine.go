@@ -11,16 +11,16 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	otelTrace "go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 // DefaultMaxNestingDepth is the nesting limit when none is specified on the step.

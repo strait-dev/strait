@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestConditionSameAtAnyNesting_PIPE207 pins that a condition gives the same answer and the same

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestValidateDAG_CycleDetection_PIPE009(t *testing.T) {

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"strait/internal/domain"
-
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
 )
 
 const (

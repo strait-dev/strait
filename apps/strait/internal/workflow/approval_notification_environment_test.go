@@ -5,10 +5,10 @@ import (
 	"log/slog"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 // A channel pinned to an environment hears only of that environment's pipeline

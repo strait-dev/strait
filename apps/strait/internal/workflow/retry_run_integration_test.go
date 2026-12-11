@@ -7,14 +7,14 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	otelTrace "go.opentelemetry.io/otel/trace"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/workflow"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	otelTrace "go.opentelemetry.io/otel/trace"
 )
 
 // failedRun is a pipeline run whose first step completed with state of its own

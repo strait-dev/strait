@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
-
-	"github.com/samber/lo"
 )
 
 // finishedStep is a step whose end a transition records and counts.

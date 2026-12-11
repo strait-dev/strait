@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // StageNotifier sends notifications on step state transitions.

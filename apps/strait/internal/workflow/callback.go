@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/samber/lo"
-	"go.opentelemetry.io/otel"
 )
 
 type StepCallback struct {

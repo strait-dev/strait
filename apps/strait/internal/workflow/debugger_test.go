@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func makeTime(s string) *time.Time {
@@ -33,10 +33,14 @@ func TestDebugView_AllStepsIncluded_PIPE173(t *testing.T) {
 		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
 	}
 	stepRuns := []domain.WorkflowStepRun{
-		{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted,
-			StartedAt: makeTime("2026-01-01T00:00:00Z"), FinishedAt: makeTime("2026-01-01T00:00:03Z")},
-		{ID: "sr-b", StepRef: "b", Status: domain.StepCompleted,
-			StartedAt: makeTime("2026-01-01T00:00:03Z"), FinishedAt: makeTime("2026-01-01T00:00:10Z")},
+		{
+			ID: "sr-a", StepRef: "a", Status: domain.StepCompleted,
+			StartedAt: makeTime("2026-01-01T00:00:00Z"), FinishedAt: makeTime("2026-01-01T00:00:03Z"),
+		},
+		{
+			ID: "sr-b", StepRef: "b", Status: domain.StepCompleted,
+			StartedAt: makeTime("2026-01-01T00:00:03Z"), FinishedAt: makeTime("2026-01-01T00:00:10Z"),
+		},
 	}
 
 	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
@@ -140,8 +144,10 @@ func TestDebugView_StepTimingAccuracy(t *testing.T) {
 	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompleted}
 	steps := []domain.WorkflowStep{{StepRef: "a", StepType: "job"}}
 	stepRuns := []domain.WorkflowStepRun{
-		{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted,
-			StartedAt: makeTime("2026-01-01T00:00:00Z"), FinishedAt: makeTime("2026-01-01T00:00:05Z")},
+		{
+			ID: "sr-a", StepRef: "a", Status: domain.StepCompleted,
+			StartedAt: makeTime("2026-01-01T00:00:00Z"), FinishedAt: makeTime("2026-01-01T00:00:05Z"),
+		},
 	}
 
 	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)

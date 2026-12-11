@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
 )
 
 // This file is the step graph: every reader of depends_on orders and walks steps here.

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *testing.T) {

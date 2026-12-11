@@ -7,11 +7,11 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/google/uuid"
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // A pipeline run that is ended from outside its steps (a cancel, its timeout or

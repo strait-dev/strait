@@ -9,9 +9,9 @@ import (
 	"sort"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // prefetchStepOutputs tests.

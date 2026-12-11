@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
 )
 
 // CompensationPlan describes the compensation actions needed for a failed workflow run.

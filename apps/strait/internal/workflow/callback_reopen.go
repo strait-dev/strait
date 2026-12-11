@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // reopenRefused is the error ReopenSteps returns when the run or a step is in a state the retry

@@ -4,9 +4,9 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
 )
 
 // CalculateExpectedCompletion computes the expected completion time for a workflow run

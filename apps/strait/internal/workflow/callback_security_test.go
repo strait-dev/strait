@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestCallback_StepOutputInjection_PIPE050 verifies that malicious output in a step
@@ -394,5 +394,7 @@ func FuzzCallbackOutput(f *testing.F) {
 }
 
 // Suppress unused import warnings.
-var _ = time.Now
-var _ = errors.New
+var (
+	_ = time.Now
+	_ = errors.New
+)

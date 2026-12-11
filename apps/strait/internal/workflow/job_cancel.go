@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
-
-	"github.com/samber/lo"
 )
 
 // A cancel of many job runs does what the end of each one does: it moves the

@@ -3,10 +3,10 @@ package workflow
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func graphStep(ref string, dependsOn ...string) domain.WorkflowStep {

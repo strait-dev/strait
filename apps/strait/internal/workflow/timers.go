@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const (

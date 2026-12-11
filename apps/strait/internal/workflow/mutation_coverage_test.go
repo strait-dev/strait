@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 func TestMutationCoverage_StepStatusCondition(t *testing.T) {

@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/crashpoint"
 	"strait/internal/queue"
 	storepkg "strait/internal/store"
-
-	"go.opentelemetry.io/otel"
 )
 
 // eventResumeChunk is how many event waits one transition resumes. A chunk is the unit that

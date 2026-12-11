@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // newTestEngine creates a WorkflowEngine with the given mock store and queue.

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/queue"
 )
 
 func TestRetryAfter(t *testing.T) {
