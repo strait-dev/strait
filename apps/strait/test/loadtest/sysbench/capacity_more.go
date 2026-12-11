@@ -759,7 +759,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 // completed, the server closes it, or the context ends.
 func readStream(ctx context.Context, client *http.Client, url, project string, sem chan struct{}) streamResult {
 	var r streamResult
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		r.err = err
 		return r

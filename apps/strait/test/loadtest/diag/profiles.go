@@ -113,7 +113,7 @@ func (p *profiler) fetch(ctx context.Context, path string) ([]byte, error) {
 			case <-time.After(p.retryWait * time.Duration(attempt)):
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 		if err != nil {
 			return nil, fmt.Errorf("build request: %w", err)
 		}

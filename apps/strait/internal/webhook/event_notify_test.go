@@ -942,7 +942,7 @@ func BenchmarkComputeIdempotencyKey(b *testing.B) {
 func TestApplyDeliveryMetadataHeaders(t *testing.T) {
 	t.Parallel()
 
-	req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", nil)
+	req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", http.NoBody)
 	require.NoError(t, err)
 
 	applyDeliveryMetadataHeaders(req, &domain.WebhookDelivery{
@@ -976,7 +976,7 @@ func BenchmarkApplyDeliveryMetadataHeaders(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", nil)
+		req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", http.NoBody)
 		if err != nil {
 			b.Fatal(err)
 		}

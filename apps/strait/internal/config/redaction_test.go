@@ -47,6 +47,7 @@ func configWithSecrets(t *testing.T) (*Config, []string) {
 func TestCFG021SecretsAreRedactedInEveryForm(t *testing.T) {
 	cfg, sentinels := configWithSecrets(t)
 
+	//nolint:gocritic // each fmt verb is a form under test; String() would not exercise it
 	forms := map[string]func() string{
 		"String":            cfg.String,
 		"pointer %v":        func() string { return fmt.Sprintf("%v", cfg) },

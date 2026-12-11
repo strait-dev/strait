@@ -30,7 +30,7 @@ func TestQueueDepthGauges_ExportedNames(t *testing.T) {
 		m.QueueDepthPerJob.Record(context.Background(), 5)
 
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody))
 
 		body := recorder.Body.String()
 		assert.Contains(t, body, "\nstrait_queue_depth{")

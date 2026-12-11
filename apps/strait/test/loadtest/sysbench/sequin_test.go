@@ -15,7 +15,7 @@ func TestFakeSequin(t *testing.T) {
 	t.Cleanup(sequin.close)
 
 	get := func(method, path string) (int, map[string]any) {
-		req, err := http.NewRequestWithContext(t.Context(), method, sequin.URL+path, nil)
+		req, err := http.NewRequestWithContext(t.Context(), method, sequin.URL+path, http.NoBody)
 		require.NoError(t, err)
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)

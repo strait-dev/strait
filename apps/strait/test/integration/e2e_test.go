@@ -94,7 +94,7 @@ func (s *sdkClient) post(path string, body any) (int, []byte, error) {
 }
 
 func (s *sdkClient) get(path string) (int, []byte, error) {
-	req, err := http.NewRequest(http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, nil)
+	req, err := http.NewRequest(http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, http.NoBody)
 	if err != nil {
 		return 0, nil, err
 	}

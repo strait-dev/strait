@@ -70,7 +70,7 @@ func TestEndpointRecordsFirstCallPerRun(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { ep.close(t.Context()) })
 
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ep.url(120*time.Millisecond, "slow"), nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ep.url(120*time.Millisecond, "slow"), http.NoBody)
 		require.NoError(t, err)
 		req.Header.Set("X-Run-Id", "slow-1")
 		began := time.Now()

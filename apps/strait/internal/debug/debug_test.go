@@ -26,7 +26,7 @@ func TestMountDebugRoutes_ServerCreationError(t *testing.T) {
 	MountDebugRoutes(r)
 
 	// No routes should be registered when server creation fails.
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -39,7 +39,7 @@ func TestMountDebugRoutes_RegistersEndpoint(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -52,7 +52,7 @@ func TestMountDebugRoutes_WebSocket(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/ws", nil)
+	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/ws", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -70,7 +70,7 @@ func TestMountDebugRoutes_OtherRoutesUnaffected(t *testing.T) {
 	})
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -95,7 +95,7 @@ func TestMountPprofRoutes_RegistersEndpoints(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			req := httptest.NewRequest(http.MethodGet, tt.path, http.NoBody)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 
@@ -119,7 +119,7 @@ func TestMountPprofRoutes_DoesNotExposeExploratoryEndpoints(t *testing.T) {
 		"/debug/pprof/threadcreate",
 		"/debug/pprof/trace",
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
@@ -133,7 +133,7 @@ func TestMountPprofRoutes_RejectsTextDebugOutput(t *testing.T) {
 	r := chi.NewRouter()
 	MountPprofRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug=1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug=1", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -143,7 +143,7 @@ func TestMountPprofRoutes_RejectsTextDebugOutput(t *testing.T) {
 func TestCapSeconds_ClampsLongProfiles(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/profile?seconds=120", nil)
+	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/profile?seconds=120", http.NoBody)
 	got := capSeconds(req, MaxPprofProfileSeconds)
 
 	seconds, err := strconv.Atoi(got.URL.Query().Get("seconds"))

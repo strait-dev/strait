@@ -96,7 +96,7 @@ func newHealthCommand() *cobra.Command {
 		Use:   "health",
 		Short: "Check strait readiness",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, healthURL, nil)
+			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, healthURL, http.NoBody)
 			if err != nil {
 				return fmt.Errorf("create health request: %w", err)
 			}
