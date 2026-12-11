@@ -785,3 +785,8 @@ func FuzzOIDCVerify_AuthorizationHeader(f *testing.F) {
 		srv.ServeHTTP(w, r)
 	})
 }
+
+// verify is verifyContext for a test that has no request.
+func (v *oidcVerifier) verify(token string) (*oidcClaims, error) {
+	return v.verifyContext(context.Background(), token)
+}

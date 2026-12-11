@@ -126,3 +126,8 @@ func TestProjectActivityStream_Order(t *testing.T) {
 		assert.NotContains(t, w.String(), `"seq":4`)
 	})
 }
+
+// admit is admitFrame for a message that is not parsed yet.
+func (o *activityStreamOrder) admit(msg []byte) bool {
+	return o.admitFrame(activityFrameFor(msg))
+}

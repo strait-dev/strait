@@ -105,18 +105,3 @@ func (s *Server) requestIsHTTPS(r *http.Request) bool {
 
 	return r.Header.Get("X-Forwarded-Proto") == "https"
 }
-
-// SecureCookie creates an http.Cookie with security defaults.
-// All cookies set by the API must use this helper to ensure
-// SameSite=Strict, Secure, and HttpOnly are always set.
-func SecureCookie(name, value string, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name:     name,
-		Value:    value,
-		MaxAge:   maxAge,
-		Path:     "/",
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-	}
-}

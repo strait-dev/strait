@@ -16,39 +16,36 @@ import (
 
 // -- JSON decoding adversarial tests.
 
-func TestDecodeJSON_DeeplyNestedObject_REST015(t *testing.T) {
+func TestDecodeBody_DeeplyNestedObject_REST015(t *testing.T) {
 	t.Parallel()
 	depth := 1000
 	buf := strings.Repeat(`{"a":`, depth) + `1` + strings.Repeat(`}`, depth)
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(buf))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
-	var target map[string]any
-	_ = srv.decodeJSON(r, &target)
+	_, _ = decodeBodyInto[map[string]any](srv, r)
 }
 
-func TestDecodeJSON_InvalidUTF8_REST013(t *testing.T) {
+func TestDecodeBody_InvalidUTF8_REST013(t *testing.T) {
 	t.Parallel()
 	data := []byte{0xff, 0xfe, 0xfd}
 	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
-	var target map[string]any
-	err := srv.decodeJSON(r, &target)
+	_, err := decodeBodyInto[map[string]any](srv, r)
 	require.Error(t, err)
 }
 
-func TestDecodeJSON_NullBytes_REST014(t *testing.T) {
+func TestDecodeBody_NullBytes_REST014(t *testing.T) {
 	t.Parallel()
 	data := []byte(`{"key` + "\x00" + `":"val"}`)
 	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
-	var target map[string]any
-	_ = srv.decodeJSON(r, &target)
+	_, _ = decodeBodyInto[map[string]any](srv, r)
 }
 
-func TestDecodeJSON_HugeArray_REST016(t *testing.T) {
+func TestDecodeBody_HugeArray_REST016(t *testing.T) {
 	t.Parallel()
 	var sb strings.Builder
 	sb.WriteString("[")
@@ -62,31 +59,32 @@ func TestDecodeJSON_HugeArray_REST016(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(sb.String()))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 10 * 1024 * 1024}
-	var target []any
-	_ = srv.decodeJSON(r, &target)
+	_, _ = decodeBodyInto[[]any](srv, r)
 }
 
-func TestDecodeJSON_EmptyBody_REST011(t *testing.T) {
+func TestDecodeBody_EmptyBody_REST011(t *testing.T) {
 	t.Parallel()
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(""))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
-	var target map[string]any
-	_ = srv.decodeJSON(r, &target)
+	_, _ = decodeBodyInto[map[string]any](srv, r)
 }
 
-func TestDecodeJSON_BodyExceedsMaxSize_REST017(t *testing.T) {
+func TestDecodeBody_BodyExceedsMaxSize_REST017(t *testing.T) {
 	t.Parallel()
-	data := strings.Repeat("x", 2*1024*1024)
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(data))
-	r.Header.Set("Content-Type", "application/json")
-	srv := &Server{maxRequestBodySize: 1024}
-	var target map[string]any
-	err := srv.decodeJSON(r, &target)
-	require.Error(t, err)
+	body := `{"k":"` + strings.Repeat("x", 1016) + `"}`
+	decode := func(limit int64) error {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		_, err := decodeBodyInto[map[string]any](&Server{maxRequestBodySize: limit}, r)
+		return err
+	}
+
+	require.NoError(t, decode(int64(len(body))))
+	var tooLarge *http.MaxBytesError
+	require.ErrorAs(t, decode(int64(len(body))-1), &tooLarge)
 }
 
-func FuzzDecodeJSONAdversarial_REST028(f *testing.F) {
+func FuzzDecodeBodyAdversarial_REST028(f *testing.F) {
 	f.Add([]byte("\x00\x01\x02\x03"))
 	f.Add([]byte(`{"a":"\u0000"}`))
 	f.Add([]byte(`{"` + strings.Repeat("a", 1000) + `":1}`))
@@ -97,8 +95,7 @@ func FuzzDecodeJSONAdversarial_REST028(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 		srv := &Server{maxRequestBodySize: 1048576}
-		var target map[string]any
-		_ = srv.decodeJSON(r, &target)
+		_, _ = decodeBodyInto[map[string]any](srv, r)
 	})
 }
 
@@ -347,7 +344,7 @@ func TestValidateIDFormat_OneOverMaxLength(t *testing.T) {
 	require.Error(t, err)
 }
 
-// -- decodeJSON with various time.Time parsing edge cases (via cursor).
+// -- Cursor time parsing edge cases.
 
 func TestPagination_UnixEpochCursor(t *testing.T) {
 	t.Parallel()
@@ -363,4 +360,11 @@ func TestPagination_ZeroLimit(t *testing.T) {
 	t.Parallel()
 	_, _, err := parsePaginationFromStrings("0", "")
 	require.Error(t, err)
+}
+
+// decodeBodyInto decodes the body of r as the huma bridge decodes a request's.
+func decodeBodyInto[T any](srv *Server, r *http.Request) (T, error) {
+	var input struct{ Body T }
+	err := decodeBody(srv, r, &input)
+	return input.Body, err
 }

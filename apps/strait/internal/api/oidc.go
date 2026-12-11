@@ -100,10 +100,6 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 	return v, nil
 }
 
-func (v *oidcVerifier) verify(token string) (*oidcClaims, error) {
-	return v.verifyContext(context.Background(), token)
-}
-
 // verifyContext checks a bearer token. Keys that cannot be fetched are
 // access.ErrUnavailable; every other error is a token to refuse.
 func (v *oidcVerifier) verifyContext(ctx context.Context, token string) (*oidcClaims, error) {

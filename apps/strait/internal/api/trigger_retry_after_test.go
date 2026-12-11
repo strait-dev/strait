@@ -140,3 +140,9 @@ func TestNewTriggerLimit429_ResponseShape(t *testing.T) {
 			"Retry-After must be a positive integer, got %q (err=%v)", tae.headers["Retry-After"], err)
 	}
 }
+
+// triggerLimitAPIError is the mapping of a deployment that answers 429 for an
+// overloaded database, the default.
+func triggerLimitAPIError(err error, fallback string) error {
+	return triggerLimitAPIErrorWithDatabaseAdmission(err, fallback, true)
+}

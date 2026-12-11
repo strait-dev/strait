@@ -83,12 +83,8 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 // enough that legitimately throttled traffic recovers quickly when
 // capacity frees up. Pre-existing huma.StatusError values (e.g. the
 // daily-cost-budget 429 that resets at midnight) intentionally bypass
-// this constant — see triggerLimitAPIError.
+// this constant: see triggerLimitAPIErrorWithDatabaseAdmission.
 const triggerLimitFallbackRetryAfterSeconds = 5
-
-func triggerLimitAPIError(err error, fallback string) error {
-	return triggerLimitAPIErrorWithDatabaseAdmission(err, fallback, true)
-}
 
 func (s *Server) triggerLimitAPIError(err error, fallback string) error {
 	return triggerLimitAPIErrorWithDatabaseAdmission(err, fallback, s.databaseAdmission429Enabled())

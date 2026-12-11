@@ -1035,16 +1035,3 @@ func isRestartableRunStatus(status domain.RunStateName) bool {
 		return false
 	}
 }
-
-// parseBracketParam extracts the key from bracket notation params like "metadata[key]".
-// Returns the inner key and true if the param matches "prefix[key]".
-func parseBracketParam(param, prefix string) (string, bool) {
-	if !strings.HasPrefix(param, prefix+"[") || !strings.HasSuffix(param, "]") {
-		return "", false
-	}
-	key := param[len(prefix)+1 : len(param)-1]
-	if key == "" {
-		return "", false
-	}
-	return key, true
-}

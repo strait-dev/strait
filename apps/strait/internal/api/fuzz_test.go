@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func FuzzDecodeJSON_REST010(f *testing.F) {
+func FuzzDecodeBody_REST010(f *testing.F) {
 	f.Add([]byte(`{"key":"value"}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"nested":{"a":1}}`))
@@ -35,10 +35,9 @@ func FuzzDecodeJSON_REST010(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 
-		var target map[string]any
-		// decodeJSON should never panic regardless of input
+		// The decoder never panics, whatever the input.
 		srv := &Server{maxRequestBodySize: 1048576}
-		_ = srv.decodeJSON(r, &target)
+		_, _ = decodeBodyInto[map[string]any](srv, r)
 	})
 }
 

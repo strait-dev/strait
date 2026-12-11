@@ -281,23 +281,6 @@ func TestSecurityHeaders_NilRequest(t *testing.T) {
 	require.False(t, (&Server{}).requestIsHTTPS(nil))
 }
 
-// TestSecureCookie_SecurityFlags verifies secure cookie security attributes.
-func TestSecureCookie_SecurityFlags(t *testing.T) {
-	t.Parallel()
-
-	c := SecureCookie("session", "value123", 3600)
-	assert.True(t,
-		c.Secure)
-	assert.True(t,
-		c.HttpOnly)
-	assert.Equal(
-		t, http.SameSiteStrictMode,
-
-		c.SameSite,
-	)
-	assert.Equal(t, 3600, c.MaxAge)
-}
-
 // TestConstantTimeCompare_EmptyInputs verifies constant-time comparison with edge cases.
 func TestConstantTimeCompare_EmptyInputs(t *testing.T) {
 	t.Parallel()

@@ -172,28 +172,3 @@ func TestRequestIsHTTPS(t *testing.T) {
 		})
 	}
 }
-
-func TestSecureCookie_Defaults(t *testing.T) {
-	cookie := SecureCookie("session", "abc123", 3600)
-	assert.Equal(t,
-		"session", cookie.
-			Name)
-	assert.Equal(t,
-		"abc123", cookie.
-			Value)
-	assert.Equal(t, 3600, cookie.
-		MaxAge)
-	assert.Equal(t,
-		"/", cookie.
-			Path)
-	assert.True(t, cookie.
-		Secure,
-	)
-	assert.True(t, cookie.
-		HttpOnly,
-	)
-	assert.Equal(t,
-		http.SameSiteStrictMode,
-		cookie.SameSite,
-	)
-}

@@ -560,3 +560,13 @@ func TestKeyProjectHints(t *testing.T) {
 		assert.LessOrEqual(t, hints.len(), 16)
 	})
 }
+
+// len is how many hints are held.
+func (h *keyProjectHints) len() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.project)
+}

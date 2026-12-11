@@ -34,13 +34,9 @@ type activityStreamOrder struct {
 	recent, older map[activityStreamAggregate]int64
 }
 
-// admit reports whether msg should reach the client. A message that names no
+// admitFrame reports whether a message should reach the client. One that names no
 // aggregate and sequence passes, and so does a repeat, which the client drops by
 // event id.
-func (o *activityStreamOrder) admit(msg []byte) bool {
-	return o.admitFrame(activityFrameFor(msg))
-}
-
 func (o *activityStreamOrder) admitFrame(f *activityFrame) bool {
 	if f.seq <= 0 {
 		return true

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -1382,13 +1381,6 @@ func defaultErrorCode(status int) string {
 	default:
 		return ErrorCodeInternalError
 	}
-}
-
-func (s *Server) decodeJSON(r *http.Request, v any) error {
-	defer r.Body.Close()
-	dec := json.NewDecoder(&nullByteStrippingReader{r: io.LimitReader(r.Body, s.maxRequestBodySize)})
-	dec.DisallowUnknownFields()
-	return dec.Decode(v)
 }
 
 // outboundGuard is the destination policy of this deployment. Every URL a

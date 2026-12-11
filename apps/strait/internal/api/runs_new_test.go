@@ -423,35 +423,6 @@ func TestHandleCreateJob_MaxConcurrencyPerKey(t *testing.T) {
 	require.Equal(t, 5, created.MaxConcurrencyPerKey)
 }
 
-func TestParseBracketParam(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		param  string
-		prefix string
-		wantK  string
-		wantOK bool
-	}{
-		{"metadata[env]", "metadata", "env", true},
-		{"metadata[customer_id]", "metadata", "customer_id", true},
-		{"tags[team]", "tags", "team", true},
-		{"metadata[]", "metadata", "", false},
-		{"metadata", "metadata", "", false},
-		{"other[key]", "metadata", "", false},
-		{"metadata[key", "metadata", "", false},
-		{"status", "metadata", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.param, func(t *testing.T) {
-			t.Parallel()
-			k, ok := parseBracketParam(tt.param, tt.prefix)
-			assert.Equal(t, tt.wantOK, ok)
-			assert.Equal(t, tt.wantK, k)
-		})
-	}
-}
-
 func TestHandlePauseRun_HTTPRun_CanBePaused_RUNS162(t *testing.T) {
 	t.Parallel()
 

@@ -197,7 +197,7 @@ func TestRegression_BatchSizeLimits(t *testing.T) {
 }
 
 // TestRegression_RequestBodySizeLimit verifies the default request body size
-// limit is 1MB and the decodeJSON path uses io.LimitReader.
+// limit is 1MB.
 func TestRegression_RequestBodySizeLimit(t *testing.T) {
 	t.Parallel()
 

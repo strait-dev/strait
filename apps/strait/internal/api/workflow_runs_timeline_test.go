@@ -562,3 +562,21 @@ func buildWorkflowRunTimelineOldForBenchmark(run *domain.WorkflowRun, stepRuns [
 		Steps:         timelineSteps,
 	}
 }
+
+// buildWorkflowTimelineParallelMap compares every pair of windows: the plain
+// form the sweep of buildWorkflowTimelineRelationships is measured against.
+func buildWorkflowTimelineParallelMap(windows []workflowTimelineWindow) map[string][]string {
+	parallelMap := make(map[string][]string, len(windows))
+	for i, a := range windows {
+		for j, b := range windows {
+			if i == j {
+				continue
+			}
+			// Two windows overlap if a.start < b.end AND b.start < a.end.
+			if a.start.Before(b.end) && b.start.Before(a.end) {
+				parallelMap[a.ref] = append(parallelMap[a.ref], b.ref)
+			}
+		}
+	}
+	return parallelMap
+}

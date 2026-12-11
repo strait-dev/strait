@@ -54,12 +54,3 @@ func (h *keyProjectHints) forget(keyHash string) {
 	delete(h.project, keyHash)
 	h.mu.Unlock()
 }
-
-func (h *keyProjectHints) len() int {
-	if h == nil {
-		return 0
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.project)
-}
