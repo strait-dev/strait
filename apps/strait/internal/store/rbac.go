@@ -332,6 +332,43 @@ func (q *Queries) ListProjectMembersScoped(ctx context.Context, scope ProjectSco
 	return members, rows.Err()
 }
 
+// ListMemberUserIDsByRolesScoped returns the users of the scope's project who
+// hold one of the roles: the people whose permissions a change to those roles
+// can alter.
+func (q *Queries) ListMemberUserIDsByRolesScoped(ctx context.Context, scope ProjectScope, roleIDs []string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListMemberUserIDsByRolesScoped")
+	defer span.End()
+
+	projectID, _, bindErr := bindScope(scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list member user ids by roles: %w", bindErr)
+	}
+
+	query := `
+		SELECT user_id
+		FROM project_member_roles
+		WHERE project_id = $1 AND ` + liveProject("$1") + ` AND role_id = ANY($2)`
+
+	rows, err := q.db.Query(ctx, query, projectID, roleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list member user ids by roles: %w", err)
+	}
+	defer rows.Close()
+
+	var userIDs []string
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, fmt.Errorf("list member user ids by roles scan: %w", err)
+		}
+		userIDs = append(userIDs, userID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list member user ids by roles: %w", err)
+	}
+	return userIDs, nil
+}
+
 // UserHasProjectAccess checks whether a user has any role in the given project.
 func (q *Queries) UserHasProjectAccess(ctx context.Context, userID, projectID string) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UserHasProjectAccess")

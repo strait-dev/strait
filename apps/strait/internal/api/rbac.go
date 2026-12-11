@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -161,29 +163,19 @@ func markAffectedRolesByScan(roles []domain.ProjectRole, affectedRoles map[strin
 	}
 }
 
+// usersWithAffectedRoles reads only the holders of the affected roles, however
+// many other members the project has.
 func usersWithAffectedRoles(ctx context.Context, s *Server, projectID string, affectedRoles map[string]struct{}) ([]string, error) {
-	members, err := s.listAllProjectMembersForInvalidation(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	users := make([]string, 0, len(members))
-	for i := range members {
-		if _, ok := affectedRoles[members[i].RoleID]; ok {
-			users = append(users, members[i].UserID)
-		}
-	}
-	return users, nil
+	return s.store.ListMemberUserIDsByRolesScoped(ctx, scope, slices.Collect(maps.Keys(affectedRoles)))
 }
 
 func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectRole, error) {
 	return listAllPages(ctx, projectID, s.store.ListProjectRolesScoped, func(r *domain.ProjectRole) domain.PageCursor {
 		return domain.NewPageCursor(r.CreatedAt, r.ID)
-	})
-}
-
-func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectMemberRole, error) {
-	return listAllPages(ctx, projectID, s.store.ListProjectMembersScoped, func(m *domain.ProjectMemberRole) domain.PageCursor {
-		return domain.NewPageCursor(m.CreatedAt, m.ID)
 	})
 }
 

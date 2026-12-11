@@ -627,6 +627,22 @@ func (mock *APIStoreMock) ListProjectMembersScoped(ctx context.Context, scope st
 	return mock.ListProjectMembers(ctx, scope.ProjectID(), limit, cursor)
 }
 
+// ListMemberUserIDsByRolesScoped filters the member listing a test set up the
+// way the store's query filters the table.
+func (mock *APIStoreMock) ListMemberUserIDsByRolesScoped(ctx context.Context, scope store.ProjectScope, roleIDs []string) ([]string, error) {
+	members, err := mock.ListProjectMembers(ctx, scope.ProjectID(), maxPageLimit+1, nil)
+	if err != nil {
+		return nil, err
+	}
+	var userIDs []string
+	for i := range members {
+		if slices.Contains(roleIDs, members[i].RoleID) {
+			userIDs = append(userIDs, members[i].UserID)
+		}
+	}
+	return userIDs, nil
+}
+
 func (mock *APIStoreMock) GetResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID, userID string) ([]string, error) {
 	return mock.GetResourcePolicies(ctx, scope.ProjectID(), resourceType, resourceID, userID)
 }
