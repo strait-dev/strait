@@ -298,3 +298,40 @@ func TestBUN047_ResultCountsAddUp(t *testing.T) {
 		assert.Contains(t, fmt.Sprint(res.Diff), "j2")
 	})
 }
+
+// A bundle is a repository file, so every string must come back byte for byte,
+// including the multiline ones that start with a newline or a tab.
+func TestBUN077_MultilineStringsSurviveTheYAMLRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	values := map[string]string{
+		"leading newline":       "\nDeploys the API",
+		"leading tab":           "\tindented\nsecond line",
+		"leading blank lines":   "\n\n",
+		"trailing newline":      "ends with a newline\n",
+		"windows line endings":  "first\r\nsecond",
+		"tab after the newline": "first\n\tsecond",
+	}
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			data, err := MarshalYAML(&Bundle{
+				Version: Version,
+				Resources: Resources{Jobs: []JobSpec{{
+					Slug:        "job-1",
+					Name:        "Job One",
+					Description: value,
+					Tags:        map[string]string{"note": value},
+				}}},
+			})
+			require.NoError(t, err)
+
+			parsed, err := UnmarshalYAML(data)
+			require.NoError(t, err, "document:\n%s", data)
+			require.Len(t, parsed.Resources.Jobs, 1)
+			assert.Equal(t, value, parsed.Resources.Jobs[0].Description, "document:\n%s", data)
+			assert.Equal(t, value, parsed.Resources.Jobs[0].Tags["note"], "document:\n%s", data)
+		})
+	}
+}
