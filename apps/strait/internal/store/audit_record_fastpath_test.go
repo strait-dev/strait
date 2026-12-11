@@ -160,6 +160,7 @@ var secretShapeSamples = map[string]string{
 // Every string a shape's pattern matches passes that shape's guard, so a guard
 // can only skip what the pattern would have skipped.
 func TestSecretShapeGuardsAdmitWhatEachPatternMatches(t *testing.T) {
+	t.Parallel()
 	require.Len(t, secretShapeSamples, len(recordSecretShapes))
 	for _, shape := range recordSecretShapes {
 		sample, ok := secretShapeSamples[shape.Name]

@@ -55,6 +55,7 @@ func TestSentinelErrors_Wrapping(t *testing.T) {
 	sentinels := []error{ErrJobNotFound, ErrRunNotFound, ErrRunConflict, ErrOutboxRowConflict}
 	for _, sentinel := range sentinels {
 		t.Run(sentinel.Error(), func(t *testing.T) {
+			t.Parallel()
 			wrapped := fmt.Errorf("outer: %w", sentinel)
 			assert.ErrorIs(t,
 				wrapped, sentinel)

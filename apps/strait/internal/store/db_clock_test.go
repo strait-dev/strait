@@ -11,9 +11,9 @@ import (
 // TestDueDelayIgnoresTheProcessClockOffset: DUR-095. A due time computed from a
 // process clock is turned into the delay it was computed with, so the delay is
 // the same on a clock that is an hour behind or ahead.
-func TestDueDelayIgnoresTheProcessClockOffset(t *testing.T) {
+func TestDueDelayIgnoresTheProcessClockOffset(t *testing.T) { //nolint:paralleltest // It replaces the process clock.
 	const delay = 90 * time.Second
-	for name, offset := range map[string]time.Duration{"on time": 0, "an hour behind": -time.Hour, "a day ahead": 24 * time.Hour} {
+	for name, offset := range map[string]time.Duration{"on time": 0, "an hour behind": -time.Hour, "a day ahead": 24 * time.Hour} { //nolint:paralleltest // It replaces the process clock.
 		t.Run(name, func(t *testing.T) {
 			now := func() time.Time { return time.Now().Add(offset).Round(0) }
 			was := processNow
@@ -42,6 +42,7 @@ func TestDueDelayIgnoresTheProcessClockOffset(t *testing.T) {
 }
 
 func TestDueDelayOfNoTimeIsNoDelay(t *testing.T) {
+	t.Parallel()
 	var none *time.Time
 	for _, value := range []any{nil, none} {
 		interval, err := dueDelayOf(value)
@@ -56,7 +57,7 @@ func TestDueDelayOfNoTimeIsNoDelay(t *testing.T) {
 
 // TestExpiryDelayStartsAtTheLaterOfScheduledAndNow: a run's time to live counts
 // from its scheduled time when that is ahead and from now otherwise.
-func TestExpiryDelayStartsAtTheLaterOfScheduledAndNow(t *testing.T) {
+func TestExpiryDelayStartsAtTheLaterOfScheduledAndNow(t *testing.T) { //nolint:paralleltest // It replaces the process clock.
 	const ttl = 10 * time.Minute
 	now := time.Now().Add(-time.Hour).Round(0)
 	was := processNow

@@ -14,6 +14,7 @@ import (
 // move statements.
 
 func TestRunClaimEffectsCarryOnlyWhatAMoveIntoRunningWrites(t *testing.T) {
+	t.Parallel()
 	effects := RunClaimEffects("$9::interval")
 	for _, want := range []string{"run_timeline", "run_slot_take", "run_attempt_open", "changed AS NOT MATERIALIZED"} {
 		require.Contains(t, effects, want)
@@ -24,6 +25,7 @@ func TestRunClaimEffectsCarryOnlyWhatAMoveIntoRunningWrites(t *testing.T) {
 }
 
 func TestRunMoveEffectsDropTheStartOfARunOnlyWhenNothingStarts(t *testing.T) {
+	t.Parallel()
 	into := runMoveEffects(RunNoLease, true)
 	require.Equal(t, RunMoveEffects(RunNoLease), into, "the public form is the full form")
 	require.Contains(t, into, "run_slot_take")
@@ -38,6 +40,7 @@ func TestRunMoveEffectsDropTheStartOfARunOnlyWhenNothingStarts(t *testing.T) {
 }
 
 func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
+	t.Parallel()
 	plain := runMoveRow{move: &RunMove{To: domain.RunStatePaused}}
 	ends := runMoveRow{move: &RunMove{To: domain.RunStateCompleted}}
 	into := runMoveRow{move: &RunMove{To: domain.RunStateRunning}}
@@ -63,12 +66,14 @@ func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, tc.want, runBatchShape(tc.rows, tc.deliveries))
 		})
 	}
 }
 
 func TestRunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
+	t.Parallel()
 	markers := map[int]string{
 		runBatchDeliveries:  "run_deliveries AS",
 		runBatchCircuits:    "run_circuits AS",

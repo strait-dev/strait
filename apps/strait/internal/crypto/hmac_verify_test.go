@@ -190,6 +190,7 @@ func TestWebhookTypedErrors(t *testing.T) {
 	seen := map[string]string{}
 	for name, tc := range cases {
 		t.Run("CRY-036 "+name+" is produced and matched with errors.Is", func(t *testing.T) {
+			t.Parallel()
 			require.ErrorIs(t, tc.err, tc.want)
 			msg := tc.err.Error()
 			if other, dup := seen[msg]; dup {

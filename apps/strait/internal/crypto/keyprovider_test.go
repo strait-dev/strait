@@ -40,7 +40,7 @@ func TestLocalKeyProviderRefusesWeakKeys(t *testing.T) {
 	require.NoError(t, err, "an empty previous entry is ignored")
 }
 
-func TestKMSKeyProviderKeySelection(t *testing.T) {
+func TestKMSKeyProviderKeySelection(t *testing.T) { //nolint:tparallel // The subtests read the shared fake's last request.
 	t.Parallel()
 	fake := kmsfake.New()
 	t.Cleanup(fake.Close)
@@ -48,7 +48,7 @@ func TestKMSKeyProviderKeySelection(t *testing.T) {
 	provider, err := crypto.NewKMSKeyProvider(fake.Client(), shared)
 	require.NoError(t, err)
 
-	t.Run("PROJ-060 each environment's data keys are wrapped by its own KMS key", func(t *testing.T) {
+	t.Run("PROJ-060 each environment's data keys are wrapped by its own KMS key", func(t *testing.T) { //nolint:paralleltest // The subtests read the shared fake's last request.
 		prd, err := provider.NewDataKey(t.Context(), crypto.KeyScope{ProjectID: "p", EnvironmentID: "env-prd", KeyID: production})
 		require.NoError(t, err)
 		dev, err := provider.NewDataKey(t.Context(), crypto.KeyScope{ProjectID: "p", EnvironmentID: "env-dev"})
@@ -61,7 +61,7 @@ func TestKMSKeyProviderKeySelection(t *testing.T) {
 		assert.Equal(t, shared, wide.Wrapped.KeyID)
 	})
 
-	t.Run("PROJ-060 the encryption context carries the project and environment", func(t *testing.T) {
+	t.Run("PROJ-060 the encryption context carries the project and environment", func(t *testing.T) { //nolint:paralleltest // The subtests read the shared fake's last request.
 		scope := crypto.KeyScope{ProjectID: "project-ctx", EnvironmentID: "env-ctx"}
 		_, err := provider.NewDataKey(t.Context(), scope)
 		require.NoError(t, err)
@@ -73,14 +73,14 @@ func TestKMSKeyProviderKeySelection(t *testing.T) {
 		}, requests[len(requests)-1].EncryptionContext)
 	})
 
-	t.Run("PROJ-065 the key version is the id of the KMS key material", func(t *testing.T) {
+	t.Run("PROJ-065 the key version is the id of the KMS key material", func(t *testing.T) { //nolint:paralleltest // The subtests read the shared fake's last request.
 		dataKey, err := provider.NewDataKey(t.Context(), crypto.KeyScope{ProjectID: "p"})
 		require.NoError(t, err)
 
 		assert.Equal(t, fake.CurrentMaterial(shared), dataKey.Wrapped.KeyVersion)
 	})
 
-	t.Run("PROJ-063 a KMS provider needs a default key", func(t *testing.T) {
+	t.Run("PROJ-063 a KMS provider needs a default key", func(t *testing.T) { //nolint:paralleltest // The subtests read the shared fake's last request.
 		_, err := crypto.NewKMSKeyProvider(fake.Client(), "")
 		require.Error(t, err)
 	})

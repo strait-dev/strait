@@ -29,8 +29,8 @@ func defaultServerConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
-	t.Run("DB-086 a pool built with no timeout settings still sets statement, lock and idle-in-transaction timeouts", func(t *testing.T) {
+func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) { //nolint:paralleltest // It sets environment variables.
+	t.Run("DB-086 a pool built with no timeout settings still sets statement, lock and idle-in-transaction timeouts", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 
 		pc, err := NewPoolConfig(cfg)
@@ -42,7 +42,7 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 		assert.Equal(t, "5000", params["lock_timeout"])
 	})
 
-	t.Run("DB-086 a timeout in the DATABASE_URL query is replaced by the configured one", func(t *testing.T) {
+	t.Run("DB-086 a timeout in the DATABASE_URL query is replaced by the configured one", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 		cfg.DatabaseURL += "&statement_timeout=999999999"
 
@@ -52,7 +52,7 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 		assert.Equal(t, "30000", pc.ConnConfig.RuntimeParams["statement_timeout"])
 	})
 
-	t.Run("DB-086 behind a transaction-mode pooler the pool sends no startup timeouts and issues no session SET", func(t *testing.T) {
+	t.Run("DB-086 behind a transaction-mode pooler the pool sends no startup timeouts and issues no session SET", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 		cfg.DBPgBouncerMode = true
 		cfg.DBPgBouncerPrepared = true
@@ -67,7 +67,7 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 		assert.Nil(t, pc.AfterConnect)
 	})
 
-	t.Run("DB-086 a pool outside a pooler sets transaction_timeout after connecting", func(t *testing.T) {
+	t.Run("DB-086 a pool outside a pooler sets transaction_timeout after connecting", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 		cfg.DBTransactionTimeout = 5 * time.Second
 
@@ -77,7 +77,7 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 		assert.NotNil(t, pc.AfterConnect)
 	})
 
-	t.Run("DB-086 the pool takes its size and lifetimes from the config", func(t *testing.T) {
+	t.Run("DB-086 the pool takes its size and lifetimes from the config", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 		cfg.DBMaxConns = 7
 		cfg.DBMinConns = 2
@@ -90,7 +90,7 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 		assert.Equal(t, cfg.DBMaxConnLifetime, pc.MaxConnLifetime)
 	})
 
-	t.Run("DB-086 transaction_timeout is set after connecting when configured", func(t *testing.T) {
+	t.Run("DB-086 transaction_timeout is set after connecting when configured", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 		pc, err := NewPoolConfig(cfg)
 		require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) {
 		assert.Nil(t, pc.AfterConnect)
 	})
 
-	t.Run("DB-086 an unparseable DATABASE_URL is an error that does not echo the password", func(t *testing.T) {
+	t.Run("DB-086 an unparseable DATABASE_URL is an error that does not echo the password", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
 		cfg := defaultServerConfig(t)
 		cfg.DatabaseURL = "postgres://u:hunter2-pw@host:notaport/db"
 
@@ -132,7 +132,9 @@ var databaseOpenerAllowed = map[string]string{
 }
 
 func TestDB087EveryPoolGoesThroughNewPoolConfig(t *testing.T) {
+	t.Parallel()
 	t.Run("DB-087 no application file opens a pgx pool or connection outside the allowlist", func(t *testing.T) {
+		t.Parallel()
 		root := filepath.Join("..", "..")
 		var offenders []string
 		scanned := 0
@@ -183,6 +185,7 @@ func TestDB087EveryPoolGoesThroughNewPoolConfig(t *testing.T) {
 	})
 
 	t.Run("DB-087 every allowlist entry names a file or directory that exists", func(t *testing.T) {
+		t.Parallel()
 		root := filepath.Join("..", "..")
 		for entry := range databaseOpenerAllowed {
 			matches, _ := filepath.Glob(filepath.Join(root, strings.TrimSuffix(entry, "/")))

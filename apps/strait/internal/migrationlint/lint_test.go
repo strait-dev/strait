@@ -16,6 +16,7 @@ import (
 const baselineCutoff = BaselineCutoff
 
 func TestLint_NewMigrationsPassClean_TOOL012_TOOL024(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "..", "migrations")
 	violations, err := LintDir(dir)
 	require.NoError(t, err)
@@ -64,18 +65,21 @@ type fmtErr struct{ msg string }
 func (e *fmtErr) Error() string { return e.msg }
 
 func TestLint_CreateIndexWithoutConcurrently_TOOL002(t *testing.T) {
+	t.Parallel()
 	sql := `CREATE INDEX idx_bad ON job_runs (id);`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleCreateIndexNonConcurrent)
 }
 
 func TestLint_CreateIndexConcurrentlyAccepted_TOOL001(t *testing.T) {
+	t.Parallel()
 	sql := `CREATE INDEX CONCURRENTLY idx_good ON job_runs (id);`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertNoRule(t, v, RuleCreateIndexNonConcurrent)
 }
 
 func TestLint_CreateIndexInTransactionalMigrationIsStillFlagged_TOOL003(t *testing.T) {
+	t.Parallel()
 	// Even inside BEGIN/COMMIT the linter should still flag.
 	sql := `BEGIN;
 CREATE INDEX idx_bad ON job_runs (id);
@@ -85,84 +89,98 @@ COMMIT;`
 }
 
 func TestLint_CreateUniqueIndexWithoutConcurrently(t *testing.T) {
+	t.Parallel()
 	sql := `CREATE UNIQUE INDEX idx_bad ON users (email);`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleCreateUniqueNonConcurrent)
 }
 
 func TestLint_SetNotNull_TOOL004(t *testing.T) {
+	t.Parallel()
 	sql := `ALTER TABLE users ALTER COLUMN email SET NOT NULL;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleSetNotNull)
 }
 
 func TestLint_AddColumnNotNullDefault(t *testing.T) {
+	t.Parallel()
 	sql := `ALTER TABLE users ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleAddColumnNotNullDefault)
 }
 
 func TestLint_AddColumnNullableAccepted(t *testing.T) {
+	t.Parallel()
 	sql := `ALTER TABLE users ADD COLUMN nickname TEXT;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assert.Empty(t, v)
 }
 
 func TestLint_DropColumn_TOOL005(t *testing.T) {
+	t.Parallel()
 	sql := `ALTER TABLE users DROP COLUMN old;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleDropColumn)
 }
 
 func TestLint_VacuumFull_TOOL006(t *testing.T) {
+	t.Parallel()
 	sql := `VACUUM FULL job_runs;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleVacuumFull)
 }
 
 func TestLint_ReindexNonConcurrent(t *testing.T) {
+	t.Parallel()
 	sql := `REINDEX TABLE job_runs;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleReindexNonConcurrent)
 }
 
 func TestLint_ReindexConcurrentlyAccepted(t *testing.T) {
+	t.Parallel()
 	sql := `REINDEX INDEX CONCURRENTLY idx_ok;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertNoRule(t, v, RuleReindexNonConcurrent)
 }
 
 func TestLint_LockTable(t *testing.T) {
+	t.Parallel()
 	sql := `LOCK TABLE job_runs IN ACCESS EXCLUSIVE MODE;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleLockTable)
 }
 
 func TestLint_Cluster(t *testing.T) {
+	t.Parallel()
 	sql := `CLUSTER job_runs USING idx_runs_queue;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleCluster)
 }
 
 func TestLint_RenameColumn(t *testing.T) {
+	t.Parallel()
 	sql := `ALTER TABLE users RENAME COLUMN old_email TO email;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleRenameColumn)
 }
 
 func TestLint_RenameTable(t *testing.T) {
+	t.Parallel()
 	sql := `ALTER TABLE users RENAME TO people;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleRenameTable)
 }
 
 func TestLint_DropIndexBareFlagged_TOOL007(t *testing.T) {
+	t.Parallel()
 	sql := `DROP INDEX idx_bad;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertHasRule(t, v, RuleDropIndexNonConcurrent)
 }
 
 func TestLint_DropIndexIfExistsFlagged(t *testing.T) {
+	t.Parallel()
 	// IF EXISTS does not affect locking; ACCESS EXCLUSIVE is still acquired
 	// when the index exists. Only CONCURRENTLY avoids the lock.
 	sql := `DROP INDEX IF EXISTS idx_bad;`
@@ -171,12 +189,14 @@ func TestLint_DropIndexIfExistsFlagged(t *testing.T) {
 }
 
 func TestLint_DropIndexConcurrentlyAccepted(t *testing.T) {
+	t.Parallel()
 	sql := `DROP INDEX CONCURRENTLY idx_ok;`
 	v := LintFile("test.up.sql", []byte(sql))
 	assertNoRule(t, v, RuleDropIndexNonConcurrent)
 }
 
 func TestLint_DropIndexConcurrentlyIfExistsAccepted(t *testing.T) {
+	t.Parallel()
 	// DROP INDEX CONCURRENTLY IF EXISTS is the correct safe form.
 	sql := `DROP INDEX CONCURRENTLY IF EXISTS idx_ok;`
 	v := LintFile("test.up.sql", []byte(sql))
@@ -184,6 +204,7 @@ func TestLint_DropIndexConcurrentlyIfExistsAccepted(t *testing.T) {
 }
 
 func TestLint_SafetyOKBypass_TOOL008(t *testing.T) {
+	t.Parallel()
 	sql := `-- safety-ok: brand new table, no readers yet
 CREATE INDEX idx_new ON brand_new (id);`
 	v := LintFile("test.up.sql", []byte(sql))
@@ -191,6 +212,7 @@ CREATE INDEX idx_new ON brand_new (id);`
 }
 
 func TestLint_SafetyOKRequiresReasonOnSameLine(t *testing.T) {
+	t.Parallel()
 	// `-- safety-ok:` with a reason on a subsequent line should still
 	// flag: the reason must be on the same comment line as the marker
 	// so reviewers can see it in context.
@@ -202,6 +224,7 @@ CREATE INDEX idx_new ON unrelated (id);`
 }
 
 func TestLint_MultiStatementFileReportsAllViolations_TOOL009(t *testing.T) {
+	t.Parallel()
 	sql := `CREATE INDEX a ON t (c);
 VACUUM FULL t;`
 	v := LintFile("test.up.sql", []byte(sql))
@@ -209,6 +232,7 @@ VACUUM FULL t;`
 }
 
 func TestLint_PlpgsqlBlockNotMisparsed_TOOL010(t *testing.T) {
+	t.Parallel()
 	// A DO $$ BEGIN ... END $$ block containing CREATE INDEX should
 	// still be flagged since the command inside would still run non-
 	// concurrently.
@@ -221,6 +245,7 @@ END $$;`
 }
 
 func TestLint_CommentsStrippedForMatching(t *testing.T) {
+	t.Parallel()
 	// A comment mentioning CREATE INDEX shouldn't flag.
 	sql := `-- this migration does NOT create an index
 ALTER TABLE t ADD COLUMN x INT;`
@@ -232,6 +257,7 @@ ALTER TABLE t ADD COLUMN x INT;`
 }
 
 func TestLint_LineNumbersAccurate(t *testing.T) {
+	t.Parallel()
 	sql := "ALTER TABLE t ADD COLUMN x INT;\nCREATE INDEX idx ON t (x);\n"
 	v := LintFile("test.up.sql", []byte(sql))
 	require.NotEmpty(t, v)
@@ -239,11 +265,13 @@ func TestLint_LineNumbersAccurate(t *testing.T) {
 }
 
 func TestLintDir_MissingDir_TOOL011(t *testing.T) {
+	t.Parallel()
 	_, err := LintDir("/nope/not/here")
 	assert.Error(t, err)
 }
 
 func TestLintDir_SortedOutput(t *testing.T) {
+	t.Parallel()
 	// Create a tempdir with two bad migrations.
 	tmp := t.TempDir()
 	must := func(name, body string) {
@@ -259,6 +287,7 @@ func TestLintDir_SortedOutput(t *testing.T) {
 }
 
 func TestLintPairs_AllRepoMigrationsArePaired_TOOL013(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join("..", "..", "migrations")
 	v, err := LintPairs(dir)
 	require.NoError(t, err)
@@ -266,6 +295,7 @@ func TestLintPairs_AllRepoMigrationsArePaired_TOOL013(t *testing.T) {
 }
 
 func TestLintPairs_OrphanUpFlagged(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(tmp, "000001_a.up.sql"), []byte(`SELECT 1;`), 0o600))
 
@@ -277,6 +307,7 @@ func TestLintPairs_OrphanUpFlagged(t *testing.T) {
 }
 
 func TestLintPairs_OrphanDownFlagged(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(tmp, "000001_a.down.sql"), []byte(`SELECT 1;`), 0o600))
 
@@ -288,6 +319,7 @@ func TestLintPairs_OrphanDownFlagged(t *testing.T) {
 }
 
 func TestLintPairs_PairedAccepted(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	must := func(name, body string) {
 		t.Helper()
@@ -303,6 +335,7 @@ func TestLintPairs_PairedAccepted(t *testing.T) {
 }
 
 func TestLintPairs_PairedDeletionAccepted(t *testing.T) {
+	t.Parallel()
 	// Simulates the state after a migration pair has been deleted: the
 	// directory simply contains the surviving paired migrations. The check
 	// must not report anything because both halves were removed together.
@@ -319,11 +352,13 @@ func TestLintPairs_PairedDeletionAccepted(t *testing.T) {
 }
 
 func TestLintPairs_MissingDir(t *testing.T) {
+	t.Parallel()
 	_, err := LintPairs("/nope/not/here")
 	assert.Error(t, err)
 }
 
 func TestLintPairs_SortedOutput(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	must := func(name, body string) {
 		t.Helper()

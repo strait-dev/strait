@@ -31,12 +31,14 @@ func runRuleCases(t *testing.T, id string, cases []ruleCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(id+" "+tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, v2Rules(tc.sql), tc.sql)
 		})
 	}
 }
 
 func TestV2LockingRules(t *testing.T) {
+	t.Parallel()
 	runRuleCases(t, "TOOL-018", []ruleCase{
 		{
 			name: "a validated foreign key",
@@ -151,6 +153,7 @@ DROP TABLE job_notes;`
 }
 
 func TestV2PgQueRule(t *testing.T) {
+	t.Parallel()
 	pgque := []Rule{RulePgQueSchema}
 	runRuleCases(t, "TOOL-019", []ruleCase{
 		{name: "altering a pgque table", sql: `ALTER TABLE pgque.tick ADD COLUMN note text;`, want: pgque},
@@ -164,6 +167,7 @@ func TestV2PgQueRule(t *testing.T) {
 }
 
 func TestV2HotTableSettingsRule(t *testing.T) {
+	t.Parallel()
 	hot := []Rule{RuleHotTableSettings}
 	runRuleCases(t, "TOOL-020", []ruleCase{
 		{name: "resetting autovacuum on a hot table", sql: `ALTER TABLE runs RESET (autovacuum_vacuum_scale_factor);`, want: hot},
@@ -175,6 +179,7 @@ func TestV2HotTableSettingsRule(t *testing.T) {
 }
 
 func TestV2BigTableForeignKeyRule(t *testing.T) {
+	t.Parallel()
 	big := []Rule{RuleBigTableForeignKey}
 	runRuleCases(t, "TOOL-021", []ruleCase{
 		{name: "a NOT VALID key on runs", sql: `ALTER TABLE runs ADD FOREIGN KEY (job_id) REFERENCES jobs (id) NOT VALID;`, want: big},
@@ -185,6 +190,7 @@ func TestV2BigTableForeignKeyRule(t *testing.T) {
 }
 
 func TestV2TenantIndexRule(t *testing.T) {
+	t.Parallel()
 	tenant := []Rule{RuleTenantIndex}
 	runRuleCases(t, "TOOL-022", []ruleCase{
 		{name: "project_id missing", sql: `CREATE INDEX CONCURRENTLY idx ON jobs (slug);`, want: tenant},
@@ -221,6 +227,7 @@ func writeHistory(t *testing.T, files map[string]string) string {
 }
 
 func TestV2RulesStartAfterTheBaseline(t *testing.T) {
+	t.Parallel()
 	next := fmt.Sprintf("%06d_drop.up.sql", BaselineCutoff+1)
 	nextDown := fmt.Sprintf("%06d_drop.down.sql", BaselineCutoff+1)
 	history := map[string]string{
@@ -231,6 +238,7 @@ func TestV2RulesStartAfterTheBaseline(t *testing.T) {
 	}
 
 	t.Run("TOOL-018 files after the baseline are checked, with the tables the baseline created", func(t *testing.T) {
+		t.Parallel()
 		var out bytes.Buffer
 		code := Run(&out, writeHistory(t, history), BaselineCutoff)
 		assert.Equal(t, ExitFindings, code)
@@ -240,12 +248,14 @@ func TestV2RulesStartAfterTheBaseline(t *testing.T) {
 	})
 
 	t.Run("TOOL-018 a folder without the v2 baseline is left to the older rules", func(t *testing.T) {
+		t.Parallel()
 		found, err := LintDir(writeHistory(t, map[string]string{next: "DROP TABLE leftovers;"}))
 		require.NoError(t, err)
 		assert.Empty(t, found)
 	})
 
 	t.Run("TOOL-018 the repository migrations pass the v2 rules", func(t *testing.T) {
+		t.Parallel()
 		found, err := withV2Rules(filepath.Join("..", "..", "migrations"), nil)
 		require.NoError(t, err)
 		assert.Empty(t, found)
@@ -253,6 +263,7 @@ func TestV2RulesStartAfterTheBaseline(t *testing.T) {
 }
 
 func TestV2BigTableForeignKeyRuleCoversTheBaseline(t *testing.T) {
+	t.Parallel()
 	lint := func(t *testing.T, baseline string) (int, string) {
 		t.Helper()
 		var out bytes.Buffer
@@ -264,6 +275,7 @@ func TestV2BigTableForeignKeyRuleCoversTheBaseline(t *testing.T) {
 	}
 
 	t.Run("DB-052 a baseline file that gives a big table a foreign key fails", func(t *testing.T) {
+		t.Parallel()
 		for _, baseline := range []string{
 			`CREATE TABLE runs (id uuid, definition_id uuid REFERENCES jobs (id));`,
 			"CREATE TABLE enqueue_outbox (id uuid);\nALTER TABLE ONLY enqueue_outbox ADD CONSTRAINT f FOREIGN KEY (id) REFERENCES jobs (id);",
@@ -275,11 +287,13 @@ func TestV2BigTableForeignKeyRuleCoversTheBaseline(t *testing.T) {
 	})
 
 	t.Run("DB-052 the other rules still start after the baseline", func(t *testing.T) {
+		t.Parallel()
 		code, out := lint(t, "DROP TABLE leftovers;\nCREATE TABLE jobs (id uuid, project_id uuid);\nCREATE INDEX idx ON jobs (id);")
 		assert.Equal(t, ExitClean, code, out)
 	})
 
 	t.Run("DB-052 an accepted key carries its reason", func(t *testing.T) {
+		t.Parallel()
 		code, out := lint(t, "-- safety-ok: P6 rebuilds this table\nCREATE TABLE webhook_deliveries (run_id uuid REFERENCES runs (id));")
 		assert.Equal(t, ExitClean, code, out)
 	})

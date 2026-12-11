@@ -268,6 +268,7 @@ func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_RoundTrip_PIPE028(t *testing.T) {
+	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{
 			ID:                    "step-1",
@@ -454,6 +455,7 @@ func TestParseSnapshotDefinition_RoundTrip_PIPE028(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_ComplexConditions(t *testing.T) {
+	t.Parallel()
 	def := domain.WorkflowSnapshotDefinition{
 		Steps: []domain.WorkflowStep{
 			{
@@ -473,6 +475,7 @@ func TestParseSnapshotDefinition_ComplexConditions(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_EmptyOptionalFields(t *testing.T) {
+	t.Parallel()
 	def := domain.WorkflowSnapshotDefinition{
 		Steps: []domain.WorkflowStep{
 			{
@@ -502,6 +505,7 @@ func TestParseSnapshotDefinition_EmptyOptionalFields(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_AllRetryFields(t *testing.T) {
+	t.Parallel()
 	def := domain.WorkflowSnapshotDefinition{
 		Steps: []domain.WorkflowStep{
 			{
@@ -536,6 +540,7 @@ func TestParseSnapshotDefinition_AllRetryFields(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_ExhaustiveFieldCheck(t *testing.T) {
+	t.Parallel()
 	// Create a step with ALL fields populated to ensure nothing is lost.
 	step := domain.WorkflowStep{
 		ID:                    "ws-id-1",

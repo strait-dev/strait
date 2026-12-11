@@ -10,7 +10,7 @@ import (
 // TestEvictAPIKeyTouch_RemovesEntryAndDecrementsSize verifies the
 // cleanup path called from RevokeAPIKey actually frees the cache slot
 // and adjusts the size counter atomically.
-func TestEvictAPIKeyTouch_RemovesEntryAndDecrementsSize(t *testing.T) {
+func TestEvictAPIKeyTouch_RemovesEntryAndDecrementsSize(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 
 	recordAPIKeyTouch("key-A", time.Now().UnixNano())
@@ -37,7 +37,7 @@ func TestEvictAPIKeyTouch_RemovesEntryAndDecrementsSize(t *testing.T) {
 // TestEvictAPIKeyTouch_MissIsNoOp guards against double-decrement: if
 // a key was never touched (or already evicted), the size counter must
 // not go negative.
-func TestEvictAPIKeyTouch_MissIsNoOp(t *testing.T) {
+func TestEvictAPIKeyTouch_MissIsNoOp(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 
 	recordAPIKeyTouch("only-key", time.Now().UnixNano())
@@ -53,7 +53,7 @@ func TestEvictAPIKeyTouch_MissIsNoOp(t *testing.T) {
 // TestEvictAPIKeyTouch_DoubleEvictIsIdempotent verifies the size
 // counter holds at zero when the same id is evicted twice. LoadAndDelete
 // returns loaded=false on the second call so the decrement is skipped.
-func TestEvictAPIKeyTouch_DoubleEvictIsIdempotent(t *testing.T) {
+func TestEvictAPIKeyTouch_DoubleEvictIsIdempotent(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 
 	recordAPIKeyTouch("hot-key", time.Now().UnixNano())

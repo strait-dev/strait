@@ -32,7 +32,7 @@ func ClearAPIKeyTouchCacheForTest(t *testing.T) {
 	apiKeyTouchSweeping.Store(false)
 }
 
-func TestAPIKeyTouchThrottle_HitWithinCooldownSkips(t *testing.T) {
+func TestAPIKeyTouchThrottle_HitWithinCooldownSkips(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 	SetAPIKeyTouchCooldownForTest(t, time.Hour)
 
@@ -49,7 +49,7 @@ func TestAPIKeyTouchThrottle_HitWithinCooldownSkips(t *testing.T) {
 		Now().UnixNano()-last, int64(cooldown))
 }
 
-func TestAPIKeyTouchThrottle_HitOutsideCooldownReissues(t *testing.T) {
+func TestAPIKeyTouchThrottle_HitOutsideCooldownReissues(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 	SetAPIKeyTouchCooldownForTest(t, time.Millisecond)
 
@@ -65,7 +65,7 @@ func TestAPIKeyTouchThrottle_HitOutsideCooldownReissues(t *testing.T) {
 		int64(cooldown))
 }
 
-func TestAPIKeyTouchThrottle_SweepEvictsStaleEntries(t *testing.T) {
+func TestAPIKeyTouchThrottle_SweepEvictsStaleEntries(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 	SetAPIKeyTouchCooldownForTest(t, time.Millisecond)
 
@@ -95,7 +95,7 @@ func TestAPIKeyTouchThrottle_SweepEvictsStaleEntries(t *testing.T) {
 	}
 }
 
-func TestAPIKeyTouchThrottle_DefaultCooldownIs60s(t *testing.T) {
+func TestAPIKeyTouchThrottle_DefaultCooldownIs60s(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	// Production wires init() to 60s. Confirm the default does not regress.
 	prev := apiKeyTouchCooldown.Load()
 	defer apiKeyTouchCooldown.Store(prev)
@@ -107,7 +107,7 @@ func TestAPIKeyTouchThrottle_DefaultCooldownIs60s(t *testing.T) {
 		got)
 }
 
-func TestRecordAPIKeyTouch_SizeMatchesUniqueKeys(t *testing.T) {
+func TestRecordAPIKeyTouch_SizeMatchesUniqueKeys(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ClearAPIKeyTouchCacheForTest(t)
@@ -145,7 +145,7 @@ func TestRecordAPIKeyTouch_SizeMatchesUniqueKeys(t *testing.T) {
 		ranged)
 }
 
-func TestSweepAPIKeyTouchCache_SkipsWhenUnderThreshold(t *testing.T) {
+func TestSweepAPIKeyTouchCache_SkipsWhenUnderThreshold(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 	SetAPIKeyTouchCooldownForTest(t, time.Millisecond)
 
@@ -166,7 +166,7 @@ func TestSweepAPIKeyTouchCache_SkipsWhenUnderThreshold(t *testing.T) {
 	// entry is stale. Operators rely on this to keep the cache warm.
 }
 
-func TestSweepAPIKeyTouchCache_EvictsStalePreservesFresh(t *testing.T) {
+func TestSweepAPIKeyTouchCache_EvictsStalePreservesFresh(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 	// Use a generous cooldown so the fresh timestamps stay within the
 	// 2*cooldown window for the entire test, regardless of how long the
@@ -207,7 +207,7 @@ func TestSweepAPIKeyTouchCache_EvictsStalePreservesFresh(t *testing.T) {
 		Load())
 }
 
-func TestSweepAPIKeyTouchCache_SingleSweeperWins(t *testing.T) {
+func TestSweepAPIKeyTouchCache_SingleSweeperWins(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ClearAPIKeyTouchCacheForTest(t)
@@ -252,7 +252,7 @@ func TestSweepAPIKeyTouchCache_SingleSweeperWins(t *testing.T) {
 		Load())
 }
 
-func TestSweepAPIKeyTouchCache_RefreshedEntryNotEvicted(t *testing.T) {
+func TestSweepAPIKeyTouchCache_RefreshedEntryNotEvicted(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	ClearAPIKeyTouchCacheForTest(t)
 	SetAPIKeyTouchCooldownForTest(t, time.Millisecond)
 
@@ -274,7 +274,7 @@ func TestSweepAPIKeyTouchCache_RefreshedEntryNotEvicted(t *testing.T) {
 	}
 }
 
-func TestAPIKeyTouchThrottle_ConcurrentAccessRaceFree(t *testing.T) {
+func TestAPIKeyTouchThrottle_ConcurrentAccessRaceFree(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ClearAPIKeyTouchCacheForTest(t)

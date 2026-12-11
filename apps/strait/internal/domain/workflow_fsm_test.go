@@ -13,6 +13,7 @@ func TestValidateWorkflowTransition_AllValidTransitions(t *testing.T) {
 	for from, toStatuses := range validWorkflowTransitions {
 		for _, to := range toStatuses {
 			t.Run(fmt.Sprintf("%s->%s", from, to), func(t *testing.T) {
+				t.Parallel()
 				assert.NoError(
 					t, ValidateWorkflowTransition(from, to))
 			})
@@ -41,6 +42,7 @@ func TestValidateWorkflowTransition_InvalidTransitions(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(fmt.Sprintf("%s->%s", tc.from, tc.to), func(t *testing.T) {
+			t.Parallel()
 			assert.Error(t,
 				ValidateWorkflowTransition(tc.from, tc.to))
 		})
@@ -73,6 +75,7 @@ func TestValidateWorkflowTransition_TerminalHaveNoTransitions(t *testing.T) {
 	// failed and timed_out can compensate, or reopen when an operator retries a step.
 	for _, status := range []WorkflowRunStatus{WfStatusFailed, WfStatusTimedOut} {
 		t.Run(string(status)+"_can_compensate_or_reopen", func(t *testing.T) {
+			t.Parallel()
 			assert.ElementsMatch(t,
 				[]WorkflowRunStatus{WfStatusRunning, WfStatusCompensating},
 				validWorkflowTransitions[status])
@@ -97,6 +100,7 @@ func TestAllWorkflowStatusesCovered(t *testing.T) {
 
 	for _, status := range allStatuses {
 		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
 			assert.Contains(t, validWorkflowTransitions, status)
 		})
 	}
@@ -126,6 +130,7 @@ func TestWorkflowRunStatusIsTerminal_AllStatuses(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(string(tc.status), func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.expected, tc.status.IsTerminal())
 		})
 	}
@@ -195,6 +200,7 @@ func TestValidateStepTransition_AllValidTransitions(t *testing.T) {
 	for from, toStatuses := range validStepTransitions {
 		for _, to := range toStatuses {
 			t.Run(fmt.Sprintf("%s->%s", from, to), func(t *testing.T) {
+				t.Parallel()
 				assert.NoError(
 					t, ValidateStepTransition(from, to))
 			})
@@ -249,6 +255,7 @@ func TestValidateStepTransition_TerminalHaveNoTransitions(t *testing.T) {
 	terminalStatuses := []StepRunStatus{StepCompleted, StepFailed, StepSkipped, StepCanceled}
 	for _, status := range terminalStatuses {
 		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
 			transitions, ok := validStepTransitions[status]
 			assert.True(t,
 				ok)
@@ -271,6 +278,7 @@ func TestAllStepStatusesCovered(t *testing.T) {
 
 	for _, status := range allStatuses {
 		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
 			assert.Contains(t, validStepTransitions, status)
 		})
 	}
@@ -337,6 +345,7 @@ func TestStepRunStatusIsTerminal_AllStatuses(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(string(tc.status), func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.expected, tc.status.IsTerminal())
 		})
 	}

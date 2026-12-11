@@ -13,8 +13,8 @@ import (
 // only resumes after every serial test has finished, so the spy is never
 // replaced while another test reads it.
 
-func TestConstantTimeEqual(t *testing.T) {
-	t.Run("CRY-021 every comparison goes through the platform timing-safe primitive", func(t *testing.T) {
+func TestConstantTimeEqual(t *testing.T) { //nolint:tparallel // The first subtest swaps the comparison primitive.
+	t.Run("CRY-021 every comparison goes through the platform timing-safe primitive", func(t *testing.T) { //nolint:paralleltest // It swaps the comparison primitive.
 		var calls int
 		orig := constantTimeCompare
 		constantTimeCompare = func(a, b []byte) int {

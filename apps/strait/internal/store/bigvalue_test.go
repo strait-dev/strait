@@ -366,7 +366,7 @@ func TestBigValueS3Wire(t *testing.T) {
 		return blobs
 	}
 
-	t.Run("DB-080 the upload is path style, tagged, and read back unchanged", func(t *testing.T) {
+	t.Run("DB-080 the upload is path style, tagged, and read back unchanged", func(t *testing.T) { //nolint:paralleltest // The parent sets environment variables.
 		blobs := open(t, bigValueBucket)
 		values := store.NewBigValues(blobs)
 		scope := bigValueScope("wire")
@@ -385,7 +385,7 @@ func TestBigValueS3Wire(t *testing.T) {
 		assert.Equal(t, value, got)
 	})
 
-	t.Run("DB-082 a missing key is not found and a missing bucket is not", func(t *testing.T) {
+	t.Run("DB-082 a missing key is not found and a missing bucket is not", func(t *testing.T) { //nolint:paralleltest // The parent sets environment variables.
 		_, err := open(t, bigValueBucket).OpenBlob(ctx, "values/absent")
 		require.ErrorIs(t, err, store.ErrBlobNotFound)
 

@@ -34,6 +34,7 @@ func BenchmarkPrepareRunInsert(b *testing.B) {
 // carries only the effects it needs: the child count of a run with a parent or a
 // predecessor, the slot and the attempt of a run created running.
 func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
+	t.Parallel()
 	const parent = "01a254fe-305f-716d-add0-fbddaf2d5252"
 	for _, tc := range []struct {
 		name        string
@@ -87,6 +88,7 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			run := benchRunForInsert()
 			tc.shape(run)
 			insert, err := PrepareRunInsert(run)

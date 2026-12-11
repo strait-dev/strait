@@ -32,7 +32,9 @@ var secSQLConstantOnly = map[string]string{
 // format string, and fails when it interpolates text from a caller without an
 // allowlist check: values must travel as bound parameters.
 func TestSecuritySQLInterpolation(t *testing.T) {
+	t.Parallel()
 	t.Run("SEC-066 SQL built with a format string interpolates only placeholders, integers, and allowlisted columns", func(t *testing.T) {
+		t.Parallel()
 		files, err := filepath.Glob("*.go")
 		require.NoError(t, err)
 
@@ -111,6 +113,7 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 	})
 
 	t.Run("SEC-066 the keyset helpers are given only literal column names", func(t *testing.T) {
+		t.Parallel()
 		// The helpers join column names into the statement, so a name must never come from
 		// a caller. The cursor's values are bound as parameters inside them.
 		columns := map[string][]int{
@@ -148,6 +151,7 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 	})
 
 	t.Run("SEC-066 every run status writer validates patch keys before the run row update", func(t *testing.T) {
+		t.Parallel()
 		src, err := os.ReadFile("run_moves.go")
 		require.NoError(t, err)
 		fset := token.NewFileSet()
@@ -169,6 +173,7 @@ func TestSecuritySQLInterpolation(t *testing.T) {
 	})
 
 	t.Run("SEC-066 the column allowlists hold no value a caller could choose freely", func(t *testing.T) {
+		t.Parallel()
 		unsafe := regexp.MustCompile(`[^a-z0-9_]`)
 		for key, column := range runStatusColumns {
 			assert.False(t, unsafe.MatchString(key), "patch key %q is not a plain lowercase identifier", key)

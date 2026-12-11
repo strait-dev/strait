@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewVersionID_PanicsOnGenerateError(t *testing.T) {
+func TestNewVersionID_PanicsOnGenerateError(t *testing.T) { //nolint:paralleltest // It replaces the package id generator.
 	// Not parallel: modifies package-level nanoidGenerate.
 	orig := nanoidGenerate
 	t.Cleanup(func() { nanoidGenerate = orig })

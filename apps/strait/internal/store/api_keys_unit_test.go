@@ -201,8 +201,8 @@ func TestCreateAPIKey(t *testing.T) {
 	})
 }
 
-func TestAPIKeyRowCountGuards(t *testing.T) {
-	t.Run("revoke evicts touch cache on success", func(t *testing.T) {
+func TestAPIKeyRowCountGuards(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
+	t.Run("revoke evicts touch cache on success", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		ClearAPIKeyTouchCacheForTest(t)
 		recordAPIKeyTouch("key-1", time.Now().UnixNano())
 
@@ -219,7 +219,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 		require.Zero(t, apiKeyTouchSize.Load())
 	})
 
-	t.Run("revoke preserves touch cache when row is missing", func(t *testing.T) {
+	t.Run("revoke preserves touch cache when row is missing", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		ClearAPIKeyTouchCacheForTest(t)
 		recordAPIKeyTouch("key-1", time.Now().UnixNano())
 
@@ -236,7 +236,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 		require.EqualValues(t, 1, apiKeyTouchSize.Load())
 	})
 
-	t.Run("disable auto rotation reports missing rows", func(t *testing.T) {
+	t.Run("disable auto rotation reports missing rows", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.NewCommandTag("UPDATE 0"), nil
@@ -246,7 +246,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 		require.ErrorIs(t, New(db).DisableAPIKeyAutoRotation(context.Background(), "key-1"), ErrAPIKeyNotFound)
 	})
 
-	t.Run("disable auto rotation wraps exec error", func(t *testing.T) {
+	t.Run("disable auto rotation wraps exec error", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.CommandTag{}, errors.New("db failed")
@@ -258,7 +258,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 		require.ErrorContains(t, err, "db failed")
 	})
 
-	t.Run("mark rotated rejects unchanged rows", func(t *testing.T) {
+	t.Run("mark rotated rejects unchanged rows", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.NewCommandTag("UPDATE 0"), nil
@@ -525,7 +525,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 func TestAPIKeyTouchAndRotationUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("touch treats malformed cache entry as miss and wraps exec errors", func(t *testing.T) {
+	t.Run("touch treats malformed cache entry as miss and wraps exec errors", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		ClearAPIKeyTouchCacheForTest(t)
 		SetAPIKeyTouchCooldownForTest(t, time.Hour)
 		apiKeyTouchCache.Store("key-1", "not-an-int64")
