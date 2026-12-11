@@ -73,6 +73,38 @@ func (d *TimerDriver) Run(ctx context.Context) {
 	}
 }
 
+// FireDue fires one batch of due timers and returns how many it took. When the
+// batch's transaction fails, each of its timers is fired alone, so one that
+// cannot be applied delays only itself.
+func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.FireDueTimers")
+	defer span.End()
+
+	var taken []store.Timer
+	err := d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
+		var err error
+		taken, err = q.TakeDueTimers(ctx, d.batch)
+		return taken, err
+	})
+	if err == nil {
+		if len(taken) > 0 {
+			workflowMetrics.timerBatch.Record(ctx, int64(len(taken)))
+		}
+		return len(taken), nil
+	}
+	if len(taken) == 0 || ctx.Err() != nil {
+		return 0, fmt.Errorf("fire due timers: %w", err)
+	}
+	d.logger.Warn("timer batch failed, firing one at a time", "timers", len(taken), "error", err)
+	for _, timer := range taken {
+		if ctx.Err() != nil {
+			break
+		}
+		d.fireOne(ctx, timer)
+	}
+	return len(taken), nil
+}
+
 // lead fires until ctx ends or the leader's session is lost.
 func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 	for ctx.Err() == nil {
@@ -109,38 +141,6 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 			return
 		}
 	}
-}
-
-// FireDue fires one batch of due timers and returns how many it took. When the
-// batch's transaction fails, each of its timers is fired alone, so one that
-// cannot be applied delays only itself.
-func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.FireDueTimers")
-	defer span.End()
-
-	var taken []store.Timer
-	err := d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
-		var err error
-		taken, err = q.TakeDueTimers(ctx, d.batch)
-		return taken, err
-	})
-	if err == nil {
-		if len(taken) > 0 {
-			workflowMetrics.timerBatch.Record(ctx, int64(len(taken)))
-		}
-		return len(taken), nil
-	}
-	if len(taken) == 0 || ctx.Err() != nil {
-		return 0, fmt.Errorf("fire due timers: %w", err)
-	}
-	d.logger.Warn("timer batch failed, firing one at a time", "timers", len(taken), "error", err)
-	for _, timer := range taken {
-		if ctx.Err() != nil {
-			break
-		}
-		d.fireOne(ctx, timer)
-	}
-	return len(taken), nil
 }
 
 // fire takes timers and applies them in one transaction, then reports them.

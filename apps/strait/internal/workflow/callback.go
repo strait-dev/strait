@@ -18,15 +18,16 @@ import (
 )
 
 type StepCallback struct {
-	store      CallbackStore
-	engine     *WorkflowEngine
-	logger     *slog.Logger
-	metrics    *telemetry.Metrics
-	stepsCache *DefinitionCache
-	waitFilter WaitFilter
-	snapshots  *snapshotCache
 	// transition and unbound are set on the copy that writes inside a transition.
 	transition
+
+	store         CallbackStore
+	engine        *WorkflowEngine
+	logger        *slog.Logger
+	metrics       *telemetry.Metrics
+	stepsCache    *DefinitionCache
+	waitFilter    WaitFilter
+	snapshots     *snapshotCache
 	unbound       *StepCallback
 	jobDependents *jobDependents
 	handoffs      *handoffGroup
@@ -137,6 +138,108 @@ type wfCtx struct {
 	dependents map[string][]string
 }
 
+// WithDefinitionCache makes the callback read workflow versions through cache.
+func (s *StepCallback) WithDefinitionCache(cache *DefinitionCache) *StepCallback {
+	s.stepsCache = cache
+	return s
+}
+
+func (s *StepCallback) WithMetrics(m *telemetry.Metrics) *StepCallback {
+	s.metrics = m
+	return s
+}
+
+// WithWaitFilter sets how the filter of an event wait is evaluated when a step
+// emits an event. Without one, a step resolves no wait that has a filter.
+func (s *StepCallback) WithWaitFilter(filter WaitFilter) *StepCallback {
+	s.waitFilter = filter
+	return s
+}
+
+func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnJobRunTerminal")
+	defer span.End()
+
+	if run == nil {
+		return nil
+	}
+	// Releasing waiting runs may fail without failing the step's transition.
+	root := s.outside()
+	defer s.after(ctx, func(ctx context.Context) { root.tryReleaseDependencyRuns(ctx, run) })
+
+	if handled, err := s.handleCompensationJobTerminal(ctx, run); handled || err != nil {
+		return err
+	}
+
+	if run.WorkflowStepRunID == "" {
+		return nil
+	}
+
+	if err := s.finishRun(ctx, run); err != nil {
+		s.logger.Error("failed to advance workflow for job run", "job_run_id", run.ID, "error", err)
+		s.scheduleStepRetry(ctx, []string{run.WorkflowStepRunID}, err)
+		return fmt.Errorf("advance workflow for job run %s: %w", run.ID, err)
+	}
+	return nil
+}
+
+// OnJobRunsTerminal hands the engine the runs a reaper pass ended, with the claims the pass
+// judged in ctx. Each run goes through OnJobRunTerminal, so a run ended by a pass moves its step
+// exactly as one that ended through its own completion does. A failure of one run is joined
+// into the result and does not stop the rest: the repair sweep finds a step that stayed behind.
+func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	var errs []error
+	for _, run := range runs {
+		if err := s.OnJobRunTerminal(ctx, run); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// OnEventReceived handles progression when an external event is received for a workflow step.
+func (s *StepCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnEventReceived")
+	defer span.End()
+
+	if trigger == nil {
+		return nil
+	}
+	isWorkflowStepEvent := trigger.SourceType == domain.EventSourceWorkflowStep
+	hasStepRunID := trigger.WorkflowStepRunID != ""
+	if !isWorkflowStepEvent || !hasStepRunID {
+		return nil
+	}
+
+	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
+		return s.finishEventStep(ctx, trigger)
+	})
+}
+
+// OnStepCompleted handles workflow progression after a step is externally completed
+// (e.g., by a sleep's timer). The step must already be in a terminal state.
+func (s *StepCallback) OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnStepCompleted")
+	defer span.End()
+
+	if err := s.advanceEndedSteps(ctx, []string{stepRunID}); err != nil {
+		s.logger.Error("OnStepCompleted: failed to advance workflow",
+			"workflow_run_id", workflowRunID, "step_run_id", stepRunID, "error", err)
+	}
+}
+
+// OnStepFailed handles workflow progression after a step fails, respecting the
+// step's on_failure policy.
+func (s *StepCallback) OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnStepFailed")
+	defer span.End()
+
+	if err := s.advanceEndedSteps(ctx, []string{stepRunID}); err != nil {
+		s.logger.Error("OnStepFailed: failed to handle step failure",
+			"workflow_run_id", workflowRunID, "step_run_id", stepRunID, "error", err)
+	}
+}
+
 func (s *StepCallback) loadWfCtx(ctx context.Context, workflowRunID string) (*wfCtx, error) {
 	wfRun, err := s.store.GetWorkflowRun(ctx, workflowRunID)
 	if err != nil {
@@ -178,12 +281,6 @@ func (s *StepCallback) loadDefinition(ctx context.Context, wfRun *domain.Workflo
 	return newDefinition(steps), nil
 }
 
-// WithDefinitionCache makes the callback read workflow versions through cache.
-func (s *StepCallback) WithDefinitionCache(cache *DefinitionCache) *StepCallback {
-	s.stepsCache = cache
-	return s
-}
-
 // listStepsByWorkflowVersion reads the steps of a version of a workflow of the project. The cache is
 // keyed by the workflow, which belongs to one project, so a project that is not the workflow's loads
 // nothing into it.
@@ -204,18 +301,6 @@ func (s *StepCallback) listStepsByWorkflowVersion(ctx context.Context, projectID
 		return loader(ctx, key)
 	}
 	return s.stepsCache.load(ctx, key, loader)
-}
-
-func (s *StepCallback) WithMetrics(m *telemetry.Metrics) *StepCallback {
-	s.metrics = m
-	return s
-}
-
-// WithWaitFilter sets how the filter of an event wait is evaluated when a step
-// emits an event. Without one, a step resolves no wait that has a filter.
-func (s *StepCallback) WithWaitFilter(filter WaitFilter) *StepCallback {
-	s.waitFilter = filter
-	return s
 }
 
 // acceptsEmit reports whether the output of a step may resolve a wait.
@@ -298,47 +383,6 @@ func (s *StepCallback) emitApprovalAuditEvent(
 				"error", err)
 		}
 	})
-}
-
-func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnJobRunTerminal")
-	defer span.End()
-
-	if run == nil {
-		return nil
-	}
-	// Releasing waiting runs may fail without failing the step's transition.
-	root := s.outside()
-	defer s.after(ctx, func(ctx context.Context) { root.tryReleaseDependencyRuns(ctx, run) })
-
-	if handled, err := s.handleCompensationJobTerminal(ctx, run); handled || err != nil {
-		return err
-	}
-
-	if run.WorkflowStepRunID == "" {
-		return nil
-	}
-
-	if err := s.finishRun(ctx, run); err != nil {
-		s.logger.Error("failed to advance workflow for job run", "job_run_id", run.ID, "error", err)
-		s.scheduleStepRetry(ctx, []string{run.WorkflowStepRunID}, err)
-		return fmt.Errorf("advance workflow for job run %s: %w", run.ID, err)
-	}
-	return nil
-}
-
-// OnJobRunsTerminal hands the engine the runs a reaper pass ended, with the claims the pass
-// judged in ctx. Each run goes through OnJobRunTerminal, so a run ended by a pass moves its step
-// exactly as one that ended through its own completion does. A failure of one run is joined
-// into the result and does not stop the rest: the repair sweep finds a step that stayed behind.
-func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
-	var errs []error
-	for _, run := range runs {
-		if err := s.OnJobRunTerminal(ctx, run); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // finishJobStep records the end of the step that run executed and advances its
@@ -461,25 +505,6 @@ func isCompensationJobRun(run *domain.JobRun) bool {
 	return run.Metadata[domain.RunMetadataCompensationRunID] != ""
 }
 
-// OnEventReceived handles progression when an external event is received for a workflow step.
-func (s *StepCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnEventReceived")
-	defer span.End()
-
-	if trigger == nil {
-		return nil
-	}
-	isWorkflowStepEvent := trigger.SourceType == domain.EventSourceWorkflowStep
-	hasStepRunID := trigger.WorkflowStepRunID != ""
-	if !isWorkflowStepEvent || !hasStepRunID {
-		return nil
-	}
-
-	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
-		return s.finishEventStep(ctx, trigger)
-	})
-}
-
 func (s *StepCallback) finishEventStep(ctx context.Context, trigger *domain.EventTrigger) error {
 	wfRun, stepRun, err := s.store.LockWorkflowStep(ctx, trigger.WorkflowStepRunID)
 	if err != nil {
@@ -525,30 +550,6 @@ func (s *StepCallback) endedStep(wc *wfCtx, step domain.WorkflowStepRun, written
 		if step.Status == domain.StepCompleted {
 			root.tryEmitEvent(ctx, &step, wc)
 		}
-	}
-}
-
-// OnStepCompleted handles workflow progression after a step is externally completed
-// (e.g., by a sleep's timer). The step must already be in a terminal state.
-func (s *StepCallback) OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnStepCompleted")
-	defer span.End()
-
-	if err := s.advanceEndedSteps(ctx, []string{stepRunID}); err != nil {
-		s.logger.Error("OnStepCompleted: failed to advance workflow",
-			"workflow_run_id", workflowRunID, "step_run_id", stepRunID, "error", err)
-	}
-}
-
-// OnStepFailed handles workflow progression after a step fails, respecting the
-// step's on_failure policy.
-func (s *StepCallback) OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnStepFailed")
-	defer span.End()
-
-	if err := s.advanceEndedSteps(ctx, []string{stepRunID}); err != nil {
-		s.logger.Error("OnStepFailed: failed to handle step failure",
-			"workflow_run_id", workflowRunID, "step_run_id", stepRunID, "error", err)
 	}
 }
 

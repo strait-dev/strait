@@ -19,6 +19,7 @@ import (
 // approval row in one call, the way the Postgres store does.
 type atomicApprovalStore struct {
 	*mockEngineStore
+
 	waited []string
 	err    error
 }

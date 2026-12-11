@@ -268,6 +268,7 @@ func TestLoadWfCtx_UsesSnapshotSteps(t *testing.T) {
 // snapshotMockCallbackStore wraps mockCallbackStore and overrides GetWorkflowSnapshot.
 type snapshotMockCallbackStore struct {
 	*mockCallbackStore
+
 	getWorkflowSnapshotFn func(ctx context.Context, projectID, id string) (*domain.WorkflowSnapshot, error)
 }
 

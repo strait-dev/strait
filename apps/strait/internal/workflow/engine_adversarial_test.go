@@ -506,6 +506,7 @@ func FuzzStepOverrides(f *testing.F) {
 // GetOrCreateWorkflowSnapshot with custom behavior.
 type snapshotTrackingEngineStore struct {
 	*mockEngineStore
+
 	getOrCreateWorkflowSnapshotFn func(ctx context.Context, wf *domain.Workflow, steps []domain.WorkflowStep) (*domain.WorkflowSnapshot, error)
 }
 

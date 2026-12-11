@@ -27,6 +27,9 @@ import (
 const DefaultMaxNestingDepth = 10
 
 type WorkflowEngine struct {
+	// transition and unbound are set on the copy that writes inside a transition.
+	transition
+
 	store           EngineStore
 	queue           EngineQueue
 	logger          *slog.Logger
@@ -35,9 +38,7 @@ type WorkflowEngine struct {
 	stepsCache      *DefinitionCache
 	// callback is the step callback built on this engine, which progression copies.
 	callback *StepCallback
-	// transition and unbound are set on the copy that writes inside a transition.
-	transition
-	unbound *WorkflowEngine
+	unbound  *WorkflowEngine
 }
 
 // EngineStore is what starting a pipeline run and its steps needs. Every method
@@ -105,23 +106,6 @@ func (e *WorkflowEngine) WithDefinitionCache(cache *DefinitionCache) *WorkflowEn
 	return e
 }
 
-func (e *WorkflowEngine) recordTrigger(ctx context.Context, status string) {
-	if e.metrics == nil {
-		return
-	}
-	e.metrics.WorkflowTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", status)))
-}
-
-func (e *WorkflowEngine) recordEventTriggerCreated(ctx context.Context, trigger *domain.EventTrigger) {
-	if e.metrics == nil {
-		return
-	}
-	e.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("source_type", trigger.SourceType),
-		attribute.String("trigger_type", trigger.TriggerType),
-	))
-}
-
 // WithMaxNestingDepth overrides the default sub-workflow nesting depth limit.
 func (e *WorkflowEngine) WithMaxNestingDepth(n int) *WorkflowEngine {
 	if n > 0 {
@@ -151,6 +135,23 @@ func (e *WorkflowEngine) TriggerSubWorkflow(
 	parentStepRunID string,
 ) (*domain.WorkflowRun, error) {
 	return e.triggerWorkflowInternal(ctx, workflowID, projectID, payload, triggeredBy, parentWorkflowRunID, parentStepRunID, nil, nil)
+}
+
+func (e *WorkflowEngine) recordTrigger(ctx context.Context, status string) {
+	if e.metrics == nil {
+		return
+	}
+	e.metrics.WorkflowTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", status)))
+}
+
+func (e *WorkflowEngine) recordEventTriggerCreated(ctx context.Context, trigger *domain.EventTrigger) {
+	if e.metrics == nil {
+		return
+	}
+	e.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("source_type", trigger.SourceType),
+		attribute.String("trigger_type", trigger.TriggerType),
+	))
 }
 
 // listStepsByWorkflowVersion reads the steps of a version of a workflow of the project. The cache is
