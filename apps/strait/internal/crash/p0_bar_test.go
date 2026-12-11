@@ -62,8 +62,11 @@ func TestP0BarJobKills(t *testing.T) {
 	require.NoError(t, killErr, stats.String())
 	maps.Copy(accepted, swept)
 
-	// DUR-001 and DUR-004 ask for a terminal state: a run that loses its whole
-	// attempt budget to kills expires, which is finished, not lost.
+	// DUR-001 and DUR-004 ask for a terminal state. A run that no process could
+	// start before its start deadline expires, which is finished, not lost: the
+	// jobs here set no TTL, so the deadline is the job timeout plus a minute, and
+	// a run parked behind a closed endpoint gate can wait longer than that,
+	// because the kill loop rarely leaves a process up long enough to release it.
 	rep, err := s.WaitFinished(ctx, accepted, recoveryBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	var backends int
