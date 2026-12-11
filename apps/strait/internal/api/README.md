@@ -136,7 +136,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   - bulk dead letter replay: every run row by id, then the replays (`specs/bulk-item-locks`);
   - bulk member assign: the member limit lock, then the items (`specs/bulk-item-locks`);
   - bulk workflow replay: the run limit locks of its workflows and their sub-workflows, a workflow
-    before its sub-workflows and then by id, then the items by workflow (`specs/bulk-replay`).
+    before its sub-workflows and then by id, then the items by workflow (`specs/bulk-replay`);
+  - bulk run cancel: the workflow runs of the steps the runs execute, a child before its parent, then the
+    run rows by id, one project at a time (`workflow.StepCallback.CancelJobRuns`).
 
   A new bulk route that locks must say its order here. Locks a start takes inside one item (a
   sub-workflow after a job step has taken the project's locks, or two parents whose sub-workflows

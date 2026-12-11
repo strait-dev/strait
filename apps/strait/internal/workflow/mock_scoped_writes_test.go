@@ -42,6 +42,26 @@ func (m *mockCallbackStore) LockWorkflowRunTreesScoped(ctx context.Context, _ st
 	return m.LockWorkflowRuns(ctx, ids)
 }
 
+func (m *mockCallbackStore) LockWorkflowRunsOfJobRunsScoped(context.Context, storepkg.TenantScope, []string) error {
+	return nil
+}
+
+func (m *mockCallbackStore) LockWorkflowRunsOfBulkCancelScoped(context.Context, storepkg.TenantScope, storepkg.BulkCancelFilter) error {
+	return nil
+}
+
+func (m *mockCallbackStore) BulkCancelRunsScoped(context.Context, storepkg.TenantScope, []string, time.Time, string) ([]storepkg.BulkCancelResult, error) {
+	return nil, nil
+}
+
+func (m *mockCallbackStore) BulkCancelByFilterScoped(context.Context, storepkg.TenantScope, storepkg.BulkCancelFilter, time.Time, string) ([]string, error) {
+	return nil, nil
+}
+
+func (m *mockCallbackStore) GetRunsByIDsScoped(context.Context, storepkg.TenantScope, []string) (map[string]*domain.JobRun, error) {
+	return nil, nil
+}
+
 func (m *mockCallbackStore) CancelJobRunsByWorkflowRunScoped(context.Context, storepkg.ProjectScope, string, time.Time, string) (int64, error) {
 	return 0, nil
 }

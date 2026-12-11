@@ -609,27 +609,20 @@ type BulkCancelFilter struct {
 	Status      domain.RunStateName
 }
 
-// BulkCancelByFilterScoped cancels the runs of the scope that have not started and match f, at most
-// 10000 per call. An environment scope cancels only runs of that environment, whatever the filter
-// names.
-func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScope, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilterScoped")
-	defer span.End()
-
-	q, projectID, environmentID, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return nil, fmt.Errorf("bulk cancel by filter: %w", err)
-	}
-	args := sqlArgs{now, reason}
+// where is the runs f selects among those of the project that have not started, and
+// the placeholder of the project. An environment id takes only runs of that
+// environment, whatever the filter names.
+func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) (clause, project string) {
+	project = args.add(projectID)
 	where := []string{
-		"project_id = " + args.add(projectID),
+		"project_id = " + project,
 		"state IN ('scheduled', 'queued')",
 		"started_at IS NULL",
 	}
 	if environmentID != "" {
 		where = append(where, "environment_id = "+args.add(environmentID)+"::uuid")
 	}
-	where = append(where, liveProject("$3"))
+	where = append(where, liveProject(project))
 	if f.JobID != "" {
 		where = append(where, "definition_id = "+args.add(f.JobID))
 	}
@@ -642,9 +635,25 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 	if f.Status != "" {
 		where = append(where, "state = "+args.add(f.Status))
 	}
+	return strings.Join(where, " AND "), project
+}
+
+// BulkCancelByFilterScoped cancels the runs of the scope that have not started and match f, at most
+// 10000 per call. An environment scope cancels only runs of that environment, whatever the filter
+// names.
+func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScope, f BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelByFilterScoped")
+	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("bulk cancel by filter: %w", err)
+	}
+	args := sqlArgs{now, reason}
+	where, _ := f.where(&args, projectID, environmentID)
 
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE `+strings.Join(where, " AND ")+` ORDER BY id LIMIT 10000 FOR UPDATE`,
+		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT 10000 FOR UPDATE`,
 		runCancelSet,
 		`SELECT id FROM moved ORDER BY id`,
 	)

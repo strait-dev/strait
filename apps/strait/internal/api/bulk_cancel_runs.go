@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/workflow"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/samber/lo"
@@ -115,7 +116,7 @@ func (s *Server) cancelSelectedRuns(ctx context.Context, ids []string, runsMap m
 		if err != nil {
 			return nil, err
 		}
-		canceled, err := s.store.BulkCancelRunsScoped(ctx, scope, byProject[projectID], finishedAt, "canceled by user (bulk)")
+		canceled, err := s.runCanceler().CancelJobRuns(ctx, scope, byProject[projectID], finishedAt, "canceled by user (bulk)")
 		if err != nil {
 			return nil, fmt.Errorf("cancel runs: %w", err)
 		}
@@ -215,4 +216,32 @@ func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCan
 		}
 		selection.appendFailure(id, "failed", "failed to cancel (status may have changed)")
 	}
+}
+
+// jobRunCanceler cancels many job runs of a tenant.
+type jobRunCanceler interface {
+	CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
+	CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
+}
+
+// The workflow callback cancels the runs together with what their end does to
+// pipeline steps and job dependents.
+var _ jobRunCanceler = (*workflow.StepCallback)(nil)
+
+// runCanceler is the workflow callback, or the store alone on a server without one.
+func (s *Server) runCanceler() jobRunCanceler {
+	if canceler, ok := s.workflowCallback.(jobRunCanceler); ok {
+		return canceler
+	}
+	return storeRunCanceler{store: s.store}
+}
+
+type storeRunCanceler struct{ store APIStore }
+
+func (c storeRunCanceler) CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
+	return c.store.BulkCancelRunsScoped(ctx, scope, ids, finishedAt, reason)
+}
+
+func (c storeRunCanceler) CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+	return c.store.BulkCancelByFilterScoped(ctx, scope, f, now, reason)
 }

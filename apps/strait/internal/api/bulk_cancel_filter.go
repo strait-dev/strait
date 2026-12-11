@@ -48,7 +48,7 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 		}
 	}
 	now := time.Now()
-	ids, err := s.store.BulkCancelByFilterScoped(ctx, scope, store.BulkCancelFilter{
+	ids, err := s.runCanceler().CancelJobRunsByFilter(ctx, scope, store.BulkCancelFilter{
 		JobID: req.JobID, BatchID: req.BatchID, TriggeredBy: req.TriggeredBy, Status: req.Status,
 	}, now, "canceled by user (bulk filter)")
 	if err != nil {

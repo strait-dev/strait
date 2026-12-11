@@ -78,20 +78,67 @@ func (q *Queries) LockWorkflowRunTreesScoped(ctx context.Context, scope ProjectS
 	if err != nil {
 		return nil, fmt.Errorf("lock workflow runs: %w", err)
 	}
-	return q.lockWorkflowRunTrees(ctx, `id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2"), ids, projectID)
+	return q.lockWorkflowRunTrees(ctx, true, `id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2"), ids, projectID)
 }
 
-// lockWorkflowRunTrees locks the trees of the runs where selects. A run that is
-// being advanced may start a child after the statement has read the tree, so the
-// statement runs until it finds no new run: a run it holds starts none.
-func (q *Queries) lockWorkflowRunTrees(ctx context.Context, where string, args ...any) ([]domain.WorkflowRun, error) {
+// LockWorkflowRunsOfJobRunsScoped locks the pipeline runs of the project that have
+// a step one of the job runs executes, and every run above them, a child before
+// its parent. A transaction that then moves the job runs takes the rows in the
+// order a cancel of a pipeline run does.
+func (q *Queries) LockWorkflowRunsOfJobRunsScoped(ctx context.Context, scope TenantScope, jobRunIDs []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunsOfJobRunsScoped")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock workflow runs of job runs: %w", err)
+	}
+	_, err = q.lockWorkflowRunTrees(ctx, false, `id IN (
+			SELECT workflow_run_id FROM workflow_step_runs WHERE job_run_id = ANY($1::uuid[])
+		) AND project_id = $2 AND `+liveProject("$2"), jobRunIDs, projectID)
+	if err != nil {
+		return fmt.Errorf("lock workflow runs of job runs: %w", err)
+	}
+	return nil
+}
+
+// LockWorkflowRunsOfBulkCancelScoped is LockWorkflowRunsOfJobRunsScoped for the job
+// runs BulkCancelByFilterScoped would cancel.
+func (q *Queries) LockWorkflowRunsOfBulkCancelScoped(ctx context.Context, scope TenantScope, f BulkCancelFilter) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunsOfBulkCancelScoped")
+	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock workflow runs of bulk cancel: %w", err)
+	}
+	var args sqlArgs
+	where, project := f.where(&args, projectID, environmentID)
+	_, err = q.lockWorkflowRunTrees(ctx, false, `id IN (
+			SELECT workflow_run_id FROM workflow_step_runs WHERE job_run_id IN (SELECT id FROM runs WHERE `+where+`)
+		) AND project_id = `+project, args...)
+	if err != nil {
+		return fmt.Errorf("lock workflow runs of bulk cancel: %w", err)
+	}
+	return nil
+}
+
+// lockWorkflowRunTrees locks the runs where selects and every run above them, and
+// with withChildren every run below them too. A run that is being advanced may
+// start a child after the statement has read the tree, so the statement runs until
+// it finds no new run: a run it holds starts none.
+func (q *Queries) lockWorkflowRunTrees(ctx context.Context, withChildren bool, where string, args ...any) ([]domain.WorkflowRun, error) {
+	children := ""
+	if withChildren {
+		children = `
+			UNION
+			SELECT c.id, c.parent_workflow_run_id, c.project_id FROM below b
+			JOIN workflow_runs c ON c.parent_workflow_run_id = b.run_id AND c.project_id = b.owner_id`
+	}
 	query := `
 		WITH RECURSIVE below AS (
 			SELECT id AS run_id, parent_workflow_run_id AS parent_id, project_id AS owner_id
-			FROM workflow_runs WHERE ` + where + `
-			UNION
-			SELECT c.id, c.parent_workflow_run_id, c.project_id FROM below b
-			JOIN workflow_runs c ON c.parent_workflow_run_id = b.run_id AND c.project_id = b.owner_id
+			FROM workflow_runs WHERE ` + where + children + `
 		),
 		tree AS (
 			SELECT run_id, parent_id, owner_id FROM below
@@ -148,7 +195,7 @@ func (q *Queries) LockWorkflowRunsOfTimers(ctx context.Context, timers []Timer) 
 	// A run past its timeout ends the child runs below it, so its tree is taken
 	// first, a child before its parent.
 	if len(workflowRuns) > 0 {
-		if _, err := q.lockWorkflowRunTrees(ctx, `id = ANY($1::uuid[])`, workflowRuns); err != nil {
+		if _, err := q.lockWorkflowRunTrees(ctx, true, `id = ANY($1::uuid[])`, workflowRuns); err != nil {
 			return fmt.Errorf("lock workflow runs of timers: %w", err)
 		}
 	}
