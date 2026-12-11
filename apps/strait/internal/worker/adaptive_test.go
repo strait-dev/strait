@@ -184,7 +184,7 @@ func TestAdaptiveConcurrency_QueueNotDeepEnough(t *testing.T) {
 	next := a.Observe(39, 0.90)
 	require.Equal(t, 20, next)
 
-	// 39 <= 20*2 = 40
+	// 39 is within twice 20.
 }
 
 func TestAdaptiveConcurrency_IdleCheckResetOnActivity(t *testing.T) {

@@ -349,12 +349,12 @@ func TestSLOEvaluator_EvaluateListError(t *testing.T) {
 func TestSLOEvaluator_EvaluateEmptyListSkipsPrune(t *testing.T) {
 	t.Parallel()
 
-	store := &mockSLOEvaluationStore{}
-	evaluator := NewSLOEvaluator(store, nil)
+	st := &mockSLOEvaluationStore{}
+	evaluator := NewSLOEvaluator(st, nil)
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 0, store.statsReads)
-	require.Equal(t, 0, store.pruneCalls)
+	require.Equal(t, 0, st.statsReads)
+	require.Equal(t, 0, st.pruneCalls)
 }
 
 func TestSLOEvaluator_EvaluateCanceledContextSkipsEvaluation(t *testing.T) {
@@ -362,7 +362,7 @@ func TestSLOEvaluator_EvaluateCanceledContextSkipsEvaluation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	store := &mockSLOEvaluationStore{
+	st := &mockSLOEvaluationStore{
 		slos: []domain.JobSLO{{
 			ID:          "slo-1",
 			JobID:       "job-1",
@@ -372,12 +372,12 @@ func TestSLOEvaluator_EvaluateCanceledContextSkipsEvaluation(t *testing.T) {
 			WindowHours: 1,
 		}},
 	}
-	evaluator := NewSLOEvaluator(store, nil)
+	evaluator := NewSLOEvaluator(st, nil)
 
 	err := evaluator.Evaluate(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, 0, store.statsReads)
-	require.Equal(t, 0, store.pruneCalls)
+	require.Equal(t, 0, st.statsReads)
+	require.Equal(t, 0, st.pruneCalls)
 }
 
 func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
@@ -429,17 +429,17 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := &mockSLOEvaluationStore{
+			st := &mockSLOEvaluationStore{
 				slos:  []domain.JobSLO{tt.slo},
 				stats: tt.stats,
 			}
-			evaluator := NewSLOEvaluator(store, nil)
+			evaluator := NewSLOEvaluator(st, nil)
 
 			require.NoError(t, evaluator.Evaluate(context.Background()))
-			require.Empty(t, store.inserted)
-			require.Equal(t, 1, store.statsReads)
-			require.Equal(t, 1, store.pruneCalls)
-			require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), store.pruneCutoff, time.Minute)
+			require.Empty(t, st.inserted)
+			require.Equal(t, 1, st.statsReads)
+			require.Equal(t, 1, st.pruneCalls)
+			require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), st.pruneCutoff, time.Minute)
 		})
 	}
 }
@@ -447,7 +447,7 @@ func TestSLOEvaluator_EvaluateSkipsSLOsWithoutUsableData(t *testing.T) {
 func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.T) {
 	t.Parallel()
 
-	store := &mockSLOEvaluationStore{
+	st := &mockSLOEvaluationStore{
 		slos: []domain.JobSLO{{
 			ID:          "slo-1",
 			JobID:       "job-1",
@@ -463,16 +463,16 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 		pruneRows: 2,
 	}
 	notifier := &mockSLOWebhookNotifier{}
-	evaluator := NewSLOEvaluator(store, nil, WithSLOWebhookNotifier(notifier))
+	evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 1, store.statsReads)
-	require.Len(t, store.inserted, 1)
-	require.Equal(t, "slo-1", store.inserted[0].SLOID)
-	require.InDelta(t, 0.90, store.inserted[0].CurrentValue, 1e-9)
-	require.InDelta(t, 0, store.inserted[0].BudgetRemaining, 1e-9)
-	require.Equal(t, 1, store.pruneCalls)
-	require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), store.pruneCutoff, time.Minute)
+	require.Equal(t, 1, st.statsReads)
+	require.Len(t, st.inserted, 1)
+	require.Equal(t, "slo-1", st.inserted[0].SLOID)
+	require.InDelta(t, 0.90, st.inserted[0].CurrentValue, 1e-9)
+	require.InDelta(t, 0, st.inserted[0].BudgetRemaining, 1e-9)
+	require.Equal(t, 1, st.pruneCalls)
+	require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), st.pruneCutoff, time.Minute)
 	require.Len(t, notifier.calls, 1)
 	require.Equal(t, "proj-1", notifier.calls[0].projectID)
 
@@ -529,7 +529,7 @@ func TestSLOEvaluator_EvaluateContinuesAfterEvaluationErrors(t *testing.T) {
 
 	insertErr := errors.New("insert failed")
 	pruneErr := errors.New("prune failed")
-	store := &mockSLOEvaluationStore{
+	st := &mockSLOEvaluationStore{
 		slos: []domain.JobSLO{{
 			ID:          "slo-1",
 			JobID:       "job-1",
@@ -545,12 +545,12 @@ func TestSLOEvaluator_EvaluateContinuesAfterEvaluationErrors(t *testing.T) {
 		insertErr: insertErr,
 		pruneErr:  pruneErr,
 	}
-	evaluator := NewSLOEvaluator(store, nil)
+	evaluator := NewSLOEvaluator(st, nil)
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
-	require.Equal(t, 1, store.statsReads)
-	require.Empty(t, store.inserted)
-	require.Equal(t, 1, store.pruneCalls)
+	require.Equal(t, 1, st.statsReads)
+	require.Empty(t, st.inserted)
+	require.Equal(t, 1, st.pruneCalls)
 }
 
 func TestSLOEvaluator_WebhookFiredWhenBudgetLow(t *testing.T) {
@@ -596,7 +596,7 @@ func TestMetricValue(t *testing.T) {
 		metric   string
 		expected float64
 	}{
-		{domain.SLOMetricSuccessRate, 0.95}, // 95.0 / 100 = 0.95
+		{domain.SLOMetricSuccessRate, 0.95}, // the 95.0 percent rate as a ratio
 		{domain.SLOMetricP95LatencySecs, 1.5},
 		{domain.SLOMetricP99LatencySecs, 2.3},
 		{"unknown", 0},

@@ -55,11 +55,11 @@ func budgetBelowWarning(budget float64) bool {
 const sloEvaluatorLockID int64 = 900_100_022
 
 // NewSLOEvaluator creates a new SLO evaluator.
-func NewSLOEvaluator(store sloEvaluationStore, logger *slog.Logger, opts ...SLOEvaluatorOption) *SLOEvaluator {
+func NewSLOEvaluator(st sloEvaluationStore, logger *slog.Logger, opts ...SLOEvaluatorOption) *SLOEvaluator {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &SLOEvaluator{store: store, logger: logger, wake: newSLOWake()}
+	e := &SLOEvaluator{store: st, logger: logger, wake: newSLOWake()}
 	for _, opt := range opts {
 		opt(e)
 	}

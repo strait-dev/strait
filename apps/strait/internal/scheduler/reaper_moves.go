@@ -37,7 +37,8 @@ func (r *Reaper) moveRuns(ctx context.Context, operation string, moves []store.R
 		one, err := r.store.MoveRuns(ctx, moves[i:i+1])
 		if err != nil {
 			results[i] = err
-			if failures++; failures >= reaperMoveFailureLimit {
+			failures++
+			if failures >= reaperMoveFailureLimit {
 				break
 			}
 			continue

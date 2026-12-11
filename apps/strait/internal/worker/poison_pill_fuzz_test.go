@@ -82,7 +82,7 @@ func FuzzErrorHashRuneBoundary(f *testing.F) {
 		if prefixLen < 0 || prefixLen > 300 {
 			return
 		}
-		if len(runeStr) == 0 {
+		if runeStr == "" {
 			return
 		}
 

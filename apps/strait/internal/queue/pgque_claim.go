@@ -320,7 +320,7 @@ func (q *PgQueQueue) parkBlocked(
 	sender batchSender,
 	queueName string,
 	candidates []pgQueCandidate,
-) (int64, map[string]queuedRun, error) {
+) (parked int64, stillQueued map[string]queuedRun, err error) {
 	runIDs := make([]string, len(candidates))
 	generations := make([]int64, len(candidates))
 	payloads := make([]string, len(candidates))
@@ -337,7 +337,7 @@ func (q *PgQueQueue) parkBlocked(
 	batch.Queue(pgQueStillQueuedSQL, runIDs)
 
 	results := sender.SendBatch(ctx, &batch)
-	parked, stillQueued, err := readParkResults(results)
+	parked, stillQueued, err = readParkResults(results)
 	if closeErr := results.Close(); err == nil && closeErr != nil {
 		err = fmt.Errorf("commit: %w", closeErr)
 	}
@@ -364,23 +364,23 @@ func readClaimResults(results pgx.BatchResults, limit int) ([]domain.JobRun, map
 	return claimed, queued, nil
 }
 
-func readParkResults(results pgx.BatchResults) (int64, map[string]queuedRun, error) {
+func readParkResults(results pgx.BatchResults) (parked int64, queued map[string]queuedRun, err error) {
 	if _, err := results.Exec(); err != nil {
 		return 0, nil, fmt.Errorf("lock limited jobs: %w", err)
 	}
 	if _, err := results.Exec(); err != nil {
 		return 0, nil, fmt.Errorf("lock parking jobs: %w", err)
 	}
-	parked, err := results.Exec()
+	tag, err := results.Exec()
 	if err != nil {
 		return 0, nil, fmt.Errorf("park: %w", err)
 	}
 
-	queued, err := readQueuedRuns(results)
+	queued, err = readQueuedRuns(results)
 	if err != nil {
 		return 0, nil, err
 	}
-	return parked.RowsAffected(), queued, nil
+	return tag.RowsAffected(), queued, nil
 }
 
 func readClaimedRuns(results pgx.BatchResults, limit int) ([]domain.JobRun, error) {

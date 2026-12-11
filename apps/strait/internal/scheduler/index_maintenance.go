@@ -36,13 +36,13 @@ type IndexMaintainer struct {
 	advisoryLocker AdvisoryLocker
 }
 
-func NewIndexMaintainer(store IndexMaintenanceStore, interval time.Duration) *IndexMaintainer {
+func NewIndexMaintainer(st IndexMaintenanceStore, interval time.Duration) *IndexMaintainer {
 	if interval <= 0 {
 		interval = defaultIndexMaintenanceInterval()
 	}
 
 	return &IndexMaintainer{
-		store:    store,
+		store:    st,
 		interval: interval,
 		indexes:  append([]string(nil), defaultReindexTargets...),
 		logger:   slog.Default(),

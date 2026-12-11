@@ -112,9 +112,9 @@ func (f *fakeAuditReclaimerStore) DeleteAuditEventDeadletter(ctx context.Context
 	return nil
 }
 
-func newFakeDLQEvents(n int) ([]domain.AuditEvent, []string) {
-	events := make([]domain.AuditEvent, n)
-	ids := make([]string, n)
+func newFakeDLQEvents(n int) (events []domain.AuditEvent, ids []string) {
+	events = make([]domain.AuditEvent, n)
+	ids = make([]string, n)
 	for i := range n {
 		id := "dlq-" + time.Now().Format("20060102150405") + "-" + itoa(i)
 		events[i] = domain.AuditEvent{

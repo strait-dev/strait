@@ -114,7 +114,7 @@ func appendUniqueWorkerQueueRef(
 	refs []domain.WorkerQueueRef,
 	seen map[domain.WorkerQueueRef]struct{},
 	ref domain.WorkerQueueRef,
-) ([]domain.WorkerQueueRef, map[domain.WorkerQueueRef]struct{}) {
+) (unique []domain.WorkerQueueRef, index map[domain.WorkerQueueRef]struct{}) {
 	if seen != nil {
 		if _, ok := seen[ref]; ok {
 			return refs, seen
@@ -176,12 +176,13 @@ func workerQueueRefArgs(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
 		if workerQueueRefSeen(ref, smallRefs[:smallRefCount], seen) {
 			continue
 		}
-		if seen != nil {
+		switch {
+		case seen != nil:
 			seen[ref] = struct{}{}
-		} else if smallRefCount < len(smallRefs) {
+		case smallRefCount < len(smallRefs):
 			smallRefs[smallRefCount] = ref
 			smallRefCount++
-		} else {
+		default:
 			seen = make(map[domain.WorkerQueueRef]struct{}, len(refs))
 			for _, existing := range smallRefs {
 				seen[existing] = struct{}{}
@@ -389,7 +390,7 @@ func (q *PgQueQueue) workerRouteKeys(ctx context.Context, refs []domain.WorkerQu
 	return routes, nil
 }
 
-func appendUniqueRouteKeys(routes []string, seen map[string]struct{}, candidates []string) ([]string, map[string]struct{}) {
+func appendUniqueRouteKeys(routes []string, seen map[string]struct{}, candidates []string) (unique []string, index map[string]struct{}) {
 	for _, key := range candidates {
 		if seen != nil {
 			if _, ok := seen[key]; ok {

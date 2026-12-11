@@ -461,7 +461,7 @@ func TestHandleFailure_DeadLetter_AtMaxAttempts(t *testing.T) {
 
 	run := testRun(3) // At max attempts.
 	run.Status = domain.RunStateRunning
-	job := testJob("http://localhost", 3, 30) // MaxAttempts=3.
+	job := testJob("http://localhost", 3, 30) // three attempts at most.
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	exec.handleFailure(context.Background(), run, job, policy, errors.New("server error"), nil)

@@ -94,7 +94,8 @@ func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *co
 					kept = append(kept, at)
 				}
 			}
-			panics = append(kept, now)
+			kept = append(kept, now)
+			panics = kept
 
 			if len(panics) >= policy.maxPanics {
 				slog.Error("scheduler component keeps panicking, crashing process",

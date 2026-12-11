@@ -339,7 +339,7 @@ func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) er
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/health", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/health", http.NoBody)
 		if err != nil {
 			return fmt.Errorf("process %s: health request: %w", p.spec.Name, err)
 		}

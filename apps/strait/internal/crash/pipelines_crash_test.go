@@ -88,14 +88,15 @@ func startArmed(ctx context.Context, t *testing.T, p *Process, point crashpoint.
 	p.UnsetEnv(crashpoint.EnvVar)
 }
 
-func startTwoWorkers(t *testing.T) (*Stack, *Process, *Process) {
+func startTwoWorkers(t *testing.T) (s *Stack, first, second *Process) {
 	t.Helper()
-	s := Start(t, Config{Processes: []ProcessSpec{
+	s = Start(t, Config{Processes: []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
 		{Name: "worker-1", Mode: ModeWorker},
 		{Name: "worker-2", Mode: ModeWorker},
 	}})
-	return s, s.Process("worker-1"), s.Process("worker-2")
+	first, second = s.Process("worker-1"), s.Process("worker-2")
+	return s, first, second
 }
 
 func TestPipelineKilledBeforeDependentsStart(t *testing.T) {

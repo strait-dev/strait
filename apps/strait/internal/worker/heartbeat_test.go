@@ -152,8 +152,8 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var concWG conc.WaitGroup
 			defer concWG.Wait()
-			store := &mockHeartbeatStore{}
-			h := NewHeartbeatManager(store, 5*time.Millisecond)
+			st := &mockHeartbeatStore{}
+			h := NewHeartbeatManager(st, 5*time.Millisecond)
 			tt.setup(h)
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -164,9 +164,9 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 			})
 
 			if tt.waitForCalls > 0 {
-				waitForHeartbeatCalls(t, store, tt.waitForCalls, 300*time.Millisecond)
+				waitForHeartbeatCalls(t, st, tt.waitForCalls, 300*time.Millisecond)
 			} else {
-				waitForNoHeartbeatCalls(t, store, 50*time.Millisecond)
+				waitForNoHeartbeatCalls(t, st, 50*time.Millisecond)
 			}
 
 			cancel()
@@ -176,7 +176,7 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 				require.Fail(t, "Run() did not stop after cancel")
 			}
 
-			calls := store.calls()
+			calls := st.calls()
 			require.GreaterOrEqual(
 				t, len(calls), tt.wantMinCalls,
 			)
@@ -249,8 +249,8 @@ func TestHeartbeatSender_Run(t *testing.T) {
 	defer concWG.Wait()
 	t.Parallel()
 	beats := make(chan struct{}, 10)
-	store := &mockExecutorStore{}
-	store.batchUpdateHeartbeatFn = func(_ context.Context, ids []string) error {
+	st := &mockExecutorStore{}
+	st.batchUpdateHeartbeatFn = func(_ context.Context, ids []string) error {
 		require.False(t,
 			len(ids) != 1 ||
 				ids[0] !=
@@ -261,7 +261,7 @@ func TestHeartbeatSender_Run(t *testing.T) {
 		return nil
 	}
 
-	hb := NewHeartbeatSender(store, 10*time.Millisecond)
+	hb := NewHeartbeatSender(st, 10*time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
@@ -281,7 +281,7 @@ func TestHeartbeatSender_Run(t *testing.T) {
 	waitForSignal(t, done, "heartbeat sender did not stop after cancel")
 }
 
-func waitForHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, want int, timeout time.Duration) {
+func waitForHeartbeatCalls(t *testing.T, st *mockHeartbeatStore, want int, timeout time.Duration) {
 	t.Helper()
 
 	ticker := time.NewTicker(time.Millisecond)
@@ -290,7 +290,7 @@ func waitForHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, want int, ti
 	for {
 		select {
 		case <-ticker.C:
-			if len(store.calls()) >= want {
+			if len(st.calls()) >= want {
 				return
 			}
 		case <-deadline:
@@ -299,7 +299,7 @@ func waitForHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, want int, ti
 	}
 }
 
-func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.Duration) {
+func waitForNoHeartbeatCalls(t *testing.T, st *mockHeartbeatStore, wait time.Duration) {
 	t.Helper()
 
 	ticker := time.NewTicker(time.Millisecond)
@@ -308,7 +308,7 @@ func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.
 	for {
 		select {
 		case <-ticker.C:
-			if len(store.calls()) > 0 {
+			if len(st.calls()) > 0 {
 				require.Fail(t,
 
 					"expected no heartbeat calls, but got some")

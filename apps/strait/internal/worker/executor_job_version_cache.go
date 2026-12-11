@@ -48,13 +48,13 @@ func newTierVersionedJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *ti
 	return &tierVersionedJobCache{tier: tier}
 }
 
-func newWorkerJobVersionL2(redis redis.Cmdable) straitcache.L2[jobVersionKey, *cachedJob] {
-	if redis == nil {
+func newWorkerJobVersionL2(client redis.Cmdable) straitcache.L2[jobVersionKey, *cachedJob] {
+	if client == nil {
 		return nil
 	}
 	return straitcache.NewRedisL2[jobVersionKey, *cachedJob](
 		straitcache.RedisL2Config[jobVersionKey, *cachedJob]{
-			Client:    redis,
+			Client:    client,
 			Namespace: workerJobVersionCacheNamespace,
 			Key:       workerJobVersionKeyString,
 		},

@@ -1107,7 +1107,7 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 
 	// Sequence: status 500 x2, status 503 x1, status 500 x2.
 	// Different endpoint statuses produce different poison hashes.
-	errors := []domain.EndpointError{
+	endpointErrors := []domain.EndpointError{
 		{StatusCode: 500, Body: "error A"},
 		{StatusCode: 500, Body: "error A changed"},
 		{StatusCode: 503, Body: "error B"},
@@ -1117,7 +1117,7 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 	expectedCounts := []string{"1", "2", "1", "1", "2"}
 
 	meta := map[string]string{}
-	for i, endpointErr := range errors {
+	for i, endpointErr := range endpointErrors {
 		run := &domain.JobRun{
 			ProjectID: testProjectID,
 			ID:        "run-1", JobID: "job-1", Attempt: i + 1,

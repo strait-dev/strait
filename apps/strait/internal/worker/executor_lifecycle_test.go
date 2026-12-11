@@ -168,7 +168,7 @@ func TestExecutor_DrainRunsWhatAPollInFlightClaimed(t *testing.T) {
 }
 
 // shutdownTestStore serves one job at endpoint and records the status transitions of its runs.
-func shutdownTestStore(endpoint string) (*mockExecutorStore, func() []string) {
+func shutdownTestStore(endpoint string) (mock *mockExecutorStore, statuses func() []string) {
 	var mu sync.Mutex
 	var seen []string
 	store := &mockExecutorStore{}

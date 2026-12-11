@@ -151,7 +151,7 @@ func (m *mockDebounceStore) CountRunsForJobSince(context.Context, string, time.T
 	return m.runsSince, nil
 }
 
-func (m *mockDebounceStore) SumProjectDailyCostMicrousd(_ context.Context, _ string, timezone string) (int64, error) {
+func (m *mockDebounceStore) SumProjectDailyCostMicrousd(_ context.Context, _, timezone string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dailyCostTimezone = timezone

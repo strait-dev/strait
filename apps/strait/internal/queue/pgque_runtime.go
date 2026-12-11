@@ -129,17 +129,18 @@ func (q *PgQueQueue) ensureCachedRouteKeyOnce(
 	routeSet *pgQueRouteEnsureSet,
 	routeKey string,
 ) error {
-	if routeSet.seen != nil {
+	switch {
+	case routeSet.seen != nil:
 		if _, ok := routeSet.seen[routeKey]; ok {
 			return nil
 		}
 		routeSet.seen[routeKey] = struct{}{}
-	} else if containsRoute(routeSet.smallRoutes[:routeSet.routeCount], routeKey) {
+	case containsRoute(routeSet.smallRoutes[:routeSet.routeCount], routeKey):
 		return nil
-	} else if routeSet.routeCount < len(routeSet.smallRoutes) {
+	case routeSet.routeCount < len(routeSet.smallRoutes):
 		routeSet.smallRoutes[routeSet.routeCount] = routeKey
 		routeSet.routeCount++
-	} else {
+	default:
 		routeSet.seen = make(map[string]struct{}, routeSet.routeCount+1)
 		for _, existing := range routeSet.smallRoutes {
 			routeSet.seen[existing] = struct{}{}

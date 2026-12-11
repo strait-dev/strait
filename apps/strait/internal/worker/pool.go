@@ -91,13 +91,13 @@ func (p *Pool) Available() int {
 // observedSnapshot returns the slot counts and records them as pool gauges.
 //
 //nolint:contextcheck,nolintlint // a pool gauge belongs to no request
-func (p *Pool) observedSnapshot() (running int, idle int) {
+func (p *Pool) observedSnapshot() (running, idle int) {
 	running, idle = p.snapshot()
 	recordWorkerPool(context.Background(), dispatchModeHTTP, int64(running), int64(idle))
 	return running, idle
 }
 
-func (p *Pool) snapshot() (running int, idle int) {
+func (p *Pool) snapshot() (running, idle int) {
 	running = int(p.inner.RunningWorkers())
 	if running >= p.concurrency {
 		return running, 0

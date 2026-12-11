@@ -89,8 +89,6 @@ func TestDispatch_ConnectionRefused_Fails_DISP101(t *testing.T) {
 		last.to != domain.
 			RunStateDeadLetter &&
 			last.to !=
-				domain.RunStateDeadLetter &&
-			last.to !=
 				domain.RunStateFailed,
 	)
 }

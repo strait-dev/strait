@@ -54,7 +54,7 @@ func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 		require.NoError(t, err)
 		checked++
 		if match := banned.Find(content); match != nil {
-			line := bytes.Count(content[:bytes.Index(content, match)], []byte("\n")) + 1
+			line := bytes.Count(content[:bytes.Index(content, match)], []byte("\n")) + 1 //nolint:gocritic // match was found in content
 			assert.Failf(t, "reference to the removed change feed", "%s:%d: %s", name, line, match)
 		}
 	}

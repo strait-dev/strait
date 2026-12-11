@@ -119,13 +119,13 @@ func (f *fakeProjectPurger) PurgesRecords() bool { return !f.keepRecords }
 
 func (f *fakeProjectPurger) DueRecords(context.Context) ([]string, error) { return f.records, nil }
 
-func (f *fakeProjectPurger) PurgeRecordBatch(ctx context.Context, id string) (int64, bool, error) {
+func (f *fakeProjectPurger) PurgeRecordBatch(ctx context.Context, id string) (purged int64, done bool, err error) {
 	return f.PurgeBatch(ctx, "record "+id, time.Time{})
 }
 
 func (f *fakeProjectPurger) Due(context.Context, time.Time) ([]string, error) { return f.due, nil }
 
-func (f *fakeProjectPurger) PurgeBatch(_ context.Context, id string, _ time.Time) (int64, bool, error) {
+func (f *fakeProjectPurger) PurgeBatch(_ context.Context, id string, _ time.Time) (purged int64, done bool, err error) {
 	if f.broken[id] {
 		return 0, false, errors.New("purge failed")
 	}

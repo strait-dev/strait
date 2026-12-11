@@ -393,7 +393,7 @@ func (q *PgQueQueue) readyRunsForEvents(ctx context.Context, db store.DBTX, runs
 	return readyRuns, runIDs, nil
 }
 
-func appendUniqueReadyWorkerJobID(workerJobIDs []string, seen map[string]struct{}, jobID string) ([]string, map[string]struct{}) {
+func appendUniqueReadyWorkerJobID(workerJobIDs []string, seen map[string]struct{}, jobID string) (ids []string, index map[string]struct{}) {
 	if seen != nil {
 		if _, ok := seen[jobID]; ok {
 			return workerJobIDs, seen

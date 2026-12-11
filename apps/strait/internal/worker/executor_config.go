@@ -139,7 +139,7 @@ func resolveTerminalRetryTimeout(d time.Duration) time.Duration {
 	return d
 }
 
-func resolveTerminalRetryBackoff(initial, maxDelay time.Duration) (time.Duration, time.Duration) {
+func resolveTerminalRetryBackoff(initial, maxDelay time.Duration) (resolvedInitial, resolvedMax time.Duration) {
 	if initial <= 0 {
 		initial = defaultTerminalRetryInitial
 	}

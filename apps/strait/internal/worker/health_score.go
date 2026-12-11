@@ -119,11 +119,12 @@ func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult)
 	}
 
 	var latencyVal float64
-	if !result.Success {
+	switch {
+	case !result.Success:
 		latencyVal = 0.0
-	} else if result.JobTimeoutMs > 0 {
+	case result.JobTimeoutMs > 0:
 		latencyVal = 1.0 - math.Min(1.0, result.LatencyMs/result.JobTimeoutMs)
-	} else {
+	default:
 		// No timeout configured: preserve existing latency score by using 1.0
 		// (the default initial value). The EWMA will keep it stable.
 		latencyVal = 1.0

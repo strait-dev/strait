@@ -144,7 +144,7 @@ func TestTRIG028_ClaimErrorStartsNoRun(t *testing.T) {
 	t.Parallel()
 
 	enqueued := false
-	store := &mockCronStore{
+	st := &mockCronStore{
 		tryAcquireCronFireFn: func(context.Context, string, string, time.Duration) (bool, error) {
 			return false, errors.New("claim unavailable")
 		},
@@ -153,7 +153,7 @@ func TestTRIG028_ClaimErrorStartsNoRun(t *testing.T) {
 		enqueued = true
 		return nil
 	}}
-	cs := NewCronScheduler(store, q, nil)
+	cs := NewCronScheduler(st, q, nil)
 
 	cs.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
 
@@ -366,13 +366,13 @@ func TestCronScheduler_TriggerJob_OverlapPolicyAllow_TRIG037(t *testing.T) {
 		},
 	}
 	// CountActiveRunsForJob returns active runs, but allow policy should ignore that.
-	store := &mockCronStore{
+	st := &mockCronStore{
 		countActiveRunsForJobFn: func(_ context.Context, _ string) (int, error) {
 			return 5, nil
 		},
 	}
 
-	cs := NewCronScheduler(store, q, nil)
+	cs := NewCronScheduler(st, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyAllow}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -387,7 +387,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_ActiveRuns(t *testing.T) {
 			return nil
 		},
 	}
-	store := &mockCronStore{
+	st := &mockCronStore{
 		countActiveRunsForJobFn: func(_ context.Context, jobID string) (int, error) {
 			require.Equal(t, "job-1",
 				jobID)
@@ -396,7 +396,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_ActiveRuns(t *testing.T) {
 		},
 	}
 
-	cs := NewCronScheduler(store, q, nil)
+	cs := NewCronScheduler(st, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	cs.triggerJob(context.Background(), job)
 	require.False(t, enqueued)
@@ -411,13 +411,13 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_NoActive(t *testing.T) {
 			return nil
 		},
 	}
-	store := &mockCronStore{
+	st := &mockCronStore{
 		countActiveRunsForJobFn: func(_ context.Context, _ string) (int, error) {
 			return 0, nil
 		},
 	}
 
-	cs := NewCronScheduler(store, q, nil)
+	cs := NewCronScheduler(st, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	cs.triggerJob(context.Background(), job)
 	require.True(t, enqueued)
@@ -432,13 +432,13 @@ func TestCronScheduler_TriggerJob_OverlapPolicySkip_CountError(t *testing.T) {
 			return nil
 		},
 	}
-	store := &mockCronStore{
+	st := &mockCronStore{
 		countActiveRunsForJobFn: func(_ context.Context, _ string) (int, error) {
 			return 0, errors.New("db error")
 		},
 	}
 
-	cs := NewCronScheduler(store, q, nil)
+	cs := NewCronScheduler(st, q, nil)
 	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip}
 	cs.triggerJob(context.Background(), job)
 	require.False(t, enqueued)

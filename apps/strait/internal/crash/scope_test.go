@@ -178,7 +178,7 @@ func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, ids map[strin
 	spec := struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}{}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/reference/openapi.json", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/reference/openapi.json", http.NoBody)
 	require.NoError(t, err)
 	resp, err := s.http.Do(req)
 	require.NoError(t, err)

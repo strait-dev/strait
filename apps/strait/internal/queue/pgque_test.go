@@ -760,11 +760,8 @@ func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testi
 	}}
 	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-			switch {
-			default:
-				t.Fatalf("unexpected query SQL = %s", sql)
-				return nil, nil
-			}
+			t.Fatalf("unexpected query SQL = %s", sql)
+			return nil, nil
 		},
 		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			if strings.Contains(sql, "pgque.ack") {
@@ -804,11 +801,8 @@ func TestPgQueDequeueFromRouteReturnsFinishError(t *testing.T) {
 	}}
 	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-			switch {
-			default:
-				t.Fatalf("unexpected query SQL = %s", sql)
-				return nil, nil
-			}
+			t.Fatalf("unexpected query SQL = %s", sql)
+			return nil, nil
 		},
 		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			if strings.Contains(sql, "pgque.ack") {
@@ -845,11 +839,8 @@ func TestPgQueDequeueFromRouteReturnsClaimedRunsWhenCandidatesRemain(t *testing.
 	}}
 	db.mockDBTX = mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-			switch {
-			default:
-				t.Fatalf("unexpected query SQL = %s", sql)
-				return nil, nil
-			}
+			t.Fatalf("unexpected query SQL = %s", sql)
+			return nil, nil
 		},
 		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			if strings.Contains(sql, "pgque.ack") {

@@ -244,7 +244,7 @@ func (m *mockExecutorStore) GetJobHealthStats(ctx context.Context, jobID string,
 
 func (m *mockExecutorStore) LookupResolvedEnvironmentVariable(
 	ctx context.Context, _ orcstore.TenantScope, id, name string,
-) (string, bool, error) {
+) (value string, found bool, err error) {
 	if m.getResolvedEnvVarsFn == nil {
 		return "", false, nil
 	}
@@ -252,7 +252,7 @@ func (m *mockExecutorStore) LookupResolvedEnvironmentVariable(
 	if err != nil {
 		return "", false, err
 	}
-	value, found := variables[name]
+	value, found = variables[name]
 	return value, found, nil
 }
 

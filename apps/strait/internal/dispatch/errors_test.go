@@ -86,7 +86,7 @@ func TestTargetRejected(t *testing.T) {
 			"soon":        0,
 			"-5":          0,
 			"0":           0,
-			" 30 ":        30 * time.Second,
+			" 30 ":        30 * time.Second, //nolint:gocritic // surrounding space is the case under test
 			"99999999999": maxRetryAfterSeconds * time.Second,
 			now.Add(time.Minute).Format(http.TimeFormat):  time.Minute,
 			now.Add(-time.Minute).Format(http.TimeFormat): 0,

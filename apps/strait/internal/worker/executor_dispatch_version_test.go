@@ -36,29 +36,29 @@ func TestExecute_UsesVersionedJobConfig(t *testing.T) {
 	}))
 	defer v2Server.Close()
 
-	store := &mockExecutorStore{}
+	st := &mockExecutorStore{}
 
 	// GetJob returns the "current" v2 config
-	store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
+	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
 		return testJob(v2Server.URL, 1, 5), nil
 	}
 
 	// GetJobAtVersion returns the v1 snapshot
-	store.getJobAtVersionFn = func(_ context.Context, _ string, version int) (*domain.Job, error) {
+	st.getJobAtVersionFn = func(_ context.Context, _ string, version int) (*domain.Job, error) {
 		if version == 1 {
 			return testJob(v1Server.URL, 1, 5), nil
 		}
 		return testJob(v2Server.URL, 1, 5), nil
 	}
 
-	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, v1Server.Client())
+	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, v1Server.Client())
 
 	run := testRun(1)
 	run.JobVersion = 1
 
 	exec.execute(context.Background(), run)
 
-	calls := store.statusUpdates()
+	calls := st.statusUpdates()
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
@@ -76,26 +76,26 @@ func TestExecute_FallsBackToLiveJob(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store := &mockExecutorStore{}
+	st := &mockExecutorStore{}
 
 	// GetJob returns live config (the fallback)
-	store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
+	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
 		return testJob(server.URL, 1, 5), nil
 	}
 
 	// GetJobAtVersion delegates to GetJob (simulating no snapshot exists)
-	store.getJobAtVersionFn = func(ctx context.Context, jobID string, _ int) (*domain.Job, error) {
-		return store.GetJob(ctx, jobID)
+	st.getJobAtVersionFn = func(ctx context.Context, jobID string, _ int) (*domain.Job, error) {
+		return st.GetJob(ctx, jobID)
 	}
 
-	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
+	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, server.Client())
 
 	run := testRun(1)
 	run.JobVersion = 1
 
 	exec.execute(context.Background(), run)
 
-	calls := store.statusUpdates()
+	calls := st.statusUpdates()
 	require.Len(t, calls,
 		1)
 	require.Equal(t,
@@ -113,27 +113,27 @@ func TestExecute_VersionedConfig_PreservesTimeout_RUNS122(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store := &mockExecutorStore{}
+	st := &mockExecutorStore{}
 
 	// Live job has timeout=1s, versioned snapshot has timeout=300s
-	store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
+	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
 		return testJob(server.URL, 1, 1), nil
 	}
-	store.getJobAtVersionFn = func(_ context.Context, _ string, version int) (*domain.Job, error) {
+	st.getJobAtVersionFn = func(_ context.Context, _ string, version int) (*domain.Job, error) {
 		if version == 1 {
 			return testJob(server.URL, 1, 300), nil // original generous timeout
 		}
 		return testJob(server.URL, 1, 1), nil
 	}
 
-	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
+	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, server.Client())
 
 	run := testRun(1)
 	run.JobVersion = 1
 
 	exec.execute(context.Background(), run)
 
-	calls := store.statusUpdates()
+	calls := st.statusUpdates()
 	require.Len(t, calls,
 		1)
 	require.Equal(t,

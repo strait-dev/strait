@@ -190,7 +190,7 @@ func (m *PlanDriftMonitor) checkOne(ctx context.Context, q WatchedQuery) error {
 // ParsePlanTopNode extracts the top-level node type and estimated total
 // cost from EXPLAIN (FORMAT JSON) output. Exported so tests can call it
 // with canned JSON.
-func ParsePlanTopNode(jsonBytes []byte) (string, float64, error) {
+func ParsePlanTopNode(jsonBytes []byte) (nodeType string, totalCost float64, err error) {
 	var plans []struct {
 		Plan struct {
 			NodeType  string  `json:"Node Type"`  //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field

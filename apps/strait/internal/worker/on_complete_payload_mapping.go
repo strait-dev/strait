@@ -13,7 +13,7 @@ import (
 // applyPayloadMapping extracts fields from result using the mapping definition.
 // The mapping is a JSON object where keys are output field names and values
 // are dot-notation paths into the result.
-func applyPayloadMapping(result json.RawMessage, mapping json.RawMessage) (json.RawMessage, error) {
+func applyPayloadMapping(result, mapping json.RawMessage) (json.RawMessage, error) {
 	if len(result) == 0 || len(mapping) == 0 {
 		return result, nil
 	}
@@ -152,16 +152,17 @@ func extractPath(data map[string]any, path string) any {
 	current := any(data)
 	start := 0
 	for i := 0; i <= len(path); i++ {
-		if i == len(path) || path[i] == '.' {
-			key := path[start:i]
-			start = i + 1
-
-			m, ok := current.(map[string]any)
-			if !ok {
-				return nil
-			}
-			current = m[key]
+		if i != len(path) && path[i] != '.' {
+			continue
 		}
+		key := path[start:i]
+		start = i + 1
+
+		m, ok := current.(map[string]any)
+		if !ok {
+			return nil
+		}
+		current = m[key]
 	}
 	return current
 }
