@@ -27,6 +27,8 @@ func lazyPool(t *testing.T) *pgxpool.Pool {
 // The executor claims, heartbeats and completes. Nothing it uses for that may
 // sit on the pool the scheduler fills.
 func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
+	t.Parallel()
+
 	pools := &databasePools{api: lazyPool(t), dispatch: lazyPool(t), background: lazyPool(t), analytics: lazyPool(t)}
 	pools.scope(store.PlanPools(&config.Config{Mode: "all", DBMaxConns: 50}))
 	paths, err := newDataPaths(pools, queue.PgQueConfig{}, nil, func(*store.Queries) error { return nil })
@@ -45,6 +47,8 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 	}, nil, nil, nil, nil)
 
 	t.Run("DB-095 the store, transactions and queue are the dispatch path's", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Same(t, paths.dispatch.queries, got.Store)
 		assert.Same(t, paths.dispatch.db, got.TxPool)
 		assert.Same(t, paths.dispatch.queue, got.Queue)

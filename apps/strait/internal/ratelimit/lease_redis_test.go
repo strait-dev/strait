@@ -118,6 +118,8 @@ func TestREST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 	server := miniredis.RunT(t)
 
 	t.Run("REST-175 three busy nodes admit the limit between them", func(t *testing.T) {
+		t.Parallel()
+
 		var admitted atomic.Int64
 		var wg conc.WaitGroup
 		for range 3 {
@@ -137,12 +139,16 @@ func TestREST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 	})
 
 	t.Run("REST-175 a node that served one request holds nothing back", func(t *testing.T) {
+		t.Parallel()
+
 		limiter, _ := leaseNode(t, server)
 		require.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:quiet", 1000, time.Minute).Allowed)
 		assert.Equal(t, 1, counted(t, server, "rl:project:quiet"))
 	})
 
 	t.Run("REST-175 a slice is never more than a tenth of what is left", func(t *testing.T) {
+		t.Parallel()
+
 		limiter, _ := leaseNode(t, server)
 		for served := 1; served <= 99; served++ {
 			require.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:slice", 100, time.Minute).Allowed)
@@ -160,6 +166,7 @@ func TestREST176_ASliceEndsWithItsWindow(t *testing.T) {
 	var mu sync.Mutex
 	limiter.leased.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 
+	//nolint:paralleltest,tparallel // the subtests share state and run in order
 	t.Run("REST-176 an exhausted key is admitted again once the window ends", func(t *testing.T) {
 		require.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:window", 1, time.Minute).Allowed)
 		require.False(t, limiter.AllowOrLocal(t.Context(), "rl:project:window", 1, time.Minute).Allowed)
@@ -172,6 +179,8 @@ func TestREST176_ASliceEndsWithItsWindow(t *testing.T) {
 	})
 
 	t.Run("REST-176 a raised limit is asked for again", func(t *testing.T) {
+		t.Parallel()
+
 		require.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:raised", 1, time.Minute).Allowed)
 		require.False(t, limiter.AllowOrLocal(t.Context(), "rl:project:raised", 1, time.Minute).Allowed)
 		assert.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:raised", 5, time.Minute).Allowed)
@@ -193,6 +202,8 @@ func TestREST177_ASliceDoesNotWeakenTheFailurePolicy(t *testing.T) {
 	server.Close()
 
 	t.Run("REST-177 the general limit goes on, counted on this node", func(t *testing.T) {
+		t.Parallel()
+
 		admitted := 0
 		for range 300 {
 			if limiter.AllowOrLocal(t.Context(), "rl:project:outage", 100, time.Minute).Allowed {
@@ -204,6 +215,8 @@ func TestREST177_ASliceDoesNotWeakenTheFailurePolicy(t *testing.T) {
 	})
 
 	t.Run("REST-177 a sensitive limit refuses at once", func(t *testing.T) {
+		t.Parallel()
+
 		_, err := limiter.AllowStrict(t.Context(), "rl:audit_export:p", 100, time.Minute)
 		assert.Error(t, err)
 	})
@@ -219,6 +232,8 @@ func TestREST178_AScriptRedisForgotIsLoadedAgain(t *testing.T) {
 	require.NoError(t, admin.ScriptFlush(t.Context()).Err())
 
 	t.Run("REST-178 the next lease still counts in Redis", func(t *testing.T) {
+		t.Parallel()
+
 		before := len(log.sent())
 		require.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:script", 10, time.Minute).Allowed)
 		assert.Equal(t, 2, counted(t, server, "rl:project:script"))

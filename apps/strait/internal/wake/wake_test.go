@@ -87,7 +87,11 @@ func runWaker(t *testing.T, r *recorder) (*Waker, func()) {
 }
 
 func TestWakerCoalesces(t *testing.T) {
+	t.Parallel()
+
 	t.Run("EVT-016 a commit on a quiet node is sent at once", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			w, _ := runWaker(t, r)
@@ -100,6 +104,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("EVT-022 a burst inside the window is one notification per channel", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			w, _ := runWaker(t, r)
@@ -121,6 +127,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("EVT-022 a steady stream sends at most once per window", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			w, _ := runWaker(t, r)
@@ -142,6 +150,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("EVT-022 a stream of commits widens the pause to maxWindow and no further", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			w, _ := runWaker(t, r)
@@ -172,6 +182,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("EVT-016 a commit after a quiet spell is sent at once and starts again from window", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			w, _ := runWaker(t, r)
@@ -196,6 +208,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("DUR-065 a commit made while a notification is in flight gets its own", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{takes: 50 * time.Millisecond}
 			w, _ := runWaker(t, r)
@@ -211,6 +225,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("DUR-065 a failed notification is dropped and the next commit is sent", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{fails: errors.New("database is down")}
 			w, _ := runWaker(t, r)
@@ -228,6 +244,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("a notification that hangs is given up on", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{takes: time.Hour}
 			w, _ := runWaker(t, r)
@@ -243,6 +261,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("stopping sends what is still owed", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			w, stop := runWaker(t, r)
@@ -259,6 +279,8 @@ func TestWakerCoalesces(t *testing.T) {
 	})
 
 	t.Run("nothing owed sends nothing", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{}
 			_, stop := runWaker(t, r)

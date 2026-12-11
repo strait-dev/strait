@@ -18,11 +18,15 @@ import (
 // TestSecurityNotificationContent pins that a notification repeats an event's
 // ids and status, and never an unbounded copy of the data behind it.
 func TestSecurityNotificationContent(t *testing.T) {
+	t.Parallel()
+
 	big := strings.Repeat("SECRET-BODY-", 4000)
 	// Field order matches the run notification payload: ids first, error last.
 	payload := []byte(`{"event_type":"run.failed","run_id":"run-1","status":"failed","error":"` + big + `"}`)
 
 	t.Run("SEC-035 a slack message carries the event and cuts a huge payload", func(t *testing.T) {
+		t.Parallel()
+
 		body, err := marshalSlackPayload("run.failed", payload)
 		require.NoError(t, err)
 		var msg slackPayload
@@ -35,6 +39,8 @@ func TestSecurityNotificationContent(t *testing.T) {
 	})
 
 	t.Run("SEC-035 a discord message carries the event and cuts a huge payload", func(t *testing.T) {
+		t.Parallel()
+
 		body, err := marshalDiscordPayload("run.failed", payload)
 		require.NoError(t, err)
 		var msg discordPayload
@@ -44,18 +50,24 @@ func TestSecurityNotificationContent(t *testing.T) {
 	})
 
 	t.Run("SEC-035 an email for an unknown event cuts a huge payload", func(t *testing.T) {
+		t.Parallel()
+
 		msg := emailMessageForEvent([]string{"ops@example.com"}, "noreply@example.com", "del-1", "run.failed", payload)
 		assert.Contains(t, msg.Text, "run-1")
 		assert.LessOrEqual(t, len(msg.Text), maxNotificationPayloadBytes+128)
 	})
 
 	t.Run("SEC-035 the cut never splits a multibyte character", func(t *testing.T) {
+		t.Parallel()
+
 		text := boundedPayloadText([]byte(strings.Repeat("é", maxNotificationPayloadBytes)))
 		assert.True(t, strings.HasSuffix(text, notificationTruncatedMarker))
 		assert.NotContains(t, text, "�")
 	})
 
 	t.Run("SEC-035 a cost event email names only its fixed fields", func(t *testing.T) {
+		t.Parallel()
+
 		data, err := json.Marshal(map[string]any{
 			"spike_ratio": 3.2, "today_spend": 100, "avg_7d_spend": 30, "top_contributor": "job-1", "org_id": "org-1",
 			"api_key": "strait_CANARY-NOT-IN-EMAIL", "authorization": "Bearer CANARY-NOT-IN-EMAIL",
@@ -67,6 +79,8 @@ func TestSecurityNotificationContent(t *testing.T) {
 	})
 
 	t.Run("SEC-035 a webhook notification sends the payload signed and never the secret", func(t *testing.T) {
+		t.Parallel()
+
 		const secret = "whsec_CANARY-SIGNING-SECRET"
 		var gotBody []byte
 		var gotHeaders http.Header

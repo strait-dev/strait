@@ -126,7 +126,11 @@ func lookupFrom(values map[string]string) func(string) (string, bool) {
 }
 
 func TestCFG037LegacyVariableNames(t *testing.T) {
+	t.Parallel()
+
 	t.Run("CFG-037 only the old name is set: it works and logs a deprecation naming it", func(t *testing.T) {
+		t.Parallel()
+
 		logger, buf := captureWarnings(t)
 		err := checkLegacyEnvNames(logger, lookupFrom(map[string]string{"EVENT_TRIGGER_RETENTION_DAYS": "77"}))
 		require.NoError(t, err)
@@ -137,6 +141,8 @@ func TestCFG037LegacyVariableNames(t *testing.T) {
 		assert.NotRegexp(t, `\b77\b`, out, "the value is never logged")
 	})
 	t.Run("CFG-037 both set to the same setting: accepted with a warning", func(t *testing.T) {
+		t.Parallel()
+
 		logger, buf := captureWarnings(t)
 		err := checkLegacyEnvNames(logger, lookupFrom(map[string]string{
 			"EVENT_TRIGGER_RETENTION_DAYS": "7", "EVENT_TRIGGER_RETENTION": "168h",
@@ -145,6 +151,8 @@ func TestCFG037LegacyVariableNames(t *testing.T) {
 		assert.Contains(t, buf.String(), "EVENT_TRIGGER_RETENTION_DAYS")
 	})
 	t.Run("CFG-037 both set to different values is an error naming both", func(t *testing.T) {
+		t.Parallel()
+
 		logger, _ := captureWarnings(t)
 		err := checkLegacyEnvNames(logger, lookupFrom(map[string]string{
 			"EVENT_TRIGGER_RETENTION_DAYS": "7", "EVENT_TRIGGER_RETENTION": "24h",
@@ -154,17 +162,22 @@ func TestCFG037LegacyVariableNames(t *testing.T) {
 		assert.Contains(t, err.Error(), "EVENT_TRIGGER_RETENTION_DAYS")
 	})
 	t.Run("CFG-037 only the new name is set: silent", func(t *testing.T) {
+		t.Parallel()
+
 		logger, buf := captureWarnings(t)
 		require.NoError(t, checkLegacyEnvNames(logger, lookupFrom(map[string]string{"EVENT_TRIGGER_RETENTION": "24h"})))
 		assert.Empty(t, buf.String())
 	})
 	t.Run("CFG-037 an empty old name counts as unset", func(t *testing.T) {
+		t.Parallel()
+
 		logger, buf := captureWarnings(t)
 		require.NoError(t, checkLegacyEnvNames(logger, lookupFrom(map[string]string{"EVENT_TRIGGER_RETENTION_DAYS": ""})))
 		assert.Empty(t, buf.String())
 	})
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestCFG044UnknownStraitVariables(t *testing.T) {
 	environ := []string{
 		"STRAIT_TYPO=top-secret-value",

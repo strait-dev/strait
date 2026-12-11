@@ -66,6 +66,8 @@ func TestTransportCredentialsUsePlaintextForLoopback(t *testing.T) {
 }
 
 func TestIsCleanStreamCloseAcceptsLocalShutdownErrors(t *testing.T) {
+	t.Parallel()
+
 	assert.True(t, isCleanStreamClose(io.EOF))
 	assert.True(t, isCleanStreamClose(status.Error(codes.Canceled, "context canceled")))
 	assert.False(t, isCleanStreamClose(status.Error(codes.Unavailable, "down")))
@@ -74,6 +76,8 @@ func TestIsCleanStreamCloseAcceptsLocalShutdownErrors(t *testing.T) {
 }
 
 func TestExecuteAssignmentReturnsDogfoodOutput(t *testing.T) {
+	t.Parallel()
+
 	cfg := config{WorkerID: "worker-1", WorkDelay: time.Nanosecond}
 	assignment := &workerv1.TaskAssignment{
 		RunId:        "run-1",
@@ -101,6 +105,8 @@ func TestExecuteAssignmentReturnsDogfoodOutput(t *testing.T) {
 }
 
 func TestExecuteAssignmentReportsStoppedContext(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 

@@ -23,6 +23,8 @@ func lat(p50, p99 float64) latency {
 }
 
 func TestStepOutJudge(t *testing.T) {
+	t.Parallel()
+
 	rate := area{Kind: kindRate}
 	burst := area{Kind: kindBurst, Budget: 20 * time.Second}
 	tests := []struct {
@@ -102,6 +104,8 @@ func TestStepOutJudge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			step := tt.step
 			step.judge(tt.area)
 			assert.Equal(t, tt.held, step.Held)
@@ -116,7 +120,11 @@ func TestStepOutJudge(t *testing.T) {
 }
 
 func TestStepOutApplyCodes(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 shed and errors are separate shares of the offers", func(t *testing.T) {
+		t.Parallel()
+
 		var s stepOut
 		s.applyCodes(map[string]int{"201": 90, "429": 6, "500": 3, "0": 1}, 100)
 
@@ -127,7 +135,11 @@ func TestStepOutApplyCodes(t *testing.T) {
 }
 
 func TestCellResultFinish(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 the maximum is the last step that held and the common load is the first", func(t *testing.T) {
+		t.Parallel()
+
 		cr := &cellResult{Steps: []stepOut{
 			{Load: 100, Held: true, UnitsPerSec: 98},
 			{Load: 200, Held: true, UnitsPerSec: 195},
@@ -143,6 +155,8 @@ func TestCellResultFinish(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a cell whose first step broke has no maximum", func(t *testing.T) {
+		t.Parallel()
+
 		cr := &cellResult{Steps: []stepOut{{Load: 100, Held: false}}}
 
 		cr.finish()
@@ -160,6 +174,8 @@ func cellOf(area, binary string, max float64, startP99 float64) *cellResult {
 }
 
 func TestCompare(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		c       *cellResult
@@ -189,6 +205,8 @@ func TestCompare(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got := compare(tt.c, tt.other)
 
 			assert.Equal(t, tt.verdict, got.Verdict, got.Why)
@@ -196,6 +214,8 @@ func TestCompare(t *testing.T) {
 	}
 
 	t.Run("LOAD-033 holding a step against a column that held none says so without a ratio", func(t *testing.T) {
+		t.Parallel()
+
 		got := compare(cellOf("a", "v2-head", 50, 50), cellOf("a", "master", 0, 50))
 
 		assert.Equal(t, "better", got.Verdict)
@@ -204,6 +224,8 @@ func TestCompare(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 holding no step against a column that held one is worse", func(t *testing.T) {
+		t.Parallel()
+
 		got := compare(cellOf("a", "v2-head", 0, 50), cellOf("a", "master", 50, 50))
 
 		assert.Equal(t, "worse", got.Verdict)
@@ -211,6 +233,8 @@ func TestCompare(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the tie break reads the latency the area is about", func(t *testing.T) {
+		t.Parallel()
+
 		mk := func(binary string, p99 float64) *cellResult {
 			cr := cellOf("10-api-reads", binary, 800, 5)
 			cr.Common.Latencies["read"] = lat(p99/2, p99)
@@ -225,23 +249,31 @@ func TestCompare(t *testing.T) {
 }
 
 func TestPrimaryLatency(t *testing.T) {
+	t.Parallel()
+
 	for area, want := range map[string]string{
 		"01-http-runs": "start", "07-event-waits": "resume", "10-api-reads": "read",
 		"11-sse-10000": "stream", "09-webhooks": "start", "08-job-chaining": "start",
 	} {
 		t.Run("LOAD-033 "+area, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, want, primaryLatency(area))
 		})
 	}
 }
 
 func TestWorkflowTimings(t *testing.T) {
+	t.Parallel()
+
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
 	steps := diamondShape("job")
 	run := workflowRun{Name: "w1", SentAt: t0}
 
 	t.Run("LOAD-033 roots wait to start and the rest wait behind their dependencies", func(t *testing.T) {
+		t.Parallel()
+
 		calls := map[stepKey]call{
 			{Run: "w1", Step: "a"}: {Arrived: at(10), Answered: at(20)},
 			{Run: "w1", Step: "b"}: {Arrived: at(30), Answered: at(60)},
@@ -258,6 +290,8 @@ func TestWorkflowTimings(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a run with a step that never called has no total", func(t *testing.T) {
+		t.Parallel()
+
 		calls := map[stepKey]call{
 			{Run: "w1", Step: "a"}: {Arrived: at(10), Answered: at(20)},
 			{Run: "w1", Step: "b"}: {Arrived: at(30), Answered: at(60)},
@@ -272,6 +306,8 @@ func TestWorkflowTimings(t *testing.T) {
 }
 
 func TestWorkflowShapes(t *testing.T) {
+	t.Parallel()
+
 	refs := func(steps []workflowStep) []string {
 		out := make([]string, len(steps))
 		for i, s := range steps {
@@ -292,6 +328,8 @@ func TestWorkflowShapes(t *testing.T) {
 	}
 
 	t.Run("LOAD-033 a chain of 50 depends step on step", func(t *testing.T) {
+		t.Parallel()
+
 		steps := chainShape(50)("job")
 
 		require.Len(t, steps, 50)
@@ -301,6 +339,8 @@ func TestWorkflowShapes(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a fan-out of 998 children has a root and a join", func(t *testing.T) {
+		t.Parallel()
+
 		steps := fanShape(998)("job")
 
 		require.Len(t, steps, 1000)
@@ -309,6 +349,8 @@ func TestWorkflowShapes(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the diamond and the 5 level DAG have fan-in at the join", func(t *testing.T) {
+		t.Parallel()
+
 		diamond := diamondShape("job")
 		five := fiveLevelShape("job")
 
@@ -322,7 +364,11 @@ func TestWorkflowShapes(t *testing.T) {
 }
 
 func TestPace(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 pace calls the function at the rate for the hold", func(t *testing.T) {
+		t.Parallel()
+
 		var calls atomic.Int64
 
 		n, first, last := pace(t.Context(), 100, 300*time.Millisecond, func(int) { calls.Add(1) })
@@ -334,12 +380,16 @@ func TestPace(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a load under one a second spaces the calls out", func(t *testing.T) {
+		t.Parallel()
+
 		n, _, _ := pace(t.Context(), 4, 900*time.Millisecond, func(int) {})
 
 		assert.Equal(t, 4, n)
 	})
 
 	t.Run("LOAD-033 a cancelled context stops the offers", func(t *testing.T) {
+		t.Parallel()
+
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
@@ -350,9 +400,13 @@ func TestPace(t *testing.T) {
 }
 
 func TestAreas(t *testing.T) {
+	t.Parallel()
+
 	areas := allAreas()
 
 	t.Run("LOAD-033 every area of the brief has a row", func(t *testing.T) {
+		t.Parallel()
+
 		names := make([]string, 0, len(areas))
 		for _, a := range areas {
 			names = append(names, a.Name)
@@ -363,6 +417,8 @@ func TestAreas(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 names are unique and the steps ascend", func(t *testing.T) {
+		t.Parallel()
+
 		seen := map[string]bool{}
 		for _, a := range areas {
 			assert.False(t, seen[a.Name], "duplicate area %s", a.Name)
@@ -376,6 +432,8 @@ func TestAreas(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 an unknown area is refused", func(t *testing.T) {
+		t.Parallel()
+
 		_, err := selectAreas("01-http-runs,99-nope")
 
 		require.Error(t, err)
@@ -383,6 +441,8 @@ func TestAreas(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 areas are picked in the order named", func(t *testing.T) {
+		t.Parallel()
+
 		got, err := selectAreas("12-tenants, 01-http-runs")
 
 		require.NoError(t, err)
@@ -391,6 +451,8 @@ func TestAreas(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 log drains are skipped with a reason", func(t *testing.T) {
+		t.Parallel()
+
 		got, err := selectAreas("09-log-drains")
 
 		require.NoError(t, err)
@@ -399,7 +461,11 @@ func TestAreas(t *testing.T) {
 }
 
 func TestSink(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 the sink keeps the first delivery of each run", func(t *testing.T) {
+		t.Parallel()
+
 		receiver, err := startSink()
 		require.NoError(t, err)
 		t.Cleanup(func() { receiver.close(context.Background()) })
@@ -427,6 +493,8 @@ func TestSink(t *testing.T) {
 }
 
 func TestRouteName(t *testing.T) {
+	t.Parallel()
+
 	for url, want := range map[string]string{
 		"http://x/v1/runs?limit=50":              "runs_list",
 		"http://x/v1/runs/0198-abc":              "run_detail",
@@ -436,12 +504,16 @@ func TestRouteName(t *testing.T) {
 		"http://x/v1/runs/0198-abc/not-a-stream": "run_detail",
 	} {
 		t.Run("LOAD-033 "+url, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, want, routeName(url))
 		})
 	}
 }
 
 func TestReadStream(t *testing.T) {
+	t.Parallel()
+
 	serve := func(t *testing.T, handler http.HandlerFunc) (string, *http.Client) {
 		t.Helper()
 		srv := httptest.NewServer(handler)
@@ -451,6 +523,8 @@ func TestReadStream(t *testing.T) {
 	sem := make(chan struct{}, 4)
 
 	t.Run("LOAD-033 a stream ends at the event that says the run completed", func(t *testing.T) {
+		t.Parallel()
+
 		url, client := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprint(w, "event: status\ndata: {\"status\":\"running\"}\n\n")
@@ -467,6 +541,8 @@ func TestReadStream(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a stream the server closes early has no terminal event", func(t *testing.T) {
+		t.Parallel()
+
 		url, client := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprint(w, "data: {\"status\":\"running\"}\n\n")
 		})
@@ -478,6 +554,8 @@ func TestReadStream(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a refused open keeps the status and the start of the body", func(t *testing.T) {
+		t.Parallel()
+
 		url, client := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "database admission control throttled", http.StatusTooManyRequests)
 		})
@@ -520,18 +598,26 @@ func capacityCells() []*cellResult {
 }
 
 func TestRoundsFor(t *testing.T) {
+	t.Parallel()
+
 	single := map[string]bool{"11-sse-1000": true}
 
 	t.Run("LOAD-033 a headline area takes every round and a single round area takes one", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, 3, roundsFor("01-http-runs", 3, single))
 		assert.Equal(t, 1, roundsFor("11-sse-1000", 3, single))
 	})
 
 	t.Run("LOAD-033 fewer rounds than one still measure once", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, 1, roundsFor("01-http-runs", 0, nil))
 	})
 
 	t.Run("LOAD-033 the single round list is parsed from the flag", func(t *testing.T) {
+		t.Parallel()
+
 		got := parseSet(" 11-sse-1000, 12-tenants ,")
 
 		assert.Equal(t, map[string]bool{"11-sse-1000": true, "12-tenants": true}, got)
@@ -539,7 +625,11 @@ func TestRoundsFor(t *testing.T) {
 }
 
 func TestCellFile(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a cell file names its round and is read back", func(t *testing.T) {
+		t.Parallel()
+
 		dir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "cells"), 0o755))
 		cr := cellOf("01-http-runs", "master", 200, 50)
@@ -556,6 +646,8 @@ func TestCellFile(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a cell that was not run is not done", func(t *testing.T) {
+		t.Parallel()
+
 		cr := cellOf("01-http-runs", "master", 200, 50)
 		cr.Round = 3
 
@@ -564,15 +656,23 @@ func TestCellFile(t *testing.T) {
 }
 
 func TestMedianAndSpread(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 the median of an odd count is the middle value", func(t *testing.T) {
+		t.Parallel()
+
 		assert.InDelta(t, 5, median([]float64{9, 1, 5}), 1e-9)
 	})
 
 	t.Run("LOAD-033 the median of an even count is the mean of the middle two", func(t *testing.T) {
+		t.Parallel()
+
 		assert.InDelta(t, 2.5, median([]float64{4, 1, 2, 3}), 1e-9)
 	})
 
 	t.Run("LOAD-033 a spread keeps the median, the extremes and the values in round order", func(t *testing.T) {
+		t.Parallel()
+
 		got := spreadOf([]float64{9, 1, 5})
 
 		assert.InDelta(t, 5, got.Median, 1e-9)
@@ -582,6 +682,8 @@ func TestMedianAndSpread(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a spread text shows the range only when the rounds differ", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, "5 (1 to 9)", spreadText(spreadOf([]float64{9, 1, 5})))
 		assert.Equal(t, "7", spreadText(spreadOf([]float64{7, 7, 7})))
 		assert.Equal(t, "7", spreadText(spreadOf([]float64{7})))
@@ -589,6 +691,8 @@ func TestMedianAndSpread(t *testing.T) {
 }
 
 func TestNoisyColumn(t *testing.T) {
+	t.Parallel()
+
 	rounds := func(maxes, p99s []float64) []*cellResult {
 		out := make([]*cellResult, len(maxes))
 		for i := range maxes {
@@ -613,6 +717,8 @@ func TestNoisyColumn(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			noisy, why := noisyColumn(tt.cells)
 
 			assert.Equal(t, tt.noisy, noisy, why)
@@ -624,9 +730,13 @@ func TestNoisyColumn(t *testing.T) {
 }
 
 func TestBuildCapacity(t *testing.T) {
+	t.Parallel()
+
 	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-final": "731614ee2"}, 8)
 
 	t.Run("LOAD-033 the cells of an area are placed under A, B, C and D", func(t *testing.T) {
+		t.Parallel()
+
 		require.Len(t, rep.Areas, 2)
 		httpArea := rep.Areas[0]
 		assert.Equal(t, "01-http-runs", httpArea.Area)
@@ -639,6 +749,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the round with the median maximum load stands for the column", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := rep.Areas[0].Configs["default"]
 
 		assert.Equal(t, 2, cfg.Cells["D"].Round)
@@ -646,6 +758,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a column carries the spread of its rounds", func(t *testing.T) {
+		t.Parallel()
+
 		col := rep.Areas[0].Configs["default"].Columns["D"]
 
 		require.NotNil(t, col)
@@ -662,6 +776,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 D is judged against A, B and C", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := rep.Areas[0].Configs["default"]
 
 		assert.Equal(t, "better", cfg.VsA.Verdict)
@@ -673,6 +789,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 an area with only skipped cells is not compared", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := rep.Areas[1].Configs["default"]
 
 		assert.Equal(t, "n/a", cfg.VsA.Verdict)
@@ -680,6 +798,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the box, the statement count and the binaries are named", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, 4, rep.Box["vcpu"])
 		assert.Equal(t, 8, rep.Box["memory_gb"])
 		assert.Equal(t, "top", rep.Box["statement_track"])
@@ -690,6 +810,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the chart has a row for every column of every area", func(t *testing.T) {
+		t.Parallel()
+
 		var row *chartRow
 		for i := range rep.Chart {
 			if r := &rep.Chart[i]; r.Area == "01-http-runs" && r.Config == "default" && r.Column == "D" {
@@ -708,6 +830,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a column that did not run is in the chart with the reason", func(t *testing.T) {
+		t.Parallel()
+
 		var row *chartRow
 		for i := range rep.Chart {
 			if r := &rep.Chart[i]; r.Area == "09-log-drains" && r.Column == "A" {
@@ -721,6 +845,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the cells kept in the report are trimmed and the recorded cells are not", func(t *testing.T) {
+		t.Parallel()
+
 		cells := capacityCells()
 		trimmed := buildCapacity(cells, nil, 8).Areas[0].Configs["default"].Cells["A"]
 
@@ -732,6 +858,8 @@ func TestBuildCapacity(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a noisy column marks the verdicts that read it", func(t *testing.T) {
+		t.Parallel()
+
 		cells := capacityCells()
 		cells[3].MaxLoad, cells[3].Common.Latencies["start"] = 120, lat(20, 40)
 		cells[4].MaxLoad, cells[4].Common.Latencies["start"] = 520, lat(20, 40)
@@ -746,6 +874,8 @@ func TestBuildCapacity(t *testing.T) {
 }
 
 func TestRenderCapacityMarkdown(t *testing.T) {
+	t.Parallel()
+
 	rep := buildCapacity(capacityCells(), map[string]string{"master": "ac094a3c8", "v2-final": "731614ee2"}, 8)
 	var out bytes.Buffer
 
@@ -753,11 +883,15 @@ func TestRenderCapacityMarkdown(t *testing.T) {
 	md := out.String()
 
 	t.Run("LOAD-033 the report states the box so the figures read as relative", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "4 vCPU and 8 GB")
 		assert.Contains(t, md, "relative")
 	})
 
 	t.Run("LOAD-033 each area has a table with the four binaries and three comparisons", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "## 01-http-runs")
 		assert.Contains(t, md, "| Figure | A | B | C | D | D vs A | D vs B | D vs C |")
 		assert.Contains(t, md, "| Max sustainable load | 200 | 300 | 400 | 500 (480 to 520) | +150% | +67% | +25% |")
@@ -767,6 +901,8 @@ func TestRenderCapacityMarkdown(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the summary lists every area and a skipped area says why", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "## Summary")
 		assert.Contains(t, md, "| Area | Unit | A max | B max | C max | D max | D vs A | D vs B | D vs C |")
 		assert.Contains(t, md, "Log drain deliveries")
@@ -774,29 +910,43 @@ func TestRenderCapacityMarkdown(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the cost summary compares statements and Postgres CPU per unit", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "## Cost per unit at the common load")
 		assert.Contains(t, md, "| Area | Statements A | Statements B | Statements C | Statements D | PG CPU ms A | PG CPU ms B | PG CPU ms C | PG CPU ms D |")
 	})
 
 	t.Run("LOAD-033 the step that broke each binary is named", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "400: start p99 5384 ms")
 	})
 
 	t.Run("LOAD-033 extra figures of the cells get their own rows", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "never_started (extra)")
 	})
 
 	t.Run("LOAD-033 the stage latencies of a start get their own rows", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "Stage: queued to claimed")
 	})
 
 	t.Run("LOAD-033 the statement count is stated", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Contains(t, md, "statements are counted per client round trip")
 	})
 }
 
 func TestWriteCapacityNotes(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 the hand written notes follow the generated report", func(t *testing.T) {
+		t.Parallel()
+
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "capacity-notes.md"), []byte("## Next improvements\n\n1. Fix the thing.\n"), 0o600))
 		rep := buildCapacity(capacityCells(), nil, 8)
@@ -814,6 +964,8 @@ func TestWriteCapacityNotes(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a report without notes is still written", func(t *testing.T) {
+		t.Parallel()
+
 		dir := t.TempDir()
 		rep := buildCapacity(capacityCells(), nil, 8)
 
@@ -824,7 +976,11 @@ func TestWriteCapacityNotes(t *testing.T) {
 }
 
 func TestRoundFigures(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a measured figure keeps five significant digits and whole numbers stay whole", func(t *testing.T) {
+		t.Parallel()
+
 		got, err := roundFigures(map[string]any{"cpu": 49.881784008640075, "n": 600, "load": 12.5, "nested": []float64{0.123456789}})
 
 		require.NoError(t, err)
@@ -835,6 +991,8 @@ func TestRoundFigures(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the written report is rounded", func(t *testing.T) {
+		t.Parallel()
+
 		dir := t.TempDir()
 		cells := capacityCells()
 		cells[0].MaxUnitsPerSec = 194.123456789
@@ -850,6 +1008,8 @@ func TestRoundFigures(t *testing.T) {
 }
 
 func TestFnum(t *testing.T) {
+	t.Parallel()
+
 	for v, want := range map[float64]string{0: "0", 0.456: "0.46", 12.34: "12.3", 123.4: "123", 12345.6: "12346", 50: "50", 1: "1"} {
 		assert.Equal(t, want, fnum(v))
 	}

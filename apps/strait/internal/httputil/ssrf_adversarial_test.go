@@ -14,6 +14,8 @@ import (
 // TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044 is a comprehensive adversarial test that tries every
 // known SSRF bypass technique against ValidateExternalURL. Each subtest represents
 // a real-world attack vector. If any of these pass (return nil), we have a bypass.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
@@ -167,6 +169,8 @@ func TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044(
 }
 
 // TestSSRF_ValidURLsAccepted_DISP032_DISP046 ensures we do not break legitimate external URLs.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestSSRF_ValidURLsAccepted_DISP032_DISP046(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost

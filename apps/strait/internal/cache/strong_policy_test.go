@@ -7,6 +7,8 @@ import (
 )
 
 func TestStrongNamespacePoliciesCoverRequiredNamespaces(t *testing.T) {
+	t.Parallel()
+
 	required := map[string]bool{
 		"authn_keys":           false,
 		"permission":           false,

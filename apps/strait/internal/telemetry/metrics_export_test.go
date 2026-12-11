@@ -16,6 +16,8 @@ import (
 // TestOBS025_MetricsAreExposedInPrometheusFormatOnly pins the export path: the
 // Prometheus handler serves the instruments, with tenant labels removed, and
 // there is no OTLP metric push to keep in step with it.
+//
+//nolint:paralleltest,tparallel // replaces the global meter provider
 func TestOBS025_MetricsAreExposedInPrometheusFormatOnly(t *testing.T) {
 	m, handler, shutdown, err := InitMetrics("obs025-svc", "test")
 	require.NoError(t, err)

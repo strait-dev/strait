@@ -53,6 +53,8 @@ func TestCaptureRuntimeProfiles_WritesRequestedArtifacts(t *testing.T) {
 }
 
 func TestCaptureRuntimeProfiles_DefaultKinds(t *testing.T) {
+	t.Parallel()
+
 	artifacts, err := CaptureRuntimeProfiles(context.Background(), RuntimeProfileCapture{
 		Name:        "default profiles",
 		Dir:         t.TempDir(),
@@ -82,6 +84,8 @@ func TestCaptureRuntimeProfiles_DefaultKinds(t *testing.T) {
 }
 
 func TestCaptureRuntimeProfiles_CPUWorkError(t *testing.T) {
+	t.Parallel()
+
 	workErr := errors.New("load generator failed")
 	_, err := CaptureRuntimeProfiles(context.Background(), RuntimeProfileCapture{
 		Name:        "cpu failure",
@@ -97,6 +101,8 @@ func TestCaptureRuntimeProfiles_CPUWorkError(t *testing.T) {
 }
 
 func TestCaptureRuntimeProfiles_CPUContextCanceled(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -111,6 +117,8 @@ func TestCaptureRuntimeProfiles_CPUContextCanceled(t *testing.T) {
 }
 
 func TestCaptureRuntimeProfiles_TraceWorkError(t *testing.T) {
+	t.Parallel()
+
 	workErr := errors.New("trace workload failed")
 	_, err := CaptureRuntimeProfiles(context.Background(), RuntimeProfileCapture{
 		Name:  "trace failure",

@@ -45,6 +45,8 @@ func configWithSecrets(t *testing.T) (*Config, []string) {
 }
 
 func TestCFG021SecretsAreRedactedInEveryForm(t *testing.T) {
+	t.Parallel()
+
 	cfg, sentinels := configWithSecrets(t)
 
 	//nolint:gocritic // each fmt verb is a form under test; String() would not exercise it
@@ -70,6 +72,8 @@ func TestCFG021SecretsAreRedactedInEveryForm(t *testing.T) {
 	}
 	for name, render := range forms {
 		t.Run("CFG-021 "+name, func(t *testing.T) {
+			t.Parallel()
+
 			out := render()
 			require.NotEmpty(t, out)
 			for _, s := range sentinels {
@@ -87,6 +91,8 @@ func slogOutput[H slog.Handler](newHandler func(w io.Writer, o *slog.HandlerOpti
 }
 
 func TestCFG022PublicFieldsAreVisibleInEveryForm(t *testing.T) {
+	t.Parallel()
+
 	cfg := &Config{Mode: "api", Port: 9191}
 	assert.Contains(t, cfg.String(), "Mode=api")
 	assert.Contains(t, cfg.String(), "Port=9191")
@@ -113,6 +119,8 @@ var publicSecretLikeNames = map[string]string{
 }
 
 func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {
+	t.Parallel()
+
 	typ := reflect.TypeFor[Config]()
 	for _, f := range configFields() {
 		tag, tagged := f.Tag.Lookup("secret")
@@ -123,6 +131,8 @@ func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {
 			continue
 		}
 		t.Run("CFG-023 "+f.Name, func(t *testing.T) {
+			t.Parallel()
+
 			require.True(t, tagged, "field %s looks secret: tag it secret:\"true\", or secret:\"false\" with a reason in publicSecretLikeNames", f.Name)
 			if tag == "false" {
 				_, listed := publicSecretLikeNames[f.Name]
@@ -138,6 +148,8 @@ func TestCFG023EverySecretLikeFieldIsMarked(t *testing.T) {
 }
 
 func TestCFG023EveryTaggedSecretIsHiddenFromRedacted(t *testing.T) {
+	t.Parallel()
+
 	cfg, _ := configWithSecrets(t)
 	r := cfg.Redacted()
 	for _, f := range configFields() {

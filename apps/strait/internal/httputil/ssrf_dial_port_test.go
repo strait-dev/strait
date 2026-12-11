@@ -11,6 +11,8 @@ import (
 // A listed name skips the port list when it is registered with a private answer.
 // The answer can change before the dial, so the dial holds a public destination
 // to the port list itself.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT282_DialHoldsAPublicAnswerToThePortList(t *testing.T) {
 	const public, private = "93.184.216.34", "10.20.4.5"
 	const host = "collector.corp.example"

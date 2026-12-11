@@ -586,6 +586,7 @@ func TestOBS034_CanceledRequestContextIsNotReported(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // initializes the global Sentry client
 func TestOBS034_RecoveredPanicIsCapturedWithStack(t *testing.T) {
 	collector := &sentryEventCollector{}
 	require.NoError(t, sentry.Init(sentry.ClientOptions{

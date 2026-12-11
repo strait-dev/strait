@@ -1504,6 +1504,7 @@ func TestWithHTTPTransport_DefaultValues(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
 func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime_EVT244(t *testing.T) {
 	// Not parallel: replaces package-level DNS resolver used by httputil.
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
@@ -1838,6 +1839,8 @@ func TestProcessBatch_BatchByURL_SingleDeliveryNotBatched(t *testing.T) {
 }
 
 func TestProcessBatch_BatchByURL_SubscriptionDeliveriesStaySignedAndUnbatched(t *testing.T) {
+	t.Parallel()
+
 	var requestCount atomic.Int32
 	var sawBatchHeader atomic.Bool
 	var sawUnsigned atomic.Bool

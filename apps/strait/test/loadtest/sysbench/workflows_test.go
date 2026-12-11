@@ -12,7 +12,11 @@ import (
 )
 
 func TestStepCalls(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 step calls are indexed by workflow run and step ref and others are counted", func(t *testing.T) {
+		t.Parallel()
+
 		ep, err := startEndpoint(true)
 		require.NoError(t, err)
 		t.Cleanup(func() { ep.close(t.Context()) })
@@ -41,14 +45,22 @@ func TestStepCalls(t *testing.T) {
 }
 
 func TestStepRefs(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 refs sort in step order", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Less(t, stepRef(9), stepRef(10))
 		assert.Less(t, childRef(99), childRef(100))
 	})
 }
 
 func TestStartWorkflowRuns(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a trigger the server sheds is repeated until it is accepted", func(t *testing.T) {
+		t.Parallel()
+
 		var mu sync.Mutex
 		var requests int
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -73,6 +85,8 @@ func TestStartWorkflowRuns(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a trigger refused on every attempt is counted as failed", func(t *testing.T) {
+		t.Parallel()
+
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "database admission control throttled", http.StatusTooManyRequests)
 		}))

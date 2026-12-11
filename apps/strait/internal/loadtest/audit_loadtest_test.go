@@ -35,6 +35,8 @@ func buildEvent(i int) *domain.AuditEvent {
 // when the store is healthy. The buffer is sized to n+1024 so even under CI
 // race-detector overhead the drainer cannot fall behind enough to cause drops.
 func TestAuditLoad_Burst(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("skipping audit burst load test in -short mode")
 	}
@@ -86,6 +88,8 @@ func TestAuditLoad_Burst(t *testing.T) {
 // for 30s then recovers. Asserts events land in the DLQ during the outage
 // and that a simulated reclaimer drains them within 60s of recovery.
 func TestAuditLoad_StoreDown(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("skipping audit store-down chaos test in -short mode")
 	}
@@ -168,6 +172,8 @@ loop:
 // breaker opens, chain persistence remains unaffected, and the SIEM
 // sub-DLQ grows bounded (<= deadletter.SIEMFailureCapacity = 1024).
 func TestAuditLoad_SIEMDown(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("skipping audit SIEM-down chaos test in -short mode")
 	}

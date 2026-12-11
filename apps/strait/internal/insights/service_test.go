@@ -52,13 +52,21 @@ func (f *fakeSettingsStore) ListOrgIDsWithCost(context.Context, time.Time) ([]st
 }
 
 func TestNewService_NilStoreReturnsNilService(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 a nil store yields a nil service", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Nil(t, NewService(nil))
 	})
 }
 
 func TestService_ConfigFor(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 an org without a row gets the default thresholds", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{})
 
 		cfg, err := svc.ConfigFor(context.Background(), "org-1")
@@ -67,6 +75,8 @@ func TestService_ConfigFor(t *testing.T) {
 	})
 
 	t.Run("INS-074 an org row replaces the warning and critical multiples", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{settings: map[string]AnomalyConfig{"org-1": {WarningThreshold: 2, CriticalThreshold: 4}}})
 
 		cfg, err := svc.ConfigFor(context.Background(), "org-1")
@@ -78,6 +88,8 @@ func TestService_ConfigFor(t *testing.T) {
 	})
 
 	t.Run("INS-074 another org keeps the defaults", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{settings: map[string]AnomalyConfig{"org-1": {WarningThreshold: 2, CriticalThreshold: 4}}})
 
 		cfg, err := svc.ConfigFor(context.Background(), "org-2")
@@ -86,6 +98,8 @@ func TestService_ConfigFor(t *testing.T) {
 	})
 
 	t.Run("INS-074 a stored value of zero falls back to the default for that multiple", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{settings: map[string]AnomalyConfig{"org-1": {CriticalThreshold: 6}}})
 
 		cfg, err := svc.ConfigFor(context.Background(), "org-1")
@@ -95,6 +109,8 @@ func TestService_ConfigFor(t *testing.T) {
 	})
 
 	t.Run("a store failure is returned", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("boom")
 		svc := NewService(&fakeSettingsStore{getErr: boom})
 
@@ -104,7 +120,11 @@ func TestService_ConfigFor(t *testing.T) {
 }
 
 func TestService_SetAnomalyConfig(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 valid thresholds are stored and read back", func(t *testing.T) {
+		t.Parallel()
+
 		store := &fakeSettingsStore{}
 		svc := NewService(store)
 
@@ -116,6 +136,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 	})
 
 	t.Run("INS-074 the floor is stored, kept when omitted, and can be zero", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{})
 		floorAfter := func(floor *int64) int64 {
 			require.NoError(t, svc.SetAnomalyConfig(context.Background(), "org-1", 2, 8, floor))
@@ -130,6 +152,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 	})
 
 	t.Run("INS-074 a floor outside its range is rejected and nothing is stored", func(t *testing.T) {
+		t.Parallel()
+
 		store := &fakeSettingsStore{}
 		svc := NewService(store)
 
@@ -140,6 +164,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 	})
 
 	t.Run("INS-071 setting only the floor leaves the default severity rule", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{})
 		require.NoError(t, svc.SetAnomalyConfig(context.Background(), "org-1", 3, 10, new(int64(0))))
 
@@ -150,6 +176,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 	})
 
 	t.Run("INS-074 a warning at or below 1 is rejected and nothing is stored", func(t *testing.T) {
+		t.Parallel()
+
 		store := &fakeSettingsStore{}
 		svc := NewService(store)
 
@@ -158,6 +186,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 	})
 
 	t.Run("INS-074 a critical at or below the warning is rejected and nothing is stored", func(t *testing.T) {
+		t.Parallel()
+
 		store := &fakeSettingsStore{}
 		svc := NewService(store)
 
@@ -166,6 +196,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 	})
 
 	t.Run("a store failure is returned", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("boom")
 		svc := NewService(&fakeSettingsStore{setErr: boom})
 
@@ -174,6 +206,8 @@ func TestService_SetAnomalyConfig(t *testing.T) {
 }
 
 func TestService_DetectAnomalies(t *testing.T) {
+	t.Parallel()
+
 	today := time.Now().UTC()
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -188,6 +222,8 @@ func TestService_DetectAnomalies(t *testing.T) {
 	})
 
 	t.Run("INS-074 a 2x spike is below the default warning and raises no alert", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{usageRecords: records})
 
 		alerts, err := svc.DetectAnomalies(context.Background(), "org-1")
@@ -196,6 +232,8 @@ func TestService_DetectAnomalies(t *testing.T) {
 	})
 
 	t.Run("INS-074 the same spike raises a warning under the org's lower threshold", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{
 			usageRecords: records,
 			settings:     map[string]AnomalyConfig{"org-1": {WarningThreshold: 1.5, CriticalThreshold: 4}},
@@ -208,6 +246,8 @@ func TestService_DetectAnomalies(t *testing.T) {
 	})
 
 	t.Run("a threshold read failure stops detection", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(&fakeSettingsStore{getErr: errors.New("boom")})
 
 		_, err := svc.DetectAnomalies(context.Background(), "org-1")

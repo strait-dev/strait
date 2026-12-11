@@ -10,6 +10,8 @@ import (
 )
 
 func TestFakeSequin(t *testing.T) {
+	t.Parallel()
+
 	sequin, err := startFakeSequin()
 	require.NoError(t, err)
 	t.Cleanup(sequin.close)
@@ -26,12 +28,16 @@ func TestFakeSequin(t *testing.T) {
 	}
 
 	t.Run("LOAD-033 the service is healthy", func(t *testing.T) {
+		t.Parallel()
+
 		status, _ := get(http.MethodGet, "/health")
 
 		assert.Equal(t, http.StatusOK, status)
 	})
 
 	t.Run("LOAD-033 the consumer is active and healthy", func(t *testing.T) {
+		t.Parallel()
+
 		status, body := get(http.MethodGet, "/api/sinks/"+sequinConsumer)
 
 		assert.Equal(t, http.StatusOK, status)
@@ -40,6 +46,8 @@ func TestFakeSequin(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a receive returns no message", func(t *testing.T) {
+		t.Parallel()
+
 		status, body := get(http.MethodPost, "/api/http_pull_consumers/"+sequinConsumer+"/receive")
 
 		assert.Equal(t, http.StatusOK, status)
@@ -47,6 +55,8 @@ func TestFakeSequin(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the settings name the fake", func(t *testing.T) {
+		t.Parallel()
+
 		settings := sequin.settings()
 
 		assert.Equal(t, sequin.URL, settings["SEQUIN_BASE_URL"])

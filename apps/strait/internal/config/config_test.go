@@ -27,6 +27,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_Defaults_CFG001(t *testing.T) {
 	setRequiredEnv(t)
 
@@ -144,6 +145,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 	t.Run("REST-107 no per-key or per-project limit is on until an operator sets one", func(t *testing.T) {
 		setRequiredEnv(t)
@@ -176,6 +178,7 @@ func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_DefaultBooleans_CFG002(t *testing.T) {
 	setRequiredEnv(t)
 
@@ -220,6 +223,7 @@ func TestLoad_DefaultBooleans_CFG002(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_RequiredFields_CFG008(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -504,6 +508,7 @@ func TestLoad_ValidConfig(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_WebhookConcurrencyDefault_CFG004(t *testing.T) {
 	setRequiredEnv(t)
 
@@ -533,6 +538,7 @@ func TestLoad_WebhookConcurrencyFromEnv(t *testing.T) {
 	assert.Equal(t, 100, cfg.WebhookConcurrency)
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_MaxBulkTriggerItemsDefault(t *testing.T) {
 	setRequiredEnv(t)
 
@@ -541,6 +547,7 @@ func TestLoad_MaxBulkTriggerItemsDefault(t *testing.T) {
 	assert.Equal(t, 500, cfg.MaxBulkTriggerItems)
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_DurationOverrides_CFG005(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("HEARTBEAT_INTERVAL", "10s")
@@ -801,6 +808,7 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_OIDCValidation_CFG028(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1069,6 +1077,8 @@ func TestLoad_InvalidRedisURL(t *testing.T) {
 // checkout (e.g. from a packaged tarball) the file may not be findable —
 // in that case the test is skipped with a diagnostic listing the search path.
 func TestEnvExample_ListsAllAuditVars(t *testing.T) {
+	t.Parallel()
+
 	required := []string{
 		"AUDIT_RETENTION_DEFAULT_DAYS",
 		"AUDIT_ASYNC_BUFFER_SIZE",

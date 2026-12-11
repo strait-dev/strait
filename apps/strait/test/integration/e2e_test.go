@@ -262,6 +262,8 @@ func (ep *jobEndpoint) getErrors() []string {
 // TestEndToEndJobExecution creates a real job, triggers it, and verifies the
 // full lifecycle: dispatch → SDK callbacks → completion → verify run state.
 func TestEndToEndJobExecution(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run end-to-end tests")
 	}
@@ -412,6 +414,8 @@ func TestEndToEndJobExecution(t *testing.T) {
 
 // TestEndToEndWorkflowExecution tests a 2-step workflow with real execution.
 func TestEndToEndWorkflowExecution(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run end-to-end tests")
 	}
@@ -520,6 +524,8 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 
 // TestEndToEndStressLoop runs the job execution test repeatedly.
 func TestEndToEndStressLoop(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run end-to-end tests")
 	}

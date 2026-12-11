@@ -124,6 +124,8 @@ func hitSites(t *testing.T) (sites map[string][]string, other []string) {
 // arm a kill that never fires; a second site would make "after the claim"
 // mean two places.
 func TestEveryPointHasOneCallSite(t *testing.T) {
+	t.Parallel()
+
 	constants := pointConstants(t)
 	sites, other := hitSites(t)
 

@@ -11,6 +11,8 @@ import (
 )
 
 func TestParsePath(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		path  string
@@ -26,6 +28,8 @@ func TestParsePath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			delay, tag := parsePath(tt.path)
 
 			assert.Equal(t, tt.delay, delay)
@@ -35,7 +39,11 @@ func TestParsePath(t *testing.T) {
 }
 
 func TestEndpointRecordsFirstCallPerRun(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a repeated run id is counted as a duplicate and keeps the first arrival", func(t *testing.T) {
+		t.Parallel()
+
 		ep, err := startEndpoint(true)
 		require.NoError(t, err)
 		t.Cleanup(func() { ep.close(t.Context()) })
@@ -66,6 +74,8 @@ func TestEndpointRecordsFirstCallPerRun(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the answer waits for the delay in the path", func(t *testing.T) {
+		t.Parallel()
+
 		ep, err := startEndpoint(false)
 		require.NoError(t, err)
 		t.Cleanup(func() { ep.close(t.Context()) })

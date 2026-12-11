@@ -19,7 +19,11 @@ func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {
 }
 
 func TestCLI(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-052 a clean run exits 0 and says so", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		code, out, _ := runCLI(t, "-coverage", f.coverage, "-src", f.src)
 		assert.Equal(t, 0, code, out)
@@ -27,6 +31,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 any problem exits 1 and prints it as file:line [rule] message", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "(33%)", "(34%)")
 		code, out, _ := runCLI(t, "-coverage", f.coverage, "-src", f.src)
@@ -38,6 +44,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 only the first 20 problems are printed", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		a := f.spec("alpha")
 		for i := range 30 {
@@ -55,6 +63,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 -max 0 prints every problem", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		a := f.spec("alpha")
 		for i := range 25 {
@@ -70,6 +80,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 a missing coverage directory exits 1", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		code, out, _ := runCLI(t, "-coverage", f.root+"/nowhere", "-src", f.src)
 		assert.Equal(t, 1, code)
@@ -77,6 +89,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 a missing Go source root exits 1", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		code, out, _ := runCLI(t, "-coverage", f.coverage, "-src", f.root+"/nowhere")
 		assert.Equal(t, 1, code)
@@ -84,17 +98,23 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 a missing flag exits 2 with the usage", func(t *testing.T) {
+		t.Parallel()
+
 		code, _, errOut := runCLI(t, "-coverage", "x")
 		assert.Equal(t, 2, code)
 		assert.Contains(t, errOut, "usage: coveragecheck")
 	})
 
 	t.Run("TOOL-052 an unknown flag exits 2", func(t *testing.T) {
+		t.Parallel()
+
 		code, _, _ := runCLI(t, "-nope")
 		assert.Equal(t, 2, code)
 	})
 
 	t.Run("TOOL-052 -skip drops the named rules and rejects unknown ones", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "(33%)", "(34%)")
 		code, out, _ := runCLI(t, "-coverage", f.coverage, "-src", f.src, "-skip", "summary")
@@ -106,6 +126,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 problems are sorted by file, line, and rule", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/beta.md", "(100%)", "(99%)")
 		f.edit("coverage/alpha.md", "(33%)", "(34%)")
@@ -118,6 +140,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("TOOL-052 about 700 rows are checked in well under 10 seconds", func(t *testing.T) {
+		t.Parallel()
+
 		root := t.TempDir()
 		big := &fixture{t: t, root: root, coverage: root + "/coverage", src: root + "/src"}
 		const files, perFile = 7, 100

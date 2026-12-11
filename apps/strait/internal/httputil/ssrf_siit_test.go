@@ -10,6 +10,8 @@ import (
 
 // A stateless translator turns ::ffff:0:a.b.c.d into a.b.c.d, so the
 // IPv4-translated form reaches what the embedded address reaches.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT283_IPv4TranslatedFormNeverReachesTheEmbeddedAddress(t *testing.T) {
 	const metadata = "::ffff:0:a9fe:a9fe"
 

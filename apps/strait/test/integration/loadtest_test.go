@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+//nolint:paralleltest,tparallel // reads process-wide memory
 func TestLoadTestMassiveParallel(t *testing.T) {
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run")
@@ -219,6 +220,8 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 }
 
 func TestLoadTestRapidFireSameJob(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run")
 	}
@@ -327,6 +330,8 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 }
 
 func TestLoadTestWorkflowFanOut(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run")
 	}
@@ -454,6 +459,8 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 }
 
 func TestLoadTestAPIEndpointStress(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run")
 	}

@@ -44,6 +44,8 @@ func sendOne(svc *Service, endpoint string) error {
 }
 
 func TestDrainRunEvents_ListedPrivateEndpointIsDelivered_EVT271(t *testing.T) {
+	t.Parallel()
+
 	endpoint, _, hits := privateDrainServer(t)
 
 	svc := NewService(httputil.Allowing(listAllowed(t, "127.0.0.0/8")))
@@ -52,9 +54,13 @@ func TestDrainRunEvents_ListedPrivateEndpointIsDelivered_EVT271(t *testing.T) {
 }
 
 func TestDrainRunEvents_UnlistedPrivateEndpointIsRefused_EVT272(t *testing.T) {
+	t.Parallel()
+
 	endpoint, _, hits := privateDrainServer(t)
 
 	t.Run("EVT-272 a list that does not cover the endpoint refuses it", func(t *testing.T) {
+		t.Parallel()
+
 		svc := NewService(httputil.Allowing(listAllowed(t, "10.20.0.0/16")))
 		err := sendOne(svc, endpoint)
 		require.Error(t, err)
@@ -63,6 +69,8 @@ func TestDrainRunEvents_UnlistedPrivateEndpointIsRefused_EVT272(t *testing.T) {
 	})
 
 	t.Run("EVT-272 no list keeps the refusal", func(t *testing.T) {
+		t.Parallel()
+
 		err := sendOne(NewService(httputil.Strict()), endpoint)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "drain endpoint rejected")
@@ -70,6 +78,7 @@ func TestDrainRunEvents_UnlistedPrivateEndpointIsRefused_EVT272(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
 func TestDrainRunEvents_NameResolvingIntoListedRange_EVT273(t *testing.T) {
 	_, port, hits := privateDrainServer(t)
 	resolved := "127.0.0.1"
@@ -96,6 +105,7 @@ func TestDrainRunEvents_NameResolvingIntoListedRange_EVT273(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
 func TestDrainRunEvents_RebindingAfterValidationIsRefusedAtDial_EVT273(t *testing.T) {
 	_, port, hits := privateDrainServer(t)
 	var lookups atomic.Int32

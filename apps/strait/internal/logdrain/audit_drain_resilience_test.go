@@ -49,6 +49,7 @@ func sampleEvent(id string) domain.AuditEvent {
 	}
 }
 
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_RetryOn5xx(t *testing.T) {
 	shrinkBackoffForTest(t, 30*time.Second)
 
@@ -77,6 +78,7 @@ func TestAuditSIEMDrain_RetryOn5xx(t *testing.T) {
 		drain.DrainedFailureCount())
 }
 
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_NoRetryOn4xx(t *testing.T) {
 	shrinkBackoffForTest(t, 30*time.Second)
 
@@ -108,6 +110,7 @@ func TestAuditSIEMDrain_NoRetryOn4xx(t *testing.T) {
 		"ev-1")
 }
 
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_CircuitOpens(t *testing.T) {
 	shrinkBackoffForTest(t, 30*time.Second)
 
@@ -146,6 +149,7 @@ func TestAuditSIEMDrain_CircuitOpens(t *testing.T) {
 	require.Equal(t, "circuit_open", classifyForwardError(err))
 }
 
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_CircuitHalfOpenRecovery(t *testing.T) {
 	shrinkBackoffForTest(t, 100*time.Millisecond)
 
@@ -205,6 +209,8 @@ func TestAuditSIEMDrain_CircuitHalfOpenRecovery(t *testing.T) {
 // through the full closed -> open -> half_open -> closed cycle and
 // asserts BreakerState() observes each transition. This is the contract
 // the strait_audit_siem_breaker_state observable gauge depends on.
+//
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_BreakerStateTransitionsCycle(t *testing.T) {
 	shrinkBackoffForTest(t, 100*time.Millisecond)
 
@@ -242,6 +248,7 @@ func TestAuditSIEMDrain_BreakerStateTransitionsCycle(t *testing.T) {
 	require.Equal(t, BreakerStateClosed, drain.BreakerState())
 }
 
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_JitterBackoffBounded(t *testing.T) {
 	shrinkBackoffForTest(t, 30*time.Second)
 
@@ -263,6 +270,8 @@ func TestAuditSIEMDrain_JitterBackoffBounded(t *testing.T) {
 // cancellation from the caller does not consume the retry budget or
 // flip the circuit breaker. Only one upstream call is made, the
 // breaker stays closed, and the batch lands in the sub-DLQ once.
+//
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_ContextCanceled_NoRetry(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
@@ -310,6 +319,8 @@ func TestAuditSIEMDrain_ContextCanceled_NoRetry(t *testing.T) {
 // deterministic request-construction failure (malformed endpoint URL)
 // results in exactly one attempt — retries would reproduce the same
 // error and waste budget. The breaker must also stay closed.
+//
+//nolint:paralleltest,tparallel // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_RequestConstructError_NoRetry(t *testing.T) {
 	shrinkBackoffForTest(t, 30*time.Second)
 

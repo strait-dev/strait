@@ -16,6 +16,8 @@ func disableSentryForTest() func() {
 }
 
 func TestSentryBreadcrumbsOffRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	ctx, hub := contextWithSentryHub()
 	restore := disableSentryForTest()
 	t.Cleanup(restore)
@@ -42,6 +44,8 @@ func scrubSecretsReference(s string) string {
 // The guards are an optimization only: for any input ScrubSecrets must return
 // what running every pattern returns.
 func TestScrubSecretsGuardsMatchEveryPattern(t *testing.T) {
+	t.Parallel()
+
 	inputs := []string{
 		"", "plain text", "redis command", "x=1", "a = b", "id = $1",
 		"postgres://u:p@h/db", "REDIS://not-lowercase", "redis://h:6379",

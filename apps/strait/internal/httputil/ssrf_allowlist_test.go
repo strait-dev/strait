@@ -18,7 +18,11 @@ func mustAllowlist(t *testing.T, entries ...string) *PrivateAllowlist {
 }
 
 func TestEVT275_ParsePrivateAllowlist(t *testing.T) {
+	t.Parallel()
+
 	t.Run("EVT-275 no entries is no list", func(t *testing.T) {
+		t.Parallel()
+
 		for _, entries := range [][]string{nil, {}, {"", "  "}} {
 			allow, err := ParsePrivateAllowlist(entries)
 			require.NoError(t, err)
@@ -28,6 +32,8 @@ func TestEVT275_ParsePrivateAllowlist(t *testing.T) {
 	})
 
 	t.Run("EVT-275 hosts, addresses, and ranges parse", func(t *testing.T) {
+		t.Parallel()
+
 		allow := mustAllowlist(t, " 10.20.0.0/16 ", "192.168.1.9", "fd12::/64", "Loki.Internal.", "collector_1")
 		assert.False(t, allow.IsEmpty())
 		assert.True(t, allow.permitsName("loki.internal"), "a name is lower-cased and loses its trailing dot")
@@ -36,6 +42,8 @@ func TestEVT275_ParsePrivateAllowlist(t *testing.T) {
 	})
 
 	t.Run("EVT-275 a typo fails instead of widening or narrowing the list", func(t *testing.T) {
+		t.Parallel()
+
 		for _, entry := range []string{
 			"10.0.0.0/33", "10.0.0.0/", "*", "*.internal", "http://loki.internal", "loki.internal:3100",
 			"loki internal", "user@loki.internal", "loki.internal/path", "0x7f.1", "2130706433", "..", ".a",
@@ -47,6 +55,7 @@ func TestEVT275_ParsePrivateAllowlist(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT271_ListedPrivateDestinationIsDialed(t *testing.T) {
 	allow := mustAllowlist(t, "10.20.0.0/16", "192.168.1.9", "127.0.0.0/8", "fd12::/64")
 
@@ -80,6 +89,8 @@ func TestEVT271_ListedPrivateDestinationIsDialed(t *testing.T) {
 }
 
 func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
+	t.Parallel()
+
 	allow := mustAllowlist(t, "10.20.0.0/16")
 
 	for name, address := range map[string]string{
@@ -89,6 +100,8 @@ func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
 		"IPv4-mapped outside":       "[::ffff:10.21.0.1]:3100",
 	} {
 		t.Run("EVT-272 dial "+name, func(t *testing.T) {
+			t.Parallel()
+
 			rec := &dialRecorder{}
 			dial := safeDialContext(allow, rec.dial)
 			_, err := dial(context.Background(), "tcp", address)
@@ -99,6 +112,8 @@ func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
 	}
 
 	t.Run("EVT-272 an empty list refuses what it always refused", func(t *testing.T) {
+		t.Parallel()
+
 		rec := &dialRecorder{}
 		dial := safeDialContext(nil, rec.dial)
 		_, err := dial(context.Background(), "tcp", "10.20.4.5:3100")
@@ -108,12 +123,15 @@ func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
 	})
 
 	t.Run("EVT-272 registration refuses an unlisted literal and localhost", func(t *testing.T) {
+		t.Parallel()
+
 		for _, u := range []string{"http://10.21.0.1/push", "http://127.0.0.1/push", "http://localhost/push"} {
 			require.Error(t, Allowing(allow).Validate(context.Background(), u), u)
 		}
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	allow := mustAllowlist(t, "10.20.0.0/16")
 
@@ -174,6 +192,7 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) {
 	setLookup(t, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
 
@@ -198,6 +217,7 @@ func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) 
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 	broad := mustAllowlist(t, "169.254.0.0/16", "10.0.0.0/8", "168.63.129.16", "fd00:ec2::254", "metadata.google.internal", "instance-data.ec2.internal", "fe80::/10")
 
@@ -250,6 +270,7 @@ func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT279_ListNeverOpensCloudCredentialAddressesOverIPv6(t *testing.T) {
 	// GCP and OCI metadata, AWS IMDS, and the EKS Pod Identity Agent.
 	addresses := []string{"fd20:ce::254", "fd00:c1::a9fe:a9fe", "fd00:ec2::254", "fd00:ec2::23"}
@@ -278,6 +299,8 @@ func TestEVT279_ListNeverOpensCloudCredentialAddressesOverIPv6(t *testing.T) {
 // A caller keeps its port list for public destinations by leaving it off only
 // when ValidateViaList says so. The dialer takes the first answer, so one public
 // answer is enough for the port list to apply.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT280_PortListStaysForAPublicAnswer(t *testing.T) {
 	const public, listed = "93.184.216.34", "10.20.4.5"
 	allow := mustAllowlist(t, "10.20.0.0/16", "collector.localhost")

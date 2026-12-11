@@ -40,6 +40,8 @@ func TestWithoutRedirectLocation(t *testing.T) {
 	}
 
 	t.Run("SEC-016 a redirect answers without its destination", func(t *testing.T) {
+		t.Parallel()
+
 		resp := get(t, "/redirect")
 
 		assert.Equal(t, http.StatusFound, resp.StatusCode)
@@ -48,6 +50,8 @@ func TestWithoutRedirectLocation(t *testing.T) {
 	})
 
 	t.Run("SEC-016 a Location that does not parse never reaches an error", func(t *testing.T) {
+		t.Parallel()
+
 		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "http://[redirect-secret")
 			w.WriteHeader(http.StatusFound)
@@ -60,11 +64,15 @@ func TestWithoutRedirectLocation(t *testing.T) {
 	})
 
 	t.Run("SEC-016 an answer that is not a redirect keeps its headers", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, "https://elsewhere.example/?token=secret", get(t, "/ok").Header.Get("Location"))
 		assert.Equal(t, "https://elsewhere.example/?token=secret", get(t, "/bad").Header.Get("Location"))
 	})
 
 	t.Run("SEC-016 the wrapper hands back the guarded transport", func(t *testing.T) {
+		t.Parallel()
+
 		base := NewExternalTransport(Strict())
 
 		unwrapper, ok := WithoutRedirectLocation(base).(interface{ Unwrap() http.RoundTripper })

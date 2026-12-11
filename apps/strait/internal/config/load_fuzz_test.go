@@ -51,6 +51,8 @@ func TestCFG039HostileEnvironmentValuesNeverPanic(t *testing.T) {
 }
 
 func TestCFG039HostileValuesInEveryStringFieldNeverPanicValidate(t *testing.T) {
+	t.Parallel()
+
 	// A NUL byte cannot be set in the environment, so it is tried on the struct directly.
 	for _, value := range append(hostileValues(), "nul\x00byte", "\x00") {
 		cfg := Config{}

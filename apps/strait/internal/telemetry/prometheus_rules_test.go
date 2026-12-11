@@ -32,6 +32,8 @@ type prometheusRuleDoc struct {
 // appear somewhere in the telemetry source tree. If a metric is renamed
 // or removed without updating the rules file, this test fails.
 func TestPrometheusRules_MetricsExist_OBS044(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	registered := registeredMetricNames(t)
 
@@ -83,6 +85,8 @@ func TestPrometheusRules_MetricsExist_OBS044(t *testing.T) {
 }
 
 func TestPrometheusRules_Shape(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	alerts := map[string]struct{}{}
 	records := map[string]struct{}{}
@@ -144,6 +148,8 @@ func TestPrometheusRules_Shape(t *testing.T) {
 }
 
 func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	want := map[string]struct{}{
 		"strait:http_request_rate5m":                  {},
@@ -189,6 +195,8 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 // binary is available. Skips otherwise — CI is not required to install
 // it.
 func TestPrometheusRules_Promtool(t *testing.T) {
+	t.Parallel()
+
 	bin, err := exec.LookPath("promtool")
 	if err != nil {
 		t.Skip("promtool not installed; skipping syntactic rule check")

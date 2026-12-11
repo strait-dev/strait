@@ -30,7 +30,11 @@ func secFilterWithin(t *testing.T, limit time.Duration, fn func()) {
 // language of three comparisons: no pattern is compiled, so a hostile one
 // cannot cost more than its own size.
 func TestSecurityFilterPatterns(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-075 a pattern in a filter is compared as text and never compiled", func(t *testing.T) {
+		t.Parallel()
+
 		subject := strings.Repeat("a", 500_000) + "!"
 		payload := json.RawMessage(fmt.Sprintf(`{"v":%q}`, subject))
 		for _, pattern := range []string{`(a+)+$`, `(a|aa)+$`, `^(([a-z])+.)+[A-Z]([a-z])+$`, `[`, `(?P<x`, `\`} {
@@ -45,6 +49,8 @@ func TestSecurityFilterPatterns(t *testing.T) {
 	})
 
 	t.Run("SEC-075 an operator that would take a pattern or code is refused", func(t *testing.T) {
+		t.Parallel()
+
 		for _, expr := range []string{
 			`{"regex":[["v","(a+)+$"]]}`,
 			`{"match":[["v",".*"]]}`,
@@ -58,6 +64,8 @@ func TestSecurityFilterPatterns(t *testing.T) {
 	})
 
 	t.Run("SEC-075 filter size, path length, path depth, and condition count are capped", func(t *testing.T) {
+		t.Parallel()
+
 		payload := json.RawMessage(`{"a":1}`)
 
 		conds := make([]string, maxFilterConditions+1)
@@ -82,6 +90,8 @@ func TestSecurityFilterPatterns(t *testing.T) {
 	})
 
 	t.Run("SEC-075 the largest allowed filter over the largest allowed payload ends in bounded time", func(t *testing.T) {
+		t.Parallel()
+
 		path := strings.TrimSuffix(strings.Repeat("a.", maxFilterPathDepth), ".")
 		conds := make([]string, maxFilterConditions)
 		for i := range conds {
@@ -100,6 +110,8 @@ func TestSecurityFilterPatterns(t *testing.T) {
 	})
 
 	t.Run("SEC-075 a payload nested far past the path depth is read to the decoder limit and no further", func(t *testing.T) {
+		t.Parallel()
+
 		const depth = 100_000
 		payload := json.RawMessage(strings.Repeat(`{"a":`, depth) + `1` + strings.Repeat(`}`, depth))
 		secFilterWithin(t, 5*time.Second, func() {

@@ -25,11 +25,17 @@ func phaseEndRows(res Result) []string {
 }
 
 func TestPhaseEndGate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-051 an ordinary run passes with missing and partial rows", func(t *testing.T) {
+		t.Parallel()
+
 		requireClean(t, newFixture(t).check())
 	})
 
 	t.Run("TOOL-051 closing a phase lists its missing and partial rows", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		assert.Equal(t, []string{"ALPHA-002"}, phaseEndRows(f.checkPhaseEnd("P2")))
 		assert.Equal(t, []string{"ALPHA-002", "ALPHA-003"}, phaseEndRows(f.checkPhaseEnd("P3")))
@@ -38,10 +44,14 @@ func TestPhaseEndGate(t *testing.T) {
 	})
 
 	t.Run("TOOL-051 rows of later phases do not fail the gate", func(t *testing.T) {
+		t.Parallel()
+
 		requireClean(t, newFixture(t).checkPhaseEnd("P1"))
 	})
 
 	t.Run("TOOL-051 G ends after P8 and before P9", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("alpha").Rows[2].Phase = "G"
 		f.write()
@@ -51,6 +61,8 @@ func TestPhaseEndGate(t *testing.T) {
 	})
 
 	t.Run("TOOL-051 every phase a row may hold has a place in the order", func(t *testing.T) {
+		t.Parallel()
+
 		require.Len(t, phaseOrder, len(phases))
 		for _, p := range phaseOrder {
 			assert.True(t, phases[p], p)
@@ -58,6 +70,8 @@ func TestPhaseEndGate(t *testing.T) {
 	})
 
 	t.Run("TOOL-051 the command fails the gate and lists every row", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		a := f.spec("alpha")
 		for i := range 30 {
@@ -81,6 +95,8 @@ func TestPhaseEndGate(t *testing.T) {
 	})
 
 	t.Run("TOOL-051 an unknown phase is a bad command line", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		code, _, stderr := runCLI(t, "-coverage", f.coverage, "-src", f.src, "-phase-end", "P10")
 		assert.Equal(t, 2, code)

@@ -29,9 +29,13 @@ func newMiniredisClient(t *testing.T) (*miniredis.Miniredis, *redis.Client) {
 }
 
 func TestRunCostRecorder_Idempotency(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("USE-010 the same run recorded twice writes one row (redis gate)", func(t *testing.T) {
+		t.Parallel()
+
 		_, rdb := newMiniredisClient(t)
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, rdb)
@@ -44,6 +48,8 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 	})
 
 	t.Run("USE-010 with no redis the durable store dedups by run id", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 
@@ -55,6 +61,8 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 	})
 
 	t.Run("USE-010 a redis outage falls back to the durable dedup and still records once", func(t *testing.T) {
+		t.Parallel()
+
 		mr, rdb := newMiniredisClient(t)
 		mr.Close()
 		store := newDurableFakeStore()
@@ -67,6 +75,8 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 	})
 
 	t.Run("USE-010 the redis claim expires after 48 hours", func(t *testing.T) {
+		t.Parallel()
+
 		_, rdb := newMiniredisClient(t)
 		r := newTestRecorder(t, newDurableFakeStore(), rdb)
 
@@ -78,6 +88,8 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 	})
 
 	t.Run("USE-011 two different runs are both recorded", func(t *testing.T) {
+		t.Parallel()
+
 		_, rdb := newMiniredisClient(t)
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, rdb)
@@ -89,6 +101,8 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 	})
 
 	t.Run("USE-012 an empty run id is refused and nothing is recorded", func(t *testing.T) {
+		t.Parallel()
+
 		_, rdb := newMiniredisClient(t)
 		store := newFakeCostStore()
 		r := newTestRecorder(t, store, rdb)
@@ -100,6 +114,8 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 	})
 
 	t.Run("USE-012 an empty run id is refused without redis too", func(t *testing.T) {
+		t.Parallel()
+
 		store := newFakeCostStore()
 		r := newTestRecorder(t, store, nil)
 
@@ -109,9 +125,13 @@ func TestRunCostRecorder_Idempotency(t *testing.T) {
 }
 
 func TestRunCostRecorder_StoreFailures(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("USE-013 transient durable errors are retried before giving up", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		store.failFirst = 2
 		r := newTestRecorder(t, store, nil)
@@ -123,6 +143,8 @@ func TestRunCostRecorder_StoreFailures(t *testing.T) {
 	})
 
 	t.Run("USE-013 after the attempts are spent the error wraps the cause", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("db down")
 		store := newDurableFakeStore()
 		store.failFirst = 100
@@ -138,6 +160,8 @@ func TestRunCostRecorder_StoreFailures(t *testing.T) {
 	})
 
 	t.Run("USE-013 a failed write releases the redis claim so a later retry records", func(t *testing.T) {
+		t.Parallel()
+
 		_, rdb := newMiniredisClient(t)
 		store := newDurableFakeStore()
 		store.failFirst = 100
@@ -152,6 +176,8 @@ func TestRunCostRecorder_StoreFailures(t *testing.T) {
 	})
 
 	t.Run("USE-013 a canceled context stops the retries", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		store.failFirst = 100
 		r := newTestRecorder(t, store, nil)
@@ -168,9 +194,13 @@ func TestRunCostRecorder_StoreFailures(t *testing.T) {
 }
 
 func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("USE-014 an http run records the flat rate with org and project attribution", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 
@@ -187,6 +217,8 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 	})
 
 	t.Run("USE-014 a worker run records the worker rate", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 
@@ -198,6 +230,8 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 	})
 
 	t.Run("USE-014 RecordRunCost resolves the project's org and picks the rate by mode", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		store.orgByProject["proj-1"] = "org-9"
 		r := newTestRecorder(t, store, nil)
@@ -211,6 +245,8 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 	})
 
 	t.Run("USE-014 a project with no org records its run cost", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 
@@ -223,6 +259,8 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 	})
 
 	t.Run("USE-014 an org lookup failure is returned wrapped", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("lookup failed")
 		store := newDurableFakeStore()
 		store.orgErr = boom
@@ -233,6 +271,8 @@ func TestRunCostRecorder_ModesAndAttribution(t *testing.T) {
 	})
 
 	t.Run("a nil recorder or an empty project records nothing", func(t *testing.T) {
+		t.Parallel()
+
 		store := newDurableFakeStore()
 		r := newTestRecorder(t, store, nil)
 

@@ -12,6 +12,8 @@ import (
 // guard makes before it dials ends with the context of the dial. net.LookupHost takes no context,
 // so a name server that never answers held the calling goroutine, and the request slot behind
 // it, for the resolver's own timeouts after the request was canceled.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestDUR330_TheGuardedDialDoesNotOutliveItsContextInADNSLookup(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -44,6 +46,8 @@ func TestDUR330_TheGuardedDialDoesNotOutliveItsContextInADNSLookup(t *testing.T)
 }
 
 // TestDUR330_ALookupThatAnswersInTimeStillDials keeps the answer path as it was.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestDUR330_ALookupThatAnswersInTimeStillDials(t *testing.T) {
 	orig := lookupHost
 	t.Cleanup(func() { lookupHost = orig })

@@ -13,7 +13,11 @@ import (
 )
 
 func TestClientDo(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a refusal carries its status and Retry-After", func(t *testing.T) {
+		t.Parallel()
+
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Retry-After", "3")
 			http.Error(w, "slow down", http.StatusTooManyRequests)
@@ -30,6 +34,8 @@ func TestClientDo(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 setup requests each carry their own forwarded address until it is turned off", func(t *testing.T) {
+		t.Parallel()
+
 		var mu sync.Mutex
 		var seen []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +61,8 @@ func TestClientDo(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the internal secret and project header are sent", func(t *testing.T) {
+		t.Parallel()
+
 		var secret, project string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			secret, project = r.Header.Get("X-Internal-Secret"), r.Header.Get("X-Project-Id")
@@ -71,7 +79,11 @@ func TestClientDo(t *testing.T) {
 }
 
 func TestRetryRefused(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a refused call is repeated until the server accepts it", func(t *testing.T) {
+		t.Parallel()
+
 		var calls int
 		err := retryRefused(t.Context(), func() error {
 			calls++
@@ -86,6 +98,8 @@ func TestRetryRefused(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 an answer other than 429 is returned at once", func(t *testing.T) {
+		t.Parallel()
+
 		var calls int
 		err := retryRefused(t.Context(), func() error {
 			calls++
@@ -99,6 +113,8 @@ func TestRetryRefused(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a cancelled context ends the wait", func(t *testing.T) {
+		t.Parallel()
+
 		ctx, cancel := context.WithCancel(t.Context())
 		var calls int
 		err := retryRefused(ctx, func() error {
@@ -113,7 +129,11 @@ func TestRetryRefused(t *testing.T) {
 }
 
 func TestClientCreateJob(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a job create refused while the server sheds load is created on the next try", func(t *testing.T) {
+		t.Parallel()
+
 		var mu sync.Mutex
 		var posts int
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

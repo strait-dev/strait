@@ -18,6 +18,8 @@ import (
 
 // EVT-224: a stalled ClickHouse leaves the buffer at its cap, where Enqueue
 // must cost the same as on an empty buffer: no copy of the buffer.
+//
+//nolint:paralleltest,tparallel // counts allocations, which other tests would disturb
 func TestExporter_EnqueueAtCapDoesNotAllocate(t *testing.T) {
 	e := NewExporter(&Client{}, ExporterConfig{Enabled: true, BatchSize: 100}, slog.New(slog.DiscardHandler))
 	var record any = RunEventRecord{EventID: "evt-1", ProjectID: "proj-1", CreatedAt: time.Now()}

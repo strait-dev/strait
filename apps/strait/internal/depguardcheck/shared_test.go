@@ -8,12 +8,16 @@ import (
 )
 
 func TestSharedPackages(t *testing.T) {
+	t.Parallel()
+
 	open := []string{
 		"internal/domain", "internal/store", "internal/api/grpc/proto/workerv1", "internal/crypto",
 		"internal/config", "internal/telemetry", "internal/testutil", "internal/errors",
 	}
 
 	t.Run("TOOL-029 every module may import the shared packages", func(t *testing.T) {
+		t.Parallel()
+
 		for _, u := range Units() {
 			// rules is pure and keeps only domain and errors.
 			if u.Kind != KindModule || u.Pure {
@@ -26,6 +30,8 @@ func TestSharedPackages(t *testing.T) {
 	})
 
 	t.Run("TOOL-029 domain, crypto and errors import no module", func(t *testing.T) {
+		t.Parallel()
+
 		checked := 0
 		for _, u := range Units() {
 			if u.Name != "domain" && u.Name != "crypto" && u.Name != "errors" {
@@ -43,6 +49,8 @@ func TestSharedPackages(t *testing.T) {
 	})
 
 	t.Run("TOOL-029 a shared package that reaches into a module is flagged", func(t *testing.T) {
+		t.Parallel()
+
 		files := map[string]string{}
 		for _, name := range []string{"domain", "crypto", "errors"} {
 			file := "internal/" + name + "/a.go"

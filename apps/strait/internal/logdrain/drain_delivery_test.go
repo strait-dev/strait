@@ -169,6 +169,7 @@ func (c *drainCounter) Add(_ context.Context, n int64, opts ...metric.AddOption)
 	c.counts[status.AsString()] += n
 }
 
+//nolint:paralleltest,tparallel // replaces the process default logger
 func TestEVT197_ClientErrorIsNotRetriedAndIsVisible(t *testing.T) {
 	// Not parallel: the test swaps the default logger.
 	var logBuf bytes.Buffer
@@ -224,6 +225,7 @@ func TestEVT197_ClientErrorIsNotRetriedAndIsVisible(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // replaces the process default logger
 func TestEVT202_DrainSecretsNeverReachErrorsOrLogs(t *testing.T) {
 	// Not parallel: the test swaps the default logger.
 	const (

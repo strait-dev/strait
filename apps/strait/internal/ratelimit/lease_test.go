@@ -122,6 +122,8 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 	t.Parallel()
 
 	t.Run("REST-179 twenty requests, one call", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			l := newLeases(time.Now)
 			store := &gatedStore{release: make(chan struct{}), granted: 20}
@@ -140,6 +142,8 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 	})
 
 	t.Run("REST-179 a failed call fails its waiters without a call each", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			l := newLeases(time.Now)
 			store := &gatedStore{release: make(chan struct{}), err: errors.New("redis is away")}
@@ -157,6 +161,8 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 	})
 
 	t.Run("REST-179 a caller that leaves does not take the others with it", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			l := newLeases(time.Now)
 			store := &gatedStore{release: make(chan struct{}), granted: 5}
@@ -176,6 +182,8 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 	})
 
 	t.Run("REST-179 a waiter stops waiting when its request ends", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			l := newLeases(time.Now)
 			store := &gatedStore{release: make(chan struct{}), granted: 5}

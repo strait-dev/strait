@@ -29,6 +29,8 @@ func scanTree(t *testing.T, files map[string]string) []Use {
 }
 
 func TestScanFindsEveryForm(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		file string
@@ -80,12 +82,16 @@ func TestScanFindsEveryForm(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tc.want, scanTree(t, map[string]string{tc.file: tc.body}))
 		})
 	}
 }
 
 func TestScanIgnores(t *testing.T) {
+	t.Parallel()
+
 	const clause = "FOR UPDATE SKIP LOCKED"
 	assert.Empty(t, scanTree(t, map[string]string{
 		"internal/a/comment.go":                     "package a\n\n// " + clause + "\n",
@@ -100,6 +106,8 @@ func TestScanIgnores(t *testing.T) {
 }
 
 func TestCheckFailsOnAFixture(t *testing.T) {
+	t.Parallel()
+
 	files := map[string]string{
 		"internal/a/queue.go": "package a\n\nconst q = `SELECT 1 FOR UPDATE SKIP LOCKED`\n",
 		AllowListFile:         "# empty\n",
@@ -114,26 +122,38 @@ func TestCheckFailsOnAFixture(t *testing.T) {
 }
 
 func TestCheckHoldsEachFileToItsEntry(t *testing.T) {
+	t.Parallel()
+
 	uses := []Use{{File: "a.go", Line: 3}, {File: "a.go", Line: 9}}
 
 	t.Run("the allowed number passes", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, Check(uses, []Entry{{File: "a.go", Count: 2}}))
 	})
 	t.Run("one more use fails", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Len(t, Check(uses, []Entry{{File: "a.go", Count: 1}}), 2)
 	})
 	t.Run("a removed use forces the entry down", func(t *testing.T) {
+		t.Parallel()
+
 		problems := Check(uses, []Entry{{File: "a.go", Count: 3, Line: 4}})
 		require.Len(t, problems, 1)
 		assert.Equal(t, AllowListFile, problems[0].File)
 		assert.Equal(t, 4, problems[0].Line)
 	})
 	t.Run("an entry for a file that is gone fails", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Len(t, Check(nil, []Entry{{File: "gone.go", Count: 1}}), 1)
 	})
 }
 
 func TestParseAllowListRejects(t *testing.T) {
+	t.Parallel()
+
 	for _, input := range []string{
 		"a.go 1",
 		"a.go none P4",
@@ -146,6 +166,8 @@ func TestParseAllowListRejects(t *testing.T) {
 }
 
 func TestRepositoryUsesOnlyTheAllowList(t *testing.T) {
+	t.Parallel()
+
 	problems, err := CheckTree(filepath.Join("..", ".."))
 	require.NoError(t, err)
 	assert.Empty(t, problems)
@@ -163,6 +185,8 @@ var ceilings = map[string]int{
 }
 
 func TestAllowListOnlyShrinks(t *testing.T) {
+	t.Parallel()
+
 	f, err := os.Open("allowlist.txt")
 	require.NoError(t, err)
 	defer f.Close()

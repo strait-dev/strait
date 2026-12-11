@@ -84,7 +84,11 @@ func allowedFixture() map[string]string {
 }
 
 func TestAllowedEdges(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-025 the rules carry the table of the architecture overview", func(t *testing.T) {
+		t.Parallel()
+
 		documented := documentedTable(t)
 		fromRules := map[string][]string{}
 		for _, row := range Table() {
@@ -96,14 +100,20 @@ func TestAllowedEdges(t *testing.T) {
 	})
 
 	t.Run("TOOL-025 the golangci configuration is the generated one", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, CheckConfig(realConfig(t), Units(), realAllowList(t)))
 	})
 
 	t.Run("TOOL-025 every allowed edge passes the Go check", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, checkTree(t, allowedFixture()))
 	})
 
 	t.Run("TOOL-025 golangci-lint passes a module set with exactly the allowed imports", func(t *testing.T) {
+		t.Parallel()
+
 		out, clean := lint(t, writeTree(t, allowedFixture()), "depguard")
 		assert.True(t, clean, out)
 	})
@@ -119,6 +129,8 @@ var forbiddenEdges = []struct {
 }
 
 func TestForbiddenEdges(t *testing.T) {
+	t.Parallel()
+
 	files := map[string]string{}
 	for _, e := range forbiddenEdges {
 		file := "internal/" + e.from + "/a.go"
@@ -126,6 +138,8 @@ func TestForbiddenEdges(t *testing.T) {
 	}
 
 	t.Run("TOOL-026 the Go check names the file, the rule and the allowed list", func(t *testing.T) {
+		t.Parallel()
+
 		findings := checkTree(t, files)
 		for _, e := range forbiddenEdges {
 			requireFinding(t, findings, "internal/"+e.from+"/a.go", e.from, e.allowed)
@@ -134,6 +148,8 @@ func TestForbiddenEdges(t *testing.T) {
 	})
 
 	t.Run("TOOL-026 golangci-lint reports the importing file, the rule and the allowed list", func(t *testing.T) {
+		t.Parallel()
+
 		out, clean := lint(t, writeTree(t, files), "depguard")
 		require.False(t, clean, out)
 		for _, e := range forbiddenEdges {
@@ -143,12 +159,16 @@ func TestForbiddenEdges(t *testing.T) {
 }
 
 func TestRulesStaysPure(t *testing.T) {
+	t.Parallel()
+
 	file := "internal/rules/a.go"
 	impure := map[string]string{
 		file: goSource(file, internalImport("internal/store"), "net/http", "database/sql", "os", "github.com/jackc/pgx/v5"),
 	}
 
 	t.Run("TOOL-033 the store, the network and the driver are flagged in rules", func(t *testing.T) {
+		t.Parallel()
+
 		findings := checkTree(t, impure)
 		for _, imp := range []string{"strait/internal/store", "net/http", "database/sql", `"os"`, "github.com/jackc/pgx/v5"} {
 			requireFinding(t, findings, file, "rules", imp)
@@ -156,6 +176,8 @@ func TestRulesStaysPure(t *testing.T) {
 	})
 
 	t.Run("TOOL-033 golangci-lint flags the same imports", func(t *testing.T) {
+		t.Parallel()
+
 		out, clean := lint(t, writeTree(t, impure), "depguard")
 		require.False(t, clean, out)
 		for _, imp := range []string{"strait/internal/store", "net/http", "database/sql", "'os'", "github.com/jackc/pgx/v5"} {
@@ -164,6 +186,8 @@ func TestRulesStaysPure(t *testing.T) {
 	})
 
 	t.Run("TOOL-033 pure helpers and the table loader stay allowed", func(t *testing.T) {
+		t.Parallel()
+
 		loader := "internal/rules/loader/a.go"
 		assert.Empty(t, checkTree(t, map[string]string{
 			file:   goSource(file, internalImport("internal/domain"), "net/url", "time", "strings"),
@@ -172,6 +196,8 @@ func TestRulesStaysPure(t *testing.T) {
 	})
 
 	t.Run("TOOL-033 reading the clock in rules fails the lint", func(t *testing.T) {
+		t.Parallel()
+
 		out, clean := lint(t, writeTree(t, map[string]string{
 			"internal/rules/clock.go": "package rules\n\nimport \"time\"\n\nfunc Now() time.Time { return time.Now() }\n",
 			"internal/runs/clock.go":  "package runs\n\nimport \"time\"\n\nfunc Now() time.Time { return time.Now() }\n",
@@ -201,20 +227,28 @@ func holdsGoFiles(t *testing.T, dir string) bool {
 }
 
 func TestUnlistedPackage(t *testing.T) {
+	t.Parallel()
+
 	file := "internal/foo/a.go"
 	files := map[string]string{file: goSource(file, internalImport("internal/domain"))}
 
 	t.Run("TOOL-037 a package with no rule fails and says to add it", func(t *testing.T) {
+		t.Parallel()
+
 		requireFinding(t, checkTree(t, files), file, unlistedRule, "add it to the allowed edges")
 	})
 
 	t.Run("TOOL-037 golangci-lint fails on the same package", func(t *testing.T) {
+		t.Parallel()
+
 		out, clean := lint(t, writeTree(t, files), "depguard")
 		require.False(t, clean, out)
 		requireLintFinding(t, out, file, unlistedRule, "add it to the allowed edges")
 	})
 
 	t.Run("TOOL-037 every package of the repository has a rule", func(t *testing.T) {
+		t.Parallel()
+
 		entries, err := os.ReadDir(filepath.Join(moduleRoot(), "internal"))
 		require.NoError(t, err)
 		for _, e := range entries {

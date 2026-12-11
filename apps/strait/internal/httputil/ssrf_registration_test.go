@@ -11,6 +11,8 @@ import (
 
 // A deployment that allows private endpoints registers a service before its name
 // exists. The strict guard still refuses what it cannot resolve.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT281_UnresolvedNameIsAcceptedOnlyWithPrivateEndpointsAllowed(t *testing.T) {
 	setLookup(t, func(string) ([]string, error) { return nil, errors.New("no such host") })
 	const url = "https://not-yet.corp.example/hook"

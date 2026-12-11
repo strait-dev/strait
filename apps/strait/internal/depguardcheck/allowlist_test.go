@@ -35,13 +35,19 @@ func grown(edges []Edge, previous map[string]bool) []string {
 }
 
 func TestAllowList(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-034 the tree breaks no rule beyond the allow-list and no entry is stale", func(t *testing.T) {
+		t.Parallel()
+
 		findings, err := Check(moduleRoot(), Units(), realAllowList(t))
 		require.NoError(t, err)
 		assert.Empty(t, findings)
 	})
 
 	t.Run("TOOL-034 every entry names a phase, an owner and a ruled directory", func(t *testing.T) {
+		t.Parallel()
+
 		dirs := map[string]bool{}
 		for _, u := range Units() {
 			dirs[u.Dir] = true
@@ -54,16 +60,22 @@ func TestAllowList(t *testing.T) {
 	})
 
 	t.Run("TOOL-034 the list only shrinks", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, grown(realAllowList(t), startingEdges(t)), "new imports break the allowed edges; change the table instead")
 	})
 
 	t.Run("TOOL-034 an added line is detected", func(t *testing.T) {
+		t.Parallel()
+
 		added := Edge{Dir: "internal/runs", Import: "strait/internal/triggers", Phase: "P3", Owner: "runs"}
 		edges := append(realAllowList(t), added)
 		assert.Equal(t, []string{added.Key()}, grown(edges, startingEdges(t)))
 	})
 
 	t.Run("TOOL-034 a new edge outside the list fails", func(t *testing.T) {
+		t.Parallel()
+
 		file := "internal/worker/a.go"
 		edge := Edge{Dir: "internal/worker", Import: "strait/internal/queue", Phase: "P3", Owner: "runs"}
 		findings := checkTree(t, map[string]string{file: goSource(file, "strait/internal/queue", "strait/internal/workflow")}, edge)
@@ -72,12 +84,16 @@ func TestAllowList(t *testing.T) {
 	})
 
 	t.Run("TOOL-034 an entry whose import is gone fails", func(t *testing.T) {
+		t.Parallel()
+
 		edge := Edge{Dir: "internal/worker", Import: "strait/internal/queue", Phase: "P3", Owner: "runs", Line: 7}
 		findings := checkTree(t, map[string]string{"internal/worker/a.go": goSource("internal/worker/a.go")}, edge)
 		requireFinding(t, findings, AllowListFile, staleRule, "remove it")
 	})
 
 	t.Run("TOOL-034 an entry the rules already allow fails", func(t *testing.T) {
+		t.Parallel()
+
 		file := "internal/worker/a.go"
 		edge := Edge{Dir: "internal/worker", Import: "strait/internal/domain", Phase: "P3", Owner: "runs"}
 		findings := checkTree(t, map[string]string{file: goSource(file, "strait/internal/domain")}, edge)
@@ -85,6 +101,8 @@ func TestAllowList(t *testing.T) {
 	})
 
 	t.Run("TOOL-034 a malformed line, an unknown phase and a repeat are rejected", func(t *testing.T) {
+		t.Parallel()
+
 		for _, input := range []string{
 			"internal/worker strait/internal/queue P3",
 			"internal/worker strait/internal/queue P99 runs",

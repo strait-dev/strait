@@ -14,6 +14,8 @@ import (
 // TestSecurityOutboundDrains pins that neither the run event drain nor the
 // audit SIEM drain follows a redirect from its receiver.
 func TestSecurityOutboundDrains(t *testing.T) {
+	t.Parallel()
+
 	probe := func(t *testing.T, prod *http.Client) {
 		t.Helper()
 		var targetHits atomic.Int32
@@ -37,10 +39,14 @@ func TestSecurityOutboundDrains(t *testing.T) {
 	}
 
 	t.Run("SEC-021 the run event drain does not follow a redirect", func(t *testing.T) {
+		t.Parallel()
+
 		probe(t, newTestService().client)
 	})
 
 	t.Run("SEC-021 the audit SIEM drain does not follow a redirect", func(t *testing.T) {
+		t.Parallel()
+
 		probe(t, NewAuditSIEMDrain("https://siem.example.com/ingest", "token", 10, time.Second).client)
 	})
 }

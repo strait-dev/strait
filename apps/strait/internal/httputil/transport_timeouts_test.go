@@ -10,6 +10,8 @@ import (
 // own timeout, which is minutes for a customer call and absent for a caller that relies on its
 // context. A zero TLSHandshakeTimeout means no limit.
 func TestDUR331_TheExternalTransportBoundsATLSHandshake(t *testing.T) {
+	t.Parallel()
+
 	for _, allowPrivate := range []bool{false, true} {
 		tr := NewExternalTransport(AllowPrivate(allowPrivate))
 		if tr.TLSHandshakeTimeout <= 0 || tr.TLSHandshakeTimeout > time.Minute {

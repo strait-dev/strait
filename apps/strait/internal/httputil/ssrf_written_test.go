@@ -9,6 +9,8 @@ import (
 
 // ValidateWritten judges a URL without a lookup, for a sender whose dial judges
 // the answers. A failed or slow name server must not change which URL it picks.
+//
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestSEC098_ValidateWrittenResolvesNothing(t *testing.T) {
 	restore := SetLookupHostForTest(func(host string) ([]string, error) {
 		assert.Failf(t, "resolved a name", "%s", host)

@@ -107,6 +107,8 @@ func TestEVT264_ALoadThatSpansAFlushIsNotKept(t *testing.T) {
 	}
 	for name, get := range loads {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			tier := localTier()
 			t.Cleanup(tier.Stop)
 			registry.Register(name, StringTierHandler[string]{Tier: tier})

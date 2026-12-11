@@ -25,6 +25,7 @@ func listenerAccepts(t *testing.T, ln net.Listener) <-chan struct{} {
 	return accepted
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT277_UnspecifiedAddressIsNeverDialable(t *testing.T) {
 	named := mustAllowlist(t, "collector.internal")
 
@@ -76,6 +77,7 @@ func TestEVT277_UnspecifiedAddressIsNeverDialable(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestEVT278_ListedNameNeverReachesLoopbackThroughAnEmbeddedForm(t *testing.T) {
 	loopbackForms := []string{
 		"::127.0.0.1",       // IPv4-compatible

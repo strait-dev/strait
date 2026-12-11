@@ -9,7 +9,11 @@ import (
 )
 
 func TestPyroscopeConfig_AuthToken(t *testing.T) {
+	t.Parallel()
+
 	t.Run("a token is sent as a bearer Authorization header", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := pyroscopeConfig(ProfilingConfig{
 			Endpoint:    "https://pyroscope.example.com",
 			AuthToken:   "s3cret",
@@ -24,6 +28,8 @@ func TestPyroscopeConfig_AuthToken(t *testing.T) {
 	})
 
 	t.Run("no token sends no Authorization header", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := pyroscopeConfig(ProfilingConfig{Endpoint: "http://localhost:4040", ServiceName: "strait"})
 
 		assert.NotContains(t, cfg.HTTPHeaders, "Authorization")
@@ -31,6 +37,8 @@ func TestPyroscopeConfig_AuthToken(t *testing.T) {
 }
 
 func TestInitProfiling_EmptyEndpoint_OBS046(t *testing.T) {
+	t.Parallel()
+
 	shutdown, err := InitProfiling(ProfilingConfig{})
 	require.NoError(t,
 		err)
@@ -41,6 +49,8 @@ func TestInitProfiling_EmptyEndpoint_OBS046(t *testing.T) {
 }
 
 func TestInitProfiling_ShutdownNoPanic(t *testing.T) {
+	t.Parallel()
+
 	shutdown, err := InitProfiling(ProfilingConfig{})
 	require.NoError(t,
 		err)
@@ -52,6 +62,8 @@ func TestInitProfiling_ShutdownNoPanic(t *testing.T) {
 }
 
 func TestInitProfiling_ConfigFields(t *testing.T) {
+	t.Parallel()
+
 	// Verify that all config fields are accepted without error when endpoint
 	// is empty (no actual connection is made).
 	shutdown, err := InitProfiling(ProfilingConfig{
@@ -67,6 +79,8 @@ func TestInitProfiling_ConfigFields(t *testing.T) {
 }
 
 func TestInitProfiling_NonEmptyEndpoint_SetsProfileRates(t *testing.T) {
+	t.Parallel()
+
 	runtime.SetMutexProfileFraction(0)
 	runtime.SetBlockProfileRate(0)
 
@@ -89,6 +103,8 @@ func TestInitProfiling_NonEmptyEndpoint_SetsProfileRates(t *testing.T) {
 }
 
 func TestInitProfiling_NonEmptyEndpoint_ReturnsStopFunc(t *testing.T) {
+	t.Parallel()
+
 	shutdown, err := InitProfiling(ProfilingConfig{
 		Endpoint:    "http://localhost:4040",
 		ServiceName: "test-service",

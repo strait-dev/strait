@@ -22,6 +22,8 @@ func commandTree(t *testing.T, files map[string]string) string {
 }
 
 func TestCommand(t *testing.T) {
+	t.Parallel()
+
 	runCommand := func(args ...string) (int, string, string) {
 		var stdout, stderr bytes.Buffer
 		code := Run(args, &stdout, &stderr)
@@ -29,6 +31,8 @@ func TestCommand(t *testing.T) {
 	}
 
 	t.Run("TOOL-038 every finding prints file, line and rule", func(t *testing.T) {
+		t.Parallel()
+
 		file := "internal/runs/a.go"
 		root := commandTree(t, map[string]string{file: goSource(file, "strait/internal/triggers")})
 		code, out, _ := runCommand("-root", root, "-write")
@@ -37,6 +41,8 @@ func TestCommand(t *testing.T) {
 	})
 
 	t.Run("TOOL-038 a stale configuration is a finding until it is written", func(t *testing.T) {
+		t.Parallel()
+
 		root := commandTree(t, map[string]string{})
 		code, out, _ := runCommand("-root", root)
 		assert.Equal(t, ExitFindings, code)
@@ -49,12 +55,16 @@ func TestCommand(t *testing.T) {
 	})
 
 	t.Run("TOOL-038 a tree that cannot be read exits 2", func(t *testing.T) {
+		t.Parallel()
+
 		code, _, stderr := runCommand("-root", filepath.Join(t.TempDir(), "missing"))
 		assert.Equal(t, ExitError, code)
 		assert.Contains(t, stderr, "depguardcheck:")
 	})
 
 	t.Run("TOOL-038 depguard alone passes the repository quickly", func(t *testing.T) {
+		t.Parallel()
+
 		if testing.Short() {
 			t.Skip("lints the whole repository")
 		}

@@ -57,7 +57,7 @@ func TestTierHandlerCanApplyUpdate(t *testing.T) {
 		MaximumSize: 10,
 		TTL:         0,
 	})
-	defer tier.Close()
+	t.Cleanup(tier.Close)
 
 	tests := []struct {
 		name    string

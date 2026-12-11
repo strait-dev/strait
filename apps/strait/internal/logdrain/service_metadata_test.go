@@ -8,6 +8,7 @@ import (
 	"strait/internal/httputil"
 )
 
+//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
 func TestSEC092_LogDrainNeverReachesMetadata(t *testing.T) {
 	// Each of these was open to a list before it joined the metadata set.
 	answers := map[string]string{

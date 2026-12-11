@@ -40,7 +40,11 @@ func rowByName(t *testing.T, s scenarioSummary, name string) rowSummary {
 }
 
 func TestBuildSummary(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 a figure is the median of its rounds", func(t *testing.T) {
+		t.Parallel()
+
 		got := buildSummary([]result{
 			sampleResult("master", 1, 400, 100),
 			sampleResult("master", 2, 500, 100),
@@ -55,6 +59,8 @@ func TestBuildSummary(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 the baseline is master when it is present", func(t *testing.T) {
+		t.Parallel()
+
 		got := buildSummary([]result{sampleResult("v2", 1, 600, 100), sampleResult("master", 1, 500, 100)})
 
 		assert.Equal(t, "master", got.Baseline)
@@ -62,6 +68,8 @@ func TestBuildSummary(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a throughput drop over the threshold is a finding", func(t *testing.T) {
+		t.Parallel()
+
 		got := buildSummary([]result{sampleResult("master", 1, 500, 100), sampleResult("v2", 1, 350, 100)})
 
 		require.Len(t, got.Findings, 1)
@@ -70,6 +78,8 @@ func TestBuildSummary(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a latency rise over the threshold is a finding and a fall is not", func(t *testing.T) {
+		t.Parallel()
+
 		slower := buildSummary([]result{sampleResult("master", 1, 500, 100), sampleResult("v2", 1, 500, 300)})
 		faster := buildSummary([]result{sampleResult("master", 1, 500, 300), sampleResult("v2", 1, 500, 100)})
 
@@ -81,12 +91,16 @@ func TestBuildSummary(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a latency rise under the absolute floor is noise", func(t *testing.T) {
+		t.Parallel()
+
 		got := buildSummary([]result{sampleResult("master", 1, 500, 2), sampleResult("v2", 1, 500, 4)})
 
 		assert.Empty(t, got.Findings)
 	})
 
 	t.Run("LOAD-033 a failed run is left out of the medians and named", func(t *testing.T) {
+		t.Parallel()
+
 		broken := sampleResult("v2", 1, 0, 0)
 		broken.Notes = []string{"failed: the server did not start"}
 
@@ -100,6 +114,8 @@ func TestBuildSummary(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 a baseline that did not start a run it was asked to is a finding for the baseline side", func(t *testing.T) {
+		t.Parallel()
+
 		stalled := sampleResult("master", 1, 0, 0)
 		stalled.Values = map[string]float64{"stalled": 1}
 		stalled.Latencies = nil
@@ -113,7 +129,11 @@ func TestBuildSummary(t *testing.T) {
 }
 
 func TestSpread(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 rounds that differ widely show their range", func(t *testing.T) {
+		t.Parallel()
+
 		got := buildSummary([]result{
 			sampleResult("master", 1, 10, 100),
 			sampleResult("master", 2, 400, 100),
@@ -125,6 +145,8 @@ func TestSpread(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 rounds that agree show no range", func(t *testing.T) {
+		t.Parallel()
+
 		got := buildSummary([]result{sampleResult("master", 1, 300, 100), sampleResult("master", 2, 310, 100)})
 		row := rowByName(t, got.Scenarios[0], "runs completed per second")
 
@@ -133,7 +155,11 @@ func TestSpread(t *testing.T) {
 }
 
 func TestRenderReport(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LOAD-033 the report reads the result files and prints tables and findings", func(t *testing.T) {
+		t.Parallel()
+
 		dir := t.TempDir()
 		for _, r := range []result{sampleResult("master", 1, 500, 100), sampleResult("v2", 1, 350, 100)} {
 			data, err := json.Marshal(r)
@@ -152,6 +178,8 @@ func TestRenderReport(t *testing.T) {
 	})
 
 	t.Run("LOAD-033 an empty directory is an error", func(t *testing.T) {
+		t.Parallel()
+
 		var out bytes.Buffer
 
 		assert.Error(t, renderReport(t.TempDir(), &out))

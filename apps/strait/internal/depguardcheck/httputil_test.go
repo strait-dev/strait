@@ -8,9 +8,13 @@ import (
 )
 
 func TestSSRFClientIsLimited(t *testing.T) {
+	t.Parallel()
+
 	const guarded = "strait/internal/httputil"
 
 	t.Run("TOOL-031 runs and rest may not import the SSRF client", func(t *testing.T) {
+		t.Parallel()
+
 		files := map[string]string{
 			"internal/runs/a.go": goSource("internal/runs/a.go", guarded),
 			"internal/rest/a.go": goSource("internal/rest/a.go", guarded),
@@ -26,6 +30,8 @@ func TestSSRFClientIsLimited(t *testing.T) {
 	})
 
 	t.Run("TOOL-031 dispatch and the sinks may", func(t *testing.T) {
+		t.Parallel()
+
 		files := map[string]string{}
 		for _, dir := range []string{"dispatch", "events", "clickhouse", "logdrain", "notification", "webhook"} {
 			file := "internal/" + dir + "/a.go"
@@ -37,6 +43,8 @@ func TestSSRFClientIsLimited(t *testing.T) {
 	})
 
 	t.Run("TOOL-031 only dispatch and the sinks are allowed by rule", func(t *testing.T) {
+		t.Parallel()
+
 		var users []string
 		for _, u := range Units() {
 			if u.Name != "httputil" && u.Permits(guarded) {

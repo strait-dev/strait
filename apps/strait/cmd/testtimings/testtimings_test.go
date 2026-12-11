@@ -37,12 +37,16 @@ func TestRecordWritesTheTimingReport(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("TOOL-070 the report holds every package and each top-level test that takes time", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, Report{Suites: map[string]Suite{"unit": {CPUs: 4, Packages: map[string]Package{
 			"strait/internal/a": {Seconds: 2.5, Tests: map[string]float64{"TestOne": 1.2}},
 		}}}}, report)
 	})
 
 	t.Run("TOOL-070 a new record replaces the suite unless it merges", func(t *testing.T) {
+		t.Parallel()
+
 		other := filepath.Join(dir, "other.jsonl")
 		require.NoError(t, os.WriteFile(other, []byte(`{"Action":"pass","Package":"strait/internal/b","Elapsed":3}`+"\n"), 0o600))
 		merged := filepath.Join(dir, "merged.json")

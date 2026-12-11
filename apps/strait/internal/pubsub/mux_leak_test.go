@@ -10,6 +10,8 @@ import (
 )
 
 // Not parallel: it counts the goroutines of the whole process.
+//
+//nolint:paralleltest,tparallel // checks for leaked goroutines across the process
 func TestEVT270_AClosedPublisherLeavesNoGoroutine(t *testing.T) {
 	server := miniredis.RunT(t)
 	before := goleak.IgnoreCurrent()

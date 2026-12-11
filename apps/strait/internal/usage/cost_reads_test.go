@@ -34,9 +34,13 @@ func newBoundedStore(rows ...CostRecord) *boundedFakeStore {
 }
 
 func TestExportCSV(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("USE-113 an empty period exports only the header", func(t *testing.T) {
+		t.Parallel()
+
 		rows := exportRows(t, newBoundedStore())
 
 		require.Len(t, rows, 1)
@@ -44,6 +48,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-113 each cost row exports its date, project, runs, and cost in dollars", func(t *testing.T) {
+		t.Parallel()
+
 		rows := exportRows(t, newBoundedStore(
 			CostRecord{ProjectID: "proj-a", PeriodDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), RunsCount: 42, ComputeCostMicro: 5_000_000},
 			CostRecord{ProjectID: "proj-b", PeriodDate: time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC), RunsCount: 7, ComputeCostMicro: 250, ReportedCostMicro: 9_000_000},
@@ -56,6 +62,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-113 a one day period is allowed", func(t *testing.T) {
+		t.Parallel()
+
 		day := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
 
 		_, err := ExportCSV(ctx, newBoundedStore(), "org-1", ExportPeriod{From: day, To: day})
@@ -64,6 +72,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 a project id that starts a formula is neutralized with an apostrophe", func(t *testing.T) {
+		t.Parallel()
+
 		rows := exportRows(t, newBoundedStore(CostRecord{
 			ProjectID: `=HYPERLINK("https://attacker.test")`, PeriodDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), RunsCount: 1,
 		}))
@@ -72,6 +82,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 a formula hidden behind invisible characters is neutralized", func(t *testing.T) {
+		t.Parallel()
+
 		for name, projectID := range map[string]string{
 			"bom_equals":        "\uFEFF=HYPERLINK(\"https://attacker.test\")",
 			"zwsp_plus":         "\u200b+SUM(1,1)",
@@ -82,6 +94,8 @@ func TestExportCSV(t *testing.T) {
 			"nul_then_equals":   "\x00=cmd",
 		} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
 				rows := exportRows(t, newBoundedStore(CostRecord{
 					ProjectID: projectID, PeriodDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), RunsCount: 1,
 				}))
@@ -92,6 +106,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 an invisible prefix on a harmless id is left alone", func(t *testing.T) {
+		t.Parallel()
+
 		projectID := "\uFEFFproject-benign"
 
 		rows := exportRows(t, newBoundedStore(CostRecord{
@@ -102,6 +118,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 a period over 370 days is rejected before any query", func(t *testing.T) {
+		t.Parallel()
+
 		store := newBoundedStore()
 
 		_, err := ExportCSV(ctx, store, "org-1", ExportPeriod{
@@ -113,6 +131,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 a missing or reversed period is rejected", func(t *testing.T) {
+		t.Parallel()
+
 		store := newBoundedStore()
 		_, err := ExportCSV(ctx, store, "org-1", ExportPeriod{})
 		require.Error(t, err)
@@ -124,6 +144,8 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 more than the row cap is refused after asking for one extra row", func(t *testing.T) {
+		t.Parallel()
+
 		rows := make([]CostRecord, maxUsageExportRows+1)
 		for i := range rows {
 			rows[i] = CostRecord{ProjectID: fmt.Sprintf("proj-%05d", i), PeriodDate: time.Date(2026, 1, 1+(i%31), 0, 0, 0, 0, time.UTC), RunsCount: 1}
@@ -137,12 +159,16 @@ func TestExportCSV(t *testing.T) {
 	})
 
 	t.Run("USE-114 a store without a bounded read is refused", func(t *testing.T) {
+		t.Parallel()
+
 		_, err := ExportCSV(ctx, newFakeCostStore(), "org-1", exportPeriod())
 
 		require.ErrorIs(t, err, ErrUsageExportRequiresBoundedDB)
 	})
 
 	t.Run("a read failure is returned wrapped", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("boom")
 		store := &failingBoundedStore{err: boom}
 
@@ -163,7 +189,11 @@ func (f *failingBoundedStore) GetOrgCostForPeriodLimited(context.Context, string
 }
 
 func TestMicroToUSDString(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 micro dollars render with six decimals", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, "0.000000", microToUSDString(0))
 		assert.Equal(t, "0.000001", microToUSDString(1))
 		assert.Equal(t, "1.500000", microToUSDString(1_500_000))
@@ -172,11 +202,15 @@ func TestMicroToUSDString(t *testing.T) {
 }
 
 func TestGetProjectCosts(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
 
 	t.Run("USE-113 an org with no cost rows has no project entries", func(t *testing.T) {
+		t.Parallel()
+
 		entries, err := GetProjectCosts(ctx, newFakeCostStore(), "org-1", from, to)
 
 		require.NoError(t, err)
@@ -184,6 +218,8 @@ func TestGetProjectCosts(t *testing.T) {
 	})
 
 	t.Run("USE-113 rows aggregate per project", func(t *testing.T) {
+		t.Parallel()
+
 		store := newFakeCostStore()
 		day := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 		store.orgCost["org-1"] = []CostRecord{
@@ -205,6 +241,8 @@ func TestGetProjectCosts(t *testing.T) {
 	})
 
 	t.Run("USE-061 USE-113 reported cost is summed on its own and never into the spend", func(t *testing.T) {
+		t.Parallel()
+
 		store := newFakeCostStore()
 		day := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 		store.orgCost["org-1"] = []CostRecord{
@@ -221,6 +259,8 @@ func TestGetProjectCosts(t *testing.T) {
 	})
 
 	t.Run("USE-113 another org's rows never appear", func(t *testing.T) {
+		t.Parallel()
+
 		store := newFakeCostStore()
 		store.orgCost["org-2"] = []CostRecord{{ProjectID: "proj-x", PeriodDate: time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC), RunsCount: 9}}
 
@@ -231,6 +271,8 @@ func TestGetProjectCosts(t *testing.T) {
 	})
 
 	t.Run("a read failure is returned wrapped", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("boom")
 		store := newFakeCostStore()
 		store.orgCostErr = boom
@@ -242,11 +284,15 @@ func TestGetProjectCosts(t *testing.T) {
 }
 
 func TestCostService_GetCostHistory(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
 
 	t.Run("USE-113 USE-061 history has one entry per day, zero filled, with same day rows summed", func(t *testing.T) {
+		t.Parallel()
+
 		store := newFakeCostStore()
 		store.orgCost["org-1"] = []CostRecord{
 			{ProjectID: "proj-a", PeriodDate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), RunsCount: 2, ComputeCostMicro: 40},
@@ -267,6 +313,8 @@ func TestCostService_GetCostHistory(t *testing.T) {
 	})
 
 	t.Run("a read failure is returned wrapped", func(t *testing.T) {
+		t.Parallel()
+
 		boom := errors.New("boom")
 		store := newFakeCostStore()
 		store.orgCostErr = boom
@@ -279,7 +327,11 @@ func TestCostService_GetCostHistory(t *testing.T) {
 }
 
 func TestExportCSVEscapesFormulaCells(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-042 a project id that is a formula is escaped in the usage export", func(t *testing.T) {
+		t.Parallel()
+
 		rows := exportRows(t, newBoundedStore(
 			CostRecord{ProjectID: "=HYPERLINK(\"https://evil.example\")", PeriodDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 1},
 			CostRecord{ProjectID: "@SUM(1+1)", PeriodDate: time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC), RunsCount: 1, ComputeCostMicro: 1},

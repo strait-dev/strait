@@ -78,9 +78,13 @@ func secSigDeliver(t *testing.T, secret string) secSigCapture {
 }
 
 func TestSecurityOutboundSignature(t *testing.T) {
+	t.Parallel()
+
 	const secret = "outbound-signing-secret"
 
 	t.Run("SEC-046 a receiver verifies a delivery with the guide example", func(t *testing.T) {
+		t.Parallel()
+
 		c := secSigDeliver(t, secret)
 
 		require.NotEmpty(t, c.signature, "a delivery with a secret is signed")
@@ -91,6 +95,8 @@ func TestSecurityOutboundSignature(t *testing.T) {
 	})
 
 	t.Run("SEC-046 the guide shows the example that is tested", func(t *testing.T) {
+		t.Parallel()
+
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "concepts", "webhooks.mdx"))
 		require.NoError(t, err)
 		_, after, found := strings.Cut(string(raw), "### Verification Example (Go)")
@@ -119,6 +125,8 @@ func TestSecurityOutboundSignature(t *testing.T) {
 	})
 
 	t.Run("SEC-054 a delivery changed by one byte fails verification", func(t *testing.T) {
+		t.Parallel()
+
 		c := secSigDeliver(t, secret)
 		require.True(t, secSigDocVerify(c.body, c.timestamp, c.signature, secret))
 
@@ -134,6 +142,8 @@ func TestSecurityOutboundSignature(t *testing.T) {
 	})
 
 	t.Run("SEC-046 a delivery with no secret carries no signature", func(t *testing.T) {
+		t.Parallel()
+
 		c := secSigDeliver(t, "")
 		assert.Empty(t, c.signature)
 	})
@@ -157,7 +167,11 @@ var secSigCompareBenign = map[string]string{
 // TestSecurityConstantTimeCompare scans the code that checks signatures and
 // secrets for a comparison that stops at the first differing byte.
 func TestSecurityConstantTimeCompare(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-049 no signature or secret is compared with an early-exit comparison", func(t *testing.T) {
+		t.Parallel()
+
 		scanned := 0
 		var findings []string
 		for _, dir := range secSigCompareScope {
@@ -219,6 +233,8 @@ func TestSecurityConstantTimeCompare(t *testing.T) {
 	})
 
 	t.Run("SEC-049 the inbound comparison does not depend on where the digests differ", func(t *testing.T) {
+		t.Parallel()
+
 		secret := "s"
 		body := []byte(`{"a":1}`)
 		good := ComputeHMACSHA256(secret, body)

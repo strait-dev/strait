@@ -86,6 +86,8 @@ func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
 // TestAuditSIEMDrain_StartStopRacefree checks that Start/Stop do not leak
 // goroutines. Uses a goroutine count sampled before/after.
 func TestAuditSIEMDrain_StartStopRacefree(t *testing.T) {
+	t.Parallel()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))

@@ -20,7 +20,11 @@ func (m *mockAnomalyStore) GetOrgCostForPeriod(_ context.Context, _ string, _, _
 }
 
 func TestAnomalyDetector_DetectAnomalies_NoHistory(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-073 no history returns no alert and no division by zero", func(t *testing.T) {
+		t.Parallel()
+
 		store := &mockAnomalyStore{}
 		detector := NewAnomalyDetector(store)
 
@@ -32,7 +36,11 @@ func TestAnomalyDetector_DetectAnomalies_NoHistory(t *testing.T) {
 }
 
 func TestAnomalyDetector_DetectAnomalies_Spike(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-070 spend over the warning multiple raises a warning that names the top contributor", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -81,7 +89,11 @@ func TestAnomalyDetector_DetectAnomalies_Spike(t *testing.T) {
 }
 
 func TestAnomalyDetector_DetectAnomalies_NoSpike(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-072 spend under the warning multiple raises no alert", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -113,7 +125,11 @@ func TestAnomalyDetector_DetectAnomalies_NoSpike(t *testing.T) {
 }
 
 func TestAnomalyDetector_DetectAnomalies_IgnoresUsageCost(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-075 usage cost is ignored, only compute cost counts", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -144,6 +160,8 @@ func TestAnomalyDetector_DetectAnomalies_IgnoresUsageCost(t *testing.T) {
 }
 
 func TestAnomalyDetector_ReportedCost(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	// history has days of priced spend, each day before today.
@@ -161,6 +179,7 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 		return alerts
 	}
 
+	//nolint:paralleltest,tparallel // the parent checks state after the subtests finish
 	t.Run("INS-075 USE-061 an alert shows reported cost apart from the spend and the ratio", func(t *testing.T) {
 		alerts := detect(t, append(history(7),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 5_000_000, ReportedCostMicro: 70_000_000},
@@ -185,6 +204,8 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 	}
 
 	t.Run("INS-070 USE-061 a spike in reported cost raises an alert of its own", func(t *testing.T) {
+		t.Parallel()
+
 		alerts := detect(t, append(reportedHistory(7),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 1_000_000},
 			usage.CostRecord{ProjectID: "proj-b", PeriodDate: today, ReportedCostMicro: 5_000_000},
@@ -198,6 +219,8 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 	})
 
 	t.Run("INS-070 USE-061 spend and reported cost that both spike raise one alert each", func(t *testing.T) {
+		t.Parallel()
+
 		alerts := detect(t, append(reportedHistory(7),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 3_000_000},
 			usage.CostRecord{ProjectID: "proj-b", PeriodDate: today, ReportedCostMicro: 20_000_000},
@@ -213,6 +236,8 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 	})
 
 	t.Run("INS-070 USE-061 days with only reported cost are history for reported cost", func(t *testing.T) {
+		t.Parallel()
+
 		var records []usage.CostRecord
 		for i := 1; i <= 7; i++ {
 			records = append(records, usage.CostRecord{ProjectID: "proj-a", PeriodDate: today.AddDate(0, 0, -i), ReportedCostMicro: 100_000})
@@ -226,6 +251,8 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 	})
 
 	t.Run("INS-073 USE-061 reported cost with no baseline raises no alert", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, detect(t, append(history(7),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 1_000_000, ReportedCostMicro: 90_000_000},
 		)))
@@ -235,6 +262,8 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 	})
 
 	t.Run("INS-073 USE-061 a day with only reported cost is not a day of history", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, detect(t, append(history(6),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today.AddDate(0, 0, -7), ReportedCostMicro: 400_000},
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 50_000_000},
@@ -243,7 +272,11 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 }
 
 func TestClassifySeverity(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-071 a ratio maps to warning, high, or critical", func(t *testing.T) {
+		t.Parallel()
+
 		tests := []struct {
 			ratio    float64
 			expected AnomalySeverity
@@ -266,7 +299,11 @@ func TestClassifySeverity(t *testing.T) {
 }
 
 func TestAnomalyDetector_CustomThresholds_Warning(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 a custom warning threshold replaces the default", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -308,7 +345,11 @@ func TestAnomalyDetector_CustomThresholds_Warning(t *testing.T) {
 }
 
 func TestAnomalyDetector_CustomThresholds_Critical(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 a custom critical threshold replaces the default", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -350,7 +391,11 @@ func TestAnomalyDetector_CustomThresholds_Critical(t *testing.T) {
 }
 
 func TestAnomalyDetector_CustomThresholds_BelowWarning(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-072 spend under a custom warning threshold raises no alert", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -385,7 +430,11 @@ func TestAnomalyDetector_CustomThresholds_BelowWarning(t *testing.T) {
 }
 
 func TestAnomalyDetector_CustomThresholds_HighAutoComputed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 the high threshold is the midpoint of the custom thresholds", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -429,7 +478,11 @@ func TestAnomalyDetector_CustomThresholds_HighAutoComputed(t *testing.T) {
 }
 
 func TestAnomalyDetector_DefaultConfig_BackwardsCompatible(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-070 the default config keeps the 3x, 5x, 10x multiples", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -484,7 +537,11 @@ func TestAnomalyDetector_DefaultConfig_BackwardsCompatible(t *testing.T) {
 }
 
 func TestAnomalyDetector_MixedComputeAndUsageSpendUsesComputeOnly(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-075 mixed compute and usage cost counts compute only", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -528,7 +585,11 @@ func TestAnomalyDetector_MixedComputeAndUsageSpendUsesComputeOnly(t *testing.T) 
 }
 
 func TestAnomalyDetector_ExactWarningThreshold_Triggers(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-070 spend exactly at the warning multiple raises a warning", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -567,7 +628,11 @@ func TestAnomalyDetector_ExactWarningThreshold_Triggers(t *testing.T) {
 }
 
 func TestAnomalyDetector_TopContributor_MultipleRecords(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-070 the top contributor is the project with the most spend today", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -605,7 +670,11 @@ func TestAnomalyDetector_TopContributor_MultipleRecords(t *testing.T) {
 }
 
 func TestAnomalyDetector_ZeroThresholds_NoAlerts(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-073 zero thresholds normalize to the defaults", func(t *testing.T) {
+		t.Parallel()
+
 		today := time.Now().UTC()
 		today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -641,6 +710,8 @@ func TestAnomalyDetector_ZeroThresholds_NoAlerts(t *testing.T) {
 }
 
 func TestAnomalyDetector_Floor(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	// spike is a week at a tenth of todayAmount, in spend and in reported cost.
@@ -671,19 +742,27 @@ func TestAnomalyDetector_Floor(t *testing.T) {
 	}
 
 	t.Run("INS-070 the default floor is one dollar in a day", func(t *testing.T) {
+		t.Parallel()
+
 		assert.EqualValues(t, 1_000_000, DefaultAnomalyConfig().MinAmountMicroUSD)
 	})
 
 	t.Run("INS-070 a spike under the floor raises no alert of either kind", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, kinds(t, DefaultAnomalyMinAmountMicroUSD, 999_990))
 		assert.Empty(t, kinds(t, 50_000_000, 40_000_000))
 	})
 
 	t.Run("INS-070 a spike that reaches the floor raises both", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, AnomalyKinds(), kinds(t, DefaultAnomalyMinAmountMicroUSD, DefaultAnomalyMinAmountMicroUSD))
 	})
 
 	t.Run("INS-070 a floor of zero lets any spike through", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, AnomalyKinds(), kinds(t, 0, 100))
 	})
 }

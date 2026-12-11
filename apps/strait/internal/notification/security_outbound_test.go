@@ -33,6 +33,8 @@ func secRedirectFixture(t *testing.T) (frontURL string, targetHits *atomic.Int32
 // TestSecurityOutboundNotification pins that a notification sender never
 // follows a redirect from a channel's receiver.
 func TestSecurityOutboundNotification(t *testing.T) {
+	t.Parallel()
+
 	delivery := &domain.NotificationDelivery{
 		ID:          "sec-021",
 		EventType:   "run.failed",
@@ -41,6 +43,8 @@ func TestSecurityOutboundNotification(t *testing.T) {
 	}
 
 	t.Run("SEC-021 the webhook sender does not follow a redirect", func(t *testing.T) {
+		t.Parallel()
+
 		frontURL, targetHits := secRedirectFixture(t)
 		cfg, err := json.Marshal(map[string]string{"url": frontURL})
 		require.NoError(t, err)
@@ -72,6 +76,8 @@ func TestSecurityOutboundNotification(t *testing.T) {
 		},
 	} {
 		t.Run("SEC-021 the "+tc.name+" does not follow a redirect", func(t *testing.T) {
+			t.Parallel()
+
 			frontURL, targetHits := secRedirectFixture(t)
 
 			// The production client keeps its own redirect policy; only the
@@ -89,6 +95,8 @@ func TestSecurityOutboundNotification(t *testing.T) {
 	}
 
 	t.Run("SEC-023 the webhook sender refuses an internal receiver by default", func(t *testing.T) {
+		t.Parallel()
+
 		var hits atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hits.Add(1)

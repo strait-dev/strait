@@ -41,6 +41,8 @@ var exampleOnlyEnvNames = map[string]string{
 }
 
 func TestCFG043EnvDocsListEveryVariable(t *testing.T) {
+	t.Parallel()
+
 	repoRoot := filepath.Join("..", "..", "..", "..")
 	example, err := os.ReadFile(filepath.Join(repoRoot, ".env.example"))
 	require.NoError(t, err)

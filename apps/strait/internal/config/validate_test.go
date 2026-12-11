@@ -49,6 +49,8 @@ func validConfig() *Config {
 }
 
 func TestValidate_Happy(t *testing.T) {
+	t.Parallel()
+
 	require.NoError(
 		t, validConfig().Validate())
 }
@@ -67,6 +69,8 @@ func TestValidate_RedisURLScheme_CFG031(t *testing.T) {
 }
 
 func TestValidate_NegativeDuration(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.HeartbeatInterval = -1 * time.Second
 	err := c.Validate()
@@ -78,6 +82,8 @@ func TestValidate_NegativeDuration(t *testing.T) {
 }
 
 func TestValidate_ZeroDuration(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBStatementTimeout = 0
 	assert.Error(t,
@@ -112,6 +118,8 @@ func TestValidate_WorkerCompletionWindow(t *testing.T) {
 }
 
 func TestValidate_PollVsHeartbeat_CFG015(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.PollerInterval = 10 * time.Second
 	c.HeartbeatInterval = 10 * time.Second
@@ -124,6 +132,8 @@ func TestValidate_PollVsHeartbeat_CFG015(t *testing.T) {
 }
 
 func TestValidate_StaleThresholdTooTight(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.HeartbeatInterval = 10 * time.Second
 	c.StaleThreshold = 15 * time.Second
@@ -136,6 +146,8 @@ func TestValidate_StaleThresholdTooTight(t *testing.T) {
 }
 
 func TestValidate_WorkerDBSyncIntervalInvariants(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		mutate func(*Config)
@@ -159,6 +171,8 @@ func TestValidate_WorkerDBSyncIntervalInvariants(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			c := validConfig()
 			tt.mutate(c)
 			err := c.Validate()
@@ -200,6 +214,8 @@ func TestLoad_RunsAggregateValidateInvariants(t *testing.T) {
 }
 
 func TestValidate_LockTimeoutExceedsStatementTimeout(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBLockTimeout = 60 * time.Second
 	c.DBStatementTimeout = 30 * time.Second
@@ -212,6 +228,8 @@ func TestValidate_LockTimeoutExceedsStatementTimeout(t *testing.T) {
 }
 
 func TestValidate_MinExceedsMaxConns(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBMinConns = 100
 	c.DBMaxConns = 50
@@ -224,6 +242,8 @@ func TestValidate_MinExceedsMaxConns(t *testing.T) {
 }
 
 func TestValidate_DLQCrossCap(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DLQMaxPerJob = 99999
 	c.DLQMaxPerProject = 1000
@@ -236,6 +256,8 @@ func TestValidate_DLQCrossCap(t *testing.T) {
 }
 
 func TestValidate_DLQPolicyValue(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DLQOverflowPolicy = "burn_it_down"
 	err := c.Validate()
@@ -247,6 +269,8 @@ func TestValidate_DLQPolicyValue(t *testing.T) {
 }
 
 func TestValidate_AbsurdDurationsCaught_CFG014(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBStatementTimeout = 8 * 24 * time.Hour
 	err := c.Validate()
@@ -258,6 +282,8 @@ func TestValidate_AbsurdDurationsCaught_CFG014(t *testing.T) {
 }
 
 func TestValidate_ZeroWorkerConcurrency_CFG013(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.WorkerConcurrency = 0
 	err := c.Validate()
@@ -269,6 +295,8 @@ func TestValidate_ZeroWorkerConcurrency_CFG013(t *testing.T) {
 }
 
 func TestValidate_InvalidExecutionTraceMode_CFG016(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.ExecutionTraceMode = "always"
 	err := c.Validate()
@@ -280,6 +308,8 @@ func TestValidate_InvalidExecutionTraceMode_CFG016(t *testing.T) {
 }
 
 func TestValidate_AccumulatesMultipleErrors_CFG012(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.WorkerConcurrency = 0
 	c.DBStatementTimeout = 0
@@ -407,6 +437,7 @@ func TestValidate_AuditSIEMEndpointUnparseable(t *testing.T) {
 		err)
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestValidate_AuditDefaultsValid(t *testing.T) {
 	setRequiredAuditEnv(t)
 

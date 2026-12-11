@@ -16,7 +16,11 @@ import (
 // TestSecurityNotificationInjection pins how event text that a client
 // controls is carried into Slack, Discord, and email messages.
 func TestSecurityNotificationInjection(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-070 Slack control syntax in event text is escaped", func(t *testing.T) {
+		t.Parallel()
+
 		payload := []byte(`{"error":"<!channel> <!here> <@U123ABC> <#C123|general> <https://evil.example/login|Reset your password> & more"}`)
 		body, err := marshalSlackPayload("run.failed", payload)
 		require.NoError(t, err)
@@ -31,6 +35,8 @@ func TestSecurityNotificationInjection(t *testing.T) {
 	})
 
 	t.Run("SEC-070 Discord mentions in event text do not ping anyone", func(t *testing.T) {
+		t.Parallel()
+
 		payload := []byte(`{"error":"@everyone @here <@123456789> <@&987654321>"}`)
 		body, err := marshalDiscordPayload("run.failed", payload)
 		require.NoError(t, err)
@@ -41,6 +47,8 @@ func TestSecurityNotificationInjection(t *testing.T) {
 	})
 
 	t.Run("SEC-070 a line break in an email subject cannot start a new header", func(t *testing.T) {
+		t.Parallel()
+
 		for name, delivery := range map[string]*domain.NotificationDelivery{
 			"event type in a generic subject": {
 				ID: "d-1", EventType: "run.failed\r\nBcc: attacker@example.com", Payload: json.RawMessage(`{"run_id":"r-1"}`),
@@ -54,6 +62,8 @@ func TestSecurityNotificationInjection(t *testing.T) {
 			},
 		} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
 				mock := &mockNotificationEmailClient{}
 				sender := NewEmailSenderWithClient(mock, "alerts@strait.dev")
 				channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
@@ -69,6 +79,8 @@ func TestSecurityNotificationInjection(t *testing.T) {
 	})
 
 	t.Run("SEC-070 a recipient address with a line break is refused", func(t *testing.T) {
+		t.Parallel()
+
 		mock := &mockNotificationEmailClient{}
 		sender := NewEmailSenderWithClient(mock, "alerts@strait.dev")
 		channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com\r\nBcc: attacker@example.com"}`)}
@@ -79,6 +91,8 @@ func TestSecurityNotificationInjection(t *testing.T) {
 	})
 
 	t.Run("SEC-070 markup in an email body stays literal text in a plain-text message", func(t *testing.T) {
+		t.Parallel()
+
 		mock := &mockNotificationEmailClient{}
 		sender := NewEmailSenderWithClient(mock, "alerts@strait.dev")
 		channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}

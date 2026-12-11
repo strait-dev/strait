@@ -64,6 +64,7 @@ func withSweepDNS(t *testing.T, answers map[string][]string) {
 	t.Cleanup(restore)
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestSecuritySweepAddressClasses(t *testing.T) {
 	withSweepDNS(t, nil)
 
@@ -95,6 +96,7 @@ func TestSecuritySweepAddressClasses(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestSecuritySweepEncodedHosts(t *testing.T) {
 	// A resolver that would hand back a public answer for any name proves the
 	// guard does not lean on DNS to refuse a spelled-out loopback or metadata
@@ -134,6 +136,7 @@ func TestSecuritySweepEncodedHosts(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
 func TestSecuritySweepDNSRebinding(t *testing.T) {
 	t.Run("SEC-020 a name that turns private after create is refused at call time", func(t *testing.T) {
 		var phase atomic.Int32
@@ -185,11 +188,15 @@ func TestSecuritySweepDNSRebinding(t *testing.T) {
 }
 
 func TestSecuritySweepAllowPrivate(t *testing.T) {
+	t.Parallel()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
 	t.Cleanup(srv.Close)
 	addr := strings.TrimPrefix(srv.URL, "http://")
 
 	t.Run("SEC-029 the guard refuses a loopback target by default", func(t *testing.T) {
+		t.Parallel()
+
 		_, err := testSafeDial(nil)(context.Background(), "tcp", addr)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "ssrf:")
@@ -204,6 +211,8 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 	})
 
 	t.Run("SEC-029 the dial path with the option set reaches a private target", func(t *testing.T) {
+		t.Parallel()
+
 		conn, err := testSafeDial(allowAllPrivate)(context.Background(), "tcp", addr)
 		require.NoError(t, err)
 		_ = conn.Close()
@@ -216,6 +225,8 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 	})
 
 	t.Run("SEC-029 the option never relaxes create-time validation by itself", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Error(t, Strict().Validate(context.Background(), srv.URL), "Validate has no allow flag; callers choose to skip it")
 	})
 }
@@ -520,11 +531,15 @@ func (p *sweepPackage) unguarded(file *ast.File) []unguardedCall {
 }
 
 func TestSecuritySweepOutboundClients(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join("..", "..")
 	calls, err := sweepOutboundCalls(root)
 	require.NoError(t, err)
 
 	t.Run("SEC-016 every outbound client goes through the guard", func(t *testing.T) {
+		t.Parallel()
+
 		for _, c := range calls {
 			if _, operator := operatorEndpoints[c.file]; !operator {
 				t.Errorf("%s:%d %s; give it httputil.NewExternalTransport", c.file, c.line, c.what)
@@ -533,6 +548,8 @@ func TestSecuritySweepOutboundClients(t *testing.T) {
 	})
 
 	t.Run("SEC-016 every operator endpoint exception is still needed", func(t *testing.T) {
+		t.Parallel()
+
 		for file := range operatorEndpoints {
 			assert.True(t, slices.ContainsFunc(calls, func(c unguardedCall) bool { return c.file == file }),
 				"%s builds no unguarded client any more; remove its exception", file)
@@ -540,6 +557,8 @@ func TestSecuritySweepOutboundClients(t *testing.T) {
 	})
 
 	t.Run("SEC-016 the sweep sees each way around the guard", func(t *testing.T) {
+		t.Parallel()
+
 		fixture := t.TempDir()
 		write := func(rel, body string) {
 			full := filepath.Join(fixture, filepath.FromSlash(rel))
@@ -583,6 +602,8 @@ func f(url string, rt web.RoundTripper) {
 	})
 
 	t.Run("SEC-016 the sweep accepts the guarded forms", func(t *testing.T) {
+		t.Parallel()
+
 		fixture := t.TempDir()
 		full := filepath.Join(fixture, "internal", "a", "good.go")
 		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
@@ -623,6 +644,8 @@ func f(tune bool) {
 	})
 
 	t.Run("SEC-016 the lint fails the build on the unguarded helpers", func(t *testing.T) {
+		t.Parallel()
+
 		bin, err := exec.LookPath("golangci-lint")
 		if err != nil {
 			t.Skip("golangci-lint is not installed")

@@ -12,6 +12,7 @@ import (
 // and default values; the actual session-level effect is verified by the pool
 // integration tests in cmd/strait.
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestLoad_MVCCGuardrailDefaults_CFG018(t *testing.T) {
 	setRequiredEnv(t)
 

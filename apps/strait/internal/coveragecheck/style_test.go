@@ -17,25 +17,35 @@ const (
 )
 
 func TestStyle(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-050 an em dash fails", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "Fixture.", "Fixture "+emDash+" notes.")
 		requireProblem(t, f.check(), RuleStyle, "alpha.md", "an em dash")
 	})
 
 	t.Run("TOOL-050 an en dash fails", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "Fixture.", "Pages 1"+enDash+"2.")
 		requireProblem(t, f.check(), RuleStyle, "alpha.md", "an en dash")
 	})
 
 	t.Run("TOOL-050 an emoji fails", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "Fixture.", "Fixture "+rocket+".")
 		requireProblem(t, f.check(), RuleStyle, "alpha.md", "the emoji U+1F680")
 	})
 
 	t.Run("TOOL-050 a dingbat emoji with a variation selector fails", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "Fixture.", "Done "+checkBox)
 		res := f.check()
@@ -44,12 +54,16 @@ func TestStyle(t *testing.T) {
 	})
 
 	t.Run("TOOL-050 the four status marks pass in tables and prose", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "Fixture.", "Marks: "+markCovered+" "+markPartial+" "+markMissing+" "+markNA+".")
 		requireNoRule(t, f.check(), RuleStyle)
 	})
 
 	t.Run("TOOL-050 the README and conventions are checked too", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/README.md", "# Coverage matrices", "# Coverage matrices "+smiley)
 		f.edit("coverage/conventions.md", "# How", emDash+" How")
@@ -59,6 +73,8 @@ func TestStyle(t *testing.T) {
 	})
 
 	t.Run("TOOL-050 one problem per line lists each kind once", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "Fixture.", emDash+" "+emDash+" "+enDash)
 		var found []Problem
@@ -74,6 +90,8 @@ func TestStyle(t *testing.T) {
 	})
 
 	t.Run("TOOL-050 ordinary punctuation passes", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Empty(t, checkStyle("x.md", "It's a - hyphen, an arrow \u2192, a bullet \u00b7, quotes \u201chi\u201d, and x \u00d7 y.\n"))
 	})
 }

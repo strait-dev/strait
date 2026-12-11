@@ -9,6 +9,7 @@ import (
 	"strait/internal/domain"
 )
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestBlobConfig(t *testing.T) {
 	t.Run("DB-080 object storage is off by default", func(t *testing.T) {
 		setRequiredEnv(t)

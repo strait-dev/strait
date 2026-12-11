@@ -73,6 +73,8 @@ func TestREST185_ASliceOfAWindowThatEndedEarlyIsNotSpent(t *testing.T) {
 	clock.advance(confirmEvery)
 
 	t.Run("REST-185 the old slice is dropped and the new window refuses", func(t *testing.T) {
+		t.Parallel()
+
 		result := first.AllowOrLocal(t.Context(), key, limit, time.Minute)
 		assert.False(t, result.Allowed)
 		assert.Equal(t, limit, counted(t, server, key))
@@ -130,6 +132,8 @@ func TestREST187_ASliceThatCannotBeConfirmedIsNotSpent(t *testing.T) {
 	server.Close()
 
 	t.Run("REST-187 the node counts on its own, as with no slice", func(t *testing.T) {
+		t.Parallel()
+
 		result := limiter.AllowOrLocal(t.Context(), key, limit, time.Minute)
 		require.True(t, result.Allowed)
 		assert.Equal(t, limit-1, result.Remaining)

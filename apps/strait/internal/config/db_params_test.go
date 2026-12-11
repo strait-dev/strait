@@ -8,6 +8,8 @@ import (
 )
 
 func TestApplyDBRuntimeParams_Defaults_CFG038(t *testing.T) {
+	t.Parallel()
+
 	cfg := &Config{
 		DBStatementTimeout:         30 * time.Second,
 		DBIdleInTransactionTimeout: 30 * time.Second,
@@ -27,6 +29,8 @@ func TestApplyDBRuntimeParams_Defaults_CFG038(t *testing.T) {
 }
 
 func TestApplyDBRuntimeParams_ZeroSkips(t *testing.T) {
+	t.Parallel()
+
 	cfg := &Config{} // all zero
 	params := map[string]string{}
 	ApplyDBRuntimeParams(params, cfg)
@@ -34,6 +38,8 @@ func TestApplyDBRuntimeParams_ZeroSkips(t *testing.T) {
 }
 
 func TestApplyDBRuntimeParams_NilSafe(t *testing.T) {
+	t.Parallel()
+
 	// Must not panic.
 	ApplyDBRuntimeParams(nil, nil)
 	ApplyDBRuntimeParams(map[string]string{}, nil)
@@ -41,6 +47,8 @@ func TestApplyDBRuntimeParams_NilSafe(t *testing.T) {
 }
 
 func TestApplyDBRuntimeParams_DoesNotOverwriteUnrelated(t *testing.T) {
+	t.Parallel()
+
 	cfg := &Config{DBStatementTimeout: 1 * time.Second}
 	params := map[string]string{"application_name": "strait-test"}
 	ApplyDBRuntimeParams(params, cfg)
@@ -54,6 +62,8 @@ func TestApplyDBRuntimeParams_DoesNotOverwriteUnrelated(t *testing.T) {
 }
 
 func TestApplyDBRuntimeParams_MillisecondPrecision(t *testing.T) {
+	t.Parallel()
+
 	cfg := &Config{
 		DBStatementTimeout:         2500 * time.Millisecond,
 		DBIdleInTransactionTimeout: 750 * time.Millisecond,

@@ -22,6 +22,8 @@ func (p redisMetricsStatsProvider) PoolStats() *redis.PoolStats {
 }
 
 func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
+	t.Parallel()
+
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() {
@@ -63,6 +65,8 @@ func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
 }
 
 func TestRedisMetricsNormalization(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t, "client",
 		normalizeRedisCommand(" CLIENT LIST "))
 	require.Equal(t, "unknown",
@@ -151,6 +155,8 @@ func redisAttrsMatch(got []attribute.KeyValue, want map[string]string) bool {
 }
 
 func TestRedisCommandAttrsAreCachedAndBounded(t *testing.T) {
+	t.Parallel()
+
 	attrs := &redisCommandAttrs{}
 	first := attrs.option("get", "success")
 	require.Equal(t, first, attrs.option("get", "success"), "the same pair returns the cached option")

@@ -16,6 +16,8 @@ import (
 )
 
 func TestGrafanaDashboards_JSONValidAndRegisteredMetrics(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 	require.Len(t, dashboardPaths,
@@ -84,6 +86,8 @@ func TestGrafanaDashboards_JSONValidAndRegisteredMetrics(t *testing.T) {
 }
 
 func TestGrafanaDashboards_PromQLShape(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 	require.NotEmpty(t, dashboardPaths)
@@ -105,6 +109,8 @@ func TestGrafanaDashboards_PromQLShape(t *testing.T) {
 }
 
 func TestGrafanaDashboards_DatasourceAndIntervalVariables(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 
@@ -150,6 +156,8 @@ func TestGrafanaDashboards_DatasourceAndIntervalVariables(t *testing.T) {
 }
 
 func TestGrafanaDashboards_MetricRefsRegistered(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 
@@ -182,6 +190,8 @@ func TestGrafanaDashboards_MetricRefsRegistered(t *testing.T) {
 }
 
 func TestGrafanaProvisioningFiles(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join(moduleRoot(t), "monitoring", "grafana", "provisioning")
 	files := []string{
 		filepath.Join(root, "dashboards", "strait.yaml"),
@@ -199,6 +209,8 @@ func TestGrafanaProvisioningFiles(t *testing.T) {
 }
 
 func TestGrafanaSmokeScriptSyntax(t *testing.T) {
+	t.Parallel()
+
 	scripts := []string{
 		filepath.Join(moduleRoot(t), "monitoring", "grafana", "smoke.sh"),
 		filepath.Join(moduleRoot(t), "monitoring", "check-scrape-coverage.sh"),

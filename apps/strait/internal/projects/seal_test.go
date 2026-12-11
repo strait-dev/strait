@@ -66,6 +66,8 @@ func openBatches(t *testing.T, reader sdkmetric.Reader, provider, unwrap string)
 // it opened and whether the key store took them in one call or one at a time. It
 // is serial because it installs the meter provider and reads totals.
 func TestSealerOpenAllIsMeasured(t *testing.T) {
+	t.Parallel()
+
 	reader := sealMetricReader()
 	fake := kmsfake.New()
 	t.Cleanup(fake.Close)
@@ -80,6 +82,8 @@ func TestSealerOpenAllIsMeasured(t *testing.T) {
 		{unwrap: "each", keys: kms},
 	} {
 		t.Run("PROJ-056 unwrapped "+tt.unwrap, func(t *testing.T) {
+			t.Parallel()
+
 			_, sealed := sealMany(t, tt.keys, 3)
 			batches, values := openBatches(t, reader, tt.keys.Name(), tt.unwrap)
 
@@ -255,6 +259,8 @@ func TestSealCorruption(t *testing.T) {
 			require.NoError(t, err)
 
 			t.Run("PROJ-059 flipping any byte fails with a typed error", func(t *testing.T) {
+				t.Parallel()
+
 				for i := range encoded {
 					damaged := bytes.Clone(encoded)
 					damaged[i] ^= 0x01
@@ -266,6 +272,8 @@ func TestSealCorruption(t *testing.T) {
 			})
 
 			t.Run("PROJ-059 truncating or emptying fails with a typed error", func(t *testing.T) {
+				t.Parallel()
+
 				for n := range encoded {
 					got, err := openEncoded(t.Context(), sealer, sealScope, encoded[:n])
 					require.Error(t, err, "length %d", n)
@@ -277,6 +285,8 @@ func TestSealCorruption(t *testing.T) {
 			})
 
 			t.Run("PROJ-059 appended bytes fail with a typed error", func(t *testing.T) {
+				t.Parallel()
+
 				_, err := openEncoded(t.Context(), sealer, sealScope, append(bytes.Clone(encoded), 0))
 				require.ErrorIs(t, err, projects.ErrSealedInvalid)
 			})
@@ -650,6 +660,8 @@ func TestNewKeyProvider(t *testing.T) {
 }
 
 // TestSealingLeaksNothing is serial: it installs a global tracer provider.
+//
+//nolint:paralleltest,tparallel // replaces the global tracer provider
 func TestSealingLeaksNothing(t *testing.T) {
 	const canary = "canary-plaintext-7f3a9c51e04b"
 	recorder := tracetest.NewSpanRecorder()

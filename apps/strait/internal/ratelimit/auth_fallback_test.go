@@ -355,6 +355,8 @@ func mustGet(tb testing.TB, mr *miniredis.Miniredis, key string) string {
 // authenticated request while Redis is away, so a flood of new addresses used to cost each of
 // those requests a scan of the whole table.
 func TestDUR333_AFullTableDoesNotScanItselfForEveryNewAddress(t *testing.T) {
+	t.Parallel()
+
 	now := time.Unix(1_700_000_000, 0)
 	f := newAuthFallback()
 	f.now = func() time.Time { return now }

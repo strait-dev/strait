@@ -9,14 +9,22 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-039 a complete matrix has every required section", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		requireNoRule(t, f.check(), RuleSections)
 	})
 
 	t.Run("TOOL-039 a missing section is reported by name", func(t *testing.T) {
+		t.Parallel()
+
 		for _, req := range requiredSections {
 			t.Run(req.name, func(t *testing.T) {
+				t.Parallel()
+
 				f := newFixture(t)
 				text := f.specs[0].render()
 				heading := "\n## " + sectionHeading(req.prefix) + "\n"
@@ -31,12 +39,16 @@ func TestParse(t *testing.T) {
 	})
 
 	t.Run("TOOL-039 a missing title or updated line is a header problem", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/alpha.md", "_Last updated: 2026-12-06 \u00b7 Scope: fixture_\n", "")
 		requireProblem(t, f.check(), RuleSections, "alpha.md:1", "missing header")
 	})
 
 	t.Run("TOOL-039 an empty matrix table is a problem", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("beta").Rows = nil
 		f.write()
@@ -44,12 +56,16 @@ func TestParse(t *testing.T) {
 	})
 
 	t.Run("TOOL-039 a row with the wrong number of cells names its line", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/beta.md", "| BETA-001 | only |", "| BETA-001 | only | extra |")
 		requireProblem(t, f.check(), RuleRowFormat, "beta.md", "cells, want 8")
 	})
 
 	t.Run("TOOL-039 a Matrix table split under subheadings parses as one matrix", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		text := f.specs[0].render()
 		header := "| ID | Scenario | Conditions | Expected | Phase | v2 | Status | Test |\n|---|---|---|---|---|---|---|---|\n"
@@ -61,12 +77,16 @@ func TestParse(t *testing.T) {
 	})
 
 	t.Run("TOOL-039 a table whose first row is not the header is reported", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.edit("coverage/beta.md", "| ID | Scenario | Conditions | Expected | Phase | v2 | Status | Test |", "| ID | Name | Conditions | Expected | Phase | v2 | Status | Test |")
 		requireProblem(t, f.check(), RuleRowFormat, "beta.md", "header must be")
 	})
 
 	t.Run("TOOL-039 headings inside code fences are not sections", func(t *testing.T) {
+		t.Parallel()
+
 		m := parseMatrix("x", "x.md", "# X\n\n_Last updated: now_\n\n```\n## Matrix\n```\n\n## Notes\n\ntext\n")
 		assert.Nil(t, m.section("matrix"))
 		assert.NotNil(t, m.section("notes"))
@@ -86,6 +106,8 @@ func sectionHeading(prefix string) string {
 }
 
 func TestParseCites(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		cell string
@@ -107,6 +129,8 @@ func TestParseCites(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("TOOL-043 Test cell form: "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, parseCites(tt.cell))
 		})
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestCFG027ProfilingNeedsASecret(t *testing.T) {
 	t.Run("CFG-027 profiling on without a secret is rejected", func(t *testing.T) {
 		setRequiredEnv(t)

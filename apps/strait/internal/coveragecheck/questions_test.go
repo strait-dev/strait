@@ -9,7 +9,11 @@ import (
 )
 
 func TestQuestions(t *testing.T) {
+	t.Parallel()
+
 	t.Run("TOOL-048 a question defined in the file passes", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("alpha").Rows[0].Expected = "ok after ALPHA-Q1 is decided"
 		f.write()
@@ -17,6 +21,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 a question defined in another matrix passes", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("beta").Rows[0].Expected = "ok after ALPHA-Q1 is decided"
 		f.write()
@@ -24,6 +30,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 a question that only open-questions.md defines passes", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.writeFile("v2/open-questions.md", "| BETA-Q5 | defined only here |\n")
 		f.spec("beta").Rows[0].Expected = "ok after BETA-Q5"
@@ -32,6 +40,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 a dangling question number fails", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("alpha").Rows[0].Expected = "ok after ALPHA-Q9"
 		f.write()
@@ -39,6 +49,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 a dangling number in the Status note fails", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("alpha").Rows[2].Note = "new, ALPHA-Q7"
 		f.write()
@@ -46,6 +58,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 a question id with a letter suffix and a nested prefix is read", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.spec("alpha").Rows[0].Expected = "see ALPHA-QT2, then DB-TOOL-Q6"
 		f.write()
@@ -57,6 +71,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 a missing open-questions.md leaves only the matrices as the source", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		require.NoError(t, os.Remove(filepath.Join(f.root, "v2", "open-questions.md")))
 		f.spec("alpha").Rows[0].Expected = "ok after ALPHA-Q1"
@@ -70,6 +86,8 @@ func TestQuestions(t *testing.T) {
 	})
 
 	t.Run("TOOL-048 an explicit questions file is used", func(t *testing.T) {
+		t.Parallel()
+
 		f := newFixture(t)
 		f.writeFile("elsewhere.md", "BETA-Q8\n")
 		f.spec("beta").Rows[0].Expected = "ok after BETA-Q8"

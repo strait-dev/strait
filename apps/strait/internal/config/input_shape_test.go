@@ -23,6 +23,8 @@ func setMinimalLoadEnv(t *testing.T) {
 
 // A list setting is split on commas, so a stray comma makes an empty entry. The rule is the
 // same one the private allowlist uses: blanks are dropped, not carried into the policy.
+//
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestCORSBlankOriginsAreDropped(t *testing.T) {
 	t.Run("CFG-047 a lone comma is an empty list", func(t *testing.T) {
 		setMinimalLoadEnv(t)
@@ -50,6 +52,7 @@ func TestCORSBlankOriginsAreDropped(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestRouteRateLimitMultiplierZeroIsRefused(t *testing.T) {
 	for _, multiplier := range []int{0, -1} {
 		t.Run("CFG-048 a multiplier below one is refused with the range in the message", func(t *testing.T) {
@@ -79,7 +82,11 @@ func TestRouteRateLimitMultiplierZeroIsRefused(t *testing.T) {
 }
 
 func TestResendFromEmailShape(t *testing.T) {
+	t.Parallel()
+
 	t.Run("CFG-049 a plain address or a named address is accepted", func(t *testing.T) {
+		t.Parallel()
+
 		for _, from := range []string{
 			"noreply@mail.example.com",
 			"Strait <noreply@mail.example.com>",
@@ -94,6 +101,8 @@ func TestResendFromEmailShape(t *testing.T) {
 	})
 
 	t.Run("CFG-049 anything else is refused and the field is named", func(t *testing.T) {
+		t.Parallel()
+
 		for _, from := range []string{
 			"x", "noreply", "noreply@", "@example.com", "noreply@localhost", "Strait <>", "Strait <x>",
 			"a@example.com, b@example.com", "Strait noreply@example.com", "<noreply@example.com> extra",
@@ -111,6 +120,8 @@ func TestResendFromEmailShape(t *testing.T) {
 	})
 
 	t.Run("CFG-049 no address and no key is allowed", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := validConfig()
 		require.NoError(t, validateEmailConfig(cfg))
 	})

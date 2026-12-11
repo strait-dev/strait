@@ -12,6 +12,8 @@ import (
 // The route limit multiplier exists for a test backend. A deployment that sets it is refused at
 // startup, so the product's limits cannot be loosened by configuration.
 func TestRouteRateLimitMultiplierIsRefusedOutsideTestEnvironments(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name        string
 		environment string
@@ -31,6 +33,8 @@ func TestRouteRateLimitMultiplierIsRefusedOutsideTestEnvironments(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			cfg := validConfig()
 			cfg.DeploymentEnvironment = tt.environment
 			cfg.RouteRateLimitMultiplier = tt.multiplier
@@ -47,6 +51,8 @@ func TestRouteRateLimitMultiplierIsRefusedOutsideTestEnvironments(t *testing.T) 
 	}
 
 	t.Run("CFG-045 a production config that sets it does not load", func(t *testing.T) {
+		t.Parallel()
+
 		cfg := validConfig()
 		cfg.DeploymentEnvironment = "production"
 		cfg.RouteRateLimitMultiplier = 100

@@ -215,6 +215,8 @@ func TestAuditSIEMDrain_SetHTTPClientForTest_NilReceiverOrClient(t *testing.T) {
 }
 
 func TestAuditSIEMDrain_TunableConstants(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, 100,
 		defaultSIEMBatchSize,
 	)

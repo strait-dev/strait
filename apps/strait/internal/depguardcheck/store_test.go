@@ -9,6 +9,8 @@ import (
 )
 
 func TestOnlyStoreImportsTheDriver(t *testing.T) {
+	t.Parallel()
+
 	const (
 		pgx     = "github.com/jackc/pgx/v5"
 		pgxpool = "github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +23,8 @@ func TestOnlyStoreImportsTheDriver(t *testing.T) {
 	}
 
 	t.Run("TOOL-030 a module that imports pgx or pgxpool is flagged", func(t *testing.T) {
+		t.Parallel()
+
 		findings := checkTree(t, flagged)
 		requireFinding(t, findings, "internal/runs/a.go", "runs", driverMessage)
 		requireFinding(t, findings, "internal/events/a.go", "events", driverMessage)
@@ -29,6 +33,8 @@ func TestOnlyStoreImportsTheDriver(t *testing.T) {
 	})
 
 	t.Run("TOOL-030 golangci-lint flags the same imports", func(t *testing.T) {
+		t.Parallel()
+
 		out, clean := lint(t, writeTree(t, flagged), "depguard")
 		require.False(t, clean, out)
 		requireLintFinding(t, out, "internal/runs/a.go", "runs", driverMessage)
@@ -36,6 +42,8 @@ func TestOnlyStoreImportsTheDriver(t *testing.T) {
 	})
 
 	t.Run("TOOL-030 store code imports the driver", func(t *testing.T) {
+		t.Parallel()
+
 		files := map[string]string{
 			"internal/store/a.go":         goSource("internal/store/a.go", pgx, pgxpool),
 			"internal/store/pgstore/a.go": goSource("internal/store/pgstore/a.go", pgxpool),
@@ -46,6 +54,8 @@ func TestOnlyStoreImportsTheDriver(t *testing.T) {
 	})
 
 	t.Run("TOOL-030 the other importers of today are each on the allow-list", func(t *testing.T) {
+		t.Parallel()
+
 		var driverEdges []string
 		for _, e := range realAllowList(t) {
 			if strings.HasPrefix(e.Import, pgxPrefix) {
@@ -57,6 +67,8 @@ func TestOnlyStoreImportsTheDriver(t *testing.T) {
 	})
 
 	t.Run("TOOL-030 an allow-listed package gets only the driver package it lists", func(t *testing.T) {
+		t.Parallel()
+
 		file := "internal/worker/a.go"
 		edge := Edge{Dir: "internal/worker", Import: pgx + "/pgconn", Phase: "P3", Owner: "runs"}
 		findings := checkTree(t, map[string]string{file: goSource(file, pgx+"/pgconn", pgxpool)}, edge)

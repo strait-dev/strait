@@ -279,7 +279,11 @@ func TestCheckSucceed_GuardWithoutCheck(t *testing.T) {
 // The lockout read can ride in a pipeline the caller sends with other reads, so
 // a request that needs the lockout and its credential pays one round trip.
 func TestAuthLimiter_QueueCheck(t *testing.T) {
+	t.Parallel()
+
 	t.Run("AUTHHINT-1 a queued check shares its round trip with another read", func(t *testing.T) {
+		t.Parallel()
+
 		limiter, mr, hook := countedLimiter(t)
 		require.NoError(t, mr.Set("other", "value"))
 		hook.reset()
@@ -299,6 +303,8 @@ func TestAuthLimiter_QueueCheck(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-2 a queued check answers as CheckScoped does", func(t *testing.T) {
+		t.Parallel()
+
 		limiter, _, _ := countedLimiter(t)
 		ctx := context.Background()
 		for range 3 {
@@ -322,6 +328,8 @@ func TestAuthLimiter_QueueCheck(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-3 a pipeline Redis could not answer is not taken for a clean address", func(t *testing.T) {
+		t.Parallel()
+
 		limiter, _, _ := countedLimiter(t)
 		ctx := context.Background()
 		pipe, pctx := limiter.Pipeline(ctx)
@@ -332,6 +340,8 @@ func TestAuthLimiter_QueueCheck(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-4 a lockout counted here still refuses when the pipeline failed", func(t *testing.T) {
+		t.Parallel()
+
 		limiter := deadRedisLimiter(t)
 		ctx := context.Background()
 		for range 10 {
@@ -347,6 +357,8 @@ func TestAuthLimiter_QueueCheck(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-5 a limiter that is off queues nothing and lets the address through", func(t *testing.T) {
+		t.Parallel()
+
 		off := NewAuthLimiter(nil, false)
 		pipe, _ := off.Pipeline(context.Background())
 		assert.Nil(t, pipe)

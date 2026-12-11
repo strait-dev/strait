@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+//nolint:paralleltest,tparallel // changes the package variable newStatsvizServer
 func TestMountDebugRoutes_ServerCreationError(t *testing.T) {
 	// Not parallel: mutates package-level newStatsvizServer.
 	original := newStatsvizServer
@@ -95,6 +96,8 @@ func TestMountPprofRoutes_RegistersEndpoints(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			req := httptest.NewRequest(http.MethodGet, tt.path, http.NoBody)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)

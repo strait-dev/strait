@@ -22,6 +22,8 @@ import (
 )
 
 func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	var buf bytes.Buffer
@@ -44,6 +46,8 @@ func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {
 }
 
 func TestProfilingStartupLogDoesNotLeakSecrets(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	var buf bytes.Buffer
@@ -79,6 +83,8 @@ func TestProfilingStartupLogDoesNotLeakSecrets(t *testing.T) {
 }
 
 func TestProfilingManagementAddr(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -91,6 +97,8 @@ func TestProfilingManagementAddr(t *testing.T) {
 }
 
 func TestShutdownReason(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 	require.Equal(t, "graceful",
 		shutdownReason(nil))
@@ -103,12 +111,16 @@ func TestShutdownReason(t *testing.T) {
 }
 
 func TestPoolStatterFromPgxPool_NilDisablesBackpressure(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	require.Nil(t, poolStatterFromPgxPool(nil))
 }
 
 func TestNotificationWorkerEnabled(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	tests := []struct {
@@ -128,6 +140,8 @@ func TestNotificationWorkerEnabled(t *testing.T) {
 }
 
 func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -142,6 +156,8 @@ func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
 }
 
 func TestWaitForPubsubReady_RetriesUntilHealthy(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	var calls atomic.Int32
@@ -161,6 +177,8 @@ func TestWaitForPubsubReady_RetriesUntilHealthy(t *testing.T) {
 }
 
 func TestWaitForPubsubReady_TimesOut(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	pub := flakyPingPub{pingFn: func(context.Context) error { return errors.New("redis down") }}
@@ -170,6 +188,8 @@ func TestWaitForPubsubReady_TimesOut(t *testing.T) {
 }
 
 func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -183,6 +203,8 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 }
 
 func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -210,6 +232,8 @@ func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testi
 }
 
 func TestApplyWorkerPlaneToExecutorConfig_NilPlaneLeavesConfigUntouched(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	execCfg := workerExecutorConfigForTest()
@@ -231,6 +255,8 @@ func workerExecutorConfigForTest() worker.ExecutorConfig {
 // with a non-nil anomaly monitor, and this compile-time check keeps the wrapper
 // aligned as the interface evolves.
 func TestAnomalyMonitorStore_SatisfiesInterface(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 	var _ scheduler.AnomalyMonitorStore = (*anomalyMonitorStore)(nil)
 }

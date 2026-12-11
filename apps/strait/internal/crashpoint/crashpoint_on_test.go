@@ -14,6 +14,8 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	t.Parallel()
+
 	all := func(p float64) map[Point]float64 {
 		out := make(map[Point]float64)
 		for _, n := range Names() {
@@ -41,6 +43,8 @@ func TestParse(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got, err := Parse(tt.spec)
 			if tt.wantErr != "" {
 				require.Error(t, err)
@@ -79,6 +83,8 @@ func runHelper(t *testing.T, spec string, point Point) (*exec.ExitError, string)
 }
 
 func TestHitKillsTheProcessWithSIGKILL(t *testing.T) {
+	t.Parallel()
+
 	exitErr, stderr := runHelper(t, string(WorkerBeforeDispatch), WorkerBeforeDispatch)
 	require.NotNil(t, exitErr, "the process must die at an armed kill point")
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
@@ -89,12 +95,16 @@ func TestHitKillsTheProcessWithSIGKILL(t *testing.T) {
 }
 
 func TestHitSkipsPointsThatAreNotArmed(t *testing.T) {
+	t.Parallel()
+
 	exitErr, stderr := runHelper(t, string(WorkerAfterClaim)+"=1,"+string(WorkerBeforeDispatch)+"=0", WorkerBeforeDispatch)
 	assert.Nil(t, exitErr, stderr)
 	assert.NotContains(t, stderr, HitMarker)
 }
 
 func TestHitExitsOnABadSpec(t *testing.T) {
+	t.Parallel()
+
 	exitErr, stderr := runHelper(t, "worker.nope", WorkerAfterClaim)
 	require.NotNil(t, exitErr)
 	assert.Equal(t, 2, exitErr.ExitCode())

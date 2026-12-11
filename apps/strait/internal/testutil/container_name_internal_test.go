@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
 func TestSharedContainerNames(t *testing.T) {
 	t.Run("TOOL-018 two test runs never share a container", func(t *testing.T) {
 		assert.NotEqual(t, containerNameFor("postgres", "session-a"), containerNameFor("postgres", "session-b"))

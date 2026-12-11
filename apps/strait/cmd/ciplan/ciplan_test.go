@@ -332,9 +332,13 @@ func TestEveryFuzzTargetIsFuzzed(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("TOOL-085 a target is found with the tag it needs", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, []Target{{"./a", "FuzzOne", "-"}, {"./a", "FuzzTwo", "integration"}, {"./a", "FuzzThree", "-"}}, targets)
 	})
 	t.Run("TOOL-085 a target no job can build is an error", func(t *testing.T) {
+		t.Parallel()
+
 		write("b/a_test.go", "//go:build nightmare\n\npackage b\nimport \"testing\"\nfunc FuzzHidden(f *testing.F) {}\n")
 		_, err := fuzzTargets(dir)
 		require.ErrorContains(t, err, "no fuzz job builds")

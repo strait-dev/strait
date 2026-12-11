@@ -88,19 +88,27 @@ func secTracesText(event *sentry.Event) string {
 // TestSecurityErrorReports pins that an error report or trace sent to Sentry
 // holds no secret or payload, whichever field a caller put it in.
 func TestSecurityErrorReports(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-039 an error report is scrubbed in every field before it is sent", func(t *testing.T) {
+		t.Parallel()
+
 		got := BeforeSend(secTracesEvent(), &sentry.EventHint{OriginalException: errors.New("boom")})
 		require.NotNil(t, got)
 		assert.NotContains(t, secTracesText(got), secTracesCanary)
 	})
 
 	t.Run("SEC-039 a transaction is scrubbed in every field before it is sent", func(t *testing.T) {
+		t.Parallel()
+
 		got := BeforeSendTransaction(secTracesEvent(), nil)
 		require.NotNil(t, got)
 		assert.NotContains(t, secTracesText(got), secTracesCanary)
 	})
 
 	t.Run("SEC-039 a breadcrumb is scrubbed before it is kept", func(t *testing.T) {
+		t.Parallel()
+
 		got := BeforeBreadcrumb(&sentry.Breadcrumb{
 			Message: "calling https://example.com/hook?token=" + secTracesCanary,
 			Data:    map[string]any{"authorization": "Bearer " + secTracesCanary, "body": secTracesCanary},
@@ -122,7 +130,11 @@ var secTracesSpanKeyAllowed = map[string]string{}
 // TestSecuritySpanAttributes scans every span attribute the server sets and
 // fails on one whose name says it holds a secret or a payload.
 func TestSecuritySpanAttributes(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-039 no span attribute is named for a secret or a payload", func(t *testing.T) {
+		t.Parallel()
+
 		root := filepath.Join("..", "..")
 		var keys []string
 		files := 0

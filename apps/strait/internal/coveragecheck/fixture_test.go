@@ -320,6 +320,8 @@ func requireNoRule(t *testing.T, res Result, rule string) {
 }
 
 func TestFixtureIsClean(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	res := f.check()
 	requireClean(t, res)

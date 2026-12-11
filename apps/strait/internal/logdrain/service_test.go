@@ -29,6 +29,7 @@ func TestNewService_ClientTimeout(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
 func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *testing.T) {
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
@@ -59,6 +60,8 @@ func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *test
 }
 
 func TestDrainRunEvents(t *testing.T) {
+	t.Parallel()
+
 	makeEvents := func() []domain.RunEvent {
 		return []domain.RunEvent{
 			{ID: "evt-1", RunID: "run-1", Message: "step started"},

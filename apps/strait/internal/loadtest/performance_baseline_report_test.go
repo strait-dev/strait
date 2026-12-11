@@ -8,6 +8,8 @@ import (
 )
 
 func TestNewTransactionMetric(t *testing.T) {
+	t.Parallel()
+
 	metric := NewTransactionMetric("trigger", 10, 20, 250)
 	require.InDelta(t, 2,
 		metric.TransactionsPerOp, 1e-9,
@@ -23,6 +25,8 @@ func TestNewTransactionMetric(t *testing.T) {
 }
 
 func TestNewRuntimeMetric(t *testing.T) {
+	t.Parallel()
+
 	metric := NewRuntimeMetric("trigger", 10, 50, 4096, 20, 10, 5)
 	require.InDelta(t, 5,
 		metric.AllocsPerOp, 1e-9,
@@ -51,6 +55,8 @@ func TestNewRuntimeMetric(t *testing.T) {
 }
 
 func TestPerformanceBaselineReportMarkdown(t *testing.T) {
+	t.Parallel()
+
 	report := PerformanceBaselineReport{
 		Name:     "phase-1",
 		Duration: time.Second,
@@ -100,6 +106,8 @@ func TestPerformanceBaselineReportMarkdown(t *testing.T) {
 }
 
 func TestDefaultPerformanceComplexityLedger(t *testing.T) {
+	t.Parallel()
+
 	ledger := DefaultPerformanceComplexityLedger()
 	require.GreaterOrEqual(t, len(ledger),
 
@@ -138,6 +146,8 @@ func TestDefaultPerformanceComplexityLedger(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.area, func(t *testing.T) {
+			t.Parallel()
+
 			entry, ok := byArea[tt.area]
 			require.True(t, ok)
 			require.Equal(t, tt.
@@ -153,6 +163,8 @@ func TestDefaultPerformanceComplexityLedger(t *testing.T) {
 }
 
 func TestComparePerformanceBaselineReports(t *testing.T) {
+	t.Parallel()
+
 	baseline := PerformanceBaselineReport{
 		Name: "baseline",
 		Scenarios: []ScenarioMetric{{
@@ -269,6 +281,8 @@ func TestComparePerformanceBaselineReports(t *testing.T) {
 }
 
 func TestComparePerformanceBaselineReports_ComplexityRegression(t *testing.T) {
+	t.Parallel()
+
 	comparison := ComparePerformanceBaselineReports("regression", PerformanceBaselineReport{
 		Complexity: []ComplexityLedgerEntry{{
 			Area:   "health stats",
@@ -292,6 +306,8 @@ func TestComparePerformanceBaselineReports_ComplexityRegression(t *testing.T) {
 }
 
 func TestPerformanceBaselineComparisonMarkdown(t *testing.T) {
+	t.Parallel()
+
 	comparison := PerformanceBaselineComparison{
 		Name:      "phase-delta",
 		Baseline:  PerformanceBaselineReport{Name: "baseline"},

@@ -32,6 +32,8 @@ var envReaderAllowed = []string{
 }
 
 func TestCFG042OnlyConfigReadsTheEnvironment(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join("..", "..")
 	var offenders []string
 	scanned := 0
