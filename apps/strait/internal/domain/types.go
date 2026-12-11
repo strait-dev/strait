@@ -874,7 +874,7 @@ type WebhookSubscription struct {
 // APIKeyPrefixLen is the number of leading characters of a raw API key
 // that we store as the public, non-secret prefix on every APIKey row. The
 // prefix is what we surface in the UI and audit logs so an operator can
-// recognise which key fired without revealing the secret. The value is the
+// recognize which key fired without revealing the secret. The value is the
 // length of the literal "strait_" tag plus the first 5 hex characters of
 // the random body — short enough to be unguessable, long enough to be
 // visually distinguishable across thousands of keys per org.
