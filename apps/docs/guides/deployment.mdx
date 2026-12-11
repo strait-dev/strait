@@ -257,7 +257,7 @@ Workers
 
 All instances share the same PostgreSQL and Redis. Worker instances also run the event relay; one of them leads at a time.
 
-Runs of jobs with `execution_mode: "worker"` are dispatched by the `api` instances, not by the `worker` instances: your workers hold their gRPC stream to an `api` instance, so expose `GRPC_PORT` there. Each `api` instance claims only the runs of the queues whose workers are connected to it, and runs at most `WORKER_CONCURRENCY` of them at once. If those runs are many, raise `DB_DISPATCH_MAX_CONNS` on the `api` instances, whose default dispatch pool is a tenth of `DB_MAX_CONNS`.
+Runs of jobs with `execution_mode: "worker"` are dispatched by the `api` instances, not by the `worker` instances: your workers hold their gRPC stream to an `api` instance, so expose `GRPC_PORT` there. Each `api` instance claims only the runs of the queues whose workers are connected to it, and runs at most `WORKER_CONCURRENCY` of them at once. If those runs are many, raise `DB_DISPATCH_MAX_CONNS` on the `api` instances, whose default dispatch pool is a tenth of `DB_MAX_CONNS`. These `api` instances report the `worker_pool` and `queue_depth` [health checks](/operations/health-readiness) and the executor pool and backlog metrics, as `worker` instances do.
 
 ## Baseline sizing
 

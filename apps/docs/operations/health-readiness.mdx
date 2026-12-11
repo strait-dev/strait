@@ -104,6 +104,8 @@ Each subsystem check is either critical or non-critical. A failing critical chec
 | `audit_emit_health` | Non-critical | Audit events are waiting in the dead-letter table. |
 | `audit_dml_guard` | Non-critical | The database role can change audit records. |
 
+`worker_pool` and `queue_depth` appear on the processes that run an executor: `worker` and `all` instances, and `api` instances with `GRPC_ENABLED`, which dispatch the runs of their connected workers.
+
 Only PostgreSQL decides readiness. Every node shares Redis and the queue, so a check on either would take all of them out of rotation at the same time.
 
 ## Wiring probes

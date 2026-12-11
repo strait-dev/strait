@@ -967,9 +967,6 @@ func startWorker(deps workerRuntimeDeps) {
 	g := deps.group
 	cfg := deps.config
 	queries := deps.queries
-	metrics := deps.metrics
-	healthReg := deps.healthRegistry
-	chExporter := deps.clickHouseExporter
 
 	if cfg.Mode != modeWorker && cfg.Mode != modeAll {
 		return
@@ -978,9 +975,7 @@ func startWorker(deps workerRuntimeDeps) {
 	deps.sloEvaluator = newSLOEvaluator(queries)
 	startOutboxRelay(deps)
 
-	p := startExecutor(deps, false)
-	registerWorkerHealthChecks(healthReg, p, deps.dispatch.queries, cfg.WorkerConcurrency)
-	registerWorkerMetrics(g, metrics, queries, chExporter)
+	observeExecutor(deps, startExecutor(deps, false))
 
 	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
 		return runWorkerScheduler(ctx, deps)
@@ -990,12 +985,21 @@ func startWorker(deps workerRuntimeDeps) {
 // startWorkerPlaneExecutor runs, in an api process, the executor of the runs
 // only that process can dispatch: worker-mode runs of the queues whose workers
 // hold a stream to its gRPC server. A worker process has no streams, so without
-// this a split deployment never dispatches them. It claims nothing else.
+// this a split deployment never dispatches them. It claims nothing else, and
+// reports its executor and the backlog as a worker process does.
 func startWorkerPlaneExecutor(deps workerRuntimeDeps) {
 	if deps.config.Mode != modeAPI || deps.workerPlane == nil {
 		return
 	}
-	startExecutor(deps, true)
+	p := startExecutor(deps, true)
+	observeExecutor(deps, p)
+}
+
+// observeExecutor registers the health checks and backlog metrics of a process
+// that runs an executor. Neither check decides readiness.
+func observeExecutor(deps workerRuntimeDeps, p *worker.Pool) {
+	registerWorkerHealthChecks(deps.healthRegistry, p, deps.dispatch.queries, deps.config.WorkerConcurrency)
+	registerWorkerMetrics(deps.group, deps.metrics, deps.queries, deps.clickHouseExporter)
 }
 
 // startExecutor starts the executor, its pool, and the drain that stops them,

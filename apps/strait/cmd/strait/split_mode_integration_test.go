@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -51,6 +52,21 @@ func freeTCPPort(t *testing.T) int {
 }
 
 func startSplitStack(t *testing.T) splitStack {
+	t.Helper()
+	s, start, databaseURL := startAPIProcess(t)
+	start("worker")
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	require.NoError(t, store.New(pool).CreateProject(ctx, &domain.Project{ID: s.project, OrgID: "org-split", Name: "split"}))
+	return s
+}
+
+// startAPIProcess starts the api process alone and returns how to start further
+// processes of the same deployment, and the database they share.
+func startAPIProcess(t *testing.T) (splitStack, func(mode string), string) {
 	t.Helper()
 	ctx := context.Background()
 	env, err := testutil.SetupSharedTestEnv(ctx, "../../migrations", "cmdsplit")
@@ -126,13 +142,7 @@ func startSplitStack(t *testing.T) splitStack {
 		_ = resp.Body.Close()
 		assert.Equal(c, http.StatusOK, resp.StatusCode)
 	}, 60*time.Second, 100*time.Millisecond)
-	start("worker")
-
-	pool, err := pgxpool.New(ctx, databaseURL)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	require.NoError(t, store.New(pool).CreateProject(ctx, &domain.Project{ID: s.project, OrgID: "org-split", Name: "split"}))
-	return s
+	return s, start, databaseURL
 }
 
 // createEmptyDatabase makes a database for the server to migrate itself, as a
@@ -261,4 +271,34 @@ func TestWRK170_SplitModeDispatchesWorkerRuns(t *testing.T) {
 		require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v1/runs/"+run.ID, nil, &got))
 		assert.Equal(c, domain.RunStateCompleted, got.Status)
 	}, 30*time.Second, 200*time.Millisecond)
+}
+
+// An api process runs the executor of the worker-mode runs it dispatches, so it
+// reports that executor and the backlog as a worker process does.
+func TestOBS070_APIProcessReportsItsExecutor(t *testing.T) {
+	s, _, _ := startAPIProcess(t)
+
+	get := func(path string) string {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.baseURL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("X-Internal-Secret", s.secret)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode, path)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+
+	// The executor starts after the listener answers.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		ready := get("/health/ready")
+		assert.Contains(c, ready, `"worker_pool"`)
+		assert.Contains(c, ready, `"queue_depth"`)
+
+		metrics := get("/metrics")
+		assert.Contains(c, metrics, "strait_worker_pool_running")
+		assert.Contains(c, metrics, "strait_queue_depth{")
+	}, 15*time.Second, 200*time.Millisecond)
 }
