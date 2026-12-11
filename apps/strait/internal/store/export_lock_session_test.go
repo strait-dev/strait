@@ -27,7 +27,7 @@ func IdleLeaseOfLockSession(ctx context.Context, pool *pgxpool.Pool, lockID int6
 	if held, err = read(); err != nil {
 		return "", "", err
 	}
-	if err = releaseSessionLock(ctx, conn, lockID); err != nil {
+	if err := releaseSessionLock(ctx, conn, lockID); err != nil {
 		return "", "", err
 	}
 	released, err = read()

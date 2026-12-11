@@ -203,11 +203,11 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 
 // versionUnderLock reads the recorded version while no other runner is applying
 // one.
-func versionUnderLock(m *migrate.Migrate, driver database.Driver) (uint, bool, error) {
+func versionUnderLock(m *migrate.Migrate, driver database.Driver) (version uint, dirty bool, err error) {
 	if err := driver.Lock(); err != nil {
 		return 0, false, fmt.Errorf("lock migrations: %w", err)
 	}
-	version, dirty, err := m.Version()
+	version, dirty, err = m.Version()
 	if unlockErr := driver.Unlock(); unlockErr != nil {
 		return 0, false, errors.Join(err, fmt.Errorf("unlock migrations: %w", unlockErr))
 	}

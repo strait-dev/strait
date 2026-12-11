@@ -122,7 +122,7 @@ func TestScopedWritesBind(t *testing.T) {
 					ident, ok := e.X.(*ast.Ident)
 					return ok && slices.Contains(structs, ident.Name) && e.Sel.Name == "ProjectID"
 				case *ast.CallExpr:
-					// chain.ProjectID()
+					// A method of the scope, as in chain.ProjectID.
 					return carries(e.Fun)
 				}
 				return false

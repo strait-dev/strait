@@ -151,13 +151,13 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 			tlas, err := filepath.Glob(filepath.Join(specsDir, dir, "*.tla"))
 			require.NoError(t, err)
 
-			var real string
+			var own string
 			for _, path := range tlas {
 				info, lerr := os.Lstat(path)
 				require.NoError(t, lerr)
 				if info.Mode()&os.ModeSymlink == 0 {
-					require.Empty(t, real, "%s holds more than one spec of its own", dir)
-					real = path
+					require.Empty(t, own, "%s holds more than one spec of its own", dir)
+					own = path
 					continue
 				}
 				// A symlink is only ever a shared module of common/.
@@ -168,9 +168,9 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 				assert.True(t, shared, "%s links a module that is not a shared module", path)
 				assert.Equal(t, filepath.Join("..", "common", module+".tla"), target, "%s links a module other than the one of its name", path)
 			}
-			require.NotEmpty(t, real, "%s has no spec", dir)
+			require.NotEmpty(t, own, "%s has no spec", dir)
 
-			body, err := os.ReadFile(real)
+			body, err := os.ReadFile(own)
 			require.NoError(t, err)
 			src := string(body)
 
@@ -189,7 +189,7 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 			}
 			extends := extended["RunFSM"]
 
-			name := strings.TrimSuffix(filepath.Base(real), ".tla")
+			name := strings.TrimSuffix(filepath.Base(own), ".tla")
 			cfg, err := os.ReadFile(filepath.Join(specsDir, dir, name+".cfg"))
 			require.NoError(t, err)
 

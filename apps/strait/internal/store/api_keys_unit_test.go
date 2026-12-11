@@ -64,9 +64,9 @@ func apiKeyRow(key domain.APIKey) *mockRow {
 
 func apiKeyRows(keys ...domain.APIKey) *mockRows {
 	scanFns := make([]func(dest ...any) error, 0, len(keys))
-	for _, key := range keys {
+	for i := range keys {
 		scanFns = append(scanFns, func(dest ...any) error {
-			fillAPIKeyScanDest(dest, key)
+			fillAPIKeyScanDest(dest, keys[i])
 			return nil
 		})
 	}

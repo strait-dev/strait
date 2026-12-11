@@ -275,7 +275,7 @@ func (q *Queries) ListEventsAsc(ctx context.Context, runID string, limit int, af
 	return events, nil
 }
 
-func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
+func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventsByRunFiltered")
 	defer span.End()
 

@@ -14,7 +14,7 @@ import (
 	"strait/internal/domain"
 )
 
-func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest ...any) error {
+func projectRoleScanFn(now time.Time, withParent, isSystem bool) func(dest ...any) error {
 	return func(dest ...any) error {
 		description := "role description"
 		*dest[0].(*string) = "role-1"

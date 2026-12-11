@@ -20,7 +20,7 @@ type recordingSealer struct {
 	failOn string
 }
 
-func (r *recordingSealer) SealValue(_ context.Context, scope crypto.KeyScope, _ []byte) ([]byte, string, error) {
+func (r *recordingSealer) SealValue(_ context.Context, scope crypto.KeyScope, _ []byte) (sealed []byte, keyID string, err error) {
 	r.sealed = append(r.sealed, scope)
 	return []byte("envelope"), "v1", nil
 }

@@ -93,7 +93,8 @@ type costWindowColumns struct {
 
 func costWindows(budgets []domain.CostBudgetWindow) costWindowColumns {
 	var c costWindowColumns
-	for _, w := range budgets {
+	for i := range budgets {
+		w := &budgets[i]
 		c.ids = append(c.ids, w.Budget.ID)
 		c.limits = append(c.limits, w.Budget.LimitMicroUSD)
 		c.actions = append(c.actions, string(w.Budget.OnBreach))

@@ -33,9 +33,9 @@ func activeWorkerRefsFromIDs(workerIDs []string) []ActiveWorkerRef {
 	return refs
 }
 
-func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) ([]string, []string) {
-	workerIDs := make([]string, 0, len(activeWorkers))
-	projectIDs := make([]string, 0, len(activeWorkers))
+func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) (workerIDs, projectIDs []string) {
+	workerIDs = make([]string, 0, len(activeWorkers))
+	projectIDs = make([]string, 0, len(activeWorkers))
 	for _, worker := range activeWorkers {
 		if worker.WorkerID == "" || worker.ProjectID == "" {
 			continue
@@ -89,12 +89,11 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 // "" with (false, nil) if no row exists. Worker IDs are scoped by project, so
 // this helper is only for legacy diagnostics and must not be used as an
 // authorization or registration uniqueness check.
-func (q *Queries) GetWorkerProjectByID(ctx context.Context, workerID string) (string, bool, error) {
+func (q *Queries) GetWorkerProjectByID(ctx context.Context, workerID string) (projectID string, found bool, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkerProjectByID")
 	defer span.End()
 
-	var projectID string
-	err := q.db.QueryRow(ctx,
+	err = q.db.QueryRow(ctx,
 		`SELECT project_id FROM workers WHERE id = $1 ORDER BY registered_at DESC LIMIT 1`,
 		workerID,
 	).Scan(&projectID)

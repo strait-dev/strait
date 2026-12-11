@@ -142,7 +142,8 @@ func insertOutboxEvents(ctx context.Context, tx outboxExecutor, events []OutboxE
 		payloads       = make([]string, len(events))
 		traces         = make([]*string, len(events))
 	)
-	for i, e := range events {
+	for i := range events {
+		e := &events[i]
 		ids[i] = e.ID
 		projects[i] = e.ProjectID
 		environments[i] = outboxNullable(e.EnvironmentID)

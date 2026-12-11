@@ -522,7 +522,7 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 // environmentChain returns the ids of an environment and its parents, the root
 // first. Every row carries the scope's project, so inheritance never crosses
 // projects.
-func (q *Queries) environmentChain(ctx context.Context, scope TenantScope, id string) (string, []string, error) {
+func (q *Queries) environmentChain(ctx context.Context, scope TenantScope, id string) (projectID string, chain []string, err error) {
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return "", nil, err

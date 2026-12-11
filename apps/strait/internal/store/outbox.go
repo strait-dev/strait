@@ -243,7 +243,7 @@ func TruncateOutboxError(errText string) string {
 
 // MarkOutboxErroredInTx records a terminal error on an outbox row and marks it
 // consumed in the caller's transaction so it is no longer claimed again.
-func MarkOutboxErroredInTx(ctx context.Context, tx pgx.Tx, id string, errText string) error {
+func MarkOutboxErroredInTx(ctx context.Context, tx pgx.Tx, id, errText string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkOutboxErroredInTx")
 	defer span.End()
 

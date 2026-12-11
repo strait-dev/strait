@@ -173,11 +173,12 @@ func ParseSnapshotDefinition(definition json.RawMessage) (*domain.WorkflowSnapsh
 	// Validate: check for duplicate step refs which would silently overwrite
 	// in any stepByRef map built from these steps.
 	seen := make(map[string]struct{}, len(def.Steps))
-	for _, step := range def.Steps {
-		if _, dup := seen[step.StepRef]; dup && step.StepRef != "" {
-			return nil, fmt.Errorf("duplicate step_ref %q in snapshot", step.StepRef)
+	for i := range def.Steps {
+		ref := def.Steps[i].StepRef
+		if _, dup := seen[ref]; dup && ref != "" {
+			return nil, fmt.Errorf("duplicate step_ref %q in snapshot", ref)
 		}
-		seen[step.StepRef] = struct{}{}
+		seen[ref] = struct{}{}
 	}
 	return &def, nil
 }

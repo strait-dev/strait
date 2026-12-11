@@ -124,7 +124,7 @@ var ErrInvalidAuditDeadletterCursor = errors.New("invalid cursor")
 // queued_at|id cursor so rows sharing the same queued_at timestamp cannot be
 // skipped between pages. For compatibility with older clients, a bare
 // RFC3339Nano cursor is still accepted and behaves as queued_at-only.
-func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) ([]domain.AuditEvent, []string, []string, error) {
+func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) (events []domain.AuditEvent, ids, cursors []string, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEventsDeadletterByProject")
 	defer span.End()
 
@@ -136,7 +136,6 @@ func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projec
 	}
 
 	var rows pgx.Rows
-	var err error
 	if cursor == "" {
 		rows, err = q.db.Query(ctx, `
 			SELECT id, project_id, actor_id, actor_type, action, resource_type, resource_id,
@@ -180,9 +179,6 @@ func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projec
 	}
 	defer rows.Close()
 
-	var events []domain.AuditEvent
-	var ids []string
-	var cursors []string
 	for rows.Next() {
 		var ev domain.AuditEvent
 		var queuedAt time.Time

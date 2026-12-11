@@ -22,7 +22,7 @@ func histogramOf(secs ...float64) durationHistogram {
 	}
 	var h durationHistogram
 	for _, row := range jobStatsDeltas(samples, now) {
-		if row.spanSecs == int32(jobStatsHourSpan/time.Second) {
+		if int64(row.spanSecs) == int64(jobStatsHourSpan/time.Second) {
 			h.add(row.bin, row.runs, row.sum, row.min, row.max)
 		}
 	}

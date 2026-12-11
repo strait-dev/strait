@@ -596,7 +596,7 @@ func (q *Queries) CancelEventTriggerByJobRun(ctx context.Context, jobRunID strin
 }
 
 // UpdateEventTriggerNotifyStatus updates only the notify_status field of an event trigger.
-func (q *Queries) UpdateEventTriggerNotifyStatus(ctx context.Context, id string, notifyStatus string) error {
+func (q *Queries) UpdateEventTriggerNotifyStatus(ctx context.Context, id, notifyStatus string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventTriggerNotifyStatus")
 	defer span.End()
 

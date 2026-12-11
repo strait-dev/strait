@@ -111,7 +111,7 @@ var recordSecretShapes = []SecretShape{
 	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), needs: []string{"AKIA"}},
 	{Name: "google_api_key", Pattern: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), needs: []string{"AIza"}},
 	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer [A-Za-z0-9._~+/=-]{16,}\b`), needs: []string{"bearer "}, foldCase: true},
-	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), needs: []string{"-----BEGIN "}},
+	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), needs: []string{"-----BEGIN "}}, //nolint:gocritic // The PEM armor is recognizable spelled out.
 	{Name: "strait_api_key_raw", Pattern: regexp.MustCompile(`\bstrait_[a-f0-9]{40,}\b`), needs: []string{"strait_"}},
 }
 
@@ -121,7 +121,7 @@ func SecretShapes() []SecretShape { return slices.Clone(recordSecretShapes) }
 // RedactSecretShapes replaces every secret-shaped part of every string in a
 // decoded JSON value with "[redacted:<shape>]", and returns the sorted names of
 // the shapes it found. The value passed in is not changed; keys are not scanned.
-func RedactSecretShapes(value any) (any, []string) {
+func RedactSecretShapes(value any) (redactedValue any, shapes []string) {
 	found := map[string]struct{}{}
 	redacted, changed := redactValue(value, found)
 	if !changed {

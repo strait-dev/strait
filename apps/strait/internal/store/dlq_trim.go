@@ -81,9 +81,7 @@ WHERE runs.id = chosen.id AND runs.state = 'dead_letter' AND runs.visible_until 
 
 // deadLetterEntrants returns the runs of rows whose move trims the dead-letter queue, and the
 // limits it trims to.
-func deadLetterEntrants(rows []runMoveRow) ([]string, DLQLimits) {
-	var ids []string
-	var limits DLQLimits
+func deadLetterEntrants(rows []runMoveRow) (ids []string, limits DLQLimits) {
 	for i := range rows {
 		move := rows[i].move
 		if move.To != domain.RunStateDeadLetter || move.DeadLetterLimits == (DLQLimits{}) {

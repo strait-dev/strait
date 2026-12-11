@@ -42,7 +42,7 @@ func (q *Queries) CanSeal() bool {
 	return q.sealer != nil
 }
 
-func (q *Queries) sealValue(ctx context.Context, projectID, environmentID string, value crypto.Secret) ([]byte, string, error) {
+func (q *Queries) sealValue(ctx context.Context, projectID, environmentID string, value crypto.Secret) (sealed []byte, keyID string, err error) {
 	if q.sealer == nil {
 		return nil, "", ErrSealerNotConfigured
 	}
@@ -65,7 +65,7 @@ func (q *Queries) sealValue(ctx context.Context, projectID, environmentID string
 }
 
 // sealUnder seals for a caller that already knows the key of the scope.
-func (q *Queries) sealUnder(ctx context.Context, scope crypto.KeyScope, value crypto.Secret) ([]byte, string, error) {
+func (q *Queries) sealUnder(ctx context.Context, scope crypto.KeyScope, value crypto.Secret) (sealed []byte, keyID string, err error) {
 	if q.sealer == nil {
 		return nil, "", ErrSealerNotConfigured
 	}

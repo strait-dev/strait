@@ -197,7 +197,7 @@ func validateObjectSchemaNode(value any, schema map[string]any, path payloadSche
 	return nil
 }
 
-func validateRequiredObjectFields(obj map[string]any, schema map[string]any, path payloadSchemaPath) error {
+func validateRequiredObjectFields(obj, schema map[string]any, path payloadSchemaPath) error {
 	required, ok := schema["required"].([]any)
 	if !ok {
 		return nil

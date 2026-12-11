@@ -30,8 +30,8 @@ func (p *WorkflowPolicy) checkFanOut(steps []WorkflowStep) error {
 		return nil
 	}
 	fanOutByRef := make(map[string]int, len(steps))
-	for _, step := range steps {
-		for _, dep := range step.DependsOn {
+	for i := range steps {
+		for _, dep := range steps[i].DependsOn {
 			fanOutByRef[dep]++
 		}
 	}
@@ -48,15 +48,15 @@ func (p *WorkflowPolicy) checkDepth(steps []WorkflowStep) error {
 		return nil
 	}
 	stepByRef := make(map[string]WorkflowStep, len(steps))
-	for _, step := range steps {
-		stepByRef[step.StepRef] = step
+	for i := range steps {
+		stepByRef[steps[i].StepRef] = steps[i]
 	}
 	memo := make(map[string]int, len(steps))
 	visiting := make(map[string]bool, len(steps))
 
 	maxDepth := 0
-	for _, step := range steps {
-		depth, err := policyStepDepth(step.StepRef, stepByRef, memo, visiting)
+	for i := range steps {
+		depth, err := policyStepDepth(steps[i].StepRef, stepByRef, memo, visiting)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrWorkflowPolicyViolation, err)
 		}
@@ -102,7 +102,8 @@ func (p *WorkflowPolicy) checkStepTypes(steps []WorkflowStep) error {
 	for _, stepType := range p.ForbiddenStepTypes {
 		forbidden[strings.ToLower(strings.TrimSpace(stepType))] = struct{}{}
 	}
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		stepType := step.StepType.OrJob()
 		if _, blocked := forbidden[strings.ToLower(string(stepType))]; blocked {
 			return fmt.Errorf("%w: step %s uses forbidden step_type %s", ErrWorkflowPolicyViolation, step.StepRef, stepType)

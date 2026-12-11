@@ -155,7 +155,7 @@ func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, err
 	sized := *cfg
 	sized.DBMaxConns, sized.DBMinConns = spec.MaxConns, spec.MinConns
 	if spec.Class.SpansProjects() {
-		sized = platformSessions(sized)
+		sized = platformSessions(&sized)
 	}
 	poolConfig, err := NewPoolConfig(&sized)
 	if err != nil {

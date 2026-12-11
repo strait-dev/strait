@@ -54,18 +54,18 @@ func TestIdempotencyBackoffWithJitter_ProducesVariance(t *testing.T) {
 	t.Parallel()
 
 	const samples = 200
-	min, max := time.Duration(1<<62), time.Duration(0)
+	lowest, highest := time.Duration(1<<62), time.Duration(0)
 	for range samples {
 		got := idempotencyBackoffWithJitter(2) // 20ms base
-		if got < min {
-			min = got
+		if got < lowest {
+			lowest = got
 		}
-		if got > max {
-			max = got
+		if got > highest {
+			highest = got
 		}
 	}
 
-	spread := max - min
+	spread := highest - lowest
 	// Theoretical max spread is 2 * 20ms * 0.2 = 8ms. Require at least
 	// half of that — 4ms — across 200 samples to call it variant.
 	minSpread := time.Duration(float64(idempotencyBackoff[2]) * idempotencyBackoffJitter)

@@ -221,7 +221,7 @@ func parseUsageLimitValue(raw json.RawMessage) (UsageLimit, error) {
 	if text == strconv.Quote(usageUnlimitedWord) {
 		return UsageLimit{Unlimited: true}, nil
 	}
-	if len(text) > 0 && text[0] == '"' {
+	if text != "" && text[0] == '"' {
 		return UsageLimit{}, fmt.Errorf(`must be a positive integer or "unlimited", got %s`, text)
 	}
 	n, err := strconv.ParseInt(text, 10, 64)

@@ -200,7 +200,7 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 // a counter for its window is absent from the map, and nothing is read when windows is empty.
 func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, charge domain.CostCharge,
 	windows []domain.CostBudgetWindow,
-) (bool, map[string]domain.CostUse, error) {
+) (settled bool, uses map[string]domain.CostUse, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SettleCost")
 	defer span.End()
 

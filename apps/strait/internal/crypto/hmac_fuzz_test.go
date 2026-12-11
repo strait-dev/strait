@@ -10,8 +10,8 @@ import (
 )
 
 // signForTest signs body at ts and returns the v1 header the verifier expects.
-func signForTest(secret []byte, ts int64, body []byte) (string, string) {
-	tsText := strconv.FormatInt(ts, 10)
+func signForTest(secret []byte, ts int64, body []byte) (tsText, header string) {
+	tsText = strconv.FormatInt(ts, 10)
 	return tsText, testV1Header(secret, tsText, body)
 }
 

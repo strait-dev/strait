@@ -185,7 +185,7 @@ func isIdempotencyTransientError(err error) bool {
 // (projectID, key), which bounds contention by lock acquisition rather than
 // row-lock waits on the (project_id, key) primary key. Transient failures
 // (40001/40P01/55P03) are retried up to idempotencyMaxAttempts times.
-func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (string, int, http.Header, []byte, error) {
+func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (outcome string, code int, headers http.Header, body []byte, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
 
@@ -223,7 +223,7 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	return "", 0, nil, nil, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
 }
 
-func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key, requestHash string, expiresAt time.Time) (string, int, http.Header, []byte, error) {
+func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key, requestHash string, expiresAt time.Time) (outcome string, code int, headers http.Header, body []byte, err error) {
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
 		return "", 0, nil, nil, fmt.Errorf("begin idempotency tx: %w", err)

@@ -218,7 +218,7 @@ func purgeUntilEmpty(steps ...purgeStep) purgeStep {
 
 // purgeRuns deletes runs in every state with their child rows. No run.deleted
 // event is written: nothing of the project is left to hear it.
-func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (int64, bool, error) {
+func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (deleted int64, done bool, err error) {
 	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1`, "id", projectID, int(limit))
 	if err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)

@@ -659,18 +659,18 @@ type CanceledRun struct {
 }
 
 // CancelActiveRunsForJob cancels all unfinished runs of a job.
-func (q *Queries) CancelActiveRunsForJob(ctx context.Context, jobID string, reason string) ([]CanceledRun, error) {
+func (q *Queries) CancelActiveRunsForJob(ctx context.Context, jobID, reason string) ([]CanceledRun, error) {
 	return q.cancelActiveRunsForJob(ctx, jobID, "", reason)
 }
 
 // CancelActiveRunsForJobExcept cancels all non-terminal runs for a job except
 // excludeRunID. Cron cancel_running uses this after inserting the replacement
 // run so the replacement cannot be canceled by the broad active-run update.
-func (q *Queries) CancelActiveRunsForJobExcept(ctx context.Context, jobID string, excludeRunID string, reason string) ([]CanceledRun, error) {
+func (q *Queries) CancelActiveRunsForJobExcept(ctx context.Context, jobID, excludeRunID, reason string) ([]CanceledRun, error) {
 	return q.cancelActiveRunsForJob(ctx, jobID, excludeRunID, reason)
 }
 
-func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID string, excludeRunID string, reason string) ([]CanceledRun, error) {
+func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunID, reason string) ([]CanceledRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelActiveRunsForJob")
 	defer span.End()
 

@@ -367,7 +367,8 @@ func (b failedBatch) Tx() pgx.Tx                       { return nil }
 // platform setting. Without it the pool connects directly to PostgreSQL and asks
 // for the setting as it connects, which a transaction-mode pooler would not
 // carry to the server connection.
-func platformSessions(cfg config.Config) config.Config {
+func platformSessions(base *config.Config) config.Config {
+	cfg := *base
 	switch {
 	case cfg.DatabasePlatformURL != "":
 		cfg.DatabaseURL = cfg.DatabasePlatformURL

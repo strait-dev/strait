@@ -345,7 +345,7 @@ func (q *Queries) RotateWebhookSecret(ctx context.Context, scope ProjectScope, i
 
 // GetWebhookSubscriptionSecrets returns the current and previous signing secrets
 // for a webhook subscription. Used by the delivery worker to sign payloads.
-func (q *Queries) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error) {
+func (q *Queries) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (current, previous string, previousExpiresAt *time.Time, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookSubscriptionSecrets")
 	defer span.End()
 
@@ -358,7 +358,7 @@ func (q *Queries) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptio
 	var previousSecret *string
 	var graceExpiresAt *time.Time
 
-	err := q.db.QueryRow(ctx, query, subscriptionID).Scan(&secret, &previousSecret, &graceExpiresAt)
+	err = q.db.QueryRow(ctx, query, subscriptionID).Scan(&secret, &previousSecret, &graceExpiresAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", "", nil, ErrWebhookSubscriptionNotFound

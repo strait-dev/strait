@@ -358,7 +358,7 @@ func (q *Queries) GetUserPermissionsScoped(ctx context.Context, scope ProjectSco
 // GetUserPermissionsWithVersion returns role-based permissions with a
 // monotonic version derived from the member-role row and inherited roles read
 // by the same SQL statement.
-func (q *Queries) GetUserPermissionsWithVersionScoped(ctx context.Context, scope ProjectScope, userID string) ([]string, int64, error) {
+func (q *Queries) GetUserPermissionsWithVersionScoped(ctx context.Context, scope ProjectScope, userID string) (permissions []string, version int64, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetUserPermissions")
 	defer span.End()
 
@@ -396,8 +396,7 @@ func (q *Queries) GetUserPermissionsWithVersionScoped(ctx context.Context, scope
 	defer rows.Close()
 
 	seen := make(map[string]struct{}, 16)
-	permissions := make([]string, 0, 16)
-	var version int64
+	permissions = make([]string, 0, 16)
 	for rows.Next() {
 		var perms []string
 		if err := rows.Scan(&perms, &version); err != nil {

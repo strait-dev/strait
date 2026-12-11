@@ -235,7 +235,7 @@ func (q *Queries) SumRunCostMicrousd(ctx context.Context, runID string) (int64, 
 }
 
 // SumProjectDailyCostMicrousd returns today's launch compute cost for a project.
-func (q *Queries) SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error) {
+func (q *Queries) SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SumProjectDailyCostMicrousd")
 	defer span.End()
 

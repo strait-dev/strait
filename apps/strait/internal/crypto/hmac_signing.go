@@ -36,7 +36,7 @@ type hmacSignatureHex [64]byte
 // ErrMissingSecret and a nil request returns ErrNilRequest, in both cases
 // before any header is set. A caller that wants to deliver unsigned must say so
 // by not calling SignWebhookRequest.
-func SignWebhookRequest(req *http.Request, secret []byte, body []byte, deliveryID, timestamp string) error {
+func SignWebhookRequest(req *http.Request, secret, body []byte, deliveryID, timestamp string) error {
 	if req == nil {
 		return ErrNilRequest
 	}
@@ -66,7 +66,7 @@ func SignWebhookRequest(req *http.Request, secret []byte, body []byte, deliveryI
 	return nil
 }
 
-func setCanonicalHeader(header http.Header, key string, value string) {
+func setCanonicalHeader(header http.Header, key, value string) {
 	values := header[key]
 	if len(values) == 0 {
 		header[key] = []string{value}
