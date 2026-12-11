@@ -80,7 +80,10 @@ func TestHarness(t *testing.T) {
 		api := s.Process("api")
 		require.NoError(t, api.Pause())
 		client := &http.Client{Timeout: 300 * time.Millisecond}
-		_, err := client.Get(api.BaseURL() + "/health") //nolint:noctx // bounded by the client timeout
+		paused, err := client.Get(api.BaseURL() + "/health") //nolint:noctx // bounded by the client timeout
+		if err == nil {
+			_ = paused.Body.Close()
+		}
 		require.Error(t, err, "a paused process must not answer")
 		assert.True(t, api.Running(), "a paused process has not exited")
 
