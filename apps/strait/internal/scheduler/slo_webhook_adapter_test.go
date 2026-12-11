@@ -70,3 +70,30 @@ func TestSLOWebhookAdapter_CreatesClaimableSubscriptionDelivery(t *testing.T) {
 				time.
 					Second)))
 }
+
+func TestSLOWebhookAdapter_SubscriptionMatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DOM-102 an SLO warning goes to the active subscriptions that name it or take every type", func(t *testing.T) {
+		t.Parallel()
+		sub := func(id string, active bool, types ...string) domain.WebhookSubscription {
+			return domain.WebhookSubscription{ID: id, ProjectID: "proj-1", EventTypes: types, Active: active}
+		}
+		store := &fakeSLOWebhookStore{subs: []domain.WebhookSubscription{
+			sub("named", true, "run.failed", domain.WebhookEventSLOBudgetWarning),
+			sub("every", true, "*"),
+			sub("both", true, domain.WebhookEventSLOBudgetWarning, "*"),
+			sub("other", true, "run.failed"),
+			sub("none", true),
+			sub("inactive", false, "*"),
+		}}
+
+		require.NoError(t, NewSLOWebhookAdapter(store).NotifySLOBudgetWarning(t.Context(), "proj-1", json.RawMessage(`{}`)))
+
+		delivered := make([]string, 0, len(store.deliveries))
+		for _, d := range store.deliveries {
+			delivered = append(delivered, d.SubscriptionID)
+		}
+		require.Equal(t, []string{"named", "every", "both"}, delivered)
+	})
+}

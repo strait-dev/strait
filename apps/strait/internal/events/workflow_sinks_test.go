@@ -240,3 +240,36 @@ func TestRelayWorkflowAnalytics(t *testing.T) {
 		assert.ElementsMatch(t, []string{failed, foreign}, memory.stepErrorReads[0], "only steps that did not complete")
 	})
 }
+
+func TestRelayWorkflowSubscriptionMatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DOM-102 a workflow state goes once to each subscription that names it or takes every type", func(t *testing.T) {
+		t.Parallel()
+		project := testutil.ID("relay-wf-match-project")
+		memory := newRelayMemory()
+		for label, types := range map[string][]string{
+			"named": {domain.WebhookEventRunFailed, domain.WebhookEventWorkflowFailed},
+			"every": {"*"},
+			"both":  {"*", domain.WebhookEventWorkflowFailed},
+			"other": {domain.WebhookEventWorkflowCompleted},
+			"none":  {},
+		} {
+			sub := relaySubscription(project, "https://example.com/"+label, types...)
+			sub.ID = label
+			memory.subscriptions = append(memory.subscriptions, sub)
+		}
+		memory.events = []store.OutboxEvent{
+			relayWorkflowEvent(t, 1, project, testutil.ID("relay-wf-match-run"), topicWorkflowRunStateChanged, "running", "failed"),
+		}
+		relay, _ := newTestRelay(t, memory)
+
+		require.NoError(t, relay.Drain(context.Background()))
+
+		delivered := make([]string, 0, len(memory.webhooks))
+		for _, delivery := range memory.webhooks {
+			delivered = append(delivered, delivery.SubscriptionID)
+		}
+		assert.ElementsMatch(t, []string{"named", "every", "both"}, delivered)
+	})
+}
