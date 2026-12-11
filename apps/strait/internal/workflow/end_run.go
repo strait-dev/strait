@@ -117,6 +117,15 @@ func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) e
 	if closed.from == domain.WfStatusRunning || closed.from == domain.WfStatusPaused {
 		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
 	}
+	scope, err := projectScopeOf(closed.run.ProjectID)
+	if err != nil {
+		return err
+	}
+	canceledJobs, err := s.store.ListCanceledStepJobIDsScoped(ctx, scope, closed.run.ID)
+	if err != nil {
+		return fmt.Errorf("read the jobs of the canceled runs: %w", err)
+	}
+	s.ReleaseDependents(ctx, canceledJobs...)
 	if err := s.propagateToParent(ctx, &closed.run, nil); err != nil {
 		return fmt.Errorf("tell the parent pipeline run: %w", err)
 	}

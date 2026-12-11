@@ -7,6 +7,9 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/workflow"
+
+	"github.com/samber/lo"
 )
 
 // maxCancelDepth limits recursive child cancellation to prevent runaway traversal.
@@ -42,14 +45,16 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, scope store.Proje
 		}
 		total += canceled
 
-		parentIDs = s.nextChildCancellationParents(ctx, scope, parentIDs)
+		children := s.nextChildCancellationParents(ctx, scope, parentIDs)
+		s.releaseDependentsOf(ctx, children)
+		parentIDs = lo.Map(children, func(child domain.JobRun, _ int) string { return child.ID })
 	}
 
 	return total
 }
 
-func (s *Server) nextChildCancellationParents(ctx context.Context, scope store.ProjectScope, parentIDs []string) []string {
-	nextParentIDs := make([]string, 0)
+func (s *Server) nextChildCancellationParents(ctx context.Context, scope store.ProjectScope, parentIDs []string) []domain.JobRun {
+	var all []domain.JobRun
 	for _, parentID := range parentIDs {
 		var cursor *domain.PageCursor
 		for {
@@ -57,12 +62,25 @@ func (s *Server) nextChildCancellationParents(ctx context.Context, scope store.P
 			if err != nil || len(children) == 0 {
 				break
 			}
-			for _, child := range children {
-				nextParentIDs = append(nextParentIDs, child.ID)
-			}
+			all = append(all, children...)
 			last := children[len(children)-1]
 			cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 		}
 	}
-	return nextParentIDs
+	return all
+}
+
+// dependentReleaser queues the runs that waited for jobs whose runs have ended.
+type dependentReleaser interface {
+	ReleaseDependents(ctx context.Context, jobIDs ...string)
+}
+
+var _ dependentReleaser = (*workflow.StepCallback)(nil)
+
+// releaseDependentsOf releases what waited for the jobs of the runs, which a cancel
+// ended without reporting each one to the workflow callback.
+func (s *Server) releaseDependentsOf(ctx context.Context, runs []domain.JobRun) {
+	if releaser, ok := s.workflowCallback.(dependentReleaser); ok {
+		releaser.ReleaseDependents(ctx, lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID })...)
+	}
 }

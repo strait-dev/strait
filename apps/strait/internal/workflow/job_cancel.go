@@ -103,7 +103,7 @@ func (s *StepCallback) cancelJobRuns(
 			canceled := lo.FilterMap(ids, func(id string, _ int) (*domain.JobRun, bool) {
 				return runs[id], runs[id] != nil
 			})
-			s.releaseDependentsAfterCommit(ctx, canceled)
+			s.ReleaseDependents(ctx, lo.Map(canceled, func(run *domain.JobRun, _ int) string { return run.JobID })...)
 			if !moveSteps {
 				return nil
 			}
@@ -122,9 +122,12 @@ func (s *StepCallback) cancelJobRuns(
 	return attempt(false)
 }
 
-func (s *StepCallback) releaseDependentsAfterCommit(ctx context.Context, runs []*domain.JobRun) {
+// ReleaseDependents queues the runs that wait only for one of the jobs, once the
+// current transaction, if any, has committed. A cancel that does not report each
+// run to OnJobRunTerminal calls it with the jobs of the runs it canceled.
+func (s *StepCallback) ReleaseDependents(ctx context.Context, jobIDs ...string) {
 	root := s.outside()
-	for _, jobID := range lo.Uniq(lo.Map(runs, func(run *domain.JobRun, _ int) string { return run.JobID })) {
+	for _, jobID := range lo.Uniq(jobIDs) {
 		s.after(ctx, func(ctx context.Context) { root.releaseDependents(ctx, jobID) })
 	}
 }

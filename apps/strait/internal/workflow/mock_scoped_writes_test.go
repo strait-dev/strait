@@ -62,6 +62,10 @@ func (m *mockCallbackStore) GetRunsByIDsScoped(context.Context, storepkg.TenantS
 	return nil, nil
 }
 
+func (m *mockCallbackStore) ListCanceledStepJobIDsScoped(context.Context, storepkg.ProjectScope, string) ([]string, error) {
+	return nil, nil
+}
+
 func (m *mockCallbackStore) CancelJobRunsByWorkflowRunScoped(context.Context, storepkg.ProjectScope, string, time.Time, string) (int64, error) {
 	return 0, nil
 }

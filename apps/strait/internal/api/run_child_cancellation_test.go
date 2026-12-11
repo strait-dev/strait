@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -149,7 +150,8 @@ func TestNextChildCancellationParents_StopsParentOnListError(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	nextParents := srv.nextChildCancellationParents(context.Background(), testProjectScope(t, "proj-1"), []string{"parent-a", "parent-b"})
+	children := srv.nextChildCancellationParents(context.Background(), testProjectScope(t, "proj-1"), []string{"parent-a", "parent-b"})
+	nextParents := lo.Map(children, func(child domain.JobRun, _ int) string { return child.ID })
 	require.True(
 		t, slices.
 			Equal(nextParents,

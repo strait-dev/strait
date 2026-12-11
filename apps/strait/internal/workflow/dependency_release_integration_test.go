@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -77,4 +78,51 @@ func TestReleaseDependentsDecidesEachRun(t *testing.T) {
 			assert.Equal(t, domain.RunStateWaiting, s.runState(t, run.ID), name)
 		}
 	})
+}
+
+// waitingOn creates a waiting run of a new job that depends on jobID under condition.
+func (s *timerStack) waitingOn(t *testing.T, jobID, condition string) *domain.JobRun {
+	t.Helper()
+	ctx := context.Background()
+	job := testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project})
+	require.NoError(t, s.queries.CreateJobDependency(ctx,
+		&domain.JobDependency{JobID: job.ID, DependsOnJobID: jobID, Condition: condition}))
+	state := domain.RunStateWaiting
+	run := testutil.BuildRun(job, &testutil.RunOpts{Status: &state})
+	require.NoError(t, s.queries.CreateRun(ctx, run))
+	return run
+}
+
+func TestEndRunsReleasesJobDependents(t *testing.T) {
+	ctx := context.Background()
+
+	for _, end := range []struct {
+		name string
+		end  func(t *testing.T, s *timerStack, workflowRunID string)
+	}{
+		{name: "a cancel", end: func(t *testing.T, s *timerStack, workflowRunID string) {
+			_, err := s.cancelRuns(ctx, workflowRunID)
+			require.NoError(t, err)
+		}},
+		{name: "a run timeout", end: func(t *testing.T, s *timerStack, _ string) {
+			require.Equal(t, 1, s.fire(t, store.TimerWorkflowTimeout))
+		}},
+	} {
+		t.Run("PIPE-238 a job run canceled by "+end.name+" of its pipeline releases what waits for any end of it", func(t *testing.T) {
+			s := newTimerStack(t)
+			wf := testutil.MustCreateWorkflow(t, ctx, s.queries, &testutil.WorkflowOpts{ProjectID: &s.project})
+			testutil.MustCreateWorkflowStep(t, ctx, s.queries, wf.ID, &testutil.WorkflowStepOpts{JobID: &s.jobID})
+			_, err := s.db.Pool.Exec(ctx, `UPDATE workflows SET timeout_secs = 900 WHERE id = $1`, wf.ID)
+			require.NoError(t, err)
+			require.NoError(t, s.queries.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
+			run, err := s.engine.TriggerWorkflow(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
+			require.NoError(t, err)
+			released, held := s.waitingOn(t, s.jobID, "any"), s.waitingOn(t, s.jobID, "completed")
+
+			end.end(t, s, run.ID)
+
+			assert.Equal(t, domain.RunStateQueued, s.runState(t, released.ID))
+			assert.Equal(t, domain.RunStateWaiting, s.runState(t, held.ID))
+		})
+	}
 }

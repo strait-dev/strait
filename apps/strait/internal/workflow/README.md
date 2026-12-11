@@ -38,6 +38,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   pipeline steps they executed in the same transaction (`job_cancel.go`). Dependents of the canceled runs'
   jobs are released after the commit. A step that cannot move does not hold the cancel back: the cancel runs
   alone and the `step_advance` timer moves the step.
+- A cancel that does not report each job run to `OnJobRunTerminal` calls `ReleaseDependents` with the jobs of
+  the runs it canceled: the bulk cancels, the cancel of child runs, and the end of a pipeline run.
 - `OnJobRunsTerminal` is the reaper's batched hand-off: it calls `OnJobRunTerminal` for each run and joins
   the failures instead of stopping at the first.
 - `TimerDriver.Run` fires the `timers` table until its context ends, and retries failed step transitions.

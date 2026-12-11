@@ -754,6 +754,31 @@ func (q *Queries) CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope Pr
 	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, projectID)
 }
 
+// ListCanceledStepJobIDsScoped returns the jobs that have a canceled job run among
+// those of the steps of the project's workflow run.
+func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCanceledStepJobIDsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list canceled step jobs: %w", err)
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT DISTINCT r.definition_id::text FROM workflow_step_runs wsr
+		JOIN runs r ON r.id = wsr.job_run_id
+		WHERE wsr.workflow_run_id = $1::uuid AND r.project_id = $2::uuid AND r.state = 'canceled'`,
+		workflowRunID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list canceled step jobs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list canceled step jobs: %w", err)
+	}
+	return ids, nil
+}
+
 func (q *Queries) cancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
 	within := ""
 	args := []any{finishedAt, reason, workflowRunID}

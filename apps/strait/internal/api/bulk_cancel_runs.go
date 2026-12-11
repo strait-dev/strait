@@ -135,8 +135,13 @@ func (s *Server) cancelChildrenOfSelectedRuns(ctx context.Context, ids []string,
 			slog.Error("failed to cancel child runs in bulk", "error", err)
 			continue
 		}
-		if _, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)"); err != nil {
+		canceled, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)")
+		if err != nil {
 			slog.Error("failed to cancel child runs in bulk", "project_id", projectID, "error", err)
+			continue
+		}
+		if canceled > 0 {
+			s.releaseDependentsOf(ctx, s.nextChildCancellationParents(ctx, scope, byProject[projectID]))
 		}
 	}
 }

@@ -121,6 +121,20 @@ Every chain has a depth: the runs and workflow runs it creates are one level bel
 
 For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the limit, where the next downstream trigger is skipped. A loop through a workflow is bounded the same way: the jobs a chained workflow runs are at the depth of that workflow run. A misconfigured cycle cannot run forever.
 
+## Job Dependencies
+
+A chain starts a new run. A dependency instead holds a run back: while the job it depends on has not ended as required, a triggered run is created in the `waiting` state. Create one with `POST /v1/jobs/{jobID}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
+
+| Condition | Released by a run that |
+| :--- | :--- |
+| `completed` (default) | completed |
+| `failed` | failed, timed out, expired or went to the dead letter queue |
+| `any` | finished in any state, canceled included |
+
+A canceled run therefore releases only `any` dependencies. This is the same whether it was canceled alone, in bulk, with its parent run or with its workflow run. Runs that depend on `completed` or `failed` stay `waiting` until a later run of that job meets the condition.
+
+When the waiting run has an idempotency key, or a `dependency_key` in its metadata, only runs of the other job with the same key count.
+
 ## Related
 
 - [Jobs](/concepts/jobs)
