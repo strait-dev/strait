@@ -26,6 +26,31 @@ Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
+### Renamed and removed series
+
+Release note: several series are now exported under their declared names, so queries written against the old names return no data. Update your own rules and dashboards when you upgrade. The ones shipped in `apps/strait/monitoring/` already use the new names.
+
+Gauges lost the `_ratio` suffix. For example, `strait_queue_depth_ratio` is now `strait_queue_depth`. This applies to:
+
+| Area | Series, under the new name |
+| --- | --- |
+| Queue | `strait_queue_depth`, `strait_queue_depth_per_job`, `strait_dlq_depth`, `strait_queue_backpressure_tokens_available`, `strait_queue_pgque_consumer_lag_ticks`, `strait_queue_index_dead_items`, `strait_queue_concurrency_utilization`, `strait_outbox_claim_depth`, `strait_outbox_expired_leases` |
+| Workers | `strait_worker_pool_active`, `strait_worker_pool_idle`, `strait_worker_pool_running`, `strait_worker_pool_waiting` |
+| Database and Redis | `strait_db_pool_acquired`, `strait_db_pool_idle`, `strait_db_pool_total`, `strait_db_pool_wait_count`, `strait_db_idle_in_txn_count`, `strait_db_oldest_xmin_age_txids`, `strait_db_stale_replication_slots`, `strait_redis_pool_active` |
+| Delivery and export | `strait_endpoint_health_score`, `strait_webhook_backlog_depth`, `strait_clickhouse_exporter_pending` |
+| Audit | `strait_audit_siem_breaker_state`, `strait_audit_drainer_queue_depth`, `strait_audit_drainer_queue_capacity` |
+
+The two execution trace histograms lost the `_milliseconds` suffix and now record seconds instead of milliseconds, so divide any threshold on them by 1000:
+
+- `strait_execution_trace_dispatch_duration_seconds`
+- `strait_execution_trace_queue_wait_duration_seconds`
+
+Other changes to account for:
+
+- `strait_webhook_circuit_breaker_state_ratio` is removed. `strait_webhook_circuit_breaker_endpoints{state}` counts the endpoints on a node whose breaker is `open` or `half_open`. The endpoint host is in the delivery logs, not on a label.
+- `strait_queue_backpressure_tokens_available` is the lowest balance across all projects.
+- No metric carries a project, job, run, workflow, step, or webhook host label. Use traces and logs to find the one behind a series.
+
 ## OpenTelemetry traces
 
 | Variable | Purpose |
