@@ -70,7 +70,7 @@ func TestMetricIDLabels(t *testing.T) {
 		assert.Equal(t, []attribute.KeyValue{attribute.String("state", "open")}, sum.DataPoints[0].Attributes.ToSlice())
 	})
 
-	t.Run("OBS-060 no call site passes an unbounded name to a metric", func(t *testing.T) {
+	t.Run("OBS-056 OBS-060 no call site passes an unbounded name to a metric", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, metricCallsWithDeniedKeys(t))
 	})
