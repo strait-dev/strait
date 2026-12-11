@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
@@ -15,6 +16,7 @@ import (
 	"strait/internal/telemetry"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -31,15 +33,18 @@ type WorkflowEngine struct {
 	maxNestingDepth int
 	metrics         *telemetry.Metrics
 	stepsCache      *DefinitionCache
+	// callback is the step callback built on this engine, which progression copies.
+	callback *StepCallback
 	// transition and unbound are set on the copy that writes inside a transition.
 	transition
 	unbound *WorkflowEngine
 }
 
 // EngineStore is what starting a pipeline run and its steps needs. Every method
-// is required: a store that lacked one would skip a limit or split a write.
+// is required: a store that lacked one would skip a limit or split a write. The
+// engine starts the first steps of a run the way the callback starts later ones.
 type EngineStore interface {
-	transactor
+	CallbackStore
 	// CreateWorkflowRunBootstrap stores a running pipeline run with its step runs
 	// and takes one of the maxRunning places, all in one transaction.
 	CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error
@@ -51,26 +56,13 @@ type EngineStore interface {
 	GetWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error)
 	// GetWorkflow reads a workflow for a trigger that names no project.
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
-	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
-	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
 	CountRunningWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) (int, error)
 	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
-	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	UpdateStepRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
-	ListWorkflowEnvironmentIDs(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
-	GetStepOutputsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
-	// GetWorkflowRun reads the run a retry names, before its project is known.
-	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
-	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	GetWorkflowRunsByParentScoped(ctx context.Context, scope store.ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	GetOrCreateWorkflowSnapshot(ctx context.Context, wf *domain.Workflow, steps []domain.WorkflowStep) (*domain.WorkflowSnapshot, error)
-	GetWorkflowSnapshotScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowSnapshot, error)
 	CopyRunState(ctx context.Context, fromRunID, toRunID string) error
 	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
 	ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.WorkflowRun, error)
 	StartStepRuns(ctx context.Context, stepRunIDs, jobRunIDs []string, startedAt time.Time) error
 }
 
@@ -85,23 +77,21 @@ type EngineQueue interface {
 // was deleted or is suspended.
 var ErrProjectNotRunnable = errors.New("project is not active for workflow execution")
 
-type rootStepStart struct {
-	stepRun *domain.WorkflowStepRun
-	step    *domain.WorkflowStep
-}
-
 // NewWorkflowEngine creates a new workflow engine for triggering and managing workflow runs.
 func NewWorkflowEngine(store EngineStore, queue EngineQueue, logger *slog.Logger) *WorkflowEngine {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	return &WorkflowEngine{
+	e := &WorkflowEngine{
 		store:           store,
 		queue:           queue,
 		logger:          logger,
 		maxNestingDepth: DefaultMaxNestingDepth,
 	}
+	// Until a step callback is built on the engine, it has one of its own.
+	NewStepCallback(store, e, logger)
+	return e
 }
 
 func (e *WorkflowEngine) WithMetrics(m *telemetry.Metrics) *WorkflowEngine {
@@ -221,7 +211,7 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 		return nil, err
 	}
 
-	wfRun, roots, err := e.createRunnableWorkflowRun(
+	wfRun, stepRuns, err := e.createRunnableWorkflowRun(
 		ctx,
 		wf,
 		prepared,
@@ -239,7 +229,7 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 		return nil, err
 	}
 
-	if err := e.startRootWorkflowSteps(ctx, wfRun, roots); err != nil {
+	if err := e.startFirstSteps(ctx, wfRun, prepared.steps, stepRuns); err != nil {
 		triggerStatus = "error"
 		return nil, err
 	}
@@ -324,7 +314,7 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	parentStepRunID string,
 	extraTags map[string]string,
 	maxRunning int,
-) (*domain.WorkflowRun, []rootStepStart, error) {
+) (*domain.WorkflowRun, []domain.WorkflowStepRun, error) {
 	if triggeredBy == "" {
 		triggeredBy = domain.TriggerManual
 	}
@@ -346,7 +336,6 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 		return nil, nil, err
 	}
 
-	roots := rootWorkflowSteps(prepared.steps, stepRuns)
 	wfRun.Status = domain.WfStatusRunning
 	wfRun.StartedAt = &now
 	e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
@@ -356,9 +345,9 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 		"project_id":      wfRun.ProjectID,
 		"version":         wfRun.WorkflowVersion,
 		"step_count":      len(stepRuns),
-		"root_count":      len(roots),
+		"root_count":      lo.CountBy(prepared.steps, func(step domain.WorkflowStep) bool { return len(step.DependsOn) == 0 }),
 	})
-	return wfRun, roots, nil
+	return wfRun, stepRuns, nil
 }
 
 func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, projectID string) (*domain.Workflow, string, bool, error) {
@@ -548,26 +537,14 @@ func startWorkflowRun(
 	return nil
 }
 
-func rootWorkflowSteps(steps []domain.WorkflowStep, stepRuns []domain.WorkflowStepRun) []rootStepStart {
-	roots := make([]rootStepStart, 0)
-	for i := range steps {
-		if len(steps[i].DependsOn) == 0 {
-			roots = append(roots, rootStepStart{stepRun: &stepRuns[i], step: &steps[i]})
-		}
-	}
-	return roots
-}
-
-// startRootWorkflowSteps starts the steps with no dependencies in one
-// transition.
-func (e *WorkflowEngine) startRootWorkflowSteps(
+// startFirstSteps starts the ready steps of a run that was just stored, in one
+// transition, under the limits and conditions every later step is held to.
+func (e *WorkflowEngine) startFirstSteps(
 	ctx context.Context,
 	wfRun *domain.WorkflowRun,
-	roots []rootStepStart,
+	steps []domain.WorkflowStep,
+	stepRuns []domain.WorkflowStepRun,
 ) error {
-	if len(roots) == 0 {
-		return nil
-	}
 	return e.inTransition(ctx, func(ctx context.Context, e *WorkflowEngine) error {
 		locked, err := e.store.LockWorkflowRuns(ctx, []string{wfRun.ID})
 		if err != nil {
@@ -577,36 +554,22 @@ func (e *WorkflowEngine) startRootWorkflowSteps(
 			return nil
 		}
 
-		var jobs []jobStepStart
-		runningStarts := 0
-		runningByConcurrencyKey := make(map[string]int)
-		for _, root := range roots {
-			if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
-				if err := e.setStepRunStatus(ctx, wfRun.ProjectID, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
-					return fmt.Errorf("set root step waiting %s: %w", root.step.StepRef, err)
-				}
-				root.stepRun.Status = domain.StepWaiting
-				continue
-			}
-			if root.step.ConcurrencyKey != "" && runningByConcurrencyKey[root.step.ConcurrencyKey] > 0 {
-				if err := e.setStepRunStatus(ctx, wfRun.ProjectID, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
-					return fmt.Errorf("set root step waiting by concurrency key %s: %w", root.step.StepRef, err)
-				}
-				root.stepRun.Status = domain.StepWaiting
-				continue
-			}
-			running, err := e.startOrCollect(ctx, root.stepRun, root.step, wfRun, nil, &jobs)
-			if err != nil {
-				return fmt.Errorf("start root step %s: %w", root.step.StepRef, err)
-			}
-			if running {
-				runningStarts++
-				if root.step.ConcurrencyKey != "" {
-					runningByConcurrencyKey[root.step.ConcurrencyKey]++
-				}
+		ready := readySteps{
+			candidates:    slices.Clone(stepRuns),
+			statuses:      make(map[string]domain.StepRunStatus, len(stepRuns)),
+			outputs:       make(map[string]json.RawMessage),
+			holdAsWaiting: true,
+		}
+		sortStepRuns(ready.candidates)
+		for _, sr := range stepRuns {
+			ready.statuses[sr.StepRef] = sr.Status
+			if sr.Status == domain.StepCompleted {
+				ready.outputs[sr.StepRef] = sr.Output
 			}
 		}
-		return e.startJobSteps(ctx, jobs)
+		d := newDefinition(steps)
+		wc := &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}
+		return e.progression().startAndFinish(ctx, wc, ready)
 	})
 }
 

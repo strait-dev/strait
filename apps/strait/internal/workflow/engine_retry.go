@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,24 +13,20 @@ import (
 	"strait/internal/telemetry"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
-type retryReadyStep struct {
-	stepRun *domain.WorkflowStepRun
-	step    *domain.WorkflowStep
-}
-
 // retryStepRuns builds the step runs of a retry: the steps that completed in the
-// original run keep their output and the others start over. ready holds those
-// that need no step still to run.
+// original run keep their output and the others start over, pending when they
+// need no step still to run.
 func retryStepRuns(
 	workflowRunID string,
 	steps []domain.WorkflowStep,
 	completed map[string]domain.WorkflowStepRun,
 	now time.Time,
-) (stepRuns []domain.WorkflowStepRun, ready []retryReadyStep) {
-	stepRuns = make([]domain.WorkflowStepRun, len(steps))
+) []domain.WorkflowStepRun {
+	stepRuns := make([]domain.WorkflowStepRun, len(steps))
 	for i := range steps {
 		step := &steps[i]
 		sr := &stepRuns[i]
@@ -61,12 +56,11 @@ func retryStepRuns(
 		}
 		if sr.DepsCompleted == len(step.DependsOn) {
 			sr.Status = domain.StepPending
-			ready = append(ready, retryReadyStep{stepRun: sr, step: step})
 		} else {
 			sr.Status = domain.StepWaiting
 		}
 	}
-	return stepRuns, ready
+	return stepRuns
 }
 
 // retryDefinition returns the steps the original run executed and the snapshot
@@ -184,8 +178,8 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	err = e.inTransition(ctx, func(ctx context.Context, e *WorkflowEngine) error {
 		now := time.Now()
 		wfRun = newRetryRun(ctx, wf, origRun, snapshotID)
-		stepRuns, ready := retryStepRuns(wfRun.ID, steps, completed, now)
-		readyCount = len(ready)
+		stepRuns := retryStepRuns(wfRun.ID, steps, completed, now)
+		readyCount = lo.CountBy(stepRuns, func(sr domain.WorkflowStepRun) bool { return sr.Status == domain.StepPending })
 
 		// A retry is a new run, so it takes a place under the run limit.
 		if err := startWorkflowRun(ctx, e.store, wfRun, stepRuns, now, wf.MaxConcurrentRuns); err != nil {
@@ -205,7 +199,7 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 			}
 		}
 
-		return e.startRetryReadySteps(ctx, wfRun, ready)
+		return e.startFirstSteps(ctx, wfRun, steps, stepRuns)
 	})
 	if err != nil {
 		return nil, err
@@ -219,55 +213,6 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		"root_count":               readyCount,
 	})
 	return wfRun, nil
-}
-
-func (e *WorkflowEngine) startRetryReadySteps(ctx context.Context, wfRun *domain.WorkflowRun, ready []retryReadyStep) error {
-	if len(ready) == 0 {
-		return nil
-	}
-	return e.inTransition(ctx, func(ctx context.Context, e *WorkflowEngine) error {
-		if _, err := e.store.LockWorkflowRuns(ctx, []string{wfRun.ID}); err != nil {
-			return fmt.Errorf("lock retry workflow run: %w", err)
-		}
-		var jobs []jobStepStart
-		runningStarts := 0
-		for _, root := range ready {
-			if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
-				if err := e.setStepRunStatus(ctx, wfRun.ProjectID, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
-					return fmt.Errorf("set retry step waiting %s: %w", root.step.StepRef, err)
-				}
-				root.stepRun.Status = domain.StepWaiting
-				continue
-			}
-
-			// Build parent outputs payload from pre-completed steps.
-			var parentOutputsPayload json.RawMessage
-			if len(root.step.DependsOn) > 0 {
-				scope, err := projectScopeOf(wfRun.ProjectID)
-				if err != nil {
-					return err
-				}
-				outputs, err := e.store.GetStepOutputsScoped(ctx, scope, wfRun.ID, root.step.DependsOn)
-				if err != nil {
-					return fmt.Errorf("get step outputs for retry %s: %w", root.step.StepRef, err)
-				}
-				payload, err := json.Marshal(outputs)
-				if err != nil {
-					return fmt.Errorf("marshal parent outputs for retry %s: %w", root.step.StepRef, err)
-				}
-				parentOutputsPayload = payload
-			}
-
-			running, err := e.startOrCollect(ctx, root.stepRun, root.step, wfRun, parentOutputsPayload, &jobs)
-			if err != nil {
-				return fmt.Errorf("start retry step %s: %w", root.step.StepRef, err)
-			}
-			if running {
-				runningStarts++
-			}
-		}
-		return e.startJobSteps(ctx, jobs)
-	})
 }
 
 // applyStepOverrides filters steps based on trigger-time overrides.

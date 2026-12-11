@@ -122,7 +122,9 @@ Use conditions when a step should run only in some cases.
 }
 ```
 
-If the condition is false, the step is skipped.
+If the condition is false, the step is skipped. This applies to every step, the first ones included, so a workflow whose steps are all skipped completes as soon as it is triggered.
+
+The workflow's parallel limit and a step's `concurrency_key` and `resource_class` also apply from the first step: a step they hold back waits for a running one to finish.
 
 ## Failure Behavior
 

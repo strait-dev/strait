@@ -168,6 +168,9 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 		if err := d.advance(ctx, q, bound, &fired); err != nil {
 			return err
 		}
+		if err := pending.beforeCommit(ctx); err != nil {
+			return err
+		}
 		crashpoint.Hit(crashpoint.TimersBeforeCommit)
 		return nil
 	})

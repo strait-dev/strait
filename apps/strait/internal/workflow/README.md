@@ -23,6 +23,10 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
   and `Roots` and `Adjacency` describe the shape. Compensation does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
+- A step starts the same way whether a trigger, a retry, a resume or a finished dependency makes it ready:
+  by ref, held back by the run's parallel limit, its concurrency key and its resource class, and skipped by
+  a false condition. A child run that ends while the transition is still starting its parent's steps ends
+  after them.
 - `EndRuns` ends pipeline runs from outside their steps (a cancel, a recovery policy) as a
   `domain.WorkflowRunEnd` says, and the timer of a run timeout ends one the same way (`end_run.go`): the run
   takes the status, its open steps, job runs and event waits are canceled, and the pipeline run waiting for
@@ -33,8 +37,7 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 - `StepCallback.ListenForJobDependencies` keeps the job dependents cache current. Without it, and without
   `WithJobDependentsCache`, every finished run looks its dependents up. Callbacks of one process share the
   cache with `ShareJobDependentsCache`.
-- `WithHandoffGroups` turns on group commit of step ends (needs a store with `LockWorkflowStepsByJobRunIDs`).
-  `cmd/strait` turns it on.
+- `WithHandoffGroups` turns on group commit of step ends. `cmd/strait` turns it on.
 
 Facts a caller must know:
 

@@ -73,7 +73,9 @@ func (m *mockEngineStore) LockWorkflowRuns(ctx context.Context, ids []string) ([
 		if err != nil {
 			return nil, err
 		}
-		if len(found) == 0 {
+		// A test whose read answers with another run, as a retry's does with the
+		// original, locks a run that was just stored.
+		if len(found) == 0 || (found[0].ID != "" && found[0].ID != id) {
 			found = []domain.WorkflowRun{{ID: id, Status: domain.WfStatusRunning}}
 		}
 		runs = append(runs, found...)

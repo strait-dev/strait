@@ -257,6 +257,9 @@ type readySteps struct {
 	outputs map[string]json.RawMessage
 	// statuses of the run's steps, read when a condition needs them.
 	statuses map[string]domain.StepRunStatus
+	// holdAsWaiting moves a pending step a limit holds back to waiting. A run's
+	// first steps are stored pending.
+	holdAsWaiting bool
 }
 
 func readyAfter(advance *storepkg.StepAdvance, finished []*finishedStep) readySteps {
@@ -345,6 +348,11 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 		if decisionType, explanation := limits.blocked(&step); decisionType != "" {
 			if _, held := ready.held[stepRun.ID]; !held {
 				s.recordDecision(ctx, &stepRun, decisionType, "wait", explanation, nil)
+			}
+			if ready.holdAsWaiting && stepRun.Status == domain.StepPending {
+				if err := s.engine.setStepRunStatus(ctx, wc.run.ProjectID, stepRun.ID, domain.StepWaiting, nil); err != nil {
+					return nil, fmt.Errorf("hold step %s: %w", step.StepRef, err)
+				}
 			}
 			continue
 		}
@@ -471,17 +479,34 @@ func (s *StepCallback) startAllReady(ctx context.Context, wc *wfCtx) error {
 		return fmt.Errorf("list runnable step runs by workflow run: %w", err)
 	}
 
-	var jobs []jobStepStart
-	skipped, err := s.startReady(ctx, wc, readySteps{
+	return s.startAndFinish(ctx, wc, readySteps{
 		candidates: runnable,
 		running:    lo.Map(running, func(sr domain.WorkflowStepRun, _ int) string { return sr.StepRef }),
 		statuses:   statuses,
-	}, &jobs)
+	})
+}
+
+// startAndFinish starts what ready allows and finishes the steps a condition
+// skipped.
+func (s *StepCallback) startAndFinish(ctx context.Context, wc *wfCtx, ready readySteps) error {
+	var jobs []jobStepStart
+	skipped, err := s.startReady(ctx, wc, ready, &jobs)
 	if err != nil {
 		return err
 	}
 	if err := s.engine.startJobSteps(ctx, jobs); err != nil {
 		return fmt.Errorf("start ready steps: %w", err)
+	}
+	if len(skipped) == 0 {
+		return nil
+	}
+	// A child run may end here, which moves its parent. The parent is still
+	// starting its own steps in this transition, so the child ends after them.
+	if wc.run.ParentWorkflowRunID != "" && s.effects != nil {
+		s.effects.last = append(s.effects.last, func(ctx context.Context) error {
+			return s.finishSteps(ctx, skipped)
+		})
+		return nil
 	}
 	return s.finishSteps(ctx, skipped)
 }

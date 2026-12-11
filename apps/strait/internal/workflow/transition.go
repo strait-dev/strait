@@ -117,6 +117,19 @@ type effects struct {
 	rolledBack []func()
 	// decisions are written together: a fan-out holds back one step per child.
 	decisions []*domain.WorkflowStepDecision
+	// last run in the transaction once everything else has, in the order they
+	// were added.
+	last []func(context.Context) error
+}
+
+// beforeCommit runs what the transition left for last, including what that adds.
+func (e *effects) beforeCommit(ctx context.Context) error {
+	for i := 0; i < len(e.last); i++ {
+		if err := e.last[i](ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // leaseTokens makes the runs a transition enqueues share one lease from the project's bucket
@@ -166,7 +179,11 @@ func transact(
 	err := runTransaction(ctx, db, runs, func(txCtx context.Context, q *storepkg.Queries) error {
 		// This runs again after a serialization failure or an unprepared route.
 		pending = &effects{}
-		return fn(pending.leaseTokens(txCtx), q, transition{effects: pending})
+		txCtx = pending.leaseTokens(txCtx)
+		if err := fn(txCtx, q, transition{effects: pending}); err != nil {
+			return err
+		}
+		return pending.beforeCommit(txCtx)
 	})
 	if err != nil {
 		if pending != nil {
@@ -215,6 +232,17 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 		}
 		return fn(ctx, bound)
 	})
+}
+
+// progression is the engine's step callback, with its wait filter and caches,
+// writing through the store and the transition of this engine.
+func (e *WorkflowEngine) progression() *StepCallback {
+	root := *e.callback
+	root.engine = e.outside()
+	root.store = root.engine.store
+	bound := root
+	bound.store, bound.engine, bound.transition, bound.unbound = e.store, e, e.transition, &root
+	return &bound
 }
 
 // outside is the engine without the current transition.

@@ -109,12 +109,16 @@ func NewStepCallback(store CallbackStore, engine *WorkflowEngine, logger *slog.L
 		logger = slog.Default()
 	}
 
-	return &StepCallback{
+	callback := &StepCallback{
 		store:     store,
 		engine:    engine,
 		logger:    logger,
 		snapshots: newSnapshotCache(),
 	}
+	if engine != nil {
+		engine.callback = callback
+	}
+	return callback
 }
 
 // wfCtx is a workflow run with the steps it was started from. Everything but run

@@ -26,6 +26,9 @@ import (
 )
 
 type mockEngineStore struct {
+	// The engine starts steps through the callback, which needs the rest of a store.
+	mockCallbackStore
+
 	listWorkflowEnvironmentIDsFn      func(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
 	getWorkflowFn                     func(ctx context.Context, id string) (*domain.Workflow, error)
 	getLatestWorkflowCanaryFn         func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
@@ -275,7 +278,7 @@ func TestBootstrapWorkflowRunWritesRunAndStepsTogether_PIPE061(t *testing.T) {
 	assert.Equal(t, stepRuns, written)
 }
 
-func TestStartRootWorkflowStepsRespectsMaxParallelSteps(t *testing.T) {
+func TestStartFirstStepsRespectsMaxParallelSteps(t *testing.T) {
 	t.Parallel()
 
 	statuses := make(map[string]domain.StepRunStatus)
@@ -292,28 +295,22 @@ func TestStartRootWorkflowStepsRespectsMaxParallelSteps(t *testing.T) {
 		},
 	}
 	engine := NewWorkflowEngine(store, queue, slog.Default())
-	firstRun := domain.WorkflowStepRun{ID: "sr-a", Status: domain.StepPending, StepRef: "a"}
-	secondRun := domain.WorkflowStepRun{ID: "sr-b", Status: domain.StepPending, StepRef: "b"}
-	roots := []rootStepStart{
-		{
-			stepRun: &firstRun,
-			step:    &domain.WorkflowStep{ID: "s-a", StepRef: "a", JobID: "job-a"},
-		},
-		{
-			stepRun: &secondRun,
-			step:    &domain.WorkflowStep{ID: "s-b", StepRef: "b", JobID: "job-b"},
-		},
+	steps := []domain.WorkflowStep{
+		{ID: "s-a", StepRef: "a", JobID: "job-a"},
+		{ID: "s-b", StepRef: "b", JobID: "job-b"},
+	}
+	stepRuns := []domain.WorkflowStepRun{
+		{ID: "sr-a", WorkflowRunID: "wr-1", Status: domain.StepPending, StepRef: "a"},
+		{ID: "sr-b", WorkflowRunID: "wr-1", Status: domain.StepPending, StepRef: "b"},
 	}
 
-	err := engine.startRootWorkflowSteps(context.Background(), &domain.WorkflowRun{
+	err := engine.startFirstSteps(context.Background(), &domain.WorkflowRun{
 		ID:               "wr-1",
 		ProjectID:        "proj-1",
 		MaxParallelSteps: 1,
-	}, roots)
+	}, steps, stepRuns)
 	require.NoError(t, err)
 
-	assert.Equal(t, domain.StepRunning, firstRun.Status)
-	assert.Equal(t, domain.StepWaiting, secondRun.Status)
 	assert.Equal(t, domain.StepRunning, statuses["sr-a"])
 	assert.Equal(t, domain.StepWaiting, statuses["sr-b"])
 }
