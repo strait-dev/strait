@@ -91,7 +91,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		slog.Error("audit export rate limiter is not configured; denying request", "project_id", projectID)
 		return nil, huma.Error503ServiceUnavailable("rate limit service unavailable, please retry")
 	}
-	rlKey := fmt.Sprintf("audit_export:%s", projectID)
+	rlKey := "audit_export:" + projectID
 	result, rlErr := s.rateLimiter.AllowStrict(ctx, rlKey, maxExportsPerProjectPerHour, time.Hour)
 	if rlErr != nil {
 		slog.Error("audit export rate limit check failed, denying request", "project_id", projectID, "error", rlErr)
@@ -195,7 +195,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 			return nil, internalError("failed to generate audit export", fmt.Errorf("format %v after %d rows: %w", format, written.Count, err))
 		}
 		sig := hex.EncodeToString(mac.Sum(nil)) //nolint:nilaway // mac is set whenever signingEnabled is true
-		w.Header().Set("X-Audit-Signature", fmt.Sprintf("sha256=%s", sig))
+		w.Header().Set("X-Audit-Signature", "sha256="+sig)
 		setExportFormatHeaders(w, format)
 		if _, werr := w.Write(buf.Bytes()); werr != nil {
 			slog.Warn("audit export write error", "err", werr, "project_id", projectID)
