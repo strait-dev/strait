@@ -312,7 +312,7 @@ func (a *activityStream) take(msg []byte, open bool) bool {
 	if !open {
 		return false
 	}
-	if f := activityFrameFor(msg); a.order.admitFrame(f) {
+	if f := activityFrames.frameFor(msg); a.order.admitFrame(f) {
 		a.batch = append(a.batch, f)
 		a.size += len(f.bytes)
 	}

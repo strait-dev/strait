@@ -18,8 +18,8 @@ func TestActivityFrame(t *testing.T) {
 		// A crafted message with a bare newline is not valid JSON, so it orders nothing, but
 		// it must not be able to end the SSE event it is framed in.
 		msg := []byte("{\"id\":\"frame-a\",\"seq\":7,\"table\":\"job_runs\",\"aggregate_id\":\"run-a\"}")
-		frame := activityFrameFor(msg)
-		crafted := activityFrameFor([]byte("{\"id\":\"frame-x\"}\n\nevent: injected\r\ndata: x"))
+		frame := activityFrames.frameFor(msg)
+		crafted := activityFrames.frameFor([]byte("{\"id\":\"frame-x\"}\n\nevent: injected\r\ndata: x"))
 		assert.NotContains(t, string(crafted.bytes[len(activityStreamEventPrefix):len(crafted.bytes)-len(activityStreamFrameSuffix)]), "\n")
 
 		var want bytes.Buffer
@@ -33,15 +33,16 @@ func TestActivityFrame(t *testing.T) {
 	t.Run("EVT-056 a message that names no sequence orders nothing", func(t *testing.T) {
 		t.Parallel()
 		for _, msg := range []string{`not json`, `{"id":"frame-b"}`, `{"id":"frame-c","aggregate_id":"run-c"}`} {
-			assert.Zero(t, activityFrameFor([]byte(msg)).seq, msg)
+			assert.Zero(t, activityFrames.frameFor([]byte(msg)).seq, msg)
 		}
 	})
 
 	t.Run("equal content is prepared once and survives the publisher reusing its buffer", func(t *testing.T) {
 		t.Parallel()
+		cache := newActivityFrameCache()
 		buffer := []byte(`{"id":"frame-d","seq":1,"table":"job_runs","aggregate_id":"run-d"}`)
-		first := activityFrameFor(buffer)
-		second := activityFrameFor(bytes.Clone(buffer))
+		first := cache.frameFor(buffer)
+		second := cache.frameFor(bytes.Clone(buffer))
 		assert.Same(t, first, second)
 
 		want := bytes.Clone(first.bytes)
@@ -52,11 +53,12 @@ func TestActivityFrame(t *testing.T) {
 	t.Run("a collision serves each message its own frame", func(t *testing.T) {
 		t.Parallel()
 		// Two messages of different projects that land in one slot.
+		cache := newActivityFrameCache()
 		bySlot := map[uint64][]byte{}
 		var a, b []byte
 		for i := 0; b == nil; i++ {
 			msg := fmt.Appendf(nil, `{"id":"collide-%d","project_id":"proj-%d","seq":%d,"table":"job_runs","aggregate_id":"run-%d"}`, i, i, i+1, i)
-			slot := activityFrameSlot(msg)
+			slot := cache.slot(msg)
 			if other, held := bySlot[slot]; held {
 				a, b = other, msg
 				continue
@@ -64,22 +66,24 @@ func TestActivityFrame(t *testing.T) {
 			bySlot[slot] = msg
 		}
 		for range 3 {
-			fa, fb := activityFrameFor(a), activityFrameFor(b)
+			fa, fb := cache.frameFor(a), cache.frameFor(b)
 			assert.Contains(t, string(fa.bytes), string(a))
 			assert.Contains(t, string(fb.bytes), string(b))
 			assert.NotEqual(t, fa.bytes, fb.bytes)
 		}
 	})
 
-	t.Run("streams reading one update at once share one frame", func(t *testing.T) {
+	t.Run("EVT-328 streams reading one update at once share one frame", func(t *testing.T) {
 		t.Parallel()
+		// Any other write to the slot replaces the frame, so the readers get a cache of their own.
+		cache := newActivityFrameCache()
 		msg := []byte(`{"id":"frame-e","seq":3,"table":"job_runs","aggregate_id":"run-e"}`)
 		const readers = 64
 		frames := make([]*activityFrame, readers)
 		var wg sync.WaitGroup
 		for i := range readers {
 			wg.Go(func() {
-				frames[i] = activityFrameFor(msg)
+				frames[i] = cache.frameFor(msg)
 			})
 		}
 		wg.Wait()
@@ -97,7 +101,7 @@ func BenchmarkActivityStreamPerSubscriber(b *testing.B) {
 	var order activityStreamOrder
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		f := activityFrameFor(msg)
+		f := activityFrames.frameFor(msg)
 		if !order.admitFrame(f) {
 			b.Fatal("held back")
 		}

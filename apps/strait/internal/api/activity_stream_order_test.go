@@ -129,5 +129,5 @@ func TestProjectActivityStream_Order(t *testing.T) {
 
 // admit is admitFrame for a message that is not parsed yet.
 func (o *activityStreamOrder) admit(msg []byte) bool {
-	return o.admitFrame(activityFrameFor(msg))
+	return o.admitFrame(activityFrames.frameFor(msg))
 }

@@ -35,19 +35,26 @@ type activityFrame struct {
 	bytes []byte
 }
 
-var (
-	activityFrameSeed = maphash.MakeSeed()
-	// activityFrames is direct mapped: a collision only means an update is
-	// prepared again.
-	activityFrames [activityFrameSlots]atomic.Pointer[activityFrame]
-)
+// activityFrameCache keeps prepared updates. It is direct mapped: a collision
+// only means an update is prepared again.
+type activityFrameCache struct {
+	seed  maphash.Seed
+	slots [activityFrameSlots]atomic.Pointer[activityFrame]
+}
 
-// activityFrameFor returns the prepared form of msg. The cache is keyed by the
-// whole content of the message and a hit compares every byte, so a stream gets
-// only the frame of the message it was given: an update of another project can
-// never be served from it.
-func activityFrameFor(msg []byte) *activityFrame {
-	slot := &activityFrames[activityFrameSlot(msg)]
+func newActivityFrameCache() *activityFrameCache {
+	return &activityFrameCache{seed: maphash.MakeSeed()}
+}
+
+// activityFrames is shared by every stream of the process.
+var activityFrames = newActivityFrameCache()
+
+// frameFor returns the prepared form of msg. The cache is keyed by the whole
+// content of the message and a hit compares every byte, so a stream gets only
+// the frame of the message it was given: an update of another project can never
+// be served from it.
+func (c *activityFrameCache) frameFor(msg []byte) *activityFrame {
+	slot := &c.slots[c.slot(msg)]
 	for {
 		current := slot.Load()
 		if current != nil && bytes.Equal(current.msg, msg) {
@@ -63,8 +70,8 @@ func activityFrameFor(msg []byte) *activityFrame {
 	}
 }
 
-func activityFrameSlot(msg []byte) uint64 {
-	return maphash.Bytes(activityFrameSeed, msg) % activityFrameSlots
+func (c *activityFrameCache) slot(msg []byte) uint64 {
+	return maphash.Bytes(c.seed, msg) % activityFrameSlots
 }
 
 func (f *activityFrame) build() {
