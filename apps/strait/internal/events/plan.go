@@ -236,7 +236,7 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 		}
 	}
 	if len(runIDs) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nothing to load; reading a nil map is safe
 	}
 	slices.Sort(runIDs)
 	slices.Sort(withResult)
@@ -250,7 +250,7 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 // listWaits reads the event waits with the ids, which it may reorder.
 func listWaits(ctx context.Context, tx Store, ids []string) (map[string]store.OutboxEventWait, error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nothing to load; reading a nil map is safe
 	}
 	slices.Sort(ids)
 	waits, err := tx.ListOutboxEventWaits(ctx, relayScope, slices.Compact(ids))

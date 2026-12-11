@@ -156,7 +156,7 @@ func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, er
 	case finished(event, run):
 		action, change = "run."+run.State, "state_changed"
 	default:
-		return nil, nil
+		return nil, nil //nolint:nilnil // this event leaves no audit entry
 	}
 	details, err := json.Marshal(runAuditDetails{
 		Attempt:       run.Attempt,

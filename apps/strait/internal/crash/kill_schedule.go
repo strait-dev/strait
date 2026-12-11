@@ -305,7 +305,7 @@ func (l *scheduledLoop) startFor(p *Process) (*Process, error) {
 			return nil, err
 		}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // nil process means no kill point is armed
 }
 
 // countSelfKill counts the kill point the last incarnation of a target died at

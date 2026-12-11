@@ -95,7 +95,7 @@ func NewHealthScorer(store HealthScoreStore, opts ...HealthScorerOption) *Health
 // to an atomic SQL statement that prevents lost updates under concurrent writes.
 func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult) (*domain.EndpointHealthScore, error) {
 	if result.Success && hs.skipSampledSuccess(result.EndpointURL, time.Now()) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // a sampled-out success writes no score
 	}
 	if !result.Success {
 		hs.clearSampledSuccess(result.EndpointURL)
