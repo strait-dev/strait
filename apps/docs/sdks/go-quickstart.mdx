@@ -34,6 +34,8 @@ if err != nil {
 
 ## Trigger a Job
 
+Trigger by the job `id`, which the create response returns and `GET /v1/jobs?slug=send-welcome-email` looks up. A slug in its place answers `404`.
+
 ```go
 package main
 
@@ -56,7 +58,7 @@ func main() {
 
     jobs := operations.NewJobsService(client)
 
-    run, err := jobs.Trigger(ctx, "send-welcome-email", &operations.TriggerJobRequest{
+    run, err := jobs.Trigger(ctx, "job_abc123", &operations.TriggerJobRequest{
         Payload: map[string]any{
             "user_id": "user_abc123",
             "email": "customer@example.com",

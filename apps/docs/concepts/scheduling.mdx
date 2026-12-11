@@ -79,10 +79,10 @@ To see which time a run stands for:
 
 ## Delayed Runs
 
-Set `scheduled_at` when triggering a job to create a run for a future time.
+Set `scheduled_at` when triggering a job to create a run for a future time. The path takes the job's `id`, not its slug.
 
 ```bash
-curl -X POST http://localhost:8080/v1/jobs/send-email/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer strait_..." \
   -H "Content-Type: application/json" \
   -d '{

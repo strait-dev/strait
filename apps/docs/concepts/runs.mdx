@@ -89,8 +89,10 @@ Filter runs by reason with `GET /v1/runs?failure_reason=unreachable`.
 
 ## Trigger a Run
 
+`$STRAIT_JOB_ID` is the job's `id`, not its slug.
+
 ```bash
-curl -X POST http://localhost:8080/v1/jobs/send-welcome-email/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -208,7 +210,7 @@ Use tags when you want to filter and group runs.
 You can override selected job defaults when triggering a run.
 
 ```bash
-curl -X POST http://localhost:8080/v1/jobs/import-users/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

@@ -82,12 +82,16 @@ Set `endpoint_url` to your service. The endpoint must be reachable from your Str
 
 Use an idempotency key when the caller might retry the trigger request.
 
-This calls `POST /v1/jobs/{jobID}/trigger`. The path accepts a job ID or slug.
+This calls `POST /v1/jobs/{jobID}/trigger`. The path takes the job `id`, not its slug. Read the `id` from the create response you saved:
+
+```bash
+export STRAIT_JOB_ID=$(jq -r '.id' /tmp/strait-production-job.json)
+```
 
 The trigger request body fixture lives at `apps/docs/examples/requests/trigger-run.json`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/send-welcome-email/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Idempotency-Key: welcome-email-user_abc123" \
   -H "Content-Type: application/json" \

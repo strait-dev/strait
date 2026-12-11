@@ -27,8 +27,9 @@ require "uri"
 
 base_url = ENV.fetch("STRAIT_BASE_URL", "http://localhost:8080")
 api_key = ENV.fetch("STRAIT_API_KEY")
+job_id = ENV.fetch("STRAIT_JOB_ID") # the job id, not its slug
 
-uri = URI("#{base_url}/v1/jobs/send-welcome-email/trigger")
+uri = URI("#{base_url}/v1/jobs/#{job_id}/trigger")
 request = Net::HTTP::Post.new(uri)
 request["Authorization"] = "Bearer #{api_key}"
 request["Content-Type"] = "application/json"

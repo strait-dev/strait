@@ -21,7 +21,7 @@ curl -X POST http://localhost:8080/v1/jobs/{jobID}/trigger \
 
 ```typescript
 const run = await client.triggerJob({
-  pathParams: { jobID: "charge-card" },
+  pathParams: { jobID: "job_charge_card" }, // the job id, not its slug
   body: { payload: { orderId: "order_123" } },
   headers: { "X-Idempotency-Key": "order_123_charge" },
 });

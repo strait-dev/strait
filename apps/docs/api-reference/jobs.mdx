@@ -29,8 +29,13 @@ Expected result: a job object with `id`, `slug`, and `project_id`.
 
 ## Trigger a Job
 
+The path takes the job `id`; a slug answers `404`. Look an id up by slug with `GET /v1/jobs?slug=`:
+
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/send-welcome-email/trigger" \
+export STRAIT_JOB_ID=$(curl -sS "$STRAIT_BASE_URL/v1/jobs?slug=send-welcome-email" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq -r '.data[0].id')
+
+curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/trigger-run.json | jq
