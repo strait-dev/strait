@@ -249,7 +249,7 @@ func TestQuotaCache_StrongBarrierAllowsDBConfirmedNil(t *testing.T) {
 	defer cleanup()
 
 	var calls atomic.Int64
-	c := newQuotaCache(5*time.Second, func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+	c := newQuotaCache(5*time.Second, func(_ context.Context, _ string) (*store.ProjectQuota, error) {
 		calls.Add(1)
 		return nil, nil
 	}, deps)

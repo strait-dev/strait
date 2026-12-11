@@ -178,7 +178,7 @@ func TestHandleUpdateRole(t *testing.T) {
 	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "deployer", Permissions: []string{"jobs:read"}}, nil
 	}
-	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, role *domain.ProjectRole) error {
+	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, nil, nil)

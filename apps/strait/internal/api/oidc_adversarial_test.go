@@ -328,7 +328,7 @@ func FuzzOIDCVerify_MalformedTokens(f *testing.F) {
 	f.Add("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.bad")
 	f.Add(strings.Repeat("x", 8192))
 
-	f.Fuzz(func(t *testing.T, token string) {
+	f.Fuzz(func(_ *testing.T, token string) {
 		// Must not panic regardless of input.
 		_, _ = v.verify(token)
 	})

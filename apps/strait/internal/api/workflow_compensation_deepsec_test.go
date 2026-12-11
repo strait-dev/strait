@@ -57,12 +57,12 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 
 			return steps, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			require.Equal(t, wfRun.ID, workflowRunID)
 
 			return stepRuns, nil
 		},
-		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
 			require.False(t, id != wfRun.ID ||
 				from !=
 					domain.WfStatusFailed ||

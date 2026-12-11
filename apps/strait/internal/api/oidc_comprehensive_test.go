@@ -714,7 +714,7 @@ func FuzzOIDCVerify_ClaimsJSON(f *testing.F) {
 	f.Add(strings.Repeat("x", 5000), "email\x00null@evil.com", "name\x00injected")
 	f.Add("user\n\r\t", "email with spaces ", "  ")
 
-	f.Fuzz(func(t *testing.T, sub, email, name string) {
+	f.Fuzz(func(_ *testing.T, sub, email, name string) {
 		claims := jwt.MapClaims{
 			"sub":   sub,
 			"iss":   "https://issuer.test",

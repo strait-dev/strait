@@ -108,7 +108,7 @@ func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed_EVT072(t *t
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateWebhookSubscriptionFunc: func(_ context.Context, sub *domain.WebhookSubscription) error {
+		CreateWebhookSubscriptionFunc: func(_ context.Context, _ *domain.WebhookSubscription) error {
 			require.Fail(t,
 
 				"CreateWebhookSubscription should not be called without webhook secret encryption")

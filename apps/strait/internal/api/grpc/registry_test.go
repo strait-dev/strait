@@ -107,7 +107,7 @@ func TestRegistry_Deregister_RemovesWorkerAndIndex(t *testing.T) {
 }
 
 // TestRegistry_Deregister_Noop verifies deregistering a nonexistent worker does not panic.
-func TestRegistry_Deregister_Noop(t *testing.T) {
+func TestRegistry_Deregister_Noop(_ *testing.T) {
 	r := NewConnectionRegistry()
 	r.Deregister("does-not-exist", 1) // must not panic
 }

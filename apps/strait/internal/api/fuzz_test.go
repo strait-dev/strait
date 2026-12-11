@@ -58,7 +58,7 @@ func FuzzValidatePayloadAgainstSchema(f *testing.F) {
 	f.Add([]byte(`true`), []byte(`{"type":"boolean"}`))
 	f.Add([]byte(`[1,2]`), []byte(`{"type":"array"}`))
 
-	f.Fuzz(func(t *testing.T, payload, schema []byte) {
+	f.Fuzz(func(_ *testing.T, payload, schema []byte) {
 		// validatePayloadAgainstSchema should never panic regardless of input
 		_ = validatePayloadAgainstSchema(json.RawMessage(payload), json.RawMessage(schema))
 	})
@@ -256,7 +256,7 @@ func FuzzValidateJobName(f *testing.F) {
 	f.Add("job with spaces")
 	f.Add("\x00\xff")
 
-	f.Fuzz(func(t *testing.T, name string) {
+	f.Fuzz(func(_ *testing.T, name string) {
 		// validateJobName should never panic regardless of input.
 		_ = validateJobName(name)
 	})
@@ -269,7 +269,7 @@ func FuzzValidateJobSlug(f *testing.F) {
 	f.Add("slug/with/slashes")
 	f.Add("\t\n")
 
-	f.Fuzz(func(t *testing.T, slug string) {
+	f.Fuzz(func(_ *testing.T, slug string) {
 		// validateJobSlug should never panic regardless of input.
 		_ = validateJobSlug(slug)
 	})
@@ -302,7 +302,7 @@ func FuzzParsePaginationFromStrings(f *testing.F) {
 	f.Add("999999", "")
 	f.Add("10", "2024-01-01T00:00:00.123456789Z")
 
-	f.Fuzz(func(t *testing.T, limitStr, cursorStr string) {
+	f.Fuzz(func(_ *testing.T, limitStr, cursorStr string) {
 		// parsePaginationFromStrings should never panic regardless of input.
 		_, _, _ = parsePaginationFromStrings(limitStr, cursorStr)
 	})
@@ -318,7 +318,7 @@ func FuzzValidateRetryConfig(f *testing.F) {
 	f.Add("exponential", 0)
 	f.Add("EXPONENTIAL", 1)
 
-	f.Fuzz(func(t *testing.T, strategy string, delay int) {
+	f.Fuzz(func(_ *testing.T, strategy string, delay int) {
 		// validateRetryConfig should never panic regardless of input.
 		_ = validateRetryConfig(strategy, []int{delay})
 	})
@@ -384,7 +384,7 @@ func FuzzValidateTags(f *testing.F) {
 	f.Add(strings.Repeat("k", 100), strings.Repeat("v", 300))
 	f.Add("normal-key", "normal-value")
 
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		tags := map[string]string{key: value}
 		// validateTags should never panic regardless of input.
 		_ = validateTags(tags)

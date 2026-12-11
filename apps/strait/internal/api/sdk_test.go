@@ -1015,7 +1015,7 @@ func TestHandleListRuns_Success(t *testing.T) {
 	t.Parallel()
 	var listCalled atomic.Bool
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			listCalled.Store(true)
 			require.Equal(t, "proj-1", projectID)
 			require.False(t, metadataKey !=
@@ -1050,7 +1050,7 @@ func TestHandleListRuns_MetadataFilter(t *testing.T) {
 	t.Parallel()
 	var listCalled atomic.Bool
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			listCalled.Store(true)
 			require.Equal(t, "proj-1", projectID)
 			require.Nil(t, status)
@@ -1193,7 +1193,7 @@ func TestHandleSDKContinue_Success(t *testing.T) {
 				Payload:      json.RawMessage(`{"original":true}`),
 			}, nil
 		},
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{Enabled: true, ID: "job-1", ProjectID: "proj-1"}, nil
 		},
 	}

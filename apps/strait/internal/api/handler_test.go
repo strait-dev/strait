@@ -1559,7 +1559,7 @@ func TestHandleTriggerJob_DryRunMode(t *testing.T) {
 			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
-		CountProjectQueuedRunsFunc: func(_ context.Context, projectID string) (int, error) {
+		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
 			return 5, nil
 		},
 	}
@@ -1905,7 +1905,7 @@ func TestHandleGetJobHealth_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Test"}, nil
 		},
-		GetJobHealthStatsFunc: func(_ context.Context, jobID string, since time.Time) (*store.JobHealthStats, error) {
+		GetJobHealthStatsFunc: func(_ context.Context, _ string, _ time.Time) (*store.JobHealthStats, error) {
 			return &store.JobHealthStats{
 				TotalRuns:       100,
 				CompletedRuns:   85,

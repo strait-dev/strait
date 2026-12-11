@@ -26,7 +26,7 @@ func TestHandleGetWorkflowRunTimeline_Success_PIPE140(t *testing.T) {
 	end := now.Add(-1 * time.Second)
 
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:         "wr-1",
 				ProjectID:  "proj-1",
@@ -89,7 +89,7 @@ func TestHandleGetWorkflowRunTimeline_ParallelDetection(t *testing.T) {
 	end := now.Add(-1 * time.Second)
 
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:         "wr-1",
 				ProjectID:  "proj-1",
@@ -147,7 +147,7 @@ func TestHandleGetWorkflowRunTimeline_ParallelDetection(t *testing.T) {
 func TestHandleGetWorkflowRunTimeline_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return nil, store.ErrWorkflowRunNotFound
 		},
 	}
@@ -165,7 +165,7 @@ func TestHandleGetWorkflowRunTimeline_EmptySteps(t *testing.T) {
 	now := time.Now().UTC()
 
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:        "wr-1",
 				ProjectID: "proj-1",

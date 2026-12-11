@@ -567,7 +567,7 @@ func FuzzParseSSEToken(f *testing.F) {
 	})
 	closeOnCleanup(f, srv)
 
-	f.Fuzz(func(t *testing.T, token string) {
+	f.Fuzz(func(_ *testing.T, token string) {
 		// Should never panic.
 		srv.parseSSEToken(token)
 	})

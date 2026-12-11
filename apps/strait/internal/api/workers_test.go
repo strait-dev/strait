@@ -38,7 +38,7 @@ func ownedWorker() *domain.Worker {
 // configured, leaving the operator believing the worker had been disconnected.
 func TestHandleDeleteWorker_NilPubsubReturns503(t *testing.T) {
 	t.Parallel()
-	srv, ctx := newDeleteWorkerServer(t, nil, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, nil, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return ownedWorker(), nil
 	})
 
@@ -63,7 +63,7 @@ func TestHandleDeleteWorker_PublishErrorReturns503(t *testing.T) {
 			return errors.New("redis down")
 		},
 	}
-	srv, ctx := newDeleteWorkerServer(t, pub, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, pub, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return ownedWorker(), nil
 	})
 
@@ -91,14 +91,14 @@ func TestHandleDeleteWorker_HealthyPublishReturns200(t *testing.T) {
 			publishedData = string(data)
 			return nil
 		},
-		subscribeFn: func(ctx context.Context, channel string) (*pubsub.Subscription, error) {
+		subscribeFn: func(_ context.Context, channel string) (*pubsub.Subscription, error) {
 			subscribedChannel = channel
 			ch := make(chan []byte, 1)
 			ch <- []byte("worker-1")
 			return pubsub.NewSubscription(ch, func() {}), nil
 		},
 	}
-	srv, ctx := newDeleteWorkerServer(t, pub, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, pub, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return ownedWorker(), nil
 	})
 
@@ -118,12 +118,12 @@ func TestHandleDeleteWorker_AckTimeoutReturns503(t *testing.T) {
 	t.Cleanup(func() { workerDisconnectAckTimeout = oldTimeout })
 
 	pub := &mockPublisher{
-		subscribeFn: func(ctx context.Context, channel string) (*pubsub.Subscription, error) {
+		subscribeFn: func(_ context.Context, _ string) (*pubsub.Subscription, error) {
 			ch := make(chan []byte)
 			return pubsub.NewSubscription(ch, func() { close(ch) }), nil
 		},
 	}
-	srv, ctx := newDeleteWorkerServer(t, pub, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, pub, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return ownedWorker(), nil
 	})
 
@@ -149,13 +149,13 @@ func TestHandleDeleteWorker_ClosedAckChannelReturns503(t *testing.T) {
 	t.Cleanup(func() { workerDisconnectAckTimeout = oldTimeout })
 
 	pub := &mockPublisher{
-		subscribeFn: func(ctx context.Context, channel string) (*pubsub.Subscription, error) {
+		subscribeFn: func(_ context.Context, _ string) (*pubsub.Subscription, error) {
 			ch := make(chan []byte)
 			close(ch)
 			return pubsub.NewSubscription(ch, func() {}), nil
 		},
 	}
-	srv, ctx := newDeleteWorkerServer(t, pub, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, pub, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return ownedWorker(), nil
 	})
 
@@ -172,13 +172,13 @@ func TestHandleDeleteWorker_MismatchedAckReturns503(t *testing.T) {
 	t.Parallel()
 
 	pub := &mockPublisher{
-		subscribeFn: func(ctx context.Context, channel string) (*pubsub.Subscription, error) {
+		subscribeFn: func(_ context.Context, _ string) (*pubsub.Subscription, error) {
 			ch := make(chan []byte, 1)
 			ch <- []byte("other-worker")
 			return pubsub.NewSubscription(ch, func() {}), nil
 		},
 	}
-	srv, ctx := newDeleteWorkerServer(t, pub, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, pub, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return ownedWorker(), nil
 	})
 
@@ -197,7 +197,7 @@ func TestHandleDeleteWorker_MismatchedAckReturns503(t *testing.T) {
 // a worker not in the caller's project must yield 404, not 503 / 500.
 func TestHandleDeleteWorker_UnknownWorker404(t *testing.T) {
 	t.Parallel()
-	srv, ctx := newDeleteWorkerServer(t, &mockPublisher{}, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, &mockPublisher{}, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return nil, nil // not found
 	})
 
@@ -216,7 +216,7 @@ func TestHandleDeleteWorker_UnknownWorker404(t *testing.T) {
 // turn into a misleading 503.
 func TestHandleDeleteWorker_StoreErrorStopsBeforePublish(t *testing.T) {
 	t.Parallel()
-	srv, ctx := newDeleteWorkerServer(t, &mockPublisher{}, func(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
+	srv, ctx := newDeleteWorkerServer(t, &mockPublisher{}, func(_ context.Context, _, _ string) (*domain.Worker, error) {
 		return nil, errors.New("db down")
 	})
 

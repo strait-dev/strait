@@ -497,7 +497,7 @@ func FuzzEventSourceFilter(f *testing.F) {
 
 	payload := json.RawMessage(`{"type":"deploy","status":"ok","field":"present"}`)
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = eventfilter.Eval(json.RawMessage(data), payload)
 	})
 }
@@ -514,7 +514,7 @@ func FuzzEventSourcePayload(f *testing.F) {
 
 	filter := json.RawMessage(`{"eq":[["type","deploy"]]}`)
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = eventfilter.Eval(filter, json.RawMessage(data))
 	})
 }

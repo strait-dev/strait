@@ -95,7 +95,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 func newWorkflowRunTestServerWithCallback(t *testing.T, s APIStore) *Server {
 	t.Helper()
 	trigger := &mockWorkflowTrigger{
-		retryWorkflowRunFn: func(_ context.Context, originalRunID string) (*domain.WorkflowRun, error) {
+		retryWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{ID: "wfr-new", ProjectID: projectA, WorkflowID: "wf-a", Status: domain.WfStatusRunning}, nil
 		},
 	}

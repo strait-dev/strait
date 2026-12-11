@@ -944,7 +944,7 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 }
 
 // TestWorkerDispatch_SendCancel_NilChannel_WRK094 verifies sendCancel does not panic with nil channel.
-func TestWorkerDispatch_SendCancel_NilChannel_WRK094(t *testing.T) {
+func TestWorkerDispatch_SendCancel_NilChannel_WRK094(_ *testing.T) {
 	d := &WorkerDispatcher{}
 	d.sendCancel(nil, "run-1", cancelReasonStopped) // must not panic
 }

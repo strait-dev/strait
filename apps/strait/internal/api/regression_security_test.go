@@ -233,7 +233,7 @@ func FuzzRegression_AllValidators(f *testing.F) {
 	f.Add("id\x00null")
 	f.Add("key/with/slashes")
 
-	f.Fuzz(func(t *testing.T, input string) {
+	f.Fuzz(func(_ *testing.T, input string) {
 		// validateIDFormat must never panic.
 		_ = validateIDFormat(input)
 

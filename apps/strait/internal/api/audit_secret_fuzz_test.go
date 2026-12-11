@@ -30,7 +30,7 @@ func FuzzSecretScanner_NeverPanics(f *testing.F) {
 		f.Add(s)
 	}
 
-	f.Fuzz(func(t *testing.T, s string) {
+	f.Fuzz(func(_ *testing.T, s string) {
 		// Must not panic.
 		_ = scanForSecrets(s)
 		_ = scanForSecrets(map[string]any{"key": s})

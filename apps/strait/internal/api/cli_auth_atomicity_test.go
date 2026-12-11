@@ -66,7 +66,7 @@ func TestApproveDeviceCodeRollsBackOnApproveFailure_ACC071(t *testing.T) {
 	// closure returns nil. This mirrors the rollback semantics of the real
 	// store.WithTx helper.
 	prevRunInTx := srv.runInTx
-	srv.runInTx = func(ctx context.Context, fn func(s APIStore) error) error {
+	srv.runInTx = func(_ context.Context, fn func(s APIStore) error) error {
 		var stagedKeyIDs []string
 		baseCreate := ms.CreateAPIKeyFunc
 		ms.CreateAPIKeyFunc = func(c context.Context, key *domain.APIKey) error {
@@ -148,7 +148,7 @@ func TestApproveDeviceCodeCommitsOnSuccess(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	prevRunInTx := srv.runInTx
-	srv.runInTx = func(ctx context.Context, fn func(s APIStore) error) error {
+	srv.runInTx = func(_ context.Context, fn func(s APIStore) error) error {
 		var stagedKeyIDs []string
 		baseCreate := ms.CreateAPIKeyFunc
 		ms.CreateAPIKeyFunc = func(c context.Context, key *domain.APIKey) error {

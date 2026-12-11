@@ -68,7 +68,7 @@ func TestHandleRotateAPIKey_ACC039(t *testing.T) {
 		key.ID = "key-2"
 		return nil
 	}
-	ms.MarkAPIKeyRotatedFunc = func(_ context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error {
+	ms.MarkAPIKeyRotatedFunc = func(_ context.Context, oldKeyID, newKeyID string, _ time.Time) error {
 		require.False(t, oldKeyID !=
 			"key-1" ||
 			newKeyID == "")

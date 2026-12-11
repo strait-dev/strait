@@ -381,7 +381,7 @@ func TestHandlerGetJobVersion_StoreError(t *testing.T) {
 func TestHandlerListNotificationDeliveries_HappyPath(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.NotificationDelivery{

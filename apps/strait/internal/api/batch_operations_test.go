@@ -32,7 +32,7 @@ func TestHandleGetBatchOperation_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, &APIStoreMock{
-		GetBatchOperationFunc: func(ctx context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error) {
+		GetBatchOperationFunc: func(_ context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error) {
 			projectID := scope.ProjectID()
 			if batchID != "batch-1" || projectID != "proj-1" {
 				return nil, fmt.Errorf("unexpected args: %s, %s", batchID, projectID)
@@ -60,7 +60,7 @@ func TestHandleGetBatchOperation_NotFound(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		GetBatchOperationFunc: func(ctx context.Context, _ store.TenantScope, batchID string) (*domain.BatchOperation, error) {
+		GetBatchOperationFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.BatchOperation, error) {
 			return nil, store.ErrBatchOperationNotFound
 		},
 	}, &mockQueue{}, nil)
@@ -85,7 +85,7 @@ func TestHandleListBatchOperations_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListBatchOperationsFunc: func(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error) {
+		ListBatchOperationsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.BatchOperation, error) {
 			projectID := scope.ProjectID()
 			if projectID != "proj-1" {
 				return nil, fmt.Errorf("unexpected project_id: %s", projectID)
@@ -113,7 +113,7 @@ func TestHandleBulkCancelAll_Success(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		BulkCancelByFilterScopedFunc: func(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(_ context.Context, scope store.TenantScope, _ store.BulkCancelFilter, _ time.Time, _ string) ([]string, error) {
 			if scope.ProjectID() != "proj-1" {
 				return nil, fmt.Errorf("unexpected project_id: %s", scope.ProjectID())
 			}
@@ -217,7 +217,7 @@ func TestHandleListRuns_PayloadContainsFilter(t *testing.T) {
 	var capturedPayload json.RawMessage
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStateName, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedPayload = payloadContains
 			return []domain.JobRun{}, nil
 		},

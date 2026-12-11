@@ -133,7 +133,7 @@ func FuzzBatchTriggerPayload(f *testing.F) {
 	f.Add([]byte(`{"a":` + strings.Repeat("[", 100) + strings.Repeat("]", 100) + `}`))
 	f.Add([]byte(strings.Repeat("a", 1024)))
 
-	f.Fuzz(func(t *testing.T, payload []byte) {
+	f.Fuzz(func(_ *testing.T, payload []byte) {
 		// validatePayloadSize should never panic.
 		_ = validatePayloadSize(json.RawMessage(payload))
 

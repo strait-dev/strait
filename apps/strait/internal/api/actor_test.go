@@ -36,7 +36,7 @@ func (m *mockActorSyncer) UpsertKnownActor(_ context.Context, id, email, name st
 	return nil
 }
 
-func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher, syncer ActorSyncer) *Server {
+func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, _ *mockPublisher, syncer ActorSyncer) *Server {
 	t.Helper()
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",

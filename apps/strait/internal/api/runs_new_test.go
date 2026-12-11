@@ -60,7 +60,7 @@ func TestHandleRescheduleRun_Success(t *testing.T) {
 	t.Parallel()
 	scheduledAt := time.Now().Add(1 * time.Hour).Truncate(time.Second)
 	ms := &APIStoreMock{
-		RescheduleRunFunc: func(_ context.Context, _ store.TenantScope, runID string, at time.Time, _ json.RawMessage) error {
+		RescheduleRunFunc: func(_ context.Context, _ store.TenantScope, runID string, _ time.Time, _ json.RawMessage) error {
 			require.Equal(t, "run-r1", runID)
 
 			return nil

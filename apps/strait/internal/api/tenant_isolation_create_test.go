@@ -20,7 +20,7 @@ func TestCreateEnvironment_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
 			require.Fail(t,
 
 				"store.CreateEnvironment should not be called for cross-project request")
@@ -696,7 +696,7 @@ func TestCreateLogDrain_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateLogDrainFunc: func(_ context.Context, drain *domain.LogDrain) error {
+		CreateLogDrainFunc: func(_ context.Context, _ *domain.LogDrain) error {
 			return nil
 		},
 	}

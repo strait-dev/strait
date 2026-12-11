@@ -156,7 +156,7 @@ func TestUpdateAuditExportCap_ZeroReinheritsDefault(t *testing.T) {
 	storedCap.Store(-1)
 
 	ms := &APIStoreMock{
-		GetAuditExportRowCapFunc: func(_ context.Context, projectID string) (int64, error) {
+		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			// After the reset, subsequent GetAuditExportRowCap returns 0
 			// (i.e. no override). resolveExportRowCap should then fall
 			// through to the configured server default.

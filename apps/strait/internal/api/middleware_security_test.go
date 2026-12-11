@@ -12,7 +12,7 @@ import (
 )
 
 func TestSecurityHeaders_REST131(t *testing.T) {
-	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
@@ -85,7 +85,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 
 func TestSecurityHeaders_StripsServerHeader_REST132(t *testing.T) {
 	// Simulate a reverse proxy that sets a Server header.
-	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -98,7 +98,7 @@ func TestSecurityHeaders_StripsServerHeader_REST132(t *testing.T) {
 }
 
 func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
-	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")
 		_, _ = w.Write([]byte("ok"))
 	}))
@@ -111,7 +111,7 @@ func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
 }
 
 func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
-	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")
 		flusher, ok := w.(http.Flusher)
 		assert.True(t,

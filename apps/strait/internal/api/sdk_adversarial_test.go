@@ -117,7 +117,7 @@ func FuzzResolveSDKCapabilities(f *testing.F) {
 	f.Add("-1")
 	f.Add("2")
 	f.Add(strings.Repeat("9", 1000))
-	f.Fuzz(func(t *testing.T, version string) {
+	f.Fuzz(func(_ *testing.T, version string) {
 		// Must not panic.
 		caps := resolveSDKCapabilities(version)
 		_ = caps
@@ -1121,7 +1121,7 @@ func FuzzSDKStateKeyValue(f *testing.F) {
 	f.Add(strings.Repeat("a", 257), `"v"`)
 	f.Add("null\x00byte", `"v"`)
 	f.Add("key", strings.Repeat("x", 70000))
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		// Exercise the validation path without panicking.
 		input := &SDKSetStateInput{
 			RunID: "run-fuzz",

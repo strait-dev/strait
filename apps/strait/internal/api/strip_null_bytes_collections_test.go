@@ -47,7 +47,7 @@ func TestStripNullBytesFromStruct_Collections(t *testing.T) {
 
 	stripNullBytesFromStruct(reflect.ValueOf(&p).Elem())
 
-	assertNoNul := func(label, s string) {
+	assertNoNul := func(_, s string) {
 		t.Helper()
 		assert.False(
 			t, strings.ContainsRune(

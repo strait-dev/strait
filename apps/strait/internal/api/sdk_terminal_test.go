@@ -63,7 +63,7 @@ func TestSDKTerminal_Complete_Success(t *testing.T) {
 			}
 			return nil, store.ErrRunNotFound
 		},
-		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, from, to domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _, to domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-1", id)
 			require.Equal(t, domain.RunStateCompleted,
@@ -97,7 +97,7 @@ func TestSDKTerminal_Complete_EmptyResult(t *testing.T) {
 	updatedRun.Status = domain.RunStateCompleted
 
 	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			if updateCalled.Load() {
 				return &updatedRun, nil
 			}

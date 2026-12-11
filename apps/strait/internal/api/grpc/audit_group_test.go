@@ -90,14 +90,14 @@ func lifecycleEvent(project, id string) *domain.AuditEvent {
 
 func startAuditGroup(t *testing.T, appender auditAppender) (g *auditGroup, stop func()) {
 	t.Helper()
-	g = newAuditGroup(appender)
+	group := newAuditGroup(appender)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); g.run(ctx) }()
+	go func() { defer close(done); group.run(ctx) }()
 	require.Eventually(t, func() bool {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		return g.running
+		group.mu.Lock()
+		defer group.mu.Unlock()
+		return group.running
 	}, 5*time.Second, time.Millisecond)
 	var once sync.Once
 	stop = func() {
@@ -107,7 +107,7 @@ func startAuditGroup(t *testing.T, appender auditAppender) (g *auditGroup, stop 
 		})
 	}
 	t.Cleanup(stop)
-	return g, stop
+	return group, stop
 }
 
 // A caller is released only after the transaction holding its entry has committed.

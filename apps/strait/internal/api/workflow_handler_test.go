@@ -41,7 +41,7 @@ func (m *mockWorkflowTrigger) EndRuns(ctx context.Context, scope store.ProjectSc
 	return ids, nil
 }
 
-func (m *mockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
+func (m *mockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
 	if m.triggerWorkflowFn != nil {
 		return m.triggerWorkflowFn(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides)
 	}
@@ -55,7 +55,7 @@ func (m *mockWorkflowTrigger) ApproveStep(ctx context.Context, workflowRunID, st
 	return nil
 }
 
-func (m *mockWorkflowTrigger) SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error {
+func (m *mockWorkflowTrigger) SkipStep(ctx context.Context, workflowRunID, stepRef, reason, _ string) error {
 	if m.skipStepFn != nil {
 		return m.skipStepFn(ctx, workflowRunID, stepRef, reason)
 	}
@@ -1031,7 +1031,7 @@ func TestHandleListWorkflowRuns(t *testing.T) {
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
 			},
-			ListWorkflowRunsFunc: func(_ context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+			ListWorkflowRunsFunc: func(_ context.Context, workflowID string, limit int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 				require.False(t, workflowID !=
 					"wf-1" ||
 					limit !=

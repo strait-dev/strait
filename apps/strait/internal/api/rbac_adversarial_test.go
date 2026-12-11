@@ -111,7 +111,7 @@ func FuzzScopeParsing(f *testing.F) {
 	f.Add("jobs:read:extra:colons")
 	f.Add("\t\n\r")
 
-	f.Fuzz(func(t *testing.T, scope string) {
+	f.Fuzz(func(_ *testing.T, scope string) {
 		// ValidateScopes must not panic.
 		_ = domain.ValidateScopes([]string{scope})
 		// HasScope must not panic.

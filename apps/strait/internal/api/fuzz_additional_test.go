@@ -98,7 +98,7 @@ func FuzzValidateJobSlug_Additional(f *testing.F) {
 	f.Add("ends-with-dash-")
 	f.Add("has--double--dashes")
 
-	f.Fuzz(func(t *testing.T, slug string) {
+	f.Fuzz(func(_ *testing.T, slug string) {
 		// validateJobSlug must never panic regardless of input.
 		_ = validateJobSlug(slug)
 	})

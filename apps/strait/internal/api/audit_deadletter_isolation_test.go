@@ -19,7 +19,7 @@ func TestReplayDeadletter_DeleteScopedByProject(t *testing.T) {
 			}, nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
-		DeleteAuditEventDeadletterFunc: func(_ context.Context, id, projectID string) error {
+		DeleteAuditEventDeadletterFunc: func(_ context.Context, _, projectID string) error {
 			deletedWithProject = projectID
 			return nil
 		},

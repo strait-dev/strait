@@ -404,7 +404,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 				keys[k.KeyHash] = k
 				return nil
 			},
-			MarkAPIKeyRotatedFunc: func(_ context.Context, oldID, newID string, grace time.Time) error {
+			MarkAPIKeyRotatedFunc: func(_ context.Context, _, newID string, grace time.Time) error {
 				mu.Lock()
 				defer mu.Unlock()
 				old.ReplacedByKeyID = newID

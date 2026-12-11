@@ -61,7 +61,7 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 				Status: domain.RunStateRunning,
 			}, nil
 		},
-		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			call := updateCalls.Add(1)
 			if call > 1 {
 				return errors.New("conflict")

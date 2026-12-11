@@ -19,7 +19,7 @@ func TestUnaryRecoveryInterceptor_Panic(t *testing.T) {
 	interceptor := unaryRecoveryInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
-	handler := func(ctx context.Context, req any) (any, error) {
+	handler := func(_ context.Context, _ any) (any, error) {
 		panic("intentional panic in test")
 	}
 
@@ -43,7 +43,7 @@ func TestUnaryRecoveryInterceptor_HappyPath(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
 	expected := "response-value"
-	handler := func(ctx context.Context, req any) (any, error) {
+	handler := func(_ context.Context, _ any) (any, error) {
 		return expected, nil
 	}
 
@@ -62,7 +62,7 @@ func TestUnaryRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
 	handlerErr := errors.New("handler error")
-	handler := func(ctx context.Context, req any) (any, error) {
+	handler := func(_ context.Context, _ any) (any, error) {
 		return nil, handlerErr
 	}
 
@@ -87,7 +87,7 @@ func TestStreamRecoveryInterceptor_Panic(t *testing.T) {
 	interceptor := streamRecoveryInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
-	handler := func(srv any, stream grpc.ServerStream) error {
+	handler := func(_ any, _ grpc.ServerStream) error {
 		panic("intentional stream panic")
 	}
 
@@ -111,7 +111,7 @@ func TestStreamRecoveryInterceptor_HappyPath(t *testing.T) {
 	interceptor := streamRecoveryInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
-	handler := func(srv any, stream grpc.ServerStream) error {
+	handler := func(_ any, _ grpc.ServerStream) error {
 		return nil
 	}
 
@@ -129,7 +129,7 @@ func TestStreamRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
 	handlerErr := errors.New("stream handler error")
-	handler := func(srv any, stream grpc.ServerStream) error {
+	handler := func(_ any, _ grpc.ServerStream) error {
 		return handlerErr
 	}
 
@@ -146,7 +146,7 @@ func TestUnaryLoggingInterceptor_PassesThrough(t *testing.T) {
 	interceptor := unaryLoggingInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
-	handler := func(ctx context.Context, req any) (any, error) {
+	handler := func(_ context.Context, _ any) (any, error) {
 		return "result", nil
 	}
 
@@ -164,7 +164,7 @@ func TestStreamLoggingInterceptor_PassesThrough(t *testing.T) {
 	interceptor := streamLoggingInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
-	handler := func(srv any, stream grpc.ServerStream) error {
+	handler := func(_ any, _ grpc.ServerStream) error {
 		return nil
 	}
 

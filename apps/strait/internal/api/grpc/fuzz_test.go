@@ -22,7 +22,7 @@ func FuzzWorkerRegistration_PROTO007_WRK033(f *testing.F) {
 	f.Add("worker\nfeed", "proj\ttab", int32(100), int32(50))
 	f.Add(strings.Repeat("unicode-", 20), "proj", int32(0), int32(0))
 
-	f.Fuzz(func(t *testing.T, workerID, projectID string, slotsTotal, slotsAvailable int32) {
+	f.Fuzz(func(_ *testing.T, workerID, projectID string, slotsTotal, slotsAvailable int32) {
 		// validateRegistration must never panic, regardless of input. If it
 		// rejects, we stop — no in-memory registry mutation should follow.
 		regProto := &workerv1.WorkerRegistration{
@@ -67,7 +67,7 @@ func FuzzQueueName(f *testing.F) {
 	f.Add("q/slash")
 	f.Add("q:colon")
 
-	f.Fuzz(func(t *testing.T, queueName string) {
+	f.Fuzz(func(_ *testing.T, queueName string) {
 		r := NewConnectionRegistry()
 		ch := make(chan *workerv1.ServerMessage, 1)
 		w := &ConnectedWorker{

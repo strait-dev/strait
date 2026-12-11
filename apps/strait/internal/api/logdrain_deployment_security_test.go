@@ -540,7 +540,7 @@ func FuzzLogDrainAuthConfig(f *testing.F) {
 	f.Add(`{"": "empty-key"}`)
 	f.Add(`{"key\x00null": "value"}`)
 
-	f.Fuzz(func(t *testing.T, configJSON string) {
+	f.Fuzz(func(_ *testing.T, configJSON string) {
 		var config map[string]string
 		if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
 			return

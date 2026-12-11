@@ -31,7 +31,7 @@ func TestIdempotency_XHeader_ReturnsExistingRun(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
+		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, key string) (*domain.JobRun, error) {
 			require.Equal(t, "my-key-1", key)
 
 			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
@@ -1231,7 +1231,7 @@ func TestIdempotency_MultipleJobsSameKeyIndependent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
+		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, _ string) (*domain.JobRun, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if r, ok := runs[jobID]; ok {
@@ -2355,7 +2355,7 @@ type mockWorkflowEngineForIdem struct {
 	triggerFn func(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.WorkflowRun, error)
 }
 
-func (m *mockWorkflowEngineForIdem) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
+func (m *mockWorkflowEngineForIdem) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
 	if m.triggerFn != nil {
 		return m.triggerFn(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides)
 	}

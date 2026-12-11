@@ -241,7 +241,7 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 		var r chi.Router = idCheckedRouter{Router: mux, check: srv.requireUUIDPath}
 		r.Route("/sdk/v1/runs/{runID}", func(r chi.Router) {
 			r.Use(srv.runTokenAuth)
-			r.Get("/payload", func(w http.ResponseWriter, r *http.Request) { seen = chi.URLParam(r, "runID") })
+			r.Get("/payload", func(_ http.ResponseWriter, r *http.Request) { seen = chi.URLParam(r, "runID") })
 		})
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sdk/v1/runs/"+segment+"/payload", nil)

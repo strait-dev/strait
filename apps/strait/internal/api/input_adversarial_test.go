@@ -144,7 +144,7 @@ func FuzzPaginationParams_REST126(f *testing.F) {
 	f.Add("999999999999", "9999-12-31T23:59:59Z")
 	f.Add("", "")
 
-	f.Fuzz(func(t *testing.T, limitStr, cursorStr string) {
+	f.Fuzz(func(_ *testing.T, limitStr, cursorStr string) {
 		_, _, _ = parsePaginationFromStrings(limitStr, cursorStr)
 	})
 }
@@ -213,7 +213,7 @@ func FuzzValidateTagsAdversarial(f *testing.F) {
 	f.Add("e\u0301", "val")
 	f.Add("", "")
 
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		tags := map[string]string{key: value}
 		_ = validateTags(tags)
 	})
@@ -285,7 +285,7 @@ func FuzzPayloadSchemaDepth(f *testing.F) {
 	f.Add(50)
 	f.Add(100)
 
-	f.Fuzz(func(t *testing.T, depth int) {
+	f.Fuzz(func(_ *testing.T, depth int) {
 		if depth < 0 || depth > 200 {
 			return
 		}
