@@ -69,7 +69,7 @@ func ReadEvents(r io.Reader, packages map[string]Package) error {
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for scanner.Scan() {
 		var e event
-		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil || e.Package == "" {
+		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil || e.Package == "" { //nolint:musttag // the field names are those go test -json writes
 			continue
 		}
 		if _, ok := seen[e.Package]; !ok {

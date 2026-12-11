@@ -26,7 +26,7 @@ func FuzzPubSubMessageSerialization(f *testing.F) {
 		}
 
 		// Marshal must not panic.
-		encoded, err := json.Marshal(msg)
+		encoded, err := json.Marshal(msg) //nolint:musttag // marshals by field name on purpose
 		require.NoError(
 			t, err)
 
@@ -34,7 +34,7 @@ func FuzzPubSubMessageSerialization(f *testing.F) {
 		var decoded PubSubMessage
 		require.NoError(
 			t, json.Unmarshal(encoded,
-				&decoded))
+				&decoded)) //nolint:musttag // marshals by field name on purpose
 		assert.Equal(t,
 			msg.Channel, decoded.
 				Channel,

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type startRecorder struct{ ctx context.Context }
+type startRecorder struct{ ctx context.Context } //nolint:containedctx // records the context it was started with
 
 func (r *startRecorder) Start(ctx context.Context) { r.ctx = ctx }
 

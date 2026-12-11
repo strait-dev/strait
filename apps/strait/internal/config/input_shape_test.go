@@ -135,7 +135,7 @@ func TestResendFromEmailSharedTable(t *testing.T) {
 	raw, err := os.ReadFile("testdata/from_addresses.json")
 	require.NoError(t, err)
 	var table struct{ Accepted, Refused []string }
-	require.NoError(t, json.Unmarshal(raw, &table))
+	require.NoError(t, json.Unmarshal(raw, &table)) //nolint:musttag // decodes by field name on purpose
 	require.NotEmpty(t, table.Accepted)
 	require.NotEmpty(t, table.Refused)
 

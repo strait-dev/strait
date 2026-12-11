@@ -212,7 +212,7 @@ func TestNewCacheCore_FullMissLoadsAndNegativeCaches(t *testing.T) {
 
 	got, err := tier.Get(t.Context(), "missing", func(context.Context, string) (*int, error) {
 		loads.Add(1)
-		return nil, nil
+		return nil, nil //nolint:nilnil // the loader under test returns a nil value on purpose
 	})
 	require.NoError(t, err)
 	require.Nil(t, got)

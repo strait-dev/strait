@@ -118,7 +118,7 @@ type AuditSIEMDrain struct {
 	// handed to Start. flush calls derive their per-batch 30s deadline from it
 	// so cancelRun, which Stop calls when its budget is spent, reaches the
 	// in-flight HTTP request even mid-flush.
-	parentCtx context.Context
+	parentCtx context.Context //nolint:containedctx // the run loop context, kept so Stop can cancel a flush in flight
 	cancelRun context.CancelFunc
 
 	// flushMu guards FlushNow against the run loop's flush so a final

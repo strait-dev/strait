@@ -38,7 +38,7 @@ type actionEntry struct {
 	Description string            `json:"description"`
 	Properties  map[string]schema `json:"properties,omitempty"`
 	Required    []string          `json:"required,omitempty"`
-	NotAllowed  []string          `json:"x-forbidden-keys,omitempty"`
+	NotAllowed  []string          `json:"x-forbidden-keys,omitempty"` //nolint:tagliatelle // a JSON Schema extension keyword
 }
 
 type schema struct {

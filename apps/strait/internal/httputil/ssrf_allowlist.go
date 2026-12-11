@@ -87,7 +87,7 @@ func ParsePrivateAllowlist(entries []string) (*PrivateAllowlist, error) {
 		}
 	}
 	if len(list.hosts) == 0 && len(list.nets) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // a nil list is the empty list and allows nothing
 	}
 	return &list, nil
 }

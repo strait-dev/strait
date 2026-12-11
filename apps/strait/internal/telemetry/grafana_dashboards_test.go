@@ -256,9 +256,9 @@ type grafanaDashboardDoc struct {
 			Title      string            `json:"title"`
 			Datasource grafanaDatasource `json:"datasource"`
 			Targets    []struct {
-				RefID        string            `json:"refId"`
+				RefID        string            `json:"refId"` //nolint:tagliatelle // the Grafana dashboard field name
 				Expr         string            `json:"expr"`
-				LegendFormat string            `json:"legendFormat"`
+				LegendFormat string            `json:"legendFormat"` //nolint:tagliatelle // the Grafana dashboard field name
 				Datasource   grafanaDatasource `json:"datasource"`
 			} `json:"targets"`
 		} `json:"panels"`

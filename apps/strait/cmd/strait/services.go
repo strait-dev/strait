@@ -835,10 +835,10 @@ func profilingManagementAddr(cfg *config.Config) string {
 // before the HTTP surface disappears.
 func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor, extra ...grpcserver.ServerOption) (*grpcserver.Server, error) {
 	if cfg.Mode != "api" && cfg.Mode != "all" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // no server and no error means this mode runs no worker plane
 	}
 	if !cfg.GRPCEnabled {
-		return nil, nil
+		return nil, nil //nolint:nilnil // no server and no error means the worker plane is off
 	}
 	if pub == nil {
 		// Refuse to boot rather than serve a worker stream that will panic
@@ -878,7 +878,7 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 }
 
 type pubsubPinger interface {
-	Ping(context.Context) error
+	Ping(ctx context.Context) error
 }
 
 func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.Duration) error {
@@ -1710,7 +1710,7 @@ func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *dom
 	if job == nil || run == nil || run.NoCostBudget {
 		// A claim that found no budget of the run's project, organization or job left nothing to
 		// read or reserve.
-		return nil, nil
+		return nil, nil //nolint:nilnil // nothing was reserved, so there is nothing to release
 	}
 	err := b.budgets.Admit(ctx, usage.RunClaim{
 		ProjectID: job.ProjectID, JobID: job.ID, RunID: run.ID,

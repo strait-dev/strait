@@ -67,7 +67,7 @@ func goCommand(t *testing.T, args ...string) []byte {
 func readGoMod(t *testing.T) goMod {
 	t.Helper()
 	var mod goMod
-	require.NoError(t, json.Unmarshal(goCommand(t, "mod", "edit", "-json"), &mod))
+	require.NoError(t, json.Unmarshal(goCommand(t, "mod", "edit", "-json"), &mod)) //nolint:musttag // the field names are those the go command writes
 	require.Regexp(t, `^\d+\.\d+\.\d+$`, mod.Go, "the go line names a patch release")
 	return mod
 }
@@ -78,7 +78,7 @@ func listModules(t *testing.T, args ...string) []listedModule {
 	var modules []listedModule
 	for {
 		var m listedModule
-		err := decoder.Decode(&m)
+		err := decoder.Decode(&m) //nolint:musttag // the field names are those the go command writes
 		if errors.Is(err, io.EOF) {
 			return modules
 		}

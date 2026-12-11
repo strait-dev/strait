@@ -23,7 +23,7 @@ func TestSEC099_ListedIPv6LoopbackOpensLoopback(t *testing.T) {
 		var dialed string
 		_, err = safeDialContext(list, func(_ context.Context, _, address string) (net.Conn, error) {
 			dialed = address
-			return nil, nil
+			return nil, nil //nolint:nilnil // the fake answers with no address and no error
 		})(context.Background(), "tcp", "[::1]:8080")
 		require.NoError(t, err, entry)
 		assert.Equal(t, "[::1]:8080", dialed, entry)

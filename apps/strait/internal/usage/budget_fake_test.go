@@ -228,7 +228,7 @@ func (f *fakeBudgetData) ReserveCostBudgets(ctx context.Context, scope store.Pro
 
 // ReadCostBudgetCounters has none, so spend is summed from the fake ledger.
 func (f *fakeBudgetData) ReadCostBudgetCounters(context.Context, store.ProjectScope, []domain.CostBudgetWindow) (map[string]domain.CostUse, error) {
-	return nil, nil
+	return nil, nil //nolint:nilnil // the fake has no row and no error
 }
 
 func (f *fakeBudgetData) SeedCostBudgetCounters(context.Context, store.ProjectScope, []domain.CostBudgetWindow) error {

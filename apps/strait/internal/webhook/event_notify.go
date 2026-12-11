@@ -303,7 +303,7 @@ func (n *DeliveryWorker) maybeDecryptSecret(deliveryID, kind, secret string) str
 }
 
 func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
-	out, _ := json.Marshal(struct { // two strings always marshal
+	out, _ := json.Marshal(struct { //nolint:errchkjson // two strings always marshal
 		TriggerID  string `json:"trigger_id"`
 		DeliveryID string `json:"delivery_id"`
 	}{TriggerID: d.EventTriggerID, DeliveryID: d.ID})

@@ -45,7 +45,7 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 		var zero Versioned[V]
 		return zero, err
 	}
-	cacheEntry := entry.(cacheEntry[V])
+	cacheEntry := entry.(cacheEntry[V]) //nolint:forcetypeassert // the flight only returns cacheEntry[V]
 	if cacheEntry.Negative {
 		var zero V
 		return Versioned[V]{Value: zero, Version: cacheEntry.Version}, nil

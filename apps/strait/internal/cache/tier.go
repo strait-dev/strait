@@ -216,7 +216,7 @@ func (t *Tier[K, V]) GetConsistent(
 		var zero V
 		return zero, err
 	}
-	return t.valueFromEntry(entry.(cacheEntry[V]), nil)
+	return t.valueFromEntry(entry.(cacheEntry[V]), nil) //nolint:forcetypeassert // the flight only returns cacheEntry[V]
 }
 
 func (t *Tier[K, V]) Set(ctx context.Context, key K, value V, version int64) error {
