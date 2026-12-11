@@ -65,9 +65,9 @@ func (r *recorder) sent() []send {
 
 // runWaker runs a Waker against r inside a synctest bubble and returns it with
 // the function that stops it and waits for it.
-func runWaker(t *testing.T, r *recorder) (*Waker, func()) {
+func runWaker(t *testing.T, r *recorder) (w *Waker, stop func()) {
 	t.Helper()
-	w := New(slog.New(slog.DiscardHandler))
+	w = New(slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	start := epoch{start: time.Now()}
@@ -76,7 +76,7 @@ func runWaker(t *testing.T, r *recorder) (*Waker, func()) {
 		w.Run(ctx, r.exec(start))
 	}()
 	var once sync.Once
-	stop := func() {
+	stop = func() {
 		once.Do(func() {
 			cancel()
 			<-done

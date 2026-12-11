@@ -532,7 +532,7 @@ func absOr(p string) string {
 	return p
 }
 
-func (st *state) readCodeowners() (string, string, error) {
+func (st *state) readCodeowners() (path, text string, err error) {
 	candidates := []string{st.opts.CodeownersFile}
 	if st.opts.CodeownersFile == "" {
 		root := filepath.Join(absOr(st.opts.CoverageDir), "..")

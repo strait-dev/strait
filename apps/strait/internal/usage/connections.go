@@ -166,7 +166,7 @@ func (c *ConnectionLimiter) reserve(ctx context.Context, projectID, id string, l
 	return res, true, nil
 }
 
-func (c *ConnectionLimiter) reserveLocal(projectID, id string, now, expiry time.Time, limit int64) (int64, bool, error) {
+func (c *ConnectionLimiter) reserveLocal(projectID, id string, now, expiry time.Time, limit int64) (count int64, reserved bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	set := c.leases[projectID]

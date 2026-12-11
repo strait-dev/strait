@@ -209,7 +209,7 @@ type successfulPgHealthQuerier struct {
 	reportedErr error
 }
 
-func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (int, int, error) {
+func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (total, enabled int, err error) {
 	return q.total, q.active, nil
 }
 

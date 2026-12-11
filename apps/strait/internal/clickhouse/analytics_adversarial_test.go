@@ -258,7 +258,7 @@ type failingPgHealthQuerier struct {
 	depthErr error
 }
 
-func (f *failingPgHealthQuerier) CountJobs(_ context.Context, _ string) (int, int, error) {
+func (f *failingPgHealthQuerier) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return 0, 0, f.countErr
 }
 

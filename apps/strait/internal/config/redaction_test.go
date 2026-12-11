@@ -19,9 +19,9 @@ import (
 func sentinelFor(field string) string { return "SENTINEL-" + field + "-VALUE" }
 
 // configWithSecrets sets every field tagged secret:"true" to a unique marker.
-func configWithSecrets(t *testing.T) (*Config, []string) {
+func configWithSecrets(t *testing.T) (cfg *Config, secrets []string) {
 	t.Helper()
-	cfg := &Config{Mode: "all", Port: 8080}
+	cfg = &Config{Mode: "all", Port: 8080}
 	v := reflect.ValueOf(cfg).Elem()
 	var sentinels []string
 	for _, f := range configFields() {

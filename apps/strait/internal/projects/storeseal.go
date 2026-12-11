@@ -22,12 +22,12 @@ func NewStoreSealer(sealer *Sealer) StoreSealer {
 }
 
 // SealValue implements store.ValueSealer.
-func (s StoreSealer) SealValue(ctx context.Context, scope Scope, plain []byte) ([]byte, string, error) {
+func (s StoreSealer) SealValue(ctx context.Context, scope Scope, plain []byte) (envelope []byte, keyID string, err error) {
 	sealed, err := s.sealer.Seal(ctx, scope, plain)
 	if err != nil {
 		return nil, "", err
 	}
-	envelope, err := sealed.MarshalBinary()
+	envelope, err = sealed.MarshalBinary()
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrSealUnavailable, err)
 	}

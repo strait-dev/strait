@@ -158,7 +158,7 @@ func NewMemoryCache(now func() time.Time) *MemoryCache {
 }
 
 // Get returns an unexpired entry.
-func (m *MemoryCache) Get(_ context.Context, key string) (int64, bool, error) {
+func (m *MemoryCache) Get(_ context.Context, key string) (value int64, found bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.entries[key]
@@ -228,7 +228,7 @@ return false
 `)
 
 // Get returns the cached count.
-func (r *RedisCache) Get(ctx context.Context, key string) (int64, bool, error) {
+func (r *RedisCache) Get(ctx context.Context, key string) (value int64, found bool, err error) {
 	raw, err := r.rdb.Get(redisadapter.With(ctx, redisadapter.Cache), key).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {

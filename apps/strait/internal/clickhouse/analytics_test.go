@@ -66,7 +66,7 @@ type mockPgHealthQuerier struct {
 	queueDepth int
 }
 
-func (m *mockPgHealthQuerier) CountJobs(_ context.Context, _ string) (int, int, error) {
+func (m *mockPgHealthQuerier) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return m.totalJobs, m.activeJobs, nil
 }
 

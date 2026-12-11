@@ -59,7 +59,7 @@ func (l Limits) RefusesTrigger(ctx context.Context, counter Counter, projectID, 
 
 // full returns the scope of the cap that is full and its depth, or an empty scope
 // while there is room.
-func (l Limits) full(ctx context.Context, counter Counter, projectID, jobID string) (string, int, error) {
+func (l Limits) full(ctx context.Context, counter Counter, projectID, jobID string) (scope string, depth int, err error) {
 	if l.MaxPerJob > 0 {
 		depth, err := counter.DLQDepth(ctx, projectID, jobID)
 		if err != nil {
@@ -122,7 +122,7 @@ func (c *Cap) In(store Store) *Cap {
 //
 // The count and the transition that follows are not one step, so runs that end
 // together can pass a cap by as many as there are of them.
-func (c *Cap) Target(ctx context.Context, run Run, runError string) (domain.RunStateName, string) {
+func (c *Cap) Target(ctx context.Context, run Run, runError string) (state domain.RunStateName, message string) {
 	if c == nil {
 		return domain.RunStateDeadLetter, runError
 	}
@@ -157,7 +157,7 @@ func (c *Cap) failedOpen(run Run, err error) {
 }
 
 // TurnedAway returns the state and error of a run a full queue does not take.
-func TurnedAway(runError string) (domain.RunStateName, string) {
+func TurnedAway(runError string) (state domain.RunStateName, message string) {
 	return domain.RunStateFailed, "dlq overflow: cap reached before dead-lettering run: " + runError
 }
 

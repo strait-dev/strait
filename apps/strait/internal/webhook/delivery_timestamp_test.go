@@ -21,7 +21,7 @@ type trigCapturedRequest struct {
 	body      string
 }
 
-func trigCaptureServer(t *testing.T, status int) (*httptest.Server, func() []trigCapturedRequest) {
+func trigCaptureServer(t *testing.T, status int) (server *httptest.Server, requests func() []trigCapturedRequest) {
 	t.Helper()
 	var mu sync.Mutex
 	var captured []trigCapturedRequest

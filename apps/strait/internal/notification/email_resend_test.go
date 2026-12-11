@@ -26,16 +26,16 @@ type recordedResendCall struct {
 	body   map[string]any
 }
 
-func newFakeResend(t *testing.T, status int, reply string) (*httptest.Server, func() []recordedResendCall) {
+func newFakeResend(t *testing.T, status int, reply string) (srv *httptest.Server, calls func() []recordedResendCall) {
 	t.Helper()
 	var mu sync.Mutex
-	var calls []recordedResendCall
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var recorded []recordedResendCall
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
 		mu.Lock()
-		calls = append(calls, recordedResendCall{
+		recorded = append(recorded, recordedResendCall{
 			method: r.Method,
 			path:   r.URL.Path,
 			auth:   r.Header.Get("Authorization"),
@@ -50,7 +50,7 @@ func newFakeResend(t *testing.T, status int, reply string) (*httptest.Server, fu
 	return srv, func() []recordedResendCall {
 		mu.Lock()
 		defer mu.Unlock()
-		return append([]recordedResendCall(nil), calls...)
+		return append([]recordedResendCall(nil), recorded...)
 	}
 }
 

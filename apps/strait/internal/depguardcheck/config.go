@@ -185,7 +185,7 @@ func ReplaceBlock(config, block string) (string, error) {
 	return config[:start] + block + config[end:], nil
 }
 
-func blockBounds(config string) (int, int, error) {
+func blockBounds(config string) (begin, end int, err error) {
 	start := strings.Index(config, blockBegin)
 	stop := strings.Index(config, blockEnd)
 	if start < 0 || stop < start {

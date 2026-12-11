@@ -13,7 +13,7 @@ import (
 // newStalledExporter returns an exporter whose buffer is at its cap and that
 // nothing drains, as while ClickHouse does not answer, with the counter and a
 // logger a server would have.
-func newStalledExporter(b *testing.B) (*Exporter, any) {
+func newStalledExporter(b *testing.B) (exporter *Exporter, record any) {
 	b.Helper()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())).Meter("bench")
 	dropped, err := meter.Int64Counter("dropped")
@@ -25,7 +25,7 @@ func newStalledExporter(b *testing.B) (*Exporter, any) {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil)) //nolint:sloglint // slog.DiscardHandler would not format the line
 	e := NewExporter(&Client{}, ExporterConfig{Enabled: true}, logger).
 		WithMetrics(&ExporterMetrics{DroppedRecords: dropped})
-	var record any = RunEventRecord{
+	record = RunEventRecord{
 		EventID:   "0192f0c4-8c1e-7000-8000-000000000001",
 		RunID:     "0192f0c4-8c1e-7000-8000-000000000002",
 		ProjectID: "0192f0c4-8c1e-7000-8000-000000000003",

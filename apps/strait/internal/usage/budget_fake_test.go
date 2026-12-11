@@ -256,8 +256,8 @@ func (f *fakeBudgetData) SettleCost(_ context.Context, _ store.ProjectScope, cha
 // SettleCostCounted has no counters, so it reads none: spend is summed from the fake ledger.
 func (f *fakeBudgetData) SettleCostCounted(ctx context.Context, scope store.ProjectScope, charge domain.CostCharge,
 	_ []domain.CostBudgetWindow,
-) (bool, map[string]domain.CostUse, error) {
-	recorded, err := f.SettleCost(ctx, scope, charge)
+) (recorded bool, uses map[string]domain.CostUse, err error) {
+	recorded, err = f.SettleCost(ctx, scope, charge)
 	return recorded, nil, err
 }
 

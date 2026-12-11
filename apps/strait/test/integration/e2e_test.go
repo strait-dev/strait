@@ -48,7 +48,7 @@ func newStraitClient(t *testing.T) *straitClient {
 	}
 }
 
-func (c *straitClient) do(method, path string, body any) (int, []byte, error) {
+func (c *straitClient) do(method, path string, body any) (status int, respBody []byte, err error) {
 	var reqBody io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -76,7 +76,7 @@ type sdkClient struct {
 	http     *http.Client
 }
 
-func (s *sdkClient) post(path string, body any) (int, []byte, error) {
+func (s *sdkClient) post(path string, body any) (status int, respBody []byte, err error) {
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, straitBase+"/sdk/v1/runs/"+s.runID+path, bytes.NewReader(b))
 	if err != nil {
@@ -93,7 +93,7 @@ func (s *sdkClient) post(path string, body any) (int, []byte, error) {
 	return resp.StatusCode, data, nil
 }
 
-func (s *sdkClient) get(path string) (int, []byte, error) {
+func (s *sdkClient) get(path string) (status int, respBody []byte, err error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, http.NoBody)
 	if err != nil {
 		return 0, nil, err

@@ -443,7 +443,7 @@ func startsWithDigit(s string) bool {
 
 // parsePairs reads a By phase line (pairs separated by a middle dot or a
 // comma) and a By v2 line.
-func parsePairs(line string, s *Summary, lineNo int) (map[string]int, int) {
+func parsePairs(line string, s *Summary, lineNo int) (pairs map[string]int, atLine int) {
 	_, rest, _ := strings.Cut(line, ":")
 	rest = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "."))
 	out := map[string]int{}

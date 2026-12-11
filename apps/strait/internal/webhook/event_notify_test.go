@@ -369,7 +369,7 @@ func (m *mockDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _,
 	return nil
 }
 
-func (m *mockDeliveryStore) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error) {
+func (m *mockDeliveryStore) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (secret, previous string, expiresAt *time.Time, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.getSecretsFn != nil {

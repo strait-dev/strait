@@ -83,7 +83,7 @@ func formatSpec(body []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func fetchOpenAPISpec(jwtSigningKey string) (int, []byte) {
+func fetchOpenAPISpec(jwtSigningKey string) (status int, body []byte) {
 	srv := api.NewServer(api.ServerDeps{
 		Config: &config.Config{
 			InternalSecret:      "dump-openapi-placeholder",

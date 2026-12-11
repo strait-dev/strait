@@ -30,7 +30,7 @@ func NewRedisConcurrencyLimiter(client *redis.Client, enabled bool) *RedisConcur
 	return &RedisConcurrencyLimiter{client: client, enabled: enabled}
 }
 
-func (r *RedisConcurrencyLimiter) Acquire(ctx context.Context, key string, maxConcurrent int, ttl time.Duration) (string, bool, error) {
+func (r *RedisConcurrencyLimiter) Acquire(ctx context.Context, key string, maxConcurrent int, ttl time.Duration) (token string, allowed bool, err error) {
 	if !r.enabled || r.client == nil {
 		return "", true, nil
 	}
@@ -92,13 +92,13 @@ func redisConcurrencySlotKey(key string, slot int) string {
 	return b.String()
 }
 
-func parseRedisConcurrencyToken(token string) (int, string, error) {
+func parseRedisConcurrencyToken(token string) (slot int, id string, err error) {
 	slotText, id, ok := strings.Cut(token, ":")
 	if !ok || id == "" {
 		return 0, "", errors.New("invalid concurrency token")
 	}
 
-	slot, err := strconv.Atoi(slotText)
+	slot, err = strconv.Atoi(slotText)
 	if err != nil {
 		return 0, "", fmt.Errorf("parse token slot: %w", err)
 	}
