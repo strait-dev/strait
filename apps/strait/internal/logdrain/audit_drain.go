@@ -234,6 +234,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		flushInterval: flushInterval,
 		subDLQ:        newFailureRingBuffer(deadletter.SIEMFailureCapacity),
 	}
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
 	d.retryPolicy = retrypolicy.NewBuilder[*http.Response]().
 		WithMaxRetries(siemMaxRetryAttempts-1).
 		WithBackoffFactor(siemRetryInitialBackoff, siemRetryMaxBackoff, siemRetryBackoffFactor).
@@ -260,6 +261,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		}).
 		ReturnLastFailure().
 		Build()
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
 	d.breaker = circuitbreaker.NewBuilder[*http.Response]().
 		WithFailureThreshold(siemBreakerFailureThreshold).
 		WithDelay(siemBreakerOpenDuration).
@@ -675,7 +677,8 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		return resp, nil
 	}
 
-	resp, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
+	//nolint:bodyclose // doOnce drains and closes every response it returns
+	_, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
 		WithContext(ctx).
 		GetWithExecution(func(_ failsafe.Execution[*http.Response]) (*http.Response, error) {
 			return doOnce()
@@ -685,7 +688,6 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		d.recordFailure(ctx, events, execErr)
 		return execErr
 	}
-	_ = resp
 	d.recordSuccess(ctx, len(events))
 	d.logger.Info("audit events forwarded to SIEM",
 		"count", len(events), "endpoint", d.endpointSanitized)

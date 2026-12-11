@@ -75,7 +75,7 @@ func TestEVT248_ChannelSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
 						return true, nil
 					},
 				}
-				w := NewWorker(st, &http.Client{Transport: fault.rt}, httputil.AllowPrivate(true), WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build()))
+				w := NewWorker(st, &http.Client{Transport: fault.rt}, httputil.AllowPrivate(true), WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build())) //nolint:bodyclose // failsafe's generic policy builder holds no response
 				d := domain.NotificationDelivery{ID: "del-1", ChannelID: "ch-1", ProjectID: "proj-1", EventType: "run.failed", Payload: json.RawMessage(`{}`), Status: "pending", MaxAttempts: 3}
 
 				require.NoError(t, w.dispatch(context.Background(), &d))

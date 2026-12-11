@@ -31,22 +31,22 @@ func TestWithoutRedirectLocation(t *testing.T) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
-	get := func(t *testing.T, path string) *http.Response {
+	get := func(t *testing.T, path string) (int, http.Header) {
 		t.Helper()
-		resp, err := client.Get(srv.URL + path) //nolint:noctx // test against a local server
+		resp, err := getResponse(t, client, srv.URL+path)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = resp.Body.Close() })
-		return resp
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode, resp.Header
 	}
 
 	t.Run("SEC-016 a redirect answers without its destination", func(t *testing.T) {
 		t.Parallel()
 
-		resp := get(t, "/redirect")
+		status, header := get(t, "/redirect")
 
-		assert.Equal(t, http.StatusFound, resp.StatusCode)
-		assert.Empty(t, resp.Header.Get("Location"))
-		assert.Equal(t, "kept", resp.Header.Get("X-Other"))
+		assert.Equal(t, http.StatusFound, status)
+		assert.Empty(t, header.Get("Location"))
+		assert.Equal(t, "kept", header.Get("X-Other"))
 	})
 
 	t.Run("SEC-016 a Location that does not parse never reaches an error", func(t *testing.T) {
@@ -58,16 +58,16 @@ func TestWithoutRedirectLocation(t *testing.T) {
 		}))
 		t.Cleanup(bad.Close)
 
-		resp, err := client.Get(bad.URL) //nolint:noctx // test against a local server
-		require.NoError(t, err)
-		_ = resp.Body.Close()
+		require.NoError(t, getError(t, client, bad.URL))
 	})
 
 	t.Run("SEC-016 an answer that is not a redirect keeps its headers", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, "https://elsewhere.example/?token=secret", get(t, "/ok").Header.Get("Location"))
-		assert.Equal(t, "https://elsewhere.example/?token=secret", get(t, "/bad").Header.Get("Location"))
+		_, okHeader := get(t, "/ok")
+		assert.Equal(t, "https://elsewhere.example/?token=secret", okHeader.Get("Location"))
+		_, badHeader := get(t, "/bad")
+		assert.Equal(t, "https://elsewhere.example/?token=secret", badHeader.Get("Location"))
 	})
 
 	t.Run("SEC-016 the wrapper hands back the guarded transport", func(t *testing.T) {

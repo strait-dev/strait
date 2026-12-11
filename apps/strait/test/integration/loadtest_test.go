@@ -47,7 +47,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 	jobIDs := make([]string, 0, numJobs)
 	for i := range numJobs {
 		slug := fmt.Sprintf("load-job-%d-%d", time.Now().UnixNano(), i)
-		resp, body, err := client.do("POST", "/v1/jobs", map[string]any{
+		status, body, err := client.do("POST", "/v1/jobs", map[string]any{
 			"project_id":   projectID,
 			"slug":         slug,
 			"name":         fmt.Sprintf("Load Test Job %d", i),
@@ -56,8 +56,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 			"max_attempts": 1,
 		})
 		require.False(t, err != nil ||
-			resp.
-				StatusCode !=
+			status !=
 				http.StatusCreated)
 
 		var job struct {
@@ -96,10 +95,10 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 					"nested": map[string]any{"a": 1, "b": []int{1, 2, 3}},
 				}
 
-				resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", jobID), map[string]any{
+				status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", jobID), map[string]any{
 					"payload": payload,
 				})
-				if err != nil || resp.StatusCode != http.StatusCreated {
+				if err != nil || status != http.StatusCreated {
 					triggerFailed.Add(1)
 					return
 				}
@@ -231,7 +230,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
 	slug := fmt.Sprintf("rapid-fire-%d", time.Now().UnixNano())
-	resp, body, _ := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, _ := client.do("POST", "/v1/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "Rapid Fire Job",
@@ -239,9 +238,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 		"timeout_secs": 30,
 		"max_attempts": 3,
 	})
-	require.Equal(t, 201, resp.
-		StatusCode,
-	)
+	require.Equal(t, 201, status)
 
 	var job struct {
 		ID string `json:"id"`
@@ -259,10 +256,10 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 	for i := range numRuns {
 		idx := i
 		wg.Go(func() {
-			resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
+			status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
 				"payload": map[string]any{"i": idx},
 			})
-			if err != nil || resp.StatusCode != http.StatusCreated {
+			if err != nil || status != http.StatusCreated {
 				failed.Add(1)
 				return
 			}
@@ -344,7 +341,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	jobIDs := make([]string, 3)
 	for i := range 3 {
 		slug := fmt.Sprintf("wf-fan-%d-%d", time.Now().UnixNano(), i)
-		resp, body, _ := client.do("POST", "/v1/jobs", map[string]any{
+		status, body, _ := client.do("POST", "/v1/jobs", map[string]any{
 			"project_id":   projectID,
 			"slug":         slug,
 			"name":         fmt.Sprintf("WF Fan Job %d", i),
@@ -352,9 +349,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 			"timeout_secs": 30,
 			"max_attempts": 1,
 		})
-		require.Equal(t, 201, resp.
-			StatusCode,
-		)
+		require.Equal(t, 201, status)
 
 		var job struct {
 			ID string `json:"id"`
@@ -365,7 +360,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 
 	// Create workflow: step1 → (step2a, step2b, step2c) → step3 (fan-out/fan-in).
 	wfSlug := fmt.Sprintf("wf-fan-%d", time.Now().UnixNano())
-	resp, body, _ := client.do("POST", "/v1/workflows", map[string]any{
+	status, body, _ := client.do("POST", "/v1/workflows", map[string]any{
 		"project_id": projectID,
 		"slug":       wfSlug,
 		"name":       "Fan-Out Workflow",
@@ -377,9 +372,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 			{"step_ref": "merge", "step_type": "job", "job_id": jobIDs[0], "depends_on": []string{"fan-a", "fan-b", "fan-c"}},
 		},
 	})
-	require.Equal(t, 201, resp.
-		StatusCode,
-	)
+	require.Equal(t, 201, status)
 
 	var wf struct {
 		ID string `json:"id"`
@@ -396,10 +389,10 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	for i := range numWfRuns {
 		idx := i
 		wg.Go(func() {
-			resp, body, _ := client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
+			status, body, _ := client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
 				"payload": map[string]any{"wf_idx": idx},
 			})
-			if resp.StatusCode != http.StatusCreated {
+			if status != http.StatusCreated {
 				return
 			}
 			var run struct {
@@ -516,7 +509,7 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 				innerWg.Go(func() {
 					for time.Since(start) < duration {
 						reqStart := time.Now()
-						resp, _, err := client.do(method, path, nil)
+						status, _, err := client.do(method, path, nil)
 						lat := time.Since(reqStart)
 
 						count.Add(1)
@@ -524,7 +517,7 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 						latencies = append(latencies, lat)
 						latMu.Unlock()
 
-						if err != nil || resp.StatusCode >= 500 {
+						if err != nil || status >= 500 {
 							errors.Add(1)
 						}
 					}

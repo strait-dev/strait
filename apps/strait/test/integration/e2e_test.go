@@ -48,25 +48,25 @@ func newStraitClient(t *testing.T) *straitClient {
 	}
 }
 
-func (c *straitClient) do(method, path string, body any) (*http.Response, []byte, error) {
+func (c *straitClient) do(method, path string, body any) (int, []byte, error) {
 	var reqBody io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		reqBody = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, straitBase+path, reqBody)
+	req, err := http.NewRequestWithContext(context.Background(), method, straitBase+path, reqBody)
 	if err != nil {
-		return nil, nil, err
+		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
-	return resp, data, nil
+	return resp.StatusCode, data, nil
 }
 
 // sdkClient calls SDK endpoints using the run token (like an SDK inside a job).
@@ -78,7 +78,7 @@ type sdkClient struct {
 
 func (s *sdkClient) post(path string, body any) (int, []byte, error) {
 	b, _ := json.Marshal(body)
-	req, err := http.NewRequest(http.MethodPost, straitBase+"/sdk/v1/runs/"+s.runID+path, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, straitBase+"/sdk/v1/runs/"+s.runID+path, bytes.NewReader(b))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -94,7 +94,7 @@ func (s *sdkClient) post(path string, body any) (int, []byte, error) {
 }
 
 func (s *sdkClient) get(path string) (int, []byte, error) {
-	req, err := http.NewRequest(http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, http.NoBody)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, http.NoBody)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -280,7 +280,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 
 	// Create job pointing to our local endpoint.
 	slug := fmt.Sprintf("e2e-job-%d", time.Now().UnixNano())
-	resp, body, err := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, err := client.do("POST", "/v1/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "E2E Test Job",
@@ -289,7 +289,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 		"max_attempts": 1,
 	})
 	require.NoError(t, err)
-	require.Equal(t, 201, resp.StatusCode)
+	require.Equal(t, 201, status)
 
 	var job struct {
 		ID string `json:"id"`
@@ -301,11 +301,11 @@ func TestEndToEndJobExecution(t *testing.T) {
 	const numRuns = 5
 	runIDs := make([]string, 0, numRuns)
 	for i := range numRuns {
-		resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
+		status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
 			"payload": map[string]any{"iteration": i},
 		})
 		require.NoError(t, err)
-		require.Equal(t, 201, resp.StatusCode)
+		require.Equal(t, 201, status)
 
 		var run struct {
 			ID string `json:"id"`
@@ -322,7 +322,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 
 		allDone := true
 		for _, id := range runIDs {
-			resp, body, err := client.do("GET", "/v1/runs/"+id, nil)
+			_, body, err := client.do("GET", "/v1/runs/"+id, nil)
 			require.NoError(t, err)
 
 			var run struct {
@@ -331,7 +331,6 @@ func TestEndToEndJobExecution(t *testing.T) {
 				FailureReason string `json:"failure_reason"`
 			}
 			_ = json.Unmarshal(body, &run)
-			_ = resp
 
 			if run.Status != "completed" && run.Status != "failed" && run.Status != "dead_letter" {
 				allDone = false
@@ -428,7 +427,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
 	slug := fmt.Sprintf("e2e-wf-job-%d", time.Now().UnixNano())
-	resp, body, err := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, err := client.do("POST", "/v1/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "E2E Workflow Job",
@@ -436,7 +435,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 		"timeout_secs": 30,
 		"max_attempts": 1,
 	})
-	require.False(t, err != nil || resp.StatusCode != http.StatusCreated)
+	require.False(t, err != nil || status != http.StatusCreated)
 
 	var job struct {
 		ID string `json:"id"`
@@ -444,7 +443,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	_ = json.Unmarshal(body, &job)
 
 	wfSlug := fmt.Sprintf("e2e-wf-%d", time.Now().UnixNano())
-	resp, body, err = client.do("POST", "/v1/workflows", map[string]any{
+	status, body, err = client.do("POST", "/v1/workflows", map[string]any{
 		"project_id": projectID,
 		"slug":       wfSlug,
 		"name":       "E2E Workflow",
@@ -453,7 +452,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 			{"step_ref": "step2", "step_type": "job", "job_id": job.ID, "depends_on": []string{"step1"}},
 		},
 	})
-	require.False(t, err != nil || resp.StatusCode != http.StatusCreated)
+	require.False(t, err != nil || status != http.StatusCreated)
 
 	var wf struct {
 		ID string `json:"id"`
@@ -461,10 +460,10 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	_ = json.Unmarshal(body, &wf)
 	t.Logf("Created workflow %s with 2 steps", wf.ID)
 
-	resp, body, err = client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
+	status, body, err = client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
 		"payload": map[string]any{"workflow_test": true},
 	})
-	require.False(t, err != nil || resp.StatusCode != http.StatusCreated)
+	require.False(t, err != nil || status != http.StatusCreated)
 
 	var wfRun struct {
 		ID string `json:"id"`
@@ -540,7 +539,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
 	slug := fmt.Sprintf("e2e-stress-%d", time.Now().UnixNano())
-	resp, body, _ := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, _ := client.do("POST", "/v1/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "E2E Stress Job",
@@ -548,7 +547,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 		"timeout_secs": 30,
 		"max_attempts": 1,
 	})
-	require.Equal(t, 201, resp.StatusCode)
+	require.Equal(t, 201, status)
 
 	var job struct {
 		ID string `json:"id"`
@@ -565,10 +564,10 @@ func TestEndToEndStressLoop(t *testing.T) {
 		for i := batchStart; i < batchEnd; i++ {
 			iter := i
 			wg.Go(func() {
-				resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
+				status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
 					"payload": map[string]any{"iter": iter},
 				})
-				if err != nil || resp.StatusCode != http.StatusCreated {
+				if err != nil || status != http.StatusCreated {
 					totalFailed.Add(1)
 					t.Logf("trigger %d failed: %s", iter, string(body))
 					return
