@@ -12,6 +12,10 @@ import (
 // failure.
 const StatusSuccess = "success"
 
+// StatusAbandoned is the status of a task its worker gave up without an answer,
+// as it reports on reconnect for work it lost. The attempt failed by a crash.
+const StatusAbandoned = "abandoned"
+
 // Result is what a worker answered for one assignment.
 type Result struct {
 	// AssignmentID names the worker task the result closes. It is empty when

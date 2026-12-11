@@ -1487,8 +1487,8 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 		switch t.Status {
 		case "completed":
 			s.settleUnawaitedResult(ctx, taskRow, workertask.StatusSuccess, "", copyJSONBytes(t.OutputJson), 0)
-		case "failed", "abandoned":
-			s.settleUnawaitedResult(ctx, taskRow, "failed", t.ErrorMessage, nil, 0)
+		case "failed", workertask.StatusAbandoned:
+			s.settleUnawaitedResult(ctx, taskRow, t.Status, t.ErrorMessage, nil, 0)
 		default:
 			slog.Warn("grpc reconcile: unknown in-flight task status",
 				"worker_id", workerID,

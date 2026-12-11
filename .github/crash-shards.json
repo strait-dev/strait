@@ -52,7 +52,7 @@
   {
     "name": "dispatch-batches-keys",
     "job": 2,
-    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit|TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch|TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$",
+    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestLostWorkerRunEnds|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit|TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch|TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$",
     "seconds": 629
   },
   {

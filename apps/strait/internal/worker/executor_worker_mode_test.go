@@ -16,6 +16,7 @@ import (
 	"strait/internal/domain"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -188,6 +189,29 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 	require.EqualValues(t, 2, call.fields["attempt"])
 	require.Equal(t,
 		"boom", call.fields["error"])
+}
+
+func TestFinalizeWorkerRunResult_AbandonedTask(t *testing.T) {
+	t.Parallel()
+
+	t.Run("WRK-190 a task its worker abandoned fails the attempt as a crash", func(t *testing.T) {
+		t.Parallel()
+		run := testRun(1)
+		job := workerModeJob(1)
+		ms := &mockExecutorStore{
+			getRunFn: func(context.Context, string) (*domain.JobRun, error) { return run, nil },
+			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
+		}
+		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
+
+		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workertask.StatusAbandoned, "stream lost", nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, domain.WorkerTaskStatusFailed, taskStatus)
+		call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateDeadLetter)
+		assert.Equal(t, domain.FailureReasonCrash, call.fields["failure_reason"])
+		assert.Equal(t, "stream lost", call.fields["error"])
+	})
 }
 
 // TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007 verifies that a worker

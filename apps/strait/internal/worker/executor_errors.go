@@ -18,6 +18,12 @@ import (
 	"strait/internal/domain"
 )
 
+// abandonedTaskError is the failure of a task its worker gave up without an
+// answer.
+type abandonedTaskError struct{ message string }
+
+func (e *abandonedTaskError) Error() string { return e.message }
+
 // runFailureReason maps a failed call to the reason the run records. Which
 // answers are worth another attempt is decided by
 // dispatch.TargetRejectedError.Retryable.
@@ -25,6 +31,7 @@ func runFailureReason(err error) domain.FailureReason {
 	var rejected *dispatch.TargetRejectedError
 	var answered *domain.EndpointError
 	var setupErr *dispatch.SetupError
+	var abandoned *abandonedTaskError
 	switch {
 	case err == nil:
 		return domain.FailureReasonJobError
@@ -38,6 +45,8 @@ func runFailureReason(err error) domain.FailureReason {
 	case isOOMError(err):
 		// The same input runs out of memory again (RUNS-114).
 		return domain.FailureReasonNonRetryable
+	case errors.As(err, &abandoned):
+		return domain.FailureReasonCrash
 	case errors.As(err, &rejected):
 		return answerFailureReason(*rejected)
 	case errors.As(err, &answered):
