@@ -168,21 +168,27 @@ func (m *PlanDriftMonitor) checkOne(ctx context.Context, q WatchedQuery) error {
 		return nil
 	}
 	// Node type unchanged; check cost tolerance.
-	if baseline.EstTotalCost > 0 {
-		delta := math.Abs(cost-baseline.EstTotalCost) / baseline.EstTotalCost
-		if delta > costDriftTolerance {
-			m.driftCount.Add(1)
-			m.logger.Warn("plan drift: cost changed beyond tolerance",
-				"query", q.Name,
-				"node", topNode,
-				"cost_before", baseline.EstTotalCost,
-				"cost_after", cost,
-				"delta_ratio", delta,
-			)
-			if err := m.store.UpsertPlanBaseline(ctx, current); err != nil {
-				return fmt.Errorf("upsert cost-drifted baseline: %w", err)
-			}
-		}
+	return m.checkCostDrift(ctx, baseline.EstTotalCost, current)
+}
+
+func (m *PlanDriftMonitor) checkCostDrift(ctx context.Context, before float64, current PlanBaseline) error {
+	if before <= 0 {
+		return nil
+	}
+	delta := math.Abs(current.EstTotalCost-before) / before
+	if delta <= costDriftTolerance {
+		return nil
+	}
+	m.driftCount.Add(1)
+	m.logger.Warn("plan drift: cost changed beyond tolerance",
+		"query", current.QueryName,
+		"node", current.TopNodeType,
+		"cost_before", before,
+		"cost_after", current.EstTotalCost,
+		"delta_ratio", delta,
+	)
+	if err := m.store.UpsertPlanBaseline(ctx, current); err != nil {
+		return fmt.Errorf("upsert cost-drifted baseline: %w", err)
 	}
 	return nil
 }

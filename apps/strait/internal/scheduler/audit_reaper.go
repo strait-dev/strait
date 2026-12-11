@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // defaultAuditDLQReclaimBatch bounds a single reclaimer tick when no
@@ -193,59 +194,12 @@ func (r *Reaper) reclaimAuditDeadletter(ctx context.Context) {
 		return
 	}
 
-	reclaimed := 0
-	insertFailed := 0
-	deleteFailed := 0
-	abandoned := 0
+	var tally reclaimTally
 	for i, ev := range events {
-		dlqID := ids[i]
-		info := attempts[i]
-
-		// (1) Idempotent retry path: chain insert previously succeeded,
-		// only the DLQ cleanup remains.
-		if info.ReclaimedEventID != nil && *info.ReclaimedEventID != "" {
-			if delErr := r.store.DeleteAuditEventDeadletter(ctx, dlqID, ev.ProjectID); delErr != nil {
-				r.logger.Error("audit deadletter delete failed for previously-reclaimed row",
-					"deadletter_id", dlqID, "new_event_id", *info.ReclaimedEventID, "error", delErr)
-				deleteFailed++
-				continue
-			}
-			reclaimed++
-			continue
-		}
-
-		// (2) Max-attempts gate: skip the row this tick.
-		if deadletter.ReclaimAbandoned(info.AttemptCount, r.auditDLQMaxReclaimAttempts) {
-			r.logger.Warn("audit deadletter row hit max reclaim attempts; skipping",
-				"deadletter_id", dlqID, "attempt_count", info.AttemptCount,
-				"max", r.auditDLQMaxReclaimAttempts, "action", ev.Action)
-			abandoned++
-			continue
-		}
-
-		// (3) Fresh attempt: atomically lock the DLQ row, insert into the
-		// signed chain, mark it reclaimed, and delete the DLQ row in one
-		// transaction. The store method is the single replay primitive used
-		// by both admin and scheduler paths.
-		newEventID := uuid.Must(uuid.NewV7()).String()
-		insertCtx, insertCancel := context.WithTimeout(ctx, auditDLQPerEventReclaimTimeout)
-		_, replayed, writeErr := r.store.ReplayAuditEventDeadletter(insertCtx, dlqID, ev.ProjectID, newEventID)
-		insertCancel()
-		if writeErr != nil {
-			r.logger.Warn("audit deadletter replay failed",
-				"deadletter_id", dlqID, "action", ev.Action, "error", writeErr)
-			insertFailed++
-			if incErr := r.store.IncrementAuditDeadletterAttempt(ctx, dlqID); incErr != nil {
-				r.logger.Error("failed to increment dlq attempt count",
-					"deadletter_id", dlqID, "error", incErr)
-			}
-			continue
-		}
-		if !replayed {
-			continue
-		}
-		reclaimed++
+		tally.add(r.reclaimAuditRow(ctx, ev, ids[i], attempts[i]))
 	}
+	reclaimed, insertFailed := tally[reclaimDone], tally[reclaimInsertFailed]
+	deleteFailed, abandoned := tally[reclaimDeleteFailed], tally[reclaimGivenUp]
 
 	span.SetAttributes(
 		attribute.Int("reclaim.succeeded", reclaimed),
@@ -269,4 +223,66 @@ func (r *Reaper) reclaimAuditDeadletter(ctx context.Context) {
 		r.recordReclaimerAbandoned(ctx, abandoned)
 	}
 	r.recordOperation(ctx, "audit_dlq_reclaim", "ok")
+}
+
+// reclaimOutcome is what one tick did with one dead-lettered audit event.
+type reclaimOutcome int
+
+const (
+	// reclaimSkipped is a row another replay took.
+	reclaimSkipped reclaimOutcome = iota
+	reclaimDone
+	reclaimInsertFailed
+	reclaimDeleteFailed
+	reclaimGivenUp
+	reclaimOutcomes
+)
+
+type reclaimTally [reclaimOutcomes]int
+
+func (t *reclaimTally) add(outcome reclaimOutcome) { t[outcome]++ }
+
+func (r *Reaper) reclaimAuditRow(
+	ctx context.Context, ev domain.AuditEvent, dlqID string, info store.AuditDeadletterAttemptInfo,
+) reclaimOutcome {
+	// (1) Idempotent retry path: chain insert previously succeeded,
+	// only the DLQ cleanup remains.
+	if info.ReclaimedEventID != nil && *info.ReclaimedEventID != "" {
+		if delErr := r.store.DeleteAuditEventDeadletter(ctx, dlqID, ev.ProjectID); delErr != nil {
+			r.logger.Error("audit deadletter delete failed for previously-reclaimed row",
+				"deadletter_id", dlqID, "new_event_id", *info.ReclaimedEventID, "error", delErr)
+			return reclaimDeleteFailed
+		}
+		return reclaimDone
+	}
+
+	// (2) Max-attempts gate: skip the row this tick.
+	if deadletter.ReclaimAbandoned(info.AttemptCount, r.auditDLQMaxReclaimAttempts) {
+		r.logger.Warn("audit deadletter row hit max reclaim attempts; skipping",
+			"deadletter_id", dlqID, "attempt_count", info.AttemptCount,
+			"max", r.auditDLQMaxReclaimAttempts, "action", ev.Action)
+		return reclaimGivenUp
+	}
+
+	// (3) Fresh attempt: atomically lock the DLQ row, insert into the
+	// signed chain, mark it reclaimed, and delete the DLQ row in one
+	// transaction. The store method is the single replay primitive used
+	// by both admin and scheduler paths.
+	newEventID := uuid.Must(uuid.NewV7()).String()
+	insertCtx, insertCancel := context.WithTimeout(ctx, auditDLQPerEventReclaimTimeout)
+	_, replayed, writeErr := r.store.ReplayAuditEventDeadletter(insertCtx, dlqID, ev.ProjectID, newEventID)
+	insertCancel()
+	if writeErr != nil {
+		r.logger.Warn("audit deadletter replay failed",
+			"deadletter_id", dlqID, "action", ev.Action, "error", writeErr)
+		if incErr := r.store.IncrementAuditDeadletterAttempt(ctx, dlqID); incErr != nil {
+			r.logger.Error("failed to increment dlq attempt count",
+				"deadletter_id", dlqID, "error", incErr)
+		}
+		return reclaimInsertFailed
+	}
+	if !replayed {
+		return reclaimSkipped
+	}
+	return reclaimDone
 }

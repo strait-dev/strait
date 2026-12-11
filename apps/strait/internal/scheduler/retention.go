@@ -268,6 +268,12 @@ func (r *Retention) deleteRuns(ctx context.Context, now time.Time) (int64, error
 	// A pass that runs out of time must not always leave out the same projects.
 	rand.Shuffle(len(pending), func(i, j int) { pending[i], pending[j] = pending[j], pending[i] })
 
+	return r.deleteInRounds(ctx, pending, now)
+}
+
+// deleteInRounds takes one batch from each project in turn until none has runs past its
+// retention or the pass is out of time.
+func (r *Retention) deleteInRounds(ctx context.Context, pending []store.RetentionProject, now time.Time) (int64, error) {
 	var (
 		deleted int64
 		errs    []error

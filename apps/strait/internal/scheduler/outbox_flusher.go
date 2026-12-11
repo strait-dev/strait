@@ -171,69 +171,88 @@ func (f *OutboxFlusher) flushOnceWithSavepoints(ctx context.Context) error {
 	promoted := make([]string, 0, len(rows))
 	qm, _ := queue.Metrics()
 	for i, row := range rows {
-		savepoint := fmt.Sprintf("outbox_row_%d", i)
-		if err := execSavepoint(ctx, tx, "SAVEPOINT "+savepoint); err != nil {
-			f.errors.Add(1)
-			return fmt.Errorf("outbox flusher: create savepoint for row %s: %w", row.ID, err)
-		}
-
-		run, err := f.toJobRun(row)
+		ok, err := f.promoteRow(ctx, tx, qm, fmt.Sprintf("outbox_row_%d", i), row)
 		if err != nil {
-			f.errors.Add(1)
-			if rollbackErr := rollbackAndReleaseSavepoint(ctx, tx, savepoint); rollbackErr != nil {
-				return fmt.Errorf("outbox flusher: rollback failed row %s: %w", row.ID, rollbackErr)
-			}
-			msg := store.TruncateOutboxError(err.Error())
-			if markErr := store.MarkOutboxErroredInTx(ctx, tx, row.ID, msg); markErr != nil {
-				return fmt.Errorf("outbox flusher: quarantine row %s: %w", row.ID, markErr)
-			}
-			if markErr := f.ackClaim(ctx, tx, row.ID); markErr != nil {
-				return fmt.Errorf("outbox flusher: ack quarantined row %s: %w", row.ID, markErr)
-			}
-			if qm != nil && qm.OutboxQuarantinedTotal != nil {
-				qm.OutboxQuarantinedTotal.Add(ctx, 1)
-			}
-			f.logger.Warn("outbox flusher: invalid row metadata, row quarantined",
-				"outbox_id", row.ID, "job_id", row.JobID, "error", msg,
-			)
-			continue
+			return err
 		}
-		if err := f.queue.EnqueueInTx(ctx, tx, run); err != nil {
-			f.errors.Add(1)
-			if rollbackErr := rollbackAndReleaseSavepoint(ctx, tx, savepoint); rollbackErr != nil {
-				return fmt.Errorf("outbox flusher: rollback failed row %s: %w", row.ID, rollbackErr)
-			}
-			if classifyOutboxEnqueueError(err) == outboxEnqueueRetryable {
-				f.releaseRetryableClaim(ctx, tx, row.ID)
-				f.logger.Warn("outbox flusher: enqueue failed, will retry",
-					"outbox_id", row.ID, "job_id", row.JobID, "error", err,
-				)
-				continue
-			}
-			msg := store.TruncateOutboxError(err.Error())
-			if markErr := store.MarkOutboxErroredInTx(ctx, tx, row.ID, msg); markErr != nil {
-				return fmt.Errorf("outbox flusher: quarantine row %s: %w", row.ID, markErr)
-			}
-			if markErr := f.ackClaim(ctx, tx, row.ID); markErr != nil {
-				return fmt.Errorf("outbox flusher: ack quarantined row %s: %w", row.ID, markErr)
-			}
-			if qm != nil && qm.OutboxQuarantinedTotal != nil {
-				qm.OutboxQuarantinedTotal.Add(ctx, 1)
-			}
-			f.logger.Warn("outbox flusher: enqueue failed, row quarantined",
-				"outbox_id", row.ID, "job_id", row.JobID, "error", msg,
-			)
-			continue
+		if ok {
+			promoted = append(promoted, row.ID)
 		}
-		if err := execSavepoint(ctx, tx, "RELEASE SAVEPOINT "+savepoint); err != nil {
-			f.errors.Add(1)
-			return fmt.Errorf("outbox flusher: release savepoint for row %s: %w", row.ID, err)
-		}
-		if qm != nil && qm.OutboxLag != nil && !row.CreatedAt.IsZero() {
-			qm.OutboxLag.Record(ctx, time.Since(row.CreatedAt).Seconds())
-		}
-		promoted = append(promoted, row.ID)
 	}
+	if err := f.commitPromoted(ctx, tx, promoted); err != nil {
+		return err
+	}
+	if len(promoted) > 0 {
+		f.logger.Debug("outbox flusher promoted", "count", len(promoted))
+	}
+	return nil
+}
+
+// promoteRow enqueues one claimed row under its savepoint and reports whether it was. A row
+// that cannot be enqueued is released or quarantined; an error ends the whole pass.
+func (f *OutboxFlusher) promoteRow(
+	ctx context.Context, tx pgx.Tx, qm *queue.QueueMetrics, savepoint string, row store.OutboxRow,
+) (bool, error) {
+	if err := execSavepoint(ctx, tx, "SAVEPOINT "+savepoint); err != nil {
+		f.errors.Add(1)
+		return false, fmt.Errorf("outbox flusher: create savepoint for row %s: %w", row.ID, err)
+	}
+
+	run, err := f.toJobRun(row)
+	if err != nil {
+		f.errors.Add(1)
+		if rollbackErr := rollbackAndReleaseSavepoint(ctx, tx, savepoint); rollbackErr != nil {
+			return false, fmt.Errorf("outbox flusher: rollback failed row %s: %w", row.ID, rollbackErr)
+		}
+		return false, f.quarantineRow(ctx, tx, qm, row, err, "outbox flusher: invalid row metadata, row quarantined")
+	}
+	if err := f.queue.EnqueueInTx(ctx, tx, run); err != nil {
+		f.errors.Add(1)
+		if rollbackErr := rollbackAndReleaseSavepoint(ctx, tx, savepoint); rollbackErr != nil {
+			return false, fmt.Errorf("outbox flusher: rollback failed row %s: %w", row.ID, rollbackErr)
+		}
+		if classifyOutboxEnqueueError(err) == outboxEnqueueRetryable {
+			f.releaseRetryableClaim(ctx, tx, row.ID)
+			f.logger.Warn("outbox flusher: enqueue failed, will retry",
+				"outbox_id", row.ID, "job_id", row.JobID, "error", err,
+			)
+			return false, nil
+		}
+		return false, f.quarantineRow(ctx, tx, qm, row, err, "outbox flusher: enqueue failed, row quarantined")
+	}
+	if err := execSavepoint(ctx, tx, "RELEASE SAVEPOINT "+savepoint); err != nil {
+		f.errors.Add(1)
+		return false, fmt.Errorf("outbox flusher: release savepoint for row %s: %w", row.ID, err)
+	}
+	recordOutboxLag(ctx, qm, row)
+	return true, nil
+}
+
+func (f *OutboxFlusher) quarantineRow(
+	ctx context.Context, tx pgx.Tx, qm *queue.QueueMetrics, row store.OutboxRow, cause error, logMsg string,
+) error {
+	msg := store.TruncateOutboxError(cause.Error())
+	if markErr := store.MarkOutboxErroredInTx(ctx, tx, row.ID, msg); markErr != nil {
+		return fmt.Errorf("outbox flusher: quarantine row %s: %w", row.ID, markErr)
+	}
+	if markErr := f.ackClaim(ctx, tx, row.ID); markErr != nil {
+		return fmt.Errorf("outbox flusher: ack quarantined row %s: %w", row.ID, markErr)
+	}
+	if qm != nil && qm.OutboxQuarantinedTotal != nil {
+		qm.OutboxQuarantinedTotal.Add(ctx, 1)
+	}
+	f.logger.Warn(logMsg, "outbox_id", row.ID, "job_id", row.JobID, "error", msg)
+	return nil
+}
+
+func recordOutboxLag(ctx context.Context, qm *queue.QueueMetrics, row store.OutboxRow) {
+	if qm != nil && qm.OutboxLag != nil && !row.CreatedAt.IsZero() {
+		qm.OutboxLag.Record(ctx, time.Since(row.CreatedAt).Seconds())
+	}
+}
+
+// commitPromoted marks the promoted rows and commits the pass.
+func (f *OutboxFlusher) commitPromoted(ctx context.Context, tx pgx.Tx, promoted []string) error {
 	if len(promoted) > 0 {
 		if err := f.markPromoted(ctx, tx, promoted); err != nil {
 			f.errors.Add(1)
@@ -245,9 +264,6 @@ func (f *OutboxFlusher) flushOnceWithSavepoints(ctx context.Context) error {
 		return err
 	}
 	f.flushed.Add(int64(len(promoted)))
-	if len(promoted) > 0 {
-		f.logger.Debug("outbox flusher promoted", "count", len(promoted))
-	}
 	return nil
 }
 
@@ -288,23 +304,13 @@ func (f *OutboxFlusher) flushOnceClaimFast(ctx context.Context) error {
 		if err := f.queue.EnqueueInTx(ctx, tx, run); err != nil {
 			return fmt.Errorf("outbox flusher fast path enqueue row %s: %w", row.ID, err)
 		}
-		if qm != nil && qm.OutboxLag != nil && !row.CreatedAt.IsZero() {
-			qm.OutboxLag.Record(ctx, time.Since(row.CreatedAt).Seconds())
-		}
+		recordOutboxLag(ctx, qm, row)
 		promoted = append(promoted, row.ID)
 	}
-	if len(promoted) > 0 {
-		if err := f.markPromoted(ctx, tx, promoted); err != nil {
-			f.errors.Add(1)
-			return err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		f.errors.Add(1)
+	if err := f.commitPromoted(ctx, tx, promoted); err != nil {
 		return err
 	}
 	committed = true
-	f.flushed.Add(int64(len(promoted)))
 	if len(promoted) > 0 {
 		f.logger.Debug("outbox flusher promoted on fast path", "count", len(promoted))
 	}
@@ -358,6 +364,15 @@ func (f *OutboxFlusher) reclaimExpiredClaimsIfDue(ctx context.Context, tx pgx.Tx
 	}
 }
 
+// classifyOutboxPgCode treats a data or constraint error as final for the row. Serialization,
+// lock, cancellation, connection and unknown codes are retried.
+func classifyOutboxPgCode(code string) outboxEnqueueDisposition {
+	if len(code) >= 2 && (code[:2] == "22" || code[:2] == "23") {
+		return outboxEnqueueTerminal
+	}
+	return outboxEnqueueRetryable
+}
+
 func classifyOutboxEnqueueError(err error) outboxEnqueueDisposition {
 	if err == nil {
 		return outboxEnqueueRetryable
@@ -387,16 +402,7 @@ func classifyOutboxEnqueueError(err error) outboxEnqueueDisposition {
 	}
 
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		switch pgErr.Code {
-		case "40001", "40P01", "55P03", "57014":
-			return outboxEnqueueRetryable
-		}
-		if len(pgErr.Code) >= 2 && pgErr.Code[:2] == "08" {
-			return outboxEnqueueRetryable
-		}
-		if len(pgErr.Code) >= 2 && (pgErr.Code[:2] == "22" || pgErr.Code[:2] == "23") {
-			return outboxEnqueueTerminal
-		}
+		return classifyOutboxPgCode(pgErr.Code)
 	}
 
 	return outboxEnqueueRetryable

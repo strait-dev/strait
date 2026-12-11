@@ -80,23 +80,32 @@ func (cs *CronScheduler) fireDueShards(ctx context.Context, term time.Time) (beh
 	workers := pool.New().WithContext(ctx).WithCancelOnError().WithMaxGoroutines(shards)
 	for shard := range shards {
 		workers.Go(func(ctx context.Context) error {
-			for {
-				taken, err := cs.fireDueShard(ctx, shard, shards)
-				if err != nil {
-					return err
-				}
-				if taken < cs.batchLimit() {
-					return nil
-				}
-				if !time.Now().Before(term) || contextDone(ctx) {
-					stillDue.Store(true)
-					return nil
-				}
+			left, err := cs.drainCronShard(ctx, shard, shards, term)
+			if left {
+				stillDue.Store(true)
 			}
+			return err
 		})
 	}
 	err = workers.Wait()
 	return stillDue.Load(), err
+}
+
+// drainCronShard fires the shard until nothing is due or the term is over, and reports
+// whether the term left schedules due.
+func (cs *CronScheduler) drainCronShard(ctx context.Context, shard, shards int, term time.Time) (bool, error) {
+	for {
+		taken, err := cs.fireDueShard(ctx, shard, shards)
+		if err != nil {
+			return false, err
+		}
+		if taken < cs.batchLimit() {
+			return false, nil
+		}
+		if !time.Now().Before(term) || contextDone(ctx) {
+			return true, nil
+		}
+	}
 }
 
 // contextDone reports whether ctx has ended, without handing the error to a caller

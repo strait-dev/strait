@@ -101,49 +101,59 @@ func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
 	}
 
 	for _, orgID := range orgIDs {
-		// Check cooldowns before doing expensive anomaly detection.
-		due := am.dueKinds(ctx, orgID)
-		if len(due) == 0 {
-			continue
-		}
-
-		// The config the API uses. A lookup failure keeps the defaults so a settings
-		// outage does not silence detection.
-		cfg, cfgErr := insights.NewService(am.store).ConfigFor(ctx, orgID)
-		if cfgErr != nil {
-			am.logger.Warn("anomaly monitor: failed to load anomaly config, using defaults",
-				"org_id", orgID, "error", cfgErr)
-		}
-
-		detector := insights.NewAnomalyDetectorWithConfig(am.store, cfg)
-		alerts, detectErr := detector.DetectAnomalies(ctx, []string{orgID})
-		if detectErr != nil {
-			am.logger.Warn("anomaly monitor: detection failed",
-				"org_id", orgID, "error", detectErr)
-			continue
-		}
-
-		for _, alert := range alerts {
-			if !slices.Contains(due, alert.Kind) {
-				continue
-			}
-			// Set cooldown after successful detection.
-			if am.cooldown != nil {
-				if cdErr := am.cooldown.SetCooldown(ctx, cooldownSubject(orgID, alert.Kind)); cdErr != nil {
-					am.logger.Warn("anomaly monitor: failed to set cooldown",
-						"org_id", orgID, "error", cdErr)
-				}
-			}
-			am.sendAnomalyNotification(ctx, orgID, alert)
-			am.logger.Warn("cost anomaly detected",
-				"org_id", orgID,
-				"kind", alert.Kind,
-				"spike_ratio", alert.SpikeRatio,
-				"severity", alert.Severity,
-			)
-		}
+		am.checkOrg(ctx, orgID)
 	}
 	return nil
+}
+
+// checkOrg detects the organization's anomalies and sends those that are due.
+func (am *AnomalyMonitor) checkOrg(ctx context.Context, orgID string) {
+	// Check cooldowns before doing expensive anomaly detection.
+	due := am.dueKinds(ctx, orgID)
+	if len(due) == 0 {
+		return
+	}
+
+	// The config the API uses. A lookup failure keeps the defaults so a settings
+	// outage does not silence detection.
+	cfg, cfgErr := insights.NewService(am.store).ConfigFor(ctx, orgID)
+	if cfgErr != nil {
+		am.logger.Warn("anomaly monitor: failed to load anomaly config, using defaults",
+			"org_id", orgID, "error", cfgErr)
+	}
+
+	detector := insights.NewAnomalyDetectorWithConfig(am.store, cfg)
+	alerts, detectErr := detector.DetectAnomalies(ctx, []string{orgID})
+	if detectErr != nil {
+		am.logger.Warn("anomaly monitor: detection failed",
+			"org_id", orgID, "error", detectErr)
+		return
+	}
+
+	for _, alert := range alerts {
+		if !slices.Contains(due, alert.Kind) {
+			continue
+		}
+		// Set cooldown after successful detection.
+		am.startCooldown(ctx, orgID, alert.Kind)
+		am.sendAnomalyNotification(ctx, orgID, alert)
+		am.logger.Warn("cost anomaly detected",
+			"org_id", orgID,
+			"kind", alert.Kind,
+			"spike_ratio", alert.SpikeRatio,
+			"severity", alert.Severity,
+		)
+	}
+}
+
+func (am *AnomalyMonitor) startCooldown(ctx context.Context, orgID string, kind insights.AnomalyKind) {
+	if am.cooldown == nil {
+		return
+	}
+	if err := am.cooldown.SetCooldown(ctx, cooldownSubject(orgID, kind)); err != nil {
+		am.logger.Warn("anomaly monitor: failed to set cooldown",
+			"org_id", orgID, "error", err)
+	}
 }
 
 // dueKinds are the kinds of alert the organization is not in cooldown for. A kind whose
@@ -212,20 +222,23 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 				continue
 			}
 
-			payload := projectScopedAnomalyPayload(projectID, alert)
-			d := &domain.NotificationDelivery{
-				ChannelID:   ch.ID,
-				ProjectID:   projectID,
-				EventType:   domain.NotificationEventCostAnomaly,
-				Payload:     payload,
-				Status:      "pending",
-				MaxAttempts: 3,
-			}
-			if err := am.store.CreateNotificationDelivery(ctx, d); err != nil {
-				am.logger.Warn("anomaly monitor: failed to create notification delivery",
-					"channel_id", ch.ID, "project_id", projectID, "error", err)
-			}
+			am.createAnomalyDelivery(ctx, projectID, ch.ID, alert)
 		}
+	}
+}
+
+func (am *AnomalyMonitor) createAnomalyDelivery(ctx context.Context, projectID, channelID string, alert insights.AnomalyAlert) {
+	d := &domain.NotificationDelivery{
+		ChannelID:   channelID,
+		ProjectID:   projectID,
+		EventType:   domain.NotificationEventCostAnomaly,
+		Payload:     projectScopedAnomalyPayload(projectID, alert),
+		Status:      "pending",
+		MaxAttempts: 3,
+	}
+	if err := am.store.CreateNotificationDelivery(ctx, d); err != nil {
+		am.logger.Warn("anomaly monitor: failed to create notification delivery",
+			"channel_id", channelID, "project_id", projectID, "error", err)
 	}
 }
 

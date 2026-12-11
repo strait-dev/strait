@@ -213,39 +213,45 @@ func (e *SLOEvaluator) evaluateSLO(
 	}
 
 	if budgetBelowWarning(budget) {
-		e.logger.Warn("slo budget depleting",
-			"slo_id", slo.ID,
-			"job_id", slo.JobID,
-			"metric", slo.Metric,
-			"target", slo.Target,
-			"current", currentValue,
-			"budget_remaining", budget,
-		)
-
-		// Only a success rate objective warns subscribers. A latency objective
-		// records its budget and is logged above.
-		if notify && e.notifier != nil && slo.Metric == domain.SLOMetricSuccessRate {
-			alertPayload, marshalErr := json.Marshal(map[string]any{
-				"event":            domain.WebhookEventSLOBudgetWarning,
-				"slo_id":           slo.ID,
-				"job_id":           slo.JobID,
-				"metric":           slo.Metric,
-				"target":           slo.Target,
-				"current_value":    currentValue,
-				"budget_remaining": budget,
-			})
-			if marshalErr != nil {
-				e.logger.Warn("failed to marshal slo alert payload", "error", marshalErr)
-			} else if notifyErr := e.notifier.NotifySLOBudgetWarning(ctx, slo.ProjectID, alertPayload); notifyErr != nil {
-				e.logger.Warn("failed to send slo budget webhook",
-					"slo_id", slo.ID,
-					"error", notifyErr,
-				)
-			}
-		}
+		e.warnBudget(ctx, slo, currentValue, budget, notify)
 	}
 
 	return nil
+}
+
+// warnBudget logs a depleting budget and, with notify, tells the subscribers.
+func (e *SLOEvaluator) warnBudget(ctx context.Context, slo domain.JobSLO, currentValue, budget float64, notify bool) {
+	e.logger.Warn("slo budget depleting",
+		"slo_id", slo.ID,
+		"job_id", slo.JobID,
+		"metric", slo.Metric,
+		"target", slo.Target,
+		"current", currentValue,
+		"budget_remaining", budget,
+	)
+
+	// Only a success rate objective warns subscribers. A latency objective
+	// records its budget and is logged above.
+	if !notify || e.notifier == nil || slo.Metric != domain.SLOMetricSuccessRate {
+		return
+	}
+	alertPayload, marshalErr := json.Marshal(map[string]any{
+		"event":            domain.WebhookEventSLOBudgetWarning,
+		"slo_id":           slo.ID,
+		"job_id":           slo.JobID,
+		"metric":           slo.Metric,
+		"target":           slo.Target,
+		"current_value":    currentValue,
+		"budget_remaining": budget,
+	})
+	if marshalErr != nil {
+		e.logger.Warn("failed to marshal slo alert payload", "error", marshalErr)
+	} else if notifyErr := e.notifier.NotifySLOBudgetWarning(ctx, slo.ProjectID, alertPayload); notifyErr != nil {
+		e.logger.Warn("failed to send slo budget webhook",
+			"slo_id", slo.ID,
+			"error", notifyErr,
+		)
+	}
 }
 
 func hasSLOData(metric string, stats *store.JobHealthStats) bool {

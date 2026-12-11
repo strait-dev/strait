@@ -27,6 +27,7 @@ func (s *Scheduler) trackComponents(ctx context.Context, components []schedulerC
 	}
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // one entry per optional component in a flat list
 func (s *Scheduler) components() []schedulerComponent {
 	reaper := s.reaper.Jobs()
 	components := []schedulerComponent{
