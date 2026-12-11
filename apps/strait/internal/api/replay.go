@@ -143,7 +143,7 @@ func (s *Server) replayDeadLetter(ctx context.Context, original, replay *domain.
 		audit.Details = details
 		audit.ProjectID = original.ProjectID
 	}
-	return s.store.ReplayDeadLetter(ctx, scope, original.ID, audit, func(txCtx context.Context, tx store.DBTX) error {
+	return s.deadLetterStore().ReplayDeadLetter(ctx, scope, original.ID, audit, func(txCtx context.Context, tx store.DBTX) error {
 		return s.queue.EnqueueInTx(txCtx, tx, replay)
 	})
 }

@@ -52,7 +52,7 @@ func (s *Server) handleListRunResources(ctx context.Context, input *ListRunResou
 		limit = n
 	}
 
-	snapshots, err := s.store.ListRunResourceSnapshots(ctx, input.RunID, from, to, limit)
+	snapshots, err := s.runDataStore().ListRunResourceSnapshots(ctx, input.RunID, from, to, limit)
 	if err != nil {
 		return nil, internalError("failed to list resource snapshots", err)
 	}

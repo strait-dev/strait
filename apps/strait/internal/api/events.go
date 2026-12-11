@@ -29,7 +29,7 @@ func (s *Server) handleListRunEvents(ctx context.Context, input *ListRunEventsIn
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	events, err := s.store.ListEventsByRunFiltered(ctx, input.RunID, input.Level, input.Type, limit+1, cursor)
+	events, err := s.runDataStore().ListEventsByRunFiltered(ctx, input.RunID, input.Level, input.Type, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list events", err)
 	}

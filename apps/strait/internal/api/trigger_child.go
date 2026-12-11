@@ -89,7 +89,7 @@ func (s *Server) admitChildLineage(ctx context.Context, child childRun) (int, *s
 
 // insertChildRun writes the child, and what waits for it, in one transaction.
 func (s *Server) insertChildRun(txCtx context.Context, tx store.DBTX, parentScope store.ProjectScope, child childRun, maxChildren int) error {
-	children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID)
+	children, err := s.runIntakeStore().CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID)
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func (s *Server) insertChildRun(txCtx context.Context, tx store.DBTX, parentScop
 		return err
 	}
 	if child.wait != nil && child.parent.Status == domain.RunStateRunning {
-		err := s.store.UpdateRunStatusScoped(txCtx, parentScope, child.parent.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{})
+		err := s.runStore().UpdateRunStatusScoped(txCtx, parentScope, child.parent.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{})
 		if err != nil {
 			return fmt.Errorf("move parent run to waiting: %w", err)
 		}
@@ -119,7 +119,7 @@ func (s *Server) insertChildRun(txCtx context.Context, tx store.DBTX, parentScop
 	if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
 		return fmt.Errorf("create await event trigger: %w", err)
 	}
-	return s.store.AwaitRunChild(txCtx, child.parent.ID)
+	return s.runIntakeStore().AwaitRunChild(txCtx, child.parent.ID)
 }
 
 // requireChildEnvironment keeps the run token of a run that belongs to an
@@ -130,7 +130,7 @@ func (s *Server) requireChildEnvironment(ctx context.Context, parentScope store.
 	if child.job.ProjectID != child.parent.ProjectID {
 		return nil
 	}
-	environmentID, err := s.store.GetRunEnvironmentID(ctx, parentScope, child.parent.ID)
+	environmentID, err := s.runIntakeStore().GetRunEnvironmentID(ctx, parentScope, child.parent.ID)
 	switch {
 	case errors.Is(err, store.ErrRunNotFound):
 		return huma.Error404NotFound("run not found")

@@ -132,7 +132,7 @@ func (s *Server) finishBulkTrigger(ctx context.Context, job *domain.Job, batchID
 	if err != nil {
 		return err
 	}
-	if err := s.store.FinalizeBatchOperation(ctx, scope, batchID, created); err != nil {
+	if err := s.batchOperationStore().FinalizeBatchOperation(ctx, scope, batchID, created); err != nil {
 		slog.Error("failed to finalize batch operation", "batch_id", batchID, fieldError, err)
 	}
 	s.emitAuditEventAsync(ctx, domain.AuditActionJobBulkTriggered, fieldJob, job.ID, map[string]any{
@@ -166,7 +166,7 @@ func (s *Server) writeBulkTrigger(ctx context.Context, state *bulkTriggerState, 
 			state.ctx = txCtx
 			state.tx = tx
 			state.writeTx = writeTx
-			if err := s.store.CreateBatchOperation(txCtx, batch); err != nil {
+			if err := s.batchOperationStore().CreateBatchOperation(txCtx, batch); err != nil {
 				return fmt.Errorf("create batch operation: %w", err)
 			}
 			if err := state.loadAdmissionCounters(); err != nil {

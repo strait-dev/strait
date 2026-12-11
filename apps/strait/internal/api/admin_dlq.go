@@ -118,9 +118,9 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 
 	var runs []domain.JobRun
 	if jobFilter != nil || maskedFilter != nil {
-		runs, err = s.store.ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
+		runs, err = s.deadLetterStore().ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+		runs, err = s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, internalError("failed to list dead letter runs", err)
@@ -233,7 +233,7 @@ func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInp
 		scope: domain.ScopeDLQReplay,
 		span:  "api.AdminDLQUnmask",
 		name:  "unmask",
-		apply: APIStore.UnmaskDLQRun,
+		apply: DeadLetterStore.UnmaskDLQRun,
 		snapshots: func(*domain.JobRun) (map[string]any, map[string]any) {
 			return map[string]any{"masked": true}, map[string]any{"masked": false}
 		},
@@ -247,7 +247,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 		scope: domain.ScopeDLQPurge,
 		span:  "api.AdminDLQPurge",
 		name:  "purge",
-		apply: APIStore.PurgeDLQRun,
+		apply: DeadLetterStore.PurgeDLQRun,
 		snapshots: func(original *domain.JobRun) (map[string]any, map[string]any) {
 			return map[string]any{fieldStatus: string(original.Status), fieldJobID: original.JobID}, map[string]any{fieldDeleted: true}
 		},
@@ -260,7 +260,7 @@ type dlqChange struct {
 	scope     string
 	span      string
 	name      string
-	apply     func(APIStore, context.Context, store.TenantScope, string) error
+	apply     func(DeadLetterStore, context.Context, store.TenantScope, string) error
 	snapshots func(original *domain.JobRun) (before, after map[string]any)
 }
 

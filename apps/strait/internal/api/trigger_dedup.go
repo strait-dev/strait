@@ -24,5 +24,5 @@ func (s *Server) findRecentDeduplicatedRun(ctx context.Context, job *domain.Job,
 		return nil, nil //nolint:nilnil // No earlier run is not a failure.
 	}
 	since := time.Now().Add(-time.Duration(job.DedupWindowSecs) * time.Second)
-	return s.store.FindRecentRunByPayload(ctx, job.ID, payload, since)
+	return s.runIntakeStore().FindRecentRunByPayload(ctx, job.ID, payload, since)
 }

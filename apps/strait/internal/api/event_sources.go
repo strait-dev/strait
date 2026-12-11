@@ -554,7 +554,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 		slog.Error("event source has no project", "source_id", source.ID, fieldError, err)
 		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
 	}
-	status, _, _, _, err := s.store.TryAcquireIdempotencyKey(
+	status, _, _, _, err := s.idempotencyStore().TryAcquireIdempotencyKey(
 		store.ContextWithoutTx(ctx),
 		scope,
 		key,
@@ -584,7 +584,7 @@ func (s *Server) releaseEventSourceSignatureReplay(ctx context.Context, projectI
 		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
 		return
 	}
-	if _, err := s.store.DeleteIdempotencyKey(store.ContextWithoutTx(ctx), scope, key); err != nil {
+	if _, err := s.idempotencyStore().DeleteIdempotencyKey(store.ContextWithoutTx(ctx), scope, key); err != nil {
 		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
 	}
 }

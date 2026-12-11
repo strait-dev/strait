@@ -14,13 +14,13 @@ import (
 func (s *Server) tenantRun(ctx context.Context, id string) (*domain.JobRun, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.store.GetRun(ctx, id)
+		return s.runStore().GetRun(ctx, id)
 	}
 	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetRunScoped(ctx, scope, id)
+	return s.runStore().GetRunScoped(ctx, scope, id)
 }
 
 func (s *Server) tenantJob(ctx context.Context, id string) (*domain.Job, error) {

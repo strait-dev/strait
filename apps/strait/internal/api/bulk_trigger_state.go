@@ -197,7 +197,7 @@ func (b *bulkTriggerState) appendDedupHit(payload json.RawMessage) (bool, error)
 		return false, nil
 	}
 	since := time.Now().Add(-time.Duration(b.job.DedupWindowSecs) * time.Second)
-	existingRun, err := b.server.store.FindRecentRunByPayload(b.ctx, b.job.ID, payload, since)
+	existingRun, err := b.server.runIntakeStore().FindRecentRunByPayload(b.ctx, b.job.ID, payload, since)
 	if err != nil {
 		return false, internalError("failed to evaluate payload deduplication", err)
 	}

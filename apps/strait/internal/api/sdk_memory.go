@@ -53,7 +53,7 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 		ttlExpiresAt = &t
 	}
 	mem := &domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: key, Value: req.Value, SizeBytes: len(req.Value), TTLExpiresAt: ttlExpiresAt}
-	err = s.store.UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
+	err = s.sdkStore().UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		return nil, s.memoryWriteError(ctx, err)
 	}
@@ -111,7 +111,7 @@ func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInpu
 	if run == nil {
 		return nil, huma.Error404NotFound("run not found")
 	}
-	mem, err := s.store.GetJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
+	mem, err := s.sdkStore().GetJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -134,7 +134,7 @@ func (s *Server) handleSDKListMemory(ctx context.Context, input *SDKRunIDInput) 
 		}
 		return nil, internalError("failed to get run", err)
 	}
-	items, err := s.store.ListJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
+	items, err := s.sdkStore().ListJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -157,7 +157,7 @@ func (s *Server) handleSDKDeleteMemory(ctx context.Context, input *SDKDeleteMemo
 		}
 		return nil, internalError("failed to get run", err)
 	}
-	deleteErr := s.store.DeleteJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
+	deleteErr := s.sdkStore().DeleteJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	if deleteErr != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, deleteErr); sdkErr != nil {
 			return nil, sdkErr

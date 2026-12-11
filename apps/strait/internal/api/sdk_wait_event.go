@@ -99,7 +99,7 @@ func (s *Server) runWaitEnvironment(ctx context.Context, run *domain.JobRun) (st
 	if err != nil {
 		return "", internalError("failed to read run environment", err)
 	}
-	environmentID, err := s.store.GetRunEnvironmentID(ctx, scope, run.ID)
+	environmentID, err := s.runIntakeStore().GetRunEnvironmentID(ctx, scope, run.ID)
 	switch {
 	case errors.Is(err, store.ErrRunNotFound):
 		return "", huma.Error404NotFound("run not found")
@@ -113,7 +113,7 @@ func (s *Server) runWaitEnvironment(ctx context.Context, run *domain.JobRun) (st
 // the project has room for another wait.
 func (s *Server) openSDKWait(ctx context.Context, run *domain.JobRun, wait *domain.EventTrigger) error {
 	return s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
-		err := s.store.UpdateRunStatusScoped(txCtx, runTokenScope(ctx), run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil)
+		err := s.runStore().UpdateRunStatusScoped(txCtx, runTokenScope(ctx), run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil)
 		if err != nil {
 			return fmt.Errorf("move run to waiting: %w", err)
 		}

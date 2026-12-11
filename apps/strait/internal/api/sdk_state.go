@@ -33,7 +33,7 @@ func (s *Server) handleSDKSetState(ctx context.Context, input *SDKSetStateInput)
 		return nil, huma.Error400BadRequest("state value must not exceed 64KB")
 	}
 	state := &domain.RunState{RunID: input.RunID, StateKey: req.Key, Value: req.Value}
-	err := s.store.UpsertRunStateForActiveRun(ctx, runTokenScope(ctx), state, runTokenAttemptFromContext(ctx))
+	err := s.sdkStore().UpsertRunStateForActiveRun(ctx, runTokenScope(ctx), state, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -50,7 +50,7 @@ type SDKGetStateInput struct {
 type SDKGetStateOutput struct{ Body *domain.RunState }
 
 func (s *Server) handleSDKGetState(ctx context.Context, input *SDKGetStateInput) (*SDKGetStateOutput, error) {
-	state, err := s.store.GetRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, input.Key, runTokenAttemptFromContext(ctx))
+	state, err := s.sdkStore().GetRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, input.Key, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -66,7 +66,7 @@ func (s *Server) handleSDKGetState(ctx context.Context, input *SDKGetStateInput)
 type SDKListStateOutput struct{ Body any }
 
 func (s *Server) handleSDKListState(ctx context.Context, input *SDKRunIDInput) (*SDKListStateOutput, error) {
-	items, err := s.store.ListRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
+	items, err := s.sdkStore().ListRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -82,7 +82,7 @@ type SDKDeleteStateInput struct {
 }
 
 func (s *Server) handleSDKDeleteState(ctx context.Context, input *SDKDeleteStateInput) (*struct{}, error) {
-	err := s.store.DeleteRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, input.Key, runTokenAttemptFromContext(ctx))
+	err := s.sdkStore().DeleteRunStateForActiveRun(ctx, runTokenScope(ctx), input.RunID, input.Key, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -106,7 +106,7 @@ func (s *Server) handleListRunState(ctx context.Context, input *ListRunStateInpu
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.store.ListRunStateScoped(ctx, scope, input.RunID)
+	items, err := s.runDataStore().ListRunStateScoped(ctx, scope, input.RunID)
 	if err != nil {
 		return nil, internalError("failed to list run state", err)
 	}

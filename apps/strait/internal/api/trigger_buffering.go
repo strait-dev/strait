@@ -30,7 +30,7 @@ func (s *Server) handleDebounceTrigger(ctx context.Context, state *triggerReques
 	})
 	//nolint:nilaway // prepareTriggerRequest returns a nil state only with an error
 	if err := s.withTriggerLimitGuard(ctx, job, state.projectQuota, func(guardCtx context.Context, _ store.DBTX) error {
-		return s.store.UpsertDebouncePending(guardCtx, pending)
+		return s.runIntakeStore().UpsertDebouncePending(guardCtx, pending)
 	}); err != nil {
 		return nil, true, s.triggerLimitAPIError(err, "failed to upsert debounce pending")
 	}
@@ -67,18 +67,18 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 	var batchOutput *TriggerJobOutput
 	var batchRunID string
 	flush := func(txCtx context.Context, tx store.DBTX) error {
-		if err := s.store.InsertBatchBufferItem(txCtx, item); err != nil {
+		if err := s.runIntakeStore().InsertBatchBufferItem(txCtx, item); err != nil {
 			return fmt.Errorf("insert batch buffer item: %w", err)
 		}
 
 		if job.BatchMaxSize <= 0 {
 			return nil
 		}
-		count, countErr := s.store.CountBatchBufferItems(txCtx, job.ID, req.BatchKey)
+		count, countErr := s.runIntakeStore().CountBatchBufferItems(txCtx, job.ID, req.BatchKey)
 		if countErr != nil || count < job.BatchMaxSize {
 			return countErr
 		}
-		items, drainErr := s.store.DrainBatchBuffer(txCtx, job.ID, req.BatchKey, job.BatchMaxSize)
+		items, drainErr := s.runIntakeStore().DrainBatchBuffer(txCtx, job.ID, req.BatchKey, job.BatchMaxSize)
 		if drainErr != nil || len(items) == 0 {
 			return drainErr
 		}

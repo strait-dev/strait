@@ -24,7 +24,7 @@ func (s *Server) handleListBatchOperations(ctx context.Context, input *ListBatch
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	ops, err := s.store.ListBatchOperations(ctx, scope, limit+1, cursor)
+	ops, err := s.batchOperationStore().ListBatchOperations(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list batch operations", err)
 	}
@@ -41,7 +41,7 @@ func (s *Server) handleGetBatchOperation(ctx context.Context, input *GetBatchOpe
 	if err != nil {
 		return nil, err
 	}
-	op, err := s.store.GetBatchOperation(ctx, scope, input.BatchID)
+	op, err := s.batchOperationStore().GetBatchOperation(ctx, scope, input.BatchID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrBatchOperationNotFound, "batch operation not found", "failed to get batch operation")
 	}

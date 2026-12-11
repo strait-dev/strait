@@ -117,7 +117,7 @@ func (s *Server) loadRunForStatusReadModel(ctx context.Context, id string) (*dom
 		}
 		return run, statusReadModelVersion(version), nil
 	}
-	run, err := s.store.GetRun(ctx, id)
+	run, err := s.runStore().GetRun(ctx, id)
 	if err != nil {
 		return nil, 0, err
 	}

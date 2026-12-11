@@ -77,7 +77,7 @@ func (s *Server) requireJobOrItsRuns(ctx context.Context, scope store.TenantScop
 	case !errors.Is(err, store.ErrJobNotFound):
 		return internalError("failed to get job", err)
 	}
-	runs, err := s.store.ListRunsByProjectScoped(ctx, scope, store.RunListFilter{JobID: &jobID, Limit: 1})
+	runs, err := s.runStore().ListRunsByProjectScoped(ctx, scope, store.RunListFilter{JobID: &jobID, Limit: 1})
 	if err != nil {
 		return internalError("failed to list runs", err)
 	}

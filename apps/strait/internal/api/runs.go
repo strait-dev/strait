@@ -77,7 +77,7 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 		return nil, err
 	}
 
-	runs, err := s.store.ListRunsByProjectScoped(ctx, scope, query.storeFilter())
+	runs, err := s.runStore().ListRunsByProjectScoped(ctx, scope, query.storeFilter())
 	if err != nil {
 		return nil, internalError("failed to list runs", err)
 	}
@@ -128,7 +128,7 @@ func (s *Server) moveRunForRequest(ctx context.Context, run *domain.JobRun, from
 	if err != nil {
 		return err
 	}
-	return s.store.UpdateRunStatusScoped(ctx, scope, run.ID, from, to, fields)
+	return s.runStore().UpdateRunStatusScoped(ctx, scope, run.ID, from, to, fields)
 }
 
 // CancelRunRequest is the optional body of a cancel. A body, not a query
@@ -316,7 +316,7 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		if parseErr != nil || seq <= 0 {
 			return nil, huma.Error400BadRequest("from_checkpoint must be a positive integer")
 		}
-		checkpoints, listErr := s.store.ListRunCheckpoints(ctx, input.RunID, 1000, nil)
+		checkpoints, listErr := s.runDataStore().ListRunCheckpoints(ctx, input.RunID, 1000, nil)
 		if listErr != nil {
 			return nil, internalError("failed to list checkpoints", listErr)
 		}
@@ -375,7 +375,7 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, err
 	}
 
-	runs, err := s.store.ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+	runs, err := s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list dead letter runs", err)
 	}
@@ -564,7 +564,7 @@ func (s *Server) lockDeadLetterRuns(ctx context.Context, runIDs []string) error 
 	if err != nil {
 		return err
 	}
-	return s.store.LockDeadLetterRuns(ctx, scope, runIDs)
+	return s.deadLetterStore().LockDeadLetterRuns(ctx, scope, runIDs)
 }
 
 // orderOfIDs is the indexes of ids in the order of the ids, an id named twice in
@@ -585,7 +585,7 @@ func (s *Server) deadLetterRunIDs(ctx context.Context, projectID string, limit i
 	if err != nil {
 		return nil, err
 	}
-	return s.store.ListDeadLetterRunIDs(ctx, scope, limit)
+	return s.deadLetterStore().ListDeadLetterRunIDs(ctx, scope, limit)
 }
 
 func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error) {
@@ -636,7 +636,7 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 		return nil, err
 	}
 
-	children, err := s.store.ListChildRunsScoped(ctx, scope, input.RunID, limit+1, cursor)
+	children, err := s.runStore().ListChildRunsScoped(ctx, scope, input.RunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list children", err)
 	}
@@ -659,7 +659,7 @@ func (s *Server) handleGetDebugBundle(ctx context.Context, input *GetDebugBundle
 		return nil, err
 	}
 
-	bundle, err := s.store.GetDebugBundle(ctx, input.RunID)
+	bundle, err := s.runStore().GetDebugBundle(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
@@ -696,7 +696,7 @@ func (s *Server) handleSetDebugMode(ctx context.Context, input *SetDebugModeInpu
 		return nil, err
 	}
 
-	if err := s.store.UpdateRunDebugMode(ctx, scope, input.RunID, input.Body.DebugMode); err != nil {
+	if err := s.runStore().UpdateRunDebugMode(ctx, scope, input.RunID, input.Body.DebugMode); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
@@ -737,7 +737,7 @@ func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineage
 		return nil, err
 	}
 
-	runs, err := s.store.ListRunLineageScoped(ctx, scope, input.RunID, limit+1, cursor)
+	runs, err := s.runStore().ListRunLineageScoped(ctx, scope, input.RunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list run lineage", err)
 	}
@@ -765,7 +765,7 @@ func (s *Server) handleResetIdempotencyKey(ctx context.Context, input *ResetIdem
 		return nil, err
 	}
 
-	if err := s.store.ResetRunIdempotencyKey(ctx, scope, input.RunID); err != nil {
+	if err := s.runStore().ResetRunIdempotencyKey(ctx, scope, input.RunID); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for idempotency reset")
 		}
@@ -812,7 +812,7 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.RescheduleRun(ctx, scope, input.RunID, req.ScheduledAt, req.Payload); err != nil {
+	if err := s.runStore().RescheduleRun(ctx, scope, input.RunID, req.ScheduledAt, req.Payload); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for rescheduling")
 		}

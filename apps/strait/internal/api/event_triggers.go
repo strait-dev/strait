@@ -356,7 +356,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 			if scopeErr != nil {
 				return nil, scopeErr
 			}
-			if runErr := s.store.UpdateRunStatusScoped(ctx, scope, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
+			if runErr := s.runStore().UpdateRunStatusScoped(ctx, scope, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
 				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, fieldError, runErr)
 			}
 		}

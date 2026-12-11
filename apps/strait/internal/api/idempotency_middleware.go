@@ -163,7 +163,7 @@ func (s *Server) idempotencyFailOpen() bool {
 func (s *Server) runIdempotencyCleanup(parentCtx context.Context, scope store.ProjectScope, compositeKey, keyHash string) {
 	cleanupCtx, cancel := context.WithTimeout(store.ContextWithoutTx(context.WithoutCancel(parentCtx)), s.idempotencyCleanupTimeout())
 	defer cancel()
-	if _, err := s.store.DeleteIdempotencyKey(cleanupCtx, scope, compositeKey); err != nil {
+	if _, err := s.idempotencyStore().DeleteIdempotencyKey(cleanupCtx, scope, compositeKey); err != nil {
 		slog.Warn("idempotency cleanup failed; pending row may block retries until TTL",
 			"idempotency_key_hash", keyHash,
 			fieldProjectID, scope.ProjectID(),
@@ -181,7 +181,7 @@ func (s *Server) runIdempotencyCleanup(parentCtx context.Context, scope store.Pr
 func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, scope store.ProjectScope, compositeKey, keyHash string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), s.idempotencyCleanupTimeout())
 	defer cancel()
-	if _, err := s.store.DeleteIdempotencyKey(ctx, scope, compositeKey); err != nil {
+	if _, err := s.idempotencyStore().DeleteIdempotencyKey(ctx, scope, compositeKey); err != nil {
 		slog.Warn("idempotency release failed inside the request transaction",
 			"idempotency_key_hash", keyHash,
 			fieldProjectID, scope.ProjectID(),
@@ -280,7 +280,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 // serveUnderKey answers from the cache entry, or runs the request when it takes
 // the key.
 func (s *Server) serveUnderKey(w http.ResponseWriter, r *http.Request, next http.Handler, key acquiredKey, requestHash string) {
-	status, respStatus, respHeaders, respBody, err := s.store.TryAcquireIdempotencyKey(r.Context(), key.scope, key.compositeKey, requestHash, idempotencyKeyTTL)
+	status, respStatus, respHeaders, respBody, err := s.idempotencyStore().TryAcquireIdempotencyKey(r.Context(), key.scope, key.compositeKey, requestHash, idempotencyKeyTTL)
 	if err != nil {
 		slog.Error("idempotency key acquire failed",
 			"idempotency_key_hash", key.keyHash,
@@ -457,7 +457,7 @@ func (s *Server) completeKeyInRequestTx(r *http.Request, key acquiredKey, cw *ca
 	// Save the result on the request transaction so it commits with
 	// the work it describes. The crash point sits after the commit,
 	// where a kill used to leave a pending key behind a committed run.
-	if completeErr := s.store.CompleteIdempotencyKey(
+	if completeErr := s.idempotencyStore().CompleteIdempotencyKey(
 		context.WithoutCancel(r.Context()), key.scope, key.compositeKey, cw.statusCode, cw.headers, cw.body.Bytes(),
 	); completeErr != nil {
 		slog.Error("idempotency key complete failed",
@@ -488,7 +488,7 @@ func (s *Server) completeKeyDetached(r *http.Request, key acquiredKey, cw *captu
 		s.idempotencyCleanupTimeout(),
 	)
 	defer completeCancel()
-	if completeErr := s.store.CompleteIdempotencyKey(completeCtx, key.scope, key.compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
+	if completeErr := s.idempotencyStore().CompleteIdempotencyKey(completeCtx, key.scope, key.compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
 		slog.Error("idempotency key complete failed",
 			"idempotency_key_hash", key.keyHash,
 			fieldProjectID, key.projectID,

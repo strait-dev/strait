@@ -98,13 +98,13 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 // internal one, which reads them wherever they are and writes each project under its own scope.
 func (s *Server) readBulkRuns(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
 	if projectIDFromContext(ctx) == "" {
-		return s.store.GetRunsByIDs(ctx, ids)
+		return s.runStore().GetRunsByIDs(ctx, ids)
 	}
 	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetRunsByIDsScoped(ctx, scope, ids)
+	return s.runStore().GetRunsByIDsScoped(ctx, scope, ids)
 }
 
 // cancelSelectedRuns cancels the selected runs one project at a time, each under that project's scope.
@@ -135,7 +135,7 @@ func (s *Server) cancelChildrenOfSelectedRuns(ctx context.Context, ids []string,
 			slog.Error("failed to cancel child runs in bulk", fieldError, err)
 			continue
 		}
-		canceled, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)")
+		canceled, err := s.runStore().CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)")
 		if err != nil {
 			slog.Error("failed to cancel child runs in bulk", fieldProjectID, projectID, fieldError, err)
 			continue
@@ -238,15 +238,15 @@ func (s *Server) runCanceler() jobRunCanceler {
 	if canceler, ok := s.workflowCallback.(jobRunCanceler); ok {
 		return canceler
 	}
-	return storeRunCanceler{store: s.store}
+	return storeRunCanceler{runs: s.runStore()}
 }
 
-type storeRunCanceler struct{ store APIStore }
+type storeRunCanceler struct{ runs RunStore }
 
 func (c storeRunCanceler) CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
-	return c.store.BulkCancelRunsScoped(ctx, scope, ids, finishedAt, reason)
+	return c.runs.BulkCancelRunsScoped(ctx, scope, ids, finishedAt, reason)
 }
 
 func (c storeRunCanceler) CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
-	return c.store.BulkCancelByFilterScoped(ctx, scope, f, now, reason)
+	return c.runs.BulkCancelByFilterScoped(ctx, scope, f, now, reason)
 }

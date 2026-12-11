@@ -28,7 +28,7 @@ func (s *Server) handleListRunCheckpoints(ctx context.Context, input *ListRunChe
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	checkpoints, err := s.store.ListRunCheckpoints(ctx, input.RunID, limit+1, cursor)
+	checkpoints, err := s.runDataStore().ListRunCheckpoints(ctx, input.RunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list run checkpoints", err)
 	}
@@ -60,7 +60,7 @@ func (s *Server) handleListRunOutputs(ctx context.Context, input *ListRunOutputs
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	outputs, err := s.store.ListRunOutputs(ctx, input.RunID, limit+1, cursor)
+	outputs, err := s.runDataStore().ListRunOutputs(ctx, input.RunID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list run outputs", err)
 	}

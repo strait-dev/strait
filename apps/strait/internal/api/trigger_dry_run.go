@@ -152,7 +152,7 @@ func (s *Server) validateDryRunProjectQuota(ctx context.Context, job *domain.Job
 		return err
 	}
 	if projectQuota.MaxQueuedRuns > 0 {
-		queuedRuns, err := s.store.CountProjectQueuedRuns(ctx, job.ProjectID)
+		queuedRuns, err := s.runIntakeStore().CountProjectQueuedRuns(ctx, job.ProjectID)
 		if err != nil {
 			return fmt.Errorf("evaluate project queued quota: %w", err)
 		}
@@ -161,7 +161,7 @@ func (s *Server) validateDryRunProjectQuota(ctx context.Context, job *domain.Job
 		}
 	}
 	if projectQuota.MaxExecutingRuns > 0 {
-		activeRuns, err := s.store.CountProjectActiveRuns(ctx, job.ProjectID)
+		activeRuns, err := s.runIntakeStore().CountProjectActiveRuns(ctx, job.ProjectID)
 		if err != nil {
 			return fmt.Errorf("evaluate project active quota: %w", err)
 		}
@@ -177,7 +177,7 @@ func (s *Server) validateDryRunJobRateLimit(ctx context.Context, job *domain.Job
 		return nil
 	}
 	since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
-	runCount, err := s.store.CountRunsForJobSince(ctx, job.ID, since)
+	runCount, err := s.runIntakeStore().CountRunsForJobSince(ctx, job.ID, since)
 	if err != nil {
 		return fmt.Errorf("evaluate job rate limit: %w", err)
 	}
@@ -193,7 +193,7 @@ func (s *Server) dryRunValidationWarnings(ctx context.Context, job *domain.Job, 
 		return warnings, nil
 	}
 	since := time.Now().Add(-time.Duration(job.DedupWindowSecs) * time.Second)
-	existingRun, err := s.store.FindRecentRunByPayload(ctx, job.ID, payload, since)
+	existingRun, err := s.runIntakeStore().FindRecentRunByPayload(ctx, job.ID, payload, since)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate payload deduplication: %w", err)
 	}

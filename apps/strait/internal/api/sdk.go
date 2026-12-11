@@ -118,7 +118,7 @@ func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
 }
 
 func (s *Server) ensureSDKRunActive(ctx context.Context, runID string) error {
-	if err := s.store.EnsureRunActiveForAttempt(ctx, runTokenScope(ctx), runID, runTokenAttemptFromContext(ctx)); err != nil {
+	if err := s.sdkStore().EnsureRunActiveForAttempt(ctx, runTokenScope(ctx), runID, runTokenAttemptFromContext(ctx)); err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return sdkErr
 		}
@@ -457,7 +457,7 @@ func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogO
 	runID := input.RunID
 	req := input.Body
 	event := sdkLogEvent(runID, req)
-	err := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
+	err := s.sdkStore().InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -488,7 +488,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 		return nil, internalError("failed to marshal progress payload", err)
 	}
 	event := &domain.RunEvent{RunID: runID, Type: domain.EventProgress, Level: wordInfo, Message: req.Message, Data: data}
-	eventErr := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
+	eventErr := s.sdkStore().InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if eventErr != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, eventErr); sdkErr != nil {
 			return nil, sdkErr
@@ -539,7 +539,7 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 			return nil, huma.Error400BadRequest("annotation value too long (max 1024 characters)")
 		}
 	}
-	err := s.store.UpdateRunMetadataForActiveRun(ctx, runTokenScope(ctx), runID, req.Annotations, runTokenAttemptFromContext(ctx))
+	err := s.sdkStore().UpdateRunMetadataForActiveRun(ctx, runTokenScope(ctx), runID, req.Annotations, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -559,7 +559,7 @@ func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput)
 type SDKHeartbeatOutput struct{ Body map[string]string }
 
 func (s *Server) handleSDKHeartbeat(ctx context.Context, input *SDKRunIDInput) (*SDKHeartbeatOutput, error) {
-	err := s.store.UpdateHeartbeatForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
+	err := s.sdkStore().UpdateHeartbeatForActiveRun(ctx, runTokenScope(ctx), input.RunID, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -587,7 +587,7 @@ func (s *Server) handleSDKCheckpoint(ctx context.Context, input *SDKCheckpointIn
 		source = "sdk"
 	}
 	checkpoint := &domain.RunCheckpoint{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, Source: source, State: req.State}
-	if err := s.store.CreateRunCheckpointForActiveRun(ctx, runTokenScope(ctx), checkpoint, runTokenAttemptFromContext(ctx)); err != nil {
+	if err := s.sdkStore().CreateRunCheckpointForActiveRun(ctx, runTokenScope(ctx), checkpoint, runTokenAttemptFromContext(ctx)); err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}

@@ -28,7 +28,7 @@ func (s *Server) handleSDKOutput(ctx context.Context, input *SDKOutputInput) (*S
 		return nil, huma.Error400BadRequest("output schema validation failed: " + err.Error())
 	}
 	output := &domain.RunOutput{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, OutputKey: req.OutputKey, Schema: req.Schema, Value: req.Value}
-	err := s.store.UpsertRunOutputForActiveRun(ctx, runTokenScope(ctx), output, runTokenAttemptFromContext(ctx))
+	err := s.sdkStore().UpsertRunOutputForActiveRun(ctx, runTokenScope(ctx), output, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr

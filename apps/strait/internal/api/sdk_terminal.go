@@ -49,7 +49,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if len(req.Result) > 0 {
 		fields["result"] = req.Result
 	}
-	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
+	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		return nil, s.completeRunError(ctx, runID, err)
 	}
@@ -130,7 +130,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		fieldError:       req.Error,
 		"failure_reason": domain.FailureReasonJobError,
 	}
-	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
+	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		slog.Error("failed to fail run", fieldRunID, runID, fieldError, err)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
