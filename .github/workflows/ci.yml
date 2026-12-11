@@ -216,7 +216,12 @@ jobs:
               go run mvdan.cc/gofumpt@v0.12.0 --version
               go run github.com/bufbuild/buf/cmd/buf@v1.76.0 --version
               ;;
-            race) go test -race -exec true ./... ;;
+            race)
+              # -cover and the tag change what is compiled: the unit job adds
+              # the first and the integration race shards the second.
+              go test -race -cover -exec true ./...
+              go test -race -tags=integration -exec true ./...
+              ;;
             integration) go test -tags=integration -exec true ./... ;;
             crash)
               go build -tags=crash ./...

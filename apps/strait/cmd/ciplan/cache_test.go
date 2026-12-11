@@ -27,7 +27,8 @@ func cacheArms(t *testing.T) map[string]string {
 	for _, arm := range strings.Split(body, ";;") {
 		name, commands, found := strings.Cut(strings.TrimSpace(arm), ")")
 		if found {
-			arms[name] = commands
+			// The last line of an arm ends like the others.
+			arms[name] = commands + "\n"
 		}
 	}
 	matrix := regexp.MustCompile(`flavor: \[([^\]]+)\]`).FindStringSubmatch(job)
@@ -83,5 +84,15 @@ func TestTheCacheJobBuildsWhatTheJobsBuild(t *testing.T) {
 			"test -run ^$ -fuzz ^$ ./a",
 			"test -tags integration -run ^$ -fuzz ^$ ./b",
 		}, lines)
+	})
+
+	t.Run("TOOL-143 the race cache holds the unit build and the integration race build", func(t *testing.T) {
+		t.Parallel()
+		test := jobBlocks(t, repoFile(t, ".github/workflows/test.yml"))
+		require.Contains(t, test["unit"], "go test -json -race -cover ")
+		require.Contains(t, test["integration"], "-tags=integration")
+		require.Contains(t, test["integration"], "args+=(-race)")
+		assert.Contains(t, arms["race"], "go test -race -cover -exec true ./...\n")
+		assert.Contains(t, arms["race"], "go test -race -tags=integration -exec true ./...\n")
 	})
 }
