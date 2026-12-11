@@ -114,10 +114,8 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 		PubSub: &mockPublisher{},
 	})
 	closeOnCleanup(t, srv)
-	require.NoError(t, srv.receiveJobRunEventTrigger(context.
-		Background(), trigger,
-		payload,
-		time.Now().UTC()))
+	require.NoError(t, srv.deliverEventToWait(context.WithValue(context.Background(), ctxProjectIDKey, trigger.ProjectID),
+		trigger, payload, trigger.EventKey))
 	require.True(
 		t, received)
 	require.Equal(t, run.ID, enqueuedRunID)
