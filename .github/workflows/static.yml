@@ -128,9 +128,8 @@ jobs:
               "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/"
               "buf=cd apps/strait && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint"
               # A finding is fixed, or silenced on its line with the invariant
-              # that rules it out. internal/workflow is left out until its
-              # findings are.
-              "nilaway=cd apps/strait && go run go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261207123437-be94db5d41cc -include-pkgs=strait -test=false -exclude-errors-in-files=\"\$PWD/internal/workflow/\" ./..."
+              # that rules it out.
+              "nilaway=cd apps/strait && go run go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261207123437-be94db5d41cc -include-pkgs=strait -test=false ./..."
             )
             if [[ "$HAS_PLAN_TOKEN" == true ]]; then
               # Outside the workspace, where no other check reads it.
