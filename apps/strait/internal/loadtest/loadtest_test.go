@@ -411,7 +411,6 @@ func TestEndurance(t *testing.T) {
 			alert.Severity ==
 				"DEGRADATION",
 		)
-
 	}
 
 	// Check for memory leaks: compare first and last metric snapshots
@@ -431,7 +430,6 @@ func TestEndurance(t *testing.T) {
 
 			2.0,
 		)
-
 	}
 	assert.NoError(t, h.WriteResult("endurance.json",
 
@@ -706,7 +704,6 @@ func TestEnduranceWeekend(t *testing.T) {
 			alert.Severity ==
 				"DEGRADATION",
 		)
-
 	}
 	assert.NoError(t, h.WriteResult("endurance_weekend.json",
 

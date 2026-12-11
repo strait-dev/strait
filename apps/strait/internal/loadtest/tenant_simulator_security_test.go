@@ -28,9 +28,7 @@ func TestTenantSimulator_TimeOfDayMultiplierUsesConfiguredTrough(t *testing.T) {
 		Abs(trough-
 			0.2),
 		0.0001)
-	require.False(t, legacySymmetricTrough <=
-		trough,
-	)
+	require.Greater(t, legacySymmetricTrough, trough)
 	require.LessOrEqual(t, math.
 		Abs(peak-
 			1.0), 0.0001,

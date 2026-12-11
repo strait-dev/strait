@@ -245,9 +245,8 @@ func TestVerifyStraitDispatchSignature_Replay(t *testing.T) {
 
 	err := loadtest.VerifyStraitDispatchSignature(secret, body, req)
 	require.Error(t, err)
-	assert.True(t, strings.Contains(err.
-		Error(),
-		"too old"))
+	assert.Contains(t, err.
+		Error(), "too old")
 }
 
 // TestVerifyStraitDispatchSignature_MissingHeader checks that a missing header is rejected.

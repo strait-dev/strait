@@ -30,12 +30,10 @@ func TestReportGenerator_EmptyInput(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	assert.True(t, strings.Contains(string(
-		htmlData), "<!DOCTYPE html>",
-	))
-	assert.True(t, strings.Contains(string(
-		htmlData), "Strait Capacity Report",
-	))
+	assert.Contains(t, string(
+		htmlData), "<!DOCTYPE html>")
+	assert.Contains(t, string(
+		htmlData), "Strait Capacity Report")
 
 	// Verify JSON was created and is valid
 	jsonPath := filepath.Join(outputDir, "report.json")
@@ -54,7 +52,7 @@ func TestReportGenerator_EmptyInput(t *testing.T) {
 		report.
 			Summary.
 			OverallVerdict)
-	assert.EqualValues(t, 0,
+	assert.Equal(t, 0,
 
 		report.Summary.
 			MaxThroughput,
@@ -111,7 +109,7 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 
 		json.Unmarshal(jsonData,
 			&report))
-	assert.EqualValues(t, 500,
+	assert.Equal(t, 500,
 
 		report.
 			Summary.MaxThroughput,
@@ -120,7 +118,7 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 		report.
 			Throughput,
 	)
-	assert.EqualValues(t, 600,
+	assert.Equal(t, 600,
 
 		report.
 			Throughput.
@@ -258,7 +256,6 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 
 				change.Change,
 			)
-
 		}
 	}
 	assert.True(t, foundThroughput)
@@ -268,9 +265,8 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	assert.True(t, strings.Contains(string(
-		diffHTML), "Load Test Comparison",
-	))
+	assert.Contains(t, string(
+		diffHTML), "Load Test Comparison")
 }
 
 func TestMetricsCollector_StartStop(t *testing.T) {
@@ -334,7 +330,6 @@ func TestMetricsCollector_CollectsGoMetrics(t *testing.T) {
 			Timestamp.
 			IsZero(),
 		)
-
 	}
 }
 
@@ -408,8 +403,7 @@ func TestMetricsCollector_Snapshots(t *testing.T) {
 
 	// Get more snapshots - should have grown
 	snaps2 := mc.Snapshots()
-	assert.False(t, len(snaps2) <=
-		len(snaps1))
+	assert.Greater(t, len(snaps2), len(snaps1))
 	require.NoError(t,
 
 		mc.Stop(),
@@ -460,8 +454,7 @@ func TestLatencyTracker_ReservoirSampling(t *testing.T) {
 			4 ||
 		p50 > expectedMedian*
 			4)
-	assert.False(t, p99 <=
-		p50)
+	assert.Greater(t, p99, p50)
 }
 
 func TestLatencyTracker_Empty(t *testing.T) {

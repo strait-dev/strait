@@ -28,9 +28,9 @@ func TestRampEngine_MarksBreakingStep(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	require.NotEqual(t,
+	require.NotEmpty(t,
 
-		"", result.
+		result.
 			Bottleneck,
 	)
 	require.Len(t, result.

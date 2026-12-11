@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -54,7 +53,7 @@ func TestHarnessGetQueueStats_RejectsHTTPErrorPayload(t *testing.T) {
 	h := NewHarness(HarnessConfig{StraitURL: srv.URL})
 	_, err := h.GetQueueStats(context.Background(), "project-1")
 	require.Error(t, err)
-	require.True(t, strings.Contains(err.Error(), "status 500"))
+	require.Contains(t, err.Error(), "status 500")
 }
 
 func TestHarnessGetQueueStats_RejectsJSONErrorEnvelope(t *testing.T) {
@@ -69,7 +68,7 @@ func TestHarnessGetQueueStats_RejectsJSONErrorEnvelope(t *testing.T) {
 	h := NewHarness(HarnessConfig{StraitURL: srv.URL})
 	_, err := h.GetQueueStats(context.Background(), "project-1")
 	require.Error(t, err)
-	require.True(t, strings.Contains(err.Error(), "stats disabled"))
+	require.Contains(t, err.Error(), "stats disabled")
 }
 
 func TestHarnessGetQueueStats_DecodesValidStats(t *testing.T) {

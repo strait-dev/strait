@@ -56,8 +56,7 @@ func TestWriteMarkdownReport_CreatesFileWithMetrics(t *testing.T) {
 		"circuit breaker stayed closed",
 		"2026-04-12T10:30:00Z",
 	} {
-		assert.True(t, strings.Contains(s,
-			want))
+		assert.Contains(t, s, want)
 	}
 }
 
@@ -74,9 +73,7 @@ func TestWriteMarkdownReport_ZeroValuesRenderNA(t *testing.T) {
 		err)
 
 	s := string(body)
-	assert.True(t, strings.Contains(s,
-		"| Error rate | n/a |",
-	))
+	assert.Contains(t, s, "| Error rate | n/a |")
 }
 
 func TestSafeFilename(t *testing.T) {

@@ -233,7 +233,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		rows, owed = recorded(t, claim.RunID)
 		assert.Equal(t, 1, rows)
 		assert.Zero(t, owed)
-		assert.EqualValues(t, usage.HTTPCostPerRunMicrousd, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
+		assert.Equal(t, usage.HTTPCostPerRunMicrousd, usedTotal(t, testDB.Pool, f.project, usage.MeterComputeCost))
 	})
 
 	t.Run("RUNS-146 a run held at its claim and then canceled is not charged", func(t *testing.T) {

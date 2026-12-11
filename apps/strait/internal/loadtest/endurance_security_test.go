@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -109,11 +108,6 @@ func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
 		err)
 
 	source := string(data)
-	require.True(t, strings.Contains(source,
-		"h.TriggerAndWait(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID",
-	))
-	require.False(t, strings.Contains(source,
-		"h.TriggerJob(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID",
-	),
-	)
+	require.Contains(t, source, "h.TriggerAndWait(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID")
+	require.NotContains(t, source, "h.TriggerJob(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID")
 }

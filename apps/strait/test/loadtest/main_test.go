@@ -507,9 +507,9 @@ func seedWorkflowRun(t *testing.T, projectID string) string {
 	if !ok || wfRunID == "" {
 		wfRunID, _ = resp["workflow_run_id"].(string)
 	}
-	require.NotEqual(t,
+	require.NotEmpty(t,
 
-		"", wfRunID,
+		wfRunID,
 	)
 
 	return wfRunID
@@ -637,9 +637,8 @@ func httpDo(t *testing.T, method, path, body string, extraHeaders http.Header) m
 	defer resp.Body.Close()
 
 	respBody, _ := io.ReadAll(resp.Body)
-	require.False(t, resp.
-		StatusCode >=
-		400,
+	require.Less(t, resp.
+		StatusCode, 400,
 	)
 
 	var result map[string]any
