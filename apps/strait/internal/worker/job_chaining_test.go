@@ -710,7 +710,7 @@ func FuzzPayloadMapping(f *testing.F) {
 	f.Add([]byte(``), []byte(`{"x":"key"}`))
 	f.Add([]byte(`{"a":"b"}`), []byte(``))
 
-	f.Fuzz(func(t *testing.T, result, mapping []byte) {
+	f.Fuzz(func(_ *testing.T, result, mapping []byte) {
 		// Must never panic.
 		_, _ = applyPayloadMapping(json.RawMessage(result), json.RawMessage(mapping))
 	})

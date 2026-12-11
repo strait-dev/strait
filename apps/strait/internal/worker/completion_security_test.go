@@ -309,8 +309,8 @@ func TestMiddleware_EmptyChain(t *testing.T) {
 func TestMiddleware_PanicInHandler(t *testing.T) {
 	t.Parallel()
 
-	panicMW := func(next ExecutionHandler) ExecutionHandler {
-		return func(ctx context.Context, ec *ExecutionContext) {
+	panicMW := func(_ ExecutionHandler) ExecutionHandler {
+		return func(_ context.Context, _ *ExecutionContext) {
 			panic("middleware exploded")
 			// next is never called.
 		}

@@ -345,6 +345,8 @@ func (r stallResult) takenOverBeforeResume() []string {
 // When holdTakeover is set, calls of a later attempt (another process's
 // takeover) stay held until the victim has resumed and had settle to write,
 // so the victim's late writes land while the takeover attempt runs.
+//
+//nolint:unparam // the call sites say how many runs they stall
 func stall(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, prefix string, n int, victim, survivor *Process, pause, settle time.Duration, holdTakeover bool) stallResult {
 	t.Helper()
 	ep.Hold()

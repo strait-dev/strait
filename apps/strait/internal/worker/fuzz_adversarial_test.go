@@ -51,7 +51,7 @@ func FuzzNextRetryDelayWithPolicy_Overflow(f *testing.F) {
 	f.Add(math.MaxInt, math.MaxInt, math.MaxInt)
 	f.Add(1, -1, -1)
 	f.Add(0, 0, 0)
-	f.Fuzz(func(t *testing.T, attempt, initialDelay, maxDelay int) {
+	f.Fuzz(func(_ *testing.T, attempt, initialDelay, maxDelay int) {
 		// Must not panic regardless of input.
 		_ = NextRetryDelayWithPolicy(attempt, domain.RetryBackoffExponential, initialDelay, maxDelay)
 	})

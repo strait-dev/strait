@@ -358,7 +358,7 @@ func FuzzErrorHashCollisions(f *testing.F) {
 	seen := make(map[string]string) // hash -> first input that produced it
 	var collisions int
 
-	f.Fuzz(func(t *testing.T, a, b string) {
+	f.Fuzz(func(_ *testing.T, a, b string) {
 		ha := errorHash(a)
 		hb := errorHash(b)
 

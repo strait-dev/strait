@@ -374,7 +374,7 @@ func TestTraceAdversarial(t *testing.T) {
 		// The header is set (HTTP allows long headers); just verify no panic occurred.
 	})
 
-	t.Run("NullBytesInMetadata", func(t *testing.T) {
+	t.Run("NullBytesInMetadata", func(_ *testing.T) {
 		// Null bytes in strings: Go's json.Marshal escapes them, and
 		// http.Header.Set should not panic.
 		valueWithNull := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\x00evil"

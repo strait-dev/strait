@@ -363,7 +363,7 @@ func FuzzPayloadMappingPath(f *testing.F) {
 		},
 	}
 
-	f.Fuzz(func(t *testing.T, path string) {
+	f.Fuzz(func(_ *testing.T, path string) {
 		// Should never panic.
 		_ = extractPath(result, path)
 	})
@@ -379,7 +379,7 @@ func FuzzPayloadMappingExtract(f *testing.F) {
 	f.Add(`{}`, `{}`)
 	f.Add(`{"k":"v"}`, `not json`)
 
-	f.Fuzz(func(t *testing.T, resultStr, mappingStr string) {
+	f.Fuzz(func(_ *testing.T, resultStr, mappingStr string) {
 		result := json.RawMessage(resultStr)
 		mapping := json.RawMessage(mappingStr)
 		// Should never panic.

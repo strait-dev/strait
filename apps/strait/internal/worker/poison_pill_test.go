@@ -18,6 +18,8 @@ import (
 
 // endpointErrHash returns the error hash for an EndpointError, matching the
 // internal poison-pill hash while keeping the public error string redacted.
+//
+//nolint:unparam // the call sites say which status they hash
 func endpointErrHash(statusCode int, body string) string {
 	return errorHashForError(&domain.EndpointError{StatusCode: statusCode, Body: body})
 }

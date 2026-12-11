@@ -51,6 +51,7 @@ func leasedBackpressure(db *mockDBTX) *Backpressure {
 	}, true)
 }
 
+//nolint:unparam // the call sites name the project they read
 func (b *Backpressure) leasedTokens(projectID string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()

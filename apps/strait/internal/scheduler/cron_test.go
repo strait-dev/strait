@@ -26,7 +26,7 @@ type mockWorkflowTrigger struct {
 	triggerWorkflowFn func(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.WorkflowRun, error)
 }
 
-func (m *mockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
+func (m *mockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
 	if m.triggerWorkflowFn != nil {
 		return m.triggerWorkflowFn(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides)
 	}
@@ -471,7 +471,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 		},
 	}
 	wfCb := &mockWorkflowCallback{
-		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+		onJobRunTerminalFn: func(_ context.Context, _ *domain.JobRun) error {
 			wfCallbackCalled = true
 			return nil
 		},
@@ -1076,7 +1076,7 @@ func FuzzCronExpression(f *testing.F) {
 	f.Add("not a cron")
 	f.Add("* * * * * *")
 
-	f.Fuzz(func(t *testing.T, expr string) {
+	f.Fuzz(func(_ *testing.T, expr string) {
 		if schedule := parseCronSchedule(expr, ""); schedule != nil {
 			_ = schedule.Next(time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC))
 		}

@@ -32,7 +32,7 @@ type testAdvisoryRunner struct {
 	runCalls int
 }
 
-func (r *testAdvisoryRunner) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (bool, error) {
+func (r *testAdvisoryRunner) RunWithAdvisoryLock(ctx context.Context, _ int64, fn func(context.Context) error) (bool, error) {
 	r.runCalls++
 	if !r.acquired {
 		return false, nil

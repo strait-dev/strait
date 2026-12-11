@@ -411,7 +411,7 @@ func TestAutoRotateAPIKeys_MarkRotatedFailsRevokesStandaloneKey(t *testing.T) {
 		markRotatedFn: func(context.Context, string, string, time.Time) error {
 			return context.Canceled
 		},
-		revokeAPIKeyFn: func(_ context.Context, id string) error {
+		revokeAPIKeyFn: func(_ context.Context, _ string) error {
 			revokeCalled.Add(1)
 			return nil
 		},
@@ -616,7 +616,7 @@ func TestAutoRotateAPIKeys_WebhookFailureRevokesNewKeyKeepsOldActive_ACC055(t *t
 			marked.Add(1)
 			return nil
 		},
-		revokeAPIKeyFn: func(_ context.Context, id string) error {
+		revokeAPIKeyFn: func(_ context.Context, _ string) error {
 			revoked.Add(1)
 			return nil
 		},

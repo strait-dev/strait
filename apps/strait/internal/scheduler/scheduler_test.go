@@ -167,7 +167,7 @@ func (m *mockSchedulerStore) MoveRuns(ctx context.Context, moves []store.RunMove
 	return m.reaper.MoveRuns(ctx, moves)
 }
 
-func (m *mockSchedulerStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope, ids []string) (map[string]*domain.Job, error) {
+func (m *mockSchedulerStore) GetJobsByIDs(_ context.Context, _ store.SystemScope, ids []string) (map[string]*domain.Job, error) {
 	return make(map[string]*domain.Job, len(ids)), nil
 }
 

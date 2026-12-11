@@ -200,7 +200,7 @@ func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 
 	t.Run("a database that is down is not asked once for every run", func(t *testing.T) {
 		t.Parallel()
-		runs := lo.Times(50, func(i int) domain.JobRun { return staleRun(lo.RandomString(8, lo.LettersCharset), "job-1", 1) })
+		runs := lo.Times(50, func(_ int) domain.JobRun { return staleRun(lo.RandomString(8, lo.LettersCharset), "job-1", 1) })
 		s := staleStore(runs...)
 		s.down = errors.New("connection refused")
 

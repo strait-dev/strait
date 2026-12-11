@@ -55,7 +55,7 @@ func FuzzAnomalyMonitor_ZScore(f *testing.F) {
 	f.Add(int64(math.MaxInt64), int64(0), int64(1))
 	f.Add(int64(1), int64(1), int64(1))
 
-	f.Fuzz(func(t *testing.T, a, b, c int64) {
+	f.Fuzz(func(_ *testing.T, a, b, c int64) {
 		s := &mockAnomalyMonitorStore{
 			listOrgIDsWithCostFn: func(context.Context) ([]string, error) {
 				return []string{"org-fuzz"}, nil
@@ -85,7 +85,7 @@ func FuzzCronScheduler_NextSchedule(f *testing.F) {
 	f.Add("59 23 31 12 7")
 	f.Add("-1 -1 -1 -1 -1")
 
-	f.Fuzz(func(t *testing.T, expr string) {
+	f.Fuzz(func(_ *testing.T, expr string) {
 		ctx := context.Background()
 		s := &mockCronStore{
 			listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {

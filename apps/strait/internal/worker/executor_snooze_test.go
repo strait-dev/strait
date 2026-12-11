@@ -394,7 +394,7 @@ func TestSnoozeRun_EmitsEventSnoozed(t *testing.T) {
 func TestSnoozeRun_UpdateStatusError_NoEmit(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{
-		updateRunStatusFn: func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errForcedFailure
 		},
 	}

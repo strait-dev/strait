@@ -110,7 +110,7 @@ func TestDISP139_SecretsLoadFailure(t *testing.T) {
 	t.Parallel()
 
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { hits.Add(1) }))
 	t.Cleanup(srv.Close)
 
 	var failures atomic.Int32

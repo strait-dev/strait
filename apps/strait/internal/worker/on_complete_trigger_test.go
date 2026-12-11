@@ -134,7 +134,7 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 		domain.RunStateCanceled,
 		domain.RunStateDeadLetter,
 	} {
-		t.Run(string(status), func(t *testing.T) {
+		t.Run(string(status), func(_ *testing.T) {
 			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: status}
 			job := &domain.Job{
 				ID:                        "job-1",

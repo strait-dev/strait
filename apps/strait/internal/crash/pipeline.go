@@ -495,22 +495,22 @@ func (p pipelineSnapshot) allTerminal() bool {
 // WaitPipelinesFinished polls until every pipeline run and every job run of
 // the project is terminal or timeout passes, then checks the invariants.
 // accepted maps each pipeline trigger key to the run ID the trigger returned.
-// Every finished pipeline run and job run must have completed unless opts
-// allow its state.
+// Every finished pipeline run must have completed. Every finished job run must
+// have completed unless opts allow its state.
 func (s *Stack) WaitPipelinesFinished(ctx context.Context, accepted map[string]string, timeout time.Duration, opts ...CheckOption) (PipelineReport, error) {
 	snap, took, err := pollUntil(ctx, timeout, s.readPipelineSnapshot, pipelineSnapshot.allTerminal)
 	if err != nil {
 		return PipelineReport{}, err
 	}
 	o := newCheckOptions(opts)
-	rep := s.checkPipelines(snap.pipes, accepted, o)
+	rep := s.checkPipelines(snap.pipes, accepted)
 	rep.Jobs = s.check(snap.runs, nil, o)
 	rep.RecoveryTime = took
 	rep.Jobs.RecoveryTime = took
 	return rep, nil
 }
 
-func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]string, opts checkOptions) PipelineReport {
+func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]string) PipelineReport {
 	rep := PipelineReport{
 		Accepted:           len(accepted),
 		Created:            len(pipes),

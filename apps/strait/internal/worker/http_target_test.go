@@ -55,6 +55,7 @@ func newTargetExecutor(t *testing.T, store *mockExecutorStore, client *http.Clie
 	return exec
 }
 
+//nolint:unparam // the check names the secret it verifies with
 func verifyDispatchSignature(secret, timestamp, runID string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp + "." + runID + "." + string(body)))
@@ -167,6 +168,7 @@ type redirectFixture struct {
 	followed *atomic.Int32
 }
 
+//nolint:unparam // the call sites say which scheme they redirect to
 func newRedirectFixture(t *testing.T, code int, tlsTarget bool, locationScheme string) redirectFixture {
 	t.Helper()
 	var followed atomic.Int32
@@ -344,7 +346,7 @@ func TestDISP069_UnopenableSigningSecret(t *testing.T) {
 	t.Run("DISP-069 a decrypt failure sends no request and fails the run as a system error", func(t *testing.T) {
 		t.Parallel()
 		var hits atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 			hits.Add(1)
 		}))
 		t.Cleanup(srv.Close)
@@ -516,7 +518,7 @@ func TestDISP076_HeaderInjectionIsRefused(t *testing.T) {
 		t.Run("DISP-076 "+name+": no request is sent and the error says only that a header is invalid", func(t *testing.T) {
 			t.Parallel()
 			var hits atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
 				assert.Empty(t, r.Header.Values("X-Injected"))
 			}))
@@ -748,7 +750,7 @@ func TestDISP087_AttemptTimeoutOrder(t *testing.T) {
 
 	t.Run("DISP-087 the client-level default is a ceiling over a longer job timeout", func(t *testing.T) {
 		t.Parallel()
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			select {
 			case <-time.After(2 * time.Second):
 			case <-r.Context().Done():
@@ -829,7 +831,7 @@ func TestDISP091_092_093_ResponseBodyLimits(t *testing.T) {
 	t.Run("DISP-092 a gzip body that expands past the limit is limited after decompression", func(t *testing.T) {
 		t.Parallel()
 		var wire int
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			var buf bytes.Buffer
 			zw := gzip.NewWriter(&buf)
 			_, _ = zw.Write(bytes.Repeat([]byte("z"), 64<<20)) // 64 MiB of zeros compresses to about 64 KiB

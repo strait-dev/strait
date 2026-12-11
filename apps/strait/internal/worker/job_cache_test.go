@@ -730,7 +730,7 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 
 	var healthCalls atomic.Int64
 	store := &mockExecutorStore{
-		getJobHealthStatsFn: func(_ context.Context, jobID string, _ time.Time) (*orcstore.JobHealthStats, error) {
+		getJobHealthStatsFn: func(_ context.Context, _ string, _ time.Time) (*orcstore.JobHealthStats, error) {
 			healthCalls.Add(1)
 			return &orcstore.JobHealthStats{TotalRuns: 10, HealthScore: 99}, nil
 		},

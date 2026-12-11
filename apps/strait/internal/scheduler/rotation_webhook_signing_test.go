@@ -24,7 +24,7 @@ type stubSecretDecryptor struct {
 	err       error
 }
 
-func (s stubSecretDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
+func (s stubSecretDecryptor) Decrypt(_ []byte) ([]byte, error) {
 	if s.err != nil {
 		return nil, s.err
 	}

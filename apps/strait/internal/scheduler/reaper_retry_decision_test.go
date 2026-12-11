@@ -30,7 +30,7 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 	}{
 		{
 			name: "DUR-089 the job lookup fails",
-			store: func(crashed *atomic.Int32) *mockReaperStore {
+			store: func(_ *atomic.Int32) *mockReaperStore {
 				return &mockReaperStore{
 					getJobFn: func(context.Context, string) (*domain.Job, error) { return nil, errTransient },
 				}
