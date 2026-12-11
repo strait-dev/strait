@@ -45,10 +45,6 @@ func newCachedAPIKeyResolver(client redis.Cmdable, ttl time.Duration, fallback a
 	}
 }
 
-func (r *cachedAPIKeyResolver) cacheEnabled() bool {
-	return r != nil && r.tier != nil
-}
-
 func (r *cachedAPIKeyResolver) LookupAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error) {
 	if !r.cacheEnabled() {
 		if r == nil || r.fallback == nil {
@@ -65,4 +61,8 @@ func (r *cachedAPIKeyResolver) LookupAPIKeyByHash(ctx context.Context, keyHash s
 		return nil, err
 	}
 	return got.Value, nil
+}
+
+func (r *cachedAPIKeyResolver) cacheEnabled() bool {
+	return r != nil && r.tier != nil
 }

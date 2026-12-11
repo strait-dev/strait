@@ -52,10 +52,6 @@ func (c *jobDependencyCache) Stop() {
 	c.tier.Stop()
 }
 
-func (c *jobDependencyCache) cacheEnabled() bool {
-	return c != nil && c.tier != nil
-}
-
 func newJobDependencyCacheL2(dep apiCacheDeps) straitcache.L2[jobDepsCacheKey, []domain.JobDependency] {
 	if dep.Redis == nil {
 		return nil
@@ -162,6 +158,10 @@ func (c *jobDependencyCache) RefreshJob(
 			c.bus,
 		)
 	}
+}
+
+func (c *jobDependencyCache) cacheEnabled() bool {
+	return c != nil && c.tier != nil
 }
 
 func jobDependencyCacheableLimit(limit int) bool {

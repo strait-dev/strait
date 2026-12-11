@@ -25,12 +25,6 @@ type fakeBatchResults struct {
 	queued []*pgx.QueuedQuery
 }
 
-func (r *fakeBatchResults) next() *pgx.QueuedQuery {
-	query := r.queued[0]
-	r.queued = r.queued[1:]
-	return query
-}
-
 func (r *fakeBatchResults) Exec() (pgconn.CommandTag, error) {
 	query := r.next()
 	if strings.HasPrefix(query.SQL, "SELECT set_config(") {
@@ -45,6 +39,12 @@ func (r *fakeBatchResults) QueryRow() pgx.Row {
 }
 
 func (r *fakeBatchResults) Close() error { return nil }
+
+func (r *fakeBatchResults) next() *pgx.QueuedQuery {
+	query := r.queued[0]
+	r.queued = r.queued[1:]
+	return query
+}
 
 func (d *openTaskDB) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	return fakeBatch(ctx, d, batch)

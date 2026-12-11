@@ -104,14 +104,6 @@ func (c *permissionCache) Stop() {
 	c.inner.Stop()
 }
 
-func (c *permissionCache) cacheEnabled() bool {
-	return c != nil && !c.disabled && c.inner != nil
-}
-
-func (c *permissionCache) key(projectID, userID string) string {
-	return projectID + "\x00" + userID
-}
-
 func (c *permissionCache) Get(projectID, userID string) ([]string, bool) {
 	return c.GetContext(cacheMetricsContext, projectID, userID)
 }
@@ -238,6 +230,14 @@ func (c *permissionCache) InvalidateProject(ctx context.Context, projectID strin
 	if c.bus != nil {
 		_ = c.bus.PublishInvalidate(ctx, permissionProjectCacheNamespace, projectID, version)
 	}
+}
+
+func (c *permissionCache) cacheEnabled() bool {
+	return c != nil && !c.disabled && c.inner != nil
+}
+
+func (c *permissionCache) key(projectID, userID string) string {
+	return projectID + "\x00" + userID
 }
 
 func (c *permissionCache) invalidateProjectLocal(ctx context.Context, projectID string) {

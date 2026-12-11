@@ -1352,15 +1352,6 @@ func newBufferedResponseWriter(maxBytes int) *bufferedResponseWriter { //nolint:
 	return &bufferedResponseWriter{header: make(http.Header), body: body, status: http.StatusOK, maxBytes: maxBytes}
 }
 
-// release returns the buffer. The writer must not be used afterwards.
-func (w *bufferedResponseWriter) release() {
-	if w.body != nil && w.body.Cap() <= maxPooledResponseBytes {
-		w.body.Reset()
-		responseBuffers.Put(w.body)
-	}
-	w.body = nil
-}
-
 func (w *bufferedResponseWriter) Header() http.Header {
 	return w.header
 }
@@ -1399,6 +1390,15 @@ func (w *bufferedResponseWriter) FlushTo(dst http.ResponseWriter) {
 	}
 	dst.WriteHeader(w.status)
 	_, _ = dst.Write(w.body.Bytes())
+}
+
+// release returns the buffer. The writer must not be used afterwards.
+func (w *bufferedResponseWriter) release() {
+	if w.body != nil && w.body.Cap() <= maxPooledResponseBytes {
+		w.body.Reset()
+		responseBuffers.Put(w.body)
+	}
+	w.body = nil
 }
 
 // apiVersionHeader injects X-API-Version into every response.

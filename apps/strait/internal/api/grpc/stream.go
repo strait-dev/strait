@@ -98,36 +98,6 @@ func subscribeRequiredWorkerControlChannel(ctx context.Context, pub pubsub.Publi
 	return sub, nil
 }
 
-func (s *workerService) ensureAPIKeyControlSubscriptions(
-	ctx context.Context,
-	apiKeyID string,
-	revokeSub *pubsub.Subscription,
-	expireSub *pubsub.Subscription,
-) (*pubsub.Subscription, *pubsub.Subscription, error) {
-	// The API key context is refreshed after the registration receive, so this
-	// helper is safe to call both before and after the first worker message.
-	if apiKeyID == "" {
-		return revokeSub, expireSub, nil
-	}
-	if revokeSub == nil {
-		revokeChannel := apiKeyRevokedChannel(apiKeyID)
-		sub, err := subscribeRequiredWorkerControlChannel(ctx, s.pub, revokeChannel, "api key revocation")
-		if err != nil {
-			return nil, expireSub, err
-		}
-		revokeSub = sub
-	}
-	if expireSub == nil {
-		expireChannel := apiKeyExpiresChannel(apiKeyID)
-		sub, err := subscribeRequiredWorkerControlChannel(ctx, s.pub, expireChannel, "api key expiry")
-		if err != nil {
-			return revokeSub, nil, err
-		}
-		expireSub = sub
-	}
-	return revokeSub, expireSub, nil
-}
-
 // workerService implements workerv1.WorkerServiceServer.
 type workerService struct {
 	queries         *store.Queries
@@ -311,6 +281,36 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	handlerGate.closeAndWait()
 	s.cleanupRegistration(projectID, reg.WorkerId, myToken)
 	return firstErr
+}
+
+func (s *workerService) ensureAPIKeyControlSubscriptions(
+	ctx context.Context,
+	apiKeyID string,
+	revokeSub *pubsub.Subscription,
+	expireSub *pubsub.Subscription,
+) (*pubsub.Subscription, *pubsub.Subscription, error) {
+	// The API key context is refreshed after the registration receive, so this
+	// helper is safe to call both before and after the first worker message.
+	if apiKeyID == "" {
+		return revokeSub, expireSub, nil
+	}
+	if revokeSub == nil {
+		revokeChannel := apiKeyRevokedChannel(apiKeyID)
+		sub, err := subscribeRequiredWorkerControlChannel(ctx, s.pub, revokeChannel, "api key revocation")
+		if err != nil {
+			return nil, expireSub, err
+		}
+		revokeSub = sub
+	}
+	if expireSub == nil {
+		expireChannel := apiKeyExpiresChannel(apiKeyID)
+		sub, err := subscribeRequiredWorkerControlChannel(ctx, s.pub, expireChannel, "api key expiry")
+		if err != nil {
+			return revokeSub, nil, err
+		}
+		expireSub = sub
+	}
+	return revokeSub, expireSub, nil
 }
 
 type workerStreamLoopConfig struct {

@@ -26,21 +26,6 @@ type openTaskDB struct {
 	lookups int
 }
 
-func (d *openTaskDB) setOpen(runID, projectID, workerID string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.open == nil {
-		d.open = map[string]string{}
-	}
-	d.open[runID] = projectID + "/" + workerID
-}
-
-func (d *openTaskDB) lookupCount() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.lookups
-}
-
 func (d *openTaskDB) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -62,6 +47,21 @@ func (d *openTaskDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, e
 
 func (d *openTaskDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return nil, pgx.ErrNoRows
+}
+
+func (d *openTaskDB) setOpen(runID, projectID, workerID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.open == nil {
+		d.open = map[string]string{}
+	}
+	d.open[runID] = projectID + "/" + workerID
+}
+
+func (d *openTaskDB) lookupCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.lookups
 }
 
 type scanResult struct{ err error }

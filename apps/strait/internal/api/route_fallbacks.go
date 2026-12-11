@@ -98,6 +98,16 @@ func (t *timeoutResponseWriter) Write(p []byte) (int, error) {
 	return t.ResponseWriter.Write(p)
 }
 
+func (t *timeoutResponseWriter) Flush() {
+	if f, ok := t.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (t *timeoutResponseWriter) Unwrap() http.ResponseWriter {
+	return t.ResponseWriter
+}
+
 func (t *timeoutResponseWriter) writeTimeout() {
 	t.wrote = true
 	t.timedOut = true
@@ -108,14 +118,4 @@ func (t *timeoutResponseWriter) writeTimeout() {
 		Code:    ErrorCodeGatewayTimeout,
 		Message: "request timed out",
 	})
-}
-
-func (t *timeoutResponseWriter) Flush() {
-	if f, ok := t.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func (t *timeoutResponseWriter) Unwrap() http.ResponseWriter {
-	return t.ResponseWriter
 }

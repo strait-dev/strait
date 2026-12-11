@@ -28,10 +28,6 @@ type fencedOnlyStore struct {
 	calls []fencedCall
 }
 
-func (f *fencedOnlyStore) record(method string, scope store.ProjectScope, attempt int) {
-	f.calls = append(f.calls, fencedCall{method: method, project: scope.ProjectID(), attempt: attempt})
-}
-
 func (f *fencedOnlyStore) UpsertRunStateForActiveRun(_ context.Context, scope store.ProjectScope, _ *domain.RunState, attempt int) error {
 	f.record("UpsertRunStateForActiveRun", scope, attempt)
 	return nil
@@ -60,6 +56,10 @@ func (f *fencedOnlyStore) ListRunState(context.Context, string) ([]domain.RunSta
 func (f *fencedOnlyStore) UpdateHeartbeat(context.Context, string) error {
 	f.t.Error("the SDK wrote a heartbeat through the unfenced call")
 	return nil
+}
+
+func (f *fencedOnlyStore) record(method string, scope store.ProjectScope, attempt int) {
+	f.calls = append(f.calls, fencedCall{method: method, project: scope.ProjectID(), attempt: attempt})
 }
 
 // TestDB008_SDKCallsAreFencedByTheTokensProjectAndAttempt covers DB-008 on the SDK plane: a handler

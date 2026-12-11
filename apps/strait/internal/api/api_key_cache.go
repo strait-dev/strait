@@ -74,23 +74,12 @@ func (c *apiKeyCache) Stop() {
 	c.tier.Stop()
 }
 
-func (c *apiKeyCache) cacheEnabled() bool {
-	return c != nil && c.tier != nil
-}
-
 func (c *apiKeyCache) Get(
 	ctx context.Context,
 	keyHash string,
 	loader func(context.Context, string) (*domain.APIKey, error),
 ) (*domain.APIKey, error) {
 	return c.GetPrefetched(ctx, keyHash, loader, nil)
-}
-
-func (c *apiKeyCache) keyHints() *keyProjectHints {
-	if c == nil {
-		return nil
-	}
-	return c.hints
 }
 
 // QueueGet adds the shared-cache read of a key to pipe. It returns nil when the
@@ -153,4 +142,15 @@ func (c *apiKeyCache) InvalidateWithVersion(ctx context.Context, keyHash string,
 		cacheVersionBarrier(version),
 		c.bus,
 	)
+}
+
+func (c *apiKeyCache) cacheEnabled() bool {
+	return c != nil && c.tier != nil
+}
+
+func (c *apiKeyCache) keyHints() *keyProjectHints {
+	if c == nil {
+		return nil
+	}
+	return c.hints
 }

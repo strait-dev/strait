@@ -161,10 +161,6 @@ type idCheckedRouter struct {
 
 var _ chi.Router = idCheckedRouter{}
 
-func (c idCheckedRouter) endpoint() chi.Router {
-	return c.Router.With(append([]func(http.Handler) http.Handler{c.check}, c.inline...)...)
-}
-
 func (c idCheckedRouter) With(middlewares ...func(http.Handler) http.Handler) chi.Router {
 	c.inline = append(slices.Clone(c.inline), middlewares...)
 	return c
@@ -221,6 +217,10 @@ func (c idCheckedRouter) Patch(pattern string, h http.HandlerFunc) { c.endpoint(
 func (c idCheckedRouter) Post(pattern string, h http.HandlerFunc)  { c.endpoint().Post(pattern, h) }
 func (c idCheckedRouter) Put(pattern string, h http.HandlerFunc)   { c.endpoint().Put(pattern, h) }
 func (c idCheckedRouter) Trace(pattern string, h http.HandlerFunc) { c.endpoint().Trace(pattern, h) }
+
+func (c idCheckedRouter) endpoint() chi.Router {
+	return c.Router.With(append([]func(http.Handler) http.Handler{c.check}, c.inline...)...)
+}
 
 // checkIDList refuses a request whose list of ids holds something that is no
 // UUID, the empty string included, before any statement runs: one such value

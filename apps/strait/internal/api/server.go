@@ -734,44 +734,6 @@ type Server struct {
 	drainCancel      context.CancelFunc
 }
 
-// acquireSSEConn attempts to reserve an SSE connection slot for the given project.
-// Returns false if either the global or per-project limit would be exceeded.
-func (s *Server) acquireSSEConn(projectID string) bool {
-	maxGlobal := s.config.SSEMaxConns
-	if maxGlobal <= 0 {
-		maxGlobal = 5000
-	}
-	maxProject := s.config.SSEMaxConnsPerProject
-	if maxProject <= 0 {
-		maxProject = 100
-	}
-
-	if !atomicIncrementBelow(&s.sseGlobalConns, maxGlobal) {
-		return false
-	}
-
-	counter := s.projectSSECounter(projectID)
-	if !atomicIncrementBelow(counter, maxProject) {
-		s.sseGlobalConns.Add(-1)
-		return false
-	}
-	return true
-}
-
-// releaseSSEConn releases an SSE connection slot for the given project.
-func (s *Server) releaseSSEConn(projectID string) {
-	s.sseGlobalConns.Add(-1)
-	counter := s.projectSSECounter(projectID)
-	counter.Add(-1)
-}
-
-// projectSSECounter returns the per-project SSE connection counter,
-// creating one if it does not exist.
-func (s *Server) projectSSECounter(projectID string) *atomic.Int64 {
-	val, _ := s.sseProjectConns.LoadOrStore(projectID, &atomic.Int64{})
-	return val.(*atomic.Int64) //nolint:forcetypeassert // LoadOrStore above is the only writer of this map.
-}
-
 func atomicIncrementBelow(counter *atomic.Int64, limit int64) bool {
 	for {
 		current := counter.Load()
@@ -782,27 +744,6 @@ func atomicIncrementBelow(counter *atomic.Int64, limit int64) bool {
 			return true
 		}
 	}
-}
-
-// analytics returns the ClickHouse analytics store when available, falling back to Postgres.
-func (s *Server) analytics() AnalyticsStore {
-	if s.analyticsStore != nil {
-		return s.analyticsStore
-	}
-	if as, ok := s.store.(AnalyticsStore); ok {
-		return as
-	}
-	return nil
-}
-
-// requireAnalytics returns the analytics store or an error suitable for huma
-// handlers when no analytics backend is configured.
-func (s *Server) requireAnalytics() (AnalyticsStore, error) {
-	a := s.analytics()
-	if a == nil {
-		return nil, huma.Error503ServiceUnavailable("analytics store unavailable")
-	}
-	return a, nil
 }
 
 // Encryptor encrypts and decrypts byte slices (used for event source signature secrets).
@@ -1044,86 +985,6 @@ func NewServer(deps ServerDeps) *Server {
 	return srv
 }
 
-func (s *Server) dbBackpressure(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isOperationalHealthPath(r.URL.Path) || s.dbAdmission == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		class := dbAdmissionClassOf(r)
-		if s.poolBackpressure != nil && s.poolBackpressure.Shedding() {
-			// The pool is already slow to hand out connections, so waiting in
-			// line would only add to it.
-			s.shedForDatabase(w, r, class, dbAdmissionVerdict{
-				Reason:            dbBackpressureReasonAcquireWait,
-				RetryAfterSeconds: s.dbAdmission.retryAfter(class),
-			})
-			return
-		}
-		ticket, verdict := s.dbAdmission.acquire(r.Context(), class)
-		s.recordDBAdmission(r.Context(), class, verdict)
-		if !verdict.Admitted {
-			if verdict.Reason == dbBackpressureReasonCanceled {
-				return
-			}
-			s.shedForDatabase(w, r, class, verdict)
-			return
-		}
-		defer ticket.Release()
-		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
-	})
-}
-
-func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, class dbAdmissionClass, verdict dbAdmissionVerdict) {
-	if s.metrics != nil && s.metrics.DBBackpressureShed != nil {
-		s.metrics.DBBackpressureShed.Add(r.Context(), 1, metric.WithAttributes(
-			attribute.String("reason", string(verdict.Reason)),
-			attribute.String("class", class.String()),
-		))
-	}
-	retryAfter := max(verdict.RetryAfterSeconds, 1)
-	w.Header().Set(headerRetryAfter, strconv.Itoa(retryAfter))
-	respondError(w, r, http.StatusTooManyRequests, APIError{
-		Code:    ErrorCodeRateLimited,
-		Message: "database admission control throttled",
-		Details: []string{
-			"retry_after_seconds=" + strconv.Itoa(retryAfter),
-		},
-	})
-}
-
-func (s *Server) recordDBAdmission(ctx context.Context, class dbAdmissionClass, verdict dbAdmissionVerdict) {
-	if s.metrics == nil || verdict.Reason == dbBackpressureReasonCanceled {
-		return
-	}
-	classAttr := attribute.String("class", class.String())
-	if verdict.Waited > 0 && s.metrics.DBAdmissionWait != nil {
-		outcome := "shed"
-		if verdict.Admitted {
-			outcome = "admitted"
-		}
-		s.metrics.DBAdmissionWait.Record(ctx, verdict.Waited.Seconds(),
-			metric.WithAttributes(classAttr, attribute.String("outcome", outcome)))
-	}
-	if verdict.Waited > 0 && s.metrics.DBAdmissionQueueDepth != nil {
-		s.metrics.DBAdmissionQueueDepth.Record(ctx, int64(verdict.QueueDepth), metric.WithAttributes(classAttr))
-	}
-}
-
-func (s *Server) dbAdmissionConfig() dbAdmissionConfig {
-	cfg := dbAdmissionConfig{
-		Stats:          func() PoolBackpressureStats { return poolBackpressureStats(s.poolStatter) },
-		ReadThreshold:  0.85,
-		WriteThreshold: 0.9,
-	}
-	if s.config != nil {
-		cfg.ReadThreshold = validOccupancy(s.config.DBBackpressureReadOccupancyThreshold, cfg.ReadThreshold)
-		cfg.WriteThreshold = validOccupancy(s.config.DBBackpressureOccupancyThreshold, cfg.WriteThreshold)
-		cfg.MaxWait = s.config.DBBackpressureMaxWait
-	}
-	return cfg
-}
-
 func validOccupancy(value, fallback float64) float64 {
 	if value <= 0 || value > 1 {
 		return fallback
@@ -1236,6 +1097,145 @@ func (s *Server) Close() {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
+}
+
+// acquireSSEConn attempts to reserve an SSE connection slot for the given project.
+// Returns false if either the global or per-project limit would be exceeded.
+func (s *Server) acquireSSEConn(projectID string) bool {
+	maxGlobal := s.config.SSEMaxConns
+	if maxGlobal <= 0 {
+		maxGlobal = 5000
+	}
+	maxProject := s.config.SSEMaxConnsPerProject
+	if maxProject <= 0 {
+		maxProject = 100
+	}
+
+	if !atomicIncrementBelow(&s.sseGlobalConns, maxGlobal) {
+		return false
+	}
+
+	counter := s.projectSSECounter(projectID)
+	if !atomicIncrementBelow(counter, maxProject) {
+		s.sseGlobalConns.Add(-1)
+		return false
+	}
+	return true
+}
+
+// releaseSSEConn releases an SSE connection slot for the given project.
+func (s *Server) releaseSSEConn(projectID string) {
+	s.sseGlobalConns.Add(-1)
+	counter := s.projectSSECounter(projectID)
+	counter.Add(-1)
+}
+
+// projectSSECounter returns the per-project SSE connection counter,
+// creating one if it does not exist.
+func (s *Server) projectSSECounter(projectID string) *atomic.Int64 {
+	val, _ := s.sseProjectConns.LoadOrStore(projectID, &atomic.Int64{})
+	return val.(*atomic.Int64) //nolint:forcetypeassert // LoadOrStore above is the only writer of this map.
+}
+
+// analytics returns the ClickHouse analytics store when available, falling back to Postgres.
+func (s *Server) analytics() AnalyticsStore {
+	if s.analyticsStore != nil {
+		return s.analyticsStore
+	}
+	if as, ok := s.store.(AnalyticsStore); ok {
+		return as
+	}
+	return nil
+}
+
+// requireAnalytics returns the analytics store or an error suitable for huma
+// handlers when no analytics backend is configured.
+func (s *Server) requireAnalytics() (AnalyticsStore, error) {
+	a := s.analytics()
+	if a == nil {
+		return nil, huma.Error503ServiceUnavailable("analytics store unavailable")
+	}
+	return a, nil
+}
+
+func (s *Server) dbBackpressure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isOperationalHealthPath(r.URL.Path) || s.dbAdmission == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		class := dbAdmissionClassOf(r)
+		if s.poolBackpressure != nil && s.poolBackpressure.Shedding() {
+			// The pool is already slow to hand out connections, so waiting in
+			// line would only add to it.
+			s.shedForDatabase(w, r, class, dbAdmissionVerdict{
+				Reason:            dbBackpressureReasonAcquireWait,
+				RetryAfterSeconds: s.dbAdmission.retryAfter(class),
+			})
+			return
+		}
+		ticket, verdict := s.dbAdmission.acquire(r.Context(), class)
+		s.recordDBAdmission(r.Context(), class, verdict)
+		if !verdict.Admitted {
+			if verdict.Reason == dbBackpressureReasonCanceled {
+				return
+			}
+			s.shedForDatabase(w, r, class, verdict)
+			return
+		}
+		defer ticket.Release()
+		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
+	})
+}
+
+func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, class dbAdmissionClass, verdict dbAdmissionVerdict) {
+	if s.metrics != nil && s.metrics.DBBackpressureShed != nil {
+		s.metrics.DBBackpressureShed.Add(r.Context(), 1, metric.WithAttributes(
+			attribute.String("reason", string(verdict.Reason)),
+			attribute.String("class", class.String()),
+		))
+	}
+	retryAfter := max(verdict.RetryAfterSeconds, 1)
+	w.Header().Set(headerRetryAfter, strconv.Itoa(retryAfter))
+	respondError(w, r, http.StatusTooManyRequests, APIError{
+		Code:    ErrorCodeRateLimited,
+		Message: "database admission control throttled",
+		Details: []string{
+			"retry_after_seconds=" + strconv.Itoa(retryAfter),
+		},
+	})
+}
+
+func (s *Server) recordDBAdmission(ctx context.Context, class dbAdmissionClass, verdict dbAdmissionVerdict) {
+	if s.metrics == nil || verdict.Reason == dbBackpressureReasonCanceled {
+		return
+	}
+	classAttr := attribute.String("class", class.String())
+	if verdict.Waited > 0 && s.metrics.DBAdmissionWait != nil {
+		outcome := "shed"
+		if verdict.Admitted {
+			outcome = "admitted"
+		}
+		s.metrics.DBAdmissionWait.Record(ctx, verdict.Waited.Seconds(),
+			metric.WithAttributes(classAttr, attribute.String("outcome", outcome)))
+	}
+	if verdict.Waited > 0 && s.metrics.DBAdmissionQueueDepth != nil {
+		s.metrics.DBAdmissionQueueDepth.Record(ctx, int64(verdict.QueueDepth), metric.WithAttributes(classAttr))
+	}
+}
+
+func (s *Server) dbAdmissionConfig() dbAdmissionConfig {
+	cfg := dbAdmissionConfig{
+		Stats:          func() PoolBackpressureStats { return poolBackpressureStats(s.poolStatter) },
+		ReadThreshold:  0.85,
+		WriteThreshold: 0.9,
+	}
+	if s.config != nil {
+		cfg.ReadThreshold = validOccupancy(s.config.DBBackpressureReadOccupancyThreshold, cfg.ReadThreshold)
+		cfg.WriteThreshold = validOccupancy(s.config.DBBackpressureOccupancyThreshold, cfg.WriteThreshold)
+		cfg.MaxWait = s.config.DBBackpressureMaxWait
+	}
+	return cfg
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
