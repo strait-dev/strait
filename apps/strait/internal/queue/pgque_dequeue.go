@@ -98,13 +98,17 @@ func (q *PgQueQueue) scanWorkerRoutes(
 	return claimed, nil
 }
 
-func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey string, filter pgQueClaimFilter) ([]domain.JobRun, error) {
+func (q *PgQueQueue) dequeueFromRoute(
+	ctx context.Context, n int, routeKey string, filter pgQueClaimFilter,
+) (claimed []domain.JobRun, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.PgQueDequeue")
 	defer span.End()
 
 	if n <= 0 {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() { recordClaimDuration(ctx, time.Since(start), len(claimed), err) }()
 	state := q.routeState(routeKey)
 	queueName := state.queueName
 
@@ -112,9 +116,8 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 		return nil, err
 	}
 
-	// Not sized by n: a run is several hundred bytes and most scans of an idle
-	// route claim nothing.
-	var claimed []domain.JobRun
+	// claimed is not sized by n: a run is several hundred bytes and most scans
+	// of an idle route claim nothing.
 	emptyAttempts := 0
 	for batchScan := 0; batchScan < pgQueMaxDequeueFillBatches && len(claimed) < n && emptyAttempts < pgQueMaxAttempts; batchScan++ {
 		reservation, err := q.reserveFromActiveBatch(ctx, state, queueName)
@@ -141,6 +144,23 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 		emptyAttempts = 0
 	}
 	return claimed, nil
+}
+
+// recordClaimDuration times one claim from a route. The route names a customer's
+// queue, so it is not a label.
+func recordClaimDuration(ctx context.Context, took time.Duration, claimed int, err error) {
+	m, metricsErr := Metrics()
+	if metricsErr != nil {
+		return
+	}
+	result := "empty"
+	switch {
+	case err != nil:
+		result = "error"
+	case claimed > 0:
+		result = "claimed"
+	}
+	m.ClaimDuration.Record(ctx, took.Seconds(), metric.WithAttributes(attribute.String("result", result)))
 }
 
 const pgQueFillStopped = "pgque dequeue fill stopped after partial claim"

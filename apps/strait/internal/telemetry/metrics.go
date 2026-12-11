@@ -21,7 +21,6 @@ import (
 type Metrics struct {
 	RunTransitions          metric.Int64Counter
 	DequeueDuration         metric.Float64Histogram
-	DispatchDuration        metric.Float64Histogram
 	DispatchErrors          metric.Int64Counter
 	ReaperOperations        metric.Int64Counter
 	ReaperRecordsDeleted    metric.Int64Counter
@@ -36,7 +35,6 @@ type Metrics struct {
 	WebhookDeliveryAttempts metric.Int64Counter
 	WebhookRetryAttempts    metric.Int64Counter
 	WebhookBreakerEndpoints metric.Int64ObservableGauge
-	EndpointHealthScore     metric.Float64Gauge
 	WebhookPayloadBytes     metric.Int64Histogram
 	AnalyticsQueryDuration  metric.Float64Histogram
 	BulkOperationsTotal     metric.Int64Counter
@@ -244,16 +242,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create dequeue duration histogram: %w", err)
 	}
 
-	dispatchDuration, err := meter.Float64Histogram(
-		"strait_dispatch_duration_seconds",
-		metric.WithDescription("Duration of HTTP dispatch operations"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create dispatch duration histogram: %w", err)
-	}
-
 	dispatchErrors, err := meter.Int64Counter(
 		"strait_dispatch_errors_total",
 		metric.WithDescription("Total dispatch errors"),
@@ -382,14 +370,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create webhook breaker endpoints gauge: %w", err)
-	}
-
-	endpointHealthScore, err := meter.Float64Gauge(
-		"strait_endpoint_health_score",
-		metric.WithDescription("Endpoint health score (0-100, lower is worse)"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create endpoint health score gauge: %w", err)
 	}
 
 	webhookPayloadBytes, err := meter.Int64Histogram(
@@ -882,7 +862,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	m := &Metrics{
 		RunTransitions:               runTransitions,
 		DequeueDuration:              dequeueDuration,
-		DispatchDuration:             dispatchDuration,
 		DispatchErrors:               dispatchErrors,
 		ReaperOperations:             reaperOperations,
 		ReaperRecordsDeleted:         reaperRecordsDeleted,
@@ -897,7 +876,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		WebhookDeliveryAttempts:      webhookDeliveryAttempts,
 		WebhookRetryAttempts:         webhookRetryAttempts,
 		WebhookBreakerEndpoints:      webhookBreakerEndpoints,
-		EndpointHealthScore:          endpointHealthScore,
 		WebhookPayloadBytes:          webhookPayloadBytes,
 		EventTriggersCreated:         eventTriggersCreated,
 		EventTriggersReceived:        eventTriggersReceived,

@@ -124,7 +124,7 @@
         }
       },
       {
-        "title": "Lost runs and visibility",
+        "title": "Lost runs",
         "type": "timeseries",
         "gridPos": {
           "h": 8,
@@ -133,15 +133,6 @@
           "y": 8
         },
         "targets": [
-          {
-            "refId": "B",
-            "expr": "sum(rate(strait_queue_visibility_timeout_expirations_total[$interval]))",
-            "legendFormat": "visibility expired",
-            "datasource": {
-              "type": "prometheus",
-              "uid": "${datasource}"
-            }
-          },
           {
             "refId": "C",
             "expr": "sum(rate(strait_queue_heartbeat_reclaims_total[$interval]))",

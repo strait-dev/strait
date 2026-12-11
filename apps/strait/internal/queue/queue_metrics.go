@@ -44,8 +44,6 @@ type QueueMetrics struct {
 	SchedulerComponentPanics      metric.Int64Counter
 	IndexDeadItems                metric.Int64Gauge
 	ClaimDuration                 metric.Float64Histogram
-	VisibilityTimeoutExpirations  metric.Int64Counter
-	ConcurrencyUtilization        metric.Float64Gauge
 	OutboxClaimDepth              metric.Int64Gauge
 	OutboxOldestReadyAge          metric.Float64Gauge
 	OutboxExpiredLeases           metric.Int64Gauge
@@ -447,27 +445,12 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	}
 	m.ClaimDuration, err = meter.Float64Histogram(
 		"strait_queue_claim_duration_seconds",
-		metric.WithDescription("Duration of queue claim attempts by queue and result"),
+		metric.WithDescription("Duration of one claim from a route, by result"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5),
 	)
 	if err != nil {
 		return fmt.Errorf("claim duration histogram: %w", err)
-	}
-	m.VisibilityTimeoutExpirations, err = meter.Int64Counter(
-		"strait_queue_visibility_timeout_expirations_total",
-		metric.WithDescription("Runs reclaimed after visibility timeout or heartbeat expiration"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("visibility timeout expirations counter: %w", err)
-	}
-	m.ConcurrencyUtilization, err = meter.Float64Gauge(
-		"strait_queue_concurrency_utilization",
-		metric.WithDescription("Queue concurrency utilization ratio in [0,1]"),
-	)
-	if err != nil {
-		return fmt.Errorf("concurrency utilization gauge: %w", err)
 	}
 	m.OutboxClaimDepth, err = meter.Int64Gauge(
 		"strait_outbox_claim_depth",

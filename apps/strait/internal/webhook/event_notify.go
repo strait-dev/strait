@@ -429,6 +429,17 @@ type batchPayloadItem struct {
 	Payload    json.RawMessage `json:"payload"`
 }
 
+// recordAttempt counts one send of d, whose Attempts already includes it.
+func (n *DeliveryWorker) recordAttempt(ctx context.Context, d *domain.WebhookDelivery, retryPolicy string) {
+	if n.metrics == nil {
+		return
+	}
+	n.metrics.WebhookDeliveryAttempts.Add(ctx, 1, metric.WithAttributes(attribute.String("retry_policy", retryPolicy)))
+	if d.Attempts > 1 {
+		n.metrics.WebhookRetryAttempts.Add(ctx, 1)
+	}
+}
+
 // attemptBatchDelivery sends multiple deliveries to the same URL as a JSON array.
 //
 //nolint:cyclop,gocognit,gocyclo // send, fall back and settle of one batch, in order
@@ -511,9 +522,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	if n.metrics != nil {
 		n.metrics.WebhookPayloadBytes.Record(ctx, int64(len(batchBody)))
 		for i := range deliveries {
-			n.metrics.WebhookDeliveryAttempts.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("retry_policy", retryPolicyForDelivery(&deliveries[i])),
-			))
+			n.recordAttempt(ctx, &deliveries[i], retryPolicyForDelivery(&deliveries[i]))
 		}
 	}
 
@@ -970,9 +979,7 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	}
 
 	d.Attempts++
-	if n.metrics != nil {
-		n.metrics.WebhookDeliveryAttempts.Add(ctx, 1, metric.WithAttributes(attribute.String("retry_policy", retryPolicy)))
-	}
+	n.recordAttempt(ctx, d, retryPolicy)
 
 	prepared, ok := n.prepareDeliveryRequest(ctx, d, now, span)
 	if !ok {

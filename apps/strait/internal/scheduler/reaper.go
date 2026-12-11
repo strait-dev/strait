@@ -13,6 +13,7 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 
@@ -758,6 +759,7 @@ func (r *Reaper) reapStale(ctx context.Context) {
 			continue
 		}
 		run.Status = move.To
+		recordHeartbeatReclaim(ctx)
 		if move.To == domain.RunStateQueued {
 			slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID,
 				"attempt", move.Fields["attempt"], "next_retry_at", move.Fields["next_retry_at"])
@@ -773,6 +775,13 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	// were judged stale.
 	claims := lo.SliceToMap(ended, func(run *domain.JobRun) (string, int64) { return run.ID, run.ClaimGeneration })
 	r.notifyEndedRuns(store.WithRunClaims(ctx, claims), ended)
+}
+
+// recordHeartbeatReclaim counts a run taken from a worker whose heartbeat stopped.
+func recordHeartbeatReclaim(ctx context.Context) {
+	if m, err := queue.Metrics(); err == nil {
+		m.HeartbeatReclaims.Add(ctx, 1)
+	}
 }
 
 // staleRunJobs loads the jobs of runs. A job that no longer exists has no

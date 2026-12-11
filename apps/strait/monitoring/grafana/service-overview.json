@@ -110,15 +110,6 @@
               "type": "prometheus",
               "uid": "${datasource}"
             }
-          },
-          {
-            "refId": "B",
-            "expr": "max(strait_queue_concurrency_utilization)",
-            "legendFormat": "utilization",
-            "datasource": {
-              "type": "prometheus",
-              "uid": "${datasource}"
-            }
           }
         ],
         "fieldConfig": {

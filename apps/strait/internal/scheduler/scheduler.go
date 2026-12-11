@@ -111,10 +111,11 @@ func WithSentryRuntime(mode, region, version string) SchedulerOption {
 	}
 }
 
-// WithSchedulerMetrics attaches telemetry metrics to the reaper and the
-// schedule leader.
+// WithSchedulerMetrics attaches telemetry metrics to the delayed poller, the
+// reaper and the schedule leader.
 func WithSchedulerMetrics(m *telemetry.Metrics) SchedulerOption {
 	return func(s *Scheduler) {
+		s.poller.WithMetrics(m)
 		s.reaper.WithMetrics(m)
 		s.cron.WithMetrics(m)
 	}

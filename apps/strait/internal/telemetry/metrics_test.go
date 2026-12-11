@@ -33,9 +33,6 @@ func TestInitMetrics_OBS020(t *testing.T) {
 		DequeueDuration,
 	)
 	assert.NotNil(t, metrics.
-		DispatchDuration,
-	)
-	assert.NotNil(t, metrics.
 		DispatchErrors,
 	)
 	assert.NotNil(t, metrics.

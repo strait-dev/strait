@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"strait/internal/telemetry"
 )
 
 const (
@@ -20,6 +22,7 @@ type DelayedPoller struct {
 	store             PollerStore
 	promoter          PollerStore
 	logger            *slog.Logger
+	metrics           *telemetry.Metrics
 	interval          time.Duration
 	batchLimit        int
 	maxBatchesPerTick int
@@ -40,6 +43,12 @@ func NewDelayedPoller(s PollerStore, logger *slog.Logger, interval time.Duration
 		batchLimit:        defaultDelayedPollerBatchLimit,
 		maxBatchesPerTick: defaultDelayedPollerMaxBatchesPerTick,
 	}
+}
+
+// WithMetrics records the runs the poller queues.
+func (p *DelayedPoller) WithMetrics(m *telemetry.Metrics) *DelayedPoller {
+	p.metrics = m
+	return p
 }
 
 // WithPromoter overrides the store used for delayed-run activation. PgQue
@@ -95,6 +104,9 @@ func (p *DelayedPoller) poll(ctx context.Context) {
 			return
 		}
 		total += activated
+		if p.metrics != nil {
+			p.metrics.PollerRunsQueued.Add(ctx, activated)
+		}
 		if activated < int64(p.batchLimit) {
 			break
 		}
