@@ -48,7 +48,7 @@ func TestClockOverlayAppliesOffset(t *testing.T) {
 	clock := NewClock(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin) //nolint:gosec // runs the program this test built
+	cmd := exec.CommandContext(ctx, bin)
 	cmd.Env = append(os.Environ(), ClockFileEnv+"="+clock.path)
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)

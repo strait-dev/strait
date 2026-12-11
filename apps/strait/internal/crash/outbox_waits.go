@@ -173,7 +173,7 @@ func (a *Analytics) count(ctx context.Context, query string, args ...any) (int, 
 	if err := row.Scan(&n); err != nil {
 		return 0, fmt.Errorf("read analytics: %w", err)
 	}
-	return int(n), nil //nolint:gosec // a handful of rows.
+	return int(n), nil
 }
 
 // WaitRow waits until the counter reports a row.

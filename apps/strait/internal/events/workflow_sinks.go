@@ -191,7 +191,7 @@ func stepRecord(event store.OutboxEvent, step workflowStepPayload, stepError sto
 		StepRef:       step.StepRef,
 		Status:        string(step.State),
 		DurationMs:    elapsedMs(step.StartedAt, step.FinishedAt, event.CreatedAt),
-		Attempt:       uint8(min(max(step.Attempt, 0), math.MaxUint8)), //nolint:gosec // clamped to uint8 range
+		Attempt:       uint8(min(max(step.Attempt, 0), math.MaxUint8)),
 		CreatedAt:     createdOr(step.CreatedAt, event.CreatedAt),
 		StartedAt:     step.StartedAt,
 		FinishedAt:    step.FinishedAt,

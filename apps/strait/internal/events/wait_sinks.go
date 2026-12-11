@@ -135,7 +135,7 @@ func waitRecord(triggerID string, wait store.OutboxEventWait) clickhouse.EventTr
 		ProjectID:   wait.ProjectID,
 		SourceType:  wait.SourceType,
 		Status:      domain.EventTriggerStatusWaiting,
-		TimeoutSecs: uint32(min(max(wait.TimeoutSecs, 0), math.MaxInt32)), //nolint:gosec // clamped to uint32 range
+		TimeoutSecs: uint32(min(max(wait.TimeoutSecs, 0), math.MaxInt32)),
 		CreatedAt:   wait.RequestedAt,
 	}
 }
