@@ -25,6 +25,11 @@ type SDKSetMemoryOutput struct{ Body *domain.JobMemory }
 
 const maxMemoryKeyLength = 256
 
+const (
+	defaultMemoryPerKeyBytes = 1 << 20
+	defaultMemoryPerJobBytes = 10 << 20
+)
+
 func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInput) (*SDKSetMemoryOutput, error) {
 	key := input.Key
 	if len(key) > maxMemoryKeyLength {
@@ -38,19 +43,9 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 		}
 		return nil, internalError("failed to get run", err)
 	}
-	quota, err := s.quotaCache.Get(ctx, run.ProjectID)
+	maxPerKey, maxPerJob, err := s.jobMemoryLimits(ctx, run.ProjectID)
 	if err != nil {
-		return nil, internalError("failed to get project quota", err)
-	}
-	maxPerKey := 1048576
-	maxPerJob := 10485760
-	if quota != nil {
-		if quota.MaxMemoryPerKeyBytes > 0 {
-			maxPerKey = quota.MaxMemoryPerKeyBytes
-		}
-		if quota.MaxMemoryPerJobBytes > 0 {
-			maxPerJob = quota.MaxMemoryPerJobBytes
-		}
+		return nil, err
 	}
 	var ttlExpiresAt *time.Time
 	if req.TTLSecs != nil && *req.TTLSecs > 0 {
@@ -60,21 +55,43 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 	mem := &domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: key, Value: req.Value, SizeBytes: len(req.Value), TTLExpiresAt: ttlExpiresAt}
 	err = s.store.UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
 	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunConflict), errors.Is(err, store.ErrRunNotFound):
-			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-				return nil, sdkErr
-			}
-			return nil, huma.Error409Conflict("run is not active for this SDK token")
-		case errors.Is(err, store.ErrJobMemoryPerKeyLimitExceeded):
-			return nil, huma.Error400BadRequest("value exceeds per-key memory limit")
-		case errors.Is(err, store.ErrJobMemoryPerJobLimitExceeded):
-			return nil, huma.Error400BadRequest("value exceeds per-job memory limit")
-		default:
-			return nil, internalError("failed to upsert job memory", err)
-		}
+		return nil, s.memoryWriteError(ctx, err)
 	}
 	return &SDKSetMemoryOutput{Body: mem}, nil
+}
+
+// jobMemoryLimits are the project's memory limits, or the defaults.
+func (s *Server) jobMemoryLimits(ctx context.Context, projectID string) (maxPerKey, maxPerJob int, err error) {
+	quota, err := s.quotaCache.Get(ctx, projectID)
+	if err != nil {
+		return 0, 0, internalError("failed to get project quota", err)
+	}
+	maxPerKey, maxPerJob = defaultMemoryPerKeyBytes, defaultMemoryPerJobBytes
+	if quota != nil {
+		if quota.MaxMemoryPerKeyBytes > 0 {
+			maxPerKey = quota.MaxMemoryPerKeyBytes
+		}
+		if quota.MaxMemoryPerJobBytes > 0 {
+			maxPerJob = quota.MaxMemoryPerJobBytes
+		}
+	}
+	return maxPerKey, maxPerJob, nil
+}
+
+func (s *Server) memoryWriteError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, store.ErrRunConflict), errors.Is(err, store.ErrRunNotFound):
+		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+			return sdkErr
+		}
+		return huma.Error409Conflict("run is not active for this SDK token")
+	case errors.Is(err, store.ErrJobMemoryPerKeyLimitExceeded):
+		return huma.Error400BadRequest("value exceeds per-key memory limit")
+	case errors.Is(err, store.ErrJobMemoryPerJobLimitExceeded):
+		return huma.Error400BadRequest("value exceeds per-job memory limit")
+	default:
+		return internalError("failed to upsert job memory", err)
+	}
 }
 
 type SDKGetMemoryInput struct {

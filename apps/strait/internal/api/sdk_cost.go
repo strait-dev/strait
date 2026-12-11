@@ -47,6 +47,18 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 		TotalMicroUSD: *input.Body.CostMicroUSD,
 	})
 	body := SDKCostResponse{RunCostMicroUSD: result.RunMicroUSD, Status: result.State}
+	if err := s.costReportOutcome(ctx, input.RunID, err, &body); err != nil {
+		return nil, err
+	}
+	if result.State != result.PreviousState {
+		s.afterBudgetStop(ctx, input.RunID)
+	}
+	return &SDKCostOutput{Body: body}, nil
+}
+
+// costReportOutcome answers a recorded or refused cost report. A report that
+// ran out of budget is answered in the body, not as an error.
+func (s *Server) costReportOutcome(ctx context.Context, runID string, err error, body *SDKCostResponse) error {
 	var (
 		budgetErr *usage.BudgetError
 		capErr    *usage.RunCostCapError
@@ -54,9 +66,9 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 	switch {
 	case err == nil:
 	case errors.Is(err, usage.ErrBudgetInvalid):
-		return nil, huma.Error400BadRequest(err.Error())
+		return huma.Error400BadRequest(err.Error())
 	case errors.As(err, &capErr):
-		return nil, &typedAPIError{status: http.StatusBadRequest, apiError: APIError{
+		return &typedAPIError{status: http.StatusBadRequest, apiError: APIError{
 			Code: usage.CodeRunCostCapExceeded, Message: capErr.Error(),
 		}}
 	case errors.As(err, &budgetErr):
@@ -64,15 +76,12 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 	default:
 		if errors.Is(err, store.ErrRunConflict) || errors.Is(err, store.ErrRunNotFound) {
 			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-				return nil, sdkErr
+				return sdkErr
 			}
 		}
-		return nil, internalError("failed to record run cost", fmt.Errorf("run %s: %w", input.RunID, err))
+		return internalError("failed to record run cost", fmt.Errorf("run %s: %w", runID, err))
 	}
-	if result.State != result.PreviousState {
-		s.afterBudgetStop(ctx, input.RunID)
-	}
-	return &SDKCostOutput{Body: body}, nil
+	return nil
 }
 
 // afterBudgetStop settles the workflow step of a run a budget ended, as a failure reported by

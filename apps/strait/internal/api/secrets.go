@@ -264,6 +264,13 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 		return requested, nil
 	}
 
+	return matchSecretEnvironment(ctx, envs, requested)
+}
+
+// matchSecretEnvironment finds the named environment, by id, slug or name,
+// among those the caller may use.
+func matchSecretEnvironment(ctx context.Context, envs []domain.Environment, requested string) (string, error) {
+	requestedID := canonicalID(requested)
 	for _, env := range envs {
 		if env.ID == requestedID || env.Slug == requested || env.Name == requested {
 			if err := requireEnvironmentMatch(ctx, env.ID); err != nil {

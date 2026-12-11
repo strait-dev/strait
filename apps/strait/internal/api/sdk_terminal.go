@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"strait/internal/domain"
@@ -40,20 +41,8 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		}
 		return nil, internalError("failed to get run", err)
 	}
-	if len(req.Result) > 0 {
-		job, jobErr := s.tenantJob(ctx, run.JobID)
-		if jobErr == nil && job != nil && len(job.ResultSchema) > 0 {
-			if schemaErr := validatePayloadAgainstSchema(req.Result, job.ResultSchema); schemaErr != nil {
-				return nil, &typedAPIError{
-					status: 422,
-					apiError: APIError{
-						Code:    "result_schema_validation_failed",
-						Message: "result schema validation failed",
-						Details: []string{schemaErr.Error()},
-					},
-				}
-			}
-		}
+	if err := s.checkRunResultSchema(ctx, run.JobID, req.Result); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	fields := map[string]any{"finished_at": now}
@@ -62,27 +51,58 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	}
 	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	if err != nil {
-		slog.Error("failed to complete run", "run_id", runID, "error", err)
-		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-			return nil, sdkErr
-		}
-		if errors.Is(err, store.ErrRunConflict) {
-			return nil, huma.Error409Conflict("run status conflict")
-		}
-		return nil, internalError("failed to update run", err)
+		return nil, s.completeRunError(ctx, runID, err)
 	}
-	if s.workflowCallback != nil {
-		completedRun := *run
-		completedRun.Status = domain.RunStateCompleted
-		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); cbErr != nil {
-			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
-		}
-	}
+	s.notifyWorkflowOfCompletion(ctx, runID, run)
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, internalError("failed to get updated run", err)
 	}
 	return &SDKCompleteOutput{Body: updatedRun}, nil
+}
+
+// checkRunResultSchema holds a result to the job's schema, when it has one.
+func (s *Server) checkRunResultSchema(ctx context.Context, jobID string, result json.RawMessage) error {
+	if len(result) == 0 {
+		return nil
+	}
+	job, err := s.tenantJob(ctx, jobID)
+	if err != nil || job == nil || len(job.ResultSchema) == 0 {
+		return nil //nolint:nilerr // a job that cannot be read does not block the completion
+	}
+	if schemaErr := validatePayloadAgainstSchema(result, job.ResultSchema); schemaErr != nil {
+		return &typedAPIError{
+			status: http.StatusUnprocessableEntity,
+			apiError: APIError{
+				Code:    "result_schema_validation_failed",
+				Message: "result schema validation failed",
+				Details: []string{schemaErr.Error()},
+			},
+		}
+	}
+	return nil
+}
+
+func (s *Server) completeRunError(ctx context.Context, runID string, err error) error {
+	slog.Error("failed to complete run", "run_id", runID, "error", err)
+	if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+		return sdkErr
+	}
+	if errors.Is(err, store.ErrRunConflict) {
+		return huma.Error409Conflict("run status conflict")
+	}
+	return internalError("failed to update run", err)
+}
+
+func (s *Server) notifyWorkflowOfCompletion(ctx context.Context, runID string, run *domain.JobRun) {
+	if s.workflowCallback == nil {
+		return
+	}
+	completedRun := *run
+	completedRun.Status = domain.RunStateCompleted
+	if err := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
+		slog.Error("workflow callback failed", "run_id", runID, "error", err)
+	}
 }
 
 type SDKFailRequest struct {
