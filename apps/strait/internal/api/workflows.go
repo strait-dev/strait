@@ -715,6 +715,9 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		if errors.Is(err, domain.ErrWorkflowRunLimit) {
 			return nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
 		}
+		if errors.Is(err, workflow.ErrNoSteps) {
+			return nil, huma.Error409Conflict("workflow has no steps")
+		}
 		return nil, internalError("failed to trigger workflow", fmt.Errorf("workflow %s: %w", workflowID, err))
 	}
 

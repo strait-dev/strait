@@ -13,6 +13,9 @@ import (
 
 // This file is the step graph: every reader of depends_on orders and walks steps here.
 
+// ErrNoSteps refuses a workflow with no steps: there is nothing for a run of it to do.
+var ErrNoSteps = errors.New("workflow must have at least one step")
+
 // stepGraph is the dependency graph of a list of steps, by position in the list. A dependency
 // listed twice is one edge, and a dependency that no step has is no edge.
 type stepGraph struct {
@@ -212,7 +215,7 @@ func descendants(dependents map[string][]string, ref string) []string {
 // - No cycle.
 func ValidateDAG(steps []domain.WorkflowStep) error {
 	if len(steps) == 0 {
-		return errors.New("workflow must have at least one step")
+		return ErrNoSteps
 	}
 
 	listed, ordered, err := listStepRefs(steps)

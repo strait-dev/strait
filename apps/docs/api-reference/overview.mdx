@@ -174,7 +174,7 @@ Every error response follows the same shape:
 |`forbidden`|403|Authenticated but insufficient permissions.|
 |`not_found`|404|The requested resource or route does not exist.|
 |`method_not_allowed`|405|The route exists but not for this method. The `Allow` header lists the methods it accepts.|
-|`conflict`|409|A unique value is already taken, a resource is still in use, or an idempotency key conflict: a run with this key already exists.|
+|`conflict`|409|A unique value is already taken, a resource is still in use, an idempotency key conflict (a run with this key already exists), or the resource's state does not allow the call, such as a trigger of a workflow that is disabled or has no steps.|
 |`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`, `send_event`).|
 |`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
 |`rate_limited`|429|Too many requests. Wait and retry.|

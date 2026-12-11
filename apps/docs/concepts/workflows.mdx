@@ -57,6 +57,8 @@ curl -X POST http://localhost:8080/v1/workflows/order-pipeline/trigger \
   -d '{ "payload": { "order_id": "ord_42" } }'
 ```
 
+A workflow can be saved without steps, but it cannot run: a trigger of a workflow with no steps is answered with `409` and code `conflict`, and no run is created. So is a trigger of a disabled workflow.
+
 ## Dependencies
 
 Steps with no dependencies start first. A step with `depends_on` waits until its dependencies finish.
