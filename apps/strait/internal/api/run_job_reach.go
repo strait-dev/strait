@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // An action that runs an old run again uses the configuration its job has now,
