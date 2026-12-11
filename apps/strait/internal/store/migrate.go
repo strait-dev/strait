@@ -318,7 +318,7 @@ func (q *Queries) CheckMigrationState(ctx context.Context, src fs.FS) error {
 	if dirty {
 		return fmt.Errorf("%w at version %d; resolve manually", ErrMigrationDirty, version)
 	}
-	return migrationPendingError(files, uint(max(version, 0))) //nolint:gosec // version is clamped to non-negative above
+	return migrationPendingError(files, uint(max(version, 0)))
 }
 
 func (q *Queries) checkNotV1Database(ctx context.Context) error {

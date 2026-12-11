@@ -457,7 +457,7 @@ func idMillis(t time.Time) uint64 {
 // IDTime returns the creation time held in a UUIDv7, to the millisecond.
 func IDTime(id uuid.UUID) time.Time {
 	ms := binary.BigEndian.Uint64(id[:8]) >> 16
-	return time.UnixMilli(int64(ms)).UTC() //nolint:gosec // 48 bits always fit in int64.
+	return time.UnixMilli(int64(ms)).UTC()
 }
 
 // RetentionCutoffID returns the smallest UUIDv7 of the millisecond that holds t.
