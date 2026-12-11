@@ -118,6 +118,8 @@ func newRetryRun(
 // Steps that completed successfully in the original run are copied as-is (pre-completed),
 // while the failed step and all downstream steps are re-executed from scratch. The new
 // run, its step runs, their state and the first job runs are stored in one transaction.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Creates the retry run and carries completed state in one transaction.
 func (e *WorkflowEngine) RetryWorkflowRun(
 	ctx context.Context,
 	originalRunID string,

@@ -405,6 +405,8 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 // jobStepEnd is the end of the step stepRun, executed by the job run run. It
 // applies the output transform of the step and moves stepRun to its final state
 // in memory.
+//
+//nolint:gocognit,nestif // Decides how a job run finalizes its step; the finalize path stays whole.
 func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain.WorkflowStepRun) finishedStep {
 	stepStatus, fields := mapRunStatusToStepStatus(run)
 
@@ -647,6 +649,8 @@ func (s *StepCallback) tryEmitEvent(ctx context.Context, stepRun *domain.Workflo
 // emitEventIfConfigured checks if a step has event_emit_key set and if so,
 // auto-resolves a matching waiting trigger with the step's output.
 // The event_emit_key is template-rendered using the workflow run payload.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Resolves a waiting trigger and resumes its step or run; the delivery path stays whole.
 func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domain.WorkflowStepRun, step *domain.WorkflowStep, wfRun *domain.WorkflowRun) {
 	if step == nil || step.EventEmitKey == "" {
 		return

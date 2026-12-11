@@ -34,6 +34,8 @@ type reopenPlan struct {
 // are not all done would never be ready. A step counted its dependents when it ended: a
 // dependent that has not started gives the count back, and one that has started or ended refuses
 // the reset, since it already ran on the step's result.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Decides which ended steps move again; the retry rules read as one.
 func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*reopenPlan, error) {
 	byRef := make(map[string]*domain.WorkflowStepRun, len(stepRuns))
 	for i := range stepRuns {
@@ -112,6 +114,8 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 // is refused, and so is a step the engine cannot run again (see planReopen). Everything happens
 // under the run's lock, and a run that is running again starts the steps that are ready before
 // the call returns. It returns how many step runs it reset.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Reopens steps and their run in one transition; the fenced writes stay in order.
 func (s *StepCallback) ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.ReopenSteps")
 	defer span.End()

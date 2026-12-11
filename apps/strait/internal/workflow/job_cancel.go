@@ -79,6 +79,8 @@ func (e *stepsNotMovedError) Unwrap() error { return e.cause }
 // the steps before any job run is held. A step that cannot move does not hold the
 // cancel back: the cancel then runs alone, and the step_advance timer it leaves
 // moves the step.
+//
+//nolint:gocognit // Ends job runs and their steps; the finalize path stays whole.
 func (s *StepCallback) cancelJobRuns(
 	ctx context.Context,
 	scope storepkg.TenantScope,

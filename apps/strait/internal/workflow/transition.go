@@ -126,7 +126,7 @@ type effects struct {
 func (e *effects) beforeCommit(ctx context.Context) error {
 	// An index loop that re-reads the length: a call may append to e.last, and
 	// ranging over len(e.last) would leave what it adds unrun.
-	for i := 0; i < len(e.last); i++ { //nolint:intrange,modernize // e.last grows while it runs.
+	for i := 0; i < len(e.last); i++ { //nolint:intrange // e.last grows while it runs.
 		if err := e.last[i](ctx); err != nil {
 			return err
 		}

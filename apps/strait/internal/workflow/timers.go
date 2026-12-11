@@ -106,6 +106,8 @@ func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 }
 
 // lead fires until ctx ends or the leader's session is lost.
+//
+//nolint:cyclop,gocognit,gocyclo // The timer leader loop holds the session lock; it stays whole.
 func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 	for ctx.Err() == nil {
 		// A leader that fires without pause sends nothing on its own session.
@@ -251,6 +253,8 @@ type firedTimers struct {
 }
 
 // apply runs the effects of taken on q, the transaction that deleted them.
+//
+//nolint:cyclop,gocognit,gocyclo // Applies the taken timers in the transaction that took them.
 func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store.Timer, fired *firedTimers) error {
 	subjects := make(map[store.TimerKind][]string, len(taken))
 	var costGates []store.Timer
@@ -438,6 +442,8 @@ func (d *TimerDriver) timeOutWorkflow(ctx context.Context, q *store.Queries, wor
 
 // advance moves the pipelines whose steps and runs the batch ended, in the
 // batch's transaction.
+//
+//nolint:cyclop,gocognit,gocyclo // Advances the runs of fired timers in the same transaction.
 func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *StepCallback, fired *firedTimers) error {
 	var ended []string
 	for i := range fired.sleeps {

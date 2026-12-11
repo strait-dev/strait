@@ -43,6 +43,7 @@ func (s *StepCallback) finishSteps(ctx context.Context, finished []finishedStep)
 	return nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // One round records, counts and settles ended steps in one transaction; the order is the durability contract.
 func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep) ([]finishedStep, error) {
 	resolutions := make([]storepkg.StepResolution, len(finished))
 	var order []*wfCtx
@@ -111,6 +112,8 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 // returns the others for checkWorkflowCompletion: a run whose steps failed, a child run and a run
 // that moved on its own are decided the way a single run is. Closing one run is no cheaper this way,
 // so a single run takes the ordinary path.
+//
+//nolint:gocognit // Finalizes pipeline runs inside the transition; it stays whole with the checks that fence it.
 func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCtx) ([]*wfCtx, error) {
 	if len(closing) < 2 {
 		return closing, nil
@@ -331,6 +334,8 @@ func (l *stepLimits) blocked(step *domain.WorkflowStep) (decisionType, explanati
 // startReady starts the candidates the run's limits and conditions allow, adding
 // plain job steps to jobs. It returns the steps a condition skipped, which the
 // caller finishes.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Claims and starts ready steps in one transition; the checks stay beside the writes they fence.
 func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySteps, jobs *[]jobStepStart) ([]finishedStep, error) {
 	var skipped []finishedStep
 	limits := newStepLimits(wc, ready.running)
@@ -424,6 +429,8 @@ func (s *StepCallback) conditionAllows(ctx context.Context, wc *wfCtx, step *dom
 
 // parentOutputs is the object of the outputs of step's dependencies. The outputs
 // of the steps that just finished are in hand, so a chain reads none.
+//
+//nolint:gocognit // Reads under the project scope of the transition that starts the steps; it stays whole.
 func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domain.WorkflowStep, ready *readySteps) (json.RawMessage, error) {
 	if len(step.DependsOn) == 0 {
 		return nil, nil
