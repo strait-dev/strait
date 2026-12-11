@@ -30,6 +30,8 @@ type mockEngineStore struct {
 	// The engine starts steps through the callback, which needs the rest of a store.
 	mockCallbackStore
 
+	deliveryMu sync.Mutex
+
 	listWorkflowEnvironmentIDsFn      func(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
 	getWorkflowFn                     func(ctx context.Context, id string) (*domain.Workflow, error)
 	getLatestWorkflowCanaryFn         func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
@@ -214,6 +216,8 @@ func (m *mockEngineStore) ListEnabledNotificationChannels(_ context.Context, pro
 }
 
 func (m *mockEngineStore) CreateNotificationDelivery(_ context.Context, d *domain.NotificationDelivery) error {
+	m.deliveryMu.Lock()
+	defer m.deliveryMu.Unlock()
 	if m.createNotificationDeliveryFn != nil {
 		return m.createNotificationDeliveryFn(d)
 	}

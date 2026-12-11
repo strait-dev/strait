@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -725,6 +726,8 @@ func TestReaper_ReapStalledWorkflows_FailWorkflow(t *testing.T) {
 type mockNotifierReaperStore struct {
 	mockReaperStore
 
+	deliveryMu sync.Mutex
+
 	listEnabledNotificationChannelsFn             func(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	listEnabledNotificationChannelsByProjectIDsFn func(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 	createNotificationDeliveryFn                  func(ctx context.Context, d *domain.NotificationDelivery) error
@@ -755,6 +758,8 @@ func (m *mockNotifierReaperStore) ListEnabledNotificationChannelsByProjectIDs(ct
 }
 
 func (m *mockNotifierReaperStore) CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error {
+	m.deliveryMu.Lock()
+	defer m.deliveryMu.Unlock()
 	if m.createNotificationDeliveryFn != nil {
 		return m.createNotificationDeliveryFn(ctx, d)
 	}

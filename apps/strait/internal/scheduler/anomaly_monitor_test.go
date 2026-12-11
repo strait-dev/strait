@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type anomalyOrgSub struct {
 }
 
 type mockAnomalyMonitorStore struct {
+	deliveryMu sync.Mutex
+
 	listOrgIDsWithCostFn              func(ctx context.Context) ([]string, error)
 	getOrgSubscriptionFn              func(ctx context.Context, orgID string) (*anomalyOrgSub, error)
 	getOrgUsageForPeriodFn            func(ctx context.Context, orgID string, from, to time.Time) ([]usage.CostRecord, error)
@@ -104,6 +107,8 @@ func (m *mockAnomalyMonitorStore) ListEnabledNotificationChannelsByProjectIDs(ct
 }
 
 func (m *mockAnomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error {
+	m.deliveryMu.Lock()
+	defer m.deliveryMu.Unlock()
 	if m.createNotificationDeliveryFn != nil {
 		return m.createNotificationDeliveryFn(ctx, d)
 	}

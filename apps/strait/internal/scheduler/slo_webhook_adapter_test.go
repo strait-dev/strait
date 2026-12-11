@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,8 +14,11 @@ import (
 )
 
 type fakeSLOWebhookStore struct {
+	mu         sync.Mutex
 	subs       []domain.WebhookSubscription
 	deliveries []domain.WebhookDelivery
+	// failFor names the subscription whose row the store refuses.
+	failFor string
 }
 
 func (f *fakeSLOWebhookStore) ListWebhookSubscriptions(context.Context, string) ([]domain.WebhookSubscription, error) {
@@ -21,7 +26,12 @@ func (f *fakeSLOWebhookStore) ListWebhookSubscriptions(context.Context, string) 
 }
 
 func (f *fakeSLOWebhookStore) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.deliveries = append(f.deliveries, *d)
+	if f.failFor != "" && d.SubscriptionID == f.failFor {
+		return errors.New("insert refused")
+	}
 	return nil
 }
 
