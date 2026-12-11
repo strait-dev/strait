@@ -81,7 +81,7 @@ func resolveJobID(slug string) string {
 	return slug
 }
 
-// TestQuickValidation runs a reduced-scale throughput check in ~15 minutes.
+// TestQuickValidation runs a reduced-scale throughput check: 5 s steps, 3 minutes at most.
 // Use: LOADTEST_QUICK=true go test -tags=loadtest -run TestQuickValidation -timeout 15m ./internal/loadtest/...
 func TestQuickValidation(t *testing.T) {
 	if os.Getenv("LOADTEST_QUICK") == "" {

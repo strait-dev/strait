@@ -17,7 +17,7 @@ Entry points are the `Test*` functions in `loadtest_test.go`, run through `make 
 | Target | Test | Duration |
 |---|---|---|
 | `loadtest-server` | starts Strait configured for load testing | until stopped |
-| `loadtest-quick` | `TestQuickValidation` | 15 min |
+| `loadtest-quick` | `TestQuickValidation` (5 s steps) | up to 3 min |
 | `loadtest-throughput` | `TestThroughputCeiling` | up to 2 h |
 | `loadtest-concurrency` | `TestConcurrencyCeiling` | up to 1 h |
 | `loadtest-endurance` | `TestEndurance` (24 h at 70% of the ceiling) | 24 h |
@@ -50,7 +50,7 @@ Environment variables:
 | `LOADTEST_INTERNAL_SECRET` | `$INTERNAL_SECRET` | API auth secret |
 | `LOADTEST_DATABASE_URL` | `$DATABASE_URL` | PostgreSQL for metrics and run outcomes |
 | `LOADTEST_REDIS_URL` | `$REDIS_URL` | Redis for metrics |
-| `LOADTEST_QUICK` | unset | `true` for the 15 min quick validation |
+| `LOADTEST_QUICK` | unset | `true` for the quick validation (up to 3 min) |
 | `LOADTEST_TENANTS` | `500` | Tenant count for the production simulation |
 | `LOADTEST_DURATION` | `4h` | Duration of simulation and endurance tests |
 | `LOADTEST_TARGET_RATE` | auto | Overrides the endurance target rate |

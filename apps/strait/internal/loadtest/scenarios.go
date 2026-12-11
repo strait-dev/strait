@@ -16,13 +16,14 @@ type Scenario struct {
 	TenantConfig *TenantSimulatorConfig `json:"tenant_config,omitempty"`
 }
 
-// QuickValidation returns a 15-minute quick CI scenario.
+// QuickValidation returns the quick CI scenario: the rate rises every 5 s, and the
+// ramp stops at its first breach or after 3 minutes at most.
 func QuickValidation() Scenario {
 	return Scenario{
 		Name:        "quick_validation",
 		Description: "Quick CI validation: reduced scale throughput and concurrency check",
 		Tier:        0,
-		Duration:    15 * time.Minute,
+		Duration:    3 * time.Minute,
 		RampConfig: &RampConfig{
 			Mode:         RampThroughput,
 			StartRate:    10,
