@@ -35,8 +35,12 @@ OpenAPI document is generated and cached, and how worker streams are tracked.
 
 ## Seams
 
-- `store.Store` interfaces per concern, with `store.Queries` in production and mocks in unit tests. A
-  server built without a transaction pool runs over a mock store and skips the project transaction.
+- The store: one interface per area in `store_<area>.go` (and the fenced `activeRunMutationStore` in
+  `sdk.go`), each asserted against `store.Queries` at compile time, with mocks in unit tests. A handler
+  calls its area through an accessor such as `s.jobStore()`, and a loader that only reads takes the one
+  read it makes. `APIStore` is their composition, for `ServerDeps`, transactions and the modules that
+  take the store whole. A server built without a transaction pool runs over a mock store and skips the
+  project transaction.
 - `usageReader`, `enqueueAdmitter`, the project and API key caches, `access` and `projects`: narrow
   interfaces wired in `cmd/strait`.
 - `ConnectionLimit` (gRPC): the worker connection limit seam, a nil value admits every worker.

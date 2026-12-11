@@ -111,7 +111,11 @@ func TestReadsByIDCarryTheCallersScope(t *testing.T) {
 func TestDB002_HandlersDoNotReadByIDAroundTheScope(t *testing.T) {
 	t.Parallel()
 
-	unscoped := regexp.MustCompile(`\.store\.(GetRun|GetJob|GetWorkflow|GetWorkflowRun|GetWebhookSubscription)\(`)
+	// A read goes through the composed store or an area accessor of it.
+	unscoped := regexp.MustCompile(`(\.store|Store\(\))\.(GetRun|GetJob|GetWorkflow|GetWorkflowRun|GetWebhookSubscription)\(`)
+	allowed, err := os.ReadFile("tenant_reads.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, unscoped.FindAllString(string(allowed), -1), "the pattern no longer matches how the store is called")
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
