@@ -88,22 +88,13 @@ func TestWorkflows_GetWorkflow(t *testing.T) {
 
 func TestWorkflows_UpdateWorkflow(t *testing.T) {
 	projectID := newProject(t)
-	// A workflow takes one writer at a time, so the writers are spread over more
-	// workflows than there are workers.
-	wfIDs := make([]string, updateTargets)
-	for i := range wfIDs {
-		wfIDs[i] = seedWorkflow(t, projectID)
-	}
+	wfID := seedWorkflow(t, projectID)
 
 	var counter atomic.Int64
-	tgt := func(tgt *vegeta.Target) error {
+	tgt := newTargeter("PATCH", "/v1/workflows/"+wfID+"/", func() []byte {
 		n := counter.Add(1)
-		tgt.Method = "PATCH"
-		tgt.URL = baseURL + "/v1/workflows/" + wfIDs[n%updateTargets] + "/"
-		tgt.Header = internalHeader()
-		tgt.Body = fmt.Appendf(nil, `{"name":"updated-wf-%d"}`, n)
-		return nil
-	}
+		return fmt.Appendf(nil, `{"name":"updated-wf-%d"}`, n)
+	})
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "update-workflow", tgt)
