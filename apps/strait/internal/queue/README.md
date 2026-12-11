@@ -139,8 +139,8 @@ never admits more than the bucket kept:
   a throttle falls back from a lease to a single token.
 - `project_rate_limits` has no index on `updated_at`, and its pages are filled to 50 percent: a take
   rewrites one row, and an index on any column it sets would make every take write a new entry.
-  `SampleAvailableTokens` sorts the rows once per sample instead, by the balance with the refill each
-  bucket has earned, and returns the lowest.
+  `LowestAvailableTokens` scans the rows once per sample instead, and returns the lowest balance with the
+  refill each bucket has earned.
 
 ### Parked runs
 

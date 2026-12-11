@@ -521,48 +521,29 @@ func (b *Backpressure) tryConsumeNOnDB(ctx context.Context, db store.DBTX, proje
 	return nil
 }
 
-// TokenSample is a point-in-time read of a project's bucket.
-type TokenSample struct {
-	ProjectID string
-	Tokens    int64
-}
-
-// SampleAvailableTokens reads the sampleN emptiest project buckets, lowest
-// first, each with the refill it has earned since its last take: the stored
-// balance of an idle bucket stays low until the next take. Used by a scheduler
-// sampler to populate the backpressure_tokens_available gauge. Read-only. The
-// table holds one row per project and has no index on a column a take sets,
-// because one would make every take a non-HOT update; the sampler sorts the
-// rows once per sample instead.
-func (b *Backpressure) SampleAvailableTokens(ctx context.Context, sampleN int) ([]TokenSample, error) {
-	if b == nil {
-		return nil, nil
+// LowestAvailableTokens reads the balance of the emptiest project bucket, with
+// the refill it has earned since its last take: the stored balance of an idle
+// bucket stays low until the next take. It reports false when there is no bucket
+// to read. Used by a scheduler sampler to populate the
+// backpressure_tokens_available gauge. Read-only. The table holds one row per
+// project and has no index on a column a take sets, because one would make every
+// take a non-HOT update; the query scans the rows once per sample instead.
+func (b *Backpressure) LowestAvailableTokens(ctx context.Context) (tokens int64, ok bool, err error) {
+	if b == nil || !b.enabled {
+		return 0, false, nil
 	}
-	if !b.enabled {
-		return nil, nil
-	}
-	if sampleN <= 0 {
-		return nil, nil
-	}
-	rows, err := b.db.Query(ctx, `
-		SELECT project_id,
-			LEAST(max_tokens, tokens + GREATEST(0,
+	err = b.db.QueryRow(ctx, `
+		SELECT LEAST(max_tokens, tokens + GREATEST(0,
 				FLOOR(EXTRACT(EPOCH FROM (NOW() - last_refill_at)) * refill_per_sec)))::bigint AS available
 		FROM project_rate_limits
 		ORDER BY available
-		LIMIT $1
-	`, sampleN)
+		LIMIT 1
+	`).Scan(&tokens)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("sample backpressure tokens: %w", err)
+		return 0, false, fmt.Errorf("sample backpressure tokens: %w", err)
 	}
-	defer rows.Close()
-	out := make([]TokenSample, 0, sampleN)
-	for rows.Next() {
-		var s TokenSample
-		if err := rows.Scan(&s.ProjectID, &s.Tokens); err != nil {
-			return nil, fmt.Errorf("scan sample: %w", err)
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
+	return tokens, true, nil
 }

@@ -1424,16 +1424,12 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 		deps.backpressure,
 		qm,
 		cfg.BackpressureSamplerInterval,
-		cfg.BackpressureSamplerN,
 	)
 	if sampler == nil {
 		return opts
 	}
 	opts = append(opts, scheduler.WithJobs(sampler.Job()))
-	slog.Info("backpressure sampler enabled",
-		"interval", cfg.BackpressureSamplerInterval,
-		"sample_n", cfg.BackpressureSamplerN,
-	)
+	slog.Info("backpressure sampler enabled", "interval", cfg.BackpressureSamplerInterval)
 	return opts
 }
 

@@ -17,16 +17,17 @@ import (
 )
 
 type fakeBPSampler struct {
-	calls       atomic.Int32
-	lastSampleN atomic.Int32
-	samples     []queue.TokenSample
-	err         error
+	calls  atomic.Int32
+	lowest *int64
+	err    error
 }
 
-func (f *fakeBPSampler) SampleAvailableTokens(_ context.Context, sampleN int) ([]queue.TokenSample, error) {
+func (f *fakeBPSampler) LowestAvailableTokens(context.Context) (int64, bool, error) {
 	f.calls.Add(1)
-	f.lastSampleN.Store(int32(sampleN)) //nolint:gosec // the test value is small
-	return f.samples, f.err
+	if f.lowest == nil {
+		return 0, false, f.err
+	}
+	return *f.lowest, true, f.err
 }
 
 func TestBackpressureSampler_Disabled(t *testing.T) {
@@ -34,9 +35,9 @@ func TestBackpressureSampler_Disabled(t *testing.T) {
 	m, err := queue.Metrics()
 	require.NoError(t, err)
 
-	require.Nil(t, NewBackpressureSampler(nil, m, time.Second, 0))
-	require.Nil(t, NewBackpressureSampler(&fakeBPSampler{}, nil, time.Second, 0))
-	require.Nil(t, NewBackpressureSampler(&fakeBPSampler{}, m, 0, 0))
+	require.Nil(t, NewBackpressureSampler(nil, m, time.Second))
+	require.Nil(t, NewBackpressureSampler(&fakeBPSampler{}, nil, time.Second))
+	require.Nil(t, NewBackpressureSampler(&fakeBPSampler{}, m, 0))
 }
 
 func TestBackpressureSampler_TickCallsSampler(t *testing.T) {
@@ -48,11 +49,8 @@ func TestBackpressureSampler_TickCallsSampler(t *testing.T) {
 	m, err := queue.Metrics()
 	require.NoError(t, err)
 
-	fake := &fakeBPSampler{samples: []queue.TokenSample{
-		{ProjectID: "proj-a", Tokens: 42},
-		{ProjectID: "proj-b", Tokens: 7},
-	}}
-	s := NewBackpressureSampler(fake, m, 15*time.Second, 100)
+	fake := &fakeBPSampler{lowest: new(int64(7))}
+	s := NewBackpressureSampler(fake, m, 15*time.Second)
 	require.NotNil(t, s)
 
 	s.Tick(context.Background())
@@ -66,7 +64,7 @@ func TestBackpressureSampler_TickSwallowsError(t *testing.T) {
 	require.NoError(t, err)
 
 	fake := &fakeBPSampler{err: errors.New("boom")}
-	s := NewBackpressureSampler(fake, m, time.Second, 10)
+	s := NewBackpressureSampler(fake, m, time.Second)
 	s.Tick(context.Background())
 	require.EqualValues(t, 1, fake.calls.Load())
 
@@ -82,12 +80,8 @@ func TestBackpressureSampler_TickRecordsTheLowestBalance(t *testing.T) {
 		gauge, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test").
 			Int64Gauge("strait_test_tokens")
 		require.NoError(t, err)
-		fake := &fakeBPSampler{samples: []queue.TokenSample{
-			{ProjectID: "full", Tokens: 90},
-			{ProjectID: "empty", Tokens: 1},
-			{ProjectID: "low", Tokens: 3},
-		}}
-		s := NewBackpressureSampler(fake, &queue.QueueMetrics{BackpressureTokensAvailable: gauge}, time.Second, 100)
+		fake := &fakeBPSampler{lowest: new(int64(1))}
+		s := NewBackpressureSampler(fake, &queue.QueueMetrics{BackpressureTokensAvailable: gauge}, time.Second)
 
 		s.Tick(context.Background())
 
@@ -110,7 +104,7 @@ func TestBackpressureSampler_RunHonoursContext(t *testing.T) {
 	require.NoError(t, err)
 
 	fake := &fakeBPSampler{}
-	s := NewBackpressureSampler(fake, m, 5*time.Millisecond, 1)
+	s := NewBackpressureSampler(fake, m, 5*time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {

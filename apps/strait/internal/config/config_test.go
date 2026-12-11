@@ -71,7 +71,6 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"BackpressureDefaultRefillPerSec", cfg.BackpressureDefaultRefillPerSec, 500},
 		{"BackpressureLocalLeaseSize", cfg.BackpressureLocalLeaseSize, 32},
 		{"BackpressureSamplerInterval", cfg.BackpressureSamplerInterval, 15 * time.Second},
-		{"BackpressureSamplerN", cfg.BackpressureSamplerN, 100},
 		{"RequestTimeout", cfg.RequestTimeout, 30 * time.Second},
 		{"MaxRequestBodySize", cfg.MaxRequestBodySize, int64(1 << 20)},
 		{"MaxBulkTriggerItems", cfg.MaxBulkTriggerItems, 500},

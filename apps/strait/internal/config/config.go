@@ -250,12 +250,6 @@ type Config struct {
 	// Set to 1 for strict per-trigger DB accounting.
 	BackpressureLocalLeaseSize int `env:"BACKPRESSURE_LOCAL_LEASE_SIZE" default:"32"`
 
-	// BackpressureSamplerN bounds the number of project rate-limit rows
-	// the sampler reads per tick. Larger values give better gauge
-	// coverage on high-tenant deployments at the cost of one extra
-	// indexed scan per interval. Defaults to 100 if unset or non-positive.
-	BackpressureSamplerN int `env:"BACKPRESSURE_SAMPLER_N" default:"100"`
-
 	// RBAC permission cache
 	PermissionCacheTTL time.Duration `env:"PERMISSION_CACHE_TTL" default:"5m"`
 

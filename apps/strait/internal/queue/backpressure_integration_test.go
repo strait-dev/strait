@@ -199,21 +199,32 @@ func TestBackpressure_SampleReadsLowestRefilledBalanceFirst(t *testing.T) {
 		mustClean(t, ctx)
 
 		bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{DefaultMaxTokens: 10}, true)
-		insert := func(name string, tokens, refillPerSec int) string {
+		insert := func(name string, tokens, refillPerSec int) {
 			id := testutil.ID(name)
 			_, err := testDB.Pool.Exec(ctx, `
 				INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
 				VALUES ($1, $2, 10, $3, NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')`,
 				id, tokens, refillPerSec)
 			require.NoError(t, err)
-			return id
 		}
 		insert("proj-bp-sample-refilled", 0, 1)
-		low := insert("proj-bp-sample-low", 3, 0)
+		insert("proj-bp-sample-low", 3, 0)
 		insert("proj-bp-sample-high", 9, 0)
 
-		samples, err := bp.SampleAvailableTokens(ctx, 1)
+		lowest, ok, err := bp.LowestAvailableTokens(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, []queue.TokenSample{{ProjectID: low, Tokens: 3}}, samples)
+		require.True(t, ok)
+		assert.EqualValues(t, 3, lowest)
+	})
+
+	t.Run("OBS-090 with no bucket there is no balance to report", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		mustClean(t, ctx)
+
+		bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{}, true)
+		_, ok, err := bp.LowestAvailableTokens(ctx)
+		require.NoError(t, err)
+		assert.False(t, ok)
 	})
 }
