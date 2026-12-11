@@ -76,15 +76,7 @@ func statusReadThrough[T any](
 ) (*T, error) {
 	if model != nil {
 		if cached, err := model.Get(ctx, id); err == nil && cached.Value != nil {
-			if final(cached.Value) {
-				return cached.Value, nil
-			}
-			fresh, version, loadErr := load(ctx, id)
-			if loadErr == nil && fresh != nil && (version > cached.Version || final(fresh)) {
-				_, _ = model.CompareAndSet(ctx, id, fresh, version)
-				return fresh, nil
-			}
-			return cached.Value, nil
+			return refreshCachedStatus(ctx, model, id, cached, final, load), nil
 		}
 	}
 	run, version, err := load(ctx, id)
@@ -95,6 +87,26 @@ func statusReadThrough[T any](
 		_ = model.SetIfColdVersion(ctx, id, run, version)
 	}
 	return run, nil
+}
+
+// refreshCachedStatus answers for a run the read model holds.
+func refreshCachedStatus[T any](
+	ctx context.Context,
+	model *straitcache.ReadModel[*T],
+	id string,
+	cached straitcache.Versioned[*T],
+	final func(*T) bool,
+	load func(context.Context, string) (*T, int64, error),
+) *T {
+	if final(cached.Value) {
+		return cached.Value
+	}
+	fresh, version, err := load(ctx, id)
+	if err == nil && fresh != nil && (version > cached.Version || final(fresh)) {
+		_, _ = model.CompareAndSet(ctx, id, fresh, version)
+		return fresh
+	}
+	return cached.Value
 }
 
 func (s *Server) loadRunForStatusReadModel(ctx context.Context, id string) (*domain.JobRun, int64, error) {

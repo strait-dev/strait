@@ -811,32 +811,37 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 		if err := workflow.ValidateDAG(steps); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
-		s.emitAuditEvent(ctx, domain.AuditActionWorkflowDryRun, "workflow", input.WorkflowID, map[string]any{
-			"step_count": len(steps),
-			"mode":       "existing_steps",
-		})
-		return &DryRunWorkflowOutput{Body: map[string]any{"valid": true, "step_count": len(steps)}}, nil
+		return s.validDryRun(ctx, input.WorkflowID, "existing_steps", len(steps)), nil
 	}
 
 	if err := s.validateWorkflowSteps(ctx, req.Steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	steps := make([]domain.WorkflowStep, 0, len(req.Steps))
-	for i := range req.Steps {
-		sreq := &req.Steps[i]
-		steps = append(steps, domain.WorkflowStep{StepRef: sreq.StepRef, DependsOn: sreq.DependsOn})
-	}
+	steps := workflowStepEdges(req.Steps)
 	if err := workflow.ValidateDAG(steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDryRun, "workflow", input.WorkflowID, map[string]any{
-		"step_count": len(steps),
-		"mode":       "request_steps",
-	})
+	return s.validDryRun(ctx, input.WorkflowID, "request_steps", len(steps)), nil
+}
 
-	return &DryRunWorkflowOutput{Body: map[string]any{"valid": true, "step_count": len(steps)}}, nil
+// validDryRun records a dry run that passed and answers it.
+func (s *Server) validDryRun(ctx context.Context, workflowID, mode string, stepCount int) *DryRunWorkflowOutput {
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDryRun, "workflow", workflowID, map[string]any{
+		"step_count": stepCount,
+		"mode":       mode,
+	})
+	return &DryRunWorkflowOutput{Body: map[string]any{"valid": true, "step_count": stepCount}}
+}
+
+// workflowStepEdges is what the DAG check reads of requested steps.
+func workflowStepEdges(requested []workflowStepRequest) []domain.WorkflowStep {
+	steps := make([]domain.WorkflowStep, 0, len(requested))
+	for i := range requested {
+		steps = append(steps, domain.WorkflowStep{StepRef: requested[i].StepRef, DependsOn: requested[i].DependsOn})
+	}
+	return steps
 }
 
 type workflowPlanRequest struct {

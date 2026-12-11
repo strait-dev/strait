@@ -210,6 +210,24 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 	if req.Timezone != nil {
 		job.Timezone = *req.Timezone
 	}
+	if req.RunTTLSecs != nil {
+		job.RunTTLSecs = *req.RunTTLSecs
+	}
+	if req.RunTimeoutSecs != nil {
+		job.RunTimeoutSecs = *req.RunTimeoutSecs
+	}
+	applyJobTriggerWindowUpdate(job, req)
+	applyJobRetryUpdate(job, req)
+	if req.EnvironmentID != nil {
+		if err := requireEnvironmentMatch(ctx, *req.EnvironmentID); err != nil {
+			return huma.Error403Forbidden("environment_id does not match authenticated environment")
+		}
+		job.EnvironmentID = *req.EnvironmentID
+	}
+	return nil
+}
+
+func applyJobTriggerWindowUpdate(job *domain.Job, req UpdateJobRequest) {
 	if req.RateLimitMax != nil {
 		job.RateLimitMax = *req.RateLimitMax
 	}
@@ -228,17 +246,14 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 	if req.BatchMaxSize != nil {
 		job.BatchMaxSize = *req.BatchMaxSize
 	}
-	if req.RunTTLSecs != nil {
-		job.RunTTLSecs = *req.RunTTLSecs
-	}
+}
+
+func applyJobRetryUpdate(job *domain.Job, req UpdateJobRequest) {
 	if req.RetryStrategy != nil {
 		job.RetryStrategy = *req.RetryStrategy
 	}
 	if req.RetryPolicy != nil {
 		job.RetryPolicy = req.RetryPolicy
-	}
-	if req.RunTimeoutSecs != nil {
-		job.RunTimeoutSecs = *req.RunTimeoutSecs
 	}
 	if req.RetryDelaysSecs != nil {
 		job.RetryDelaysSecs = *req.RetryDelaysSecs
@@ -246,13 +261,6 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 	if req.RetryPriorityBoost != nil {
 		job.RetryPriorityBoost = *req.RetryPriorityBoost
 	}
-	if req.EnvironmentID != nil {
-		if err := requireEnvironmentMatch(ctx, *req.EnvironmentID); err != nil {
-			return huma.Error403Forbidden("environment_id does not match authenticated environment")
-		}
-		job.EnvironmentID = *req.EnvironmentID
-	}
-	return nil
 }
 
 func (s *Server) applyJobMetadataUpdate(job *domain.Job, req UpdateJobRequest) error {
@@ -346,6 +354,20 @@ func (s *Server) loadMutableJob(ctx context.Context, jobID string) (*domain.Job,
 // validateUpdateJobRequest checks request-local and cross-field constraints
 // before handleUpdateJob mutates the loaded job in place.
 func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.Job) error {
+	// The checks run in this order, and the first refusal is the answer.
+	if err := validateUpdatedJobIdentity(req); err != nil {
+		return err
+	}
+	if err := validateUpdatedJobSchedule(req); err != nil {
+		return err
+	}
+	if err := validateUpdatedJobRetry(req); err != nil {
+		return err
+	}
+	return s.validateUpdatedJobWindows(req, current)
+}
+
+func validateUpdatedJobIdentity(req UpdateJobRequest) error {
 	if req.Name != nil {
 		if err := validateJobName(*req.Name); err != nil {
 			return huma.Error400BadRequest(err.Error())
@@ -361,6 +383,10 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 			return huma.Error400BadRequest(err.Error())
 		}
 	}
+	return nil
+}
+
+func validateUpdatedJobSchedule(req UpdateJobRequest) error {
 	if err := validateOptionalCron(req.Cron, "invalid cron expression"); err != nil {
 		return err
 	}
@@ -372,6 +398,10 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 	if err := validateOptionalCron(req.ExecutionWindowCron, "invalid execution_window_cron expression"); err != nil {
 		return err
 	}
+	return nil
+}
+
+func validateUpdatedJobRetry(req UpdateJobRequest) error {
 	if err := validateJobRetryPolicy(req.RetryPolicy); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
@@ -385,6 +415,10 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 			return huma.Error400BadRequest(err.Error())
 		}
 	}
+	return nil
+}
+
+func (s *Server) validateUpdatedJobWindows(req UpdateJobRequest, current *domain.Job) error {
 	if err := domain.ValidateTriggerWindows(lo.FromPtr(req.DebounceWindowSecs), lo.FromPtr(req.BatchWindowSecs)); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}

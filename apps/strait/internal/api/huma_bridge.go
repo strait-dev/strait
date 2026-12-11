@@ -127,49 +127,68 @@ func extractParams(r *http.Request, input any) error {
 	// URL.Query parses the whole query string on each call, so it is read once.
 	var query url.Values
 	for i := range t.NumField() {
-		field := t.Field(i)
 		fv := v.Field(i)
 		if !fv.CanSet() {
 			continue
 		}
-		if tag := field.Tag.Get("path"); tag != "" {
-			if val := chi.URLParam(r, tag); val != "" {
-				if err := setStringField(fv, val); err != nil {
-					return fmt.Errorf("path param %q: %w", tag, err)
-				}
-			}
-		}
-		if tag := field.Tag.Get("query"); tag != "" {
-			if query == nil {
-				query = r.URL.Query()
-			}
-			// Support []string fields for multi-value query params (e.g. statuses[]=a&statuses[]=b).
-			if fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() == reflect.String {
-				vals := query[tag]
-				if len(vals) == 0 {
-					vals = query[tag+"[]"]
-				}
-				if len(vals) > 0 {
-					fv.Set(reflect.ValueOf(vals))
-				}
-			} else if val := query.Get(tag); val != "" {
-				if isIDField(tag) {
-					val = canonicalIDList(val)
-				}
-				if err := setStringField(fv, val); err != nil {
-					return fmt.Errorf("query param %q: %w", tag, err)
-				}
-			}
-		}
-		if tag := field.Tag.Get("header"); tag != "" {
-			if val := r.Header.Get(tag); val != "" {
-				if err := setStringField(fv, val); err != nil {
-					return fmt.Errorf("header %q: %w", tag, err)
-				}
-			}
+		if err := bindFieldParams(r, t.Field(i).Tag, fv, &query); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// bindFieldParams sets one input field from the parameters its tags name. query
+// is filled the first time a field asks for it.
+func bindFieldParams(r *http.Request, tags reflect.StructTag, fv reflect.Value, query *url.Values) error {
+	if tag := tags.Get("path"); tag != "" {
+		if err := setParamField(fv, chi.URLParam(r, tag)); err != nil {
+			return fmt.Errorf("path param %q: %w", tag, err)
+		}
+	}
+	if tag := tags.Get("query"); tag != "" {
+		if *query == nil {
+			*query = r.URL.Query()
+		}
+		if err := setQueryField(fv, *query, tag); err != nil {
+			return fmt.Errorf("query param %q: %w", tag, err)
+		}
+	}
+	if tag := tags.Get("header"); tag != "" {
+		if err := setParamField(fv, r.Header.Get(tag)); err != nil {
+			return fmt.Errorf("header %q: %w", tag, err)
+		}
+	}
+	return nil
+}
+
+// setParamField sets a field to a parameter the request carries. An absent one
+// leaves the field alone.
+func setParamField(fv reflect.Value, val string) error {
+	if val == "" {
+		return nil
+	}
+	return setStringField(fv, val)
+}
+
+// setQueryField sets a field from one query parameter. A []string field takes
+// every value, also under the name with brackets (statuses[]=a&statuses[]=b).
+func setQueryField(fv reflect.Value, query url.Values, tag string) error {
+	if fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() == reflect.String {
+		vals := query[tag]
+		if len(vals) == 0 {
+			vals = query[tag+"[]"]
+		}
+		if len(vals) > 0 {
+			fv.Set(reflect.ValueOf(vals))
+		}
+		return nil
+	}
+	val := query.Get(tag)
+	if val != "" && isIDField(tag) {
+		val = canonicalIDList(val)
+	}
+	return setParamField(fv, val)
 }
 
 func setStringField(fv reflect.Value, val string) error {
@@ -335,23 +354,33 @@ func stripNullBytesFromStruct(v reflect.Value) {
 	case reflect.Map:
 		stripNullBytesFromMap(v)
 	case reflect.Interface:
-		if v.IsNil() || !v.CanSet() {
-			return
-		}
-		inner := v.Elem()
-		sanitized := reflect.New(inner.Type()).Elem()
-		sanitized.Set(inner)
-		stripNullBytesFromStruct(sanitized)
-		v.Set(sanitized)
+		stripNullBytesFromInterface(v)
 	case reflect.String:
-		if v.CanSet() {
-			s := v.String()
-			if strings.ContainsRune(s, 0) {
-				v.SetString(strings.ReplaceAll(s, "\x00", ""))
-			}
-		}
+		stripNullBytesFromString(v)
 	default:
 		return
+	}
+}
+
+// stripNullBytesFromInterface replaces the value an interface holds with a
+// stripped copy, because the held value itself cannot be set.
+func stripNullBytesFromInterface(v reflect.Value) {
+	if v.IsNil() || !v.CanSet() {
+		return
+	}
+	inner := v.Elem()
+	sanitized := reflect.New(inner.Type()).Elem()
+	sanitized.Set(inner)
+	stripNullBytesFromStruct(sanitized)
+	v.Set(sanitized)
+}
+
+func stripNullBytesFromString(v reflect.Value) {
+	if !v.CanSet() {
+		return
+	}
+	if s := v.String(); strings.ContainsRune(s, 0) {
+		v.SetString(strings.ReplaceAll(s, "\x00", ""))
 	}
 }
 

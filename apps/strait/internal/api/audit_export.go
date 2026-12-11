@@ -294,27 +294,7 @@ func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.F
 
 	exported := 0
 	written, err := s.exportRecord(ctx, projectID, page, func(ev *domain.AuditEvent) error {
-		row := []string{
-			sanitizeCSVCell(ev.ID),
-			sanitizeCSVCell(ev.ProjectID),
-			sanitizeCSVCell(ev.ActorID),
-			sanitizeCSVCell(ev.ActorType),
-			sanitizeCSVCell(ev.Action),
-			sanitizeCSVCell(ev.ResourceType),
-			sanitizeCSVCell(ev.ResourceID),
-			sanitizeCSVCell(string(ev.Details)),
-			ev.CreatedAt.Format(time.RFC3339Nano),
-			sanitizeCSVCell(ev.RemoteIP),
-			sanitizeCSVCell(ev.UserAgent),
-			sanitizeCSVCell(ev.RequestID),
-			sanitizeCSVCell(ev.TraceID),
-			strconv.FormatUint(uint64(ev.SchemaVersion), 10),
-			strconv.FormatInt(ev.Seq, 10),
-			sanitizeCSVCell(ev.PreviousHash),
-			sanitizeCSVCell(ev.EntryHash),
-			sanitizeCSVCell(ev.Signature),
-		}
-		if err := cw.Write(row); err != nil {
+		if err := cw.Write(auditCSVRow(ev)); err != nil {
 			return fmt.Errorf("write csv row: %w", err)
 		}
 		exported++
@@ -342,6 +322,30 @@ func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.F
 		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
 	return written, cw.Error()
+}
+
+// auditCSVRow is one event in the column order of the export header.
+func auditCSVRow(ev *domain.AuditEvent) []string {
+	return []string{
+		sanitizeCSVCell(ev.ID),
+		sanitizeCSVCell(ev.ProjectID),
+		sanitizeCSVCell(ev.ActorID),
+		sanitizeCSVCell(ev.ActorType),
+		sanitizeCSVCell(ev.Action),
+		sanitizeCSVCell(ev.ResourceType),
+		sanitizeCSVCell(ev.ResourceID),
+		sanitizeCSVCell(string(ev.Details)),
+		ev.CreatedAt.Format(time.RFC3339Nano),
+		sanitizeCSVCell(ev.RemoteIP),
+		sanitizeCSVCell(ev.UserAgent),
+		sanitizeCSVCell(ev.RequestID),
+		sanitizeCSVCell(ev.TraceID),
+		strconv.FormatUint(uint64(ev.SchemaVersion), 10),
+		strconv.FormatInt(ev.Seq, 10),
+		sanitizeCSVCell(ev.PreviousHash),
+		sanitizeCSVCell(ev.EntryHash),
+		sanitizeCSVCell(ev.Signature),
+	}
 }
 
 func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
@@ -414,18 +418,8 @@ func (s *Server) streamAuditJSON(ctx context.Context, w io.Writer, flusher http.
 
 	exported := 0
 	written, err := s.exportRecord(ctx, projectID, page, func(ev *domain.AuditEvent) error {
-		if exported > 0 {
-			if _, err := w.Write([]byte(",")); err != nil {
-				return fmt.Errorf("write json comma: %w", err)
-			}
-		}
-
-		b, err := json.Marshal(ev)
-		if err != nil {
-			return fmt.Errorf("marshal audit event: %w", err)
-		}
-		if _, err := w.Write(b); err != nil {
-			return fmt.Errorf("write json object: %w", err)
+		if err := writeAuditJSONElement(w, ev, exported > 0); err != nil {
+			return err
 		}
 		exported++
 		if canFlush && exported%exportFlushInterval == 0 {
@@ -453,6 +447,23 @@ func (s *Server) streamAuditJSON(ctx context.Context, w io.Writer, flusher http.
 		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
 	return written, nil
+}
+
+// writeAuditJSONElement writes one event of the exported array.
+func writeAuditJSONElement(w io.Writer, ev *domain.AuditEvent, separated bool) error {
+	if separated {
+		if _, err := w.Write([]byte(",")); err != nil {
+			return fmt.Errorf("write json comma: %w", err)
+		}
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("marshal audit event: %w", err)
+	}
+	if _, err := w.Write(b); err != nil {
+		return fmt.Errorf("write json object: %w", err)
+	}
+	return nil
 }
 
 // deriveAuditSigningKey derives a 32-byte signing key from the master key

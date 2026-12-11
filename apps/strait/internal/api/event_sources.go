@@ -169,6 +169,31 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
 	req := input.Body
+	patch := eventSourceFieldPatch(req)
+	if req.SignatureSecret != nil {
+		if err := s.patchSignatureSecret(patch, *req.SignatureSecret); err != nil {
+			return nil, err
+		}
+	}
+	if len(patch) == 0 {
+		return nil, huma.Error400BadRequest("no fields to update")
+	}
+	if err := s.store.UpdateEventSource(ctx, input.SourceID, projectID, patch); err != nil {
+		if errors.Is(err, store.ErrEventSourceNotFound) {
+			return nil, huma.Error404NotFound("event source not found")
+		}
+		return nil, internalError("failed to update event source", err)
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionEventSourceUpdated, "event_source", input.SourceID, map[string]any{
+		"changed_fields": changedEventSourceFields(patch),
+		"secret_changed": req.SignatureSecret != nil,
+	})
+	return noBody[struct{}]()
+}
+
+// eventSourceFieldPatch is the columns the request sets, without the signature
+// secret.
+func eventSourceFieldPatch(req UpdateEventSourceRequest) map[string]any {
 	patch := make(map[string]any)
 	if req.Name != nil {
 		patch["name"] = *req.Name
@@ -188,41 +213,37 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 	if req.SignatureAlgorithm != nil {
 		patch["signature_algorithm"] = *req.SignatureAlgorithm
 	}
-	if req.SignatureSecret != nil {
-		if s.encryptor == nil {
-			return nil, huma.Error500InternalServerError("signature secret encryption is not configured")
-		}
-		if *req.SignatureSecret == "" {
-			patch["signature_secret_enc"] = nil
-		} else {
-			enc, encErr := s.encryptor.Encrypt([]byte(*req.SignatureSecret))
-			if encErr != nil {
-				return nil, internalError("failed to encrypt signature secret", encErr)
-			}
-			patch["signature_secret_enc"] = enc
+	return patch
+}
+
+// patchSignatureSecret sets the stored secret to the new one, encrypted. An
+// empty secret clears it.
+func (s *Server) patchSignatureSecret(patch map[string]any, secret string) error {
+	if s.encryptor == nil {
+		return huma.Error500InternalServerError("signature secret encryption is not configured")
+	}
+	if secret == "" {
+		patch["signature_secret_enc"] = nil
+		return nil
+	}
+	enc, err := s.encryptor.Encrypt([]byte(secret))
+	if err != nil {
+		return internalError("failed to encrypt signature secret", err)
+	}
+	patch["signature_secret_enc"] = enc
+	return nil
+}
+
+// changedEventSourceFields names the changed columns for the audit event, which
+// records the secret separately.
+func changedEventSourceFields(patch map[string]any) []string {
+	fields := make([]string, 0, len(patch))
+	for column := range patch {
+		if column != "signature_secret_enc" {
+			fields = append(fields, column)
 		}
 	}
-	if len(patch) == 0 {
-		return nil, huma.Error400BadRequest("no fields to update")
-	}
-	if err := s.store.UpdateEventSource(ctx, input.SourceID, projectID, patch); err != nil {
-		if errors.Is(err, store.ErrEventSourceNotFound) {
-			return nil, huma.Error404NotFound("event source not found")
-		}
-		return nil, internalError("failed to update event source", err)
-	}
-	changedFields := make([]string, 0, len(patch))
-	for k := range patch {
-		if k == "signature_secret_enc" {
-			continue
-		}
-		changedFields = append(changedFields, k)
-	}
-	s.emitAuditEvent(ctx, domain.AuditActionEventSourceUpdated, "event_source", input.SourceID, map[string]any{
-		"changed_fields": changedFields,
-		"secret_changed": req.SignatureSecret != nil,
-	})
-	return noBody[struct{}]()
+	return fields
 }
 
 type DeleteEventSourceInput struct {

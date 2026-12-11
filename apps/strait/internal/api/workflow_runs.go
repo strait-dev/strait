@@ -780,38 +780,10 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}
-	children := map[string][]string{}
-	exists := false
-	for i := range steps {
-		st := &steps[i]
-		if st.StepRef == input.StepRef {
-			exists = true
-		}
-		for _, dep := range st.DependsOn {
-			children[dep] = append(children[dep], st.StepRef)
-		}
-	}
-	if !exists {
+	refs, found := workflowSubtreeRefs(steps, input.StepRef)
+	if !found {
 		return nil, huma.Error404NotFound("step not found in workflow version")
 	}
-	toReset := map[string]struct{}{input.StepRef: {}}
-	queue := []string{input.StepRef}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, ch := range children[cur] {
-			if _, ok := toReset[ch]; ok {
-				continue
-			}
-			toReset[ch] = struct{}{}
-			queue = append(queue, ch)
-		}
-	}
-	refs := make([]string, 0, len(toReset))
-	for ref := range toReset {
-		refs = append(refs, ref)
-	}
-	sort.Strings(refs)
 	reset, err := s.workflowCallback.ReopenSteps(ctx, input.WorkflowRunID, refs)
 	if err != nil {
 		return nil, reopenError(err)
@@ -828,6 +800,44 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	})
 
 	return &ReplayWorkflowSubtreeOutput{Body: map[string]any{"reset_steps": reset}}, nil
+}
+
+// workflowSubtreeRefs is the step named from and every step that depends on it,
+// directly or not, sorted. It reports false when no step has that ref.
+func workflowSubtreeRefs(steps []domain.WorkflowStep, from string) ([]string, bool) {
+	children := map[string][]string{}
+	exists := false
+	for i := range steps {
+		st := &steps[i]
+		if st.StepRef == from {
+			exists = true
+		}
+		for _, dep := range st.DependsOn {
+			children[dep] = append(children[dep], st.StepRef)
+		}
+	}
+	if !exists {
+		return nil, false
+	}
+	toReset := map[string]struct{}{from: {}}
+	queue := []string{from}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, ch := range children[cur] {
+			if _, ok := toReset[ch]; ok {
+				continue
+			}
+			toReset[ch] = struct{}{}
+			queue = append(queue, ch)
+		}
+	}
+	refs := make([]string, 0, len(toReset))
+	for ref := range toReset {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	return refs, true
 }
 
 // resumeError is the answer to a run the engine did not resume.

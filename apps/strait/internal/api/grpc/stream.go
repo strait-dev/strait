@@ -1544,6 +1544,22 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetWorkerId()) > maxWorkerIDLen {
 		return status.Errorf(codes.InvalidArgument, "worker_id exceeds %d bytes", maxWorkerIDLen)
 	}
+	// The checks run in this order, and the first refusal is the answer.
+	for _, check := range []func(*workerv1.WorkerRegistration) error{
+		validateRegisteredQueues,
+		validateRegisteredJobSlugs,
+		validateRegisteredMetadata,
+		validateRegisteredLoad,
+		validateRegisteredDescription,
+	} {
+		if err := check(reg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRegisteredQueues(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetQueues()) > maxQueuesPerWorker {
 		return status.Errorf(codes.InvalidArgument, "too many queues: max %d", maxQueuesPerWorker)
 	}
@@ -1555,6 +1571,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 			return status.Errorf(codes.InvalidArgument, "queue exceeds %d bytes", maxQueueNameBytes)
 		}
 	}
+	return nil
+}
+
+func validateRegisteredJobSlugs(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetJobSlugs()) > maxJobSlugsPerWorker {
 		return status.Errorf(codes.InvalidArgument, "too many job_slugs: max %d", maxJobSlugsPerWorker)
 	}
@@ -1566,6 +1586,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 			return status.Errorf(codes.InvalidArgument, "job_slug exceeds %d bytes", maxJobSlugBytes)
 		}
 	}
+	return nil
+}
+
+func validateRegisteredMetadata(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetMetadata()) > maxRegistrationMetadataEntries {
 		return status.Errorf(codes.InvalidArgument, "too many metadata entries: max %d", maxRegistrationMetadataEntries)
 	}
@@ -1580,6 +1604,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 			return status.Errorf(codes.InvalidArgument, "metadata value exceeds %d bytes", maxRegistrationMetadataValueBytes)
 		}
 	}
+	return nil
+}
+
+func validateRegisteredLoad(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetInFlightTasks()) > maxInFlightTasks {
 		return status.Errorf(codes.InvalidArgument, "too many in-flight tasks: max %d", maxInFlightTasks)
 	}
@@ -1595,6 +1623,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 	if reg.GetSlotsAvailable() > reg.GetSlotsTotal() {
 		return status.Errorf(codes.InvalidArgument, "slots_available (%d) exceeds slots_total (%d)", reg.GetSlotsAvailable(), reg.GetSlotsTotal())
 	}
+	return nil
+}
+
+func validateRegisteredDescription(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetHostname()) > maxHostnameBytes {
 		return status.Errorf(codes.InvalidArgument, "hostname exceeds %d bytes", maxHostnameBytes)
 	}
