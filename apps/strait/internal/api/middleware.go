@@ -452,36 +452,8 @@ func requireProjectWideScope(ctx context.Context, resource string) error {
 	return huma.Error403Forbidden(resource + " requires a project-wide key")
 }
 
-// getRunForAccess fetches the run by ID and enforces tenant isolation.
-// Returns an appropriate huma error if the caller does not own the run.
-// Internal callers (scheduler, worker) that operate without a project
-// context skip the check.
-//
-// An environment-bound key is held to the run's own environment, which it keeps
-// when its job moves. The debug bundle embeds raw events, payloads and outputs,
-// so this gate keeps a staging key from reading production telemetry.
-func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.JobRun, error) {
-	var (
-		run *domain.JobRun
-		err error
-	)
-	if environmentIDFromContext(ctx) != "" {
-		run, err = s.tenantRun(ctx, runID)
-	} else {
-		run, err = s.getRunWithStatusReadModel(ctx, runID)
-	}
-	if err != nil {
-		return nil, lookupError(err, store.ErrRunNotFound, "run not found", "failed to get run")
-	}
-	// An internal caller that named no project reads by id.
-	if projectIDFromContext(ctx) != "" && requireProjectMatch(ctx, run.ProjectID) != nil {
-		return nil, huma.Error404NotFound("run not found")
-	}
-	return run, nil
-}
-
 func (s *Server) requireRunAccess(ctx context.Context, runID string) error {
-	_, accessErr := s.getRunForAccess(ctx, runID)
+	_, accessErr := s.ownedRun(ctx, runID)
 	return accessErr
 }
 

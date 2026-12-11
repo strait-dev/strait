@@ -98,7 +98,7 @@ type ListRunStateInput struct {
 type ListRunStateOutput struct{ Body any }
 
 func (s *Server) handleListRunState(ctx context.Context, input *ListRunStateInput) (*ListRunStateOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}

@@ -170,7 +170,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	if err := s.requireAdminScope(ctx, domain.ScopeDLQReplay); err != nil {
 		return nil, err
 	}
-	original, err := s.getRunForAccess(ctx, input.RunID)
+	original, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +280,7 @@ func (s *Server) changeDLQRun(ctx context.Context, runID string, change dlqChang
 		return nil, err
 	}
 
-	original, err := s.getRunForAccess(ctx, runID)
+	original, err := s.ownedRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}

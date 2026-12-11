@@ -22,6 +22,7 @@ type leakyStore struct {
 	job      *domain.Job
 	workflow *domain.Workflow
 	run      *domain.WorkflowRun
+	jobRun   *domain.JobRun
 	err      error
 }
 
@@ -35,6 +36,10 @@ func (s *leakyStore) GetWorkflowScoped(context.Context, store.ProjectScope, stri
 
 func (s *leakyStore) GetWorkflowRunScoped(context.Context, store.ProjectScope, string) (*domain.WorkflowRun, error) {
 	return s.run, s.err
+}
+
+func (s *leakyStore) GetRunScoped(context.Context, store.TenantScope, string) (*domain.JobRun, error) {
+	return s.jobRun, s.err
 }
 
 // callerOf is the context of a request of projectID, bound to environmentID when
@@ -170,5 +175,40 @@ func TestOwnedWorkflowRunRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, theirs, run)
+	})
+}
+
+func TestOwnedRunRefusesAnotherProjectsRun(t *testing.T) {
+	t.Parallel()
+	theirs := &domain.JobRun{ID: "run-1", ProjectID: "proj-b"}
+	leaking := func(t *testing.T) *Server {
+		t.Helper()
+		return newTestServer(t, &leakyStore{
+			APIStoreMock: &APIStoreMock{GetRunFunc: func(context.Context, string) (*domain.JobRun, error) { return theirs, nil }},
+			jobRun:       theirs,
+		}, &mockQueue{}, nil)
+	}
+
+	// A project key reads through the status read model, an environment key
+	// through the scoped statement. Both answers are checked.
+	for name, caller := range map[string]context.Context{
+		"API-OWN-007 for a project key":      callerOf("proj-a", ""),
+		"API-OWN-007 for an environment key": callerOf("proj-a", "env-staging"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, err := leaking(t).ownedRun(caller, "run-1")
+
+			assert.Nil(t, run)
+			assertRefusal(t, err, http.StatusNotFound, "run not found")
+		})
+	}
+
+	t.Run("API-OWN-007 an internal caller that named no project reads by id", func(t *testing.T) {
+		t.Parallel()
+		run, err := leaking(t).ownedRun(callerOf("", ""), "run-1")
+
+		require.NoError(t, err)
+		assert.Equal(t, theirs.ID, run.ID)
 	})
 }

@@ -97,3 +97,29 @@ func (s *Server) ownedWorkflowRunToAct(ctx context.Context, id string) (*domain.
 	}
 	return run, nil
 }
+
+// ownedRun returns the run of the caller's project. An internal caller that
+// named no project reads by id.
+//
+// An environment-bound key is held to the run's own environment, which it keeps
+// when its job moves. The debug bundle embeds raw events, payloads and outputs,
+// so this gate keeps a staging key from reading production telemetry.
+func (s *Server) ownedRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+	var (
+		run *domain.JobRun
+		err error
+	)
+	if environmentIDFromContext(ctx) != "" {
+		run, err = s.tenantRun(ctx, runID)
+	} else {
+		run, err = s.getRunWithStatusReadModel(ctx, runID)
+	}
+	if err != nil {
+		return nil, lookupError(err, store.ErrRunNotFound, "run not found", "failed to get run")
+	}
+	// An internal caller that named no project reads by id.
+	if projectIDFromContext(ctx) != "" && requireProjectMatch(ctx, run.ProjectID) != nil {
+		return nil, huma.Error404NotFound("run not found")
+	}
+	return run, nil
+}

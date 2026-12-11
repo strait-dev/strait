@@ -13,7 +13,7 @@ import (
 )
 
 // TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch verifies that the unmask
-// handler routes the run lookup through getRunForAccess (single fetch +
+// handler routes the run lookup through ownedRun (single fetch +
 // scoped) rather than the prior pattern of requireRunAccess + raw GetRun.
 // Cross-project runs return 404 and the mutation does not run.
 func TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch(t *testing.T) {

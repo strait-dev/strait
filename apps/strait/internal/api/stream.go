@@ -228,7 +228,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 // admitRunStream loads the run the caller may follow. It answers the request
 // itself when there is none to stream.
 func (s *Server) admitRunStream(w http.ResponseWriter, r *http.Request, runID string, opts sseStreamOptions) (*domain.JobRun, bool) {
-	run, err := s.getRunForAccess(r.Context(), runID)
+	run, err := s.ownedRun(r.Context(), runID)
 	if err != nil {
 		writeTypedError(w, r, err)
 		return nil, false

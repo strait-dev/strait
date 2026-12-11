@@ -31,7 +31,7 @@ type GetRunOutput struct {
 }
 
 func (s *Server) handleGetRun(ctx context.Context, input *GetRunInput) (*GetRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +169,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	}
 	reason := cmp.Or(strings.TrimSpace(given), defaultCancelReason)
 
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ type GetRunDependencyStatusOutput struct {
 }
 
 func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRunDependencyStatusInput) (*GetRunDependencyStatusOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +293,7 @@ type ReplayRunOutput struct {
 
 //nolint:gocognit,gocyclo,cyclop // Access, admission and idempotency of a replay stay in one place.
 func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*ReplayRunOutput, error) {
-	originalRun, err := s.getRunForAccess(ctx, input.RunID)
+	originalRun, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +395,7 @@ type ReplayDeadLetterRunOutput struct {
 }
 
 func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDeadLetterRunInput) (*ReplayDeadLetterRunOutput, error) {
-	original, err := s.getRunForAccess(ctx, input.RunID)
+	original, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +480,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 			return nil, err
 		}
 		for _, runID := range req.RunIDs {
-			if _, err := s.getRunForAccess(ctx, runID); err != nil {
+			if _, err := s.ownedRun(ctx, runID); err != nil {
 				return nil, err
 			}
 		}
@@ -589,7 +589,7 @@ func (s *Server) deadLetterRunIDs(ctx context.Context, projectID string, limit i
 }
 
 func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error) {
-	original, err := s.getRunForAccess(ctx, runID)
+	original, err := s.ownedRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -622,7 +622,7 @@ type ListChildRunsOutput struct {
 }
 
 func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsInput) (*ListChildRunsOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -687,7 +687,7 @@ type SetDebugModeOutput struct {
 }
 
 func (s *Server) handleSetDebugMode(ctx context.Context, input *SetDebugModeInput) (*SetDebugModeOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -723,7 +723,7 @@ type ListRunLineageOutput struct {
 }
 
 func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineageInput) (*ListRunLineageOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -756,7 +756,7 @@ type ResetIdempotencyKeyOutput struct {
 }
 
 func (s *Server) handleResetIdempotencyKey(ctx context.Context, input *ResetIdempotencyKeyInput) (*ResetIdempotencyKeyOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +800,7 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -895,7 +895,7 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 
 // bulkReplayRun creates the replay of one run of a bulk replay.
 func (s *Server) bulkReplayRun(ctx context.Context, runID string) (*domain.JobRun, error) {
-	original, err := s.getRunForAccess(ctx, runID)
+	original, err := s.ownedRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -923,7 +923,7 @@ type PauseRunOutput struct {
 }
 
 func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*PauseRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -964,7 +964,7 @@ type ResumeRunOutput struct {
 }
 
 func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*ResumeRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -1010,7 +1010,7 @@ type RestartRunOutput struct {
 type restartRunRequest struct{}
 
 func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (*RestartRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
