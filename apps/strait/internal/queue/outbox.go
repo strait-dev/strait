@@ -56,6 +56,17 @@ func WriteOutboxInTx(ctx context.Context, tx pgx.Tx, entries []OutboxEntry) erro
 	if len(entries) == 0 {
 		return nil
 	}
+	if err := prepareOutboxEntries(entries); err != nil {
+		return err
+	}
+	if err := checkOutboxJobs(ctx, tx, uniqueJobIDs(entries)); err != nil {
+		return err
+	}
+	return insertOutboxEntries(ctx, tx, entries)
+}
+
+// prepareOutboxEntries gives each entry an id and refuses one without a project or a job.
+func prepareOutboxEntries(entries []OutboxEntry) error {
 	for i := range entries {
 		if entries[i].ID == "" {
 			entries[i].ID = uuid.Must(uuid.NewV7()).String()
@@ -67,8 +78,11 @@ func WriteOutboxInTx(ctx context.Context, tx pgx.Tx, entries []OutboxEntry) erro
 			return fmt.Errorf("outbox entry %d: job_id required", i)
 		}
 	}
-	// Validate all unique job_ids exist in a single round trip.
-	jobIDs := uniqueJobIDs(entries)
+	return nil
+}
+
+// checkOutboxJobs validates that all the job ids exist, in a single round trip.
+func checkOutboxJobs(ctx context.Context, tx pgx.Tx, jobIDs []string) error {
 	rows, err := tx.Query(ctx, `SELECT id FROM jobs WHERE id = ANY($1)`, jobIDs)
 	if err != nil {
 		return fmt.Errorf("validate job_ids: %w", err)
@@ -90,6 +104,10 @@ func WriteOutboxInTx(ctx context.Context, tx pgx.Tx, entries []OutboxEntry) erro
 			return fmt.Errorf("%w: %s", ErrOutboxJobNotFound, jid)
 		}
 	}
+	return nil
+}
+
+func insertOutboxEntries(ctx context.Context, tx pgx.Tx, entries []OutboxEntry) error {
 	const sql = `
 		INSERT INTO enqueue_outbox (
 			id, project_id, environment_id, job_id, payload, metadata,

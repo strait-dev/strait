@@ -211,11 +211,7 @@ func (c *DBCircuit) recordSuccess() {
 func (c *DBCircuit) recordFailure(err error, halfOpen bool) {
 	if errors.Is(err, context.Canceled) {
 		if halfOpen {
-			c.mu.Lock()
-			if c.state == CircuitHalfOpen && c.probeInFlight {
-				c.probeInFlight = false
-			}
-			c.mu.Unlock()
+			c.releaseProbe()
 		}
 		return
 	}
@@ -224,18 +220,37 @@ func (c *DBCircuit) recordFailure(err error, halfOpen bool) {
 
 	now := c.cfg.Clock()
 	if halfOpen {
-		if c.state != CircuitHalfOpen || !c.probeInFlight {
-			return
-		}
-		c.probeInFlight = false
-		c.attempt++
-		c.recordTransitionLocked(CircuitHalfOpen, CircuitOpen)
-		c.openAt = now
-		c.cfg.Logger.Warn("db circuit: re-opened after half-open probe failure",
-			"attempt", c.attempt, "open_for", c.currentOpenDuration(),
-		)
+		c.reopenAfterProbeLocked(now)
 		return
 	}
+	c.countFailureLocked(now)
+}
+
+// releaseProbe frees the half-open slot of a probe that ended without a verdict.
+func (c *DBCircuit) releaseProbe() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state == CircuitHalfOpen && c.probeInFlight {
+		c.probeInFlight = false
+	}
+}
+
+func (c *DBCircuit) reopenAfterProbeLocked(now time.Time) {
+	if c.state != CircuitHalfOpen || !c.probeInFlight {
+		return
+	}
+	c.probeInFlight = false
+	c.attempt++
+	c.recordTransitionLocked(CircuitHalfOpen, CircuitOpen)
+	c.openAt = now
+	c.cfg.Logger.Warn("db circuit: re-opened after half-open probe failure",
+		"attempt", c.attempt, "open_for", c.currentOpenDuration(),
+	)
+}
+
+// countFailureLocked adds a failure to the window of a closed circuit and opens
+// the circuit at the threshold.
+func (c *DBCircuit) countFailureLocked(now time.Time) {
 	if c.state != CircuitClosed {
 		return
 	}

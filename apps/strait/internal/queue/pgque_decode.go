@@ -171,35 +171,46 @@ func unescapePgQueString(value string) (string, bool) {
 		if i == len(value) {
 			return "", false
 		}
-		switch value[i] {
-		case '"', '\\', '/':
-			out = append(out, value[i])
-		case 'b':
-			out = append(out, '\b')
-		case 'f':
-			out = append(out, '\f')
-		case 'n':
-			out = append(out, '\n')
-		case 'r':
-			out = append(out, '\r')
-		case 't':
-			out = append(out, '\t')
-		case 'u':
-			const escapeLen = len("uXXXX")
-			if len(value)-i < escapeLen {
+		if value[i] != 'u' {
+			c, ok := unescapedByte(value[i])
+			if !ok {
 				return "", false
 			}
-			code, err := strconv.ParseUint(value[i+1:i+escapeLen], 16, 16)
-			// The encoder escapes only control characters, so half of a
-			// surrogate pair is not a payload of ours.
-			if err != nil || utf16.IsSurrogate(rune(code)) {
-				return "", false
-			}
-			out = utf8.AppendRune(out, rune(code))
-			i += 4
-		default:
+			out = append(out, c)
+			continue
+		}
+		const escapeLen = len("uXXXX")
+		if len(value)-i < escapeLen {
 			return "", false
 		}
+		code, err := strconv.ParseUint(value[i+1:i+escapeLen], 16, 16)
+		// The encoder escapes only control characters, so half of a
+		// surrogate pair is not a payload of ours.
+		if err != nil || utf16.IsSurrogate(rune(code)) {
+			return "", false
+		}
+		out = utf8.AppendRune(out, rune(code))
+		i += 4
 	}
 	return string(out), true
+}
+
+// unescapedByte is the byte a one character escape stands for.
+func unescapedByte(escape byte) (byte, bool) {
+	switch escape {
+	case '"', '\\', '/':
+		return escape, true
+	case 'b':
+		return '\b', true
+	case 'f':
+		return '\f', true
+	case 'n':
+		return '\n', true
+	case 'r':
+		return '\r', true
+	case 't':
+		return '\t', true
+	default:
+		return 0, false
+	}
 }

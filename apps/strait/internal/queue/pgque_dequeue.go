@@ -117,79 +117,93 @@ func (q *PgQueQueue) dequeueFromRoute(ctx context.Context, n int, routeKey strin
 	var claimed []domain.JobRun
 	emptyAttempts := 0
 	for batchScan := 0; batchScan < pgQueMaxDequeueFillBatches && len(claimed) < n && emptyAttempts < pgQueMaxAttempts; batchScan++ {
-		remaining := n - len(claimed)
 		reservation, err := q.reserveFromActiveBatch(ctx, state, queueName)
 		if err != nil {
-			if len(claimed) > 0 {
-				q.logBackgroundError(ctx, "dequeue_fill", "pgque dequeue fill stopped after partial claim", err)
-				return claimed, nil
-			}
-			return nil, err
+			return q.endClaimOnError(ctx, claimed, pgQueFillStopped, err)
 		}
 		if reservation.Batch == nil {
 			return claimed, nil
 		}
 
 		q.nackReserved(ctx, reservation.Batch.BatchID, reservation.Invalid, pgQueReturnInvalid)
-		if len(reservation.Candidates) == 0 {
-			if err := q.finishBatchReservation(ctx, state, reservation.Batch, nil); err != nil {
-				if len(claimed) > 0 {
-					q.logBackgroundError(ctx, "dequeue_fill", "pgque empty batch finish failed after partial claim", err)
-					return claimed, nil
-				}
-				return nil, err
-			}
-			emptyAttempts++
-			continue
-		}
-
-		result, claimErr := q.claimBatch(ctx, queueName, reservation.Candidates, remaining, filter)
-		returned := result.Waiting
-		switch {
-		case claimErr != nil:
-			returned = reservation.Candidates
-		case len(result.Claimed) == 0:
-			// Nothing in the batch can run now: delay its queued runs so the
-			// batch can be acked and later events read.
-			q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(result.Waiting), pgQueReturnNotClaimable)
-			returned = nil
-		}
-		for i := range result.Claimed {
-			q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
-		}
-		claimed = append(claimed, result.Claimed...)
-		recordParkedRuns(ctx, parkedByLimit, result.Parked)
-		// A run that could not be parked is returned like any other, so it is
-		// redelivered and parked then.
-		q.logBackgroundError(ctx, "park", "pgque park failed", result.ParkErr)
-
-		err = q.finishBatchReservation(ctx, state, reservation.Batch, returned)
-		if claimErr != nil {
-			err = claimErr
-		}
+		step, err := q.claimReservation(ctx, state, queueName, reservation, n-len(claimed), filter)
+		claimed = append(claimed, step.claimed...)
 		if err != nil {
-			if len(claimed) > 0 {
-				q.logBackgroundError(ctx, "dequeue_fill", "pgque dequeue fill stopped after partial claim", err)
-				return claimed, nil
-			}
-			return nil, err
+			return q.endClaimOnError(ctx, claimed, step.failure, err)
 		}
-		if len(result.Claimed) == 0 {
+		if step.last {
+			return claimed, nil
+		}
+		if len(step.claimed) == 0 {
 			emptyAttempts++
 			continue
-		}
-		if len(returned) > 0 {
-			return claimed, nil
-		}
-		// A batch smaller than the receive window was not cut short by the window, so the next
-		// one holds only events that arrived after its tick, and each of those woke the executor
-		// on its own. Looking for it now would hold back the runs already claimed.
-		if len(result.Claimed) > 0 && len(reservation.Candidates)+len(reservation.Invalid) < q.cfg.ReceiveWindow {
-			return claimed, nil
 		}
 		emptyAttempts = 0
 	}
 	return claimed, nil
+}
+
+const pgQueFillStopped = "pgque dequeue fill stopped after partial claim"
+
+// endClaimOnError returns the runs already claimed, which the caller must run, and
+// the error only when there are none.
+func (q *PgQueQueue) endClaimOnError(ctx context.Context, claimed []domain.JobRun, msg string, err error) ([]domain.JobRun, error) {
+	if len(claimed) > 0 {
+		q.logBackgroundError(ctx, "dequeue_fill", msg, err)
+		return claimed, nil
+	}
+	return nil, err
+}
+
+// pgQueFillStep is what one reserved batch added to a claim.
+type pgQueFillStep struct {
+	claimed []domain.JobRun
+	// last ends the claim: the batch kept events back, or no earlier one waits behind it.
+	last bool
+	// failure is logged when the step ends with an error after a partial claim.
+	failure string
+}
+
+// claimReservation claims up to n runs of a reserved batch and finishes the reservation.
+func (q *PgQueQueue) claimReservation(
+	ctx context.Context, state *pgQueRouteState, queueName string,
+	reservation pgQueBatchReservation, n int, filter pgQueClaimFilter,
+) (pgQueFillStep, error) {
+	if len(reservation.Candidates) == 0 {
+		err := q.finishBatchReservation(ctx, state, reservation.Batch, nil)
+		return pgQueFillStep{failure: "pgque empty batch finish failed after partial claim"}, err
+	}
+
+	result, claimErr := q.claimBatch(ctx, queueName, reservation.Candidates, n, filter)
+	returned := result.Waiting
+	switch {
+	case claimErr != nil:
+		returned = reservation.Candidates
+	case len(result.Claimed) == 0:
+		// Nothing in the batch can run now: delay its queued runs so the
+		// batch can be acked and later events read.
+		q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(result.Waiting), pgQueReturnNotClaimable)
+		returned = nil
+	}
+	for i := range result.Claimed {
+		q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
+	}
+	step := pgQueFillStep{claimed: result.Claimed, failure: pgQueFillStopped}
+	recordParkedRuns(ctx, parkedByLimit, result.Parked)
+	// A run that could not be parked is returned like any other, so it is
+	// redelivered and parked then.
+	q.logBackgroundError(ctx, "park", "pgque park failed", result.ParkErr)
+
+	err := q.finishBatchReservation(ctx, state, reservation.Batch, returned)
+	if claimErr != nil {
+		err = claimErr
+	}
+	// A batch smaller than the receive window was not cut short by the window, so the next
+	// one holds only events that arrived after its tick, and each of those woke the executor
+	// on its own. Looking for it now would hold back the runs already claimed.
+	step.last = len(result.Claimed) > 0 &&
+		(len(returned) > 0 || len(reservation.Candidates)+len(reservation.Invalid) < q.cfg.ReceiveWindow)
+	return step, err
 }
 
 // pgQueReturn is why a claim hands ready events back: text is stored on an event
@@ -268,9 +282,18 @@ func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRou
 		return pgQueBatchReservation{}, nil
 	}
 
-	candidates := make([]pgQueCandidate, 0, len(batch.Messages))
-	var invalid []int64
-	for _, msg := range batch.Messages {
+	candidates, invalid := splitReadyMessages(batch.Messages)
+	batch.Messages = nil
+	if len(candidates) > 0 {
+		batch.InFlight++
+	}
+	return pgQueBatchReservation{Batch: batch, Candidates: candidates, Invalid: invalid}, nil
+}
+
+// splitReadyMessages decodes the messages of a batch and names those that are no ready event.
+func splitReadyMessages(messages []pgQueMessage) (candidates []pgQueCandidate, invalid []int64) {
+	candidates = make([]pgQueCandidate, 0, len(messages))
+	for _, msg := range messages {
 		event, err := decodePgQueReadyEvent(msg.Payload)
 		if err != nil || event.RunID == "" {
 			invalid = append(invalid, msg.ID)
@@ -278,11 +301,7 @@ func (q *PgQueQueue) reserveFromActiveBatch(ctx context.Context, state *pgQueRou
 		}
 		candidates = append(candidates, pgQueCandidate{Message: msg, Event: event})
 	}
-	batch.Messages = nil
-	if len(candidates) > 0 {
-		batch.InFlight++
-	}
-	return pgQueBatchReservation{Batch: batch, Candidates: candidates, Invalid: invalid}, nil
+	return candidates, invalid
 }
 
 func (q *PgQueQueue) finishBatchReservation(ctx context.Context, state *pgQueRouteState, batch *pgQueActiveBatch, returnCandidates []pgQueCandidate) error {
@@ -361,39 +380,54 @@ func (q *PgQueQueue) receiveBatchLocked(ctx context.Context, state *pgQueRouteSt
 			return nil, err
 		}
 		if len(messages) > 0 {
-			// The lag of a batch with events only feeds a gauge, so it is read once per interval and
-			// not once per batch: at light load that read was a round trip per claim.
-			if time.Since(state.lastLagProbe) >= pgQueLagProbeInterval {
-				state.lastLagProbe = time.Now()
-				if !haveLag {
-					var lagErr error
-					if lag, lagErr = client.consumerLag(ctx, queueName); lagErr != nil {
-						q.logBackgroundError(ctx, "consumer_lag", "pgque consumer lag probe failed", lagErr)
-						haveLag = false
-					} else {
-						haveLag = true
-					}
-				}
-				if haveLag {
-					recordPgQueConsumerLag(ctx, lag)
-				}
-			}
+			q.probeConsumerLag(ctx, state, queueName, client, lag, haveLag)
 			batch := &pgQueActiveBatch{BatchID: messages[0].BatchID, Messages: messages}
 			state.activeBatch = batch
 			return batch, nil
 		}
 
-		if !haveLag {
-			if lag, err = client.consumerLag(ctx, queueName); err != nil {
-				return nil, err
-			}
+		caughtUp, err := consumerCaughtUp(ctx, client, queueName, lag, haveLag)
+		if err != nil {
+			return nil, err
 		}
-		recordPgQueConsumerLag(ctx, lag)
-		if lag == 0 {
+		if caughtUp {
 			return nil, errPgQueNoMessages
 		}
 	}
 	return nil, errPgQueNoMessages
+}
+
+// consumerCaughtUp reports, after an empty receive, whether no batch waits behind it. It
+// reads the lag unless the receive returned it.
+func consumerCaughtUp(ctx context.Context, client pgQueClient, queueName string, lag int64, haveLag bool) (bool, error) {
+	if !haveLag {
+		var err error
+		if lag, err = client.consumerLag(ctx, queueName); err != nil {
+			return false, err
+		}
+	}
+	recordPgQueConsumerLag(ctx, lag)
+	return lag == 0, nil
+}
+
+// probeConsumerLag feeds the lag gauge for a batch with events. That lag only feeds the
+// gauge, so it is read once per interval and not once per batch: at light load the read
+// was a round trip per claim.
+func (q *PgQueQueue) probeConsumerLag(
+	ctx context.Context, state *pgQueRouteState, queueName string, client pgQueClient, lag int64, haveLag bool,
+) {
+	if time.Since(state.lastLagProbe) < pgQueLagProbeInterval {
+		return
+	}
+	state.lastLagProbe = time.Now()
+	if !haveLag {
+		var err error
+		if lag, err = client.consumerLag(ctx, queueName); err != nil {
+			q.logBackgroundError(ctx, "consumer_lag", "pgque consumer lag probe failed", err)
+			return
+		}
+	}
+	recordPgQueConsumerLag(ctx, lag)
 }
 
 // receiveOnce reads the next batch of the consumer, after a forced tick when forceTick is set. The

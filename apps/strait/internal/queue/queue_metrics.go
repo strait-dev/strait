@@ -89,6 +89,7 @@ func ResetMetricsForTest() {
 	errQueueMetrics = nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // one registration per instrument in a flat list
 func newQueueMetrics() (*QueueMetrics, error) {
 	meter := otel.Meter("strait/queue_health")
 
@@ -418,6 +419,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	return m, nil
 }
 
+//nolint:maintidx // one registration per instrument in a flat list
 func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	var err error
 	m.QueueDepthByStatus, err = meter.Int64Gauge(

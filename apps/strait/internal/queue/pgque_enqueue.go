@@ -12,6 +12,7 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 )
 
 // Enqueue creates a run, counts it and, when it is due, sends its ready event, all together.
@@ -28,18 +29,7 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	ready := normalizePgQueEnqueueStatus(run)
 	beginner, ok := q.db.(store.TxBeginner)
 	if !ok {
-		if err := q.runWriter.Enqueue(ctx, run); err != nil {
-			return err
-		}
-		if err := q.admitRuns(ctx, q.db, []*domain.JobRun{run}); err != nil {
-			return err
-		}
-		if run.Status == domain.RunStateQueued {
-			if err := q.sendFreshReadyEvent(ctx, q.db, run); err != nil {
-				return err
-			}
-		}
-		return nil
+		return q.enqueueWithoutTx(ctx, run)
 	}
 
 	if ready {
@@ -71,6 +61,20 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	return nil
 }
 
+// enqueueWithoutTx is Enqueue on a handle that cannot begin a transaction.
+func (q *PgQueQueue) enqueueWithoutTx(ctx context.Context, run *domain.JobRun) error {
+	if err := q.runWriter.Enqueue(ctx, run); err != nil {
+		return err
+	}
+	if err := q.admitRuns(ctx, q.db, []*domain.JobRun{run}); err != nil {
+		return err
+	}
+	if run.Status != domain.RunStateQueued {
+		return nil
+	}
+	return q.sendFreshReadyEvent(ctx, q.db, run)
+}
+
 // enqueueOnHeldTx is Enqueue on the transaction of the caller. A savepoint keeps
 // a refused enqueue from leaving the key it claimed or the run it stored in a
 // transaction that goes on, as the transaction of its own did.
@@ -92,7 +96,7 @@ func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain
 // A run not due by the process clock takes a transaction too: the database clock decides its
 // state, and a run it finds due needs the ready event that only a route set up first can send.
 func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobRun, ready bool) (done bool, err error) {
-	if run.IdempotencyKey != "" || !ready || run.ExecutionMode == domain.ExecutionModeWorker {
+	if !ready || needsEnqueueTx(run) {
 		return false, nil
 	}
 	if !q.runWriter.backpressure.takeLocal(run.ProjectID) {
@@ -122,9 +126,7 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 	if count != nil {
 		writes = append(writes, count.Write())
 	}
-	if ready {
-		writes = append(writes, q.newReadyEventWrite(run))
-	}
+	writes = append(writes, q.newReadyEventWrite(run))
 	err = store.InsertRun(ctx, q.db, run, insert.With(true, writes...))
 	if errors.Is(err, store.ErrRunWriteMissed) {
 		// The lease was taken back, or the job's canary sent the run to a worker queue.
@@ -138,6 +140,12 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 		count.Done(ctx)
 	}
 	return true, nil
+}
+
+// needsEnqueueTx reports a run that no single statement can enqueue: it has a key to
+// claim, or a route the insert decides.
+func needsEnqueueTx(run *domain.JobRun) bool {
+	return run.IdempotencyKey != "" || run.ExecutionMode == domain.ExecutionModeWorker
 }
 
 // EnqueueInTx is Enqueue on the caller's transaction. An error leaves the transaction to be
@@ -159,18 +167,9 @@ func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	if err != nil {
 		return err
 	}
-	// The ready event of an HTTP run is sent by the insert. A worker run's route follows
-	// from the version the insert pins it to, so its event is sent afterwards.
-	var event *readyEventWrite
-	writes := slices.Clone(extraRunWrites(ctx))
-	if ready && run.ExecutionMode != domain.ExecutionModeWorker {
-		// The route is set up on the caller's behalf: a caller that holds this transaction on
-		// the only free connection must get an UnpreparedRoutesError instead of waiting.
-		if err := q.ensureRouteForSend(ctx, tx, q.routeState(pgQueHTTPRouteKey), pgQueHTTPRouteKey); err != nil {
-			return err
-		}
-		event = q.newReadyEventWrite(run)
-		writes = append(writes, event)
+	event, writes, err := q.addReadyWrite(ctx, tx, run, ready, slices.Clone(extraRunWrites(ctx)))
+	if err != nil {
+		return err
 	}
 	count, counted, err := q.countRun(ctx, run)
 	if err != nil {
@@ -185,13 +184,8 @@ func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	if err := q.runWriter.insertInTx(ctx, tx, run, insert); err != nil {
 		return err
 	}
-	if count != nil {
-		counted = count.Done(ctx)
-	}
-	if !counted {
-		if err := q.admitRuns(ctx, tx, []*domain.JobRun{run}); err != nil {
-			return err
-		}
+	if err := q.admitInserted(ctx, tx, run, count, counted); err != nil {
+		return err
 	}
 	// The insert gave the run its state by the database clock; the guess made before it only
 	// chose whether to set up the route first.
@@ -202,6 +196,35 @@ func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	}
 	crashpoint.Hit(crashpoint.QueueBeforeEnqueueCommit)
 	return nil
+}
+
+// addReadyWrite adds to writes the ready event the insert of a due HTTP run sends, and
+// returns it. A worker run's route follows from the version the insert pins it to, so
+// its event is sent afterwards.
+func (q *PgQueQueue) addReadyWrite(
+	ctx context.Context, tx store.DBTX, run *domain.JobRun, ready bool, writes []store.RunWrite,
+) (*readyEventWrite, []store.RunWrite, error) {
+	if !ready || run.ExecutionMode == domain.ExecutionModeWorker {
+		return nil, writes, nil
+	}
+	// The route is set up on the caller's behalf: a caller that holds this transaction on
+	// the only free connection must get an UnpreparedRoutesError instead of waiting.
+	if err := q.ensureRouteForSend(ctx, tx, q.routeState(pgQueHTTPRouteKey), pgQueHTTPRouteKey); err != nil {
+		return nil, writes, err
+	}
+	event := q.newReadyEventWrite(run)
+	return event, append(writes, event), nil
+}
+
+// admitInserted settles the admission of a run the transaction just inserted.
+func (q *PgQueQueue) admitInserted(ctx context.Context, tx store.DBTX, run *domain.JobRun, count *usage.Count, counted bool) error {
+	if count != nil {
+		counted = count.Done(ctx)
+	}
+	if counted {
+		return nil
+	}
+	return q.admitRuns(ctx, tx, []*domain.JobRun{run})
 }
 
 func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (int64, error) {

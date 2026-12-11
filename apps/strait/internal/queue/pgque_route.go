@@ -154,15 +154,7 @@ func workerQueueRefArgs(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
 		return pgQueWorkerRefArgs{}
 	}
 	if len(refs) == 1 {
-		ref := refs[0]
-		if ref.ProjectID == "" || ref.QueueName == "" {
-			return pgQueWorkerRefArgs{}
-		}
-		args := makeWorkerRefArgs(1)
-		args.ProjectIDs[0] = ref.ProjectID
-		args.QueueNames[0] = ref.QueueName
-		args.EnvironmentIDs[0] = ref.EnvironmentID
-		return args
+		return singleWorkerRefArgs(refs[0])
 	}
 	args := makeWorkerRefArgs(len(refs))
 	var smallRefs [pgQueSmallWorkerRefLimit]domain.WorkerQueueRef
@@ -195,6 +187,17 @@ func workerQueueRefArgs(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
 		argCount++
 	}
 	return trimWorkerRefArgs(args, argCount)
+}
+
+func singleWorkerRefArgs(ref domain.WorkerQueueRef) pgQueWorkerRefArgs {
+	if ref.ProjectID == "" || ref.QueueName == "" {
+		return pgQueWorkerRefArgs{}
+	}
+	args := makeWorkerRefArgs(1)
+	args.ProjectIDs[0] = ref.ProjectID
+	args.QueueNames[0] = ref.QueueName
+	args.EnvironmentIDs[0] = ref.EnvironmentID
+	return args
 }
 
 func workerQueueRefSeen(
@@ -263,6 +266,14 @@ func (q *PgQueQueue) routeKeyForRun(ctx context.Context, db store.DBTX, run *dom
 type pgQueWorkerJobRoute struct {
 	queueName     string
 	environmentID string
+}
+
+// queueNameFor is the queue a run of the job goes to: its own, or the job's.
+func (r pgQueWorkerJobRoute) queueNameFor(run *domain.JobRun) string {
+	if run.QueueName == "" {
+		return r.queueName
+	}
+	return runQueueName(run.QueueName)
 }
 
 func (q *PgQueQueue) workerJobRoute(ctx context.Context, db store.DBTX, jobID string) (pgQueWorkerJobRoute, bool, error) {

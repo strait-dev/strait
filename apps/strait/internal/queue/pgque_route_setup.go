@@ -49,13 +49,7 @@ func (q *PgQueQueue) setUpRoute(ctx context.Context, state *pgQueRouteState, rou
 		waitCtx, cancel = context.WithTimeout(ctx, routeTxWait)
 		defer cancel()
 	}
-	// waitErr tells the bound above apart from the end of the caller's context.
-	waitErr := func(err error) error {
-		if holdsTx && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return &UnpreparedRoutesError{RouteKeys: []string{routeKey}}
-		}
-		return fmt.Errorf("pgque route setup %s: %w", routeKey, err)
-	}
+	waitErr := func(err error) error { return routeWaitError(ctx, routeKey, holdsTx, err) }
 
 	select {
 	case state.setup <- struct{}{}:
@@ -81,4 +75,13 @@ func (q *PgQueQueue) setUpRoute(ctx context.Context, state *pgQueRouteState, rou
 	}
 	state.configured.Store(true)
 	return nil
+}
+
+// routeWaitError tells the bound on a wait made inside a transaction apart from the end
+// of the caller's context.
+func routeWaitError(ctx context.Context, routeKey string, holdsTx bool, err error) error {
+	if holdsTx && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return &UnpreparedRoutesError{RouteKeys: []string{routeKey}}
+	}
+	return fmt.Errorf("pgque route setup %s: %w", routeKey, err)
 }

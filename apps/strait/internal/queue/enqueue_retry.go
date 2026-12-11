@@ -44,24 +44,7 @@ func EnqueueWithRetry(ctx context.Context, q SingleEnqueuer, run *domain.JobRun,
 	if q == nil {
 		return nil
 	}
-	if cfg.MaxElapsed <= 0 {
-		cfg.MaxElapsed = defaultInternalEnqueueRetryBudget()
-	}
-	if cfg.BaseDelay <= 0 {
-		cfg.BaseDelay = defaultInternalEnqueueRetryBase()
-	}
-	if cfg.MaxDelay <= 0 {
-		cfg.MaxDelay = defaultInternalEnqueueRetryMax()
-	}
-	if cfg.JitterFrac < 0 {
-		cfg.JitterFrac = 0
-	}
-	if cfg.sleep == nil {
-		cfg.sleep = sleepWithContext
-	}
-	if cfg.randFloat == nil {
-		cfg.randFloat = randv2.Float64
-	}
+	cfg = cfg.withDefaults()
 
 	deadline := time.Now().Add(cfg.MaxElapsed)
 	attempt := 0
@@ -80,6 +63,28 @@ func EnqueueWithRetry(ctx context.Context, q SingleEnqueuer, run *domain.JobRun,
 		}
 		attempt++
 	}
+}
+
+func (cfg EnqueueRetryConfig) withDefaults() EnqueueRetryConfig {
+	if cfg.MaxElapsed <= 0 {
+		cfg.MaxElapsed = defaultInternalEnqueueRetryBudget()
+	}
+	if cfg.BaseDelay <= 0 {
+		cfg.BaseDelay = defaultInternalEnqueueRetryBase()
+	}
+	if cfg.MaxDelay <= 0 {
+		cfg.MaxDelay = defaultInternalEnqueueRetryMax()
+	}
+	if cfg.JitterFrac < 0 {
+		cfg.JitterFrac = 0
+	}
+	if cfg.sleep == nil {
+		cfg.sleep = sleepWithContext
+	}
+	if cfg.randFloat == nil {
+		cfg.randFloat = randv2.Float64
+	}
+	return cfg
 }
 
 func defaultInternalEnqueueRetryBudget() time.Duration {

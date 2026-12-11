@@ -204,21 +204,12 @@ func (n *QueueNotifier) Run(ctx context.Context) {
 		// so that transient disconnects do not accumulate delay.
 		if connected {
 			attempt = 0
-			atomic.AddUint64(&n.reconnects, 1)
-			if n.metrics != nil {
-				n.metrics.NotifyReconnects.Add(ctx, 1)
-			}
-			n.DegradedReset()
+			n.recordReconnect(ctx)
 		}
 
 		now := time.Now()
 		disconnectStart = disconnectStartForFailedListen(disconnectStart, connected, now)
-		if !disconnectStart.Equal(now) && time.Since(disconnectStart) > degradedThreshold {
-			n.markDegraded()
-			n.logger.Warn("queue notifier degraded: aggressive polling engaged",
-				"disconnected_for", time.Since(disconnectStart),
-			)
-		}
+		n.degradeAfter(disconnectStart, now, degradedThreshold)
 
 		delay := n.backoffDelay(attempt)
 		n.logger.Warn("queue notifier disconnected",
@@ -235,6 +226,25 @@ func (n *QueueNotifier) Run(ctx context.Context) {
 
 		// If the loop successfully connects on the next iteration it
 		// will clear disconnectStart through listenLoop's first success.
+	}
+}
+
+func (n *QueueNotifier) recordReconnect(ctx context.Context) {
+	atomic.AddUint64(&n.reconnects, 1)
+	if n.metrics != nil {
+		n.metrics.NotifyReconnects.Add(ctx, 1)
+	}
+	n.DegradedReset()
+}
+
+// degradeAfter enters degraded mode once a disconnect that did not just start has
+// lasted longer than threshold.
+func (n *QueueNotifier) degradeAfter(disconnectStart, now time.Time, threshold time.Duration) {
+	if !disconnectStart.Equal(now) && time.Since(disconnectStart) > threshold {
+		n.markDegraded()
+		n.logger.Warn("queue notifier degraded: aggressive polling engaged",
+			"disconnected_for", time.Since(disconnectStart),
+		)
 	}
 }
 
@@ -364,7 +374,12 @@ func (n *QueueNotifier) listenLoop(ctx context.Context) (connected bool, err err
 		n.metrics.NotifyCatchUpWakes.Add(ctx, 1)
 	}
 	n.deliverWake(ctx)
+	return true, n.receiveWakes(ctx, conn)
+}
 
+// receiveWakes wakes the readers for each notification on conn and pings it when
+// it has been quiet. It returns the error that ends the connection.
+func (n *QueueNotifier) receiveWakes(ctx context.Context, conn queueNotifyConn) error {
 	for {
 		waitCtx, cancelWait := context.WithTimeout(ctx, n.pingEvery())
 		notification, err := conn.WaitForNotification(waitCtx)
@@ -372,16 +387,13 @@ func (n *QueueNotifier) listenLoop(ctx context.Context) (connected bool, err err
 		if err != nil {
 			if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 				if pingErr := n.ping(ctx, conn); pingErr != nil {
-					return true, pingErr
+					return pingErr
 				}
 				continue
 			}
-			return true, fmt.Errorf("wait for notification: %w", err)
+			return fmt.Errorf("wait for notification: %w", err)
 		}
-		if notification == nil {
-			continue
-		}
-		if notification.Channel != n.channel {
+		if notification == nil || notification.Channel != n.channel {
 			continue
 		}
 		n.deliverWake(ctx)

@@ -97,21 +97,23 @@ func (q *PgQueQueue) ensureRunRoutesCached(ctx context.Context, runs []*domain.J
 	if len(workerRuns) == 0 {
 		return nil
 	}
-	workerRoutes, err := q.workerJobRoutes(ctx, q.db, workerJobIDs)
+	return q.ensureWorkerRoutesCached(ctx, &routeSet, workerRuns, workerJobIDs)
+}
+
+func (q *PgQueQueue) ensureWorkerRoutesCached(
+	ctx context.Context, routeSet *pgQueRouteEnsureSet, runs []*domain.JobRun, jobIDs []string,
+) error {
+	workerRoutes, err := q.workerJobRoutes(ctx, q.db, jobIDs)
 	if err != nil {
 		return err
 	}
-	for _, run := range workerRuns {
+	for _, run := range runs {
 		route, ok := workerRoutes[run.JobID]
 		if !ok {
 			return fmt.Errorf("pgque worker route lookup: missing job %s", run.JobID)
 		}
-		queueName := runQueueName(run.QueueName)
-		if run.QueueName == "" {
-			queueName = route.queueName
-		}
-		routeKey := pgQueWorkerRouteKey(run.ProjectID, queueName, route.environmentID)
-		if err := q.ensureCachedRouteKeyOnce(ctx, &routeSet, routeKey); err != nil {
+		routeKey := pgQueWorkerRouteKey(run.ProjectID, route.queueNameFor(run), route.environmentID)
+		if err := q.ensureCachedRouteKeyOnce(ctx, routeSet, routeKey); err != nil {
 			return err
 		}
 	}
