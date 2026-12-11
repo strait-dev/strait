@@ -30,16 +30,8 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 	if err != nil {
 		return nil, err
 	}
-	if !access.MachineClaimAllowed(req.ClaimName) {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("the claim %q is carried by every token and cannot be mapped", req.ClaimName))
-	}
-	if err := domain.ValidateScopes(req.Scopes); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
-	}
-	for _, requested := range req.Scopes {
-		if !access.MachineScopeAllowed(requested) {
-			return nil, huma.Error400BadRequest("a machine token cannot hold " + requested)
-		}
+	if err := checkMachineGrant(req.ClaimName, req.Scopes); err != nil {
+		return nil, err
 	}
 	role, err := s.store.GetProjectRole(ctx, scope, req.RoleID)
 	if errors.Is(err, store.ErrRoleNotFound) {
@@ -60,6 +52,36 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 		CreatedBy:       actorFromContext(ctx),
 		RolePermissions: rolePermissions,
 	}
+	granted, err := s.storeOIDCMapping(ctx, scope, mapping)
+	if err != nil {
+		return nil, err
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionOIDCMappingCreated, "oidc_mapping", mapping.ID, map[string]any{
+		"claim_name": mapping.ClaimName, "claim_value": mapping.ClaimValue, "role_id": mapping.RoleID, "scopes": granted,
+	})
+	return &CreateOIDCMappingOutput{Body: mapping}, nil
+}
+
+// checkMachineGrant refuses a claim every token carries and a scope a machine
+// token cannot hold.
+func checkMachineGrant(claimName string, scopes []string) error {
+	if !access.MachineClaimAllowed(claimName) {
+		return huma.Error400BadRequest(fmt.Sprintf("the claim %q is carried by every token and cannot be mapped", claimName))
+	}
+	if err := domain.ValidateScopes(scopes); err != nil {
+		return huma.Error400BadRequest(err.Error())
+	}
+	for _, requested := range scopes {
+		if !access.MachineScopeAllowed(requested) {
+			return huma.Error400BadRequest("a machine token cannot hold " + requested)
+		}
+	}
+	return nil
+}
+
+// storeOIDCMapping saves a mapping that grants something the caller may pass on,
+// and returns what it grants.
+func (s *Server) storeOIDCMapping(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) ([]string, error) {
 	granted := access.MappingScopes(*mapping)
 	if len(granted) == 0 {
 		return nil, huma.Error400BadRequest("the role gives a machine token none of these scopes")
@@ -76,10 +98,7 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 		}
 		return nil, internalError("failed to create claim mapping", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionOIDCMappingCreated, "oidc_mapping", mapping.ID, map[string]any{
-		"claim_name": mapping.ClaimName, "claim_value": mapping.ClaimValue, "role_id": mapping.RoleID, "scopes": granted,
-	})
-	return &CreateOIDCMappingOutput{Body: mapping}, nil
+	return granted, nil
 }
 
 type (

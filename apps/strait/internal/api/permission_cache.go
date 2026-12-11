@@ -63,36 +63,7 @@ func newPermissionCache(ttl time.Duration, deps ...apiCacheDeps) *permissionCach
 		entriesUp: entriesUp,
 	}
 	if !c.disabled {
-		c.inner = straitcache.NewTier[string, []string](straitcache.TierConfig[string, []string]{
-			Name:        permissionCacheNamespace,
-			L2:          l2,
-			Consistency: straitcache.Strong,
-			MaximumSize: 10_000,
-			TTL:         ttl,
-			TTLJitter:   0.1,
-			DisableL1:   l2 != nil,
-			DisableL2:   l2 == nil,
-			Clone: func(perms []string) []string {
-				if perms == nil {
-					return nil
-				}
-				clone := make([]string, len(perms))
-				copy(clone, perms)
-				return clone
-			},
-			OnDelete: func(string) {
-				c.evictions.Add(cacheMetricsContext, 1)
-				c.entriesUp.Add(cacheMetricsContext, -1)
-			},
-		})
-		if dep.Registry != nil {
-			dep.Registry.Register(permissionCacheNamespace, straitcache.UpdatingStringTierHandler[[]string]{Tier: c.inner})
-			dep.Registry.Register(permissionProjectCacheNamespace, straitcache.NamespaceHandlerFuncs{
-				Invalidate: func(ctx context.Context, projectID string, _ int64) {
-					c.invalidateProjectLocal(ctx, projectID)
-				},
-			})
-		}
+		c.startTier(ttl, l2, dep.Registry)
 	}
 	return c
 }
@@ -401,5 +372,39 @@ func redisCmdableReady(client redis.Cmdable) bool {
 		return !value.IsNil()
 	default:
 		return true
+	}
+}
+
+// startTier builds the cache tier and takes other nodes' invalidations.
+func (c *permissionCache) startTier(ttl time.Duration, l2 straitcache.L2[string, []string], registry *straitcache.Registry) {
+	c.inner = straitcache.NewTier[string, []string](straitcache.TierConfig[string, []string]{
+		Name:        permissionCacheNamespace,
+		L2:          l2,
+		Consistency: straitcache.Strong,
+		MaximumSize: 10_000,
+		TTL:         ttl,
+		TTLJitter:   0.1,
+		DisableL1:   l2 != nil,
+		DisableL2:   l2 == nil,
+		Clone: func(perms []string) []string {
+			if perms == nil {
+				return nil
+			}
+			clone := make([]string, len(perms))
+			copy(clone, perms)
+			return clone
+		},
+		OnDelete: func(string) {
+			c.evictions.Add(cacheMetricsContext, 1)
+			c.entriesUp.Add(cacheMetricsContext, -1)
+		},
+	})
+	if registry != nil {
+		registry.Register(permissionCacheNamespace, straitcache.UpdatingStringTierHandler[[]string]{Tier: c.inner})
+		registry.Register(permissionProjectCacheNamespace, straitcache.NamespaceHandlerFuncs{
+			Invalidate: func(ctx context.Context, projectID string, _ int64) {
+				c.invalidateProjectLocal(ctx, projectID)
+			},
+		})
 	}
 }

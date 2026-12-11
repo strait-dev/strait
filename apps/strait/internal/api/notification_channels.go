@@ -234,18 +234,10 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		return nil, internalError("failed to get notification channel", err)
 	}
 	req := input.Body
-	if req.Name != nil {
-		ch.Name = *req.Name
-	}
-	if req.ChannelType != nil {
-		ch.ChannelType = *req.ChannelType
-	}
-	if req.Config != nil {
-		ch.Config = *req.Config
-	}
-	if req.Enabled != nil {
-		ch.Enabled = *req.Enabled
-	}
+	setIfGiven(&ch.Name, req.Name)
+	setIfGiven(&ch.ChannelType, req.ChannelType)
+	setIfGiven(&ch.Config, req.Config)
+	setIfGiven(&ch.Enabled, req.Enabled)
 	if req.Config != nil || req.ChannelType != nil {
 		if err := s.validateNotificationChannel(ctx, ch.ChannelType, ch.Config); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
@@ -257,25 +249,29 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		}
 		return nil, internalError("failed to update notification channel", err)
 	}
-	changedFields := make([]string, 0, 4)
-	if req.Name != nil {
-		changedFields = append(changedFields, "name")
-	}
-	if req.ChannelType != nil {
-		changedFields = append(changedFields, "channel_type")
-	}
-	if req.Config != nil {
-		changedFields = append(changedFields, "config")
-	}
-	if req.Enabled != nil {
-		changedFields = append(changedFields, "enabled")
-	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelUpdated, "notification_channel", ch.ID, map[string]any{
 		"name":           ch.Name,
 		"channel_type":   ch.ChannelType,
-		"changed_fields": changedFields,
+		"changed_fields": changedChannelFields(&req),
 	})
 	return &UpdateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
+}
+
+func changedChannelFields(req *UpdateNotificationChannelRequest) []string {
+	changed := make([]string, 0, 4)
+	if req.Name != nil {
+		changed = append(changed, "name")
+	}
+	if req.ChannelType != nil {
+		changed = append(changed, "channel_type")
+	}
+	if req.Config != nil {
+		changed = append(changed, "config")
+	}
+	if req.Enabled != nil {
+		changed = append(changed, "enabled")
+	}
+	return changed
 }
 
 type DeleteNotificationChannelInput struct {

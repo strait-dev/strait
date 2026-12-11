@@ -111,19 +111,9 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue bulk trigger")
 	}
 
-	batchScope, err := requestProjectScope(job.ProjectID)
-	if err != nil {
+	if err := s.finishBulkTrigger(ctx, job, batchID, len(req.Items), state.created); err != nil {
 		return nil, err
 	}
-	if err := s.store.FinalizeBatchOperation(ctx, batchScope, batchID, state.created); err != nil {
-		slog.Error("failed to finalize batch operation", "batch_id", batchID, "error", err)
-	}
-
-	s.emitAuditEventAsync(ctx, domain.AuditActionJobBulkTriggered, "job", job.ID, map[string]any{
-		"batch_id": batchID,
-		"total":    len(req.Items),
-		"created":  state.created,
-	})
 
 	return &BulkTriggerJobOutput{
 		Body: BulkTriggerResponse{
@@ -133,6 +123,24 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 			Created: state.created,
 		},
 	}, nil
+}
+
+// finishBulkTrigger records what a committed batch created. A failure to mark
+// the batch finished is logged: its runs are already queued.
+func (s *Server) finishBulkTrigger(ctx context.Context, job *domain.Job, batchID string, total, created int) error {
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := s.store.FinalizeBatchOperation(ctx, scope, batchID, created); err != nil {
+		slog.Error("failed to finalize batch operation", "batch_id", batchID, "error", err)
+	}
+	s.emitAuditEventAsync(ctx, domain.AuditActionJobBulkTriggered, "job", job.ID, map[string]any{
+		"batch_id": batchID,
+		"total":    total,
+		"created":  created,
+	})
+	return nil
 }
 
 // bulkTriggerTrace reads the trace headers, which belong to the request, so

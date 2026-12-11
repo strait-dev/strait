@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -275,6 +276,33 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		return nil, err
 	}
 	req := input.Body
+	patch, err := s.logDrainPatch(ctx, scope, drainID, &req)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.UpdateLogDrain(ctx, drainID, projectID, patch); err != nil {
+		if errors.Is(err, store.ErrLogDrainNotFound) {
+			return nil, huma.Error404NotFound("log drain not found")
+		}
+		return nil, internalError("failed to update log drain", err)
+	}
+	drain, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
+	if err != nil {
+		return nil, internalError("failed to get updated log drain", err)
+	}
+	// The auth config is redacted from the entry.
+	changedFields := slices.DeleteFunc(slices.Collect(maps.Keys(patch)), func(k string) bool { return k == "auth_config" })
+	s.emitAuditEvent(ctx, domain.AuditActionLogDrainUpdated, "log_drain", drainID, map[string]any{
+		"name":                drain.Name,
+		"endpoint_host":       urlHost(drain.EndpointURL),
+		"changed_fields":      changedFields,
+		"auth_config_changed": req.AuthConfig != nil,
+	})
+	return &UpdateLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
+}
+
+// logDrainPatch is the columns an update writes.
+func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, drainID string, req *UpdateLogDrainRequest) (map[string]any, error) {
 	patch := make(map[string]any)
 	if req.Name != nil {
 		patch["name"] = *req.Name
@@ -289,7 +317,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		patch["auth_type"] = *req.AuthType
 	}
 	if req.AuthConfig != nil {
-		authJSON, err := s.logDrainAuthPatch(ctx, scope, drainID, &req)
+		authJSON, err := s.logDrainAuthPatch(ctx, scope, drainID, req)
 		if err != nil {
 			return nil, err
 		}
@@ -308,30 +336,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 	if len(patch) == 0 {
 		return nil, huma.Error400BadRequest("no fields to update")
 	}
-	if err := s.store.UpdateLogDrain(ctx, drainID, projectID, patch); err != nil {
-		if errors.Is(err, store.ErrLogDrainNotFound) {
-			return nil, huma.Error404NotFound("log drain not found")
-		}
-		return nil, internalError("failed to update log drain", err)
-	}
-	drain, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
-	if err != nil {
-		return nil, internalError("failed to get updated log drain", err)
-	}
-	changedFields := make([]string, 0, len(patch))
-	for k := range patch {
-		if k == "auth_config" {
-			continue // redacted
-		}
-		changedFields = append(changedFields, k)
-	}
-	s.emitAuditEvent(ctx, domain.AuditActionLogDrainUpdated, "log_drain", drainID, map[string]any{
-		"name":                drain.Name,
-		"endpoint_host":       urlHost(drain.EndpointURL),
-		"changed_fields":      changedFields,
-		"auth_config_changed": req.AuthConfig != nil,
-	})
-	return &UpdateLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
+	return patch, nil
 }
 
 // logDrainAuthPatch checks a new auth config against the auth type the drain

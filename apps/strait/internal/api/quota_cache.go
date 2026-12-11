@@ -58,31 +58,7 @@ func newQuotaCache(
 		entriesUp: entriesUp,
 	}
 	if !c.disabled {
-		c.inner = straitcache.NewTier[string, *store.ProjectQuota](straitcache.TierConfig[string, *store.ProjectQuota]{
-			Name:           quotaCacheNamespace,
-			L2:             l2,
-			Consistency:    straitcache.Strong,
-			MaximumSize:    10_000,
-			TTL:            ttl,
-			TTLJitter:      0.1,
-			DisableL1:      l2 != nil,
-			DisableL2:      l2 == nil,
-			EnableNegative: true,
-			Clone: func(quota *store.ProjectQuota) *store.ProjectQuota {
-				if quota == nil {
-					return nil
-				}
-				clone := *quota
-				return &clone
-			},
-			OnDelete: func(string) {
-				c.evictions.Add(cacheMetricsContext, 1)
-				c.entriesUp.Add(cacheMetricsContext, -1)
-			},
-		})
-		if dep.Registry != nil {
-			dep.Registry.Register(quotaCacheNamespace, straitcache.UpdatingStringTierHandler[*store.ProjectQuota]{Tier: c.inner})
-		}
+		c.startTier(ttl, l2, dep.Registry)
 	}
 	return c
 }
@@ -199,4 +175,33 @@ func projectQuotaCacheVersion(quota *store.ProjectQuota) int64 {
 		return 1
 	}
 	return quota.CacheVersion
+}
+
+// startTier builds the cache tier and takes other nodes' invalidations.
+func (c *quotaCache) startTier(ttl time.Duration, l2 straitcache.L2[string, *store.ProjectQuota], registry *straitcache.Registry) {
+	c.inner = straitcache.NewTier[string, *store.ProjectQuota](straitcache.TierConfig[string, *store.ProjectQuota]{
+		Name:           quotaCacheNamespace,
+		L2:             l2,
+		Consistency:    straitcache.Strong,
+		MaximumSize:    10_000,
+		TTL:            ttl,
+		TTLJitter:      0.1,
+		DisableL1:      l2 != nil,
+		DisableL2:      l2 == nil,
+		EnableNegative: true,
+		Clone: func(quota *store.ProjectQuota) *store.ProjectQuota {
+			if quota == nil {
+				return nil
+			}
+			clone := *quota
+			return &clone
+		},
+		OnDelete: func(string) {
+			c.evictions.Add(cacheMetricsContext, 1)
+			c.entriesUp.Add(cacheMetricsContext, -1)
+		},
+	})
+	if registry != nil {
+		registry.Register(quotaCacheNamespace, straitcache.UpdatingStringTierHandler[*store.ProjectQuota]{Tier: c.inner})
+	}
 }
