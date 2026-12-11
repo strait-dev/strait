@@ -4404,10 +4404,9 @@ func TestRetryWorkflowRun(t *testing.T) {
 			t, err.Error(), "not found")
 	})
 
-	t.Run("retry all-completed run re-starts root steps", func(t *testing.T) {
+	t.Run("retry all-completed run starts no step", func(t *testing.T) {
 		t.Parallel()
-		// If the original run completed successfully but user wants to retry,
-		// all steps should be re-executed since there's no failed step.
+		// Every step of the original completed, so the retry keeps them all.
 		stepRunsCreated := make(map[string]*domain.WorkflowStepRun)
 		enqueueCount := 0
 

@@ -197,3 +197,28 @@ func TestRetryWorkflowRunIsAtomic(t *testing.T) {
 		assert.Equal(t, domain.WfStatusCompleted, s.status(t, retry.ID))
 	})
 }
+
+func TestRetryWorkflowRunWithNothingLeft(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-234 a retry of a run whose steps all completed ends completed", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, jobStep("a"), jobStep("b", "a"))
+		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "a"), domain.RunStateCompleted, json.RawMessage(`{"n":1}`)))
+		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "b"), domain.RunStateCompleted, json.RawMessage(`{"n":2}`)))
+		require.Equal(t, domain.WfStatusCompleted, s.status(t, run.ID))
+		before := s.footprint(t)
+
+		retry, err := s.engine.RetryWorkflowRun(ctx, run.ID)
+
+		require.NoError(t, err)
+		assert.Equal(t, domain.WfStatusCompleted, retry.Status)
+		stored, err := s.queries.GetWorkflowRun(ctx, retry.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.WfStatusCompleted, stored.Status)
+		assert.NotNil(t, stored.FinishedAt)
+		assert.Equal(t, domain.StepCompleted, s.step(t, retry.ID, "b").Status)
+		assert.JSONEq(t, `{"n":2}`, string(s.step(t, retry.ID, "b").Output))
+		assert.Equal(t, before.jobRuns, s.footprint(t).jobRuns, "no step ran again")
+	})
+}

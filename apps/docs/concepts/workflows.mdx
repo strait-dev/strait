@@ -193,6 +193,7 @@ Common operations:
 |---|---|---|
 | View graph | `GET /v1/workflow-runs/{workflowRunID}/graph` | You need to see which steps ran, failed, or are waiting. |
 | Explain a run | `GET /v1/workflow-runs/{workflowRunID}/explain` | You need to understand why a step did or did not run. |
+| Retry a run | `POST /v1/workflow-runs/{workflowRunID}/retry` | A finished run should run again. The new run keeps the steps that completed and runs the others; when every step had completed, it ends `completed` at once. |
 | Retry a step | `POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry` | One step failed because of a transient issue. |
 | Replay a subtree | `POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree` | A step and its downstream work should run again. |
 

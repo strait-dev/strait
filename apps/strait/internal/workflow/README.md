@@ -27,7 +27,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 - A step starts the same way whether a trigger, a retry, a resume or a finished dependency makes it ready:
   by ref, held back by the run's parallel limit, its concurrency key and its resource class, and skipped by
   a false condition. A child run that ends while the transition is still starting its parent's steps ends
-  after them.
+  after them. A retry that has no step left to run, because every step of the original completed, ends
+  completed in the transaction that creates it.
 - `EndRuns` ends pipeline runs from outside their steps (a cancel, a recovery policy) as a
   `domain.WorkflowRunEnd` says, and the timer of a run timeout ends one the same way (`end_run.go`): the run
   takes the status, its open steps, job runs and event waits are canceled, the child runs below it are

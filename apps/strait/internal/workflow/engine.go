@@ -578,6 +578,15 @@ func (e *WorkflowEngine) startFirstSteps(
 		}
 		d := newDefinition(steps)
 		wc := &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}
+		// A retry of a run whose steps all completed has no step to start, so no
+		// step end would ever close it.
+		if !slices.ContainsFunc(stepRuns, func(sr domain.WorkflowStepRun) bool { return !sr.Status.IsTerminal() }) {
+			if err := e.progression().checkWorkflowCompletion(ctx, wfRun.ID, wc); err != nil {
+				return err
+			}
+			wfRun.Status, wfRun.FinishedAt = wc.run.Status, wc.run.FinishedAt
+			return nil
+		}
 		return e.progression().startAndFinish(ctx, wc, ready)
 	})
 }
