@@ -51,7 +51,9 @@ func runStreamLoops(t *testing.T, svc *workerService, cfg workerStreamLoopConfig
 		return err
 	case <-time.After(3 * time.Second):
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Logf("stream loops ended after cancel: %v", err)
+		}
 		require.Fail(t, "the panic did not end the stream")
 		return nil
 	}
