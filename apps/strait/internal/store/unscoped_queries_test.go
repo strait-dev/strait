@@ -136,6 +136,7 @@ var unscopedStatements = map[string][]string{
 	},
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"AdvanceLogDrain", "AreJobDependenciesSatisfied", "AwaitRunChild", "BatchUpdateHeartbeat",
+		"ListRunsWithSatisfiedDependencies",
 		"BulkCancelRuns", "CancelActiveRunsForJob", "CancelActiveRunsForJobExcept", "CancelChildRunsByParentIDs",
 		"CancelDescendantsOfRuns", "CancelEventTriggerByJobRun",
 		"CancelJobRunsByWorkflowRun", "CancelNonTerminalStepRuns", "CancelRunDescendants",

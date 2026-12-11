@@ -92,7 +92,7 @@ type CallbackStore interface {
 	// The dependency listener learns a job from a notification that names no project.
 	ListDependentsByDependencyJob(ctx context.Context, dependsOnJobID string) ([]domain.JobDependency, error)
 	ListWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, limit int) ([]domain.JobRun, error)
-	AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error)
+	ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error)
 	GetWorkflowRunsByParentScoped(ctx context.Context, scope storepkg.ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	GetEventTriggerByStepRunIDScoped(ctx context.Context, scope storepkg.ProjectScope, stepRunID string) (*domain.EventTrigger, error)
 	GetEventTriggerByEventKeyScoped(ctx context.Context, scope storepkg.ProjectScope, eventKey string) (*domain.EventTrigger, error)
@@ -785,21 +785,18 @@ func (s *StepCallback) releaseDependents(ctx context.Context, jobID string) {
 		return
 	}
 
-	for i := range waitingRuns {
-		candidate := &waitingRuns[i]
-		satisfied, checkErr := s.store.AreJobDependenciesSatisfied(ctx, candidate)
-		if checkErr != nil {
-			s.logger.Error("dependency release: dependency check failed", "run_id", candidate.ID, "error", checkErr)
-			continue
-		}
-		if !satisfied {
-			continue
-		}
-		releaseCtx := storepkg.WithRunNeverStarted(ctx, candidate.ID)
-		err := s.store.UpdateRunStatus(releaseCtx, candidate.ID, domain.RunStateWaiting, domain.RunStateQueued, nil)
+	satisfied, err := s.store.ListRunsWithSatisfiedDependencies(ctx, waitingRuns)
+	if err != nil {
+		// The runs it could decide are still released.
+		s.logger.Error("dependency release: dependency check failed", "job_id", jobID, "error", err)
+	}
+
+	for _, runID := range satisfied {
+		releaseCtx := storepkg.WithRunNeverStarted(ctx, runID)
+		err := s.store.UpdateRunStatus(releaseCtx, runID, domain.RunStateWaiting, domain.RunStateQueued, nil)
 		// A conflict means the run moved since the list, so there is nothing to release.
 		if err != nil && !errors.Is(err, storepkg.ErrRunConflict) {
-			s.logger.Error("dependency release: failed to queue waiting run", "run_id", candidate.ID, "error", err)
+			s.logger.Error("dependency release: failed to queue waiting run", "run_id", runID, "error", err)
 		}
 	}
 }

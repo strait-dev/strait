@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"strait/internal/domain"
@@ -51,4 +52,20 @@ func (m *mockCallbackStore) RetryStepAdvances(context.Context, []string, int, st
 
 func (m *mockCallbackStore) CompleteFinishedWorkflowRuns(context.Context, storepkg.ProjectScope, []storepkg.WorkflowRunHeld, time.Time) ([]string, error) {
 	return nil, nil
+}
+
+func (m *mockCallbackStore) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error) {
+	var satisfied []string
+	var failed []error
+	for i := range runs {
+		ok, err := m.AreJobDependenciesSatisfied(ctx, &runs[i])
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		if ok {
+			satisfied = append(satisfied, runs[i].ID)
+		}
+	}
+	return satisfied, errors.Join(failed...)
 }

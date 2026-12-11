@@ -70,6 +70,7 @@ var engineUnscopedReads = map[string]string{
 	"workflow.GetWorkflowStepApprovalByStepRunID":           "timer path: an approval deadline fires with a step run id before the run is loaded",
 	"workflow.GetWorkflowStepRun":                           "bootstrap: a step run id from a callback or a timer, before its run is loaded",
 	"workflow.ListDependentsByDependencyJob":                "dependency release: the job of a finished run, whose project the run already carries",
+	"workflow.ListRunsWithSatisfiedDependencies":            "dependency release: decides the waiting runs it was just given",
 	"workflow.ListWaitingRunsByJobIDs":                      "dependency release: run ids of jobs the finished run already scoped",
 	"workflow.ListWorkflowStepRunsByIDs":                    "bootstrap: ended step run ids from a job run completion, before their project is known",
 }

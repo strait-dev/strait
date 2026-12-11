@@ -354,25 +354,122 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 			return false, nil
 		}
 
-		switch dep.Condition {
-		case "completed":
-			if matchedRun.Status != domain.RunStateCompleted {
-				return false, nil
-			}
-		case "failed":
-			if !isFailureTerminalStatus(matchedRun.Status) {
-				return false, nil
-			}
-		case "any":
-			if !matchedRun.Status.IsFinal() {
-				return false, nil
-			}
-		default:
-			return false, fmt.Errorf("unknown dependency condition %q", dep.Condition)
+		met, err := dependencyConditionMet(dep.Condition, matchedRun.Status)
+		if err != nil || !met {
+			return false, err
 		}
 	}
 
 	return true, nil
+}
+
+// dependencyConditionMet reports whether the run that decides a dependency ended
+// the way the dependency asks.
+func dependencyConditionMet(condition string, state domain.RunStateName) (bool, error) {
+	switch condition {
+	case "completed":
+		return state == domain.RunStateCompleted, nil
+	case "failed":
+		return isFailureTerminalStatus(state), nil
+	case "any":
+		return state.IsFinal(), nil
+	default:
+		return false, fmt.Errorf("unknown dependency condition %q", condition)
+	}
+}
+
+// ListRunsWithSatisfiedDependencies is AreJobDependenciesSatisfied for many runs
+// in one statement. It returns the ids of the runs whose dependencies are all
+// met, in the order given. A run with a dependency it cannot read is left out
+// and reported, without holding back the others.
+func (q *Queries) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsWithSatisfiedDependencies")
+	defer span.End()
+
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	ids, jobIDs := make([]string, len(runs)), make([]string, len(runs))
+	keys, dependencyKeys := make([]string, len(runs)), make([]string, len(runs))
+	for i := range runs {
+		ids[i], jobIDs[i] = runs[i].ID, runs[i].JobID
+		// An idempotency key picks the deciding run over a dependency key.
+		if keys[i] = runs[i].IdempotencyKey; keys[i] == "" {
+			dependencyKeys[i] = runs[i].Metadata["dependency_key"]
+		}
+	}
+
+	// One deciding run is read for each distinct job and key, however many runs
+	// wait on it. Each branch keeps a predicate its index can serve.
+	const latest = `
+		SELECT r.state FROM runs r
+		WHERE r.definition_id = k.depends_on_job_id
+		  AND r.state IN ('completed', 'failed', 'timed_out', 'canceled', 'expired', 'dead_letter')`
+	const newest = `
+		ORDER BY r.finished_at DESC NULLS LAST, r.created_at DESC LIMIT 1`
+	rows, err := q.db.Query(ctx, `
+		WITH wanted AS (
+			SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[])
+				AS w(run_id, job_id, key, dependency_key)
+		),
+		checks AS (
+			SELECT w.run_id, d.depends_on_job_id, d.condition, w.key, w.dependency_key
+			FROM wanted w
+			JOIN job_dependencies d ON d.job_id = w.job_id
+		),
+		keys AS (SELECT DISTINCT depends_on_job_id, key, dependency_key FROM checks),
+		deciding AS (
+			SELECT k.*, l.state FROM keys k CROSS JOIN LATERAL (`+latest+`
+				AND r.idempotency_key = k.key`+newest+`) l
+			WHERE k.key <> ''
+			UNION ALL
+			SELECT k.*, l.state FROM keys k CROSS JOIN LATERAL (`+latest+`
+				AND r.metadata->>'dependency_key' = k.dependency_key`+newest+`) l
+			WHERE k.key = '' AND k.dependency_key <> ''
+			UNION ALL
+			SELECT k.*, l.state FROM keys k CROSS JOIN LATERAL (`+latest+newest+`) l
+			WHERE k.key = '' AND k.dependency_key = ''
+		)
+		SELECT c.run_id, c.condition, COALESCE(d.state, '')
+		FROM checks c
+		LEFT JOIN deciding d USING (depends_on_job_id, key, dependency_key)`,
+		ids, jobIDs, keys, dependencyKeys)
+	if err != nil {
+		return nil, fmt.Errorf("list runs with satisfied dependencies: %w", err)
+	}
+	defer rows.Close()
+
+	unmet := make(map[string]struct{})
+	var unreadable []error
+	for rows.Next() {
+		var runID, condition, state string
+		if err := rows.Scan(&runID, &condition, &state); err != nil {
+			return nil, fmt.Errorf("list runs with satisfied dependencies scan: %w", err)
+		}
+		// No run of the job and key has ended yet.
+		if state == "" {
+			unmet[runID] = struct{}{}
+			continue
+		}
+		met, err := dependencyConditionMet(condition, domain.RunStateName(state))
+		if err != nil {
+			unreadable = append(unreadable, fmt.Errorf("run %s: %w", runID, err))
+		}
+		if !met {
+			unmet[runID] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list runs with satisfied dependencies rows: %w", err)
+	}
+
+	satisfied := make([]string, 0, len(runs))
+	for _, id := range ids {
+		if _, ok := unmet[id]; !ok {
+			satisfied = append(satisfied, id)
+		}
+	}
+	return satisfied, errors.Join(unreadable...)
 }
 
 func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, idempotencyKey, dependencyKey string) (*domain.JobRun, error) {
