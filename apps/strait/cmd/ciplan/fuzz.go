@@ -38,7 +38,9 @@ const (
 	// fuzzSeconds is how long a target is fuzzed.
 	fuzzSeconds = 30
 	// fuzzJobSeconds is the most a job spends fuzzing. Past it, every target
-	// gets less time, so that new targets never make the jobs longer.
+	// gets less time, so a new target adds only what fuzzing does not count:
+	// its start, and the link of its package when that package is new to the
+	// job.
 	fuzzJobSeconds = 10 * 60
 )
 

@@ -160,8 +160,10 @@ The number of jobs of each suite is fixed; what changes with the code is how lon
   in two. The capacity checks measure latency and throughput, so they have a job to themselves and
   run one after another.
 - **Fuzz**: three jobs, four targets at once with one fuzzing worker each, up to 30 s a target. `cmd/ciplan`
-  deals the targets out, and gives each less time rather than let a job pass ten minutes of
-  fuzzing. A new fuzz test needs no change.
+  deals the targets out, and gives each less time rather than let a job fuzz for more than ten
+  minutes. A job links each of its packages once, and every target of a package runs from that
+  test binary. The ten minutes count fuzzing only: the links and the start of each target come on
+  top, so a new target still makes its job a little longer. A new fuzz test needs no change.
 
 ## Caches and images
 

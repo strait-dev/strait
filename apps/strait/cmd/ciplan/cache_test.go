@@ -81,11 +81,62 @@ func TestTheCacheJobBuildsWhatTheJobsBuild(t *testing.T) {
 		data, err := os.ReadFile(calls)
 		require.NoError(t, err)
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		for i, line := range lines {
+			lines[i] = regexp.MustCompile(`-o \S+/`).ReplaceAllString(line, "-o ")
+		}
 		slices.Sort(lines)
 		assert.Equal(t, []string{
-			"test -run ^$ -fuzz ^$ ./a",
-			"test -tags integration -run ^$ -fuzz ^$ ./b",
+			"test -c -fuzz ^$ -o -_w_d_sa.test ./a",
+			"test -tags integration -c -fuzz ^$ -o integration_w_d_sb.test ./b",
 		}, lines)
+	})
+
+	t.Run("TOOL-185 every target runs from its package's one test binary, in the package directory", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		calls := filepath.Join(dir, "calls")
+		for _, pkg := range []string{"a", "b"} {
+			require.NoError(t, os.Mkdir(filepath.Join(dir, pkg), 0o750))
+		}
+		// The go stub builds a binary that records where and how it runs.
+		stub(t, dir, "go", `case "$1 $2" in
+  "env GOCACHE") echo /cache ;;
+  "list -m") echo strait ;;
+  *)
+    echo "build $*" >>"`+calls+`"
+    while (($#)); do
+      if [[ "$1" == -o ]]; then
+        printf '#!/usr/bin/env bash\necho "run $(basename "$PWD") $*" >>"%s"\n' "`+calls+`" >"$2"
+        chmod +x "$2"
+      fi
+      shift
+    done ;;
+esac`)
+		out, err := runScript(t, dir, []string{
+			"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"FUZZTIME=7s",
+			`TARGETS=[{"package":"./a","name":"FuzzOne","tags":"-"},{"package":"./a","name":"FuzzTwo","tags":"-"},` +
+				`{"package":"./b","name":"FuzzThree","tags":"integration"}]`,
+		}, ".github/scripts/fuzz.sh")
+		require.NoError(t, err, out)
+		data, err := os.ReadFile(calls)
+		require.NoError(t, err)
+		var builds, runs []string
+		for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+			if rest, ok := strings.CutPrefix(line, "run "); ok {
+				runs = append(runs, rest)
+			} else {
+				builds = append(builds, line)
+			}
+		}
+		assert.Len(t, builds, 2, "one link per package")
+		slices.Sort(runs)
+		const flags = "-test.fuzztime 7s -test.parallel 1 -test.timeout 10m -test.fuzzcachedir /cache/fuzz/strait/"
+		assert.Equal(t, []string{
+			"a -test.run ^$ -test.fuzz ^FuzzOne$ " + flags + "a",
+			"a -test.run ^$ -test.fuzz ^FuzzTwo$ " + flags + "a",
+			"b -test.run ^$ -test.fuzz ^FuzzThree$ " + flags + "b",
+		}, runs)
 	})
 
 	t.Run("TOOL-143 the race cache holds the unit build and the integration race build", func(t *testing.T) {
