@@ -236,9 +236,9 @@ func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1
 	return e.projectID == projectID &&
 		e.workerID == workerID &&
 		e.assignmentID != "" &&
-		result.AssignmentId == e.assignmentID &&
+		result.GetAssignmentId() == e.assignmentID &&
 		e.attempt > 0 &&
-		int(result.Attempt) == e.attempt
+		int(result.GetAttempt()) == e.attempt
 }
 
 // ErrNoWorkerAvailable is returned when no connected worker services the run's queue.

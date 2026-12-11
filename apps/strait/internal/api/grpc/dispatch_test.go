@@ -124,10 +124,10 @@ func TestResultChannelRegistry_SendAndReceive(t *testing.T) {
 
 	select {
 	case got := <-ch:
-		if got.Status != "success" {
+		if got.GetStatus() != "success" {
 			assert.Failf(t, "test failure",
 
-				"expected status=success, got %s", got.Status)
+				"expected status=success, got %s", got.GetStatus())
 		}
 	default:
 		assert.Fail(t, "expected result to be in channel")
@@ -423,17 +423,14 @@ func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 
 	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
 	require.NoError(t, err)
-	require.NotEmpty(t, assignment.
-		RunTokenJwt,
-	)
+	require.NotEmpty(t, assignment.GetRunTokenJwt())
 	require.Equal(
-		t, "task-1", assignment.
-			AssignmentId,
+		t, "task-1", assignment.GetAssignmentId(),
 	)
-	require.EqualValues(t, 3, assignment.Attempt)
+	require.EqualValues(t, 3, assignment.GetAttempt())
 
 	claims := straitcrypto.RunTokenClaims{}
-	parsed, err := jwt.ParseWithClaims(assignment.RunTokenJwt, &claims, func(_ *jwt.Token) (any, error) {
+	parsed, err := jwt.ParseWithClaims(assignment.GetRunTokenJwt(), &claims, func(_ *jwt.Token) (any, error) {
 		return []byte("test-jwt-key"), nil
 	}, jwt.WithIssuer("strait:run-token"))
 	require.False(
@@ -463,7 +460,7 @@ func TestBuildAssignment_RunTokenOutlivesAPassedStartDeadline(t *testing.T) {
 	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
 	require.NoError(t, err)
 
-	claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.RunTokenJwt, time.Now)
+	claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.GetRunTokenJwt(), time.Now)
 	require.NoError(t, err)
 	require.NotNil(t, claims.ExpiresAt)
 	require.True(t, claims.ExpiresAt.After(time.Now()))
@@ -477,11 +474,9 @@ func TestBuildAssignment_DecryptsEndpointSigningSecret_WRK095(t *testing.T) {
 
 	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
 	require.NoError(t, err)
-	require.NotEmpty(t, assignment.
-		HmacSignature,
-	)
+	require.NotEmpty(t, assignment.GetHmacSignature())
 	require.Equal(
-		t, straitcrypto.SignRequest([]byte("plain-endpoint-secret"), assignment.HmacTimestamp, run.ID, run.Payload), assignment.HmacSignature,
+		t, straitcrypto.SignRequest([]byte("plain-endpoint-secret"), assignment.GetHmacTimestamp(), run.ID, run.Payload), assignment.GetHmacSignature(),
 	)
 	require.False(
 		t, straitcrypto.IsEncryptedField("plain-endpoint-secret"))
@@ -522,7 +517,7 @@ func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
 			assignment, err := dispatcher.buildAssignment(run, job, "task-1")
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantSecs, assignment.TimeoutSecs)
+			assert.Equal(t, tc.wantSecs, assignment.GetTimeoutSecs())
 		})
 	}
 }
@@ -721,23 +716,23 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	var assignment *workerv1.TaskAssignment
 	select {
 	case msg := <-sendCh:
-		payload, ok := msg.Payload.(*workerv1.ServerMessage_TaskAssignment)
+		payload, ok := msg.GetPayload().(*workerv1.ServerMessage_TaskAssignment)
 		require.True(t, ok)
 		assignment = payload.TaskAssignment
 	case <-ctx.Done():
 		require.Fail(t, "timed out waiting for task assignment")
 	}
-	require.Equal(t, "run-1", assignment.RunId)
-	require.Equal(t, "my-job", assignment.JobSlug)
-	require.EqualValues(t, 1, assignment.Attempt)
-	require.NotEmpty(t, assignment.AssignmentId)
+	require.Equal(t, "run-1", assignment.GetRunId())
+	require.Equal(t, "my-job", assignment.GetJobSlug())
+	require.EqualValues(t, 1, assignment.GetAttempt())
+	require.NotEmpty(t, assignment.GetAssignmentId())
 
 	require.True(t, deliverResult(resultChannels, "run-1", "proj-a", "w1", &workerv1.TaskResult{
 		RunId:        "run-1",
 		Status:       "success",
 		OutputJson:   []byte(`{"ok":true}`),
-		AssignmentId: assignment.AssignmentId,
-		Attempt:      assignment.Attempt,
+		AssignmentId: assignment.GetAssignmentId(),
+		Attempt:      assignment.GetAttempt(),
 	}))
 
 	var got dispatchResult
@@ -747,12 +742,12 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 		require.Fail(t, "timed out waiting for worker dispatch")
 	}
 	require.NoError(t, got.err)
-	require.Equal(t, assignment.AssignmentId, got.out.AssignmentID)
+	require.Equal(t, assignment.GetAssignmentId(), got.out.AssignmentID)
 	require.Equal(t, workertask.StatusSuccess, got.out.Status)
 
 	tasks := queries.snapshotTasks()
 	require.Len(t, tasks, 1)
-	require.Equal(t, assignment.AssignmentId, tasks[0].ID)
+	require.Equal(t, assignment.GetAssignmentId(), tasks[0].ID)
 	require.Equal(t, 1, tasks[0].Attempt)
 	require.Equal(t, domain.WorkerTaskStatusAssigned, tasks[0].Status)
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
@@ -933,15 +928,15 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 	// Drain the cancel message.
 	select {
 	case msg := <-sendCh:
-		cancel, ok := msg.Payload.(*workerv1.ServerMessage_CancelTask)
+		cancel, ok := msg.GetPayload().(*workerv1.ServerMessage_CancelTask)
 		if !ok {
 			assert.Failf(t, "test failure",
 
-				"expected CancelTask payload, got %T", msg.Payload)
-		} else if cancel.CancelTask.RunId != "run-3" {
+				"expected CancelTask payload, got %T", msg.GetPayload())
+		} else if cancel.CancelTask.GetRunId() != "run-3" {
 			assert.Failf(t, "test failure",
 
-				"expected run_id=run-3, got %s", cancel.CancelTask.RunId)
+				"expected run_id=run-3, got %s", cancel.CancelTask.GetRunId())
 		}
 	case <-ctx.Done():
 		assert.Fail(t, "timed out waiting for CancelTask message")
@@ -1033,7 +1028,7 @@ func TestBuildAssignmentRunTokenExpiry(t *testing.T) {
 			assignment, err := dispatcher.buildAssignment(&run, job, "task-1")
 			require.NoError(t, err)
 
-			claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.RunTokenJwt, time.Now)
+			claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.GetRunTokenJwt(), time.Now)
 			require.NoError(t, err)
 			assert.WithinDuration(t, time.Now().Add(tc.want), claims.ExpiresAt.Time, 2*time.Second)
 		})

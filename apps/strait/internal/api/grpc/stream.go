@@ -204,7 +204,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err := validateRegistration(reg); err != nil {
 		return err
 	}
-	configureGRPCSentryWorkerScope(ctx, reg.WorkerId, reg.Name, reg.Hostname, reg.SdkLanguage, reg.SdkVersion)
+	configureGRPCSentryWorkerScope(ctx, reg.GetWorkerId(), reg.GetName(), reg.GetHostname(), reg.GetSdkLanguage(), reg.GetSdkVersion())
 
 	registered, releaseWorkerConnection, err := s.registerWorkerStream(ctx, apiKey, projectID, reg, pendingProjectID, pendingAPIKeyID)
 	if err != nil {
@@ -222,31 +222,31 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// refusal means the id belongs to a live worker of another environment, or to
 	// one whose open tasks are in another environment.
 	if err := s.dbUpsertWorker(ctx, registered.worker); err != nil {
-		s.registry.Deregister(reg.WorkerId, registered.worker.regToken)
+		s.registry.Deregister(reg.GetWorkerId(), registered.worker.regToken)
 		return status.Errorf(codes.AlreadyExists, "register worker: %v", store.ErrWorkerIDInUse)
 	}
-	recordWorkerStreamsOpen(ctx, reg.Queues, 1)
+	recordWorkerStreamsOpen(ctx, reg.GetQueues(), 1)
 
 	// Reconcile in-flight tasks from the registration (reconnect recovery).
 	// Passing workerID enables the adversarial ownership check.
-	s.reconcileInFlightTasks(ctx, reg.WorkerId, projectID, reg.InFlightTasks)
+	s.reconcileInFlightTasks(ctx, reg.GetWorkerId(), projectID, reg.GetInFlightTasks())
 
 	// Emit audit event.
-	s.emitWorkerAudit(ctx, domain.AuditActionWorkerConnected, projectID, reg.WorkerId, map[string]any{
-		"worker_id": reg.WorkerId,
-		"hostname":  reg.Hostname,
-		"queues":    reg.Queues,
+	s.emitWorkerAudit(ctx, domain.AuditActionWorkerConnected, projectID, reg.GetWorkerId(), map[string]any{
+		"worker_id": reg.GetWorkerId(),
+		"hostname":  reg.GetHostname(),
+		"queues":    reg.GetQueues(),
 	})
 
 	slog.Info("grpc worker registered",
-		"worker_id", reg.WorkerId,
+		"worker_id", reg.GetWorkerId(),
 		"project_id", projectID,
-		"hostname", reg.Hostname,
-		"queues", reg.Queues,
-		"slots_total", reg.SlotsTotal,
+		"hostname", reg.GetHostname(),
+		"queues", reg.GetQueues(),
+		"slots_total", reg.GetSlotsTotal(),
 	)
 
-	sendWorkerRegistrationAck(stream, reg.WorkerId)
+	sendWorkerRegistrationAck(stream, reg.GetWorkerId())
 
 	// Clean up on any exit path. Pass the per-registration token so a stale
 	// goroutine cannot evict a live replacement that registered under the
@@ -254,9 +254,9 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	myToken := registered.worker.regToken
 	var streamEndErr error
 	defer func() {
-		recordWorkerStreamsOpen(context.Background(), reg.Queues, -1)
+		recordWorkerStreamsOpen(context.Background(), reg.GetQueues(), -1)
 		recordWorkerStreamDisconnect(context.Background(), streamDisconnectReason(streamEndErr))
-		s.cleanupRegistration(projectID, reg.WorkerId, myToken)
+		s.cleanupRegistration(projectID, reg.GetWorkerId(), myToken)
 	}()
 
 	handlerGate := &streamHandlerGate{}
@@ -279,7 +279,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// A result the worker sent just before it closed the stream is still being
 	// recorded by its handler; let it commit before cleanup requeues open tasks.
 	handlerGate.closeAndWait()
-	s.cleanupRegistration(projectID, reg.WorkerId, myToken)
+	s.cleanupRegistration(projectID, reg.GetWorkerId(), myToken)
 	return firstErr
 }
 
@@ -335,7 +335,7 @@ type workerAckQueries interface {
 
 func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	reg := cfg.registration
-	disconnectSub := s.subscribeWorkerDisconnect(cfg.ctx, cfg.projectID, reg.WorkerId)
+	disconnectSub := s.subscribeWorkerDisconnect(cfg.ctx, cfg.projectID, reg.GetWorkerId())
 
 	// The listeners end with listenCtx, so they are waited for here. The send
 	// and receive loops block on the transport, which only the return of the
@@ -353,15 +353,15 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	)+1)
 
 	if disconnectSub != nil {
-		listenForWorkerForceDisconnect(listenCtx, &listeners, streamErr, disconnectSub, reg.WorkerId, cfg.projectID)
+		listenForWorkerForceDisconnect(listenCtx, &listeners, streamErr, disconnectSub, reg.GetWorkerId(), cfg.projectID)
 	}
 	if cfg.revokeKeySub != nil {
 		*cfg.closeRevokeSubOnEarlyReturn = false
-		s.listenForAPIKeyRevocation(listenCtx, &listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
+		s.listenForAPIKeyRevocation(listenCtx, &listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
 	if cfg.apiKeyHasExpiry || cfg.expireKeySub != nil {
 		*cfg.closeExpireSubOnEarlyReturn = false
-		s.listenForAPIKeyExpiry(listenCtx, &listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
+		s.listenForAPIKeyExpiry(listenCtx, &listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
 	cw := cfg.registered.worker
 	startWorkerSendLoop(cfg.ctx, &transport, streamErr, cfg.registered.sendCh, cfg.stream,
@@ -374,7 +374,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		&transport,
 		streamErr,
 		cfg.stream,
-		reg.WorkerId,
+		reg.GetWorkerId(),
 		cfg.projectID,
 		withStreamGuard(newWorkerStreamGuardForWorker(cw)),
 	)
@@ -386,7 +386,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		// does not requeue a run whose result is already on the wire.
 		if !cfg.handlerGate.awaitRecvDone(workerRecvDrainTimeout) {
 			slog.Warn("grpc worker stream: receive loop still reading after drain timeout",
-				"worker_id", reg.WorkerId,
+				"worker_id", reg.GetWorkerId(),
 				"project_id", cfg.projectID,
 			)
 		}
@@ -463,7 +463,7 @@ func workerRegistrationFromFirstMessage(msg *workerv1.WorkerMessage) (*workerv1.
 	if msg == nil {
 		return nil, status.Error(codes.InvalidArgument, "first message must be WorkerRegistration")
 	}
-	regPayload, ok := msg.Payload.(*workerv1.WorkerMessage_Registration)
+	regPayload, ok := msg.GetPayload().(*workerv1.WorkerMessage_Registration)
 	if !ok || regPayload.Registration == nil {
 		return nil, status.Error(codes.InvalidArgument, "first message must be WorkerRegistration")
 	}
@@ -509,17 +509,17 @@ func newConnectedWorkerFromRegistration(
 	sendCh chan *workerv1.ServerMessage,
 ) *ConnectedWorker {
 	return &ConnectedWorker{
-		WorkerID:       reg.WorkerId,
+		WorkerID:       reg.GetWorkerId(),
 		ProjectID:      projectID,
 		EnvironmentID:  apiKey.EnvironmentID,
 		APIKeyID:       apiKey.ID,
-		Name:           reg.Name,
-		Hostname:       reg.Hostname,
-		SDKVersion:     reg.SdkVersion,
-		SDKLanguage:    reg.SdkLanguage,
-		Queues:         reg.Queues,
-		SlotsTotal:     reg.SlotsTotal,
-		SlotsAvailable: reg.SlotsAvailable,
+		Name:           reg.GetName(),
+		Hostname:       reg.GetHostname(),
+		SDKVersion:     reg.GetSdkVersion(),
+		SDKLanguage:    reg.GetSdkLanguage(),
+		Queues:         reg.GetQueues(),
+		SlotsTotal:     reg.GetSlotsTotal(),
+		SlotsAvailable: reg.GetSlotsAvailable(),
 		Status:         "active",
 		SendCh:         sendCh,
 		revokeCh:       make(chan struct{}),
@@ -1101,7 +1101,7 @@ const taskResultWriteTimeout = 10 * time.Second
 
 // handleWorkerMessage dispatches an incoming WorkerMessage to the appropriate handler.
 func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID string, msg *workerv1.WorkerMessage) error {
-	switch p := msg.Payload.(type) {
+	switch p := msg.GetPayload().(type) {
 	case *workerv1.WorkerMessage_Heartbeat:
 		s.handleHeartbeat(workerID, projectID, p.Heartbeat)
 		return nil
@@ -1124,19 +1124,19 @@ func (s *workerService) handleAck(ctx context.Context, workerID, projectID strin
 }
 
 func handleWorkerAck(ctx context.Context, q workerAckQueries, workerID, projectID string, ack *workerv1.Acknowledged) error {
-	if ack == nil || ack.Id == "" {
+	if ack == nil || ack.GetId() == "" {
 		return nil
 	}
-	if len(ack.Id) > maxRunIDLen {
+	if len(ack.GetId()) > maxRunIDLen {
 		slog.Warn("grpc ack: run_id exceeds bound — rejecting",
-			"worker_id", workerID, "run_id_len", len(ack.Id))
+			"worker_id", workerID, "run_id_len", len(ack.GetId()))
 		return nil
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return fmt.Errorf("acknowledge worker task: %w", err)
 	}
-	return q.AcknowledgeWorkerTask(ctx, scope, workerID, ack.Id)
+	return q.AcknowledgeWorkerTask(ctx, scope, workerID, ack.GetId())
 }
 
 // handleHeartbeat only notes the time. The liveness flush renews the stream
@@ -1155,7 +1155,7 @@ func (s *workerService) handleHeartbeat(workerID, projectID string, hb *workerv1
 // state transitions (status update, cost recording). If no channel is
 // registered (e.g. the dispatcher timed out), settleUnawaitedResult takes it.
 func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
-	if tr == nil || tr.RunId == "" {
+	if tr == nil || tr.GetRunId() == "" {
 		return nil
 	}
 	// A worker may close the stream right after it sends a result, which
@@ -1165,26 +1165,26 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	defer cancel()
 	// Bound RunId so a malicious worker can't use it as a pubsub-channel
 	// amplifier or DB-key blow-up vector.
-	if len(tr.RunId) > maxRunIDLen {
+	if len(tr.GetRunId()) > maxRunIDLen {
 		slog.Warn("grpc task result: run_id exceeds bound — rejecting",
-			"worker_id", workerID, "run_id_len", len(tr.RunId))
+			"worker_id", workerID, "run_id_len", len(tr.GetRunId()))
 		return nil
 	}
-	if tr.AssignmentId == "" || tr.Attempt <= 0 {
+	if tr.GetAssignmentId() == "" || tr.GetAttempt() <= 0 {
 		slog.Warn("grpc task result: missing assignment identity - rejecting",
 			"worker_id", workerID,
-			"run_id", tr.RunId,
+			"run_id", tr.GetRunId(),
 		)
 		return nil
 	}
 	// The run's last log lines reach subscribers before its result does.
 	s.logs.drain(ctx)
 	// Cap error message so a worker can't bloat DB rows or page logs.
-	tr.ErrorMessage = truncateWithMarker(tr.ErrorMessage, maxErrorMsgBytes)
-	if taskResultOutputInvalid(tr.Status, tr.OutputJson) {
+	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
+	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
 		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
 			"worker_id", workerID,
-			"run_id", tr.RunId,
+			"run_id", tr.GetRunId(),
 		)
 		tr.Status = "failed"
 		tr.ErrorMessage = invalidWorkerOutputError
@@ -1197,31 +1197,31 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	// different project cannot deliver a forged TaskResult into another
 	// project's dispatch goroutine: Send drops the message on project mismatch.
 	if s.resultChannels != nil {
-		sent, sendErr := s.resultChannels.SendAfterHandoff(tr.RunId, projectID, workerID, tr, func() (bool, error) {
+		sent, sendErr := s.resultChannels.SendAfterHandoff(tr.GetRunId(), projectID, workerID, tr, func() (bool, error) {
 			return s.queries.MarkWorkerTaskResultReceivedByAssignment(
 				ctx,
-				tr.AssignmentId,
+				tr.GetAssignmentId(),
 				workerID,
 				projectID,
-				tr.RunId,
-				int(tr.Attempt),
-				tr.Status,
-				tr.ErrorMessage,
-				copyJSONBytes(tr.OutputJson),
-				tr.DurationMs,
+				tr.GetRunId(),
+				int(tr.GetAttempt()),
+				tr.GetStatus(),
+				tr.GetErrorMessage(),
+				copyJSONBytes(tr.GetOutputJson()),
+				tr.GetDurationMs(),
 			)
 		})
 		if sendErr != nil {
 			slog.Warn("grpc task result: result handoff failed",
 				"worker_id", workerID,
-				"run_id", tr.RunId,
+				"run_id", tr.GetRunId(),
 				"error", sendErr,
 			)
 			return nil
 		}
 		if sent {
 			// Successfully delivered to the waiting dispatcher — it owns the rest.
-			s.registry.runsOf(projectID, workerID).closed(tr.RunId)
+			s.registry.runsOf(projectID, workerID).closed(tr.GetRunId())
 			return nil
 		}
 	}
@@ -1235,13 +1235,13 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	scope, scopeErr := store.NewProjectScope(projectID)
 	if scopeErr != nil {
 		slog.Warn("grpc task result: worker has no project scope",
-			"worker_id", workerID, "run_id", tr.RunId, "error", scopeErr)
+			"worker_id", workerID, "run_id", tr.GetRunId(), "error", scopeErr)
 		return nil
 	}
-	run, err := s.queries.GetRunScoped(ctx, scope, tr.RunId)
+	run, err := s.queries.GetRunScoped(ctx, scope, tr.GetRunId())
 	if err != nil || run == nil {
 		slog.Warn("grpc task result: run not found in the worker's project",
-			"worker_id", workerID, "run_id", tr.RunId, "worker_project", projectID, "error", err)
+			"worker_id", workerID, "run_id", tr.GetRunId(), "worker_project", projectID, "error", err)
 		return nil
 	}
 
@@ -1249,10 +1249,10 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	// worker. This mirrors handleLogLine so a worker cannot mark runs it was
 	// never assigned. The row also gives us the task ID needed to drive the
 	// worker_tasks transition below.
-	taskRow, taskErr := s.queries.GetOpenWorkerTaskByAssignment(ctx, tr.AssignmentId, workerID, projectID, tr.RunId, int(tr.Attempt))
+	taskRow, taskErr := s.queries.GetOpenWorkerTaskByAssignment(ctx, tr.GetAssignmentId(), workerID, projectID, tr.GetRunId(), int(tr.GetAttempt()))
 	if taskErr != nil {
 		slog.Warn("grpc task result fallback: ownership lookup failed",
-			"worker_id", workerID, "run_id", tr.RunId, "error", taskErr)
+			"worker_id", workerID, "run_id", tr.GetRunId(), "error", taskErr)
 		return nil
 	}
 	if taskRow == nil {
@@ -1260,14 +1260,14 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 			return nil
 		}
 		slog.Warn("grpc task result fallback: rejecting — run not assigned to this worker",
-			"worker_id", workerID, "run_id", tr.RunId)
+			"worker_id", workerID, "run_id", tr.GetRunId())
 		return nil
 	}
-	s.registry.runsOf(projectID, workerID).closed(tr.RunId)
+	s.registry.runsOf(projectID, workerID).closed(tr.GetRunId())
 
 	// No slot is credited here: a dispatch that held this run gave the slot back
 	// when its wait ended, and one that never ran on this replica took none.
-	s.settleUnawaitedResult(ctx, taskRow, tr.Status, tr.ErrorMessage, copyJSONBytes(tr.OutputJson), tr.DurationMs)
+	s.settleUnawaitedResult(ctx, taskRow, tr.GetStatus(), tr.GetErrorMessage(), copyJSONBytes(tr.GetOutputJson()), tr.GetDurationMs())
 	return nil
 }
 
@@ -1341,19 +1341,19 @@ func sanitizeWorkerLogTimestamp(tsMillis int64, now time.Time) int64 {
 }
 
 func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID string, ll *workerv1.LogLine) error {
-	if ll == nil || ll.RunId == "" {
+	if ll == nil || ll.GetRunId() == "" {
 		return nil
 	}
-	if len(ll.RunId) > maxRunIDLen {
+	if len(ll.GetRunId()) > maxRunIDLen {
 		slog.Warn("grpc log line: run_id exceeds bound — rejecting",
-			"worker_id", workerID, "run_id_len", len(ll.RunId))
+			"worker_id", workerID, "run_id_len", len(ll.GetRunId()))
 		return nil
 	}
-	if !s.ownsLogRun(ctx, workerID, projectID, ll.RunId) {
+	if !s.ownsLogRun(ctx, workerID, projectID, ll.GetRunId()) {
 		return nil
 	}
-	msg := truncateUTF8(ll.Message, maxLogMessageBytes)
-	level := truncateUTF8(ll.Level, maxLogLevelBytes)
+	msg := truncateUTF8(ll.GetMessage(), maxLogMessageBytes)
+	level := truncateUTF8(ll.GetLevel(), maxLogLevelBytes)
 	// Worker-supplied level is free-form over the wire; normalize it to a known
 	// allowlist so a hostile worker cannot inject arbitrary level strings that
 	// downstream SSE consumers might mis-render or use to spoof severity.
@@ -1365,21 +1365,21 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		Timestamp int64  `json:"timestamp_unix_ms"`
 	}
 	payload, _ := json.Marshal(logLineEvent{ //nolint:errchkjson // Strings and an integer always marshal.
-		RunID:   ll.RunId,
+		RunID:   ll.GetRunId(),
 		Level:   level,
 		Message: msg,
 		// timestamp_unix_ms is fully worker-controlled; clamp implausible values
 		// (non-positive, far-future, or stale/replayed) to server time so they
 		// cannot corrupt downstream ordering.
-		Timestamp: sanitizeWorkerLogTimestamp(ll.TimestampUnixMs, time.Now()),
+		Timestamp: sanitizeWorkerLogTimestamp(ll.GetTimestampUnixMs(), time.Now()),
 	})
-	channel := grpcWorkerLogChannel(ll.RunId)
+	channel := grpcWorkerLogChannel(ll.GetRunId())
 	if s.logs != nil {
 		s.logs.enqueue(ctx, pubsub.PubSubMessage{Channel: channel, Data: payload})
 		return nil
 	}
 	if err := s.pub.Publish(ctx, channel, payload); err != nil {
-		slog.Warn("grpc log line publish failed", "run_id", ll.RunId, "error", err)
+		slog.Warn("grpc log line publish failed", "run_id", ll.GetRunId(), "error", err)
 	}
 	return nil
 }
@@ -1429,26 +1429,26 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 		return
 	}
 	for _, t := range tasks {
-		if t == nil || t.RunId == "" {
+		if t == nil || t.GetRunId() == "" {
 			continue
 		}
-		if len(t.RunId) > maxRunIDLen {
+		if len(t.GetRunId()) > maxRunIDLen {
 			slog.Warn("grpc reconcile: run_id exceeds bound — skipping",
-				"worker_id", workerID, "run_id_len", len(t.RunId))
+				"worker_id", workerID, "run_id_len", len(t.GetRunId()))
 			continue
 		}
-		if t.AssignmentId == "" || t.Attempt <= 0 {
+		if t.GetAssignmentId() == "" || t.GetAttempt() <= 0 {
 			slog.Warn("grpc reconcile: missing assignment identity - skipping",
 				"worker_id", workerID,
-				"run_id", t.RunId,
+				"run_id", t.GetRunId(),
 			)
 			continue
 		}
-		t.ErrorMessage = truncateWithMarker(t.ErrorMessage, maxErrorMsgBytes)
-		if taskResultOutputInvalid(t.Status, t.OutputJson) {
+		t.ErrorMessage = truncateWithMarker(t.GetErrorMessage(), maxErrorMsgBytes)
+		if taskResultOutputInvalid(t.GetStatus(), t.GetOutputJson()) {
 			slog.Warn("grpc reconcile: invalid output_json for completed task - treating as failure",
 				"worker_id", workerID,
-				"run_id", t.RunId,
+				"run_id", t.GetRunId(),
 			)
 			t.Status = "failed"
 			t.ErrorMessage = invalidWorkerOutputError
@@ -1456,11 +1456,11 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 		}
 
 		// Adversarial guard: verify ownership via worker_tasks.
-		taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, t.AssignmentId, workerID, projectID, t.RunId, int(t.Attempt))
+		taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, t.GetAssignmentId(), workerID, projectID, t.GetRunId(), int(t.GetAttempt()))
 		if err != nil {
 			slog.Warn("grpc reconcile: ownership lookup failed",
 				"worker_id", workerID,
-				"run_id", t.RunId,
+				"run_id", t.GetRunId(),
 				"error", err,
 			)
 			continue
@@ -1469,31 +1469,31 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			// No matching worker_tasks row — mismatch; reject.
 			slog.Warn("grpc reconcile: rejecting in-flight task not owned by this assignment",
 				"worker_id", workerID,
-				"run_id", t.RunId,
-				"assignment_id", t.AssignmentId,
-				"attempt", t.Attempt,
+				"run_id", t.GetRunId(),
+				"assignment_id", t.GetAssignmentId(),
+				"attempt", t.GetAttempt(),
 			)
 			continue
 		}
 		// The run must be in the worker's own project: the executor loads it by
 		// id alone.
-		if run, err := s.queries.GetRunScoped(ctx, scope, t.RunId); err != nil || run == nil {
+		if run, err := s.queries.GetRunScoped(ctx, scope, t.GetRunId()); err != nil || run == nil {
 			slog.Warn("grpc reconcile: run not found in the worker's project",
-				"worker_id", workerID, "run_id", t.RunId, "worker_project", projectID, "error", err)
+				"worker_id", workerID, "run_id", t.GetRunId(), "worker_project", projectID, "error", err)
 			continue
 		}
-		s.registry.runsOf(projectID, workerID).closed(t.RunId)
+		s.registry.runsOf(projectID, workerID).closed(t.GetRunId())
 
-		switch t.Status {
+		switch t.GetStatus() {
 		case "completed":
-			s.settleUnawaitedResult(ctx, taskRow, workertask.StatusSuccess, "", copyJSONBytes(t.OutputJson), 0)
+			s.settleUnawaitedResult(ctx, taskRow, workertask.StatusSuccess, "", copyJSONBytes(t.GetOutputJson()), 0)
 		case "failed", workertask.StatusAbandoned:
 			s.settleUnawaitedResult(ctx, taskRow, t.GetStatus(), t.GetErrorMessage(), nil, 0)
 		default:
 			slog.Warn("grpc reconcile: unknown in-flight task status",
 				"worker_id", workerID,
-				"run_id", t.RunId,
-				"status", t.Status,
+				"run_id", t.GetRunId(),
+				"status", t.GetStatus(),
 			)
 		}
 	}
@@ -1535,16 +1535,16 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 	if reg == nil {
 		return status.Error(codes.InvalidArgument, "registration must not be nil")
 	}
-	if strings.TrimSpace(reg.WorkerId) == "" {
+	if strings.TrimSpace(reg.GetWorkerId()) == "" {
 		return status.Error(codes.InvalidArgument, "worker_id must be non-empty")
 	}
-	if len(reg.WorkerId) > maxWorkerIDLen {
+	if len(reg.GetWorkerId()) > maxWorkerIDLen {
 		return status.Errorf(codes.InvalidArgument, "worker_id exceeds %d bytes", maxWorkerIDLen)
 	}
-	if len(reg.Queues) > maxQueuesPerWorker {
+	if len(reg.GetQueues()) > maxQueuesPerWorker {
 		return status.Errorf(codes.InvalidArgument, "too many queues: max %d", maxQueuesPerWorker)
 	}
-	for _, queue := range reg.Queues {
+	for _, queue := range reg.GetQueues() {
 		if strings.TrimSpace(queue) == "" {
 			return status.Error(codes.InvalidArgument, "queue must be non-empty")
 		}
@@ -1552,10 +1552,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 			return status.Errorf(codes.InvalidArgument, "queue exceeds %d bytes", maxQueueNameBytes)
 		}
 	}
-	if len(reg.JobSlugs) > maxJobSlugsPerWorker {
+	if len(reg.GetJobSlugs()) > maxJobSlugsPerWorker {
 		return status.Errorf(codes.InvalidArgument, "too many job_slugs: max %d", maxJobSlugsPerWorker)
 	}
-	for _, slug := range reg.JobSlugs {
+	for _, slug := range reg.GetJobSlugs() {
 		if strings.TrimSpace(slug) == "" {
 			return status.Error(codes.InvalidArgument, "job_slug must be non-empty")
 		}
@@ -1563,10 +1563,10 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 			return status.Errorf(codes.InvalidArgument, "job_slug exceeds %d bytes", maxJobSlugBytes)
 		}
 	}
-	if len(reg.Metadata) > maxRegistrationMetadataEntries {
+	if len(reg.GetMetadata()) > maxRegistrationMetadataEntries {
 		return status.Errorf(codes.InvalidArgument, "too many metadata entries: max %d", maxRegistrationMetadataEntries)
 	}
-	for key, value := range reg.Metadata {
+	for key, value := range reg.GetMetadata() {
 		if strings.TrimSpace(key) == "" {
 			return status.Error(codes.InvalidArgument, "metadata key must be non-empty")
 		}
@@ -1577,31 +1577,31 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 			return status.Errorf(codes.InvalidArgument, "metadata value exceeds %d bytes", maxRegistrationMetadataValueBytes)
 		}
 	}
-	if len(reg.InFlightTasks) > maxInFlightTasks {
+	if len(reg.GetInFlightTasks()) > maxInFlightTasks {
 		return status.Errorf(codes.InvalidArgument, "too many in-flight tasks: max %d", maxInFlightTasks)
 	}
-	if reg.SlotsTotal < 0 {
-		return status.Errorf(codes.InvalidArgument, "slots_total must be non-negative, got %d", reg.SlotsTotal)
+	if reg.GetSlotsTotal() < 0 {
+		return status.Errorf(codes.InvalidArgument, "slots_total must be non-negative, got %d", reg.GetSlotsTotal())
 	}
-	if reg.SlotsTotal > maxSlotsPerWorker {
+	if reg.GetSlotsTotal() > maxSlotsPerWorker {
 		return status.Errorf(codes.InvalidArgument, "slots_total exceeds %d", maxSlotsPerWorker)
 	}
-	if reg.SlotsAvailable < 0 {
-		return status.Errorf(codes.InvalidArgument, "slots_available must be non-negative, got %d", reg.SlotsAvailable)
+	if reg.GetSlotsAvailable() < 0 {
+		return status.Errorf(codes.InvalidArgument, "slots_available must be non-negative, got %d", reg.GetSlotsAvailable())
 	}
-	if reg.SlotsAvailable > reg.SlotsTotal {
-		return status.Errorf(codes.InvalidArgument, "slots_available (%d) exceeds slots_total (%d)", reg.SlotsAvailable, reg.SlotsTotal)
+	if reg.GetSlotsAvailable() > reg.GetSlotsTotal() {
+		return status.Errorf(codes.InvalidArgument, "slots_available (%d) exceeds slots_total (%d)", reg.GetSlotsAvailable(), reg.GetSlotsTotal())
 	}
-	if len(reg.Hostname) > maxHostnameBytes {
+	if len(reg.GetHostname()) > maxHostnameBytes {
 		return status.Errorf(codes.InvalidArgument, "hostname exceeds %d bytes", maxHostnameBytes)
 	}
-	if len(reg.SdkVersion) > maxSDKVersionBytes {
+	if len(reg.GetSdkVersion()) > maxSDKVersionBytes {
 		return status.Errorf(codes.InvalidArgument, "sdk_version exceeds %d bytes", maxSDKVersionBytes)
 	}
-	if len(reg.SdkLanguage) > maxSDKLanguageBytes {
+	if len(reg.GetSdkLanguage()) > maxSDKLanguageBytes {
 		return status.Errorf(codes.InvalidArgument, "sdk_language exceeds %d bytes", maxSDKLanguageBytes)
 	}
-	if len(reg.Name) > maxNameBytes {
+	if len(reg.GetName()) > maxNameBytes {
 		return status.Errorf(codes.InvalidArgument, "name exceeds %d bytes", maxNameBytes)
 	}
 	return nil
