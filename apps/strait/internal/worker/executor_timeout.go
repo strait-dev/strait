@@ -50,16 +50,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	run.FailureReason = domain.FailureReasonJobError
 	e.addExecutionTraceField(fields, targetStatus, execTrace)
 
-	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, nil)
-		scope.SetLevel(sentry.LevelWarning)
-		scope.SetContext("timeout", map[string]any{
-			"timeout_secs": policy.timeoutSecs,
-			"max_attempts": policy.maxAttempts,
-		})
-		scope.SetFingerprint([]string{"run_timed_out", run.JobID})
-		sentry.CaptureMessage("run timed out after all retries")
-	})
+	e.captureExhaustedTimeout(run, policy)
 
 	err := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if err != nil {
@@ -79,4 +70,18 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	if e.onCompleteTrigger != nil {
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, executionTimedOutError)
 	}
+}
+
+// captureExhaustedTimeout reports a run whose last attempt timed out.
+func (e *Executor) captureExhaustedTimeout(run *domain.JobRun, policy executionPolicy) {
+	sentry.WithScope(func(scope *sentry.Scope) {
+		e.applyWorkerSentryScope(scope, run, nil)
+		scope.SetLevel(sentry.LevelWarning)
+		scope.SetContext("timeout", map[string]any{
+			"timeout_secs": policy.timeoutSecs,
+			"max_attempts": policy.maxAttempts,
+		})
+		scope.SetFingerprint([]string{"run_timed_out", run.JobID})
+		sentry.CaptureMessage("run timed out after all retries")
+	})
 }

@@ -39,21 +39,7 @@ func newFailureRunTransition(
 	var metadataModified bool
 	var poisonPill *failurePoisonPillDetection
 	if shouldRetry && job.PoisonPillThreshold != nil && *job.PoisonPillThreshold > 0 {
-		hash := errorHashForError(err)
-		prevHash := run.Metadata["_error_hash"]
-		count := 1
-		if prevHash == hash {
-			if raw, ok := run.Metadata["_error_hash_count"]; ok {
-				if n, parseErr := strconv.Atoi(raw); parseErr == nil {
-					count = n + 1
-				}
-			}
-		}
-		if run.Metadata == nil {
-			run.Metadata = make(map[string]string)
-		}
-		run.Metadata["_error_hash"] = hash
-		run.Metadata["_error_hash_count"] = strconv.Itoa(count)
+		hash, count := recordErrorHash(run, err)
 		metadataModified = true
 
 		threshold := *job.PoisonPillThreshold
@@ -113,4 +99,24 @@ func retryNoSoonerThanAsked(at time.Time, err error, now time.Time, maxDelaySecs
 		return floor
 	}
 	return at
+}
+
+// recordErrorHash notes the hash of the error in the run's metadata, with how many
+// attempts in a row have failed with it.
+func recordErrorHash(run *domain.JobRun, err error) (hash string, count int) {
+	hash = errorHashForError(err)
+	count = 1
+	if run.Metadata["_error_hash"] == hash {
+		if raw, ok := run.Metadata["_error_hash_count"]; ok {
+			if n, parseErr := strconv.Atoi(raw); parseErr == nil {
+				count = n + 1
+			}
+		}
+	}
+	if run.Metadata == nil {
+		run.Metadata = make(map[string]string)
+	}
+	run.Metadata["_error_hash"] = hash
+	run.Metadata["_error_hash_count"] = strconv.Itoa(count)
+	return hash, count
 }

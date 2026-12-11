@@ -155,8 +155,45 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		return nil
 	}
 
-	downstreamRun := &domain.JobRun{
-		JobID:        targetJob.ID,
+	downstreamRun := newChainedRun(run, job, targetJob.ID, payload, triggeredBy, depth)
+
+	return t.enqueueChainedRun(ctx, downstreamRun, targetJob.ID, triggeredBy)
+}
+
+// enqueueChainedRun starts a chained run. A refusal that will not change is dropped.
+func (t *OnCompleteTrigger) enqueueChainedRun(ctx context.Context, chained *domain.JobRun, targetJobID, triggeredBy string) error {
+	sourceJobID, sourceRunID := chained.Tags[domain.ChainTagSourceJob], chained.ParentRunID
+	if err := queue.EnqueueWithRetry(ctx, t.jobEnqueuer, chained, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
+		t.logger.Warn("chained job enqueue failed",
+			"job_id", sourceJobID,
+			"run_id", sourceRunID,
+			"target_job_id", targetJobID,
+			"trigger_type", triggeredBy,
+			"error", err,
+		)
+		if refusedForGood(err) {
+			return nil
+		}
+		return fmt.Errorf("start chained job: %w", err)
+	}
+
+	t.logger.Info("chained job triggered",
+		"job_id", sourceJobID,
+		"run_id", sourceRunID,
+		"target_job_id", targetJobID,
+		"target_run_id", chained.ID,
+		"trigger_type", triggeredBy,
+		"lineage_depth", chained.LineageDepth,
+	)
+	return nil
+}
+
+// newChainedRun is the run of the target job that run of job chains to.
+func newChainedRun(
+	run *domain.JobRun, job *domain.Job, targetJobID string, payload json.RawMessage, triggeredBy string, depth int,
+) *domain.JobRun {
+	return &domain.JobRun{
+		JobID:        targetJobID,
 		ProjectID:    job.ProjectID,
 		Payload:      payload,
 		TriggeredBy:  triggeredBy,
@@ -167,30 +204,6 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 			domain.ChainTagSourceRun: run.ID,
 		},
 	}
-
-	if enqueueErr := queue.EnqueueWithRetry(ctx, t.jobEnqueuer, downstreamRun, queue.DefaultInternalEnqueueRetryConfig()); enqueueErr != nil {
-		t.logger.Warn("chained job enqueue failed",
-			"job_id", job.ID,
-			"run_id", run.ID,
-			"target_job_id", targetJob.ID,
-			"trigger_type", triggeredBy,
-			"error", enqueueErr,
-		)
-		if refusedForGood(enqueueErr) {
-			return nil
-		}
-		return fmt.Errorf("start chained job: %w", enqueueErr)
-	}
-
-	t.logger.Info("chained job triggered",
-		"job_id", job.ID,
-		"run_id", run.ID,
-		"target_job_id", targetJob.ID,
-		"target_run_id", downstreamRun.ID,
-		"trigger_type", triggeredBy,
-		"lineage_depth", downstreamRun.LineageDepth,
-	)
-	return nil
 }
 
 // nextChainDepth is the depth of what run chains to. It returns errChainStopped when the project's

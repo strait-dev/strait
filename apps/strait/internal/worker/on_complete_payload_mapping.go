@@ -29,28 +29,33 @@ func applyPayloadMapping(result, mapping json.RawMessage) (json.RawMessage, erro
 		return applyPayloadMappingViaMaps(result, payloadMappingPathsToMap(paths))
 	}
 
-	out := make([]byte, 0, len(mapping)+len(paths)*8)
+	return appendMappedFields(make([]byte, 0, len(mapping)+len(paths)*8), result, paths)
+}
+
+// appendMappedFields writes to out the object of the mapped fields result holds.
+func appendMappedFields(out []byte, result json.RawMessage, paths []payloadMappingPath) (json.RawMessage, error) {
 	out = append(out, '{')
 	fieldCount := 0
 	for i := range paths {
 		val := gjson.GetBytes(result, paths[i].path)
-		if val.Exists() && val.Type != gjson.Null {
-			if fieldCount > 0 {
-				out = append(out, ',')
-			}
-			key, err := json.Marshal(paths[i].key)
-			if err != nil {
-				return nil, fmt.Errorf("marshal mapped payload key: %w", err)
-			}
-			out = append(out, key...)
-			out = append(out, ':')
-			if val.Raw != "" {
-				out = append(out, val.Raw...)
-			} else {
-				out = append(out, mappedPayloadFieldRaw(val)...)
-			}
-			fieldCount++
+		if !val.Exists() || val.Type == gjson.Null {
+			continue
 		}
+		if fieldCount > 0 {
+			out = append(out, ',')
+		}
+		key, err := json.Marshal(paths[i].key)
+		if err != nil {
+			return nil, fmt.Errorf("marshal mapped payload key: %w", err)
+		}
+		out = append(out, key...)
+		out = append(out, ':')
+		if val.Raw != "" {
+			out = append(out, val.Raw...)
+		} else {
+			out = append(out, mappedPayloadFieldRaw(val)...)
+		}
+		fieldCount++
 	}
 	out = append(out, '}')
 	return out, nil

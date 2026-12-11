@@ -56,19 +56,7 @@ func (e *Executor) prefetchDispatchGuards(
 			now,
 		)
 	})
-	prefetchWG.Go(func() {
-		result.healthScore, result.healthAllowed, result.healthErr = e.healthScorer.CheckHealth(ctx, endpointKey)
-		if result.healthErr == nil && !result.healthAllowed {
-			claimed, claimErr := e.healthScorer.ClaimProbe(ctx, endpointKey)
-			switch {
-			case claimErr != nil:
-				result.healthErr = claimErr
-			case claimed:
-				result.healthAllowed = true
-				result.healthProbe = true
-			}
-		}
-	})
+	prefetchWG.Go(func() { e.prefetchEndpointHealth(ctx, endpointKey, &result) })
 	if e.shouldLoadAdaptiveTimeoutStats(policy) {
 		prefetchWG.Go(func() {
 			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
@@ -84,6 +72,23 @@ func (e *Executor) prefetchDispatchGuards(
 		})
 	}
 	return result
+}
+
+// prefetchEndpointHealth fills in the endpoint's health. An unhealthy endpoint is allowed
+// one probe at a time.
+func (e *Executor) prefetchEndpointHealth(ctx context.Context, endpointKey string, result *dispatchPrefetch) {
+	result.healthScore, result.healthAllowed, result.healthErr = e.healthScorer.CheckHealth(ctx, endpointKey)
+	if result.healthErr != nil || result.healthAllowed {
+		return
+	}
+	claimed, claimErr := e.healthScorer.ClaimProbe(ctx, endpointKey)
+	switch {
+	case claimErr != nil:
+		result.healthErr = claimErr
+	case claimed:
+		result.healthAllowed = true
+		result.healthProbe = true
+	}
 }
 
 func (e *Executor) shouldLoadAdaptiveTimeoutStats(policy executionPolicy) bool {

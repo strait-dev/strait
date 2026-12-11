@@ -34,6 +34,7 @@ type workerRuntimeMetrics struct {
 	canceledBeforeSend metric.Int64Counter
 }
 
+//nolint:maintidx // one registration per instrument in a flat list
 func newWorkerMetrics() workerRuntimeMetrics {
 	meter := otel.Meter("strait/worker_runtime")
 	dispatchDuration, _ := meter.Float64Histogram(

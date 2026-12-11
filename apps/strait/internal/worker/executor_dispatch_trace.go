@@ -87,40 +87,9 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 
 	tracedCtx := httptrace.WithClientTrace(ctx, traceRecorder.clientTrace())
 
-	// Secrets and checkpoint live in two independent cache entries and must
-	// be resolved independently. Resume headers depend on checkpoint being
-	// populated on every retry attempt, not just retries that also miss the
-	// secrets cache.
-	var inputs dispatchHeaderInputs
-	var secretsErr error
-
-	var dispatchWG conc.WaitGroup
-	if cached, ok := dispatchCacheGet[[]domain.JobSecret](ctx, dispatchSecretsCacheKey(job)); ok {
-		inputs.secrets = cached
-	} else {
-		dispatchWG.Go(func() {
-			inputs.secrets, secretsErr = e.dispatchSecrets(tracedCtx, job)
-		})
-	}
-	if run.Attempt > 1 {
-		checkpointCacheKey := "checkpoint:" + run.ID
-		if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
-			inputs.checkpoint = cached
-		} else {
-			if scope, scopeErr := store.NewProjectScope(run.ProjectID); scopeErr == nil {
-				dispatchWG.Go(func() {
-					inputs.checkpoint, _ = e.store.GetLatestCheckpointScoped(tracedCtx, scope, run.ID)
-				})
-			}
-		}
-	}
-	dispatchWG.Wait()
-	if run.Attempt > 1 && inputs.checkpoint != nil {
-		dispatchCacheSet(ctx, "checkpoint:"+run.ID, inputs.checkpoint)
-	}
-
-	if secretsErr != nil {
-		return nil, nil, secretsErr
+	inputs, err := e.dispatchInputs(tracedCtx, job, run)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	target, opts, err := e.httpCall(job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
@@ -143,4 +112,39 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 	}
 
 	return result.Output, traceRecorder.executionTrace(gotLastByte), err
+}
+
+// dispatchInputs reads what the request headers are built from. Secrets and checkpoint
+// live in two independent cache entries and must be resolved independently: resume
+// headers depend on the checkpoint being populated on every retry attempt, not just
+// retries that also miss the secrets cache.
+func (e *Executor) dispatchInputs(ctx context.Context, job *domain.Job, run *domain.JobRun) (dispatchHeaderInputs, error) {
+	var inputs dispatchHeaderInputs
+	var secretsErr error
+
+	var dispatchWG conc.WaitGroup
+	if cached, ok := dispatchCacheGet[[]domain.JobSecret](ctx, dispatchSecretsCacheKey(job)); ok {
+		inputs.secrets = cached
+	} else {
+		dispatchWG.Go(func() {
+			inputs.secrets, secretsErr = e.dispatchSecrets(ctx, job)
+		})
+	}
+	if run.Attempt > 1 {
+		checkpointCacheKey := "checkpoint:" + run.ID
+		if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
+			inputs.checkpoint = cached
+		} else {
+			if scope, scopeErr := store.NewProjectScope(run.ProjectID); scopeErr == nil {
+				dispatchWG.Go(func() {
+					inputs.checkpoint, _ = e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
+				})
+			}
+		}
+	}
+	dispatchWG.Wait()
+	if run.Attempt > 1 && inputs.checkpoint != nil {
+		dispatchCacheSet(ctx, "checkpoint:"+run.ID, inputs.checkpoint)
+	}
+	return inputs, secretsErr
 }

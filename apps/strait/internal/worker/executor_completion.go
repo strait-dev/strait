@@ -106,17 +106,7 @@ func (e *Executor) retryTerminalCompletion(
 	retryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	backoff := e.terminalRetryInitial
-	if backoff <= 0 {
-		backoff = defaultTerminalRetryInitial
-	}
-	maxBackoff := e.terminalRetryMax
-	if maxBackoff <= 0 {
-		maxBackoff = defaultTerminalRetryMax
-	}
-	if maxBackoff < backoff {
-		maxBackoff = backoff
-	}
+	backoff, maxBackoff := e.terminalRetryBackoff()
 
 	attempt := 1
 	for {
@@ -144,11 +134,22 @@ func (e *Executor) retryTerminalCompletion(
 			return err
 		}
 		attempt++
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
+		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+// terminalRetryBackoff is the first and the longest wait between two attempts to
+// persist a terminal run.
+func (e *Executor) terminalRetryBackoff() (initial, longest time.Duration) {
+	initial = e.terminalRetryInitial
+	if initial <= 0 {
+		initial = defaultTerminalRetryInitial
+	}
+	longest = e.terminalRetryMax
+	if longest <= 0 {
+		longest = defaultTerminalRetryMax
+	}
+	return initial, max(initial, longest)
 }
 
 func isRetryableTerminalCompletionError(err error) bool {

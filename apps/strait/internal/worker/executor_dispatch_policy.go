@@ -71,31 +71,34 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 	}
 
 	for _, step := range steps {
-		if step.StepRef != stepRun.StepRef {
-			continue
+		if step.StepRef == stepRun.StepRef {
+			return withStepSettings(fallback, step), nil
 		}
-
-		if step.RetryMaxAttempts > 0 {
-			fallback.maxAttempts = step.RetryMaxAttempts
-		}
-		// A step that sets any delay setting replaces the job's delay shape.
-		if step.RetryBackoff != "" || step.RetryInitialDelaySecs > 0 || step.RetryMaxDelaySecs > 0 {
-			fallback.retryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
-			fallback.retryDelaysSecs = nil
-		}
-		if step.RetryInitialDelaySecs > 0 {
-			fallback.retryInitialSecs = step.RetryInitialDelaySecs
-		}
-		if step.RetryMaxDelaySecs > 0 {
-			fallback.retryMaxSecs = step.RetryMaxDelaySecs
-		}
-		if step.TimeoutSecsOverride > 0 {
-			fallback.timeoutSecs = step.TimeoutSecsOverride
-		}
-		return fallback, nil
 	}
 
 	return fallback, nil
+}
+
+// withStepSettings overlays what the workflow step sets on the job's policy.
+func withStepSettings(policy executionPolicy, step domain.WorkflowStep) executionPolicy {
+	if step.RetryMaxAttempts > 0 {
+		policy.maxAttempts = step.RetryMaxAttempts
+	}
+	// A step that sets any delay setting replaces the job's delay shape.
+	if step.RetryBackoff != "" || step.RetryInitialDelaySecs > 0 || step.RetryMaxDelaySecs > 0 {
+		policy.retryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
+		policy.retryDelaysSecs = nil
+	}
+	if step.RetryInitialDelaySecs > 0 {
+		policy.retryInitialSecs = step.RetryInitialDelaySecs
+	}
+	if step.RetryMaxDelaySecs > 0 {
+		policy.retryMaxSecs = step.RetryMaxDelaySecs
+	}
+	if step.TimeoutSecsOverride > 0 {
+		policy.timeoutSecs = step.TimeoutSecsOverride
+	}
+	return policy
 }
 
 func (e *Executor) getWorkflowRunVersion(ctx context.Context, scope store.ProjectScope, workflowRunID string) (workflowRunVersion, error) {

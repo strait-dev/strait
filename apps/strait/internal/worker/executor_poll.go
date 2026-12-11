@@ -62,8 +62,31 @@ func (e *Executor) poll(ctx context.Context) {
 		return
 	}
 
-	var runs []domain.JobRun
-	requested := available
+	runs, requested, ok := e.claimRuns(ctx, available, start)
+	if !ok {
+		return
+	}
+	e.drain.observePoll(requested, len(runs), nil)
+	if len(runs) == 0 {
+		return
+	}
+	crashpoint.Hit(crashpoint.WorkerAfterClaim)
+
+	// Capture the claim time as close to DequeueN's return as possible so
+	// the ClaimToStart histogram measures the real gap between a run being
+	// claimed and user work starting, not the write time of StartedAt (which
+	// DequeueN sets inside its UPDATE and is therefore a mix of commit
+	// latency and clock skew).
+	claimedAt := time.Now()
+
+	e.logger.Debug("dequeued runs", "count", len(runs), "requested", available)
+	e.submitClaimed(ctx, runs, claimedAt)
+}
+
+// claimRuns claims up to available runs through the database circuit. It reports false
+// when the claim failed.
+func (e *Executor) claimRuns(ctx context.Context, available int, start time.Time) (runs []domain.JobRun, requested int, ok bool) {
+	requested = available
 	var err error
 
 	claimCtx, endClaim := claimContext(ctx)
@@ -83,24 +106,13 @@ func (e *Executor) poll(ctx context.Context) {
 		} else {
 			e.logger.Error("dequeue failed", "error", dequeueErr)
 		}
-		return
+		return nil, requested, false
 	}
-	if len(runs) == 0 {
-		e.drain.observePoll(requested, 0, nil)
-		return
-	}
-	e.drain.observePoll(requested, len(runs), nil)
-	crashpoint.Hit(crashpoint.WorkerAfterClaim)
+	return runs, requested, true
+}
 
-	// Capture the claim time as close to DequeueN's return as possible so
-	// the ClaimToStart histogram measures the real gap between a run being
-	// claimed and user work starting, not the write time of StartedAt (which
-	// DequeueN sets inside its UPDATE and is therefore a mix of commit
-	// latency and clock skew).
-	claimedAt := time.Now()
-
-	e.logger.Debug("dequeued runs", "count", len(runs), "requested", available)
-
+// submitClaimed hands each claimed run to the pool.
+func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, claimedAt time.Time) {
 	for i := range runs {
 		run := runs[i]
 		e.logger.Debug(
@@ -116,40 +128,48 @@ func (e *Executor) poll(ctx context.Context) {
 		addWorkerRunBreadcrumb(execCtx, "queue.claim", "run claimed", &run, nil, map[string]any{
 			"priority": run.Priority,
 		})
-		e.pool.Submit(execCtx, func() {
-			defer e.requestBacklogDrain()
-			if e.queueMetrics != nil {
-				e.queueMetrics.ClaimToStart.Record(execCtx, time.Since(claimedAt).Seconds())
-			}
-			addWorkerRunBreadcrumb(execCtx, "worker.dispatch", "run dispatch starting", &run, nil, nil)
-			defer func() {
-				if r := recover(); r != nil {
-					telemetry.AddSentryBreadcrumb(execCtx, "worker.dispatch", "worker panic", map[string]any{
-						"run_id":         run.ID,
-						"job_id":         run.JobID,
-						"project_id":     run.ProjectID,
-						"attempt":        run.Attempt,
-						"execution_mode": string(run.ExecutionMode),
-					})
-					hub := sentry.GetHubFromContext(execCtx)
-					if hub == nil {
-						hub = sentry.CurrentHub()
-					}
-					hub.WithScope(func(scope *sentry.Scope) {
-						e.applyWorkerSentryScope(scope, &run, map[string]any{
-							"execution_mode": string(run.ExecutionMode),
-						})
-						scope.SetLevel(sentry.LevelFatal)
-						hub.Recover(r)
-					})
-					sentry.Flush(2 * time.Second)
-					e.logger.Error("panic in executor goroutine", "run_id", run.ID, "panic", r)
-					e.handleSystemFailure(store.WithRunClaim(execCtx, run.ID, run.ClaimGeneration), &run, fmt.Sprintf("panic: %v", r))
-				}
-			}()
-			e.execute(execCtx, &run)
-		})
+		e.pool.Submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) })
 	}
+}
+
+// executeClaimed is the pool task of one claimed run.
+func (e *Executor) executeClaimed(ctx context.Context, run *domain.JobRun, claimedAt time.Time) {
+	defer e.requestBacklogDrain()
+	if e.queueMetrics != nil {
+		e.queueMetrics.ClaimToStart.Record(ctx, time.Since(claimedAt).Seconds())
+	}
+	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run dispatch starting", run, nil, nil)
+	defer func() {
+		if r := recover(); r != nil {
+			e.failPanickedRun(ctx, run, r)
+		}
+	}()
+	e.execute(ctx, run)
+}
+
+// failPanickedRun reports a panic out of a run's execution and ends the run for it.
+func (e *Executor) failPanickedRun(ctx context.Context, run *domain.JobRun, recovered any) {
+	telemetry.AddSentryBreadcrumb(ctx, "worker.dispatch", "worker panic", map[string]any{
+		"run_id":         run.ID,
+		"job_id":         run.JobID,
+		"project_id":     run.ProjectID,
+		"attempt":        run.Attempt,
+		"execution_mode": string(run.ExecutionMode),
+	})
+	hub := sentry.GetHubFromContext(ctx)
+	if hub == nil {
+		hub = sentry.CurrentHub()
+	}
+	hub.WithScope(func(scope *sentry.Scope) {
+		e.applyWorkerSentryScope(scope, run, map[string]any{
+			"execution_mode": string(run.ExecutionMode),
+		})
+		scope.SetLevel(sentry.LevelFatal)
+		hub.Recover(recovered)
+	})
+	sentry.Flush(2 * time.Second)
+	e.logger.Error("panic in executor goroutine", "run_id", run.ID, "panic", recovered)
+	e.handleSystemFailure(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run, fmt.Sprintf("panic: %v", recovered))
 }
 
 // requestBacklogDrain asks for another claim pass.

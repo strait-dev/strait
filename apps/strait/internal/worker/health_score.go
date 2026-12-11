@@ -101,34 +101,7 @@ func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult)
 		hs.clearSampledSuccess(result.EndpointURL)
 	}
 
-	successVal := 0.0
-	if result.Success {
-		successVal = 1.0
-	}
-
-	// timeout_rate counts timeouts only. A failure that is not a timeout (HTTP
-	// 5xx, connection refused) is tracked in the separate error_rate.
-	timeoutVal := 0.0
-	errorVal := 0.0
-	if !result.Success {
-		if result.TimedOut {
-			timeoutVal = 1.0
-		} else {
-			errorVal = 1.0
-		}
-	}
-
-	var latencyVal float64
-	switch {
-	case !result.Success:
-		latencyVal = 0.0
-	case result.JobTimeoutMs > 0:
-		latencyVal = 1.0 - math.Min(1.0, result.LatencyMs/result.JobTimeoutMs)
-	default:
-		// No timeout configured: preserve existing latency score by using 1.0
-		// (the default initial value). The EWMA will keep it stable.
-		latencyVal = 1.0
-	}
+	successVal, timeoutVal, errorVal, latencyVal := healthSignals(result)
 
 	score, err := hs.store.AtomicRecordHealthResult(
 		ctx,
@@ -156,6 +129,24 @@ func (hs *HealthScorer) RecordResult(ctx context.Context, result DispatchResult)
 	}
 
 	return score, nil
+}
+
+// healthSignals turns one dispatch result into the values the averages take in.
+// timeout_rate counts timeouts only: a failure that is not a timeout (HTTP 5xx,
+// connection refused) is tracked in the separate error_rate.
+func healthSignals(result DispatchResult) (success, timeout, failure, latency float64) {
+	if !result.Success {
+		if result.TimedOut {
+			return 0, 1, 0, 0
+		}
+		return 0, 0, 1, 0
+	}
+	if result.JobTimeoutMs > 0 {
+		return 1, 0, 0, 1.0 - math.Min(1.0, result.LatencyMs/result.JobTimeoutMs)
+	}
+	// No timeout configured: preserve existing latency score by using 1.0
+	// (the default initial value). The EWMA will keep it stable.
+	return 1, 0, 0, 1
 }
 
 // CheckHealth retrieves the current health status for an endpoint.

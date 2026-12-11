@@ -99,18 +99,23 @@ func isConnectionError(err error) bool {
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
 	}
+	if isTLSError(err) || strings.Contains(msg, "tls: ") {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr)
+}
+
+// isTLSError reports a handshake or a certificate that failed.
+func isTLSError(err error) bool {
 	var certVerifyErr *tls.CertificateVerificationError
 	var unknownAuthority x509.UnknownAuthorityError
 	var hostnameErr x509.HostnameError
 	var certInvalid x509.CertificateInvalidError
 	var recordHeader tls.RecordHeaderError
-	if errors.As(err, &certVerifyErr) || errors.As(err, &unknownAuthority) ||
+	return errors.As(err, &certVerifyErr) || errors.As(err, &unknownAuthority) ||
 		errors.As(err, &hostnameErr) || errors.As(err, &certInvalid) ||
-		errors.As(err, &recordHeader) || strings.Contains(msg, "tls: ") {
-		return true
-	}
-	var opErr *net.OpError
-	return errors.As(err, &opErr)
+		errors.As(err, &recordHeader)
 }
 
 // errorHashRunes is how much of an error message identifies it.

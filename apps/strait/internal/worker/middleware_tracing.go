@@ -16,19 +16,7 @@ import (
 func TracingMiddleware() ExecutionMiddleware {
 	return func(next ExecutionHandler) ExecutionHandler {
 		return func(ctx context.Context, ec *ExecutionContext) {
-			// Inject parent trace context from run metadata if present.
-			if ec.Run.Metadata != nil {
-				if tp, ok := ec.Run.Metadata[domain.RunMetadataTraceParent]; ok && tp != "" {
-					carrier := propagation.MapCarrier{
-						"traceparent": tp,
-					}
-					if ts, ok := ec.Run.Metadata[domain.RunMetadataTraceState]; ok && ts != "" {
-						carrier["tracestate"] = ts
-					}
-					ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
-				}
-			}
-
+			ctx = withRunTraceParent(ctx, ec.Run.Metadata)
 			ctx, span := otel.Tracer("strait").Start(ctx, "executor.Execute")
 			defer span.End()
 
@@ -48,4 +36,17 @@ func TracingMiddleware() ExecutionMiddleware {
 			next(ctx, ec)
 		}
 	}
+}
+
+// withRunTraceParent continues the trace the run's metadata carries, if it carries one.
+func withRunTraceParent(ctx context.Context, metadata map[string]string) context.Context {
+	traceParent := metadata[domain.RunMetadataTraceParent]
+	if traceParent == "" {
+		return ctx
+	}
+	carrier := propagation.MapCarrier{"traceparent": traceParent}
+	if traceState := metadata[domain.RunMetadataTraceState]; traceState != "" {
+		carrier["tracestate"] = traceState
+	}
+	return otel.GetTextMapPropagator().Extract(ctx, carrier)
 }

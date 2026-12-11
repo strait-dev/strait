@@ -40,7 +40,6 @@ func (e *Executor) execute(ctx context.Context, run *domain.JobRun) {
 
 func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	run := ec.Run
-	executeStart := ec.Start
 
 	job, policy, ok := e.resolveDispatchJobAndPolicy(ctx, run)
 	if !ok {
@@ -77,6 +76,12 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	if !e.transitionRunToRunning(ctx, run) {
 		return
 	}
+	e.dispatchRunning(ctx, ec, policy, readiness)
+}
+
+// dispatchRunning makes the HTTP call of a run that is now running and settles it.
+func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, policy executionPolicy, readiness httpDispatchReadiness) {
+	run, job, executeStart := ec.Run, ec.Job, ec.Start
 	if overrideErr, ok := errors.AsType[*dispatch.SetupError](readiness.setupErr); ok {
 		e.handleDispatchSetupFailure(ctx, run, job, overrideErr)
 		return
@@ -102,34 +107,54 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 		return
 	}
 	if err != nil {
-		if setupErr, ok := errors.AsType[*dispatch.SetupError](err); ok {
-			e.handleDispatchSetupFailure(ctx, run, job, setupErr)
-			return
-		}
-		timedOut := execCtx.Err() == context.DeadlineExceeded
-		fallback := e.tryFallbackDispatch(ctx, job, run, err, attemptTimeout)
-		if fallback.succeeded {
-			e.handleSuccessWithStats(ctx, run, job, fallback.result, execTrace, readiness.prefetch.adaptiveStats)
-			return
-		}
-		if errors.Is(fallback.err, domain.ErrRunCanceled) {
-			e.leaveCanceledRun(ctx, run, string(dispatchModeHTTP), sendCallFallback)
-			return
-		}
-		if fallback.err != nil {
-			err = fallback.err
-			timedOut = fallback.timedOut
-		}
-
-		if timedOut {
-			e.handleTimeout(ctx, run, job, policy, execTrace)
-		} else {
-			e.handleFailure(ctx, run, job, policy, err, execTrace)
-		}
+		e.settleFailedDispatch(ctx, failedDispatch{
+			run: run, job: job, policy: policy, trace: execTrace, stats: readiness.prefetch.adaptiveStats,
+			err: err, attemptTimeout: attemptTimeout, timedOut: execCtx.Err() == context.DeadlineExceeded,
+		})
 		return
 	}
 
 	e.handleSuccessWithStats(ctx, run, job, result, execTrace, readiness.prefetch.adaptiveStats)
+}
+
+// failedDispatch is an HTTP attempt whose primary call returned an error.
+type failedDispatch struct {
+	run            *domain.JobRun
+	job            *domain.Job
+	policy         executionPolicy
+	trace          *domain.ExecutionTrace
+	stats          *store.JobHealthStats
+	err            error
+	attemptTimeout time.Duration
+	timedOut       bool
+}
+
+// settleFailedDispatch tries the fallback endpoint and ends the attempt by what came back.
+func (e *Executor) settleFailedDispatch(ctx context.Context, d failedDispatch) {
+	run, job, err, timedOut := d.run, d.job, d.err, d.timedOut
+	if setupErr, ok := errors.AsType[*dispatch.SetupError](err); ok {
+		e.handleDispatchSetupFailure(ctx, run, job, setupErr)
+		return
+	}
+	fallback := e.tryFallbackDispatch(ctx, job, run, err, d.attemptTimeout)
+	if fallback.succeeded {
+		e.handleSuccessWithStats(ctx, run, job, fallback.result, d.trace, d.stats)
+		return
+	}
+	if errors.Is(fallback.err, domain.ErrRunCanceled) {
+		e.leaveCanceledRun(ctx, run, string(dispatchModeHTTP), sendCallFallback)
+		return
+	}
+	if fallback.err != nil {
+		err = fallback.err
+		timedOut = fallback.timedOut
+	}
+
+	if timedOut {
+		e.handleTimeout(ctx, run, job, d.policy, d.trace)
+	} else {
+		e.handleFailure(ctx, run, job, d.policy, err, d.trace)
+	}
 }
 
 // handleDispatchSetupFailure ends an attempt whose call was never built. No

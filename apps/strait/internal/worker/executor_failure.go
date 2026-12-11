@@ -53,7 +53,15 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		})
 	}
 
-	errMsg = transition.errMsg
+	return e.endFailedRun(ctx, run, job, policy, transition, now, execTrace)
+}
+
+// endFailedRun ends a failed run with no attempt left and reports whether it was written.
+func (e *Executor) endFailedRun(
+	ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy,
+	transition failureRunTransition, now time.Time, execTrace *domain.ExecutionTrace,
+) bool {
+	errMsg, reason := transition.errMsg, transition.reason
 	fields := transition.fields
 	run.FinishedAt = &now
 	targetStatus := e.deadLetterTarget(ctx, run, fields)
@@ -65,23 +73,7 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	run.Status = targetStatus
 	run.FailureReason = reason
 
-	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(reason)})
-		scope.SetLevel(sentry.LevelWarning)
-		scope.SetContext("failure", map[string]any{
-			"error_message":  errMsg,
-			"failure_reason": string(reason),
-			"max_attempts":   policy.maxAttempts,
-			"final_status":   string(targetStatus),
-		})
-		if targetStatus == domain.RunStateDeadLetter {
-			scope.SetFingerprint([]string{"run_dead_lettered", run.JobID})
-			sentry.CaptureMessage("run dead-lettered: " + errMsg)
-		} else {
-			scope.SetFingerprint([]string{"run_dlq_overflow", run.JobID})
-			sentry.CaptureMessage("run failed before dead-lettering: " + errMsg)
-		}
-	})
+	e.captureExhaustedFailure(run, errMsg, policy.maxAttempts)
 
 	updateErr := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if updateErr != nil {
@@ -103,6 +95,28 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, errMsg)
 	}
 	return true
+}
+
+// captureExhaustedFailure reports a failed run with no attempt left, which already
+// carries its final status and failure reason.
+func (e *Executor) captureExhaustedFailure(run *domain.JobRun, errMsg string, maxAttempts int) {
+	sentry.WithScope(func(scope *sentry.Scope) {
+		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(run.FailureReason)})
+		scope.SetLevel(sentry.LevelWarning)
+		scope.SetContext("failure", map[string]any{
+			"error_message":  errMsg,
+			"failure_reason": string(run.FailureReason),
+			"max_attempts":   maxAttempts,
+			"final_status":   string(run.Status),
+		})
+		if run.Status == domain.RunStateDeadLetter {
+			scope.SetFingerprint([]string{"run_dead_lettered", run.JobID})
+			sentry.CaptureMessage("run dead-lettered: " + errMsg)
+		} else {
+			scope.SetFingerprint([]string{"run_dlq_overflow", run.JobID})
+			sentry.CaptureMessage("run failed before dead-lettering: " + errMsg)
+		}
+	})
 }
 
 // deadLetterTarget returns the state of a run that has no attempt left, and states

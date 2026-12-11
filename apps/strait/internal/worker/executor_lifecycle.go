@@ -43,6 +43,9 @@ func nextWakePollGap(gap, base, ceiling time.Duration, claimed int) time.Duratio
 	}
 }
 
+// shutdownWaitTimeout is how long Shutdown waits for each group of goroutines.
+const shutdownWaitTimeout = 10 * time.Second
+
 // Run starts the heartbeat manager, event loop, and polling loop. Blocks until ctx is canceled.
 func (e *Executor) Run(ctx context.Context) {
 	e.runStarted.Store(true)
@@ -67,38 +70,11 @@ func (e *Executor) Run(ctx context.Context) {
 	})
 	e.bgWG.Go(e.runEventLoop)
 
-	ticker := time.NewTicker(e.pollInterval)
-	defer ticker.Stop()
-
-	var degradedCh <-chan struct{}
-	if e.degraded != nil {
-		degradedCh = e.degraded.Degraded()
-	}
 	if e.drain == nil {
 		e.drain = newDrainController(e.queueMetrics)
 	}
-	inDegradedMode := false
-
-	// Every poll costs the database the same fixed statements whether it claims one run or a
-	// hundred, so polls that wakes cause are kept at least a gap apart, and the wakes between
-	// them become one poll at the end of the gap. The first wake after a quiet spell polls at
-	// once. The gap starts at wakePollGap, which keeps the start of a run short, and doubles up
-	// to wakePollGapMax while polls claim many runs (a backlog is building, so a poll is worth
-	// waiting for), then halves back as they claim few.
-	gap := e.wakePollGap
-	var lastPoll time.Time
-	var wakeDue <-chan time.Time
-	var wakeTimer *time.Timer
-	defer func() {
-		if wakeTimer != nil {
-			wakeTimer.Stop()
-		}
-	}()
-	poll := func(trigger string) {
-		lastPoll = time.Now()
-		e.doPoll(ctx, trigger)
-		gap = nextWakePollGap(gap, e.wakePollGap, e.wakePollGapMax, int(e.lastClaimed.Load()))
-	}
+	loop := e.newPollLoop()
+	defer loop.stop()
 
 	for {
 		select {
@@ -113,39 +89,91 @@ func (e *Executor) Run(ctx context.Context) {
 				e.wake = nil
 				continue
 			}
-			if inDegradedMode {
-				ticker.Reset(e.pollInterval)
-				inDegradedMode = false
-				if e.degraded != nil {
-					degradedCh = e.degraded.Degraded()
-				}
-				e.logger.Info("executor restored normal poll interval after wake reconnect")
-			}
-			if wait := gap - time.Since(lastPoll); wait > 0 {
-				if wakeDue == nil {
-					wakeTimer = time.NewTimer(wait)
-					wakeDue = wakeTimer.C
-				}
-				continue
-			}
-			poll(executorPollTriggerExternal)
-		case <-wakeDue:
-			wakeDue = nil
-			poll(executorPollTriggerExternal)
+			loop.woken(ctx)
+		case <-loop.wakeDue:
+			loop.wakeDue = nil
+			loop.poll(ctx, executorPollTriggerExternal)
 		case <-e.drain.wakeChan():
-			poll(executorPollTriggerDrain)
-		case <-degradedCh:
-			ticker.Reset(e.degradedPollInterval)
-			inDegradedMode = true
-			degradedCh = nil
-			e.logger.Warn("executor entering degraded mode: fast polling engaged",
-				"degraded_poll_interval", e.degradedPollInterval,
-			)
-			poll(executorPollTriggerDegraded)
-		case <-ticker.C:
-			poll(executorPollTriggerTicker)
+			loop.poll(ctx, executorPollTriggerDrain)
+		case <-loop.degradedCh:
+			loop.enterDegraded(ctx)
+		case <-loop.ticker.C:
+			loop.poll(ctx, executorPollTriggerTicker)
 		}
 	}
+}
+
+// pollLoop is the state of one Run's polling. Only Run's goroutine uses it.
+//
+// Every poll costs the database the same fixed statements whether it claims one run or a
+// hundred, so polls that wakes cause are kept at least a gap apart, and the wakes between
+// them become one poll at the end of the gap. The first wake after a quiet spell polls at
+// once. The gap starts at wakePollGap, which keeps the start of a run short, and doubles up
+// to wakePollGapMax while polls claim many runs (a backlog is building, so a poll is worth
+// waiting for), then halves back as they claim few.
+type pollLoop struct {
+	e              *Executor
+	ticker         *time.Ticker
+	degradedCh     <-chan struct{}
+	inDegradedMode bool
+	gap            time.Duration
+	lastPoll       time.Time
+	wakeDue        <-chan time.Time
+	wakeTimer      *time.Timer
+}
+
+func (e *Executor) newPollLoop() *pollLoop {
+	loop := &pollLoop{e: e, ticker: time.NewTicker(e.pollInterval), gap: e.wakePollGap}
+	if e.degraded != nil {
+		loop.degradedCh = e.degraded.Degraded()
+	}
+	return loop
+}
+
+func (l *pollLoop) stop() {
+	if l.wakeTimer != nil {
+		l.wakeTimer.Stop()
+	}
+	l.ticker.Stop()
+}
+
+func (l *pollLoop) poll(ctx context.Context, trigger string) {
+	e := l.e
+	l.lastPoll = time.Now()
+	e.doPoll(ctx, trigger)
+	l.gap = nextWakePollGap(l.gap, e.wakePollGap, e.wakePollGapMax, int(e.lastClaimed.Load()))
+}
+
+// woken polls for a wake, now or at the end of the gap. A wake also ends degraded mode.
+func (l *pollLoop) woken(ctx context.Context) {
+	e := l.e
+	if l.inDegradedMode {
+		l.ticker.Reset(e.pollInterval)
+		l.inDegradedMode = false
+		if e.degraded != nil {
+			l.degradedCh = e.degraded.Degraded()
+		}
+		e.logger.Info("executor restored normal poll interval after wake reconnect")
+	}
+	if wait := l.gap - time.Since(l.lastPoll); wait > 0 {
+		if l.wakeDue == nil {
+			l.wakeTimer = time.NewTimer(wait)
+			l.wakeDue = l.wakeTimer.C
+		}
+		return
+	}
+	l.poll(ctx, executorPollTriggerExternal)
+}
+
+func (l *pollLoop) enterDegraded(ctx context.Context) {
+	e := l.e
+	l.ticker.Reset(e.degradedPollInterval)
+	l.inDegradedMode = true
+	l.degradedCh = nil
+	e.logger.Warn("executor entering degraded mode: fast polling engaged",
+		"degraded_poll_interval", e.degradedPollInterval,
+	)
+	l.poll(ctx, executorPollTriggerDegraded)
 }
 
 // Drain shuts the executor and its pool down in the order that loses no claimed run. Claiming
@@ -201,57 +229,34 @@ func (e *Executor) Shutdown(ctx context.Context) error {
 
 	e.pollWG.Wait()
 
-	callbackDone := make(chan struct{})
-	var callbackWaitWG conc.WaitGroup
-	callbackWaitWG.Go(func() {
-		e.callbackWG.Wait()
-		close(callbackDone)
-	})
-
-	callbackTimeout := time.NewTimer(10 * time.Second)
-	defer callbackTimeout.Stop()
-	select {
-	case <-callbackDone:
-	case <-callbackTimeout.C:
-		e.logger.Warn("timed out waiting for in-flight workflow callbacks")
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := e.awaitShutdown(ctx, &e.callbackWG, "timed out waiting for in-flight workflow callbacks"); err != nil {
+		return err
 	}
-
 	// Wait for any in-flight run cost records.
-	costDone := make(chan struct{})
-	var costWaitWG conc.WaitGroup
-	costWaitWG.Go(func() {
-		e.costRecordWG.Wait()
-		close(costDone)
+	if err := e.awaitShutdown(ctx, &e.costRecordWG, "timed out waiting for in-flight run cost records"); err != nil {
+		return err
+	}
+	return e.awaitShutdown(ctx, &e.bgWG, "timed out waiting for executor background goroutines")
+}
+
+// awaitShutdown waits for group, giving up with a warning after shutdownWaitTimeout. It
+// returns an error only when ctx ends first.
+func (e *Executor) awaitShutdown(ctx context.Context, group interface{ Wait() }, timeoutMsg string) error {
+	done := make(chan struct{})
+	var waiter conc.WaitGroup
+	waiter.Go(func() {
+		group.Wait()
+		close(done)
 	})
 
-	costTimeout := time.NewTimer(10 * time.Second)
-	defer costTimeout.Stop()
+	timeout := time.NewTimer(shutdownWaitTimeout)
+	defer timeout.Stop()
 	select {
-	case <-costDone:
-	case <-costTimeout.C:
-		e.logger.Warn("timed out waiting for in-flight run cost records")
+	case <-done:
+	case <-timeout.C:
+		e.logger.Warn(timeoutMsg)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-
-	bgDone := make(chan struct{})
-	var bgWaitWG conc.WaitGroup
-	bgWaitWG.Go(func() {
-		e.bgWG.Wait()
-		close(bgDone)
-	})
-
-	bgTimeout := time.NewTimer(10 * time.Second)
-	defer bgTimeout.Stop()
-	select {
-	case <-bgDone:
-	case <-bgTimeout.C:
-		e.logger.Warn("timed out waiting for executor background goroutines")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-
 	return nil
 }

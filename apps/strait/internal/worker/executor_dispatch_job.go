@@ -14,43 +14,10 @@ const workflowStepVisibilityRetryDelay time.Duration = 250_000_000
 
 // resolveJobForRun loads the job as the version the run is pinned to had it.
 func (e *Executor) resolveJobForRun(ctx context.Context, run *domain.JobRun) (*domain.Job, error) {
-	var current *domain.Job
-	if e.jobCache != nil {
-		if cached, err := e.jobCache.Get(ctx, run.JobID); err == nil {
-			current = cloneJob(cached)
-		}
+	current, err := e.currentRunJob(ctx, run)
+	if err != nil {
+		return nil, err
 	}
-
-	if current == nil {
-		loadCurrent := func(loadCtx context.Context, jobID string) (*domain.Job, error) {
-			scope, serr := store.NewProjectScope(run.ProjectID)
-			if serr != nil {
-				return nil, serr
-			}
-			job, gerr := e.store.GetJobScoped(loadCtx, scope, jobID)
-			if gerr != nil {
-				return nil, gerr
-			}
-			if job == nil {
-				return nil, store.ErrJobNotFound
-			}
-			return cloneJob(job), nil
-		}
-		var err error
-		if e.jobCache != nil {
-			current, err = e.jobCache.Load(ctx, run.JobID, loadCurrent)
-		} else {
-			current, err = loadCurrent(ctx, run.JobID)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("load current job: %w", err)
-		}
-		current = cloneJob(current)
-		if current == nil {
-			return nil, store.ErrJobNotFound
-		}
-	}
-
 	if current.Version == run.JobVersion {
 		return cloneJob(current), nil
 	}
@@ -73,6 +40,51 @@ func (e *Executor) resolveJobForRun(ctx context.Context, run *domain.JobRun) (*d
 		return e.jobVersionCache.Load(ctx, jobVersionKey{JobID: run.JobID, Version: run.JobVersion}, loadVersion)
 	}
 	return loadVersion(ctx, jobVersionKey{JobID: run.JobID, Version: run.JobVersion})
+}
+
+// currentRunJob is the job of the run as it is now, from the cache when it holds it.
+func (e *Executor) currentRunJob(ctx context.Context, run *domain.JobRun) (*domain.Job, error) {
+	if e.jobCache != nil {
+		if cached, err := e.jobCache.Get(ctx, run.JobID); err == nil {
+			if current := cloneJob(cached); current != nil {
+				return current, nil
+			}
+		}
+	}
+
+	loadCurrent := func(loadCtx context.Context, jobID string) (*domain.Job, error) {
+		return e.loadScopedJob(loadCtx, run.ProjectID, jobID)
+	}
+	var current *domain.Job
+	var err error
+	if e.jobCache != nil {
+		current, err = e.jobCache.Load(ctx, run.JobID, loadCurrent)
+	} else {
+		current, err = loadCurrent(ctx, run.JobID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load current job: %w", err)
+	}
+	current = cloneJob(current)
+	if current == nil {
+		return nil, store.ErrJobNotFound
+	}
+	return current, nil
+}
+
+func (e *Executor) loadScopedJob(ctx context.Context, projectID, jobID string) (*domain.Job, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	job, err := e.store.GetJobScoped(ctx, scope, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if job == nil {
+		return nil, store.ErrJobNotFound
+	}
+	return cloneJob(job), nil
 }
 
 func (e *Executor) resolveDispatchJobAndPolicy(ctx context.Context, run *domain.JobRun) (*domain.Job, executionPolicy, bool) {
