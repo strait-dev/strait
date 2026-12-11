@@ -61,6 +61,7 @@ func TestEveryReaderNamesATestedPackage(t *testing.T) {
 
 	for file, want := range map[string][]string{
 		"release-please-config.json":                        {"strait/cmd/ciplan"},
+		"apps/strait/deadcode.allow":                        {"strait/cmd/ciplan"},
 		"lefthook.yml":                                      {"strait/internal/api"},
 		"apps/app/src/lib/a.ts":                             append([]string{"strait/cmd/strait"}, scans...),
 		"apps/app/Dockerfile":                               append([]string{"strait/cmd/strait"}, scans...),

@@ -146,7 +146,10 @@ var readers = []struct {
 	{under("apps/app/"), []string{"strait/cmd/strait"}},
 	{under("apps/app/", "packages/"), repositoryScans},
 	{func(p string) bool { return strings.HasPrefix(p, "scripts/") && strings.HasSuffix(p, ".sh") }, repositoryScans},
-	{func(p string) bool { return oneOf(p, "release-please-config.json") }, []string{"strait/cmd/ciplan"}},
+	{
+		func(p string) bool { return oneOf(p, "release-please-config.json", moduleRoot+"/deadcode.allow") },
+		[]string{"strait/cmd/ciplan"},
+	},
 	{func(p string) bool { return oneOf(p, "lefthook.yml") }, []string{"strait/internal/api"}},
 	{under(".github/"), []string{
 		"strait/cmd/ciplan", "strait/cmd/testtimings", "strait/internal/api", "strait/internal/docscheck",

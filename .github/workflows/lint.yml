@@ -75,6 +75,10 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Check for dead code
+        working-directory: apps/strait
+        run: ./scripts/deadcode.sh
+
       # After the build, so that nothing of the plan is on disk while it runs.
       - name: Check out the coverage matrices
         if: ${{ env.HAS_PLAN_TOKEN == 'true' }}

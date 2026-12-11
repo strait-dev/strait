@@ -49,7 +49,7 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files and their env examples |
 | `golangci-lint` | the whole module, then the packages the `crash` tag changes | Go inputs |
-| `build and vet` | `go build` and `go vet` for every tag set, then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
+| `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow), then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
 | `security` | govulncheck, gosec, license check | Go inputs |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
