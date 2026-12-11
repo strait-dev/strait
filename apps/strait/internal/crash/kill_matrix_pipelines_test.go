@@ -369,7 +369,9 @@ func TestDUR032PipelinePostgresFailover(t *testing.T) {
 // TestDUR033PipelineStalledEngineProcess pauses the engine process that is
 // calling the endpoint for a pipeline step past its lease, lets the other
 // engine process take the step over, then resumes the paused one and checks
-// that its late reply changes nothing and repeats no effect.
+// that its late reply changes nothing and repeats no effect. The endpoint
+// holds its answer until the process is stopped, so the process can never save
+// the step's result before the pause lands.
 func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 	const rounds = 2
 	// settle is how long the resumed engine process gets to write its late
@@ -387,6 +389,9 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		before   PipelineRunState
 		after    PipelineRunState
 		tookOver bool
+		// inFlightAtPause is true when the step's call had no answer yet at the
+		// moment worker-1 was stopped.
+		inFlightAtPause bool
 		// callsAtResume and callsAfter count the calls through the tap for the
 		// step's job run when the paused process resumed and after it had
 		// settle to act on its late reply.
@@ -395,9 +400,11 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 	}
 	// stallMidCall queues a step with worker-1 alone, SIGSTOPs worker-1 while
 	// the step's call is in flight, waits until worker-2 has moved the
-	// pipeline to a resting state (stable), and resumes worker-1.
+	// pipeline to a resting state (stable) and the lease has passed, and
+	// resumes worker-1.
 	stallMidCall := func(ref string, queue func() string, stable func(PipelineRunState) bool) (string, stall) {
 		resume := m.pauseWorker2(t)
+		m.s.Endpoint.Hold()
 		runID := queue()
 		st := m.waitStepCall(ctx, t, runID, ref)
 		// worker-2 runs again before worker-1 is paused, so a lock worker-2 holds
@@ -405,10 +412,14 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		resume()
 		require.NoError(t, m.s.PauseOutsideReaperCycle(ctx, m.w1))
 		pausedAt := time.Now()
+		inFlight := m.tap.InFlight(st.JobRunID)
+		// The answer now goes to a stopped process, which reads it on resume.
+		m.s.Endpoint.Release()
 		wctx, wcancel := context.WithTimeout(ctx, takeoverWait())
 		before, err := m.s.WaitPipeline(wctx, runID, stable)
 		wcancel()
-		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil}
+		require.NoError(t, waitUntil(ctx, pausedAt.Add(staleThreshold+time.Second)))
+		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil, inFlightAtPause: inFlight}
 		got.paused = time.Since(pausedAt)
 		got.callsAtResume = len(m.tap.CallsFor(st.JobRunID))
 		// Read while worker-1 is still paused: what it holds is the evidence.
@@ -447,6 +458,13 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		t.Logf("stall of %s: paused=%s took_over=%t", st.step, st.paused.Round(time.Millisecond), st.tookOver)
 	}
 	t.Logf("report: %s", rep)
+
+	t.Run("DUR-350 every pause lands while the step's call is unanswered, so the takeover calls again", func(t *testing.T) {
+		for _, st := range stalls {
+			assert.True(t, st.inFlightAtPause, "step %s: the call was answered before worker-1 stopped", st.step)
+			assert.GreaterOrEqual(t, st.callsAtResume, 2, "step %s job run %s: no other process made the call again", st.step, st.jobRunID)
+		}
+	})
 
 	t.Run("DUR-033 a paused engine process's late reply changes no pipeline history and repeats no effect", func(t *testing.T) {
 		effects := m.s.Endpoint.Effects()
