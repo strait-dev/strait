@@ -56,7 +56,7 @@ func (s *Server) handleGetPerformanceAnalytics(ctx context.Context, input *Perfo
 
 	span.SetAttributes(attribute.Int("period_hours", periodHours))
 
-	as, asErr := s.requireAnalytics()
+	as, asErr := s.requireCostRollups()
 	if asErr != nil {
 		return nil, asErr
 	}

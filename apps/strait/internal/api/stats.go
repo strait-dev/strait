@@ -24,11 +24,11 @@ func (s *Server) handleStats(ctx context.Context, _ *StatsInput) (*StatsOutput, 
 // key is bound to.
 func (s *Server) queueStats(ctx context.Context) (*store.QueueStats, error) {
 	if environmentIDFromContext(ctx) == "" {
-		return s.store.QueueStats(ctx)
+		return s.statsStore().QueueStats(ctx)
 	}
 	scope, err := requestTenantScope(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetQueueStatsScoped(ctx, scope)
+	return s.statsStore().GetQueueStatsScoped(ctx, scope)
 }

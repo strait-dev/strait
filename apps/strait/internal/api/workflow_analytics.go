@@ -27,7 +27,7 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 		return nil, err
 	}
 	span.SetAttributes(attribute.String(fieldWorkflowID, input.WorkflowID), attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	backend, err := s.requireAnalytics()
+	backend, err := s.requireWorkflowAnalytics()
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (s *Server) handleWorkflowCompletionRates(ctx context.Context, input *Workf
 		return nil, err
 	}
 	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
-	backend, err := s.requireAnalytics()
+	backend, err := s.requireWorkflowAnalytics()
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (s *Server) handleWorkflowAnalyticsSummary(ctx context.Context, input *Work
 		return nil, err
 	}
 	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	backend, err := s.requireAnalytics()
+	backend, err := s.requireWorkflowAnalytics()
 	if err != nil {
 		return nil, err
 	}

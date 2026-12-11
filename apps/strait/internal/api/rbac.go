@@ -312,7 +312,7 @@ func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resou
 	if ev == nil {
 		return
 	}
-	if err := record.Append(ctx, s.store, ev); err != nil {
+	if err := record.Append(ctx, s.auditStore(), ev); err != nil {
 		slog.Warn("failed to create audit event", "action", action, fieldResourceType, resourceType, "resource_id", resourceID, fieldError, err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
@@ -334,7 +334,7 @@ func (s *Server) createRequiredAuditEvent(ctx context.Context, action, resourceT
 	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return record.Append(auditCtx, s.store, ev)
+	return record.Append(auditCtx, s.auditStore(), ev)
 }
 
 type (
@@ -1168,7 +1168,7 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 	if err != nil {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	result, err := record.New(s.store).Verify(ctx, scope, input != nil && input.Incremental)
+	result, err := record.New(s.auditStore()).Verify(ctx, scope, input != nil && input.Incremental)
 	if s.metrics != nil && s.metrics.AuditChainVerifyTotal != nil {
 		s.metrics.AuditChainVerifyTotal.Add(ctx, 1)
 	}

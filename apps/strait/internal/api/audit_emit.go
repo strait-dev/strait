@@ -239,7 +239,7 @@ func (s *Server) appendAuditBatch(events []*domain.AuditEvent) (appended bool) {
 
 	ctx, cancel := context.WithTimeout(s.drainContext(), auditWriteTimeout)
 	defer cancel()
-	if err := record.Append(ctx, s.store, events...); err != nil {
+	if err := record.Append(ctx, s.auditStore(), events...); err != nil {
 		slog.Warn("audit batch write failed, writing one event at a time",
 			"events", len(events),
 			fieldError, err)
@@ -342,7 +342,7 @@ func (s *Server) tryAuditAppend(parent context.Context, ev *domain.AuditEvent) (
 	}()
 	ctx, cancel := context.WithTimeout(parent, auditWriteTimeout)
 	defer cancel()
-	return record.Append(ctx, s.store, ev)
+	return record.Append(ctx, s.auditStore(), ev)
 }
 
 // countAuditRetry counts the outcome of a retry; the first try is not one.

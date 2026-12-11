@@ -36,7 +36,7 @@ func (s *Server) handleGetCostInsights(ctx context.Context, input *CostInsightsI
 	if err != nil {
 		return nil, err
 	}
-	backend, err := s.requireAnalytics()
+	backend, err := s.requireCostRollups()
 	if err != nil {
 		return nil, err
 	}

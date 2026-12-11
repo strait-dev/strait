@@ -273,7 +273,7 @@ func (s *Server) exportRecord(ctx context.Context, projectID string, page record
 	if err != nil {
 		return record.ExportPage{}, err
 	}
-	return record.New(s.store).Export(ctx, scope, page, fn)
+	return record.New(s.auditStore()).Export(ctx, scope, page, fn)
 }
 
 // exportFlushInterval controls how often streaming exports call

@@ -37,7 +37,7 @@ func (s *Server) handleGetApprovalStats(ctx context.Context, input *ApprovalStat
 	if err != nil {
 		return nil, err
 	}
-	analytics, err := s.requireAnalytics()
+	analytics, err := s.requireCostRollups()
 	if err != nil {
 		return nil, err
 	}

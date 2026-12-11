@@ -17,7 +17,6 @@ import (
 
 	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
 	"github.com/alitto/pond/v2"
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 	"github.com/redis/go-redis/v9"
@@ -56,28 +55,38 @@ type ProjectContextSetter interface {
 //
 //go:generate moq -stub -out mock_apistore_test.go -pkg api . APIStore
 type APIStore interface {
-	activeRunMutationStore
-	RunAnalyticsStore
+	// Jobs.
 	JobStore
 	JobGroupStore
 	EnvironmentStore
 	JobSecretStore
 	JobDependencyStore
+
+	// Runs. activeRunMutationStore is the fenced half an SDK call uses.
 	RunStore
 	RunIntakeStore
 	DeadLetterStore
 	RunDataStore
 	BatchOperationStore
 	IdempotencyStore
+	activeRunMutationStore
+
+	// Workflows.
 	WorkflowStore
 	WorkflowRunStore
 	WorkflowCanaryStore
+
+	// Events.
 	EventTriggerStore
 	EventSourceStore
+
+	// Webhooks, notifications and log drains.
 	WebhookDeliveryStore
 	WebhookSubscriptionStore
 	NotificationChannelStore
 	LogDrainStore
+
+	// Access and keys.
 	APIKeyStore
 	DeviceCodeStore
 	OIDCMappingStore
@@ -87,28 +96,21 @@ type APIStore interface {
 	PolicyStore
 	OrgReadStore
 	ResourceCountStore
+
+	// Audit and export.
 	AuditStore
 	AuditDeadletterStore
 	ExportStore
+
+	// Projects, workers and deployments.
 	ProjectStore
 	OrgMemberStore
 	WorkerStore
 	DeploymentStore
-}
 
-// RunAnalyticsStore handles run, queue, cost, and approval analytics.
-type RunAnalyticsStore interface {
-	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
-	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
-	QueueStats(ctx context.Context) (*store.QueueStats, error)
-	GetQueueStatsScoped(ctx context.Context, scope store.TenantScope) (*store.QueueStats, error)
-	GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, periodHours int) (*store.PerformanceAnalytics, error)
-	GetCostAnalyticsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.CostAnalytics, error)
-	GetCostTrendsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) ([]store.CostTrendPoint, error)
-	GetTopCostsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, limit int) ([]store.TopCostItem, error)
-	GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error)
-	GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error)
-	AggregateCostStatsHourly(ctx context.Context, hour time.Time) error
+	// Analytics and stats.
+	CostRollupStore
+	RunStatsStore
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.
@@ -192,57 +194,6 @@ const (
 	ErrorCodeMethodNotAllowed       = "method_not_allowed"
 	ErrorCodeGatewayTimeout         = "gateway_timeout"
 )
-
-// AnalyticsStore is the subset of analytics query methods that can be backed
-// by either Postgres (store.Queries) or ClickHouse (clickhouse.AnalyticsStore).
-//
-//go:generate moq -stub -out mock_analyticsstore_test.go -pkg api . AnalyticsStore
-type AnalyticsStore interface {
-	GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, periodHours int) (*store.PerformanceAnalytics, error)
-	GetCostAnalyticsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.CostAnalytics, error)
-	GetCostTrendsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) ([]store.CostTrendPoint, error)
-	GetTopCostsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, limit int) ([]store.TopCostItem, error)
-	GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error)
-	GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error)
-
-	// Run analytics
-	GetRunTimeline(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.RunTimelineBucket, error)
-	GetRunDurationDistribution(ctx context.Context, projectID string, from, to time.Time) ([]store.RunDurationBucket, error)
-	GetRunFailureReasons(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.RunFailureReason, error)
-	GetRunSummary(ctx context.Context, projectID string, from, to time.Time) (*store.RunSummary, error)
-	GetRunsByTrigger(ctx context.Context, projectID string, from, to time.Time) ([]store.RunsByTrigger, error)
-
-	// Job analytics
-	GetJobHistory(ctx context.Context, projectID, jobID string, from, to time.Time, bucket string) ([]store.JobHistoryBucket, error)
-	GetJobComparison(ctx context.Context, projectID string, jobIDs []string, from, to time.Time) ([]store.JobComparison, error)
-	GetJobReliability(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.JobReliability, error)
-	GetRunsByVersion(ctx context.Context, projectID, jobID string, from, to time.Time) ([]store.RunsByVersion, error)
-	GetJobCostRanking(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.JobCostRanking, error)
-	GetTopFailingJobs(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingJob, error)
-
-	// Tag analytics
-	GetTagSummary(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TagSummary, error)
-	GetTopFailingTags(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingTag, error)
-	GetTagCost(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TagCost, error)
-
-	// Workflow analytics
-	GetWorkflowStepDurations(ctx context.Context, projectID, workflowID string, from, to time.Time) ([]store.StepDuration, error)
-	GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error)
-	GetWorkflowSummary(ctx context.Context, projectID string, from, to time.Time) (*store.WorkflowSummary, error)
-
-	// Webhook analytics
-	GetWebhookDeliveryStats(ctx context.Context, projectID string, from, to time.Time) ([]store.WebhookEndpointStats, error)
-	GetWebhookEndpointHealth(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WebhookHealthBucket, error)
-	GetTopFailingWebhooks(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingEndpoint, error)
-
-	// Event analytics
-	GetEventVolume(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.EventVolumeBucket, error)
-	GetEventLatency(ctx context.Context, projectID string, from, to time.Time) (*store.EventLatencyStats, error)
-
-	// Cost analytics (new)
-	GetCostForecast(ctx context.Context, projectID string, from, to time.Time) (*store.CostForecast, error)
-	GetCostByTrigger(ctx context.Context, projectID string, from, to time.Time) ([]store.CostByTrigger, error)
-}
 
 type Server struct {
 	router           chi.Router
@@ -799,27 +750,6 @@ func (s *Server) releaseSSEConn(projectID string) {
 func (s *Server) projectSSECounter(projectID string) *atomic.Int64 {
 	val, _ := s.sseProjectConns.LoadOrStore(projectID, &atomic.Int64{})
 	return val.(*atomic.Int64) //nolint:forcetypeassert // LoadOrStore above is the only writer of this map.
-}
-
-// analytics returns the ClickHouse analytics store when available, falling back to Postgres.
-func (s *Server) analytics() AnalyticsStore {
-	if s.analyticsStore != nil {
-		return s.analyticsStore
-	}
-	if as, ok := s.store.(AnalyticsStore); ok {
-		return as
-	}
-	return nil
-}
-
-// requireAnalytics returns the analytics store or an error suitable for huma
-// handlers when no analytics backend is configured.
-func (s *Server) requireAnalytics() (AnalyticsStore, error) {
-	a := s.analytics()
-	if a == nil {
-		return nil, huma.Error503ServiceUnavailable("analytics store unavailable")
-	}
-	return a, nil
 }
 
 func (s *Server) dbBackpressure(next http.Handler) http.Handler {

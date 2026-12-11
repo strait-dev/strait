@@ -108,7 +108,7 @@ func (s *Server) handleGetTopCosts(ctx context.Context, input *TopCostsInput) (*
 	if err != nil {
 		return nil, err
 	}
-	backend, err := s.requireAnalytics()
+	backend, err := s.requireCostRollups()
 	if err != nil {
 		return nil, err
 	}
