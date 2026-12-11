@@ -78,6 +78,7 @@ func (c *apiJobCache) Get(ctx context.Context, jobID string) (*domain.Job, error
 	return readThrough(ctx, c.tier, jobID, versionedBy(c.loadFn, apiJobCacheVersion), nil)
 }
 
+//nolint:contextcheck // a caller without a context still invalidates.
 func (c *apiJobCache) Invalidate(ctx context.Context, jobID string, version int64) {
 	if !c.cacheEnabled() || jobID == "" {
 		return

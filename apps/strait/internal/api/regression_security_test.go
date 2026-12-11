@@ -146,7 +146,7 @@ func TestRegression_EndpointURLSSRF_REST092(t *testing.T) {
 	for _, tc := range blockedURLs {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := strictURLServer().validateURL(tc.url)
+			err := strictURLServer().validateURL(t.Context(), tc.url)
 			require.Error(t, err)
 		})
 	}

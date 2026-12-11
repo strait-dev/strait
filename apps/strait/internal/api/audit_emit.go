@@ -571,6 +571,8 @@ const auditSyncWriteTimeout = 5 * time.Second
 // a fresh context, not the request's: the request's carries its transaction,
 // which may be over, and its cancellation, which must not lose the entry.
 // reason names why the drainer was not used.
+//
+//nolint:contextcheck // the entry outlives the request, its cancellation and its transaction.
 func (s *Server) appendAuditSync(ctx context.Context, ev *domain.AuditEvent, reason string) {
 	syncCtx, syncCancel := context.WithTimeout(auditWriterContext(), auditSyncWriteTimeout)
 	syncErr := record.Append(syncCtx, s.store, ev)

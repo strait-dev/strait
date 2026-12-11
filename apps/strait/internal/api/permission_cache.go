@@ -116,6 +116,7 @@ func (c *permissionCache) Get(projectID, userID string) ([]string, bool) {
 	return c.GetContext(cacheMetricsContext, projectID, userID)
 }
 
+//nolint:contextcheck // a caller without a context still reads.
 func (c *permissionCache) GetContext(ctx context.Context, projectID, userID string) ([]string, bool) {
 	if ctx == nil {
 		ctx = cacheMetricsContext
@@ -147,6 +148,7 @@ func (c *permissionCache) SetWithVersion(projectID, userID string, permissions [
 	c.SetWithVersionContext(cacheMetricsContext, projectID, userID, permissions, version)
 }
 
+//nolint:contextcheck // a caller without a context still writes.
 func (c *permissionCache) SetWithVersionContext(
 	ctx context.Context,
 	projectID string,
@@ -192,6 +194,7 @@ func (c *permissionCache) InvalidateWithVersion(projectID, userID string, versio
 	c.InvalidateWithVersionContext(cacheMetricsContext, projectID, userID, version)
 }
 
+//nolint:contextcheck // a caller without a context still invalidates.
 func (c *permissionCache) InvalidateWithVersionContext(ctx context.Context, projectID, userID string, version int64) {
 	if !c.cacheEnabled() {
 		return
@@ -220,6 +223,7 @@ func (c *permissionCache) InvalidateWithVersionContext(ctx context.Context, proj
 	c.untrackProjectKey(ctx, projectID, key)
 }
 
+//nolint:contextcheck // a caller without a context still invalidates.
 func (c *permissionCache) InvalidateProject(ctx context.Context, projectID string, version int64) {
 	if !c.cacheEnabled() {
 		return

@@ -265,7 +265,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 			if len(via) >= maxTestCallRedirects {
 				return errors.New("too many redirects")
 			}
-			if err := s.validateURL(req.URL.String()); err != nil {
+			if err := s.validateURL(req.Context(), req.URL.String()); err != nil {
 				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
 			}
 			return nil

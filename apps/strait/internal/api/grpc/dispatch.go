@@ -286,6 +286,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		if err == nil {
 			recordGRPCDispatchE2E(ctx, started)
 		}
+		//nolint:contextcheck // the trace is logged even when the dispatch context is canceled.
 		trace.finish(err)
 	}()
 

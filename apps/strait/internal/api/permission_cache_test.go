@@ -522,7 +522,7 @@ func TestPermissionCache_GetDoesNotBlockSet(t *testing.T) {
 	var wg conc.WaitGroup
 	wg.Go(func() {
 		for ctx.Err() == nil {
-			c.Get("proj", "user")
+			c.Get("proj", "user") //nolint:contextcheck // the test exercises the form without a context.
 			if readCount.Add(1) == 1 {
 				close(firstRead)
 			}

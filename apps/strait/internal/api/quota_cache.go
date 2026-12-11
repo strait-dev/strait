@@ -94,6 +94,7 @@ func (c *quotaCache) Stop() {
 	c.inner.Stop()
 }
 
+//nolint:contextcheck // the context only labels a counter.
 func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
 	if c == nil {
 		return nil, nil //nolint:nilnil // No cache means no quota to apply.
@@ -162,6 +163,7 @@ func (c *quotaCache) InvalidateWithVersion(projectID string, version int64) {
 	c.InvalidateWithVersionContext(cacheMetricsContext, projectID, version)
 }
 
+//nolint:contextcheck // a caller without a context still invalidates.
 func (c *quotaCache) InvalidateWithVersionContext(ctx context.Context, projectID string, version int64) {
 	if !c.cacheEnabled() {
 		return

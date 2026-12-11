@@ -23,11 +23,11 @@ func (s *Server) emailChannelTransportConfigured() bool {
 	return s.config != nil && s.config.ResendAPIKey != ""
 }
 
-func (s *Server) validateNotificationChannel(channelType string, config json.RawMessage) error {
+func (s *Server) validateNotificationChannel(ctx context.Context, channelType string, config json.RawMessage) error {
 	if channelType == domain.ChannelTypeEmail && !s.emailChannelTransportConfigured() {
 		return notification.ErrEmailTransportNotConfigured
 	}
-	return s.validateNotificationChannelConfig(channelType, config)
+	return s.validateNotificationChannelConfig(ctx, channelType, config)
 }
 
 func validateEmailChannelConfig(parsed map[string]any) error {
@@ -46,7 +46,7 @@ func validateEmailChannelConfig(parsed map[string]any) error {
 	return nil
 }
 
-func (s *Server) validateNotificationChannelConfig(channelType string, config json.RawMessage) error {
+func (s *Server) validateNotificationChannelConfig(ctx context.Context, channelType string, config json.RawMessage) error {
 	var parsed map[string]any
 	if err := json.Unmarshal(config, &parsed); err != nil {
 		return fmt.Errorf("invalid config JSON: %w", err)
@@ -70,7 +70,7 @@ func (s *Server) validateNotificationChannelConfig(channelType string, config js
 	if !ok || urlStr == "" {
 		return fmt.Errorf("%s must be a non-empty string", urlField)
 	}
-	return s.validateURL(urlStr)
+	return s.validateURL(ctx, urlStr)
 }
 
 type CreateNotificationChannelRequest struct {
@@ -142,7 +142,7 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.validateNotificationChannel(req.ChannelType, req.Config); err != nil {
+	if err := s.validateNotificationChannel(ctx, req.ChannelType, req.Config); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	ch := &domain.NotificationChannel{ProjectID: projectID, ChannelType: req.ChannelType, Name: req.Name, Config: req.Config, Enabled: enabled}
@@ -247,7 +247,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		ch.Enabled = *req.Enabled
 	}
 	if req.Config != nil || req.ChannelType != nil {
-		if err := s.validateNotificationChannel(ch.ChannelType, ch.Config); err != nil {
+		if err := s.validateNotificationChannel(ctx, ch.ChannelType, ch.Config); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 	}

@@ -21,6 +21,8 @@ func (s *Server) sentryScope(next http.Handler) http.Handler {
 
 // serveAuthenticated serves a request whose caller has been established. It puts
 // the caller's database scope on the context and tags the error report scope.
+//
+//nolint:contextcheck,nolintlint // the request passed in carries the context.
 func (s *Server) serveAuthenticated(next http.Handler, w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(databaseScope(r))
 	s.configureHTTPSentryScope(r)

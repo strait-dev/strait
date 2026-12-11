@@ -229,7 +229,7 @@ func FuzzURLValidationErrorCasing(f *testing.F) {
 	f.Add("https://example.com")
 
 	f.Fuzz(func(t *testing.T, rawURL string) {
-		err := strictURLServer().validateURL(rawURL)
+		err := strictURLServer().validateURL(t.Context(), rawURL)
 		if err != nil {
 			msg := err.Error()
 			assert.NotContains(t, msg, "uRL")

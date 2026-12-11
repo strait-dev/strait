@@ -238,6 +238,7 @@ func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, proje
 	}
 }
 
+//nolint:contextcheck,nolintlint // a committed role change is invalidated even when the caller has gone.
 func (s *Server) invalidatePermissionCacheForUsers(projectID string, userIDs []string) {
 	for _, userID := range userIDs {
 		s.invalidatePermissionCacheForUser(context.Background(), projectID, userID)
@@ -247,6 +248,8 @@ func (s *Server) invalidatePermissionCacheForUsers(projectID string, userIDs []s
 // invalidatePermissionCacheForUser bars every cached copy of a user's
 // permissions. The cache keeps the higher of two versions, so the barrier is a
 // timestamp, which outranks any row version a cache holds.
+//
+//nolint:contextcheck // a caller without a context still invalidates.
 func (s *Server) invalidatePermissionCacheForUser(ctx context.Context, projectID, userID string) {
 	if ctx == nil {
 		ctx = context.Background()

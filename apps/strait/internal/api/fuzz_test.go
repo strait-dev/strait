@@ -287,7 +287,7 @@ func FuzzValidateURL(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, rawURL string) {
 		// validateURL should never panic regardless of input.
-		_ = strictURLServer().validateURL(rawURL)
+		_ = strictURLServer().validateURL(t.Context(), rawURL)
 	})
 }
 

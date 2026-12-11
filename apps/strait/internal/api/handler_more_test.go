@@ -641,58 +641,58 @@ func openURLServer() *Server { return &Server{config: &config.Config{AllowPrivat
 
 func TestValidateURL_ValidHTTPS(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, strictURLServer().validateURL("https://example.com"))
+	require.NoError(t, strictURLServer().validateURL(t.Context(), "https://example.com"))
 }
 
 func TestValidateURL_ValidHTTP(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, strictURLServer().validateURL("http://example.com"))
+	require.NoError(t, strictURLServer().validateURL(t.Context(), "http://example.com"))
 }
 
 func TestValidateURL_InvalidScheme(t *testing.T) {
 	t.Parallel()
-	require.Error(t, strictURLServer().validateURL("ftp://example.com"))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "ftp://example.com"))
 }
 
 func TestValidateURL_NoHost(t *testing.T) {
 	t.Parallel()
-	require.Error(t, strictURLServer().validateURL("http://"))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "http://"))
 }
 
 func TestValidateURL_LoopbackIP(t *testing.T) {
 	t.Parallel()
-	require.Error(t, strictURLServer().validateURL("http://127.0.0.1"))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "http://127.0.0.1"))
 }
 
 func TestValidateURL_PrivateIP(t *testing.T) {
 	t.Parallel()
-	require.Error(t, strictURLServer().validateURL("http://192.168.1.1"))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "http://192.168.1.1"))
 }
 
 func TestValidateURL_AllowPrivateEndpointsAllowsLoopback(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, openURLServer().validateURL("http://127.0.0.1:49152/webhook"))
+	require.NoError(t, openURLServer().validateURL(t.Context(), "http://127.0.0.1:49152/webhook"))
 }
 
 func TestValidateURLWithTLS_AllowPrivateEndpointsRespectsTLS(t *testing.T) {
 	t.Parallel()
 	srv := openURLServer()
-	require.Error(t, srv.validateURLWithTLS("http://127.0.0.1:49152/webhook",
+	require.Error(t, srv.validateURLWithTLS(t.Context(), "http://127.0.0.1:49152/webhook",
 
 		true))
-	require.NoError(t, srv.validateURLWithTLS("http://127.0.0.1:49152/webhook",
+	require.NoError(t, srv.validateURLWithTLS(t.Context(), "http://127.0.0.1:49152/webhook",
 
 		false))
 }
 
 func TestValidateURL_InvalidURL(t *testing.T) {
 	t.Parallel()
-	require.Error(t, strictURLServer().validateURL("://bad"))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "://bad"))
 }
 
 func TestValidateURL_ErrorCasing(t *testing.T) {
 	t.Parallel()
-	err := strictURLServer().validateURL("ftp://example.com")
+	err := strictURLServer().validateURL(t.Context(), "ftp://example.com")
 	require.Error(t, err)
 
 	msg := err.Error()

@@ -161,4 +161,22 @@ func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
 		// answer well before that came from the end of the request.
 		assert.Less(t, time.Since(start), 5*time.Second)
 	})
+
+	// Every other address a request registers is judged on the same context, and
+	// a lookup the request abandons refuses the address rather than admitting it.
+	t.Run("REST-395 no other registration outlives its request either", func(t *testing.T) {
+		t.Parallel()
+
+		const address = "https://example.com/hook"
+		srv := strictURLServer()
+		require.ErrorContains(t, srv.validateURL(ctx, address), "DNS lookup failed")
+		require.ErrorContains(t, srv.validateURLWithTLS(ctx, address, true), "DNS lookup failed")
+		require.ErrorContains(t, srv.validateLogDrainURL(ctx, address), "DNS lookup failed")
+		require.ErrorContains(t, srv.validateNotificationChannel(ctx, domain.ChannelTypeWebhook,
+			json.RawMessage(`{"url":"`+address+`"}`)), "DNS lookup failed")
+		require.ErrorContains(t, srv.validateWorkflowSteps(ctx, []workflowStepRequest{{
+			StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent, EventKey: "order:1",
+			EventNotifyURL: address,
+		}}), "DNS lookup failed")
+	})
 }

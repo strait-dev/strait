@@ -30,9 +30,9 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	t.Run("SEC-080 a workflow at the step cap is accepted and one step over is refused", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, strictURLServer().validateWorkflowSteps(steps(maxWorkflowSteps)))
+		require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), steps(maxWorkflowSteps)))
 
-		err := strictURLServer().validateWorkflowSteps(steps(maxWorkflowSteps + 1))
+		err := strictURLServer().validateWorkflowSteps(t.Context(), steps(maxWorkflowSteps+1))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "more than")
 	})
@@ -41,7 +41,7 @@ func TestSecurityFanOutLimits(t *testing.T) {
 		t.Parallel()
 
 		huge := make([]workflowStepRequest, 100_000)
-		err := strictURLServer().validateWorkflowSteps(huge)
+		err := strictURLServer().validateWorkflowSteps(t.Context(), huge)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "more than")
 	})
@@ -93,10 +93,10 @@ func TestSecurityFanOutLimits(t *testing.T) {
 			{StepRef: "a", JobID: "job-1", DependsOn: []string{"b"}},
 			{StepRef: "b", JobID: "job-1", DependsOn: []string{"a"}},
 		}
-		require.Error(t, strictURLServer().validateWorkflowSteps(cyclic))
+		require.Error(t, strictURLServer().validateWorkflowSteps(t.Context(), cyclic))
 
 		self := []workflowStepRequest{{StepRef: "a", JobID: "job-1", DependsOn: []string{"a"}}}
-		assert.Error(t, strictURLServer().validateWorkflowSteps(self))
+		assert.Error(t, strictURLServer().validateWorkflowSteps(t.Context(), self))
 	})
 }
 

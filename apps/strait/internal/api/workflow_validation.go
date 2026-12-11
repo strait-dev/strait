@@ -119,7 +119,7 @@ const maxWorkflowSteps = 1000
 // which a step's retry_max_attempts replaces for its runs.
 const maxStepRetryAttempts = 100
 
-func (s *Server) validateWorkflowSteps(steps []workflowStepRequest) error {
+func (s *Server) validateWorkflowSteps(ctx context.Context, steps []workflowStepRequest) error {
 	if len(steps) > maxWorkflowSteps {
 		return fmt.Errorf("workflow cannot have more than %d steps", maxWorkflowSteps)
 	}
@@ -129,7 +129,7 @@ func (s *Server) validateWorkflowSteps(steps []workflowStepRequest) error {
 		return err
 	}
 	for _, step := range steps {
-		if err := s.validateWorkflowStepFields(step, knownRefs); err != nil {
+		if err := s.validateWorkflowStepFields(ctx, step, knownRefs); err != nil {
 			return err
 		}
 	}
@@ -170,7 +170,7 @@ func validateWorkflowStepEventFilter(step workflowStepRequest, stepType domain.W
 
 const maxStepConcurrencyKeyLength = 128
 
-func (s *Server) validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]bool) error {
+func (s *Server) validateWorkflowStepFields(ctx context.Context, step workflowStepRequest, knownRefs map[string]bool) error {
 	stepType := step.StepType.OrJob()
 	if !isValidWorkflowStepType(stepType) {
 		return fmt.Errorf("step %s has invalid step_type %q", step.StepRef, stepType)
@@ -179,7 +179,7 @@ func (s *Server) validateWorkflowStepFields(step workflowStepRequest, knownRefs 
 		return err
 	}
 	if step.EventNotifyURL != "" {
-		if err := s.validateURL(step.EventNotifyURL); err != nil {
+		if err := s.validateURL(ctx, step.EventNotifyURL); err != nil {
 			return fmt.Errorf("step %s has invalid event_notify_url: %w", step.StepRef, err)
 		}
 	}

@@ -344,6 +344,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			// rollback hook. A plain bool would be a TOCTOU hazard if any of those
 			// ever ran concurrently.
 			var cleanupOnce sync.Once
+			//nolint:contextcheck // the pending key is dropped even when the client has gone.
 			cleanup := func() {
 				cleanupOnce.Do(func() {
 					s.runIdempotencyCleanup(r.Context(), scope, compositeKey, keyHash)
@@ -352,6 +353,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			// release drops the pending row on the connection that owns it:
 			// the request transaction when there is one, a detached
 			// connection otherwise.
+			//nolint:contextcheck // the pending key is dropped even when the client has gone.
 			release := func() {
 				if !inRequestTx {
 					cleanup()

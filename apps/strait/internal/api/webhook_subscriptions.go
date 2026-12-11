@@ -59,7 +59,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		}
 	}
 	requireTLS := s.config != nil && s.config.WebhookRequireTLS
-	if err := s.validateURLWithTLS(req.WebhookURL, requireTLS); err != nil {
+	if err := s.validateURLWithTLS(ctx, req.WebhookURL, requireTLS); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	active := true

@@ -133,7 +133,7 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		return nil, huma.Error404NotFound("workflow not found")
 	}
 
-	if err := s.validateWorkflowSteps(req.Steps); err != nil {
+	if err := s.validateWorkflowSteps(ctx, req.Steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if err := s.checkPipelineStepLimit(req.ProjectID, len(req.Steps)); err != nil {
@@ -430,7 +430,7 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 		return nil
 	}
 	wf := state.workflow
-	if err := s.validateWorkflowSteps(*req.Steps); err != nil {
+	if err := s.validateWorkflowSteps(ctx, *req.Steps); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
 	if err := s.checkPipelineStepLimit(wf.ProjectID, len(*req.Steps)); err != nil {
@@ -815,7 +815,7 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 		return &DryRunWorkflowOutput{Body: map[string]any{"valid": true, "step_count": len(steps)}}, nil
 	}
 
-	if err := s.validateWorkflowSteps(req.Steps); err != nil {
+	if err := s.validateWorkflowSteps(ctx, req.Steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 

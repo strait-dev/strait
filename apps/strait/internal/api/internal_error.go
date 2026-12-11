@@ -42,6 +42,8 @@ func respondServerError(w http.ResponseWriter, r *http.Request, public string, c
 }
 
 // writeAnswer writes an error answer and logs its cause.
+//
+//nolint:contextcheck // a nil request has no context to inherit.
 func writeAnswer(w http.ResponseWriter, r *http.Request, answer errorAnswer, op string) {
 	for key, value := range answer.headers {
 		w.Header().Set(key, value)

@@ -184,7 +184,7 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	if err := requireProjectWideLogDrainAccess(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.validateLogDrainURL(req.EndpointURL); err != nil {
+	if err := s.validateLogDrainURL(ctx, req.EndpointURL); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if err := validateAuthConfig(req.AuthType, req.AuthConfig); err != nil {
@@ -280,7 +280,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		patch["name"] = *req.Name
 	}
 	if req.EndpointURL != nil {
-		if err := s.validateLogDrainURL(*req.EndpointURL); err != nil {
+		if err := s.validateLogDrainURL(ctx, *req.EndpointURL); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 		patch["endpoint_url"] = *req.EndpointURL

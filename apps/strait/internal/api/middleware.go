@@ -872,8 +872,8 @@ func (s *Server) requestMetrics(next http.Handler) http.Handler {
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
 		duration := time.Since(start).Seconds()
-		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(ww.Status()))
-		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)
+		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(ww.Status())) //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                          //nolint:contextcheck // the request is over; its metrics are recorded either way.
 	})
 }
 
@@ -1062,7 +1062,7 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 			if err := setter.SetProjectContext(r.Context(), projectID); err != nil {
 				slog.Warn("failed to set project context for RLS", "project_id", projectID, "error", err)
 			}
-			defer func() {
+			defer func() { //nolint:contextcheck // the closure clears on the request context it set.
 				if err := setter.SetProjectContext(r.Context(), ""); err != nil {
 					slog.Warn("failed to clear project context for RLS", "error", err)
 				}
@@ -1097,6 +1097,8 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 // Apply this middleware only to short-lived request handlers. Long-lived
 // SSE or streaming routes continue to use projectContextMiddleware and
 // rely on application-level filtering in the handler.
+//
+//nolint:contextcheck // the completion hooks run after the request transaction, on a context the client cannot cancel.
 func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 	if s.txPool == nil {
 		// No tx pool configured (unit tests with a mock store). Fall

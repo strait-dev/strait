@@ -1413,8 +1413,8 @@ func (s *Server) logDrainGuard() httputil.Guard {
 
 // validateURL validates a URL Strait calls later: it must pass the deployment
 // guard, and a public destination must use a listed port.
-func (s *Server) validateURL(rawURL string) error {
-	return validateWithPortList(context.Background(), rawURL, s.outboundGuard())
+func (s *Server) validateURL(ctx context.Context, rawURL string) error {
+	return validateWithPortList(ctx, rawURL, s.outboundGuard())
 }
 
 // validateEndpointURL validates a job endpoint (or fallback endpoint) URL using
@@ -1441,13 +1441,13 @@ func (s *Server) validateEndpointURL(ctx context.Context, rawURL string) error {
 }
 
 // validateLogDrainURL validates the endpoint of a log drain.
-func (s *Server) validateLogDrainURL(rawURL string) error {
-	return validateWithPortList(context.Background(), rawURL, s.logDrainGuard())
+func (s *Server) validateLogDrainURL(ctx context.Context, rawURL string) error {
+	return validateWithPortList(ctx, rawURL, s.logDrainGuard())
 }
 
 // validateURLWithTLS validates a webhook receiver, which may listen on any port.
-func (s *Server) validateURLWithTLS(rawURL string, requireTLS bool) error {
-	_, err := validateOutboundURL(context.Background(), rawURL, s.outboundGuard(), requireTLS)
+func (s *Server) validateURLWithTLS(ctx context.Context, rawURL string, requireTLS bool) error {
+	_, err := validateOutboundURL(ctx, rawURL, s.outboundGuard(), requireTLS)
 	return err
 }
 

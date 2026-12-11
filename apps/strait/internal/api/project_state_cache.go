@@ -66,6 +66,8 @@ func newProjectStateCache(load func(context.Context, store.ProjectScope) (store.
 
 // get returns the state of the scope's project, reading it when the node holds
 // no fresh answer.
+//
+//nolint:contextcheck // the context only labels a counter.
 func (c *projectStateCache) get(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
 	projectID, began := scope.ProjectID(), c.now()
 	c.mu.RLock()
@@ -102,6 +104,7 @@ func (c *projectStateCache) put(projectID string, entry projectStateEntry, gener
 	c.entries[projectID] = entry
 }
 
+//nolint:contextcheck,nolintlint // the context only labels a counter.
 func (c *projectStateCache) invalidate(projectID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

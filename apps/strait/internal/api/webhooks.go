@@ -38,7 +38,7 @@ type TestWebhookOutput struct {
 
 func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput) (*TestWebhookOutput, error) {
 	req := input.Body
-	if err := s.validateURLWithTLS(req.URL, s.config.WebhookRequireTLS); err != nil {
+	if err := s.validateURLWithTLS(ctx, req.URL, s.config.WebhookRequireTLS); err != nil {
 		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
@@ -75,7 +75,7 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 			if len(via) >= maxTestCallRedirects {
 				return errors.New("too many redirects")
 			}
-			if err := s.validateURLWithTLS(req.URL.String(), requireTLS); err != nil {
+			if err := s.validateURLWithTLS(req.Context(), req.URL.String(), requireTLS); err != nil {
 				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
 			}
 			return nil

@@ -39,10 +39,10 @@ func TestLogDrainURLFollowsItsServersSwitch(t *testing.T) {
 
 	t.Run("REST-229 a server without the switch refuses a private drain", func(t *testing.T) {
 		t.Parallel()
-		require.Error(t, strict.validateLogDrainURL("http://10.0.0.1/ingest"))
+		require.Error(t, strict.validateLogDrainURL(t.Context(), "http://10.0.0.1/ingest"))
 	})
 	t.Run("REST-229 a server with the switch takes it", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, open.validateLogDrainURL("http://10.0.0.1/ingest"))
+		require.NoError(t, open.validateLogDrainURL(t.Context(), "http://10.0.0.1/ingest"))
 	})
 }
