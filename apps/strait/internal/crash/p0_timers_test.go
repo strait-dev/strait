@@ -45,10 +45,7 @@ type knownMissBar struct {
 	note string
 }
 
-var knownMisses = map[string]knownMissBar{
-	"DUR-007": {"strait-v2-plan#26", "10,000 timers due within a minute with dispatch on 2 workers: wake p99 2.56 s on the worse of two runs (95 ms on the other)"},
-	"DUR-010": {"strait-v2-plan#27", "the stalled process's late retry write requeues a run another process took over; 5 of 5 runs called attempt 2 a second time 60 s after SIGCONT"},
-}
+var knownMisses = map[string]knownMissBar{}
 
 // checkFinding asserts ok. For a known miss it logs the finding and asserts
 // only under STRAIT_CRASH_STRICT=1; a met bar passes.
@@ -427,11 +424,6 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 		}
 		checkFinding(t, "DUR-010", len(extra) == 0,
 			fmt.Sprintf("%d of %d runs were called more than once per lease (the old attempt and its takeover): %v", len(extra), len(res.ids), extra))
-		// A third call makes a second effect, which is what puts the report's
-		// problems on the filed bug; the report is asserted when no run was
-		// called a third time or in strict mode.
-		if len(extra) == 0 || knownMiss(t, knownMisses["DUR-010"].bug) {
-			assert.Empty(t, res.report.Problems(), res.report.String())
-		}
+		assert.Empty(t, res.report.Problems(), res.report.String())
 	})
 }
